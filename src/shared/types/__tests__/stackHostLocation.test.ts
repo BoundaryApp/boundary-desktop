@@ -73,6 +73,6 @@ describe('listener via', () => {
   it('labels a listener location without a port', () => {
     const via = { kind: 'listener' as const, listenerKey: KEY.toLowerCase() };
     expect(listenerLabel(via.listenerKey)).toBe('listener 3f9ac21e');
-    expect(sshLocationLabel({ user: 'keith', host: listenerLabel(via.listenerKey), port: 2222, via })).toBe('keith@listener 3f9ac21e');
+    expect(sshLocationLabel({ user: 'ana', host: listenerLabel(via.listenerKey), port: 2222, via })).toBe('ana@listener 3f9ac21e');
   });
 });
