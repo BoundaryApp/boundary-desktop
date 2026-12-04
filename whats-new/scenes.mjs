@@ -35,13 +35,48 @@ export const SCENES = {
     query: 'addon=bitwarden',
     steps: [{ clickText: 'Bitwarden' }, { wait: 500 }],
   },
-  // Chat history after an export, scrolled into view on Settings → General.
+  // Chat history after an export, scrolled into view on Settings → Assistant.
   'export-history': {
     view: 'settings',
     query: 'history=exported',
-    steps: [{ scrollText: 'Import history…' }, { wait: 300 }],
+    steps: [{ clickText: 'Assistant' }, { wait: 300 }, { scrollText: 'Import history…' }, { wait: 300 }],
   },
   // The chat inspector starts closed (ADR 0069); the screenshot's context is fresh, so nothing
   // stored opens it.
   'inspector-closed': { view: 'chat', steps: [{ wait: 500 }] },
+  // Settings → Assistant, with another computer checked and found running, so the Switch
+  // callout shows. The harness's stack location is invented.
+  'stack-location': {
+    view: 'settings',
+    steps: [
+      { clickText: 'Assistant' },
+      { wait: 300 },
+      { clickText: 'Another computer' },
+      { wait: 200 },
+      { fill: ['Host', 'homeserver.local'] },
+      { fill: ['User', 'ada'] },
+      { fill: ['Stack folder on that computer', '~/assistant'] },
+      { clickText: 'Check connection' },
+      { wait: 500 },
+      { scrollText: 'Switch to homeserver.local' },
+      { wait: 300 },
+    ],
+  },
+  // The review sheet before an import: two agents here, one offered for creating.
+  'import-review': {
+    view: 'settings',
+    query: 'history=review',
+    steps: [{ clickText: 'Assistant' }, { wait: 500 }],
+  },
+  // Garden club's tab with Ada's Twenty (Jun has no access yet) and Priya's model.
+  'circle-shared': {
+    view: 'circles',
+    query: 'shared=1',
+    steps: [{ clickLabel: 'Circle details' }, { wait: 500 }, { scrollText: 'Shared' }, { wait: 300 }],
+  },
+  // The agent window over the Circles screen, opened from the in-app button.
+  'agent-window': {
+    view: 'circles',
+    steps: [{ clickLabel: 'Ask Hermes' }, { wait: 600 }],
+  },
 };

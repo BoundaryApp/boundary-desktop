@@ -1,0 +1,33 @@
+{
+  "slides": [
+    {
+      "title": "Ask the agent from any screen",
+      "body": "The agent button in the app window now opens a small chat window beside it instead of switching to Chat, and ⌘J does the same. It shows the same chat as Chat, with the same draft and live reply. ⤢ opens the chat in Chat, × or Escape closes it, and the button's dot now clears only when you open the chat that replied. When the app window is narrower than 720 pixels, the chat opens as a sheet along the button's side.",
+      "image": "agent-window"
+    },
+    {
+      "title": "Run the agent stack on another computer",
+      "body": "Settings has a new Assistant tab. Under Where the agent stack runs, pick Another computer, enter its address, user, SSH key and the stack's folder there, then Check connection. If that folder has no stack, Install downloads it here, checks it and copies it over; an older one gets an upgrade that backs it up first. That computer needs Docker. Switching stops the stack on this Mac, and open chats reload with that computer's history. With no model connected in Boundary, chats go to the model set up on that computer. Shared folders, coding folders, projects, calendars on this Mac and the agent browser don't work with a stack on another computer yet.",
+      "image": "stack-location"
+    },
+    {
+      "title": "Import chat history",
+      "body": "Import history… in Settings → Assistant → Chat history loads a folder made by Export history. Before anything moves, a review lists each agent's chats and offers to create agents this install doesn't have. Chats already here are left as they are. Projects, rooms and writing voices come across too; a chat whose project isn't on this Mac goes under No project. Chat history moved here from General.",
+      "image": "import-review"
+    },
+    {
+      "title": "See and share what a Circle uses",
+      "body": "A Circle's tab has a Shared section between Channels and People that lists the Twenty workspaces and models people share there. On something you share, the row names the members who don't have access yet, and Give access… opens the share sheet. A hosted workspace on Twenty's page now has Share with a Circle…. Members reach it through your keys, so their changes show in Twenty under your key, and sharing works only while this Mac is awake with Boundary open. Members with no Twenty of their own see From your Circles on Twenty's page.",
+      "image": "circle-shared"
+    },
+    {
+      "title": "Agent stack 0.3.18",
+      "body": "This update moves the agent stack from 0.3.17 to 0.3.18 and runs the stack's own upgrade steps. Settings → Updates then says what changed and lists anything that needs you. If Twenty runs on this Mac, it asks you to Update Twenty: this replaces the agent's own Twenty keys and restarts the agent, which pauses chats for about a minute. Keys you shared with Circle members keep working."
+    },
+    {
+      "title": "Smaller changes and fixes",
+      "body": "Inference has a Hugging Face card: paste a key and choose Connect. Connecting to an Actual server on another computer asks for its password or a session token, whichever it uses. GPT Researcher now runs on every install, not only with n8n. When an image download drops during start-up, Boundary tries again after 5 and then 15 seconds. Activity's Yesterday heading stays right across a daylight saving change, and the sheet for deleting a writing voice says why when it can't read which chats use it."
+    }
+  ],
+  "guides": []
+}
