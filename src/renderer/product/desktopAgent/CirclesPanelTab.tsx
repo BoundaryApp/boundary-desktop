@@ -1,18 +1,29 @@
 import React, { useMemo } from 'react';
-import type { CircleChannel, CircleSnapshot } from '../../../shared/types/circles';
+import type { CircleChannel, CircleSnapshot } from '@boundary/circles/shared';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { CircleThread } from '../chat/circle/CircleThread';
-import { DirectThread } from '../chat/circle/DirectThread';
-import { CircleRowContent, CirclesProblem, circleRowUnread } from '../circles/CirclesDock';
-import { circleChannel, directPeer, directSlot, rememberChannel, useCirclesOpen } from '../circles/circlesNavigation';
-import { useCircleChannels, useCircleChat } from '../circles/useCircleChat';
-import { useCircleViewing } from '../circles/useCircleViewing';
-import { useCirclesState } from '../circles/useCircles';
-import { useDirectChat, useDirectConversations, useDirectUnread } from '../circles/useDirectChat';
+import {
+  CircleThread,
+  DirectThread,
+  CircleRowContent,
+  CirclesProblem,
+  circleRowUnread,
+  circleChannel,
+  directPeer,
+  directSlot,
+  rememberChannel,
+  useCirclesOpen,
+  useCircleChannels,
+  useCircleChat,
+  useCircleViewing,
+  useCirclesState,
+  useDirectChat,
+  useDirectConversations,
+  useDirectUnread,
+} from '../circles';
 import { openSettings } from '../settingsNavigation';
 import { dispatchAppCommand } from '../useAppShortcuts';
 import { leavePanelForWindow, setPanelCircle, usePanelCircle } from './desktopPanel';
-import '../chat/circle/circleChat.css';
+import '../circles/chat/circleChat.css';
 import { Button } from '../../components/ui/button';
 import { NativeSelect } from '../../components/ui/native-select';
 

@@ -956,3 +956,61 @@ describe('WorkbenchThread credential prompt', () => {
     expect(screen.queryByPlaceholderText('Answer the prompt above to continue…')).toBeNull();
   });
 });
+
+describe('WorkbenchThread hand-off to an open chat', () => {
+  afterEach(() => cleanup());
+
+  const DraftHarness: React.FC<{
+    chatAdapter: typeof adapter;
+    draft: string | null;
+    draftKey: number | null;
+    onConsumed: () => void;
+  }> = ({ chatAdapter, draft, draftKey, onConsumed }) => {
+    const runtime = useLocalRuntime(chatAdapter);
+    return (
+      <AssistantRuntimeProvider runtime={runtime}>
+        <WorkbenchThread
+          sessionId="s1"
+          threadTitle="Assistant"
+          activeProject={null}
+          projects={[]}
+          activeProjectId={null}
+          toolsEnabled
+          onToolsEnabledChange={noop}
+          onSelectProject={noop}
+          onClearProject={noop}
+          onNewProject={noop}
+          onCreateAgentFromDraft={noop}
+          onEditAgentDraft={noop}
+          initialDraft={draft}
+          initialSend={draft !== null}
+          draftKey={draftKey}
+          onDraftConsumed={onConsumed}
+        />
+      </AssistantRuntimeProvider>
+    );
+  };
+
+  it('sends a draft handed to the chat after it mounted, and the same text again', async () => {
+    let runs = 0;
+    const counting = {
+      async *run() {
+        runs += 1;
+        yield { content: [{ type: 'text' as const, text: `reply ${runs}` }] };
+      },
+    };
+    const consumed = vi.fn();
+    const { rerender } = render(<DraftHarness chatAdapter={counting} draft={null} draftKey={null} onConsumed={consumed} />);
+    await screen.findByPlaceholderText('Message Hermes…');
+    expect(runs).toBe(0);
+
+    await act(async () => rerender(<DraftHarness chatAdapter={counting} draft="hello" draftKey={1} onConsumed={consumed} />));
+    await screen.findByText('reply 1');
+    expect(consumed).toHaveBeenCalledTimes(1);
+
+    await act(async () => rerender(<DraftHarness chatAdapter={counting} draft={null} draftKey={null} onConsumed={consumed} />));
+    await act(async () => rerender(<DraftHarness chatAdapter={counting} draft="hello" draftKey={2} onConsumed={consumed} />));
+    await screen.findByText('reply 2');
+    expect(runs).toBe(2);
+  });
+});

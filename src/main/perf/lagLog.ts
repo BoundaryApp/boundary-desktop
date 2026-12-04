@@ -39,6 +39,24 @@ export const lagTraceDir = lagLogDir ? path.join(lagLogDir, 'traces') : null;
 const LOG_ROTATE_BYTES = 20 * 1024 * 1024;
 const SESSION_LOG_CAP_BYTES = 50 * 1024 * 1024;
 
+/**
+ * Move `file` to `<name>.1.jsonl` when it is over `maxBytes`, replacing the older one (the
+ * suffix the other size-rotated logs use). A `<name>.jsonl.1` left by the old scheme is
+ * deleted. Never throws.
+ */
+export function rotateLagLog(file: string, maxBytes: number): void {
+  try {
+    fs.rmSync(`${file}.1`, { force: true });
+  } catch {
+    /* leftover stays */
+  }
+  try {
+    if (fs.statSync(file).size > maxBytes) fs.renameSync(file, file.replace(/\.jsonl$/, '.1.jsonl'));
+  } catch {
+    /* no log yet */
+  }
+}
+
 let stream: fs.WriteStream | null = null;
 let written = 0;
 
@@ -47,11 +65,7 @@ function openLog(): void {
   try {
     fs.mkdirSync(lagTraceDir!, { recursive: true });
     const file = path.join(lagLogDir, 'lag-probe.jsonl');
-    try {
-      if (fs.statSync(file).size > LOG_ROTATE_BYTES) fs.renameSync(file, `${file}.1`);
-    } catch {
-      /* no log yet */
-    }
+    rotateLagLog(file, LOG_ROTATE_BYTES);
     stream = fs.createWriteStream(file, { flags: 'a' });
     stream.on('error', () => {
       stream = null;

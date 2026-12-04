@@ -27,6 +27,7 @@ import { dialogStartFolder, rememberDialogPick } from '../../dialogFolders';
 import {
   buildNextStep,
   catalogIsFresh,
+  indexKind,
   loadSources,
   pathCoveredByRoots,
   refuseAddFolderReason,
@@ -41,6 +42,7 @@ import {
 } from './projectSourcesModel';
 import { samePath } from '../../hostPaths';
 import { hasStackCapability, stackCapabilityRefusal } from '../../stackHost/capabilities';
+import { errorText } from '../../../../shared/utils/errorText';
 
 async function readMountRoots(): Promise<MountRoots> {
   const env = await readStackEnv(getStackFiles(), 'stack', '.env');
@@ -134,9 +136,11 @@ async function inspectProject(projectId: string): Promise<HermesProjectSourcesIn
   const loaded = loadSources(project.hostPath);
   const mounts = await readMountRoots();
   const sources = rowsForSources(loaded.sources, project.hostPath, mounts);
-  const stale = loaded.explicit
-    ? !(await catalogIsFresh(project.hostPath, loaded.sources))
-    : false;
+  // A hand-written INDEX.md is never checked, as the stack never checks it.
+  const stale =
+    loaded.explicit && indexKind(project.hostPath) !== 'hand-written'
+      ? !(await catalogIsFresh(project.hostPath, loaded.sources))
+      : false;
   return {
     projectId: project.id,
     stale,
@@ -170,7 +174,7 @@ export async function inspectHermesProjectSources(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: errorText(err),
     };
   }
 }
@@ -257,7 +261,7 @@ export async function addHermesProjectSourceFolder(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: errorText(err),
     };
   }
 
@@ -286,7 +290,7 @@ export async function removeHermesProjectSource(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: errorText(err),
     };
   }
 
@@ -352,7 +356,45 @@ export async function refreshHermesProjectIndex(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: errorText(err),
     };
   }
+}
+
+/**
+ * Rewrite every stale generated index among the stored projects. The stack does this for its
+ * own projects in `scripts/up.sh` (`project-index-refresh.sh`), which Boundary's start doesn't
+ * run, and its WebUI brief refreshes only hubs whose sources all sit inside the project. So a
+ * hub with extra folders refreshes here. Hand-written indexes and projects without a
+ * sources.yaml are left alone. Never throws; counts go to the debug log.
+ */
+export async function refreshStaleProjectIndexes(): Promise<{
+  refreshed: number;
+  fresh: number;
+  handWritten: number;
+  failed: number;
+}> {
+  const counts = { refreshed: 0, fresh: 0, handWritten: 0, failed: 0 };
+  if (!hasStackCapability('hostFolders')) return counts;
+  for (const project of listStoredHermesProjects()) {
+    try {
+      if (!fs.existsSync(path.join(project.hostPath, SOURCES_NAME))) continue;
+      const kind = indexKind(project.hostPath);
+      if (kind === 'hand-written') {
+        counts.handWritten += 1;
+        continue;
+      }
+      if (kind !== 'generated') continue;
+      const loaded = loadSources(project.hostPath);
+      if (await catalogIsFresh(project.hostPath, loaded.sources)) {
+        counts.fresh += 1;
+        continue;
+      }
+      await writeIndex(project.hostPath, loaded.sources, loaded.explicit);
+      counts.refreshed += 1;
+    } catch {
+      counts.failed += 1;
+    }
+  }
+  return counts;
 }

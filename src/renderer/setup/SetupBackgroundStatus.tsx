@@ -2,6 +2,7 @@ import React from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { useAssistantStackLifecycle } from '../product/assistantStack';
 import { stageCopy } from '../product/startup/startupModel';
+import { StackLocationErrorActions } from '../product/StackLocationErrorActions';
 import { formatBytes } from '../../shared/utils/format';
 
 /**
@@ -37,6 +38,7 @@ export const SetupBackgroundStatus: React.FC = () => {
       <p className="wb-setup-status" role="status">
         <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-warn" />
         Your tools hit a problem; the last step shows what happened
+        <StackLocationErrorActions errorKind={lifecycle.errorKind} variant="link" />
       </p>
     );
   }

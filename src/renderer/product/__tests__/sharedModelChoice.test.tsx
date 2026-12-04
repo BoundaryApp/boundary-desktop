@@ -1,7 +1,7 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CirclesState } from '../../../shared/types/circles';
+import type { CirclesState } from '../../../../packages/circles/src/shared/types';
 import type { InferenceProvidersStatus } from '../../../shared/types/onboarding';
 import { BO, CIRCLE_KEY as CIRCLE, circleOffer, circleSnapshot, runningCircles } from '../../__tests__/circleFixtures';
 import { stubElectronAPI } from '../../__tests__/electronApiFake';

@@ -24,11 +24,11 @@ const DRAWN_IN_THE_PANEL = [
   'product/desktopAgent/DesktopAgentPanel.tsx',
   'product/desktopAgent/CirclesPanelTab.tsx',
   'product/circles/CirclesDock.tsx',
-  'product/chat/circle/CircleThread.tsx',
-  'product/chat/circle/DirectThread.tsx',
-  'product/chat/circle/LinkConfirmSheet.tsx',
-  'product/chat/circle/Reactions.tsx',
-  'product/chat/circle/threadParts.tsx',
+  'product/circles/chat/CircleThread.tsx',
+  'product/circles/chat/DirectThread.tsx',
+  'product/circles/chat/LinkConfirmSheet.tsx',
+  'product/circles/chat/Reactions.tsx',
+  'product/circles/chat/threadParts.tsx',
   'product/circles/useCircleViewing.ts',
 ];
 

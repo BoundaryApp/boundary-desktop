@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { LinkState } from '../../../../../shared/calls/callSession';
+import type { LinkState } from '../../../../../../packages/circles/src/shared/calls/callSession';
 import { createWebrtcPeer } from '../webrtcPeer';
 
 /** Just enough of RTCPeerConnection to see what the peer link asks of it. */

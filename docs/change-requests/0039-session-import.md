@@ -1,7 +1,7 @@
 # 0039 · Moving chat history between installs
 
 **Serves:** Chat history in Boundary: an **Export history** and **Import history** action in Settings, for moving to another Mac, from a local stack to a managed install, or onto a remote stack host ([CR 0037](0037-remote-stack-host.md)).
-**Status:** R1–R3 released in stack v0.3.16 as `scripts/sessions.sh` · R4 not done · R5 (a clashing title is renamed, reported as `renamed`) and R6 (`session_ids` in the manifest, `imported_ids` and `skipped_ids` on import lines) released in v0.3.17, which Boundary pins · R7 and R8 asked, Later · Boundary's export built, import not built
+**Status:** R1–R3 released in stack v0.3.16 as `scripts/sessions.sh` · R4 not done · R5 (a clashing title is renamed, reported as `renamed`) and R6 (`session_ids` in the manifest, `imported_ids` and `skipped_ids` on import lines) released in v0.3.17, which Boundary pins · R7 and R8 asked, Later · Boundary's export built; import built on v0.3.17 (counts per profile), reapplying `boundary.json` not built
 
 ## Background
 
@@ -81,6 +81,11 @@ The stack's reply corrected the Background on these points, each confirmed in th
 
 Also checked at the tag: `bad_input` exits 2, `command_failed` 4, and `hermes_not_running` 1 (`jl_exit_code`), as the reply says. The script's header comment says 4 for `hermes_not_running`. An import with `failed` above 0 also exits 1; its last line is a `done` line rather than an `error` line. The export doesn't carry `session_model_usage` rows, so per-model usage for an imported session starts empty.
 
+Checked at v0.3.17 in `scripts/sessions.sh` and `scripts/lib/sessions_move.py`, and run by Boundary's `test:stack` case:
+
+- R5: a title the target, or an earlier session in the same import, already holds is imported as `<title> (<last 12 characters of the id>)` and counted under `renamed` and `renamed_ids`, which is a subset of `imported_ids`. A batch that still raises is retried one session at a time.
+- R6: each manifest profile entry carries `session_ids`, and each import `profile` line carries `imported_ids`, `skipped_ids`, `refused_ids`, `too_large_ids`, `invalid_ids` and `failed_ids`, which together hold every id in the profile's file once (a repeated id is also in `invalid_ids`). An export made with v0.3.16 has no `session_ids`.
+
 ## R5 · Imports fail on a title the target already has (Wanted, bug)
 
 **Why:** `sessions` has a unique index on `title` (`idx_sessions_title_unique` in `hermes_state_schema.py`), and `_import_session_row` inserts the exported title unchanged. A title the target already holds raises `sqlite3.IntegrityError` inside `_execute_write`, which rolls back the whole call. `sessions_move.py` then marks every session in that batch, up to 500, as `failed`, and a second run fails the same way. Two installs belonging to one person can easily hold the same title, for example a recurring scheduled chat. Hermes's other import paths already handle this: `import_foreign_history` and `import_moved_session` append ` (<last 12 characters of the id>)` to a clashing title.
@@ -129,4 +134,4 @@ Boundary keeps much more than the project and channel by session id. The per-sta
 
 Boundary's export therefore writes its own file into the stack's export folder, with the same 0600 mode, since it holds chat content too. On import it reapplies that state to the ids the stack reports as present (R6, or its fallback). It never overwrites a record the target already has. A chat whose project folder is missing goes under No project. For a `profile_missing` profile, Boundary holds the agent's own record, so it can offer to create the agent and import that profile again. Boundary refreshes the chat list after an import rather than waiting for `sessions.changed`, which a direct write to the store probably doesn't send (not yet checked).
 
-Boundary's stack pin is v0.3.16, so the commands are available now; the Settings actions wait on R5, since without it an import can fail in a way Retry can't fix. The design is [ADR 0070](../adr/0070-moving-chat-history-between-installs.md). A `test:stack` case will drive `sessions.sh export` and `import` between two synthetic homes, including a title clash once R5 lands, and the stack contract table gains a row for `sessions.sh` in the same change.
+Boundary pins v0.3.17, which has R5 and R6. Settings → Chat history runs **Export history…** and **Import history…** and shows each profile's counts; reapplying `boundary.json`, the review sheet and creating missing agents come next. The design is [ADR 0070](../adr/0070-moving-chat-history-between-installs.md). The `test:stack` cases `chatHistoryExport` and `chatHistoryImport` drive `sessions.sh export` and `import` between synthetic homes, including a title clash, and the [stack contract](../stack-contract.md) has a row for each.

@@ -9,10 +9,8 @@ import { closeDesktopAgentWindowsForGood } from './services/desktopAgent/desktop
 import { stopHostBridge } from './services/hostBridge/hostBridgeService';
 import { stopMacCalendarHelper } from './services/assistant/calendar/macCalendarHelper';
 import { withdrawHeldTurnsForQuit } from './services/assistant/hermes/workloadScheduler';
-import { announceAssistantStackStopping, stopAssistantStack } from './services/assistant/AssistantStackService';
-import { stopCirclesNetworkSpike } from './services/circles/networkSpike';
-import { stopCircles } from './services/circles/circlesService';
-import { getUsedServices } from './services/circles/usedServicesRuntime';
+import { announceAssistantStackStopping, stopAssistantStack, stopStackLink } from './services/assistant/AssistantStackService';
+import { stopCirclesNetworkSpike, stopCircles, getUsedServices } from '@boundary/circles/main';
 import { stopInferenceRouter } from './services/inference/inferenceRouterService';
 import { quitAndInstallUpdate } from './services/updates/ipcHandlers';
 import { getMainWindow } from './services/windows';
@@ -46,8 +44,8 @@ export const isQuitting = (): boolean => quitting;
 export const isInstallingUpdate = (): boolean => installingUpdate;
 
 /**
- * Stop the host bridge and the assistant stack, then the Docker service. Quit and an uncaught
- * exception share it, and it runs once. Resolves with milliseconds per step and never rejects.
+ * Run the quit teardown steps in order, each timed. Quit and an uncaught exception share it, and
+ * it runs once. Resolves with milliseconds per step and never rejects.
  */
 export function runQuitTeardown(): Promise<Record<string, number>> {
   quitTeardown ??= (async () => {
@@ -72,6 +70,8 @@ export function runQuitTeardown(): Promise<Record<string, number>> {
     // Experiments may use Circles, so they stop before it.
     await timed('experiments', stopExperiments);
     await timed('circlesNetwork', stopCirclesNetworkSpike);
+    // Before the stack stops, so an install over a link ends with the link rather than after it.
+    await timed('stackLink', stopStackLink);
     await timed('usedServices', () => getUsedServices().closeAll());
     await timed('circles', stopCircles);
     await timed('inferenceRouter', stopInferenceRouter);
@@ -84,14 +84,14 @@ export function runQuitTeardown(): Promise<Record<string, number>> {
   return quitTeardown;
 }
 
+/** Marks a guarded stream; `Symbol.for` so a reloaded module (tests) doesn't guard it twice. */
+const STDIO_GUARDED = Symbol.for('boundary.stdioWriteErrorsIgnored');
+
 /**
  * A write to a closed terminal or pipe fails with EPIPE, emitted as an `error` event on the
  * stream. Without a listener it becomes an uncaught exception. The first failure is logged and
  * the rest are ignored.
  */
-/** Marks a guarded stream; `Symbol.for` so a reloaded module (tests) doesn't guard it twice. */
-const STDIO_GUARDED = Symbol.for('boundary.stdioWriteErrorsIgnored');
-
 export function ignoreStdioWriteErrors(streams: Array<Pick<NodeJS.EventEmitter, 'on'>>): void {
   let logged = false;
   const onError = (error: unknown) => {

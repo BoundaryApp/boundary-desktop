@@ -217,4 +217,24 @@ describe('ModelListingService', () => {
     expect(result.success).toBe(true);
     expect(result.models).toEqual([{ id: 'openai/gpt-4o', displayName: 'GPT-4o' }]);
   });
+
+  it('returns the status alongside the unchanged error text on a non-2xx answer', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: false, status: 403, text: async () => 'forbidden' })
+    );
+
+    const result = await listEndpointModels({
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'sk-test',
+      provider: 'manual',
+    });
+
+    expect(result).toEqual({
+      success: false,
+      models: [],
+      error: 'HTTP 403: forbidden',
+      httpStatus: 403,
+    });
+  });
 });

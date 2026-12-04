@@ -1,13 +1,25 @@
+import { app } from 'electron';
+import { IS_SEPARATE_INSTANCE } from '../../../shared/buildIdentity';
+import type { BoundaryConfig } from '../../configStore';
+
 /**
  * **Keep the agent button on the desktop** (ADR 0058 §17). On, the built-in agent's button and
  * panel float over every app and closing the window hides it. macOS only (§16). It starts on in
  * builds made for testing and off in release builds until it has been tried there.
  */
 
-/** The part of Boundary's config store that holds the switch. Unset means the build's default. */
+type DesktopAgentConfig = Pick<
+  BoundaryConfig,
+  'desktopAgentButton' | 'desktopAgentSpot' | 'desktopAgentPanelSize' | 'desktopAgentHidden' | 'desktopAgentShortcut'
+>;
+
+/**
+ * The part of Boundary's config store the desktop agent reads and writes. `ConfigStore` fits it.
+ * An unset `desktopAgentButton` means the build's default.
+ */
 export interface DesktopAgentStore {
-  get(key: 'desktopAgentButton'): unknown;
-  set(key: 'desktopAgentButton', value: boolean): void;
+  get<K extends keyof DesktopAgentConfig>(key: K): DesktopAgentConfig[K];
+  set<K extends keyof DesktopAgentConfig>(key: K, value: Exclude<DesktopAgentConfig[K], undefined>): void;
 }
 
 export interface DesktopAgentBuild {
@@ -24,6 +36,20 @@ export function isDesktopAgentOn(store: DesktopAgentStore, platform: NodeJS.Plat
   if (platform !== 'darwin') return false;
   const stored = store.get('desktopAgentButton');
   return typeof stored === 'boolean' ? stored : desktopAgentDefault(build);
+}
+
+/** This build, for the switch's default. */
+export const thisBuild = (): DesktopAgentBuild => ({ isPackaged: app.isPackaged, isSeparateInstance: IS_SEPARATE_INSTANCE });
+
+/** Whether the desktop button is on for this Mac and build. */
+export function desktopAgentOn(store: DesktopAgentStore): boolean {
+  return isDesktopAgentOn(store, process.platform, thisBuild());
+}
+
+/** The panel's stored shortcut, or null for none. */
+export function storedShortcut(store: DesktopAgentStore): string | null {
+  const value = store.get('desktopAgentShortcut');
+  return typeof value === 'string' && value ? value : null;
 }
 
 /** What Settings shows: whether the switch exists on this platform, and its position. */

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { app, autoUpdater as squirrel, dialog } from 'electron';
+import { app, autoUpdater as squirrel, dialog, net } from 'electron';
 import Store from 'electron-store';
 import { autoUpdater } from 'electron-updater';
 import type { UpdateSnapshot } from '../../../shared/types/updates';
@@ -11,16 +11,11 @@ import { handle } from '../../ipc';
 import { persistDebugLog, serializeError } from '../../persistDebugLog';
 import { broadcast } from '../windows';
 import { runningWork } from '../runningWork';
-import { decryptFromBase64, encryptToBase64 } from '../secrets/osEncryption';
 import { removeLegacyUpdateFiles } from './legacyUpdateFiles';
 import { readShipItStatus } from './shipItStatus';
-import { compareVersions } from './updateFeed';
-import {
-  UpdateService,
-  type FeedKey,
-  type UpdateStore,
-  type UpdateStoreShape,
-} from './UpdateService';
+import { storedFeedKey } from './feedKey';
+import { UpdateService, type AppUpdater, type UpdateStoreShape } from './UpdateService';
+import { WindowsUpdater } from './windowsUpdater';
 import { APP_ID, APP_NAME } from '../../../shared/buildIdentity';
 
 declare const __BOUNDARY_UPDATE_FEED_URL__: string | undefined;
@@ -33,8 +28,13 @@ interface UpdatesFileShape extends UpdateStoreShape {
 let service: UpdateService | null = null;
 let settings: Store<UpdatesFileShape> | null = null;
 
+/** The platforms with an update path: Squirrel.Mac through electron-updater, and Squirrel.Windows. */
+function updatePlatform(): 'darwin' | 'win32' | null {
+  return process.platform === 'darwin' || process.platform === 'win32' ? process.platform : null;
+}
+
 function buildFeedBase(): string {
-  if (!app.isPackaged || process.platform !== 'darwin') return '';
+  if (!app.isPackaged || !updatePlatform()) return '';
   return typeof __BOUNDARY_UPDATE_FEED_URL__ === 'string' ? __BOUNDARY_UPDATE_FEED_URL__ : '';
 }
 
@@ -53,29 +53,6 @@ function configureUpdater(feedBase: string): void {
   autoUpdater.setFeedURL({ provider: 'generic', url: feedBase });
 }
 
-function storedFeedKey(store: Store<UpdatesFileShape>): FeedKey {
-  return {
-    stored: () => Boolean(store.get('feedKey')),
-    read: async () => {
-      const encrypted = store.get('feedKey');
-      if (!encrypted) return null;
-      try {
-        return await decryptFromBase64(encrypted, (next) => store.set('feedKey', next));
-      } catch (error) {
-        persistDebugLog('updates', 'update key unreadable', serializeError(error));
-        return null;
-      }
-    },
-    write: async (key) => store.set('feedKey', await encryptToBase64(key)),
-  };
-}
-
-/** The stored update key, or null before the handlers are registered. For masking only. */
-export async function storedUpdateFeedKey(): Promise<string | null> {
-  return settings ? storedFeedKey(settings).read() : null;
-}
-
-/** Hand over to Squirrel. If it refuses, quit normally: the stack has already stopped. */
 /** The update state now; null until the handlers are registered. */
 export function currentUpdateSnapshot(): UpdateSnapshot | null {
   return service?.snapshot() ?? null;
@@ -86,6 +63,7 @@ export function closeUpdatedCard(): void {
   service?.closeUpdated();
 }
 
+/** Hand over to Squirrel. If it refuses, quit normally: the stack has already stopped. */
 export function quitAndInstallUpdate(): void {
   try {
     squirrel.quitAndInstall();
@@ -103,20 +81,37 @@ export function registerUpdateHandlers(
   let ready = false;
   settings = store;
   const feedBase = buildFeedBase();
-  configureUpdater(feedBase);
+  const platform = updatePlatform() ?? 'darwin';
+  const feedKey =
+    typeof __BOUNDARY_UPDATE_KEY_REQUIRED__ === 'boolean' && __BOUNDARY_UPDATE_KEY_REQUIRED__
+      ? storedFeedKey(store)
+      : undefined;
+  let updater: AppUpdater;
+  if (platform === 'win32') {
+    updater = new WindowsUpdater({
+      currentVersion: app.getVersion(),
+      feedBase,
+      readKey: async () => (await feedKey?.read()) ?? null,
+      squirrel,
+      fetch: (url, init) => net.fetch(url, init),
+    });
+  } else {
+    configureUpdater(feedBase);
+    updater = autoUpdater;
+  }
   const updates = new UpdateService({
     currentVersion: app.getVersion(),
     stackVersion: SOVEREIGN_AGENT_STACK_VERSION,
+    platform,
     arch: process.arch,
     feedBase,
-    inApplications: () => app.isInApplicationsFolder(),
-    feedKey:
-      typeof __BOUNDARY_UPDATE_KEY_REQUIRED__ === 'boolean' && __BOUNDARY_UPDATE_KEY_REQUIRED__
-        ? storedFeedKey(store)
-        : undefined,
-    updater: autoUpdater,
+    // Windows builds install through Setup.exe into Squirrel's own folder, so there is no
+    // Applications move to offer.
+    inApplications: () => platform === 'win32' || app.isInApplicationsFolder(),
+    feedKey,
+    updater,
     squirrel,
-    store: store as unknown as UpdateStore,
+    store,
     runningWork,
     installAndRestart,
     onChange: (snapshot) => {
@@ -204,7 +199,8 @@ export async function startUpdates(): Promise<void> {
       persistDebugLog('updates', 'move to Applications failed', serializeError(error));
     });
   }
-  service.start();
+  // On the launch right after install, Squirrel.Windows holds a lock and its update requests fail.
+  service.start({ checkNow: !process.argv.includes('--squirrel-firstrun') });
 }
 
 /** The Boundary menu's update item. The renderer runs the running-work check for a restart. */
@@ -219,18 +215,4 @@ export function updateMenuItem(): { label: string; click: () => void } {
       broadcast('updates:open');
     },
   };
-}
-
-/**
- * Record the highest version that has opened this data, so a later build can refuse to run on
- * data newer than it understands. A version that was never recorded can't be checked.
- */
-export function recordDataVersion(
-  store: { get: (key: 'dataVersion') => unknown; set: (key: 'dataVersion', value: string) => void },
-  version: string
-): void {
-  const recorded = store.get('dataVersion');
-  if (typeof recorded !== 'string' || (compareVersions(version, recorded) ?? 0) > 0) {
-    store.set('dataVersion', version);
-  }
 }

@@ -9,7 +9,7 @@ vi.mock('../../assistant/calendar/calendarStore', () => ({ decryptCalendarPasswo
 vi.mock('../../hostBridge/hostBridgeStore', () => ({ storedHostBridgeTokens: vi.fn() }));
 vi.mock('../../inference/confidential/confidentialStore', () => ({}));
 vi.mock('../../onboarding/OpenAiOnboardingStore', () => ({ storedApiKeys: vi.fn() }));
-vi.mock('../../updates/ipcHandlers', () => ({}));
+vi.mock('../../updates/feedKey', () => ({}));
 
 const { storedSecretValues } = await import('../storedSecrets');
 

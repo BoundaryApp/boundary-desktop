@@ -6,8 +6,10 @@ import type {
   HermesMentionRecord,
 } from '../../../shared/types/hermesChat';
 import { errorText } from '../../components/ui/use-sheet-action';
+import { useChatListRefresh } from './chatListRefresh';
 import type { ChatScreenSnapshot } from './chatScreenCache';
-import type { ChatIds, SameChat } from './useChatIds';
+import type { ChatIds } from './useChatIds';
+import type { SameChat } from './useOpenChatIds';
 
 /**
  * IPC always hands back fresh objects, so a refresh with unchanged data would
@@ -34,18 +36,6 @@ export function keepOpenThread(
   const open = prev.find((t) => t.id === openId);
   return open ? [open, ...next] : next;
 }
-
-/** Hermes sends sessions.changed in bursts during a reply; list once the burst settles. */
-const SESSIONS_CHANGED_DEBOUNCE_MS = 400;
-
-/**
- * Backstop for chat-list changes that raise no sessions.changed: chats made or renamed in
- * WebUI, which main notices only when a list finds its WebUI copy stale (it then sends
- * sessions-changed itself if anything differs), and a gateway that reconnected without
- * telling the renderer. Agents, rooms and mentions change only through Boundary or a turn,
- * which both raise sessions.changed, so the poll lists chats alone.
- */
-export const CHAT_LIST_FALLBACK_POLL_MS = 60_000;
 
 type AgentsListResult = Awaited<ReturnType<typeof window.electronAPI.agents.list>>;
 
@@ -160,39 +150,21 @@ export function useChatLists(
     void loadLists({ land: true });
   }, [loadLists]);
 
-  // Main forwards Hermes's sessions.changed, and sends its own when its WebUI copy changed.
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const unsub = window.electronAPI.hermesChat.onSessionsChanged(() => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => void loadLists(), SESSIONS_CHANGED_DEBOUNCE_MS);
-    });
-    return () => {
-      unsub();
-      if (timer) clearTimeout(timer);
-    };
+  const reloadLists = useCallback((): void => {
+    void loadLists();
   }, [loadLists]);
-
-  // Main sends this when an agent's name changed outside the chat screen.
-  useEffect(
-    () =>
-      window.electronAPI.agents.onChanged(() => {
-        void refreshAgents();
-      }),
-    [refreshAgents]
-  );
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      void window.electronAPI.hermesChat
-        .listThreads()
-        .then((result) => {
-          if (result.success) applyThreads(result.threads);
-        })
-        .catch((): undefined => undefined);
-    }, CHAT_LIST_FALLBACK_POLL_MS);
-    return () => clearInterval(timer);
+  const reloadAgents = useCallback((): void => {
+    void refreshAgents();
+  }, [refreshAgents]);
+  const reloadThreads = useCallback(() => {
+    void window.electronAPI.hermesChat
+      .listThreads()
+      .then((result) => {
+        if (result.success) applyThreads(result.threads);
+      })
+      .catch((): undefined => undefined);
   }, [applyThreads]);
+  useChatListRefresh({ reloadLists, reloadAgents, reloadThreads });
 
   // Replies counted on the rail: unseen, and newer than the last time Mentions was opened.
   const [mentionsMarkedAt, setMentionsMarkedAt] = useState(0);

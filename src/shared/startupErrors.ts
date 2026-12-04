@@ -7,6 +7,7 @@ import { APP_NAME } from './buildIdentity';
 export type StartupErrorKind =
   | 'disk'
   | 'port'
+  | 'address-pools'
   | 'runtime'
   | 'rate-limit'
   | 'download'
@@ -33,7 +34,29 @@ interface Rule {
   test: RegExp;
   title: string;
   /** `null` uses the raw message, for errors already written for users. */
-  body: string | null;
+  body: string | null | ((message: string) => string);
+}
+
+/**
+ * Docker's and Podman's errors when every subnet in the engine's address pools is taken, so a
+ * new network can't be created. Docker's has no other cause.
+ */
+export const ADDRESS_POOLS_EXHAUSTED =
+  /all predefined address pools have been fully subnetted|could not find free subnet from subnet pools/i;
+
+/** Starts the line the main process adds to that error naming projects with unused networks. */
+export const UNUSED_NETWORK_PROJECTS_LABEL = 'Compose projects with unused networks: ';
+
+function addressPoolsBody(message: string): string {
+  if (/could not find free subnet/i.test(message)) {
+    return 'Podman gives each network its own range of addresses, and every range is taken. Remove networks you no longer use with podman network prune, then try again.';
+  }
+  const line = message.split('\n').find((l) => l.startsWith(UNUSED_NETWORK_PROJECTS_LABEL));
+  const projects = line ? line.slice(UNUSED_NETWORK_PROJECTS_LABEL.length).trim() : '';
+  const remove = projects
+    ? `These Compose projects have networks that no running container uses: ${projects}. For each one you don’t need running, docker compose -p <name> down removes its containers and networks and keeps its volumes.`
+    : 'For Compose projects you don’t need running, docker compose down in the project’s folder removes its containers and networks and keeps its volumes.';
+  return `Docker gives each Compose project its own network, and a stopped project keeps its network, so Docker has no addresses left for a new one. ${remove} Or add address pools under default-address-pools in Docker Desktop’s Settings, Docker Engine. Then try again.`;
 }
 
 // First match wins, so specific causes come before the wrappers that carry them
@@ -44,6 +67,12 @@ const RULES: Rule[] = [
     test: /no space left on device|ENOSPC/i,
     title: 'This Mac is out of disk space',
     body: 'Your tools need room for their downloads. Free up some space, then try again.',
+  },
+  {
+    kind: 'address-pools',
+    test: ADDRESS_POOLS_EXHAUSTED,
+    title: 'The container engine has run out of network addresses',
+    body: addressPoolsBody,
   },
   {
     kind: 'runtime',
@@ -142,5 +171,6 @@ export function describeStartupError(raw: string | null | undefined): StartupErr
       body: 'Something went wrong while starting your tools. Try again, and if it fails the same way, the details show what happened.',
     };
   }
-  return { kind: rule.kind, title: rule.title, body: rule.body ?? message };
+  const body = typeof rule.body === 'function' ? rule.body(message) : (rule.body ?? message);
+  return { kind: rule.kind, title: rule.title, body };
 }

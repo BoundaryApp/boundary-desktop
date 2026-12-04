@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { APP_NAME } from '../shared/buildIdentity';
+import { errorText } from '../shared/utils/errorText';
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const KEEP_BYTES = 1024 * 1024;
@@ -200,7 +201,7 @@ export function readDebugLogTail(maxBytes = 256_000): { path: string; contents: 
   } catch (error) {
     return {
       path: filePath,
-      contents: `Log not readable yet: ${error instanceof Error ? error.message : String(error)}`,
+      contents: `Log not readable yet: ${errorText(error)}`,
     };
   }
 }

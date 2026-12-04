@@ -94,11 +94,39 @@ export type AssistantStackServiceProgressState =
   | 'done'
   | 'error';
 
+/**
+ * What a service card is doing, set wherever its text is written. Code decides from this, never
+ * from `statusText`, which is for display only (`isServiceCardActive`, assistantStackLifecycle.ts).
+ * `working` is a step with no finer name (a compose line the lifecycle doesn't classify).
+ */
+export type AssistantStackServicePhase =
+  | 'idle'
+  | 'queued'
+  | 'cached'
+  | 'waiting'
+  | 'waitingToStart'
+  | 'pulling'
+  | 'pulled'
+  | 'creating'
+  | 'created'
+  | 'starting'
+  | 'started'
+  | 'configuring'
+  | 'health'
+  | 'healthy'
+  | 'ready'
+  | 'stopping'
+  | 'stopped'
+  | 'working'
+  | 'failed';
+
 export interface AssistantStackServiceProgress {
   id: string;
   containerName: string;
   title: string;
   state: AssistantStackServiceProgressState;
+  phase: AssistantStackServicePhase;
+  /** For display only; see `phase`. */
   statusText: string;
   /** 0–1 fill for left-to-right progress UI. */
   progress: number;
@@ -124,6 +152,8 @@ export type AssistantStackLifecycleStage =
   | 'ready'
   | 'error';
 
+export type AssistantStackErrorKind = 'remote' | 'engine';
+
 export interface AssistantStackLifecycleSnapshot {
   phase: AssistantStackLifecyclePhase;
   /** Current coarse stage within starting/ready/error. */
@@ -135,8 +165,56 @@ export interface AssistantStackLifecycleSnapshot {
   message?: string;
   services: AssistantStackServiceProgress[];
   error?: string;
+  /**
+   * What kind of failure `error` is, when the start-up screen offers more than **Try again** for
+   * it: `remote` for a stack on another computer that couldn't be opened or didn't answer,
+   * `engine` for a container engine on this computer that couldn't start.
+   */
+  errorKind?: AssistantStackErrorKind;
   /** Image bytes pulled so far in this start (ADR 0029); absent until a pull reports sizes. */
   download?: StartupDownload;
   /** This start's milestones and what earlier starts took (ADR 0029); set while starting. */
   startTiming?: StartTiming;
+  /**
+   * Set while `ready` when the connection to a stack on another computer dropped and Boundary is
+   * reconnecting. `reason` is why the last attempt failed (an SSH stack selection failure), null
+   * before the first.
+   */
+  link?: AssistantStackLinkGap;
 }
+
+/** A dropped connection to a stack on another computer, while Boundary reconnects. */
+export interface AssistantStackLinkGap {
+  state: 'reconnecting';
+  /** `user@host`, as the stack location names it. */
+  host: string;
+  /** When the connection dropped (ms since the epoch). */
+  since: number;
+  attempts: number;
+  reason: string | null;
+}
+
+/** One entry an upgrade hook reported (`needs_user` or `notice` in the stack's `upgrades/lib.sh`). */
+export interface StackUpgradeMessage {
+  message: string;
+  /** The release whose upgrade hook reported it. */
+  version: string;
+}
+
+/** A `needs_user` entry; `id` is the hook's name for it, such as `twenty-crm-init`. */
+export interface StackUpgradeNeed extends StackUpgradeMessage {
+  id: string;
+}
+
+/** What the stack's upgrade hooks left for the user after the last pin move on this computer. */
+export interface LocalStackUpgradeResult {
+  from: string;
+  to: string;
+  /** ISO time the hooks finished. */
+  at: string;
+  needsUser: StackUpgradeNeed[];
+  notices: StackUpgradeMessage[];
+}
+
+/** The `needs_user` id Boundary can act on: v0.3.18's `crm init --rotate` after Twenty v2.60.3. */
+export const TWENTY_CRM_INIT_NEED = 'twenty-crm-init';

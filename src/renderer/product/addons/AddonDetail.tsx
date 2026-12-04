@@ -25,7 +25,8 @@ import { PendingRestartBar } from './PendingRestartBar';
 import { TwentyConnectSheet } from './TwentyConnectSheet';
 import { TwentyMoveSteps } from './TwentyMoveSteps';
 import { TwentySetupPaths } from './TwentySetupPaths';
-import { TwentyWorkspaces } from './TwentyWorkspaces';
+import { TwentyFromYourCircles, TwentyWorkspaces } from './TwentyWorkspaces';
+import { clearTwentyRequest } from './twentyNavigation';
 import { startAddonInstall, useAddonInstall, useAddonListing, useRestartWhenIdle } from './useAddons';
 import {
   agentName,
@@ -97,6 +98,10 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
   const [dialog, setDialog] = useState<Dialog>(null);
   const { busy, error, act } = useAddonActions(id, reloadTwenty, () => setDialog(null));
   const [connecting, setConnecting] = useState(false);
+  // What a link from a Circle asked for and no row took is dropped on leaving the page.
+  useEffect(() => clearTwentyRequest, []);
+  // A hosted workspace being connected again to add a key (ADR 0072 §4).
+  const [replacing, setReplacing] = useState<{ slug: string; url: string; access: TwentyAccess } | null>(null);
   const [runHere, setRunHere] = useState(false);
   // An install that makes room, waiting for agent work to finish (ADR 0055 §3).
   const [queued, setQueued] = useState<{ access?: TwentyAccess } | null>(null);
@@ -212,6 +217,10 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
                 onConnect={() => setConnecting(true)}
                 onTurnOn={() => install()}
                 onRunHere={() => setRunHere(true)}
+                onAddKey={(workspace) => {
+                  setReplacing({ slug: workspace.slug, url: workspace.url, access: workspace.access });
+                  setConnecting(true);
+                }}
               />
               {listing.installed && hosted.length && !moveHidden ? (
                 <TwentyMoveSteps
@@ -256,7 +265,10 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
               ) : null}
             </>
           ) : loaded ? (
-            <FitOrStackDown listing={listing} down={down} />
+            <>
+              <TwentyFromYourCircles workspaces={[]} />
+              <FitOrStackDown listing={listing} down={down} />
+            </>
           ) : null}
         </div>
         <div className="flex flex-col gap-4">
@@ -291,7 +303,11 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
       <TwentyConnectSheet
         open={connecting}
         existing={(workspaces ?? []).map((w) => w.slug)}
-        onClose={() => setConnecting(false)}
+        replacing={replacing ?? undefined}
+        onClose={() => {
+          setConnecting(false);
+          setReplacing(null);
+        }}
       />
     </div>
   );

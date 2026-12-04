@@ -19,10 +19,12 @@ import { dropWipedCircleReferences } from '../migrations/circleReferences';
 import { runMigrations } from '../migrations/runner';
 
 const circles = vi.hoisted(() => ({ kept: new Set<string>(), trusted: new Set<string>() }));
-vi.mock('../services/circles/circlesStore', () => ({
+vi.mock('../../../packages/circles/src/main/circlesStore', () => ({
   circlesKeptByWipe: () => circles.kept,
   getProviderSettings: () => Object.fromEntries([...circles.trusted].map((id) => [id, { trusted: true }])),
 }));
+// Production code imports Circles through its entry; expose the mocks above through it.
+vi.mock('@boundary/circles/main', async () => ({ ...(await import('../../../packages/circles/src/main/circlesStore')) }));
 vi.mock('../migrations/hermesAgentsStores', () => ({ dropChatFallbacksInEveryStore: vi.fn() }));
 
 const WIPED = 'a'.repeat(64);

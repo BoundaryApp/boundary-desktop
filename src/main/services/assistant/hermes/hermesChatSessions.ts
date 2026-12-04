@@ -1,3 +1,4 @@
+import { noteTurnGated } from './hermesTurnWaiter';
 import { createHash, randomUUID } from 'node:crypto';
 import type { WebContents } from 'electron';
 import type {
@@ -93,7 +94,7 @@ import {
   getSessionSpeakers,
   getStoredAgent,
   listStoredAgents,
-  migrateSessionInference,
+  moveSessionRecords,
   getSessionProjectId,
   copySessionInference,
   getSessionBranch,
@@ -162,6 +163,7 @@ import { TURN_QUIET_MS } from './turnQuiet';
 import { persistDebugLog } from '../../../persistDebugLog';
 import { CLIENT_CONTEXT_MAX_CHARS } from '../../../../shared/assistantStackConstants';
 import { logPostWithoutTurn, logTurnGate, startTurnLog, turnOutcome, type TurnLogFields } from './hermesTurnLog';
+import { errorText } from '../../../../shared/utils/errorText';
 
 const CONTINUE_UNSUPPORTED_MESSAGE =
   'Continue needs the local assistant stack, and is not available in channels.';
@@ -276,6 +278,7 @@ async function gateResolvedInference(
     blocked: !ready.ok,
   });
   if (ready.ok === true) return { blocked: null, restarted, resolved: ready.resolved };
+  if (ready.errorCode) noteTurnGated({ sessionId, errorCode: ready.errorCode });
   return {
     restarted,
     blocked: {
@@ -1062,7 +1065,7 @@ async function listHermesChatThreadsOnce(): Promise<HermesChatListThreadsResult>
         })
         .catch((err: unknown): null => {
           timing.gatewayMs = since(fetched);
-          timing.gatewayError = err instanceof Error ? err.message : String(err);
+          timing.gatewayError = errorText(err);
           return null;
         }),
       webuiSessionsForList(timing),
@@ -1112,7 +1115,7 @@ async function listHermesChatThreadsOnce(): Promise<HermesChatListThreadsResult>
     return { success: true, threads };
   } catch (err) {
     // Gateway and WebUI failures are caught above, so this is a bug in Boundary's own code.
-    return { success: false, threads: [], error: err instanceof Error ? err.message : String(err) };
+    return { success: false, threads: [], error: errorText(err) };
   }
 }
 
@@ -1345,7 +1348,7 @@ export async function openAgentDm(
 
 /** Why a send failed when the gateway couldn't be reached or failed mid-turn (decision D3). */
 function unreachableError(agentSlug: string, err: unknown): string {
-  const reason = err instanceof Error ? err.message : String(err);
+  const reason = errorText(err);
   if (agentSlug === BUILTIN_ASSISTANT_SLUG) {
     return `Couldn't reach the assistant stack: ${reason}. Check that it is running, then retry.`;
   }
@@ -1372,7 +1375,7 @@ async function isMissingSession(sessionId: string, agentSlug: string): Promise<b
 }
 
 function isSessionNotFound(err: unknown): boolean {
-  return /not found/i.test(err instanceof Error ? err.message : String(err));
+  return /not found/i.test(errorText(err));
 }
 
 /** Carries what Boundary keeps about a session over to the runtime id it resumed as. */
@@ -1384,7 +1387,7 @@ function moveToResumedSession(fromId: string, toId: string, agentSlug: string): 
     rememberThread({ ...prev, id: toId, agentSlug });
   }
   setSessionAgentSlug(toId, getSessionAgentSlug(fromId) ?? agentSlug);
-  migrateSessionInference(fromId, toId);
+  moveSessionRecords(fromId, toId);
   // A room keeps its stored id; the runtime id is linked so it still resolves.
   const room = resolveChannel(fromId);
   if (room) {
@@ -1393,6 +1396,42 @@ function moveToResumedSession(fromId: string, toId: string, agentSlug: string): 
     if (storedId !== room.sessionId) moveChannelSession(room, storedId);
   }
   webuiOnlyThreadIds.delete(fromId);
+}
+
+/** A replaced chat's title, unless it never had a real one. */
+function keptTitle(prev: HermesChatThreadSummary | undefined, messages: HermesChatMessage[]): string {
+  return prev?.title && prev.title !== 'New chat' ? prev.title : titleFromMessages(messages);
+}
+
+/**
+ * Start a session that takes over from `previousId` (a placeholder DM, or one Hermes never
+ * stored): it inherits the agent, every per-session record and, when `previousId` was the DM,
+ * the DM pointer. The caller has already dropped `previousId`'s thread entry.
+ */
+async function adoptNewSession(opts: {
+  previousId: string;
+  agentSlug: string;
+  profile: string | null;
+  voice: { context?: string | null };
+  title: string;
+}): Promise<string> {
+  const { previousId, agentSlug, profile, voice, title } = opts;
+  const sessionId = await getHermesGatewaySession().createSessionWithSeed({
+    ...newSessionOpts(agentSlug, profile, previousId),
+    ...voice,
+  });
+  setSessionAgentSlug(sessionId, agentSlug);
+  moveSessionRecords(previousId, sessionId);
+  const kind = claimNewSession(agentSlug, sessionId, previousId);
+  rememberThread({
+    id: sessionId,
+    title,
+    updatedAt: new Date().toISOString(),
+    source: 'boundary',
+    agentSlug,
+    kind,
+  });
+  return sessionId;
 }
 
 /**
@@ -1418,6 +1457,9 @@ async function reviveSession(
     revived = resumed.sessionId;
   } catch (err) {
     if (resolveChannel(sessionId) || !isSessionNotFound(err)) throw err;
+    // Not adoptNewSession: the revived session goes through moveToResumedSession below, as a
+    // real resume does, which moves the records and keeps the chat's thread entry (title and
+    // all) under the new id, and also relinks a room.
     revived = await gateway.createSessionWithSeed({ ...newSessionOpts(agentSlug, profile, sessionId), ...voice });
     const projectId = getSessionProjectId(sessionId);
     if (projectId !== undefined) setConversationProjectId([revived], projectId);
@@ -1592,7 +1634,7 @@ async function readHermesChatHistory(sessionId: string): Promise<HermesChatHisto
     return {
       success: false,
       messages: [],
-      error: err instanceof Error ? err.message : String(err),
+      error: errorText(err),
     };
   }
 }
@@ -1607,7 +1649,7 @@ export async function getHermesChatContextBreakdown(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: errorText(err),
     };
   }
 }
@@ -1823,28 +1865,11 @@ async function startChatTurn(
         kind: claimNewSession(agentSlug, sessionId),
       });
     } else if (dmPlaceholderIds.has(sessionId)) {
-      const prev = localThreads.get(sessionId);
       const previousId = sessionId;
-      dmPlaceholderIds.delete(sessionId);
-      localThreads.delete(sessionId);
-      sessionId = await gateway.createSessionWithSeed({
-        ...newSessionOpts(agentSlug, profile, previousId),
-        ...voice,
-      });
-      setSessionAgentSlug(sessionId, agentSlug);
-      migrateSessionInference(previousId, sessionId);
-      const kind = claimNewSession(agentSlug, sessionId, previousId);
-      rememberThread({
-        id: sessionId,
-        title:
-          prev?.title === 'New chat' || !prev
-            ? titleFromMessages(payload.messages)
-            : prev.title,
-        updatedAt: new Date().toISOString(),
-        source: 'boundary',
-        agentSlug,
-        kind,
-      });
+      const title = keptTitle(localThreads.get(previousId), payload.messages);
+      dmPlaceholderIds.delete(previousId);
+      localThreads.delete(previousId);
+      sessionId = await adoptNewSession({ previousId, agentSlug, profile, voice, title });
     } else {
       // Resume cold / WebUI-origin sessions before the first in-app turn.
       let resumedOk = false;
@@ -1880,7 +1905,7 @@ async function startChatTurn(
             /* fall through */
           }
         }
-        if (!resumedOk && room && /not found/i.test(err instanceof Error ? err.message : String(err))) {
+        if (!resumedOk && room && /not found/i.test(errorText(err))) {
           const runtimeId = await gateway.createSessionWithSeed({
             title: `#${room.slug}`,
             profile: null,
@@ -1899,11 +1924,7 @@ async function startChatTurn(
         if (isWebuiOnly) {
           // Seed a new gateway session from WebUI transcript.
           // Current user turn is submitted via prompt.submit — omit it from seed.
-          const prev = localThreads.get(sessionId);
-          const title =
-            prev?.title && prev.title !== 'New chat'
-              ? prev.title
-              : titleFromMessages(payload.messages);
+          const title = keptTitle(localThreads.get(sessionId), payload.messages);
           const newId = await gateway.createSessionWithSeed({
             title,
             messages: prior,
@@ -1913,7 +1934,7 @@ async function startChatTurn(
           webuiOnlyThreadIds.delete(sessionId);
           localThreads.delete(sessionId);
           setSessionAgentSlug(newId, agentSlug);
-          migrateSessionInference(sessionId, newId);
+          moveSessionRecords(sessionId, newId);
           sessionId = newId;
           rememberThread({
             id: sessionId,
@@ -1930,28 +1951,11 @@ async function startChatTurn(
         ) {
           // Hermes has no such session (an empty DM or failed chat it never stored): start a new
           // one in the agent's profile instead of sending into nothing. It takes over as the DM.
-          const prev = localThreads.get(sessionId);
           const previousId = sessionId;
+          const title = keptTitle(localThreads.get(previousId), payload.messages);
           localThreads.delete(previousId);
           dropUnlistedChat(previousId);
-          sessionId = await gateway.createSessionWithSeed({
-            ...newSessionOpts(agentSlug, profile, previousId),
-            ...voice,
-          });
-          setSessionAgentSlug(sessionId, agentSlug);
-          migrateSessionInference(previousId, sessionId);
-          const kind = claimNewSession(agentSlug, sessionId, previousId);
-          rememberThread({
-            id: sessionId,
-            title:
-              prev?.title && prev.title !== 'New chat'
-                ? prev.title
-                : titleFromMessages(payload.messages),
-            updatedAt: new Date().toISOString(),
-            source: 'boundary',
-            agentSlug,
-            kind,
-          });
+          sessionId = await adoptNewSession({ previousId, agentSlug, profile, voice, title });
         } else if (!localThreads.has(sessionId)) {
           // A chat the list already knows keeps its stored agent.
           setSessionAgentSlug(sessionId, agentSlug);

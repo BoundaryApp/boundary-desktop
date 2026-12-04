@@ -16,6 +16,7 @@ export default defineConfig({
     setupFiles: [
       'src/main/services/__tests__/electron-mock-setup.ts',
       'src/main/services/assistant/__tests__/stack-setup.ts',
+      'packages/circles/src/main/__tests__/hostSetup.ts',
     ],
     testTimeout: 60_000,
     hookTimeout: 60_000,

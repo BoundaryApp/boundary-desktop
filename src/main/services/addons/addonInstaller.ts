@@ -137,7 +137,7 @@ const COMPOSE_TIMEOUT_MS = 300_000;
 const PS_TIMEOUT_MS = 30_000;
 const CONFIGURE_TIMEOUT_MS = 120_000;
 /** `addon.sh enable` pulls Twenty's images on a first Get, so it gets the download's limit. */
-const ENABLE_TIMEOUT_MS = 1_800_000;
+export const ADDON_ENABLE_TIMEOUT_MS = 1_800_000;
 const DISABLE_TIMEOUT_MS = 600_000;
 const TURN_OFF_TEXT = 'Turn off this Mac’s Twenty: agents drop crm-main';
 const REMOVE_TEXT = 'Remove this Mac’s Twenty: agents drop crm-main';
@@ -333,7 +333,7 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
     const hosted = await hasActiveHostedWorkspaces(deps.files);
     const outcome = await deps.addonScript([hosted ? 'enable' : 'disable', plan.scriptId, '--json'], {
       env: hosted ? await ownerEnv() : undefined,
-      timeoutMs: hosted ? ENABLE_TIMEOUT_MS : DISABLE_TIMEOUT_MS,
+      timeoutMs: hosted ? ADDON_ENABLE_TIMEOUT_MS : DISABLE_TIMEOUT_MS,
     });
     if (outcome.kind === 'done') return;
     throw new StepFailed(step, `${plan.entry.name} didn’t turn off: ${outcomeText(outcome)}`, outcome.logTail);
@@ -394,7 +394,7 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
     const pullBytes = pullByteTotals();
     const outcome = await deps.addonScript(['enable', plan.scriptId, '--reinit', '--json'], {
       env: await ownerEnv(),
-      timeoutMs: ENABLE_TIMEOUT_MS,
+      timeoutMs: ADDON_ENABLE_TIMEOUT_MS,
       signal,
       onLine: (line) => {
         if (line.phase === 'pull') {
@@ -661,7 +661,7 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
         // `up -d --wait` inside enable returns once the services report healthy.
         const outcome = await deps.addonScript(['enable', plan.scriptId, '--json'], {
           env: await ownerEnv(),
-          timeoutMs: ENABLE_TIMEOUT_MS,
+          timeoutMs: ADDON_ENABLE_TIMEOUT_MS,
         });
         if (outcome.kind !== 'done') throw new Error(enableFailure(plan, outcome));
         await reloadAndClear();

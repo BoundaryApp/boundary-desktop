@@ -795,6 +795,30 @@ export class HermesGatewaySession {
     };
   }
 
+  /**
+   * Deletes a stored session and its transcript. Hermes refuses while the session is live on
+   * this connection, so a live runtime session is closed first. The close is best-effort: a
+   * runtime id Hermes no longer has (after a restart, say) mustn't stop the delete, which then
+   * says whether the session is still live. Takes a runtime or stored id. A Hermes refusal of
+   * the delete is thrown as its `JsonRpcGatewayError`.
+   */
+  async deleteSession(sessionId: string): Promise<void> {
+    const client = await this.ensureConnected();
+    const stored = this.storedSessionId(sessionId);
+    const runtime = this.runtimeSessionId(stored);
+    if (runtime) {
+      try {
+        await client.request('session.close', { session_id: runtime });
+      } catch (err) {
+        console.warn('[hermesGatewaySession] session.close before delete failed', err);
+      }
+    }
+    await client.request('session.delete', { session_id: stored });
+    for (const [runtimeId, storedId] of [...this.storedIds]) {
+      if (storedId === stored) this.storedIds.delete(runtimeId);
+    }
+  }
+
   /** Delete the project's database row. Files under /opt/projects stay (ADR 0067 §2.5). */
   async deleteProject(id: string): Promise<void> {
     const client = await this.ensureConnected();

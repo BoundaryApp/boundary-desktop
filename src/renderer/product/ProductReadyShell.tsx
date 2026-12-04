@@ -1,4 +1,4 @@
-import React, { Profiler, useEffect, useState } from 'react';
+import React, { Profiler, useEffect, useState, useRef } from 'react';
 import type { AppCommand } from '../../shared/appCommands';
 import { dispatchAppCommand, useAppCommand, useAppShortcuts } from './useAppShortcuts';
 import { ProductIconRail } from './ProductIconRail';
@@ -6,13 +6,17 @@ import { destinationFor, destinationForCommand, type ProductDestination } from '
 import { ProductSettingsScreen } from './ProductSettingsScreen';
 import { SettingsSheet } from './SettingsSheet';
 import { UpdateCard } from './updates';
-import { CircleOfferAlerts } from './circles/CircleOfferAlerts';
-import { PlacedCallBar } from './circles/calls/PlacedCallBar';
-import { RingCards } from './circles/calls/RingCards';
+import {
+  CircleOfferAlerts,
+  PlacedCallBar,
+  RingCards,
+  useCallCheck,
+  useCircleNotificationClicks,
+} from './circles';
 import { AddonStoppedAlerts } from './addons/AddonStoppedAlert';
+import { StackLinkCallout } from './StackLinkCallout';
 import { useOpenInferenceRequests } from './inference/inferenceNavigation';
-import { useCallCheck } from './circles/useCallCheck';
-import { useCircleNotificationClicks } from './circles/useCircleViewing';
+import { useTwentyRequest } from './addons/twentyNavigation';
 import { ChatRuntimeHost } from './chat/chatRuntimeHost';
 import { WhatsNewScreen } from './whatsNew/WhatsNewScreen';
 import { GuideScreen } from './whatsNew/GuideScreen';
@@ -100,6 +104,16 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
     if (addConfidentialProvider) setAddProviderRequest((was) => was + 1);
     onNavigate('inference');
   });
+
+  // A link to Twenty's page, such as from a Circle's Shared section: the Services screen opens it.
+  // Only a request made while this shell is mounted moves it, not one from before a remount.
+  const { seq: twentyRequest } = useTwentyRequest();
+  const twentySeen = useRef(twentyRequest);
+  useEffect(() => {
+    if (twentyRequest === twentySeen.current) return;
+    twentySeen.current = twentyRequest;
+    onNavigate('services');
+  }, [twentyRequest]);
 
   useAppCommand((command) => {
     // The report sheet sits above this shell and takes this one itself (BugReportHost).
@@ -197,8 +211,7 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
           <Profiler id={`screen:${view}`} onRender={onReactRender}>
             {main}
           </Profiler>
-          {/* Until the floating window lands (agent window spec phase 3), it opens Chat. */}
-          <AgentButton hidden={!agentButtonShown} onOpen={() => onNavigate('chat')} />
+          <AgentButton hidden={!agentButtonShown} />
         </div>
         <div inert={Boolean(sheetRequest)}>
           <UpdateCard onOpenUpdates={() => openSettings({ tab: 'updates' })} />
@@ -211,7 +224,7 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
         <RingCards />
         {desktopAgent ? <DesktopAgentHost button={<DesktopAgentButton />} panel={<DesktopAgentPanel />} /> : null}
         <div inert={Boolean(sheetRequest)}>
-          <AddonStoppedAlerts />
+          <AddonStoppedAlerts lead={<StackLinkCallout />} />
         </div>
       </div>
     </ChatRuntimeHost>

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OAUTH_LLM_CAPABILITIES } from '../../../../../shared/llmConnectionDefaults';
-import type { PeerModelRef } from '../../../../../shared/types/inferenceChain';
+import type { PeerModelRef } from '@boundary/circles/shared';
 import { clearLastAppliedLlm, setLastAppliedLlm } from '../../AssistantStackStore';
 import { clearOpenAiConfig, saveLlmConnection } from '../../../onboarding/OpenAiOnboardingStore';
 import {
@@ -26,7 +26,7 @@ vi.mock('../../../inference/inferenceRouterService', () => ({
 }));
 
 const circles = { joined: true, offered: true, trusted: true, online: true, private: false };
-vi.mock('../../../circles/circlesService', () => ({
+vi.mock('../../../../../../packages/circles/src/main/circlesService', () => ({
   ensureCirclesStarted: async (): Promise<void> => undefined,
   sharedModelFacts: () => ({
     running: true,
@@ -38,6 +38,11 @@ vi.mock('../../../circles/circlesService', () => ({
     providerTrusted: () => circles.trusted,
     providerPrivate: () => circles.private,
   }),
+}));
+// Production code imports Circles through its entry; expose the mocks above through it.
+vi.mock('@boundary/circles/main', async () => ({
+  ...(await import('../../../../../../packages/circles/src/main/circlesService')),
+  diag: (await vi.importActual<typeof import('../../../../../../packages/circles/src/main/circlesDiagnostics')>('../../../../../../packages/circles/src/main/circlesDiagnostics')).diag,
 }));
 
 let localStack = false;

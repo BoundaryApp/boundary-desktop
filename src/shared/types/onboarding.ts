@@ -1,6 +1,7 @@
 import type { InferenceChainEntry } from './inferenceChain';
 import type { SecretPreview } from './secrets';
 import type { IpcResult } from '../ipc/result';
+import type { CatalogSlotId } from '../providerCatalog';
 
 export type LlmConnectionKind = 'manual' | 'local-llm' | 'oauth' | 'infrastructure';
 export type LlmModelChangePolicy = 'fixed' | 'selectable';
@@ -36,7 +37,8 @@ export interface ListedModel {
   aa?: ListedModelAaBenchmarks;
 }
 
-export type InferenceSlotId = 'local' | 'openrouter' | 'infrastructure';
+/** `provider:<id>` slots are listed by the provider catalog (ADR 0074). */
+export type InferenceSlotId = 'local' | 'openrouter' | 'infrastructure' | CatalogSlotId;
 export type LlmSlotHealth = 'unknown' | 'reachable' | 'unreachable' | 'unauthorized';
 
 export interface LlmSlotStatus {
@@ -97,6 +99,8 @@ export interface SaveLlmConnectionInput {
   capabilities: LlmConnectionCapabilities;
   extraHeaders?: Record<string, string>;
   slot?: InferenceSlotId;
+  /** False leaves the app default empty when none is set, instead of making this slot it. */
+  makeDefault?: boolean;
 }
 
 /** A change to the inference connections, with the status after it. */

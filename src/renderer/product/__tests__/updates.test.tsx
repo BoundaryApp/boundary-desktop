@@ -271,6 +271,84 @@ describe('updates', () => {
     expect(openUpdates).toHaveBeenCalledOnce();
   });
 
+  it('shows what the agent stack upgrade left until it is dismissed', async () => {
+    mockApi({ ...base, phase: 'idle', version: null, summary: [], showCard: false });
+    let ready: (value: boolean) => void = () => undefined;
+    const stack = {
+      getUpgradeResult: vi.fn(async () => ({
+        from: 'v0.3.17',
+        to: 'v0.3.18',
+        at: '2026-11-21T12:00:00.000Z',
+        needsUser: [{ id: 'some-step', message: 'Run make some-step.', version: 'v0.3.18' }],
+        notices: [{ message: 'Hermes Agent is now v0.23.2.', version: 'v0.3.18' }],
+      })),
+      dismissUpgradeResult: vi.fn(async () => undefined),
+      onReady: vi.fn((callback: (value: boolean) => void) => {
+        ready = callback;
+        return (): void => undefined;
+      }),
+    };
+    stubElectronAPI({ assistantStack: stack });
+    await mount(<UpdatesPanel />);
+    expect(screen.getByText('Your tools moved from 0.3.17 to 0.3.18')).toBeTruthy();
+    expect(screen.getByText('Needs you')).toBeTruthy();
+    expect(screen.getByText(/Run make some-step\./)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Update Twenty' })).toBeNull();
+    expect(screen.getByText(/Hermes Agent is now v0\.23\.2\./)).toBeTruthy();
+    // Read again when the stack comes up, since the hooks run during that start.
+    await act(async () => ready(true));
+    expect(stack.getUpgradeResult).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(stack.dismissUpgradeResult).toHaveBeenCalledOnce();
+    expect(screen.queryByText('Your tools moved from 0.3.17 to 0.3.18')).toBeNull();
+  });
+
+  describe('the Twenty needs-you entry', () => {
+    const twentyResult = () => ({
+      from: 'v0.3.17',
+      to: 'v0.3.18',
+      at: '2026-11-21T12:00:00.000Z',
+      needsUser: [{ id: 'twenty-crm-init', message: 'run make crm-init ROTATE=1', version: 'v0.3.18' }],
+      notices: [{ message: 'Hermes Agent is now v0.23.2.', version: 'v0.3.18' }],
+    });
+    const stubStack = (resolveUpgradeNeed: ReturnType<typeof vi.fn>) => {
+      const stack = {
+        getUpgradeResult: vi.fn(async () => twentyResult()),
+        dismissUpgradeResult: vi.fn(async () => undefined),
+        resolveUpgradeNeed,
+        onReady: vi.fn(() => (): void => undefined),
+      };
+      stubElectronAPI({ assistantStack: stack });
+      return stack;
+    };
+
+    it('replaces the make hint with Update Twenty, and drops the entry once it succeeds', async () => {
+      mockApi({ ...base, phase: 'idle', version: null, summary: [], showCard: false });
+      const after = { ...twentyResult(), needsUser: [] as Array<{ id: string; message: string; version: string }> };
+      const stack = stubStack(vi.fn(async () => ({ success: true, result: after })));
+      await mount(<UpdatesPanel />);
+      expect(screen.queryByText(/make crm-init/)).toBeNull();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Update Twenty' }));
+      });
+      expect(stack.resolveUpgradeNeed).toHaveBeenCalledWith('twenty-crm-init');
+      expect(screen.queryByText('Needs you')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Update Twenty' })).toBeNull();
+      expect(screen.getByText(/Hermes Agent is now v0\.23\.2\./)).toBeTruthy();
+    });
+
+    it('keeps the entry and shows the error when it fails', async () => {
+      mockApi({ ...base, phase: 'idle', version: null, summary: [], showCard: false });
+      stubStack(vi.fn(async () => ({ success: false, error: 'twenty-server is not running' })));
+      await mount(<UpdatesPanel />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Update Twenty' }));
+      });
+      expect(screen.getByText('twenty-server is not running')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Update Twenty' })).toBeTruthy();
+    });
+  });
+
   it('closes the card when the Updates tab opens', async () => {
     const { api } = mockApi(base);
     await mount(<UpdatesPanel />);

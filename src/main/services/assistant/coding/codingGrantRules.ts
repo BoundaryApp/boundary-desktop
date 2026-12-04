@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { CodingGrantRefuseReason } from '../../../../shared/types/codingFolders';
 import { canonicalPath, isPathUnder, samePath } from '../../hostPaths';
 import { APP_NAME } from '../../../../shared/buildIdentity';
+import { stackPathForHost } from '../stackPaths';
 
 /**
  * Pure rules for coding grants (ADR 0028 §4–§6): which folders may be granted, how grants
@@ -136,8 +137,11 @@ export function codingRootsFromPaths(paths: readonly string[]): string[] {
  * `CODING_EXTRA_ROOTS` as the stack reads it. The leading colon matters: the base compose
  * file appends the value straight onto `HERMES_WRITE_SAFE_ROOT`.
  */
-export function serializeCodingExtraRoots(roots: readonly string[]): string {
-  return roots.length > 0 ? `:${roots.join(':')}` : '';
+export function serializeCodingExtraRoots(
+  roots: readonly string[],
+  platform: NodeJS.Platform = process.platform
+): string {
+  return roots.length > 0 ? `:${roots.map((root) => stackPathForHost(root, platform)).join(':')}` : '';
 }
 
 const ENV_FILE = /^\.env(\..+)?$/;
@@ -244,7 +248,7 @@ export function codingPathAliases(
     .filter((project) => project.kind === 'host-folder' && project.containerPath && project.hostPath)
     .map((project) => ({
       alias: project.containerPath.replace(/\/+$/, ''),
-      host: path.resolve(project.hostPath),
+      host: stackPathForHost(path.resolve(project.hostPath)),
     }))
     .filter(({ alias, host }) => !ALIAS_UNSAFE.test(alias) && !ALIAS_UNSAFE.test(host))
     .map(({ alias, host }) => `${alias}=${host}`)

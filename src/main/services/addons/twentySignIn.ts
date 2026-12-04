@@ -6,14 +6,13 @@ import { localWorkspaceId } from './twentyWorkspaces';
 import type { StackEndpoints, StackFiles } from '../stackHost/types';
 import { copyThenClear, type SecretClipboard } from './secretClipboard';
 
-const REQUEST_TIMEOUT_MS = 10_000;
 const DEFAULT_PORT = 3000;
 
-const SIGN_IN =
-  'mutation($e: String!, $p: String!) { signIn(email: $e, password: $p) { availableWorkspaces { availableWorkspacesForSignIn { id loginToken } } } }';
+/** `crm.sh login-link` waits for a starting twenty-server; past this, open without signing in. */
+export const LOGIN_LINK_TIMEOUT_MS = 60_000;
 
-const WARN_REJECTED = 'Twenty didn’t accept the saved owner login, so it opens at its sign-in page.';
-const WARN_DOWN = 'Twenty isn’t answering, so it opens without signing in.';
+const WARN_NOT_SIGNED_IN = 'Boundary couldn’t sign you in to Twenty, so it opens at its sign-in page.';
+const WARN_TIMED_OUT = 'Twenty took too long to answer, so it opens without signing in.';
 
 /** The port Twenty publishes on: `TWENTY_PORT` from the stack's `.env`, 3000 when unset or invalid. */
 export async function twentyPort(files: StackFiles): Promise<number> {
@@ -57,8 +56,12 @@ async function readPasswordFile(files: StackFiles, root: string, file: string): 
   return text;
 }
 
-/** Why the open isn't signed in: Twenty refused the login (or answered oddly), or didn't answer. */
-export type TwentySignInMiss = 'rejected' | 'down';
+/**
+ * Why the open isn't signed in: `crm.sh login-link` exited non-zero (`failed`), ran past
+ * `LOGIN_LINK_TIMEOUT_MS` or couldn't start (`timeout`), printed no usable link (`no_link`), or
+ * the store has no local workspace to sign in to (`no_workspace`).
+ */
+export type TwentySignInMiss = 'failed' | 'timeout' | 'no_link' | 'no_workspace';
 
 export interface TwentyLoginLink {
   url: string;
@@ -67,76 +70,76 @@ export interface TwentyLoginLink {
   reason?: TwentySignInMiss;
 }
 
+/** How `crm.sh login-link` ended: its exit code and all of stdout. */
+export interface LoginLinkRun {
+  code: number;
+  stdout: string;
+}
+
 export interface TwentyLoginLinkDeps {
-  root: string;
-  /** Twenty's port as the stack publishes it (`TWENTY_PORT`). */
+  /** Runs `bash scripts/crm.sh <args>` on the stack host, from the stack folder. */
+  runCrm(args: string[], options: { timeoutMs: number }): Promise<LoginLinkRun>;
+  /** Twenty's port as the stack publishes it (`TWENTY_PORT`), for the plain address. */
   port: number;
   /** Turns `port` into a URL on this machine. */
   endpoints: Pick<StackEndpoints, 'portUrl'>;
-  fetchImpl?: typeof fetch;
-  /** The stack's files; the folder `root` names when omitted. */
-  files?: StackFiles;
+  /** The stack's files, for the workspace store. */
+  files: StackFiles;
+}
+
+/** The workspace Boundary opens; `crm.sh login-link` would pick it too when it exists. */
+const SLUG = 'main';
+
+// 124 timed out, 127 bash didn't start, 130 cancelled (StackCommands.runScript).
+const DID_NOT_RUN = new Set([124, 127, 130]);
+
+/**
+ * The one line `crm.sh login-link` prints on success, `<workspace URL>verify?loginToken=<token>`,
+ * or null when stdout is anything else.
+ */
+function parseLoginLink(stdout: string): string | null {
+  const lines = stdout.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (lines.length !== 1) return null;
+  let url: URL;
+  try {
+    url = new URL(lines[0]);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (!url.pathname.endsWith('/verify') || !url.searchParams.get('loginToken')) return null;
+  return lines[0];
 }
 
 /**
- * The address to open Twenty at. Signs in as the owner through Twenty's `/metadata` GraphQL
- * endpoint, as the stack's `scripts/twenty_admin.py` does, and returns the one-time
- * `/verify?loginToken=` link for the local workspace. On any failure it returns the plain
- * workspace address and a warning. Nothing in the result or in a thrown error repeats the
- * password or the token.
+ * The address to open Twenty at. Asks the stack for a one-time sign-in link to the local
+ * workspace with `crm.sh login-link --slug main` (CR 0023 R4), which signs in as the owner and
+ * prints `<workspace URL>verify?loginToken=<token>`. The stack refuses a remote workspace and
+ * fails when twenty-server isn't running. On any failure this returns the plain workspace
+ * address and a warning. Nothing in the result repeats the token unless it is the link itself.
  */
-export async function twentyLoginLink(
-  deps: TwentyLoginLinkDeps
-): Promise<TwentyLoginLink> {
-  const { root, port, endpoints, fetchImpl = fetch, files = stackFilesAt(root) } = deps;
-  const workspace = await localWorkspaceId(files);
+export async function twentyLoginLink(deps: TwentyLoginLinkDeps): Promise<TwentyLoginLink> {
+  const { runCrm, port, endpoints, files } = deps;
+  const workspace = await localWorkspaceId(files, SLUG);
   const base = (workspace?.workspaceUrl || endpoints.portUrl(port, '', 'localhost')).replace(/\/+$/, '') + '/';
   const plain = (reason: TwentySignInMiss): TwentyLoginLink => ({
     url: base,
     signedIn: false,
-    warning: reason === 'down' ? WARN_DOWN : WARN_REJECTED,
+    warning: reason === 'timeout' ? WARN_TIMED_OUT : WARN_NOT_SIGNED_IN,
     reason,
   });
 
-  const login = await readOwnerLogin(root, files);
-  if (!login || !workspace) return plain('rejected');
-
-  let body: unknown;
+  if (!workspace) return plain('no_workspace');
+  let run: LoginLinkRun;
   try {
-    const response = await fetchImpl(endpoints.portUrl(port, '/metadata'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ query: SIGN_IN, variables: { e: login.username, p: login.password } }),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      // A redirect would send the password on to wherever it points.
-      redirect: 'error',
-    });
-    if (!response.ok) return plain('rejected');
-    body = await response.json();
-  } catch (error) {
-    // A body that isn't JSON means something answered, just not Twenty's API.
-    return plain(error instanceof SyntaxError ? 'rejected' : 'down');
+    run = await runCrm(['login-link', '--slug', SLUG], { timeoutMs: LOGIN_LINK_TIMEOUT_MS });
+  } catch {
+    return plain('failed');
   }
-
-  const parsed = body as {
-    errors?: unknown;
-    data?: {
-      signIn?: {
-        availableWorkspaces?: {
-          availableWorkspacesForSignIn?: Array<{ id?: unknown; loginToken?: unknown }>;
-        };
-      };
-    };
-  };
-  if (Array.isArray(parsed.errors) && parsed.errors.length > 0) return plain('rejected');
-  const match = parsed.data?.signIn?.availableWorkspaces?.availableWorkspacesForSignIn?.find(
-    (w) => w.id === workspace.id
-  );
-  if (typeof match?.loginToken !== 'string' || !match.loginToken) return plain('rejected');
-  return {
-    url: `${base}verify?loginToken=${encodeURIComponent(match.loginToken)}`,
-    signedIn: true,
-  };
+  if (DID_NOT_RUN.has(run.code)) return plain('timeout');
+  if (run.code !== 0) return plain('failed');
+  const url = parseLoginLink(run.stdout);
+  return url ? { url, signedIn: true } : plain('no_link');
 }
 
 export interface CopyOwnerPasswordDeps {

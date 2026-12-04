@@ -6,6 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import Docker from 'dockerode';
 import { defaultDockerApiEndpoint, dockerodeOptionsFromApiEndpoint } from './apiEndpoint';
+import { errorText } from '../../../shared/utils/errorText';
 
 const execFileAsync = promisify(execFile);
 
@@ -78,6 +79,11 @@ function wellKnownDockerSockets(
   if (platform === 'linux') {
     return wellKnownLinuxSockets(homeDir, env).map((socket) => `unix://${socket}`);
   }
+  if (platform === 'win32') {
+    // Docker Desktop's `desktop-linux` context names the first pipe; the second is the
+    // `default` context's. Context first, so a user who switched context keeps it.
+    return ['npipe:////./pipe/dockerDesktopLinuxEngine', defaultDockerApiEndpoint(platform, {})];
+  }
   return [
     path.join(homeDir, '.docker', 'run', 'docker.sock'),
     path.join(homeDir, '.orbstack', 'run', 'docker.sock'),
@@ -114,9 +120,6 @@ export function dockerEndpointCandidates(
 ): DockerEndpointCandidate[] {
   if (env.DOCKER_HOST) {
     return [{ endpoint: env.DOCKER_HOST, source: 'DOCKER_HOST' }];
-  }
-  if (platform === 'win32') {
-    return [{ endpoint: defaultDockerApiEndpoint(platform, env), source: 'socket' }];
   }
   const candidates: DockerEndpointCandidate[] = [];
   const fromContext = readDockerContextEndpoint(env, homeDir);
@@ -157,7 +160,7 @@ export async function findReachableDockerEndpoint(
       attempts.push({
         ...candidate,
         ok: false,
-        error: error instanceof Error ? error.message : String(error),
+        error: errorText(error),
       });
     }
   }
@@ -165,10 +168,20 @@ export async function findReachableDockerEndpoint(
 }
 
 /**
- * Directories the docker CLI is installed to on macOS. An app launched from Finder or the
- * Dock inherits only `/usr/bin:/bin:/usr/sbin:/sbin`, which has none of them.
+ * Directories the docker CLI is installed to. On macOS an app launched from Finder or the
+ * Dock inherits only `/usr/bin:/bin:/usr/sbin:/sbin`, which has none of them. On Windows,
+ * Docker Desktop installs for all users under Program Files or for one user under
+ * `%LOCALAPPDATA%\Programs\DockerDesktop`, with the CLI in `resources\bin`.
  */
-function wellKnownDockerCliDirs(homeDir: string): string[] {
+function wellKnownDockerCliDirs(homeDir: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
+  if (platform === 'win32') {
+    const programFiles = env.ProgramW6432 || env.ProgramFiles || 'C:\\Program Files';
+    const localAppData = env.LOCALAPPDATA || path.win32.join(homeDir, 'AppData', 'Local');
+    return [
+      path.win32.join(programFiles, 'Docker', 'Docker', 'resources', 'bin'),
+      path.win32.join(localAppData, 'Programs', 'DockerDesktop', 'resources', 'bin'),
+    ];
+  }
   return [
     '/usr/local/bin',
     '/opt/homebrew/bin',
@@ -189,8 +202,11 @@ let cachedLoginShellPath: Promise<string | null> | null = null;
  */
 export function readLoginShellPath(
   env: NodeJS.ProcessEnv,
-  run: typeof execFileAsync = execFileAsync
+  run: typeof execFileAsync = execFileAsync,
+  platform: NodeJS.Platform = process.platform
 ): Promise<string | null> {
+  // Windows apps inherit the user's PATH from the registry, and there is no login shell.
+  if (platform === 'win32') return Promise.resolve(null);
   if (!cachedLoginShellPath) {
     cachedLoginShellPath = (async () => {
       const shell = env.SHELL || '/bin/zsh';
@@ -217,6 +233,39 @@ export function resetLoginShellPathCache(): void {
   cachedLoginShellPath = null;
 }
 
+const pathDelimiter = (platform: NodeJS.Platform): string =>
+  platform === 'win32' ? path.win32.delimiter : path.posix.delimiter;
+
+/**
+ * Names of the `PATH` variable in `env`. Windows keeps it as `Path`, and its environment is
+ * case-insensitive, but a copied env object is a plain object with whichever case it had.
+ */
+function pathKeys(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
+  if (platform !== 'win32') return 'PATH' in env ? ['PATH'] : [];
+  return Object.keys(env).filter((key) => key.toUpperCase() === 'PATH');
+}
+
+/** The `PATH` value in `env`, whatever its case on Windows. */
+export function readEnvPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string {
+  const key = pathKeys(env, platform)[0];
+  return (key && env[key]) || '';
+}
+
+/**
+ * A copy of `env` with `PATH` set to `value`. On Windows every other casing is dropped first:
+ * a child given both `Path` and `PATH` sees only one of them, and which one is not defined.
+ */
+export function withEnvPath(
+  env: NodeJS.ProcessEnv,
+  value: string,
+  platform: NodeJS.Platform = process.platform
+): NodeJS.ProcessEnv {
+  const next = { ...env };
+  for (const key of pathKeys(next, platform)) delete next[key];
+  next[platform === 'win32' ? 'Path' : 'PATH'] = value;
+  return next;
+}
+
 /**
  * Directories to search for the docker CLI: inherited `PATH`, the well-known install
  * locations, then the login shell's `PATH`. Deduplicated, order kept.
@@ -224,12 +273,14 @@ export function resetLoginShellPathCache(): void {
 export function dockerCliSearchDirs(
   env: NodeJS.ProcessEnv,
   homeDir: string,
-  loginShellPath: string | null
+  loginShellPath: string | null,
+  platform: NodeJS.Platform = process.platform
 ): string[] {
+  const delimiter = pathDelimiter(platform);
   const dirs = [
-    ...(env.PATH ?? '').split(path.delimiter),
-    ...wellKnownDockerCliDirs(homeDir),
-    ...(loginShellPath ?? '').split(path.delimiter),
+    ...readEnvPath(env, platform).split(delimiter),
+    ...wellKnownDockerCliDirs(homeDir, platform, env),
+    ...(loginShellPath ?? '').split(delimiter),
   ].filter(Boolean);
   return [...new Set(dirs)];
 }
@@ -253,8 +304,13 @@ export function findExecutable(name: string, dirs: string[]): string | null {
  * `PATH` for the docker CLI and setup.sh: the CLI's own directory first, then the search
  * dirs. Docker Desktop's `credsStore: desktop` needs `docker-credential-desktop` beside it.
  */
-export function pathWithDockerCli(cliPath: string, searchDirs: string[]): string {
-  return [...new Set([path.dirname(cliPath), ...searchDirs])].join(path.delimiter);
+export function pathWithDockerCli(
+  cliPath: string,
+  searchDirs: string[],
+  platform: NodeJS.Platform = process.platform
+): string {
+  const dirname = platform === 'win32' ? path.win32.dirname : path.posix.dirname;
+  return [...new Set([dirname(cliPath), ...searchDirs])].join(pathDelimiter(platform));
 }
 
 export const defaultHomeDir = (): string => os.homedir();

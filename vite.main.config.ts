@@ -1,4 +1,6 @@
+import { builtinModules } from 'node:module';
 import { defineConfig } from 'vite';
+import { mainExternals } from './build/externals';
 
 // https://vitejs.dev/config
 export default defineConfig({
@@ -20,39 +22,12 @@ export default defineConfig({
       // The bundle is ESM, so CommonJS dependencies (electron-squirrel-startup, debug) have no
       // `require` for Node built-ins; on the node platform Rolldown makes one with createRequire.
       platform: 'node',
-      external: [
-        'better-sqlite3',
-        'electron',
-        'dockerode',
-        'ssh2',
-        '@premai/reticle',
-        'privatemode-ai',
-        'fs',
-        'path',
-        'crypto',
-        'stream',
-        'util',
-        'events',
-        'child_process',
-        'net',
-        'tls',
-        'http',
-        'https',
-        'url',
-        'querystring',
-        'zlib',
-        'buffer',
-        'os',
-        'assert',
-        'constants',
-        'domain',
-        'punycode',
-        'string_decoder',
-        'timers',
-        'tty',
-        'vm',
-        'worker_threads'
-      ],
+      output: {
+        // One file, so src/main/squirrelGate.ts (imported first) runs before any other module.
+        // Shared chunks would be imported by index.js and evaluated ahead of its own code.
+        codeSplitting: false,
+      },
+      external: ['electron', ...mainExternals, ...builtinModules, ...builtinModules.map((name) => `node:${name}`)],
     },
   },
   optimizeDeps: {

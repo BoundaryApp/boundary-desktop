@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type {
-  CircleChannel,
-  CircleChatUpdate,
-  CircleMessage,
-  CircleMessageRef,
-  CirclesResult,
-} from '../../../shared/types/circles';
-import { sameRef } from '../../../shared/circleMessageRef';
+import {
+  type CircleChannel,
+  type CircleChatUpdate,
+  type CircleMessage,
+  type CircleMessageRef,
+  type CirclesResult,
+  sameRef,
+  TYPING_SHOWN_MS,
+} from '@boundary/circles/shared';
 import { usePerCircle } from './usePerCircle';
 
 /** A person chosen from the @ menu. */
@@ -26,7 +27,6 @@ const PAGE = 50;
 /** The most a refresh of the newest messages reads back. */
 const MAX_TAIL = 200;
 /** "Maya is typing…" goes this long after her last typing signal (Circle chats spec decision 12). */
-const TYPING_SHOWN_MS = 6_000;
 const READ_EVENT = 'boundary:circle-read';
 /** Fired with `{ circleKey }` after this device's notification preferences for a Circle are saved. */
 const NOTIFY_PREFS_EVENT = 'boundary:circle-notify-prefs';

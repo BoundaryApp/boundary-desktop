@@ -110,6 +110,27 @@ describe('connectTwentyWorkspace', () => {
     expect(await connectTwentyWorkspace(runScript, {}, input(), run)).toMatchObject({ ok: false, reason: 'invalid', message });
   });
 
+  // Stack v0.3.18: crm.sh add runs addon.sh connect, and addon_human prints
+  // "[crm] ERROR: <message> (<error>)" with the hook's fail_with names.
+  it.each([
+    ['Twenty rejects key_rw (HTTP 401) (login_refused)', { reason: 'rejected', key: 'RW', status: 401, message: 'Twenty rejects key_rw (HTTP 401)' }],
+    ['Twenty refuses key_ro (HTTP 403) (no_access)', { reason: 'rejected', key: 'RO', status: 403 }],
+    ['no answer from https://x/mcp within 20 seconds (timeout)', { reason: 'no-answer' }],
+    ['no answer from https://x/mcp; check the URL (server_unreachable)', { reason: 'no-answer' }],
+    ['https://x/mcp answered HTTP 502 for key_rw (server_unreachable)', { reason: 'failed', key: 'RW', status: 502 }],
+    [
+      'https://x/mcp?mode=meta lists 4 tools but not get_tool_catalog learn_tools execute_tool; Hermes reaches records through those (no_catalog)',
+      { reason: 'no-catalog' },
+    ],
+    ['twenty already has an instance work (exists)', { reason: 'exists', message: 'twenty already has an instance work' }],
+    ['url must be an http(s) URL (bad_value)', { reason: 'invalid', message: 'url must be an http(s) URL' }],
+    ['the local instance is off (TWENTY_LOCAL_ENABLED=0) (local_off)', { reason: 'invalid' }],
+    ['a Hermes bootstrap failed (compose_failed)', { reason: 'failed', message: 'a Hermes bootstrap failed' }],
+  ])('maps the addon.sh error "%s"', async (line, expected) => {
+    const { run } = fakeRun([`[crm] ERROR: ${line}`], 4);
+    expect(await connectTwentyWorkspace(runScript, {}, input(), run)).toMatchObject({ ok: false, checks: [], ...expected });
+  });
+
   it('maps exit 127 to failed', async () => {
     const { run } = fakeRun(['spawn bash ENOENT'], 127);
     expect(await connectTwentyWorkspace(runScript, {}, input(), run)).toMatchObject({ ok: false, reason: 'failed' });
@@ -126,7 +147,17 @@ describe('connectTwentyWorkspace', () => {
     expect(r).toEqual({
       ok: true,
       checks: ['[crm] TWENTY_KEY_RW: Twenty accepts it', '[crm] TWENTY_KEY_RO: Twenty accepts it'],
+      reloadOwed: false,
     });
+  });
+
+  it('reports a reload owed only when crm.sh prints the hermes-reload hint', async () => {
+    const owed = fakeRun(['[crm] Connected work; Hermes entries: crm-work', '[crm] Set TWENTY_MCP_ENABLED=1', '[crm] Next: make hermes-reload']);
+    expect(await connectTwentyWorkspace(runScript, {}, input(), owed.run)).toMatchObject({ ok: true, reloadOwed: true });
+    const reloaded = fakeRun(['[crm] Connected work; Hermes entries: crm-work']);
+    expect(await connectTwentyWorkspace(runScript, {}, input(), reloaded.run)).toMatchObject({ ok: true, reloadOwed: false });
+    const failed = fakeRun(['[crm] Next: make hermes-reload', '[crm] ERROR: Twenty rejects key_rw (HTTP 401) (login_refused)'], 4);
+    expect(await connectTwentyWorkspace(runScript, {}, input(), failed.run)).toMatchObject({ ok: false, reloadOwed: false });
   });
 
   it('no key text in the result', async () => {
@@ -145,6 +176,13 @@ describe('disconnectTwentyWorkspace', () => {
     await disconnectTwentyWorkspace(runScript, { PATH: '/p' }, 'work', run);
     expect(calls[0].args).toEqual(['remove', '--slug', 'work']);
     expect(calls[0].runScript).toBe(runScript);
+  });
+
+  it('reports a reload owed after an older stack’s remove, and none after v0.3.18’s', async () => {
+    const older = fakeRun(['[crm] Removed work', '[crm] Next: make hermes-reload (drops crm-work from Hermes)']);
+    expect(await disconnectTwentyWorkspace(runScript, {}, 'work', older.run)).toEqual({ reloadOwed: true });
+    const current = fakeRun(['[crm] Disconnected work']);
+    expect(await disconnectTwentyWorkspace(runScript, {}, 'work', current.run)).toEqual({ reloadOwed: false });
   });
 
   it('throws the last [crm] ERROR line on failure', async () => {

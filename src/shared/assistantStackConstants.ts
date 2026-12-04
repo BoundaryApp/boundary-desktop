@@ -7,30 +7,19 @@ export const BOUNDARY_ASSISTANT_PROJECT_NAME = `${INSTANCE_NAME}-assistant`;
 /**
  * Profiles Boundary brings up on every ensure/stop (not ollama/calendar/signal/searxng-prod).
  * `rag` (LightRAG and Neo4j) is off unless the user turns it on: compose calls then add
- * {@link LIGHTRAG_COMPOSE_PROFILE}. `db` is the shared Postgres plus SQL MCP for Hermes (stack docs/database.md). `research` is
- * gptr-mcp, which Hermes registers as GPT Researcher tools when GPTR_MCP_ENABLED is 1 (stack
- * docs/gpt-researcher.md); `automation` starts it too, for OpenCode, along with the GPT
- * Researcher API and n8n. n8n is off unless the user turns it on: `up` then names every other
- * service ({@link N8N_COMPOSE_SERVICES}). `search-gate` paces web searches; it goes with
- * {@link BOUNDARY_WEB_SEARCH_URL}. A stack older than a profile ignores the name.
+ * {@link LIGHTRAG_COMPOSE_PROFILE}. `db` is the shared Postgres plus SQL MCP for Hermes (stack
+ * docs/database.md). `research` is gptr-mcp, which Hermes registers as GPT Researcher tools when
+ * GPTR_MCP_ENABLED is 1 (stack docs/gpt-researcher.md), and, through Boundary's compose overlay,
+ * the GPT Researcher API. `automation` (n8n) comes from the n8n add-on's own profile while it is
+ * installed. `search-gate` paces web searches; it goes with {@link BOUNDARY_WEB_SEARCH_URL}.
  */
 export const BOUNDARY_ASSISTANT_COMPOSE_PROFILES = [
   'core',
-  'automation',
   'coding',
   'db',
   'research',
   'search-gate',
 ] as const;
-
-/**
- * n8n, its one-shot seed job and the GPT Researcher API, which only n8n's research workflow
- * calls (n8n waits for it at start). All three are in the `automation` profile; Hermes's and
- * OpenCode's GPT Researcher tools are `gptr-mcp`, which `research` also starts. Compose pulls
- * the image of every service in an active profile, even one scaled to 0, so with n8n off `up`
- * lists the profile's other services by name instead of dropping the profile.
- */
-export const N8N_COMPOSE_SERVICES = ['n8n-import', 'n8n', 'gpt-researcher'] as const;
 
 /**
  * LightRAG's profile. It holds lightrag, its MCP sidecar and Neo4j, its graph store; nothing
@@ -41,8 +30,8 @@ export const LIGHTRAG_COMPOSE_PROFILE = 'rag';
 /** The `rag` profile's services, sidecar first so `rm` stops it before what it calls. */
 export const LIGHTRAG_COMPOSE_SERVICES = ['lightrag-mcp', 'lightrag', 'neo4j'] as const;
 
-/** @deprecated Prefer BOUNDARY_ASSISTANT_COMPOSE_PROFILES — kept for hermes-only setup run. */
-export const BOUNDARY_ASSISTANT_COMPOSE_PROFILE = 'core';
+/** The one profile first-run `hermes setup` runs under (`compose run`); it needs only Hermes. */
+export const HERMES_SETUP_COMPOSE_PROFILE = 'core';
 
 export const BOUNDARY_ASSISTANT_BASE_COMPOSE_FILE = 'docker-compose.yml';
 
@@ -56,8 +45,8 @@ const SOVEREIGN_AGENT_STACK_REPO = 'kaxline/sovereign-agent-stack';
  * so a moved tag can't change what installs get. Read the stack's CHANGELOG.md before
  * bumping; a minor version can add services, required keys, host requirements or mounts.
  */
-export const SOVEREIGN_AGENT_STACK_VERSION = 'v0.3.17';
-export const SOVEREIGN_AGENT_STACK_REF = '3e11babf21f65ccff18d4f3dbaf72a4697a2da8f';
+export const SOVEREIGN_AGENT_STACK_VERSION = 'v0.3.18';
+export const SOVEREIGN_AGENT_STACK_REF = 'b7149f467c8f1b983883c37a5018010a1a2c5b1c';
 
 /**
  * SHA-256 of the GitHub zip for SOVEREIGN_AGENT_STACK_REF; a download that doesn't match is
@@ -65,7 +54,7 @@ export const SOVEREIGN_AGENT_STACK_REF = '3e11babf21f65ccff18d4f3dbaf72a4697a2da
  *   curl -sL https://github.com/kaxline/sovereign-agent-stack/archive/<ref>.zip | shasum -a 256
  */
 export const SOVEREIGN_AGENT_STACK_ARCHIVE_SHA256 =
-  'c7262558632b0d5d12e4199b8a281c1f004d911e996f08a0a06596f246db3f0e';
+  '51b40f2b2f6acf2139e45381c09a6759ce1f774d964b7bffcc507c7b8136aee5';
 
 /**
  * SHA-256 of the release tarball for SOVEREIGN_AGENT_STACK_VERSION
@@ -73,7 +62,7 @@ export const SOVEREIGN_AGENT_STACK_ARCHIVE_SHA256 =
  * over SSH installs from. Bump it with the version, from the release's `.sha256` asset.
  */
 export const SOVEREIGN_AGENT_STACK_RELEASE_SHA256 =
-  '44ebb6a616e19eebb1782afa411a53278cb716069b53f469d52e0f938065980a';
+  'a4c227308986e2abf625ee90c734c96eaebd2f525f60a2885c7b669e485ee7e0';
 
 /**
  * Second-copy settings from the stack's docs/extending.md, passed in the compose
@@ -105,7 +94,7 @@ export function sovereignAgentStackArchiveUrl(
   return `https://github.com/${SOVEREIGN_AGENT_STACK_REPO}/archive/${encodeURIComponent(ref)}.zip`;
 }
 
-/** The release tarball's name, which is also its top-level folder: `sovereign-agent-stack-v0.3.17`. */
+/** The release tarball's name, which is also its top-level folder: `sovereign-agent-stack-v0.3.18`. */
 export function sovereignAgentStackReleaseName(version: string = SOVEREIGN_AGENT_STACK_VERSION): string {
   return `sovereign-agent-stack-${version}`;
 }

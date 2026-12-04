@@ -12,7 +12,7 @@ import type {
 import type { AdapterFailure, AttestationResult, ConfidentialAdapter } from './adapter';
 import type { CatalogSnapshot } from './catalogStore';
 import type { ConfidentialStore } from './confidentialStore';
-import { rankPool, type ProviderLiveState } from './pool';
+import { liveProblem, rankPool, type ProviderLiveState } from './pool';
 import { effectivePrice, turnCost } from './prices';
 import { summarizeSpend, type SpendLog } from './spendLog';
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
@@ -40,6 +40,8 @@ interface ConfidentialServiceDeps {
   store: ConfidentialStore | null;
   catalog: () => CatalogSnapshot;
   adapterFor: (id: string, apiKey: string) => ConfidentialAdapter;
+  /** Whether `adapterFor` gives this provider a scripted dev stand-in rather than a real adapter. */
+  isDevStandIn?: (id: string) => boolean;
   now?: () => number;
   onChange?: (state: ConfidentialState) => void;
   /** Metadata only: provider ids and outcomes, never keys, error text or prompt content. */
@@ -131,6 +133,11 @@ export class ConfidentialService {
     this.now = deps.now ?? Date.now;
   }
 
+  /** Whether the provider runs on a scripted dev stand-in. Always false while the pool is off. */
+  isDevStandIn(id: string): boolean {
+    return this.deps.enabled && (this.deps.isDevStandIn?.(id) ?? false);
+  }
+
   async state(): Promise<ConfidentialState> {
     if (!this.deps.enabled) return { enabled: false };
     const snapshot = this.deps.catalog();
@@ -157,7 +164,7 @@ export class ConfidentialService {
         added: isAdded,
         keyPreview: isAdded ? await this.store.keyPreview(provider.id) : null,
         live,
-        problem: live ? this.problem(live) : null,
+        problem: live ? liveProblem(live, this.now()) : null,
       });
     }
     return {
@@ -557,14 +564,6 @@ export class ConfidentialService {
     return { ...unchecked(), toolsWork: this.store.toolsWork(id) };
   }
 
-  private problem(live: ProviderLiveState): ConfidentialProviderView['problem'] {
-    if (live.keyUnavailable) return 'key-unavailable';
-    if (live.rateLimitedUntil !== null && live.rateLimitedUntil > this.now()) return 'rate-limited';
-    if (live.balance !== null && live.balance <= 0) return 'no-balance';
-    if (live.attestation === 'failed') return 'attestation-failed';
-    if (!live.healthy || (live.unhealthyUntil !== null && live.unhealthyUntil > this.now())) return 'unhealthy';
-    return null;
-  }
 
   private canonicalId(offers: ConfidentialCatalog['providers'][number]['offers'], providerModelId: string): string | null {
     for (const [modelId, offer] of Object.entries(offers)) {

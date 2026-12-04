@@ -132,4 +132,88 @@
 .wb-agent-room .wb-circle-composer {
   margin-right: var(--agent-button-room);
 }
+
+/* The agent window (spec decision 5): beside the button, toward the middle, over the screen and
+   under sheets. It starts at 384 by 520, and the user resizes it up to 480 by 720 from its
+   bottom right corner; the content area caps it so it stays on screen. */
+.wb-agent-window {
+  position: absolute;
+  z-index: 36;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  width: 384px;
+  min-width: 384px;
+  max-width: min(480px, calc(100% - 32px));
+  height: 520px;
+  min-height: min(520px, calc(100% - 140px));
+  max-height: min(720px, calc(100% - 140px));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-0);
+  box-shadow: var(--shadow-overlay);
+  resize: both;
+}
+
+/* Below 720 pixels of app window width (spec decision 11): a sheet the content area's full
+   height on the button's side, 384 wide, or the area's full width below 420. It has no resize
+   corner, since the width is set and the height is the area's. On macOS it starts under the
+   42px title row, which holds the traffic lights and drags the window. */
+.wb-agent-window.is-sheet {
+  top: 0;
+  bottom: 0;
+  width: 384px;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  border-block-width: 0;
+  border-radius: 0;
+  resize: none;
+}
+
+.wb-agent-window.is-sheet.is-left {
+  border-left-width: 0;
+}
+
+.wb-agent-window.is-sheet.is-right {
+  border-right-width: 0;
+}
+
+html[data-platform='darwin'] .wb-agent-window.is-sheet {
+  top: 42px;
+}
+
+@media (max-width: 419.98px) {
+  .wb-agent-window.is-sheet {
+    right: 0;
+    left: 0;
+    width: auto;
+    border-inline-width: 0;
+  }
+}
+
+.wb-agent-window-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-1);
+}
+
+.wb-agent-window-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.wb-agent-window-agent b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 }

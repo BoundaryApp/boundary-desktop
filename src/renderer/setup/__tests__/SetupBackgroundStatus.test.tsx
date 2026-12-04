@@ -32,4 +32,10 @@ describe('SetupBackgroundStatus', () => {
     render(<SetupBackgroundStatus />);
     expect(screen.getByRole('status').textContent).toContain('the last step shows what happened');
   });
+
+  it('offers another computer when the engine can’t start', () => {
+    useAssistantStackLifecycle.mockReturnValue(createLifecycleSnapshot('error', { error: 'x', errorKind: 'engine' }));
+    render(<SetupBackgroundStatus />);
+    expect(screen.getByRole('button', { name: 'Use another computer…' })).toBeTruthy();
+  });
 });

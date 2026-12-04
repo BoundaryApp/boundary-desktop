@@ -49,7 +49,7 @@ export async function startOAuthPkceFlow(
       apiKey,
       authScheme: provider.authScheme,
       capabilities: provider.capabilities,
-      extraHeaders: provider.modelListing?.extraHeaders ?? provider.inferenceHeaders,
+      extraHeaders: provider.extraHeaders,
     };
   } finally {
     close();

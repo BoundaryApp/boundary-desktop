@@ -40,6 +40,17 @@ export function runCrmScript(options: {
 
 const ACCEPTED_LINE = /^\[crm\] TWENTY_KEY_(?:RW|RO): Twenty accepts it$/;
 
+/**
+ * crm.sh's hint that Hermes hasn't picked the change up yet. Up to stack v0.3.17 `add` and `remove`
+ * print it every time. From v0.3.18 addon.sh reloads Hermes for them, and `add` prints it only when
+ * it turned TWENTY_MCP_ENABLED on after that reload, so the bootstraps ran with the flag off.
+ */
+const RELOAD_HINT = '[crm] Next: make hermes-reload';
+const owesReload = (lines: string[]): boolean => lines.some((line) => line.startsWith(RELOAD_HINT));
+
+/** A connect's result, and whether Hermes still needs a reload to use the workspace. */
+export type TwentyConnectOutcome = TwentyConnectResult & { reloadOwed: boolean };
+
 function hideKeys(line: string, keys: string[]): string {
   let out = line;
   for (const key of keys) if (key) out = out.split(key).join('[key]');
@@ -54,6 +65,15 @@ function errorMessage(lines: string[]): string | null {
 }
 
 /**
+ * Splits addon.sh's error name off a v0.3.18 error line ("MESSAGE (error_code)", from addon_human
+ * in the stack's scripts/lib/addon-human.sh). Earlier stacks' lines have no name.
+ */
+function splitErrorCode(text: string): { message: string; errorCode: string | null } {
+  const coded = /^(.*) \(([a-z][a-z_]*)\)$/.exec(text);
+  return coded ? { message: coded[1], errorCode: coded[2] } : { message: text, errorCode: null };
+}
+
+/**
  * Adds a hosted Twenty workspace with `crm.sh add`. The keys travel in the environment (both
  * variables are always set, so the script never prompts) and are masked in every returned line.
  */
@@ -62,7 +82,7 @@ export async function connectTwentyWorkspace(
   baseEnv: NodeJS.ProcessEnv,
   input: TwentyConnectInput,
   run: typeof runCrmScript = runCrmScript
-): Promise<TwentyConnectResult> {
+): Promise<TwentyConnectOutcome> {
   const args = ['add', '--slug', input.slug, '--url', input.url];
   if (input.replace) args.push('--force');
   const env = {
@@ -75,13 +95,47 @@ export async function connectTwentyWorkspace(
   const { code, lines: raw } = await run({ runScript, args, env, timeoutMs: CONNECT_TIMEOUT_MS });
   const lines = raw.map((line) => hideKeys(line, keys));
   const checks = lines.filter((line) => ACCEPTED_LINE.test(line));
-  if (code === 0) return { ok: true, checks };
+  if (code === 0) return { ok: true, checks, reloadOwed: owesReload(lines) };
 
-  const message = errorMessage(lines) ?? lines.at(-1) ?? `crm.sh add exited with code ${code}`;
+  const rawMessage = errorMessage(lines) ?? lines.at(-1) ?? `crm.sh add exited with code ${code}`;
+  // From stack v0.3.18 crm.sh add runs addon.sh connect, whose errors come back as
+  // "MESSAGE (error_code)" (addon_human in scripts/lib/addon-human.sh) and name the keys
+  // key_rw and key_ro; no "accepts it" line is printed, so `checks` stays empty. Earlier
+  // stacks printed the message alone, naming TWENTY_KEY_RW and _RO.
+  const { message, errorCode } = splitErrorCode(rawMessage);
   const fail = (
     reason: Extract<TwentyConnectResult, { ok: false }>['reason'],
     extra: { key?: 'RW' | 'RO'; status?: number } = {}
-  ): TwentyConnectResult => ({ ok: false, reason, message, checks, ...extra });
+  ): TwentyConnectOutcome => ({ ok: false, reason, message, checks, reloadOwed: false, ...extra });
+  const keyIn = (text: string): { key?: 'RW' | 'RO' } => {
+    const named = /\b(?:TWENTY_KEY_|key_)(RW|RO|rw|ro)\b/.exec(text);
+    return named ? { key: named[1].toUpperCase() as 'RW' | 'RO' } : {};
+  };
+  const statusIn = (text: string): { status?: number } => {
+    const http = /HTTP (\d+)/.exec(text);
+    return http ? { status: Number(http[1]) } : {};
+  };
+
+  switch (errorCode) {
+    case 'login_refused':
+    case 'no_access':
+      return fail('rejected', { ...keyIn(message), ...statusIn(message) });
+    case 'timeout':
+      return fail('no-answer');
+    case 'server_unreachable':
+      return message.startsWith('no answer from ') ? fail('no-answer') : fail('failed', { ...keyIn(message), ...statusIn(message) });
+    case 'exists':
+      return fail('exists');
+    case 'no_catalog':
+      return fail('no-catalog');
+    case 'bad_value':
+    case 'bad_slug':
+    case 'bad_input':
+    case 'missing_key':
+    case 'local_mismatch':
+    case 'local_off':
+      return fail('invalid');
+  }
 
   if (message.startsWith('no answer from ')) return fail('no-answer');
   const rejected = /^Twenty rejects TWENTY_KEY_(RW|RO) \(HTTP (\d+)\)/.exec(message);
@@ -96,6 +150,7 @@ export async function connectTwentyWorkspace(
     message.startsWith('--url must') ||
     message.startsWith('TWENTY_ACCESS') ||
     message.startsWith('set TWENTY_KEY_RW') ||
+    message.startsWith('set TWENTY_KEY_RO') ||
     message.startsWith('a read/write key is required') ||
     message.startsWith('the URL holds ') ||
     message.startsWith('a key holds ')
@@ -105,14 +160,18 @@ export async function connectTwentyWorkspace(
   return fail('failed');
 }
 
-/** Deletes a workspace file with `crm.sh remove`. Throws the script's last error line on failure. */
+/**
+ * Deletes a workspace with `crm.sh remove`. Resolves with whether Hermes still needs a reload to
+ * drop it; throws the script's last error line on failure.
+ */
 export async function disconnectTwentyWorkspace(
   runScript: StackCommands['runScript'],
   baseEnv: NodeJS.ProcessEnv,
   slug: string,
   run: typeof runCrmScript = runCrmScript
-): Promise<void> {
+): Promise<{ reloadOwed: boolean }> {
   const { code, lines } = await run({ runScript, args: ['remove', '--slug', slug], env: baseEnv });
-  if (code === 0) return;
-  throw new Error(errorMessage(lines) ?? lines.at(-1) ?? `crm.sh remove exited with code ${code}`);
+  if (code === 0) return { reloadOwed: owesReload(lines) };
+  const message = errorMessage(lines);
+  throw new Error(message ? splitErrorCode(message).message : lines.at(-1) ?? `crm.sh remove exited with code ${code}`);
 }

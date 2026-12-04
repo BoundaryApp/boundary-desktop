@@ -87,6 +87,25 @@ export async function listTwentyWorkspaces(files: StackFiles): Promise<TwentyWor
     .sort((a, b) => Number(b.local) - Number(a.local) || a.slug.localeCompare(b.slug));
 }
 
+/**
+ * A workspace's own API keys, for the gateway that shares it with a Circle (ADR 0072 §3). Only
+ * main reads them, and only to hand them to the gateway in memory; a key that isn't set is null.
+ */
+export async function readTwentyWorkspaceKeys(
+  files: StackFiles,
+  slug: string
+): Promise<{ ro: string | null; rw: string | null }> {
+  const read = async (name: 'key_ro' | 'key_rw'): Promise<string | null> => {
+    if (!ADDON_SLUG.test(slug)) return null;
+    try {
+      return (await files.readText('userContent', secretFile(slug, name)))?.trim() || null;
+    } catch {
+      return null;
+    }
+  };
+  return { ro: await read('key_ro'), rw: await read('key_rw') };
+}
+
 /** The local workspace's id and Twenty address, or null when it has no id. */
 export async function localWorkspaceId(
   files: StackFiles,

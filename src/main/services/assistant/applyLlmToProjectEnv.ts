@@ -1,7 +1,7 @@
 import type { StackFiles } from '../stackHost/types';
 import { rewriteLlmUrlForContainer } from './rewriteLlmUrlForContainer';
 import { LLM_PROXY_CLIENT_BASE_URL, LLM_PROXY_PLACEHOLDER_KEY } from './llmProxyAdmin';
-import { setProjectEnvValues, type ProjectEnv } from './projectEnv';
+import type { ProjectEnv } from './projectEnv';
 import { parseEnv, removeEnvLines, writeStackEnvValues } from './stackEnv';
 
 export interface LlmConnectionForProject {
@@ -37,16 +37,15 @@ export async function clearLlmKeysFromProjectEnv(files: StackFiles, env: Project
   const current = parseEnv(before);
   const set = PROXY_KEY_ENV_KEYS.filter((key) => current[key]?.trim());
   if (set.length === 0) return false;
-  await setProjectEnvValues(env, files, Object.fromEntries(set.map((key) => [key, ''])));
+  await env.set(Object.fromEntries(set.map((key) => [key, ''])));
   return true;
 }
 
 /**
  * Write Boundary's verified LLM connection into the project .env, which llm-proxy reads
- * when its container is created, and point OpenCode at the proxy. The `LLM_*` keys go
- * through `env`; `LIGHTRAG_LLM_*` through the file, since `env.sh` before
- * stack v0.3.17 refuses them and the key is a secret. Hermes profiles are
- * written by hermesConfigApply.ts; the live proxy gets the key through its admin API.
+ * when its container is created, and point OpenCode at the proxy. The `LLM_*` and
+ * `LIGHTRAG_LLM_*` keys go through `env`. Hermes profiles are written by
+ * hermesConfigApply.ts; the live proxy gets the key through its admin API.
  *
  * The key itself goes to .env only for a local stack checkout, where Boundary doesn't
  * drive the proxy. A Boundary-managed stack gets blank key lines.
@@ -74,7 +73,7 @@ export async function applyLlmConnectionToProjectFiles(
       // The developer's own .env, with the real key, which stays off env.sh's command line.
       await writeStackEnvValues(files, 'stack', '.env', values);
     } else {
-      await setProjectEnvValues(env, files, values);
+      await env.set(values);
       // env.sh doesn't accept these keys; they only exist in an .env an older Boundary wrote.
       const contents = await files.readText('stack', '.env');
       const next = contents === null ? null : removeEnvLines(contents, RETIRED_ENV_KEYS);

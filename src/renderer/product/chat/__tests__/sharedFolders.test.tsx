@@ -1,11 +1,11 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SharedFolderListing } from '../../../../shared/types/sharedFolders';
+import type { SharedFolderListing } from '../../../../../packages/circles/src/shared/sharedFolders';
 import { ME, runningCircles } from '../../../__tests__/circleFixtures';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { CirclesRail } from '../../circles/CirclesRail';
-import { CirclePlace } from '../circle/CirclePlace';
+import { CirclePlace } from '../../circles/chat/CirclePlace';
 import { COVER, SAM, STUDIO, added, change, circle, offered } from './sharedFolderFixtures';
 import { setStackCapabilitiesForTests } from '../../stackCapabilities';
 

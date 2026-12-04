@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import type { Ring } from '../../../../shared/calls/callRing';
-import type { RingAction, RingAlert } from '../../../../shared/calls/ringAlert';
+import type { Ring, RingAction, RingAlert } from '@boundary/circles/shared';
 import { Avatar } from '../CircleControls';
-import { setRingSound } from './ringSound';
+import { setRingSound, type RingSoundState } from './ringSound';
 import { useCallEntry } from './useCallEntry';
 import { useCallNames, type CallNames } from './useCallNames';
 import { useCallService } from './useCallService';
@@ -100,7 +99,10 @@ function useRingAlerts(rings: Ring[], names: CallNames): void {
     void window.electronAPI.calls.setRings(JSON.parse(sent) as RingAlert[]).catch((): undefined => undefined);
   }, [sent]);
   useEffect(() => {
-    const stop = window.electronAPI.calls.onRingSound(setRingSound);
+    const report = (state: RingSoundState): void => {
+      void window.electronAPI.calls.ringSoundState(state).catch((): undefined => undefined);
+    };
+    const stop = window.electronAPI.calls.onRingSound((on) => setRingSound(on, report));
     return () => {
       stop();
       setRingSound(false);

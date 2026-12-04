@@ -104,9 +104,10 @@ const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     return new Response(
       (adminSequence.shift() ?? adminStatus) === 200
         ? JSON.stringify({
-            chat: { url: 'https://openrouter.ai/api/v1', api_key_set: true },
-            lightrag: { url: 'https://openrouter.ai/api/v1', api_key_set: true },
-            embed: { url: '', api_key_set: false },
+            chat: { url: 'https://openrouter.ai/api/v1', api_key_set: true, pushed: true },
+            lightrag: { url: 'https://openrouter.ai/api/v1', api_key_set: true, pushed: true },
+            embed: { url: '', api_key_set: false, pushed: false },
+            proxy: { boot_id: 'boot-1', started_at: 0 },
           })
         : 'down',
       { status: adminStatus }

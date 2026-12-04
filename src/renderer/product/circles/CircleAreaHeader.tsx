@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { CircleSnapshot } from '../../../shared/types/circles';
+import type { CircleSnapshot } from '@boundary/circles/shared';
 import { CircleTile, ClockTile, JOINING_NAME } from './CirclesDock';
 import { CircleRowMenu } from './CircleRowMenu';
 import type { CircleAction } from './circlesNavigation';

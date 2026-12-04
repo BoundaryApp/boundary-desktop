@@ -39,6 +39,6 @@ createRoot(document.getElementById('root') as HTMLElement).render(
   <StartupScreen
     variant="launch"
     stage="compose"
-    services={seedServiceProgress('pending', 'Queued…', 0.05)}
+    services={seedServiceProgress()}
   />
 );

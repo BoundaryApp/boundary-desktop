@@ -129,7 +129,7 @@ Revised 30 Sep 2026 after Phase 2, before any Phase 3 code. Stopgap: branches co
 2. **IPC.** Add `hermes-chat:branch` with `{ parentSessionId, agentSlug, seed: HermesChatMessage[], title? }`, returning `{ sessionId, title }`. Main:
    - calls `session.create` with the seed, the agent's profile and `parent_session_id` (extend `createSessionWithSeed`)
    - records the branch on the new session's meta: parent id, seeded message count, branch time
-   - copies the parent's agent slug and inference override (a new copy helper; `migrateSessionInference` moves instead of copying)
+   - copies the parent's agent slug and inference override (a new copy helper; `moveSessionRecords` moves instead of copying)
    - titles it "<parent title> · branch" and remembers it as a local thread
 3. **Placement: Recent, not nested.** ADR 0007 keeps the rail as people: one standing DM per agent, other chats in Recent, no chats nested under an agent. A branch is therefore a leftover: it appears in Recent (today's group) with a "Branch of <parent>" subtitle. Its header offers the existing **Keep as DM** and **Make channel**. The study mock's nested rail row (01, Branched state) is overridden.
 4. **Parent link.** Add `parentId?: string` to `HermesChatThreadSummary`, read from `parent_session_id` in `session.list`, falling back to the local branch record. Recent and the thread head use it for "Branch of <parent>", linking back.

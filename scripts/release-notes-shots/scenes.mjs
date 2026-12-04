@@ -13,6 +13,7 @@
  *   { click: '<anchor>' }      click the element with that anchor
  *   { clickText: '<text>' }    click the first element whose text is exactly that
  *   { clickLabel: '<label>' }  click the first element with that accessible name
+ *   { fill: ['<label>', '<text>'] }  type the text into the field with that label
  *   { press: '<key>' }         press a key, as Playwright names it (ArrowDown, Escape)
  *   { scrollText: '<text>' }   scroll the first element whose text is exactly that into view
  *   { hover: '<anchor>' }      move the pointer onto it

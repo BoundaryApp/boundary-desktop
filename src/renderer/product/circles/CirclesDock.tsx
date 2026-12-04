@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CircleChannel, CircleJoinState, CircleSnapshot } from '../../../shared/types/circles';
+import type { CircleChannel, CircleJoinState, CircleSnapshot } from '@boundary/circles/shared';
 import { Button } from '../../components/ui/button';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui/menu';
-import { AtMark } from '../chat/circle/AtMark';
+import { AtMark } from './chat/AtMark';
 import { openSettings } from '../settingsNavigation';
 import { keyHue } from './CircleControls';
 import { CircleRowMenu } from './CircleRowMenu';
@@ -10,7 +10,7 @@ import type { CircleAction } from './circlesNavigation';
 import { hiddenUnread, type HiddenUnread } from './unreadChip';
 import { circleMentioned, circleUnread } from './useCircleChat';
 import { Input } from '../../components/ui/input';
-import '../chat/circle/circleChat.css';
+import './chat/circleChat.css';
 
 export const CircleTile: React.FC<{ circle: CircleSnapshot; size?: number }> = ({ circle, size = 26 }) => (
   <span

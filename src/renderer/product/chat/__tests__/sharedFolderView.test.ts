@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { changedLines, changeVerb, folderState, quorumLine } from '../circle/sharedFolderView';
+import { afterEach, describe, expect, it } from 'vitest';
+import { changedLines, changeVerb, dayLabel, folderState, quorumLine } from '../../circles/chat/sharedFolderView';
 import { added, change, circle, offered } from './sharedFolderFixtures';
 
 describe('folder state and quorum', () => {
@@ -31,5 +31,22 @@ describe('folder state and quorum', () => {
     expect(quorumLine(['you', 'Sam'])).toBe('2 managers: changes confirm when both have seen them.');
     expect(quorumLine(['you', 'Sam', 'Maya'])).toBe('3 managers: changes confirm when 2 of 3 have seen them.');
     expect(quorumLine(['a', 'b', 'c', 'd'])).toBe('4 managers: changes confirm when 3 of 4 have seen them.');
+  });
+});
+
+describe('dayLabel', () => {
+  const zone = process.env.TZ;
+  afterEach(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+
+  it('calls the previous calendar day Yesterday in the first hour after a spring-forward day', () => {
+    process.env.TZ = 'America/Los_Angeles';
+    // 2026-03-08 is 23 hours long in Los Angeles; 24 hours before Mar 9 00:30 is still Mar 7.
+    const now = new Date(2026, 2, 9, 0, 30).getTime();
+    expect(dayLabel(new Date(2026, 2, 8, 12, 0).getTime(), now)).toBe('Yesterday');
+    expect(dayLabel(new Date(2026, 2, 9, 0, 5).getTime(), now)).toBe('Today');
+    expect(dayLabel(new Date(2026, 2, 7, 12, 0).getTime(), now)).not.toBe('Yesterday');
   });
 });

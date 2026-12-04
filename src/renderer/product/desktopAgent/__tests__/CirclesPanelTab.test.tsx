@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CircleChannel, CircleMessage, CirclesState, DirectConversation } from '../../../../shared/types/circles';
+import type { CircleChannel, CircleMessage, CirclesState, DirectConversation } from '../../../../../packages/circles/src/shared/types';
 import { ME, circleMember, circleSnapshot } from '../../../__tests__/circleFixtures';
 import { installElectronAPI, stubElectronAPI } from '../../../__tests__/electronApiFake';
 import type { CircleChatView } from '../../circles/useCircleChat';
@@ -73,7 +73,7 @@ vi.mock('../../circles/useDirectChat', async (actual) => ({
   useDirectChat: () => direct,
 }));
 
-import { CircleThread } from '../../chat/circle/CircleThread';
+import { CircleThread } from '../../circles/chat/CircleThread';
 import { openCircle, resetCirclesOpenForTests, useCirclesOpen, circleChannel } from '../../circles/circlesNavigation';
 import { resetCircleViewingForTests } from '../../circles/circleViewingRegistry';
 import { CirclesPanelTab } from '../CirclesPanelTab';

@@ -188,7 +188,7 @@ Live checks: `test:stack` covers the session header on a real turn. Phase 1 adds
 - Run control Phase 1 (Stop, Continue, reply-ending markers) is built. Pause conversion reuses it.
 - Confidential pool routing (ADR 0047 phase 4) has landed. A chat whose chain starts on a pool resolves with `slot: 'confidential'`, so the slot type no longer excludes pools; 1a's check is an explicit `slot === 'local'`.
 - Run control Phase 2 (per-chat Queue) is independent. The two share the composer menu, and Phase 2 of this plan adds its rows next to that spec's rows.
-- Circles plan Phase 2 (router and chain UI) is in progress, with its live proxy case not started. Phase 0 here should use that case.
+- Circles plan Phase 2 (router and chain UI) is built, and its live proxy case (`inferenceRouter.stack.test.ts`) passes against a running stack. Phase 0 here should use that case.
 - Pinned stack v0.3.7 or later for route `fallbacks`.
 - Change request 0018 R1 for a long OpenCode pause; Boundary has a fallback.
 

@@ -1,4 +1,5 @@
 import { formatInferenceChipTitle } from '../../../shared/inferenceDisplay';
+import { isStoredSlotId } from '../../../shared/inferenceSlots';
 import type {
   HermesChatThreadSummary,
   HermesProjectRecord,
@@ -51,7 +52,8 @@ export function effectiveInference(
 ): EffectiveInference | null {
   if (override) return { slot: override.provider, modelId: override.modelId, source: 'chat' };
   const pin = project?.inference;
-  if (pin && pin.mode !== 'inherit') {
+  // A pin on a provider that left the catalog counts as no pin, as in main's resolver.
+  if (pin && pin.mode !== 'inherit' && isStoredSlotId(pin.mode)) {
     const slot = status?.slots[pin.mode];
     const modelId = pin.modelId?.trim() || slot?.modelId || '';
     return { slot: pin.mode, modelId, source: 'project' };
@@ -63,9 +65,10 @@ export function effectiveInference(
   return { slot: appDefault, modelId: status?.slots[appDefault]?.modelId ?? '', source: 'app' };
 }
 
-/** OpenRouter and confidential pools run in the cloud; Local runs on this Mac. */
+/** Every stored slot but Local, and confidential pools, run in the cloud; Local runs on this Mac. */
 function isCloud(inference: EffectiveInference | null): boolean {
-  return inference?.slot === 'openrouter' || inference?.slot === 'confidential';
+  if (!inference) return false;
+  return inference.slot === 'confidential' || (isStoredSlotId(inference.slot) && inference.slot !== 'local');
 }
 
 function inferenceLabel(inference: EffectiveInference | null, poolTitle?: (modelId: string) => string): string {

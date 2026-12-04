@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stack location mock</title>
+<style>:root{--bg-primary:#f5f5f7;--bg-secondary:#fff;--bg-tertiary:#e5e5e7;--border:#d1d1d6;--text-primary:#1d1d1f;--text-secondary:#86868b;--text-tertiary:#aeaeb2;--accent:#0071e3;--success:#34c759;--warning:#ff9f0a;--error:#ff3b30;--selected-bg:#e8f4fd;--selected-border:#0071e3}body{background:var(--bg-primary);color:var(--text-primary);font-family:-apple-system,system-ui,sans-serif;max-width:960px;margin:0 auto;padding:24px 16px}.subtitle{color:var(--text-secondary)}</style></head><body>
+<style>
+  .s-page{font-size:14px;line-height:1.45;color:var(--text-primary)}
+  .s-tabs{display:flex;gap:4px;margin:4px 0 12px;flex-wrap:wrap}
+  .s-tab{padding:5px 10px;border-radius:6px;font-size:13px;color:var(--text-secondary)}
+  .s-tab.on{background:var(--bg-tertiary);color:var(--text-primary);font-weight:600}
+  .s-h{font-size:16px;font-weight:600;margin:16px 0 6px}
+  .s-row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:11px 0;border-top:1px solid var(--border)}
+  .s-row .l{font-weight:500}
+  .h{font-size:13px;color:var(--text-secondary)}
+  .s-btn{display:inline-block;border:1px solid var(--border);border-radius:7px;padding:6px 12px;font-size:13px;background:var(--bg-secondary);white-space:nowrap}
+  .s-btn.p{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .s-btn.d{color:var(--error)}
+  .s-choice{display:flex;gap:10px;margin:8px 0}
+  .s-card{flex:1;border:1px solid var(--border);border-radius:10px;padding:9px 12px}
+  .s-card.on{border-color:var(--selected-border);background:var(--selected-bg)}
+  .s-card b{display:block}
+  .s-card span{font-size:12.5px;color:var(--text-secondary)}
+  .s-field{margin:7px 0}
+  .s-field label{display:block;font-size:12.5px;color:var(--text-secondary);margin-bottom:3px}
+  .s-in{border:1px solid var(--border);border-radius:7px;padding:6px 9px;font-size:13px;background:var(--bg-secondary)}
+  .mono{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+  .s-grid{display:grid;grid-template-columns:2fr 1fr;gap:0 10px}
+  .s-note{font-size:13px;background:var(--bg-tertiary);border-radius:8px;padding:9px 11px;margin:10px 0}
+  .s-call{border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:8px;padding:10px 12px;margin:10px 0;font-size:13.5px}
+  .s-call.warn{border-left-color:var(--warning)}
+  .s-call.bad{border-left-color:var(--error)}
+  .s-call .acts{margin-top:9px;display:flex;gap:8px;flex-wrap:wrap}
+  .steps{margin:6px 0 0;padding:0;list-style:none;font-size:13px}
+  .steps li{padding:2px 0}
+  .ok{color:var(--success)} .run{color:var(--accent)} .wait{color:var(--text-tertiary)}
+  .step-label{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-secondary);margin:22px 0 6px;font-weight:600}
+  .frame{border:1px solid var(--border);border-radius:12px;padding:14px 16px;background:var(--bg-secondary)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media (max-width:900px){.two{grid-template-columns:1fr}}
+</style>
+
+<h2>Assistant tab and the connect flow</h2>
+<p class="subtitle">Top: the tab as it looks most of the time. Below: what appears under the form, in order, as you connect. Nothing on this computer stops until the last step’s <b>Switch</b>.</p>
+
+<div class="step-label">The Assistant tab, stack on this computer (the usual case)</div>
+<div class="frame s-page">
+  <div class="s-tabs"><span class="s-tab">General</span><span class="s-tab on">Assistant</span><span class="s-tab">Reply text</span><span class="s-tab">Coding agent</span><span class="s-tab">Updates</span><span class="s-tab">…</span></div>
+  <div class="s-h" style="margin-top:4px">Where the agent stack runs</div>
+  <div class="s-choice"><div class="s-card on"><b>This computer</b><span>Running · 0.3.17</span></div><div class="s-card"><b>Another computer</b><span>A home server, mini PC or NAS, reached over SSH</span></div></div>
+  <div class="s-h">Assistant</div>
+  <div class="s-row"><div><div class="l">Restart the assistant</div><div class="h">Reloads the assistant’s tools and connections…</div></div><span class="s-btn">Restart</span></div>
+  <div class="s-h">Chat history</div>
+  <div class="s-row"><div><div class="l">Export chat history</div><div class="h">(moved from General as is)</div></div><span class="s-btn">Export…</span></div>
+</div>
+
+<div class="step-label">1 · Pick Another computer: the form</div>
+<div class="frame s-page">
+  <div class="s-choice"><div class="s-card"><b>This computer</b><span>Running · 0.3.17</span></div><div class="s-card on"><b>Another computer</b><span>Reached over SSH</span></div></div>
+  <div class="s-grid"><div class="s-field"><label>Host</label><div class="s-in mono">homeserver.local</div></div><div class="s-field"><label>Port</label><div class="s-in mono">22</div></div></div>
+  <div class="s-grid"><div class="s-field"><label>User</label><div class="s-in mono">sam</div></div><div class="s-field"><label>Sign in with</label><div class="s-in">SSH agent ▾</div><div class="h" style="margin-top:3px">or Key file… (unencrypted)</div></div></div>
+  <div class="s-field"><label>Stack folder on that computer</label><div class="s-in mono">/home/sam/agent-stack</div></div>
+  <div class="s-note">Switching doesn’t move chats, memory, agents or add-on data. Each computer keeps its own, and switching back finds this computer’s as you left them. Shared folders, coding folders, calendars on this Mac and the agent browser don’t work with a stack on another computer yet.</div>
+  <div style="text-align:right"><span class="s-btn p">Check connection</span></div>
+</div>
+
+<div class="two">
+<div>
+<div class="step-label">2 · First connection: confirm the host key</div>
+<div class="frame s-page">
+  <div class="s-call warn">
+    <b>Is this homeserver.local?</b><br>
+    It offered this host key:<br>
+    <span class="mono">SHA256:pK3vN1x9…Qe7tU0</span><br>
+    <span class="h">To check, run this on that computer and compare:</span><br>
+    <span class="mono">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</span>
+    <div class="acts"><span class="s-btn p">It matches, connect</span><span class="s-btn">Cancel</span></div>
+  </div>
+</div>
+
+<div class="step-label">2′ · Later, if the key changed</div>
+<div class="frame s-page">
+  <div class="s-call bad">
+    <b>homeserver.local’s host key changed</b><br>
+    <span class="h">Confirmed:</span> <span class="mono">SHA256:pK3vN1x9…Qe7tU0</span><br>
+    <span class="h">Now offers:</span> <span class="mono">SHA256:Zt8aa2…mM41cX</span><br>
+    It may have been reinstalled, or something is in the way. Boundary won’t connect until you trust the new key.
+    <div class="acts"><span class="s-btn">Trust the new key</span></div>
+  </div>
+</div>
+</div>
+
+<div>
+<div class="step-label">3a · No stack in that folder</div>
+<div class="frame s-page">
+  <div class="s-call">
+    <b>There’s no agent stack in /home/sam/agent-stack</b><br>
+    Install 0.3.17 there? Boundary downloads it here, checks it and copies it over. That computer needs Docker.
+    <div class="acts"><span class="s-btn p">Install</span></div>
+  </div>
+</div>
+
+<div class="step-label">3b · An older stack</div>
+<div class="frame s-page">
+  <div class="s-call">
+    <b>The stack there is 0.3.15; this Boundary needs 0.3.17</b><br>
+    The upgrade stops it, backs it up on that computer and starts the new version.
+    <div style="margin-top:7px">☐ Leave downloaded models out of the backup <span class="h">(they can be downloaded again)</span></div>
+    <div class="acts"><span class="s-btn p">Upgrade</span></div>
+  </div>
+</div>
+</div>
+</div>
+
+<div class="two">
+<div>
+<div class="step-label">4 · Installing or upgrading</div>
+<div class="frame s-page">
+  <div class="s-call">
+    <b>Upgrading the stack on homeserver.local</b>
+    <ul class="steps">
+      <li class="ok">✓ Download and check 0.3.17</li>
+      <li class="ok">✓ Copy to homeserver.local</li>
+      <li class="ok">✓ Back up</li>
+      <li class="run">● Pull images…</li>
+      <li class="wait">○ Set up</li>
+      <li class="wait">○ Start</li>
+    </ul>
+    <div class="h" style="margin-top:6px">Keeps going on that computer if you close Boundary. A <b>Stop</b> button appears only after 10 minutes with no new step, since stopping midway isn’t undone.</div>
+  </div>
+</div>
+</div>
+<div>
+<div class="step-label">5 · Ready: switch</div>
+<div class="frame s-page">
+  <div class="s-call">
+    <b>Upgraded to 0.3.17</b> <span class="h">(the items below are made-up examples)</span>
+    <div style="margin-top:6px"><b>Needs you</b><br>· Sign in to the email add-on again <span class="h">(0.3.16)</span></div>
+    <div style="margin-top:6px"><b>What changed</b><br>· Twenty now turns on from the add-on’s own setting <span class="h">(0.3.16)</span></div>
+  </div>
+  <div class="s-call">
+    <b>The stack on homeserver.local is running</b><br>
+    Switching stops the agent stack on this computer and connects to that one. Chats you have open reload with that computer’s history.
+    <div class="acts"><span class="s-btn p">Switch to homeserver.local</span><span class="s-btn">Not now</span></div>
+  </div>
+</div>
+</div>
+</div>
+
+<div class="step-label">Other failures appear in the same place with phase 4’s message and a retry</div>
+<div class="frame s-page">
+  <div class="s-call bad"><b>Can’t connect to sam@homeserver.local</b><br><span class="h">connect ECONNREFUSED 192.168.1.20:22</span><div class="acts"><span class="s-btn">Check again</span></div></div>
+  <div class="s-call bad"><b>The stack on homeserver.local isn’t answering</b><br>Start it there (<span class="mono">make up</span> in its folder), then check again.<div class="acts"><span class="s-btn">Check again</span></div></div>
+</div>
+
+<div class="step-label">After switching: the start-up screen when the other computer can’t be reached</div>
+<div class="frame s-page" style="text-align:center">
+  <div style="font-weight:600;margin-bottom:4px">Can’t reach the agent stack on sam@homeserver.local</div>
+  <div class="h">connect ETIMEDOUT 192.168.1.20:22</div>
+  <div class="acts" style="justify-content:center;display:flex;gap:8px;margin-top:10px"><span class="s-btn p">Try again</span><span class="s-btn">Stack location…</span></div>
+</div>
+
+</body></html>

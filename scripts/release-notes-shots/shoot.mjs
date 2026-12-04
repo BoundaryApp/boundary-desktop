@@ -17,10 +17,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
-import { chromium } from 'playwright';
-import { build, preview } from 'vite';
+import { serveHarness } from '../lib/serveHarness.mjs';
 import { anchorBoxesFor } from './markers.mjs';
 import { SCENES, withExtraScenes } from './scenes.mjs';
 
@@ -93,19 +90,13 @@ if (missing.length > 0) {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui-screenshot');
 const siteDir = mkdtempSync(path.join(tmpdir(), 'release-notes-shots-'));
 
-await build({
+const { url, browser, close } = await serveHarness({
   root,
-  configFile: false,
-  logLevel: 'warn',
+  outDir: siteDir,
   // The harness bundles the content being shot, so a scene can show the notes themselves.
-  resolve: { alias: { '@release-notes': dir } },
-  plugins: [react(), tailwindcss()],
-  define: { __BOUNDARY_APP_NAME__: '"Boundary"', __BOUNDARY_INSTANCE__: '""', global: 'globalThis' },
-  build: { outDir: siteDir, emptyOutDir: true, minify: false, chunkSizeWarningLimit: 100_000 },
+  releaseNotesDir: dir,
+  build: { minify: false, chunkSizeWarningLimit: 100_000 },
 });
-const server = await preview({ root, configFile: false, logLevel: 'warn', build: { outDir: siteDir }, preview: { port: 0 } });
-const url = server.resolvedUrls.local[0];
-const browser = await chromium.launch();
 
 let failures = 0;
 for (const shot of wanted) {
@@ -129,6 +120,7 @@ for (const shot of wanted) {
       if (step.click) await page.locator(`[data-guide-anchor="${step.click}"]`).first().click();
       if (step.clickText) await page.getByText(step.clickText, { exact: true }).first().click();
       if (step.clickLabel) await page.getByLabel(step.clickLabel, { exact: true }).first().click();
+      if (step.fill) await page.getByLabel(step.fill[0], { exact: true }).first().fill(step.fill[1]);
       if (step.press) await page.keyboard.press(step.press);
       if (step.scrollText) await page.getByText(step.scrollText, { exact: true }).first().scrollIntoViewIfNeeded();
       if (step.hover) await page.locator(`[data-guide-anchor="${step.hover}"]`).first().hover();
@@ -160,6 +152,5 @@ for (const shot of wanted) {
   }
 }
 
-await browser.close();
-await server.close();
+await close();
 process.exit(failures > 0 ? 1 : 0);

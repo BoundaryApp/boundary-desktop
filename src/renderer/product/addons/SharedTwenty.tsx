@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import type { ShareLevel } from '../../../shared/serviceOffers';
+import type { ShareLevel, OfferedService, SharingCircle  } from '@boundary/circles/shared';
 import type { TwentyAccess } from '../../../shared/types/addons';
-import type { OfferedService, SharingCircle } from '../../../shared/types/sharedServices';
+import { Callout } from '../../components/ui/alert';
 import { Pill } from '../../components/ui/badge';
+import { Button } from '../../components/ui/button';
 import { NativeSelect } from '../../components/ui/native-select';
 import { Field } from '../../components/ui/field';
 import { Segmented } from '../../components/ui/segmented';
@@ -12,6 +13,7 @@ import { Panel } from './AddonPanel';
 import { ACCESS_LABEL } from './addonCopy';
 import { reloadSharedServices } from './useSharedServices';
 import { lineFromIpc } from './addonPageActions';
+import { sharedRowId, useRequestedRow } from './twentyNavigation';
 
 /** What a Circles call shows when it fails without saying why. */
 const CIRCLES_FALLBACK = 'That didn’t work.';
@@ -31,12 +33,36 @@ const MEMBER_LABEL: Record<MemberChoice, string> = {
 
 const levelText = (level: ShareLevel | null): string => (level ? MEMBER_LABEL[level] : MEMBER_LABEL.none);
 
-/** Share this Mac's Twenty with one Circle, or change how (ADR 0048 §8). */
+/** The keys a hosted workspace has, for what it can be shared at (ADR 0072 §4). */
+export interface WorkspaceKeys {
+  hasReadKey: boolean;
+  hasWriteKey: boolean;
+}
+
+/**
+ * What the sheet says before sharing. A hosted workspace is shared with its own keys (ADR 0072
+ * §3), so members' changes carry the provider's key rather than their names.
+ */
+function shareLede(circle: SharingCircle, workspace: string): string {
+  if (circle.credential === 'member') {
+    return 'Members’ agents reach this Mac’s Twenty through you. You see what they look up and write, and each change carries the member’s name in Twenty.';
+  }
+  return `Members’ agents reach ${workspace} through this Mac, using your keys. You see what they look up and write. Their changes appear in Twenty under your key, not their names. Sharing works only while this Mac is awake with Boundary open.`;
+}
+
+/** Share one of this Mac's Twenty workspaces with one Circle, or change how (ADR 0048 §8). */
 export const ShareSheet: React.FC<{
+  /** One workspace's entries, one per Circle. */
   circles: SharingCircle[];
   initial: string | null;
   onClose(): void;
-}> = ({ circles, initial, onClose }) => {
+  /** What agents see the workspace as, such as `crm-acme`; this Mac's Twenty when left out. */
+  workspace?: string;
+  /** A hosted workspace's keys. Left out for this Mac's Twenty, which mints a key per member. */
+  keys?: WorkspaceKeys;
+  /** Opens the connect sheet to add a key to this workspace. */
+  onAddKey?: () => void;
+}> = ({ circles, initial, onClose, workspace, keys, onAddKey }) => {
   const [circleKey, setCircleKey] = useState(initial ?? circles.find((c) => !c.offer)?.circle ?? circles[0]?.circle ?? '');
   const circle = circles.find((c) => c.circle === circleKey) ?? circles[0];
   const [write, setWrite] = useState(Boolean(circle?.offer?.levels.includes('write')));
@@ -46,6 +72,10 @@ export const ShareSheet: React.FC<{
   );
   const { busy, error, setError, run } = useSheetAction();
   if (!circle) return null;
+  const name = workspace ?? 'Twenty';
+  // ADR 0072 §4: every offer includes read, so a workspace shared on its own keys needs a read-only one.
+  const needsReadKey = keys !== undefined && !keys.hasReadKey;
+  const canWrite = keys === undefined || keys.hasWriteKey;
 
   const pick = (key: string) => {
     const next = circles.find((c) => c.circle === key);
@@ -60,12 +90,13 @@ export const ShareSheet: React.FC<{
     const problem = await run(() => lineFromIpc(() =>
       window.electronAPI.circles.serviceShare({
         circle: circle.circle,
-        write,
+        service: circle.service,
+        write: write && canWrite,
         away,
         members: Object.fromEntries(
           Object.entries(members).map(([identity, choice]) => [
             identity,
-            choice === 'none' ? null : choice === 'write' && !write ? 'read' : choice,
+            choice === 'none' ? null : choice === 'write' && !(write && canWrite) ? 'read' : choice,
           ])
         ),
       }), CIRCLES_FALLBACK
@@ -75,7 +106,7 @@ export const ShareSheet: React.FC<{
     else onClose();
   };
 
-  const options = (write ? (['none', 'read', 'write'] as const) : (['none', 'read'] as const)).map((value) => ({
+  const options = (write && canWrite ? (['none', 'read', 'write'] as const) : (['none', 'read'] as const)).map((value) => ({
     value,
     label: MEMBER_LABEL[value],
   }));
@@ -86,21 +117,32 @@ export const ShareSheet: React.FC<{
       onClose={onClose}
       busy={busy}
       titleId="twenty-share-title"
-      title={circle.offer ? `Twenty in ${circle.circleName}` : 'Share Twenty with a Circle'}
+      title={circle.offer ? `${name} in ${circle.circleName}` : `Share ${name} with a Circle`}
       error={error}
       actions={
         <SheetConfirmActions
           busy={busy}
           onCancel={onClose}
           confirmLabel={busy ? 'Saving…' : circle.offer ? 'Save' : 'Share'}
+          confirmDisabled={needsReadKey}
           onConfirm={() => void save()}
         />
       }
     >
-      <p className="wb-sheet-lede">
-        Members’ agents reach this Mac’s Twenty through you. You see what they look up and write, and each change carries the
-        member’s name in Twenty.
-      </p>
+      <p className="wb-sheet-lede">{shareLede(circle, name)}</p>
+      {needsReadKey ? (
+        <Callout variant="warn" className="flex flex-col items-start gap-2">
+          <p>
+            Add a read-only key first. Members who may only look things up would otherwise get the read-write key, and Twenty
+            would let them change records.
+          </p>
+          {onAddKey ? (
+            <Button type="button" size="sm" variant="secondary" onClick={onAddKey}>
+              Add a read-only key…
+            </Button>
+          ) : null}
+        </Callout>
+      ) : null}
       {circles.length > 1 && !initial ? (
         <Field label="Circle" htmlFor="twenty-share-circle">
           <NativeSelect
@@ -124,11 +166,16 @@ export const ShareSheet: React.FC<{
       >
         <Segmented
           aria-label="Members may"
-          value={write ? 'write' : 'read'}
+          value={write && canWrite ? 'write' : 'read'}
           onChange={(value) => setWrite(value === 'write')}
           options={[
             { value: 'read', label: ACCESS_LABEL.read },
-            { value: 'write', label: ACCESS_LABEL.write },
+            {
+              value: 'write',
+              label: ACCESS_LABEL.write,
+              disabled: !canWrite,
+              title: canWrite ? undefined : 'Add a read-write key to this workspace first',
+            },
           ]}
         />
       </Field>
@@ -145,7 +192,7 @@ export const ShareSheet: React.FC<{
                   <span className="truncate text-ui text-fg">{member.name}</span>
                   <Segmented
                     aria-label={`What ${member.name} may do`}
-                    value={choice === 'write' && !write ? 'read' : choice}
+                    value={choice === 'write' && !(write && canWrite) ? 'read' : choice}
                     onChange={(value) =>
                       setMembers((current) => ({
                         ...current,
@@ -179,11 +226,16 @@ export const SharedLine: React.FC<{
   const offer = circle.offer!;
   const withAccess = circle.members.filter((m) => m.level);
   const without = circle.members.length - withAccess.length;
+  const rowId = sharedRowId.sharing(circle.service, circle.circle);
+  const landing = useRequestedRow<HTMLDivElement>(rowId);
 
   const stop = async () => {
     await run(async () =>
       setError(
-        await lineFromIpc(() => window.electronAPI.circles.serviceStopSharing({ circle: circle.circle }), CIRCLES_FALLBACK)
+        await lineFromIpc(
+          () => window.electronAPI.circles.serviceStopSharing({ circle: circle.circle, service: circle.service }),
+          CIRCLES_FALLBACK
+        )
       )
     );
     void reloadSharedServices();
@@ -191,6 +243,9 @@ export const SharedLine: React.FC<{
 
   return (
     <div
+      ref={landing}
+      id={rowId}
+      tabIndex={-1}
       aria-label={`Shared with ${circle.circleName}`}
       className="flex w-full flex-col gap-1.5 rounded-md border border-line bg-surface-2 px-3 py-2.5"
     >
@@ -213,6 +268,7 @@ export const SharedLine: React.FC<{
           Change…
         </button>
         {offer.away ? <span>Keeps this Mac awake while Boundary is open</span> : null}
+        {circle.credential === 'instance' ? <span>Changes appear under your key</span> : null}
         <button
           type="button"
           disabled={busy}
@@ -263,11 +319,17 @@ const OfferedRow: React.FC<{
     : !offer.online
       ? `Calls say ${offer.providerName}’s Mac is offline until it’s back.`
       : used
-        ? `${offer.providerName} sees what your agent looks up and writes here.`
+        ? `${offer.providerName} sees what your agent looks up and writes here.${offer.credential === 'instance' ? ` Changes appear in Twenty under ${offer.providerName}’s key.` : ''}`
         : 'Adds its tools to every chat after a restart.';
+
+  const rowId = sharedRowId.offered(offer);
+  const landing = useRequestedRow<HTMLLIElement>(rowId);
 
   return (
     <li
+      ref={landing}
+      id={rowId}
+      tabIndex={-1}
       aria-label={`${offer.providerName}’s ${offer.name} in ${offer.circleName}`}
       className="flex flex-col gap-2 border-t border-line py-3 first:border-t-0 first:pt-0"
     >
@@ -315,6 +377,10 @@ export const FromYourCircles: React.FC<{
       </ul>
     </Panel>
   ) : null;
+
+/** Whose key a shared workspace's changes are made with, for the provenance line on a tool call. */
+export const keyLine = (offer: OfferedService): string =>
+  offer.credential === 'instance' ? `uses ${offer.providerName}’s key` : 'uses your key';
 
 /** Which hosted workspaces are a Circle's shared one, so the hosted list leaves them out. */
 export const usedSlugs = (offered: OfferedService[]): Set<string> =>

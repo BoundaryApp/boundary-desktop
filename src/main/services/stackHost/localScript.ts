@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { stackBashCommand, WINDOWS_BASH_MISSING } from './localBash';
 import type { RunScriptOptions, StackCommands } from './types';
 
 // The child process behind the stack scripts Boundary runs (crm.sh, addon.sh, vault.sh): output
@@ -24,11 +25,16 @@ export function runLocalScript(
   options: RunScriptOptions,
   spawnImpl: typeof spawn = spawn
 ): Promise<number> {
+  const bash = stackBashCommand(options.env);
+  if (!bash) {
+    options.onStderr(WINDOWS_BASH_MISSING);
+    return Promise.resolve(SCRIPT_NOT_STARTED);
+  }
   return new Promise((resolve) => {
     let settled = false;
     let timedOut = false;
     let cancelled = false;
-    const child = spawnImpl('bash', [script, ...args], {
+    const child = spawnImpl(bash, [script, ...args], {
       cwd,
       env: options.env,
       stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],

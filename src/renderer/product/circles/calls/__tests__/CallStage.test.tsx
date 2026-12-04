@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CallParticipant } from '../../../../../shared/calls/callSession';
+import type { CallParticipant } from '../../../../../../packages/circles/src/shared/calls/callSession';
 import { watchLevel } from '../audioLevel';
 import { CallStage } from '../CallStage';
 import type { Call } from '../callService';

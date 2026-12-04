@@ -1,5 +1,6 @@
 import { endpointPath } from '../../../shared/utils/endpointUrl';
 import { llmRequestHeaders } from './llmEndpoint';
+import { errorText } from '../../../shared/utils/errorText';
 
 const VERIFY_TIMEOUT_MS = 180_000;
 
@@ -84,7 +85,7 @@ export async function postChatCompletion(
 
     return { ok: true, httpStatus: res.status, content };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    return { ok: false, error: errorText(e) };
   }
 }
 

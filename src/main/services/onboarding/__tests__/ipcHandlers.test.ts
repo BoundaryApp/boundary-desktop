@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import Store from 'electron-store';
 
 const applyLlmConnectionToHermes = vi.hoisted(() => vi.fn(async () => ({ success: true })));
 
@@ -20,6 +21,8 @@ import {
   updateLlmModel,
 } from '../OpenAiOnboardingStore';
 import { getAppDefaultSlot } from '../../inference/appInferenceChoice';
+import { clearSessionInferenceForProvider } from '../../assistant/hermes/hermesAgentStore';
+import { clearProjectInferenceForProvider } from '../../assistant/hermes/hermesProjects';
 import { MANUAL_LLM_CAPABILITIES, OAUTH_LLM_CAPABILITIES } from '../../../../shared/llmConnectionDefaults';
 
 type Handler = (input: unknown) => Promise<any>;
@@ -154,6 +157,75 @@ describe('onboarding:save-llm-connection', () => {
   });
 });
 
+describe('onboarding:update-llm-model', () => {
+  beforeEach(async () => {
+    vi.unstubAllGlobals();
+    applyLlmConnectionToHermes.mockClear();
+    await clearOpenAiConfig();
+  });
+
+  it('verifies the new model with the slot key, scheme and extra headers', async () => {
+    await saveLlmConnection({
+      endpointUrl: 'https://headers.example/v1',
+      apiKey: 'sk-headers',
+      modelId: 'm',
+      provider: 'manual',
+      authScheme: 'api-key',
+      capabilities: MANUAL_LLM_CAPABILITIES,
+      extraHeaders: { 'X-Tenant': 'acme' },
+      slot: 'infrastructure',
+    });
+    const fetchMock = okChatFetch();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await handlerFor('onboarding:update-llm-model')({
+      modelId: 'other-model',
+      slot: 'infrastructure',
+    });
+
+    const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string> | undefined;
+    expect(headers?.['X-Tenant']).toBe('acme');
+    expect(headers?.Authorization).toBe('Api-Key sk-headers');
+    expect(result.success).toBe(true);
+    expect(result.status?.slots.infrastructure?.modelId).toBe('other-model');
+  });
+});
+
+describe('onboarding:list-endpoint-models', () => {
+  beforeEach(async () => {
+    vi.unstubAllGlobals();
+    await clearOpenAiConfig();
+  });
+
+  it('lists a stored endpoint with its key and extra headers when the request has no key', async () => {
+    await saveLlmConnection({
+      endpointUrl: 'https://headers.example/v1',
+      apiKey: 'sk-headers',
+      modelId: 'm',
+      provider: 'manual',
+      capabilities: MANUAL_LLM_CAPABILITIES,
+      extraHeaders: { 'X-Tenant': 'acme' },
+      slot: 'infrastructure',
+    });
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      new Response(JSON.stringify({ data: [{ id: 'm' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await handlerFor('onboarding:list-endpoint-models')({
+      baseUrl: 'https://headers.example/v1/',
+    });
+
+    const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string> | undefined;
+    expect(headers?.Authorization).toBe('Bearer sk-headers');
+    expect(headers?.['X-Tenant']).toBe('acme');
+    expect(result.success).toBe(true);
+  });
+});
+
 describe('onboarding:clear-llm-slot', () => {
   beforeEach(async () => {
     applyLlmConnectionToHermes.mockClear();
@@ -182,5 +254,127 @@ describe('onboarding:clear-llm-slot', () => {
     expect(result.success).toBe(true);
     expect(getAppDefaultSlot()).toBe('openrouter');
     expect(applyLlmConnectionToHermes).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('handlers that take a slot (ADR 0074 §3)', () => {
+  const baseSave = {
+    endpointUrl: 'https://router.huggingface.co/v1',
+    apiKey: 'hf-secret',
+    modelId: 'm',
+    provider: 'huggingface',
+    capabilities: MANUAL_LLM_CAPABILITIES,
+  };
+  const calls: Array<[string, (slot: unknown) => unknown]> = [
+    ['onboarding:clear-llm-slot', (slot) => ({ slot })],
+    ['onboarding:set-app-default', (slot) => ({ slot })],
+    ['onboarding:probe-slot-health', (slot) => ({ slot })],
+    ['onboarding:list-configured-endpoint-models', (slot) => ({ slot })],
+    ['onboarding:save-llm-connection', (slot) => ({ ...baseSave, slot })],
+    ['onboarding:update-llm-model', (slot) => ({ modelId: 'other', slot })],
+    ['onboarding:send-llm-test-message', (slot) => ({ message: 'hi', slot })],
+  ];
+  const rawDocument = () =>
+    JSON.stringify(new Store<Record<string, unknown>>({ name: 'openai-onboarding' }).store);
+
+  beforeEach(async () => {
+    vi.unstubAllGlobals();
+    applyLlmConnectionToHermes.mockClear();
+    await clearOpenAiConfig();
+    await connectOpenRouterAsDefault();
+  });
+
+  for (const [channel, input] of calls) {
+    for (const slot of ['provider:evil', '__proto__', 'provider:__proto__', 42]) {
+      it(`${channel} refuses ${String(slot)} before touching the store`, async () => {
+        const fetchMock = okChatFetch();
+        vi.stubGlobal('fetch', fetchMock);
+        const before = rawDocument();
+
+        const result = await handlerFor(channel)(input(slot));
+
+        expect(result).toMatchObject({ success: false, error: 'Unknown model source.' });
+        expect(rawDocument()).toBe(before);
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
+      });
+    }
+  }
+
+  it('saves a connection to a catalog slot', async () => {
+    vi.stubGlobal('fetch', okChatFetch());
+    const result = await handlerFor('onboarding:save-llm-connection')({
+      ...baseSave,
+      slot: 'provider:huggingface',
+    });
+    expect(result.success).toBe(true);
+    expect(result.status?.slots['provider:huggingface']?.configured).toBe(true);
+    expect(await getSlotApiKey('provider:huggingface')).toBe('hf-secret');
+  });
+
+  it('saves a pasted catalog key without verifying it first, encrypted on disk', async () => {
+    // A refused key (401) or an account with no credits (402) is still kept (spec: when the key
+    // doesn't work); the card's probe after the save reports health.
+    const fetchMock = vi.fn(async () => new Response('{"error":"no credits"}', { status: 402 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await handlerFor('onboarding:save-llm-connection')({
+      ...baseSave,
+      slot: 'provider:huggingface',
+      makeDefault: false,
+    });
+
+    expect(result.success).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await getSlotApiKey('provider:huggingface')).toBe('hf-secret');
+    expect(rawDocument()).not.toContain('hf-secret');
+    expect(getAppDefaultSlot()).toBe('openrouter');
+  });
+
+  it('does not make an unchecked catalog key the default when the caller omits makeDefault', async () => {
+    await clearOpenAiConfig();
+    vi.stubGlobal('fetch', vi.fn());
+
+    const result = await handlerFor('onboarding:save-llm-connection')({
+      ...baseSave,
+      slot: 'provider:huggingface',
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.status?.slots['provider:huggingface']?.configured).toBe(true);
+    expect(getAppDefaultSlot()).toBeNull();
+  });
+
+  it('still verifies a save to a non-catalog slot and keeps nothing the endpoint refuses', async () => {
+    const fetchMock = vi.fn(async () => new Response('denied', { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await handlerFor('onboarding:save-llm-connection')({
+      endpointUrl: 'https://other.example/v1',
+      apiKey: 'sk-other',
+      modelId: 'm',
+      provider: 'manual',
+      capabilities: MANUAL_LLM_CAPABILITIES,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.success).toBe(false);
+    expect(await getSlotApiKey('infrastructure')).toBeNull();
+  });
+
+  it('clears chats and pins on a cleared catalog slot and moves the default on', async () => {
+    await clearOpenAiConfig();
+    await saveLlmConnection({ ...baseSave, slot: 'provider:huggingface' });
+    await connectOpenRouterAsDefault();
+    expect(getAppDefaultSlot()).toBe('provider:huggingface');
+    vi.mocked(clearSessionInferenceForProvider).mockClear();
+    vi.mocked(clearProjectInferenceForProvider).mockClear();
+
+    const result = await handlerFor('onboarding:clear-llm-slot')({ slot: 'provider:huggingface' });
+
+    expect(result.success).toBe(true);
+    expect(getAppDefaultSlot()).toBe('openrouter');
+    expect(clearSessionInferenceForProvider).toHaveBeenCalledWith('provider:huggingface');
+    expect(clearProjectInferenceForProvider).toHaveBeenCalledWith('provider:huggingface');
   });
 });

@@ -90,6 +90,41 @@ export function spotStyle(at: AgentButtonSpot): Record<string, string> {
 }
 
 /**
+ * The agent window's place (spec decision 5): beside the button, 8 pixels off it, toward the
+ * middle of the content area. Past the middle of its edge, it lines up with the button's far
+ * side so it stays on screen.
+ */
+export function besideStyle(at: AgentButtonSpot): Record<string, string> {
+  const base = spotStyle(at);
+  const gap = `${BUTTON_SIZE + 8}px`;
+  const flip = at.along > 0.5;
+  if (at.edge === 'bottom' || at.edge === 'top') {
+    const away = at.edge === 'bottom' ? { bottom: `calc(${base.bottom} + ${gap})` } : { top: `calc(${base.top} + ${gap})` };
+    return { ...base, ...away, ...(flip ? { transform: `translateX(calc(-100% + ${BUTTON_SIZE}px))` } : {}) };
+  }
+  const away = at.edge === 'left' ? { left: `calc(${base.left} + ${gap})` } : { right: `calc(${base.right} + ${gap})` };
+  return { ...base, ...away, ...(flip ? { transform: `translateY(calc(-100% + ${BUTTON_SIZE}px))` } : {}) };
+}
+
+/** Below 720 pixels of app window width the agent window opens as a sheet (spec decision 11). */
+export const SHEET_QUERY = '(max-width: 719.98px)';
+
+/**
+ * The side the narrow-window sheet comes from: the button's edge when it sits on the left or
+ * right, else the end of its top or bottom edge it is nearer, matching where `besideStyle`
+ * would line the window up.
+ */
+export function sheetSide(at: AgentButtonSpot): 'left' | 'right' {
+  if (at.edge === 'left' || at.edge === 'right') return at.edge;
+  return at.along > 0.5 ? 'right' : 'left';
+}
+
+/** The sheet's place: against that side of the content area. Its height and width are CSS's. */
+export function sheetStyle(at: AgentButtonSpot): Record<string, string> {
+  return sheetSide(at) === 'left' ? { left: '0px' } : { right: '0px' };
+}
+
+/**
  * The spot a dragged button snaps to: the edge nearest its centre, at the matching place along
  * that edge. `x` and `y` are the centre, relative to the content area's top left.
  */

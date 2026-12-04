@@ -1,13 +1,25 @@
 import { app, Notification, type BrowserWindow, type WebContents } from 'electron';
-import { parseRingAlerts, type RingAction, type RingAlert } from '../shared/calls/ringAlert';
+import { parseRingAlerts, type RingAction, type RingAlert } from '@boundary/circles/shared';
 import { handle, sendEvent } from './ipc';
 import { persistDebugLog } from './persistDebugLog';
 import { heldNotification } from './services/notifications';
-import { getMainWindow, showMainWindow } from './services/windows';
+import { getMainWindow, onPageGone, showMainWindow } from './services/windows';
 
 /** A notification on screen for one ring. */
 export interface RingNotice {
   close(): void;
+}
+
+/** What a ring's notification reports back. */
+export interface RingNoticeEvents {
+  answer(): void;
+  decline(): void;
+  /** The notification itself was clicked; the window comes forward. */
+  clicked(): void;
+  /** The system says it put the notification on screen. */
+  shown(): void;
+  /** The system says it couldn't. */
+  failed(): void;
 }
 
 /** What alerting touches, so tests can stand in for Electron. */
@@ -15,7 +27,7 @@ export interface RingAlertDeps {
   /** Whether Boundary's window is shown, not minimized and focused. */
   inFront(): boolean;
   /** Show a ring's notification; null when the system can't. */
-  notify(ring: RingAlert, on: { answer(): void; decline(): void }): RingNotice | null;
+  notify(ring: RingAlert, on: RingNoticeEvents): RingNotice | null;
   /** Start bouncing the Dock icon until the app is active or `stopBounce`. */
   bounce(): void;
   stopBounce(): void;
@@ -82,7 +94,11 @@ export class RingAlerts {
         tracked.notice = this.deps.notify(tracked.ring, {
           answer: () => this.choose(room, 'answer'),
           decline: () => this.choose(room, 'decline'),
+          clicked: () => this.noticeAction('click'),
+          shown: () => this.deps.log('ring notice shown', {}),
+          failed: () => this.deps.log('ring notice failed', {}),
         });
+        if (!tracked.notice) this.deps.log('ring notice unsupported', {});
         shown++;
       }
     }
@@ -97,10 +113,19 @@ export class RingAlerts {
   }
 
   private choose(room: string, action: RingAction['action']): void {
+    this.noticeAction(action);
     // The notification is gone once acted on; the page's next list drops the ring.
     const tracked = this.rings.get(room);
     if (tracked) tracked.notice = null;
     this.deps.act({ room, action });
+  }
+
+  /**
+   * How a ring was taken from its notification, and whether the window was in front just before.
+   * A ring answered or declined with no such line was taken from the ring card.
+   */
+  private noticeAction(action: RingAction['action'] | 'click'): void {
+    this.deps.log('ring notice action', { action, front: this.deps.inFront() });
   }
 }
 
@@ -115,7 +140,6 @@ export function notificationChoice(event: { actionIndex?: unknown } | undefined,
 
 /** The page that last sent rings; alerts go back to it. */
 let ringPage: WebContents | null = null;
-const watchedPages = new WeakSet<WebContents>();
 let alerts: RingAlerts | null = null;
 let bounceId: number | null = null;
 
@@ -147,8 +171,11 @@ const electronDeps = (): RingAlertDeps => ({
     // A click on the notification itself brings the window forward, where the ring card shows.
     notification.once('click', () => {
       release();
+      on.clicked();
       void showMainWindow().catch((): undefined => undefined);
     });
+    notification.once('show', () => on.shown());
+    notification.once('failed', () => on.failed());
     notification.show();
     return {
       close: () => {
@@ -188,32 +215,33 @@ function ringAlerts(): RingAlerts {
   return alerts;
 }
 
-/** A page that closes, crashes or loads another page can't take its rings back itself. */
-function watchPage(page: WebContents): void {
-  if (watchedPages.has(page)) return;
-  watchedPages.add(page);
-  const gone = () => {
-    if (ringPage !== page) return;
-    ringAlerts().setRings([]);
-    ringPage = null;
-  };
-  page.on('destroyed', gone);
-  page.on('render-process-gone', gone);
-  page.on('did-start-navigation', (details) => {
-    if (details?.isMainFrame && !details.isSameDocument) gone();
-  });
+const SOUND_STATES = ['running', 'suspended', 'closed', 'interrupted', 'unavailable', 'error'] as const;
+
+/** A ring sound state the page reported, or null for anything else. */
+export function ringSoundState(input: unknown): (typeof SOUND_STATES)[number] | null {
+  return SOUND_STATES.find((state) => state === input) ?? null;
 }
 
 /** The page sends the calls ringing for this user each time they change. */
 export function registerRingAlertHandlers(): void {
+  handle('calls:ring-sound-state', (event, input: unknown) => {
+    const state = ringSoundState(input);
+    if (!state || event.sender !== getMainWindow()?.webContents) return;
+    persistDebugLog('calls', 'ring sound', { state });
+  });
   handle('calls:rings', (event, input: unknown) => {
     const rings = parseRingAlerts(input);
     if (!rings) throw new Error('calls:rings takes a list of rings.');
     // Only the main window's page has the ring cards; any other page's list is ignored.
-    const page = (event as { sender?: WebContents } | undefined)?.sender;
+    const page = event.sender;
     if (!page || page !== getMainWindow()?.webContents) return;
     ringPage = page;
-    watchPage(page);
+    // A page that closes, crashes or loads another page can't take its rings back itself.
+    onPageGone(page, () => {
+      if (ringPage !== page) return;
+      ringAlerts().setRings([]);
+      ringPage = null;
+    });
     ringAlerts().setRings(rings);
   });
 }
@@ -221,6 +249,6 @@ export function registerRingAlertHandlers(): void {
 /** Re-check alerts whenever the main window's place on screen changes. */
 export function watchRingWindow(win: BrowserWindow): void {
   const changed = () => alerts?.windowChanged();
-  // A closed window's page is gone too, and `watchPage` clears its rings.
+  // A closed window's page is gone too, and `onPageGone` clears its rings.
   for (const event of ['focus', 'blur', 'show', 'hide', 'minimize', 'restore'] as const) win.on(event as 'focus', changed);
 }

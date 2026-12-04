@@ -6,8 +6,10 @@ import type { PoolMoveReason } from '../../../../shared/types/confidential';
 const started = vi.hoisted(() => ({ options: null as ChainRouterOptions | null }));
 
 vi.mock('../../../persistDebugLog', () => ({ persistDebugLog: vi.fn() }));
-vi.mock('../../circles/circlesDiagnostics', () => ({ diag: vi.fn() }));
-vi.mock('../../circles/circlesService', () => ({ fetchSharedModel: vi.fn() }));
+vi.mock('../../../../../packages/circles/src/main/circlesDiagnostics', () => ({ diag: vi.fn() }));
+vi.mock('../../../../../packages/circles/src/main/circlesService', () => ({ fetchSharedModel: vi.fn() }));
+// Production code imports Circles through its entry; expose the mocks above through it.
+vi.mock('@boundary/circles/main', async () => ({ ...(await import('../../../../../packages/circles/src/main/circlesDiagnostics')), ...(await import('../../../../../packages/circles/src/main/circlesService')) }));
 vi.mock('../router/chainRouter', () => ({
   startChainRouter: vi.fn(async (options: ChainRouterOptions) => {
     started.options = options;

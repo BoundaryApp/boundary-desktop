@@ -9,6 +9,7 @@ import { listWritingVoiceRecords, upsertWritingVoiceRecord } from './writingVoic
 import { hashWritingVoiceSamples, writingVoiceFiles, writingVoiceRel } from './writingVoicePaths';
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
 import { TURN_QUIET_MS } from '../hermes/turnQuiet';
+import { errorName } from '../../../../shared/utils/errorText';
 
 /** A calibration still running after this is stopped. */
 const CAP_MS = 20 * 60 * 1000;
@@ -230,7 +231,7 @@ async function run(
   } catch (error) {
     persistDebugLog('writing-voices', 'calibration failed', {
       id,
-      errorName: error instanceof Error ? error.name : typeof error,
+      errorName: errorName(error),
     });
     return fail(ERRORS.failed, 'error');
   } finally {

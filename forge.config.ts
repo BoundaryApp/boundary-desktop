@@ -12,6 +12,7 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { circlesNetworkExternals, mainExternals } from './build/externals';
 
 /** Project root — forge.config.ts always lives at the workspace root. */
 const projectRoot = process.cwd();
@@ -23,29 +24,14 @@ const projectRoot = process.cwd();
  * @see https://github.com/electron/forge/issues/3738
  */
 const VITE_EXTERNAL_PACKAGE_ROOTS = [
-  'better-sqlite3',
-  'dockerode',
-  'ssh2',
-  // Prem's attestation verifier; loads reticle_bg.wasm from its own folder.
-  '@premai/reticle',
-  // Privatemode's client; loads dist/wasm.js and privatemode.wasm from its own folder by path.
-  'privatemode-ai',
-  // The Circles network process (vite.circlesNetwork.config.ts).
-  'autobase',
-  'blind-pairing',
-  'compact-encoding',
-  'corestore',
-  'hyperbee',
-  'hypercore-crypto',
-  'hyperswarm',
-  'protomux',
-  'z32',
+  ...mainExternals,
+  ...circlesNetworkExternals,
   // Optional native addons of quickbit-universal and simdle-universal, under Hypercore. The tree
   // below follows `dependencies` only, so they are named here; without them Hypercore falls back
   // to JavaScript.
   'quickbit-native',
   'simdle-native',
-] as const;
+];
 
 function readPackageJson(packageName: string, fromDir: string): { dependencies?: Record<string, string> } | null {
   const direct = path.join(fromDir, 'node_modules', ...packageName.split('/'), 'package.json');
@@ -166,7 +152,11 @@ const shouldSign = Boolean(
 );
 
 const appBundleId = process.env.BOUNDARY_APP_ID || 'com.boundary.desktop';
+// Packager swaps the extension for the platform: icon.icns on macOS, icon.ico on Windows.
 const appIcon = process.env.BOUNDARY_APP_ICON || 'src/assets/icon.icns';
+// Setup.exe's icon. A BOUNDARY_APP_ICON build without a matching .ico falls back to the default.
+const appIconIco = appIcon.replace(/\.[^./\\]+$/, '') + '.ico';
+const setupIcon = fs.existsSync(appIconIco) ? appIconIco : 'src/assets/icon.ico';
 const appDisplayName = process.env.BOUNDARY_APP_NAME || 'Boundary';
 // macOS shows this when the calendar helper asks for access. The helper's embedded Info.plist
 // carries the same text. The 13 floor is Electron's own (LSMinimumSystemVersion in its Info.plist),
@@ -260,7 +250,6 @@ const config: ForgeConfig = {
     // Ensure proper app name and metadata
     appCopyright: '© 2025-2026 Keith Axline',
     // appVersion and buildVersion default to package.json's version, which releases are cut from.
-    // Icon configuration for macOS
     icon: appIcon,
     // macOS shows these in its camera and microphone prompts. Without them a signed build is
     // stopped the first time a page asks for media.
@@ -332,7 +321,12 @@ const config: ForgeConfig = {
     onlyModules: [],
   },
   makers: [
-    new MakerSquirrel({}),
+    // Squirrel installs to %LocalAppData%\<name> and updates whatever is installed under that
+    // name. It defaults to the package name, so a build with its own instance gets its own.
+    new MakerSquirrel({
+      setupIcon,
+      ...(process.env.BOUNDARY_INSTANCE ? { name: process.env.BOUNDARY_INSTANCE.replace(/-/g, '_') } : {}),
+    }),
     new MakerZIP({}, ['darwin']),
     // The mounted disk image shows the app icon instead of a generic drive.
     new MakerDMG({ icon: appIcon }, ['darwin']),
@@ -366,7 +360,7 @@ const config: ForgeConfig = {
         },
         {
           // Circles network utilityProcess (ADR 0032 §1), forked by circles/networkSpike.ts.
-          entry: 'src/main/services/circles/networkProcess.ts',
+          entry: 'packages/circles/src/main/networkProcess.ts',
           config: 'vite.circlesNetwork.config.ts',
           target: 'main',
         },

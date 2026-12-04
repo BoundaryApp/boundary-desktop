@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { slugify, uniqueSlug } from '../../../../shared/utils/slug';
+import { expandHome } from '../../../expandHome';
+import { writeFileAtomic } from '../../../fsAtomic';
 import { loadYaml } from '../../loadYaml';
 import type {
   HermesSourceNextStep,
@@ -12,6 +13,8 @@ import type {
   HermesSourceVisibility,
 } from '../../../../shared/types/hermesChat';
 import { isPathUnder, samePath } from '../../hostPaths';
+import { hostPathForStack, stackPathForHost } from '../stackPaths';
+import { errorText } from '../../../../shared/utils/errorText';
 
 export const SOURCES_NAME = 'sources.yaml';
 const INDEX_NAME = 'INDEX.md';
@@ -34,6 +37,7 @@ const SKIP_DIR_NAMES = new Set([
   'applications',
   'artifacts',
   'drafts',
+  'node_modules',
 ]);
 
 const FRONTMATTER_DESC = /^---\s*\n[\s\S]*?^description:\s*(.+?)\s*$[\s\S]*?\n---\s*\n/m;
@@ -78,12 +82,23 @@ function defaultSources(): HermesSourceSpec[] {
   ];
 }
 
-export function splitColonPaths(raw: string | undefined | null): string[] {
+/** On Windows, a colon after a lone drive letter (`C:\x`) doesn't separate entries. */
+const WINDOWS_LIST_SEPARATOR = /(?<!(?:^|:)[A-Za-z]):/;
+
+/**
+ * A stack path list (colon-separated) as host paths. Entries are container paths, except
+ * host-path variables such as `OPENCODE_WORKSPACE_HOST`, which on Windows can hold `C:\...`.
+ */
+export function splitColonPaths(
+  raw: string | undefined | null,
+  platform: NodeJS.Platform = process.platform
+): string[] {
   if (!raw) return [];
   return raw
-    .split(':')
+    .split(platform === 'win32' ? WINDOWS_LIST_SEPARATOR : ':')
     .map((part) => part.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((part) => hostPathForStack(part, platform));
 }
 
 function asStringList(value: unknown, field: string, sourceId: string): string[] {
@@ -175,9 +190,7 @@ export function parseSourcesYaml(text: string): HermesSourceSpec[] {
   try {
     data = loadYaml(text) ?? {};
   } catch (err) {
-    throw new SourcesError(
-      `invalid sources.yaml: ${err instanceof Error ? err.message : String(err)}`
-    );
+    throw new SourcesError(`invalid sources.yaml: ${errorText(err)}`);
   }
   return sourcesFromData(data);
 }
@@ -196,8 +209,12 @@ export function pathCoveredByRoots(hostPath: string, roots: readonly string[]): 
   return roots.some((root) => isPathUnder(resolved, root));
 }
 
-export function serializeColonPaths(paths: readonly string[]): string {
-  return paths.join(':');
+/** Host paths as a stack path list: container paths, colon-separated. */
+export function serializeColonPaths(
+  paths: readonly string[],
+  platform: NodeJS.Platform = process.platform
+): string {
+  return paths.map((item) => stackPathForHost(item, platform)).join(':');
 }
 
 export function filterMountableContextRoots(
@@ -270,7 +287,7 @@ function resolveSourceRoot(projectRoot: string, spec: HermesSourceSpec): string 
   }
   let root: string;
   if (raw.startsWith('~/')) {
-    root = path.join(os.homedir(), raw.slice(2));
+    root = expandHome(raw);
   } else if (raw === '.' || !raw.startsWith('/')) {
     root = path.resolve(projectRoot, raw);
   } else {
@@ -379,6 +396,32 @@ function indexPathFor(filePath: string, projectRoot: string): string {
   return resolved;
 }
 
+/**
+ * A checkout of the agent stack with its own state: `docker-compose.yml` beside `data/hermes`.
+ * Its `data/` holds Hermes sessions, cron output, logs and pastes, so an index row would leak
+ * each file's heading. The stack's indexer uses the same marker (`is_stack_checkout`).
+ */
+function isStackCheckout(folder: string): boolean {
+  try {
+    return (
+      fs.statSync(path.join(folder, 'docker-compose.yml')).isFile() &&
+      fs.statSync(path.join(folder, 'data', 'hermes')).isDirectory()
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the walk descends into `name` under `parent`. Hidden folders and SKIP_DIR_NAMES
+ * would be skipped by shouldSkipRel anyway; a stack checkout's `data/` would not. The stack's
+ * walker prunes the same folders, so both sides list the same files.
+ */
+function walkSkipsDir(parent: string, name: string): boolean {
+  if (name.startsWith('.') || SKIP_DIR_NAMES.has(name)) return true;
+  return name === 'data' && isStackCheckout(parent);
+}
+
 async function walkFiles(root: string): Promise<string[]> {
   const out: string[] = [];
   const stack = [root];
@@ -394,7 +437,7 @@ async function walkFiles(root: string): Promise<string[]> {
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        stack.push(full);
+        if (!walkSkipsDir(dir, entry.name)) stack.push(full);
         continue;
       }
       if (entry.isFile()) out.push(full);
@@ -474,7 +517,7 @@ export async function buildCatalog(
     try {
       sourceRoot = resolveSourceRoot(projectRoot, spec);
     } catch (err) {
-      warnings.push(err instanceof Error ? err.message : String(err));
+      warnings.push(errorText(err));
       continue;
     }
     let found = await iterSourceFiles(sourceRoot, spec);
@@ -498,9 +541,7 @@ export async function buildCatalog(
         });
       } catch (err) {
         warnings.push(
-          `source ${spec.id}: skipped ${filePath}: ${
-            err instanceof Error ? err.message : String(err)
-          }`
+          `source ${spec.id}: skipped ${filePath}: ${errorText(err)}`
         );
       }
     }
@@ -565,18 +606,6 @@ export function writeSourcesYamlToHub(
   fs.writeFileSync(path.join(projectRoot, SOURCES_NAME), serializeSourcesYaml(sources), 'utf8');
 }
 
-/** Readers (inspect, the agent) never see a half-written file: write a sibling, then rename. */
-async function writeFileAtomic(file: string, text: string): Promise<void> {
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  try {
-    await fs.promises.writeFile(tmp, text, 'utf8');
-    await fs.promises.rename(tmp, file);
-  } catch (err) {
-    await fs.promises.rm(tmp, { force: true });
-    throw err;
-  }
-}
-
 const indexWrites = new Map<string, Promise<string[]>>();
 
 /** `"mtime_ns": "<digits>"` as JSON.stringify writes the string form. */
@@ -603,11 +632,55 @@ export function writeIndex(
   return run;
 }
 
+export type IndexKind = 'generated' | 'hand-written' | 'none';
+
+/** The second line of each placeholder INDEX.md the stack's project template shipped. */
+const OLD_TEMPLATE_LINES = new Set([
+  'Run from the repo root after you add or change source files or `sources.yaml`:',
+  'Run from the repo root after you add or change source markdown:',
+]);
+
+function isOldTemplateIndex(indexPath: string): boolean {
+  try {
+    const lines = fs.readFileSync(indexPath, 'utf8').split(/\r?\n/).slice(0, 3);
+    return lines.length === 3 && lines[0] === '# Index' && OLD_TEMPLATE_LINES.has(lines[2] ?? '');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Who owns a project's INDEX.md, by the stack's rule (`index_kind`). A manifest means the
+ * indexer wrote it. An INDEX.md without one is the user's own, never checked or rewritten,
+ * except the stack template's old placeholder. A sources.yaml with no INDEX.md yet asks for
+ * a generated one.
+ */
+export function indexKind(projectRoot: string): IndexKind {
+  if (fs.existsSync(path.join(projectRoot, MANIFEST_NAME))) return 'generated';
+  const indexPath = path.join(projectRoot, INDEX_NAME);
+  if (fs.existsSync(indexPath)) {
+    return isOldTemplateIndex(indexPath) ? 'generated' : 'hand-written';
+  }
+  if (fs.existsSync(path.join(projectRoot, SOURCES_NAME))) return 'generated';
+  return 'none';
+}
+
+export class HandWrittenIndexError extends Error {
+  constructor() {
+    super(
+      'INDEX.md in this project was written by hand, so Refresh index leaves it alone. ' +
+        'Rename or delete it to get a generated index.'
+    );
+    this.name = 'HandWrittenIndexError';
+  }
+}
+
 async function writeIndexNow(
   projectRoot: string,
   sources: HermesSourceSpec[],
   grouped: boolean
 ): Promise<string[]> {
+  if (indexKind(projectRoot) === 'hand-written') throw new HandWrittenIndexError();
   await fs.promises.mkdir(projectRoot, { recursive: true });
   const { files, warnings } = await buildCatalog(projectRoot, sources);
   const manifest = {
@@ -789,7 +862,7 @@ export function rowsForSources(
       if (spec.path !== '.' && spec.path.startsWith('/')) {
         hostPath = path.resolve(spec.path);
       } else if (spec.path.startsWith('~/')) {
-        hostPath = path.join(os.homedir(), spec.path.slice(2));
+        hostPath = expandHome(spec.path);
       }
     }
     return {

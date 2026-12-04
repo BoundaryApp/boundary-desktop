@@ -1,19 +1,18 @@
-// First: the lag probe times IPC handlers, so it must patch ipcMain before any register.
+// First: on a Squirrel install, update or uninstall run, this stops the rest of main loading.
+import { squirrelEvent } from './squirrelGate';
+// Next: the lag probe times IPC handlers, so it must patch ipcMain before any register.
 import { startLagProbe } from './perf/lagProbe';
 import { APP_ID, APP_NAME, INSTANCE_NAME } from '../shared/buildIdentity';
 import { persistDebugLog, serializeError, getDebugLogPath } from './persistDebugLog';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, powerMonitor } from 'electron';
 import path from 'node:path';
-import started from 'electron-squirrel-startup';
 import { registerAppearanceHandlers } from './appearance';
 import { registerAppBadgeHandlers, setLinuxDesktopName } from './appBadge';
 import { createAppMenu } from './appMenu';
 import { createConfigStore } from './configStore';
 import { createMainWindowFactory, saveDisplayForQuit } from './mainWindow';
 import { installUpdate, registerQuitHandlers, registerShutdownHooks, stopStackThen } from './quit';
-import { registerDesktopAgentSettingHandlers } from './services/desktopAgent/ipcHandlers';
-import { onDesktopAgentChange } from './services/desktopAgent/desktopAgentSetting';
-import { closeDesktopAgentWindows } from './services/desktopAgent/desktopAgentWindows';
+import { startDesktopAgent } from './services/desktopAgent/startDesktopAgent';
 import { registerCallHandlers } from './callQuit';
 import { registerRingAlertHandlers } from './callRingAlerts';
 import { registerMediaHandlers } from './services/media';
@@ -23,6 +22,7 @@ import { sendEvent } from './ipc';
 import { registerOnboardingHandlers } from './services/onboarding/ipcHandlers';
 import { registerCapabilityHandlers } from './services/capability/ipcHandlers';
 import { registerSetupHandlers } from './services/setup/ipcHandlers';
+import { registerStackLocationHandlers } from './services/assistant/stackLocationIpc';
 import { registerAssistantStackHandlers } from './services/assistant/ipcHandlers';
 import { registerAddonHandlers } from './services/addons/ipcHandlers';
 import { registerResourceHandlers } from './services/resources/ipcHandlers';
@@ -49,25 +49,34 @@ import { ConfidentialStore } from './services/inference/confidential/confidentia
 import { createConfidentialService } from './services/inference/confidential/createConfidentialService';
 import { confidentialPoolEnabled } from './services/inference/confidential/featureFlag';
 import { registerConfidentialHandlers } from './services/inference/confidential/ipcHandlers';
+import { setAppConfidentialService } from './services/inference/confidential/appConfidentialService';
 import { broadcast, getMainWindow, setMainWindowFactory, showMainWindow } from './services/windows';
 import { setInferenceChainConfidential } from './services/inference/inferenceChainService';
 import { setInferenceRouterPoolSender } from './services/inference/inferenceRouterService';
 import { createPoolSender } from './services/inference/confidential/poolSender';
 import { SpendLog } from './services/inference/confidential/spendLog';
-import { startCirclesNetworkSpike } from './services/circles/networkSpike';
-import { startCirclesIfMember } from './services/circles/circlesService';
-import { startUsedServices } from './services/circles/usedServicesRuntime';
-import { registerCirclesHandlers } from './services/circles/ipcHandlers';
+import {
+  startCirclesNetworkSpike,
+  startCirclesIfMember,
+  startUsedServices,
+  registerCirclesHandlers,
+} from '@boundary/circles/main';
 import { configureCircleSharing } from './services/circleSharing/circleSharing';
-import { ensureAssistantStackOnLaunch } from './services/assistant/AssistantStackService';
+import {
+  ensureAssistantStackOnLaunch,
+  reconnectStackHostNow,
+  startStackLinkSpike,
+} from './services/assistant/AssistantStackService';
 import { startLocalLlmWatcher } from './services/onboarding/LocalLlmWatcher';
 import { registerExperiments, startExperimentsBeforeWindow } from './experiments';
 import { findRunningSibling, refuseToStart } from './siblingBuild';
 import { claimSingleInstance } from './singleInstance';
 import { failSmokeRun, isSmokeRun } from './smokeExit';
 import { runStartupMigrations } from './migrations';
-import { recordDataVersion, registerUpdateHandlers, startUpdates } from './services/updates/ipcHandlers';
+import { recordDataVersion } from './services/updates/dataVersion';
+import { registerUpdateHandlers, startUpdates } from './services/updates/ipcHandlers';
 import { registerWhatsNewHandlers } from './services/whatsNew/ipcHandlers';
+import { errorName } from '../shared/utils/errorText';
 
 registerShutdownHooks();
 
@@ -85,19 +94,15 @@ process.on('beforeExit', (code) => {
   persistDebugLog('startup', 'process.beforeExit', { code });
 });
 
-// Windows: Squirrel runs the app to create or remove shortcuts on install and uninstall. That
-// run only quits; it claims no lock, registers nothing and opens no window.
+// Windows: Squirrel runs the app to create or remove shortcuts on install, update and uninstall.
+// squirrelGate.ts (the first import) stops such a run before any other module loads, so here
+// `squirrelEvent` is always false.
 persistDebugLog('startup', 'electron-squirrel-startup', {
-  started: Boolean(started),
+  started: squirrelEvent,
   platform: process.platform,
   argv: process.argv,
 });
-if (started) {
-  persistDebugLog('startup', 'quitting due to squirrel startup', {});
-  app.quit();
-} else {
-  boot();
-}
+boot();
 
 function boot(): void {
   app.on('child-process-gone', (_event, details) => {
@@ -156,6 +161,9 @@ function boot(): void {
 
   const store = createConfigStore();
 
+  // Before anything in Circles runs: the startup migrations below read Circles' store.
+  configureCircleSharing();
+
   // Before the services below read the data these change.
   if (isPrimaryInstance) {
     runStartupMigrations();
@@ -163,23 +171,14 @@ function boot(): void {
   }
 
   registerAppearanceHandlers(store);
-  registerDesktopAgentSettingHandlers(
+  startDesktopAgent({
     store,
-    () => void showMainWindow(),
+    showWindow: () => void showMainWindow(),
     // The shortcut from any app does what ⌘J does in the page (ADR 0058 §11).
-    () => {
+    togglePanel: () => {
       const win = getMainWindow();
       if (win) sendEvent(win.webContents, 'app:menu-command', 'toggle-agent');
-    }
-  );
-  onDesktopAgentChange((on) => {
-    const win = getMainWindow();
-    if (win) {
-      win.webContents.setBackgroundThrottling(!on);
-      // Turned off while hidden: bring the window back before its button goes (ADR 0058 §17).
-      if (!on && !win.isVisible()) win.show();
-    }
-    if (!on) closeDesktopAgentWindows();
+    },
   });
   registerAppBadgeHandlers();
   registerMediaHandlers();
@@ -191,6 +190,7 @@ function boot(): void {
   registerCapabilityHandlers();
   registerSetupHandlers();
   registerAssistantStackHandlers();
+  registerStackLocationHandlers();
   registerResourceHandlers();
   registerAddonHandlers();
   registerHermesChatHandlers();
@@ -209,6 +209,7 @@ function boot(): void {
   const confidentialService = createConfidentialServiceForApp();
   registerConfidentialHandlers(confidentialService);
   if (confidentialPoolEnabled(process.env, app.isPackaged)) {
+    setAppConfidentialService(confidentialService);
     setInferenceChainConfidential(confidentialService);
     setInferenceRouterPoolSender(
       createPoolSender({
@@ -218,7 +219,6 @@ function boot(): void {
       })
     );
   }
-  configureCircleSharing();
   registerCirclesHandlers();
   registerUpdateHandlers(() => stopStackThen(installUpdate), createAppMenu);
   registerWhatsNewHandlers();
@@ -257,7 +257,7 @@ function boot(): void {
     createAppMenu();
     // Not awaited: a slow provider must not hold up startup.
     void confidentialService.refreshLive().catch((error: unknown) => {
-      persistDebugLog('confidential', 'refresh failed', { errorName: error instanceof Error ? error.name : typeof error });
+      persistDebugLog('confidential', 'refresh failed', { errorName: errorName(error) });
     });
     await startUpdates();
     // Older builds kept these secrets in plaintext in boundary-config. Nothing reads them now.
@@ -295,15 +295,21 @@ function boot(): void {
       void ensureAssistantStackOnLaunch().catch((error) => {
         persistDebugLog('startup', 'assistant stack launch ensure failed', serializeError(error));
       });
+      // A stack host whose connection dropped tries again at once on waking and unlocking,
+      // since the network that dropped it is usually back by then.
+      powerMonitor.on('resume', reconnectStackHostNow);
+      powerMonitor.on('unlock-screen', reconnectStackHostNow);
 
       // Circles plan phase 0: runs only when BOUNDARY_CIRCLES_SPIKE is set.
       startCirclesNetworkSpike();
+      // Stack link spike: runs only when BOUNDARY_STACK_LINK_SPIKE is set.
+      startStackLinkSpike();
       // Circles start at launch only for someone who belongs to one (ADR 0032).
       startCirclesIfMember();
       // Listeners for services used from a Circle, so their workspaces answer, if only to say the
       // provider is offline (ADR 0048 §11).
       void startUsedServices().catch((error: unknown) => {
-        persistDebugLog('circles', 'used services did not start', { error: error instanceof Error ? error.name : 'unknown' });
+        persistDebugLog('circles', 'used services did not start', { error: errorName(error) });
       });
     } catch (error) {
       persistDebugLog('startup', 'ready try/catch quitting app (first-launch candidate)', {

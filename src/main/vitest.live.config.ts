@@ -17,7 +17,7 @@ export default defineConfig({
     name: 'live',
     include: ['src/main/**/__tests__/**/*.live.test.ts', `${experimentsDir}/*/main/**/__tests__/**/*.live.test.ts`],
     exclude: [...configDefaults.exclude],
-    setupFiles: ['src/main/services/__tests__/electron-mock-setup.ts'],
+    setupFiles: ['src/main/services/__tests__/electron-mock-setup.ts', 'packages/circles/src/main/__tests__/hostSetup.ts'],
     testTimeout: 120_000,
     fileParallelism: false,
   },

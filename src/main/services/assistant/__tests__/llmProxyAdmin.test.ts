@@ -6,9 +6,10 @@ import { localStackFiles } from '../../stackHost/localStackHost';
 import { pushLlmProxyUpstream, readLlmProxyAdminToken, readLlmProxyStatus } from '../llmProxyAdmin';
 
 const view = {
-  chat: { url: 'https://openrouter.ai/api/v1', api_key_set: true },
-  lightrag: { url: 'https://openrouter.ai/api/v1', api_key_set: true },
-  embed: { url: 'http://host.docker.internal:1234/v1', api_key_set: false },
+  chat: { url: 'https://openrouter.ai/api/v1', api_key_set: true, pushed: true },
+  lightrag: { url: 'https://openrouter.ai/api/v1', api_key_set: true, pushed: true },
+  embed: { url: 'http://host.docker.internal:1234/v1', api_key_set: false, pushed: false },
+  proxy: { boot_id: '9f2c', started_at: 1791331200 },
 };
 
 function fakeFetch(status: number, body: unknown) {
@@ -31,9 +32,10 @@ describe('llmProxyAdmin', () => {
     expect(result).toEqual({
       ok: true,
       status: {
-        chat: { url: 'https://openrouter.ai/api/v1', apiKeySet: true },
-        lightrag: { url: 'https://openrouter.ai/api/v1', apiKeySet: true },
-        embed: { url: 'http://host.docker.internal:1234/v1', apiKeySet: false },
+        chat: { url: 'https://openrouter.ai/api/v1', apiKeySet: true, pushed: true },
+        lightrag: { url: 'https://openrouter.ai/api/v1', apiKeySet: true, pushed: true },
+        embed: { url: 'http://host.docker.internal:1234/v1', apiKeySet: false, pushed: false },
+        proxy: { bootId: '9f2c', startedAt: 1791331200 },
       },
     });
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
@@ -46,7 +48,7 @@ describe('llmProxyAdmin', () => {
     });
   });
 
-  it('reads the restart marker and pushed flags from newer stacks', async () => {
+  it('reads the restart marker and pushed flags', async () => {
     const route = { url: 'https://openrouter.ai/api/v1', api_key_set: true, pushed: true };
     const fetchImpl = fakeFetch(200, {
       chat: route,
@@ -67,6 +69,16 @@ describe('llmProxyAdmin', () => {
         embed: { url: '', apiKeySet: false, pushed: false },
         proxy: { bootId: '9f2c', startedAt: 1791331200 },
       },
+    });
+  });
+
+  it('marks a status without boot_id or a route\'s pushed as malformed', async () => {
+    const target = (body: unknown) => ({ baseUrl: 'http://127.0.0.1:4001', token: 't', fetchImpl: fakeFetch(200, body) as unknown as typeof fetch });
+    const { proxy: _proxy, ...noBoot } = view;
+    expect(await readLlmProxyStatus(target(noBoot))).toMatchObject({ ok: false, malformed: true });
+    expect(await readLlmProxyStatus(target({ ...view, chat: { url: 'x', api_key_set: true } }))).toMatchObject({
+      ok: false,
+      malformed: true,
     });
   });
 

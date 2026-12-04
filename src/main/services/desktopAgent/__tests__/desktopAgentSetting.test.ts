@@ -13,8 +13,9 @@ import {
 function memoryStore(initial?: boolean): DesktopAgentStore & { value: unknown } {
   const store = {
     value: initial as unknown,
-    get: () => store.value,
-    set: (_key: 'desktopAgentButton', value: boolean) => {
+    // A stored value can be anything an older or hand-edited config left, whatever its declared type.
+    get: () => store.value as never,
+    set: (_key: string, value: unknown) => {
       store.value = value;
     },
   };

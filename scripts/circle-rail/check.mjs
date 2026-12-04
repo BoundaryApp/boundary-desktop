@@ -11,10 +11,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
-import { chromium } from 'playwright';
-import { build, preview } from 'vite';
+import { serveHarness } from '../lib/serveHarness.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const outDir = mkdtempSync(path.join(tmpdir(), 'circle-rail-'));
@@ -23,18 +20,7 @@ const SHORT = 360;
 const OPENED = [0, 3, 7, 12, 24];
 const ROW_TOLERANCE = 4;
 
-await build({
-  root,
-  configFile: false,
-  logLevel: 'warn',
-  // The harness bundles no release notes; the alias still has to resolve (ADR 0059).
-  resolve: { alias: { '@release-notes': path.resolve(root, '..', '..', 'src', 'release-notes-empty') } },
-  plugins: [react(), tailwindcss()],
-  define: { __BOUNDARY_APP_NAME__: '""', __BOUNDARY_INSTANCE__: '""', global: 'globalThis' },
-  build: { outDir: path.join(outDir, 'site'), emptyOutDir: true },
-});
-const server = await preview({ root, configFile: false, logLevel: 'warn', build: { outDir: path.join(outDir, 'site') }, preview: { port: 0 } });
-const url = server.resolvedUrls.local[0];
+const { url, browser, close } = await serveHarness({ root, outDir: path.join(outDir, 'site') });
 
 /** Waits for layout to settle after a change (two frames, for the rail's resize observers). */
 const settle = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -96,7 +82,6 @@ const sizes = () => {
 
 const sideways = () => document.documentElement.scrollWidth > document.documentElement.clientWidth || document.querySelector('.wb-circle-rail').scrollWidth > document.querySelector('.wb-circle-rail').clientWidth;
 
-const browser = await chromium.launch();
 let failed = false;
 const fail = (message) => {
   failed = true;
@@ -240,7 +225,6 @@ try {
     await page.close();
   }
 } finally {
-  await browser.close();
-  await new Promise((resolve) => server.httpServer.close(resolve));
+  await close();
 }
 process.exit(failed ? 1 : 0);

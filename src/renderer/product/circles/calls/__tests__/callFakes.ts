@@ -5,8 +5,8 @@
 import { vi } from 'vitest';
 import { circleSnapshot, runningCircles } from '../../../../__tests__/circleFixtures';
 import { stubElectronAPI } from '../../../../__tests__/electronApiFake';
-import type { RingAction, RingAlert } from '../../../../../shared/calls/ringAlert';
-import type { CirclesState } from '../../../../../shared/types/circles';
+import type { RingAction, RingAlert } from '../../../../../../packages/circles/src/shared/calls/ringAlert';
+import type { CirclesState } from '../../../../../../packages/circles/src/shared/types';
 
 export type CallEvent = Parameters<Parameters<typeof window.electronAPI.circles.onCall>[0]>[0];
 

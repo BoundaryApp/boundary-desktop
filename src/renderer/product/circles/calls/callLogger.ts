@@ -1,11 +1,13 @@
 /**
- * Turns a call's connections into `call.connect` and `call.end` log events (metadata only). A
- * connected link's stats are read when it connects and then every `LOG_SAMPLE_MS`, so the end
- * event can use the last reading even though the link is closing by then: the path at the end,
- * how often it changed, and loss, bitrate and video freezes over the call.
+ * Turns a call's connections into call log events (metadata only). `call.connect` carries the
+ * chosen path's shape and `call.candidates` what ICE chose from. A connected link's stats are then read every `LOG_SAMPLE_MS`: each reading
+ * logs a `call.sample` over the window since the last good one, and a `call.path-switch` first
+ * when the selected pair changed. The end event uses the last reading even though the link is
+ * closing by then: the path at the end, how often it changed, and loss, bitrate and video
+ * freezes over the call.
  */
-import type { CallLogInput } from '../../../../shared/calls/callLog';
-import { readConnectStats, readMediaStats, selectedPairId } from './callStats';
+import type { CallLogInput } from '@boundary/circles/shared';
+import { pairTag, readConnectStats, readMediaStats, readPathShape, readSample, selectedPairId, type PathShape } from './callStats';
 
 export const LOG_SAMPLE_MS = 5_000;
 
@@ -23,6 +25,9 @@ interface Watched {
   firstAt: number;
   last: Report;
   lastAt: number;
+  /** The start of the current sample window. Moves on every good reading, unlike `first`. */
+  prev: Report;
+  prevAt: number;
   pairId: string | null;
   switches: number;
 }
@@ -34,11 +39,18 @@ function defined<T extends object>(input: T): T {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as T;
 }
 
+/** The selected pair's address classes and protocol, for connect and path-switch events. */
+function pathFields(shape: PathShape): Pick<CallLogInput, 'localClass' | 'remoteClass' | 'protocol'> {
+  return { localClass: shape.localClass, remoteClass: shape.remoteClass, protocol: shape.protocol };
+}
+
 export class CallLogger {
   private watched = new Map<StatsSource, Watched>();
   /** Links that ended, so a connect still reading stats doesn't start watching one. */
   private gone = new WeakSet<StatsSource>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** A reading is in flight; the next tick skips rather than start a window from the same start. */
+  private sampling = false;
   private s: string;
 
   constructor(
@@ -57,6 +69,7 @@ export class CallLogger {
       return;
     }
     const connect = readConnectStats(stats, link.tunnelPort ?? undefined);
+    const shape = readPathShape(stats);
     this.log(
       defined({
         ...base,
@@ -64,11 +77,34 @@ export class CallLogger {
         localType: connect.localType,
         remoteType: connect.remoteType,
         rttMs: round(connect.rttMs),
+        ...pathFields(shape),
+        localNetwork: shape.localNetwork,
+        localVpn: shape.localVpn === undefined ? undefined : shape.localVpn ? ('yes' as const) : ('no' as const),
+      })
+    );
+    this.log(
+      defined({
+        kind: 'candidates' as const,
+        s: this.s,
+        peer,
+        localClasses: shape.localClasses.length > 0 ? shape.localClasses.join(',') : undefined,
+        pairs: shape.pairs,
+        pairsSucceeded: shape.pairsSucceeded,
       })
     );
     if (this.gone.has(link)) return;
     const now = Date.now();
-    this.watched.set(link, { peer, first: stats, firstAt: now, last: stats, lastAt: now, pairId: selectedPairId(stats), switches: 0 });
+    this.watched.set(link, {
+      peer,
+      first: stats,
+      firstAt: now,
+      last: stats,
+      lastAt: now,
+      prev: stats,
+      prevAt: now,
+      pairId: selectedPairId(stats),
+      switches: 0,
+    });
     this.timer ??= setInterval(() => void this.sample(), LOG_SAMPLE_MS);
   }
 
@@ -109,15 +145,33 @@ export class CallLogger {
   }
 
   private async sample(): Promise<void> {
+    if (this.sampling) return;
+    this.sampling = true;
+    try {
+      await this.readAll();
+    } finally {
+      this.sampling = false;
+    }
+  }
+
+  private async readAll(): Promise<void> {
     await Promise.all(
       [...this.watched].map(async ([link, watched]) => {
         const stats = await link.getStats().catch((): null => null);
         if (!stats || this.watched.get(link) !== watched) return;
+        const now = Date.now();
+        const base = { s: this.s, peer: watched.peer };
         const pairId = selectedPairId(stats);
-        if (pairId && watched.pairId && pairId !== watched.pairId) watched.switches++;
+        if (pairId && watched.pairId && pairId !== watched.pairId) {
+          watched.switches++;
+          this.log(defined({ kind: 'path-switch', ...base, ...pathFields(readPathShape(stats)), pair: pairTag(pairId) }));
+        }
         watched.pairId = pairId ?? watched.pairId;
+        this.log(defined({ kind: 'sample', ...base, ...readSample(watched.prev, stats, (now - watched.prevAt) / 1000) }));
+        watched.prev = stats;
+        watched.prevAt = now;
         watched.last = stats;
-        watched.lastAt = Date.now();
+        watched.lastAt = now;
       })
     );
   }

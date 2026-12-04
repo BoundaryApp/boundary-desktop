@@ -7,6 +7,7 @@ import { AssistantServicesScreen } from '../AssistantServicesScreen';
 import { lightragListing, listing, localWorkspace, n8nListing, stubAddons } from '../addons/__tests__/addonFixtures';
 import { buildAssistantUiServiceCards } from '../../../shared/assistantUiServices';
 import { openMenu } from '../../__tests__/openMenu';
+import { openTwenty, resetTwentyRequests } from '../addons/twentyNavigation';
 
 /** n8n, LightRAG and Neo4j as main sends them in the status. */
 function addonServices(ports: Record<string, number>): AssistantUiServiceCard[] {
@@ -205,6 +206,28 @@ describe('Services: add-ons', () => {
     fireEvent.click(menu.getByRole('menuitem', { name: 'Details' }));
     fireEvent.click(await screen.findByRole('button', { name: '← Services' }));
     expect(await screen.findByRole('heading', { name: 'Services' })).toBeTruthy();
+  });
+
+  it('opens Twenty’s page when a Circle links to it, and not again after going back', async () => {
+    stubAddons([listing({}, true)], { workspaces: [localWorkspace()] });
+    openTwenty({ row: 'twenty-sharing-twenty.main-c1' });
+    const { unmount } = render(<AssistantServicesScreen />);
+    expect(await screen.findByRole('heading', { name: 'Twenty CRM' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '← Services' }));
+    expect(await screen.findByRole('heading', { name: 'Services' })).toBeTruthy();
+    unmount();
+    render(<AssistantServicesScreen />);
+    expect(await screen.findByRole('heading', { name: 'Services' })).toBeTruthy();
+    resetTwentyRequests();
+  });
+
+  it('opens Twenty’s page when a link arrives while Services is open', async () => {
+    stubAddons([listing({}, true)], { workspaces: [localWorkspace()] });
+    render(<AssistantServicesScreen />);
+    expect(await screen.findByRole('heading', { name: 'Services' })).toBeTruthy();
+    act(() => openTwenty({ share: { service: 'twenty.main', circle: 'c1' } }));
+    expect(await screen.findByRole('heading', { name: 'Twenty CRM' })).toBeTruthy();
+    resetTwentyRequests();
   });
 });
 

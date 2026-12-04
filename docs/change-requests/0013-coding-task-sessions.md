@@ -1,7 +1,7 @@
 # 0013 · Coding task sessions: the OpenCode session id up front, and progress while a task runs
 
 **Serves:** [coding task progress plan](../coding-task-progress-plan.md).
-**Status:** Open
+**Status:** R1 accepted, not built; the `hermes-delegate-<id8>` title stays, so Boundary's search fallback keeps working · R2 stays Later
 
 ## Background
 
@@ -10,6 +10,10 @@ When Hermes delegates coding, `opencode-mcp` runs the work in an OpenCode sessio
 Boundary already reads OpenCode's API on the loopback port (`GET /session/status` and `GET /session` for the busy check, change request 0003 R3). It can follow a task's OpenCode session through `GET /global/event` and backfill it with `GET /session/{id}/message`, both confirmed in OpenCode 1.17.6. What it can't do reliably is find the session. `coding_continue_task` returns `session_id`, but `coding_start_task`'s result doesn't include it, because `_worker` creates the session on a background thread after the tool has returned. `coding_get_task_status` reports it, but Hermes calls that only when it chooses to.
 
 Today Boundary would have to match the session by title. `_worker` titles it `hermes-delegate-<first 8 characters of task_id>`, and OpenCode's `GET /session?directory=&search=` filters titles with `LIKE`. That title is an implementation detail of `opencode-mcp`, not a contract.
+
+> **Stack reply (20 Nov 2026):** R1 accepted, not built yet. R2 stays Later.
+>
+> OpenCode is still pinned at 1.17.6 (`compose/opencode/Dockerfile`). A change to that pin will be in the CHANGELOG, as you asked.
 
 ## R1 · Return the OpenCode session id from `coding_start_task` (Wanted)
 
@@ -21,6 +25,8 @@ Today Boundary would have to match the session by title. `_worker` titles it `he
 
 **Boundary fallback:** a task started by `coding_continue_task` uses the `session_id` in that result. For one started by `coding_start_task`, on `tool.start` for `coding_wait_for_task` Boundary takes `task_id` from the tool's args and searches `GET /session?directory=<directory>&search=hermes-delegate-<task_id[:8]>`, where `directory` comes from the `coding_start_task` result in the same turn. If the search finds no session or more than one, Boundary shows the plain tool row it shows today. Until R1 lands, please keep that title format.
 
+> **Stack reply (20 Nov 2026):** we'll move the `POST /session` call from `_worker` into `coding_start_task`, return `session_id` beside `task_id` and `directory`, and return `ok: false` with the error when the create fails, as you asked. Until then, `_worker` titles the session `hermes-delegate-<first 8 characters of task_id>` (`compose/opencode-mcp/server.py`), and we'll keep that title format so your search fallback keeps working. When R1 lands the title stays as it is, so a client on an older pin isn't affected.
+
 ## R2 · Report progress during `coding_wait_for_task` (Later)
 
 **Why:** clients that don't read OpenCode directly (Hermes WebUI, the CLI, a board worker's log) still see nothing during the wait.
@@ -30,6 +36,8 @@ Today Boundary would have to match the session by title. `_worker` titles it `he
 **Acceptance:** an MCP client that sends a `progressToken` with `coding_wait_for_task` receives at least one progress notification a minute while the task runs, and none after the result.
 
 **Boundary fallback:** Boundary follows the OpenCode session itself (R1 fallback above), so it doesn't need R2. R2 matters only once Hermes passes MCP progress through to its own tool events, which is an upstream Hermes change.
+
+> **Stack reply (20 Nov 2026):** agreed it only helps once Hermes passes MCP progress through to its own tool events, so we're leaving it until that exists upstream.
 
 ## Notes
 

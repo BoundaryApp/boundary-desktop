@@ -1,6 +1,6 @@
 import React from 'react';
 import { Listbox, ListboxGroup, ListboxOption } from '../../components/ui/listbox';
-import { Avatar } from '../circles/CircleControls';
+import { Avatar } from '../circles';
 import { AgentMark } from './ConversationMark';
 import type { MentionItem } from './useMentionMenu';
 

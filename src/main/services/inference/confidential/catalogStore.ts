@@ -1,9 +1,10 @@
-import { createPublicKey, randomUUID, verify } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { createPublicKey, verify } from 'node:crypto';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ConfidentialCatalog } from '../../../../shared/types/confidential';
 import { parseCatalog, type CatalogDrop } from './catalog';
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
+import { writeFileAtomic } from '../../../fsAtomic';
 
 /**
  * NOT WIRED YET. Nothing outside tests constructs `CatalogStore`: `createConfidentialService`
@@ -180,9 +181,7 @@ export class CatalogStore {
   private async write(body: Buffer, signature: string): Promise<void> {
     await mkdir(this.opts.dir, { recursive: true });
     const path = join(this.opts.dir, CATALOG_FILE);
-    const temp = `${path}.${randomUUID()}.tmp`;
-    await writeFile(temp, JSON.stringify({ body: body.toString('base64'), signature: signature.trim() }));
-    await rename(temp, path);
+    await writeFileAtomic(path, JSON.stringify({ body: body.toString('base64'), signature: signature.trim() }));
   }
 
   private record(status: CatalogRefreshStatus): CatalogSnapshot {

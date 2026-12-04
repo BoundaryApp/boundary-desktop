@@ -4,7 +4,7 @@ import type { TrustLevel } from '../../../shared/types/confidential';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
 import { Sheet } from '../../components/ui/sheet';
 import { useInferenceStatus } from '../../onboarding/inferenceStatus';
-import { useCirclesState } from '../circles/useCircles';
+import { useCirclesState } from '../circles';
 import { chainCandidates, entryKey, type ChainContext } from './entries';
 import { openInference } from './inferenceNavigation';
 import { describeStackHere, levelRefuses, removeEntry } from './stack';

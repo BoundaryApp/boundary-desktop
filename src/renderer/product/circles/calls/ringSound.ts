@@ -32,13 +32,22 @@ export function ringSamples(rate = RATE): Float32Array<ArrayBuffer> {
   return samples;
 }
 
+/**
+ * What the ring sound is doing: the audio context's own state once it starts and on each change
+ * while it plays (`running` is audible, `suspended` is silent), or why it never started.
+ */
+export type RingSoundState = AudioContextState | 'unavailable' | 'error';
+
 type PlayingSound = { stop(): void };
 
 let playing: PlayingSound | null = null;
 
-function start(): PlayingSound | null {
+function start(report: (state: RingSoundState) => void): PlayingSound | null {
   const Context = (window as { AudioContext?: typeof AudioContext }).AudioContext;
-  if (!Context) return null;
+  if (!Context) {
+    report('unavailable');
+    return null;
+  }
   try {
     const context = new Context();
     const buffer = context.createBuffer(1, Math.round(PERIOD_S * RATE), RATE);
@@ -48,8 +57,14 @@ function start(): PlayingSound | null {
     source.loop = true;
     source.connect(context.destination);
     source.start();
+    let stopped = false;
+    report(context.state);
+    context.onstatechange = () => {
+      if (!stopped) report(context.state);
+    };
     return {
       stop: () => {
+        stopped = true;
         try {
           source.stop();
         } catch {
@@ -59,14 +74,15 @@ function start(): PlayingSound | null {
       },
     };
   } catch {
+    report('error');
     return null;
   }
 }
 
 /** Start the ring, or stop it. Starting while it plays changes nothing. */
-export function setRingSound(on: boolean): void {
+export function setRingSound(on: boolean, report: (state: RingSoundState) => void = () => undefined): void {
   if (on) {
-    playing ??= start();
+    playing ??= start(report);
     return;
   }
   playing?.stop();

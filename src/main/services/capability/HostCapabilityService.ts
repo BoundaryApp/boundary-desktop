@@ -200,6 +200,17 @@ function createDefaultProbes(): HostCapabilityProbes {
   };
 }
 
+const GIB = 1024 ** 3;
+
+/**
+ * Compares whole gigabytes, as the check displays them. Windows and Linux report installed
+ * memory less what firmware and the kernel reserve, so a 16 GB machine reads about 15.6 to
+ * 15.9 GiB and would otherwise fail a 16 GB requirement while showing "16 GB".
+ */
+function memoryMeetsRequirement(totalBytes: number, minBytes: number): boolean {
+  return Math.round(totalBytes / GIB) >= Math.round(minBytes / GIB);
+}
+
 export function evaluateHostCapability(
   probes: {
     runtimeRunning: boolean;
@@ -238,7 +249,7 @@ export function evaluateHostCapability(
     {
       id: 'memory',
       label: 'System memory',
-      passed: probes.totalMemoryBytes >= req.minTotalMemoryBytes,
+      passed: memoryMeetsRequirement(probes.totalMemoryBytes, req.minTotalMemoryBytes),
       required: `≥ ${formatBytes(req.minTotalMemoryBytes)}`,
       actual: formatBytes(probes.totalMemoryBytes),
     },

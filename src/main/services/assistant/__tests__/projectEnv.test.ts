@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import type { RunScriptOptions, StackCommands } from '../../stackHost/types';
-import { isClientWritableEnvKey, projectEnvVia, projectEnvViaFiles, setProjectEnvValues } from '../projectEnv';
+import { isClientWritableEnvKey, projectEnvVia, projectEnvViaFiles } from '../projectEnv';
 import { removeEnvLines, upsertEnvLines } from '../stackEnv';
 
 // A stand-in for the stack's scripts/env.sh at v0.3.16: `set KEY VALUE` and `unset KEY` with
@@ -35,10 +35,10 @@ const withScript = (env: string) =>
 
 describe('isClientWritableEnvKey', () => {
   it('follows env.sh’s allowlist', () => {
-    for (const key of ['LLM_MODEL', 'LLM_BINDING_API_KEY', 'N8N_IMAGE', 'HERMES_AGENT_IMAGE_TAG', 'HERMES_TERMINAL_BACKEND', 'CODING_EXTRA_ROOTS', 'CONTEXT_EXTRA_ROOTS', 'CALDAV_TZ']) {
+    for (const key of ['LLM_MODEL', 'LLM_BINDING_API_KEY', 'N8N_IMAGE', 'HERMES_AGENT_IMAGE_TAG', 'HERMES_TERMINAL_BACKEND', 'CODING_EXTRA_ROOTS', 'CONTEXT_EXTRA_ROOTS', 'CALDAV_TZ', 'LIGHTRAG_LLM_MODEL', 'EMBEDDING_MODEL']) {
       expect(isClientWritableEnvKey(key), key).toBe(true);
     }
-    for (const key of ['LLM_PROXY_ADMIN_TOKEN', 'LIGHTRAG_LLM_MODEL', 'DETECTOR_PORT', 'COMPOSE_PROFILES', 'TWENTY_MCP_ENABLED', 'CODING_FOO_ENABLED', 'OPENAI_API_KEY']) {
+    for (const key of ['LLM_PROXY_ADMIN_TOKEN', 'DETECTOR_PORT', 'COMPOSE_PROFILES', 'TWENTY_MCP_ENABLED', 'CODING_FOO_ENABLED', 'OPENAI_API_KEY']) {
       expect(isClientWritableEnvKey(key), key).toBe(false);
     }
   });
@@ -97,16 +97,6 @@ describe('projectEnvVia', () => {
     expect(await projectEnvVia(script.commands, files).set({ LLM_MODEL: 'new' })).toBe(true);
     expect(script.runs).toHaveLength(0);
     expect(await files.readText('stack', '.env')).toBe('LLM_MODEL=new\n');
-  });
-});
-
-describe('setProjectEnvValues', () => {
-  it('sends allowed keys through env.sh and the rest to the file', async () => {
-    const files = withScript('LIGHTRAG_LLM_MODEL=old\n');
-    const script = fakeEnvScript(files);
-    await setProjectEnvValues(projectEnvVia(script.commands, files), files, { LLM_MODEL: 'm', LIGHTRAG_LLM_MODEL: 'm' });
-    expect(script.runs.map((r) => r.args[1])).toEqual(['LLM_MODEL']);
-    expect(await files.readText('stack', '.env')).toBe('LIGHTRAG_LLM_MODEL=m\nLLM_MODEL=m\n');
   });
 });
 

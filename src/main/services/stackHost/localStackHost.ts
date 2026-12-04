@@ -1,8 +1,8 @@
-import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ALL_STACK_CAPABILITIES } from '../../../shared/stackCapabilities';
 import type { AssistantStackPorts } from '../../../shared/types/assistantStack';
+import { writeFileAtomic } from '../../fsAtomic';
 import type { StackCommands, StackEndpoints, StackFiles, StackHost, StackLocation } from './types';
 
 export interface LocalStackHostDeps extends LocalStackRoots {
@@ -29,22 +29,7 @@ function isMissing(error: unknown): boolean {
 /** Replaces `file` in one step, creating its folder. An existing file keeps its mode. */
 async function writeAtomic(file: string, contents: string | Uint8Array, newMode?: number): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
-  let mode: number | undefined;
-  try {
-    mode = (await fs.stat(file)).mode & 0o7777;
-  } catch (error) {
-    if (!isMissing(error)) throw error;
-    mode = newMode;
-  }
-  const temp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  try {
-    await fs.writeFile(temp, contents, typeof contents === 'string' ? { encoding: 'utf8', mode } : { mode });
-    if (mode !== undefined) await fs.chmod(temp, mode);
-    await fs.rename(temp, file);
-  } catch (error) {
-    await fs.rm(temp, { force: true });
-    throw error;
-  }
+  await writeFileAtomic(file, contents, { mode: newMode, keepMode: true });
 }
 
 export interface LocalStackRoots {

@@ -7,7 +7,7 @@
  * Nothing thrown or returned other than the minted token repeats the owner's password, a session
  * token or a key.
  */
-import type { ShareLevel } from '../../../shared/serviceOffers';
+import type { ShareLevel } from '@boundary/circles/shared';
 import { localWorkspaceId } from './twentyWorkspaces';
 import { readOwnerLogin } from './twentySignIn';
 import { stackFilesAt } from '../stackHost/activeStack';

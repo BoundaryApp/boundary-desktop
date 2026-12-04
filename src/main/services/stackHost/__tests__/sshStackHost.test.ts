@@ -12,7 +12,7 @@ import {
   SshStackHostError,
   type SshStackHost,
 } from '../sshStackHost';
-import { sftpOverLocalFiles, shExec } from './sshTestDoubles';
+import { fakeReverseConnection, sftpOverLocalFiles, shExec } from './sshTestDoubles';
 
 // `scripts/status.sh --json` as the stack's scripts/lib/stack_status.py prints it at v0.3.16, run
 // on a compose config and ps sample: running and stopped services, health only when ps reports
@@ -38,6 +38,7 @@ function ask(port: number, text: string): Promise<string> {
     const socket = net.connect(port, '127.0.0.1', () => socket.write(text));
     socket.once('data', (d) => (socket.end(), resolve(d.toString())));
     socket.once('error', reject);
+    socket.once('close', () => reject(new Error('closed before a reply')));
   });
 }
 
@@ -89,7 +90,11 @@ describe('createSshStackHost', () => {
   let stack: string;
   let services: net.Server[];
   let forwarded: string[];
-  let connection: SshConnection & { close: ReturnType<typeof vi.fn<() => void>>; endConnection(): void };
+  let connection: SshConnection & {
+    close: ReturnType<typeof vi.fn<() => void>>;
+    endConnection(): void;
+    reverseSide: ReturnType<typeof fakeReverseConnection>;
+  };
   let host: SshStackHost | null;
 
   const writeScript = (name: string, body: string) => fs.writeFileSync(path.join(stack, 'scripts', name), body);
@@ -107,9 +112,17 @@ describe('createSshStackHost', () => {
     services = [];
     forwarded = [];
     host = null;
+    connection = newConnection();
+  });
+
+  /** A connection to this machine standing in for the host; `endConnection` drops it. */
+  const newConnection = (): typeof connection => {
     let endConnection = () => undefined as void;
     const closed = new Promise<void>((resolve) => (endConnection = resolve));
-    connection = {
+    const reverseSide = fakeReverseConnection();
+    return {
+      ...reverseSide,
+      reverseSide,
       exec: shExec().exec,
       sftp: sftpOverLocalFiles(),
       // direct-tcpip as sshd opens it: a TCP connection from the host to host:port there.
@@ -124,7 +137,7 @@ describe('createSshStackHost', () => {
       close: vi.fn<() => void>(),
       endConnection: () => endConnection(),
     };
-  });
+  };
 
   afterEach(async () => {
     await host?.close();
@@ -231,8 +244,26 @@ describe('createSshStackHost', () => {
       code: 'script_failed',
       message: expect.stringMatching(/exited with 1: error: docker compose config failed/),
     });
+    // The stack's scripts print the failed command's own output before their `error:` line.
+    writeScript('status.sh', 'echo "unable to get image: Cannot connect to the Docker daemon" >&2\necho "error: docker compose config failed" >&2\nexit 1\n');
+    await expect(connect()).rejects.toMatchObject({
+      code: 'script_failed',
+      message: expect.stringMatching(/exited with 1: unable to get image: Cannot connect to the Docker daemon \(error: docker compose config failed\)$/),
+    });
     writeScript('status.sh', 'echo nothing\n');
     await expect(connect()).rejects.toMatchObject({ code: 'bad_output' });
+  });
+
+  it.each([
+    'scripts/status.sh: line 52: docker: command not found',
+    'scripts/status.sh: 52: docker: not found',
+    'zsh:1: command not found: docker',
+  ])('says docker is missing when the status script says %j', async (line) => {
+    writeScript('status.sh', `echo ${JSON.stringify(line)} >&2\necho "error: docker compose config failed" >&2\nexit 1\n`);
+    await expect(connect()).rejects.toMatchObject({
+      code: 'docker_missing',
+      message: expect.stringMatching(/found no docker command/),
+    });
   });
 
   it('forwards ports published since connecting and keeps the ones it had', async () => {
@@ -290,7 +321,7 @@ describe('createSshStackHost', () => {
     expect(fs.existsSync(path.join(root, 'abs', 'c.txt'))).toBe(true);
   });
 
-  it('ends its forwards and the connection on close, or when the connection drops', async () => {
+  it('ends its forwards and the connection on close', async () => {
     const gateway = await start('gateway');
     setStatus(statusJson('v0.3.16', [{ name: 'hermes', ports: [[gateway, 8642]] }]));
     const h = await connect();
@@ -298,16 +329,114 @@ describe('createSshStackHost', () => {
     await h.close();
     expect(connection.close).toHaveBeenCalled();
     await expect(ask(local, 'x')).rejects.toThrow(/ECONNREFUSED/);
+  });
 
-    connection.close.mockClear();
-    const again = await connect();
-    const port2 = again.endpoints.port('gateway');
+  /** Resolves true when a TCP connection to the local port is accepted. */
+  const accepts = (port: number) =>
+    new Promise<boolean>((resolve) => {
+      const socket = net.connect(port, '127.0.0.1', () => (socket.destroy(), resolve(true)));
+      socket.once('error', () => resolve(false));
+    });
+
+  it('a dropped connection resolves dropped with forwards still listening', async () => {
+    const gateway = await start('gateway');
+    setStatus(statusJson('v0.3.16', [{ name: 'hermes', ports: [[gateway, 8642]] }]));
+    const h = await connect();
+    const local = h.endpoints.port('gateway');
+    connection.endConnection();
+    const forwards = await h.dropped;
+    try {
+      expect(forwards.localPort(gateway)).toBe(local);
+      expect(await accepts(local)).toBe(true);
+      // Detached: the connection is reset rather than carried to the dead connection.
+      await expect(ask(local, 'x')).rejects.toThrow();
+      // The host's own close after a drop leaves the handed-over forwards alone.
+      await h.close();
+      expect(await accepts(local)).toBe(true);
+    } finally {
+      await forwards.close();
+    }
+  });
+
+  it("close() doesn't resolve dropped", async () => {
+    setStatus(statusJson('v0.3.16', [{ name: 'hermes', ports: [] }]));
+    const h = await connect();
+    let dropped = false;
+    void h.dropped.then(() => (dropped = true));
+    await h.close();
     connection.endConnection();
     await connection.closed;
-    // The drop already started the close; this waits for the same one.
-    await again.close();
-    expect(connection.close).toHaveBeenCalledTimes(1);
-    await expect(ask(port2, 'x')).rejects.toThrow(/ECONNREFUSED/);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(dropped).toBe(false);
+  });
+
+  it('adopted forwards keep their local port', async () => {
+    const gateway = await start('gateway');
+    setStatus(statusJson('v0.3.16', [{ name: 'hermes', ports: [[gateway, 8642]] }]));
+    const a = await connect();
+    const local = a.endpoints.port('gateway');
+    connection.endConnection();
+    const forwards = await a.dropped;
+
+    const second = newConnection();
+    const b = await createSshStackHost({ connection: second, stackRoot: stack, hostLabel: 'me@pc', version: 'v0.3.16', forwards });
+    host = b;
+    expect(b.endpoints.port('gateway')).toBe(local);
+    expect(await ask(local, 'again')).toBe('gateway:again');
+  });
+
+  it('a failed attempt with adopted forwards detaches them rather than closing them', async () => {
+    const gateway = await start('gateway');
+    setStatus(statusJson('v0.3.16', [{ name: 'hermes', ports: [[gateway, 8642]] }]));
+    const a = await connect();
+    const local = a.endpoints.port('gateway');
+    connection.endConnection();
+    const forwards = await a.dropped;
+    try {
+      setStatus(statusJson('v0.3.15', []));
+      const second = newConnection();
+      await expect(
+        createSshStackHost({ connection: second, stackRoot: stack, hostLabel: 'me@pc', version: 'v0.3.16', forwards })
+      ).rejects.toMatchObject({ code: 'version_mismatch' });
+      expect(second.close).toHaveBeenCalled();
+      expect(await accepts(local)).toBe(true);
+      await expect(ask(local, 'x')).rejects.toThrow();
+    } finally {
+      await forwards.close();
+    }
+  });
+
+  it('close unbinds its reverse forwards', async () => {
+    setStatus(statusJson('v0.3.16', [{ name: 'hermes', ports: [] }]));
+    const h = await connect();
+    expect(await h.reverse.expose(4000)).toBe(4000);
+    await h.close();
+    expect(connection.reverseSide.released).toEqual([4000]);
+  });
+
+  it('a drop detaches the reverse forwards, and the host that adopts them binds the same remote port', async () => {
+    setStatus(statusJson('v0.3.16', [{ name: 'hermes', ports: [] }]));
+    const a = await connect();
+    await a.reverse.expose(4000);
+    connection.endConnection();
+    await a.dropped;
+    // The dropped host's close leaves the handed-over reverse forwards alone.
+    await a.close();
+    expect(connection.reverseSide.released).toEqual([]);
+
+    const second = newConnection();
+    const b = await createSshStackHost({
+      connection: second,
+      stackRoot: stack,
+      hostLabel: 'me@pc',
+      version: 'v0.3.16',
+      reverse: a.reverse,
+    });
+    host = b;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(b.reverse).toBe(a.reverse);
+    expect(second.reverseSide.requests).toEqual([4000]);
+    expect(b.reverse.remotePort(4000)).toBe(4000);
   });
 
   it('refuses a stack folder that is not absolute', async () => {

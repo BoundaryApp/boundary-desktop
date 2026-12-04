@@ -36,6 +36,7 @@ import {
   upsertWritingVoiceRecord,
 } from './writingVoiceStore';
 import { readWritingVoiceStyle, writeNeverDoes } from './writingVoiceStyle';
+import { errorName } from '../../../../shared/utils/errorText';
 
 export { hashWritingVoiceSamples, writingVoiceDir } from './writingVoicePaths';
 
@@ -205,7 +206,7 @@ async function createWritingVoiceFolder(
     await files.remove('userContent', staging).catch((): undefined => undefined);
     persistDebugLog('writing-voices', 'create failed', {
       id,
-      errorName: error instanceof Error ? error.name : typeof error,
+      errorName: errorName(error),
     });
     return { success: false, error: 'The voice could not be saved. Nothing was kept.' };
   }

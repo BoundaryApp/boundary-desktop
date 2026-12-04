@@ -5,6 +5,7 @@ import type { WritingVoiceStep, WritingVoiceView } from '../../../shared/types/w
 import { DeleteWritingVoiceSheet } from './DeleteWritingVoiceSheet';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { useSheetAction } from '../../components/ui/use-sheet-action';
 import { CLIENT_CONTEXT_MAX_CHARS } from '../../../shared/assistantStackConstants';
 
 const STEPS: Array<{ step: WritingVoiceStep; label: string }> = [
@@ -45,18 +46,7 @@ export const WritingVoiceCard: React.FC<{
   const [renaming, setRenaming] = useState<string | null>(null);
   const [samples, setSamples] = useState<Array<{ name: string; words: number }> | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const run = async <T,>(action: () => Promise<T>): Promise<T | null> => {
-    setBusy(true);
-    setError(null);
-    try {
-      return await action();
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { busy, error, setError, run } = useSheetAction();
 
   const takeView = (result: { success: true; voice: WritingVoiceView } | { success: false; error: string }) => {
     if ('error' in result) {

@@ -84,7 +84,17 @@ describe('twenty service', () => {
     expect(await make({ root: () => null }).listWorkspaces()).toEqual([]);
   });
 
-  it('connect runs crm.sh add without TWENTY_WORKSPACE_URL and adds the pending text on success', async () => {
+  // The stdout of crm.sh add and remove. Up to stack v0.3.17 both end with the reload hint; from
+  // v0.3.18 addon.sh reloads Hermes, and add prints the hint only after turning
+  // TWENTY_MCP_ENABLED on.
+  const OLD_ADD = ['[crm] Wrote /data/addons/twenty/instances/work.json (crm-work)', '[crm] Next: make hermes-reload'];
+  const NEW_ADD = ['[crm] Connected work; Hermes entries: crm-work'];
+  const NEW_ADD_FLAG_ON = [...NEW_ADD, '[crm] Set TWENTY_MCP_ENABLED=1', '[crm] Next: make hermes-reload'];
+  const OLD_REMOVE = ['[crm] Removed work', '[crm] Next: make hermes-reload (drops crm-work from Hermes)'];
+  const NEW_REMOVE = ['[crm] Disconnected work'];
+
+  it('connect runs crm.sh add without TWENTY_WORKSPACE_URL and adds the pending text when crm.sh owes a reload', async () => {
+    result = { code: 0, lines: OLD_ADD };
     const service = make();
     expect(await service.connect(input())).toEqual({ ok: true, checks: [] });
     expect(calls[0].args).toEqual(['add', '--slug', 'work', '--url', 'https://crm.example.com']);
@@ -95,6 +105,18 @@ describe('twenty service', () => {
 
     await service.connect(input({ slug: 'sales', access: 'write' }));
     expect(pendingChanges()).toEqual(['Connect crm-work (look things up)', 'Connect crm-sales (make changes)']);
+  });
+
+  it('connect adds no pending text when crm.sh already reloaded Hermes (stack v0.3.18)', async () => {
+    result = { code: 0, lines: NEW_ADD };
+    expect(await make().connect(input())).toEqual({ ok: true, checks: [] });
+    expect(pendingChanges()).toEqual([]);
+  });
+
+  it('connect adds the pending text when crm.sh turned TWENTY_MCP_ENABLED on after its reload', async () => {
+    result = { code: 0, lines: NEW_ADD_FLAG_ON };
+    await make().connect(input());
+    expect(pendingChanges()).toEqual(['Connect crm-work (look things up)']);
   });
 
   it('connect and disconnect leave the local workspace stored while Twenty is not installed', async () => {
@@ -113,12 +135,20 @@ describe('twenty service', () => {
     expect(pendingChanges()).toEqual([]);
   });
 
-  it('disconnect runs crm.sh remove and adds the pending text', async () => {
+  it('disconnect runs crm.sh remove and adds the pending text when crm.sh owes a reload', async () => {
     writeTwentyWorkspace(dir, 'work', HOSTED_SETTINGS);
+    result = { code: 0, lines: OLD_REMOVE };
     await make().disconnect('work');
     expect(calls[0].args).toEqual(['remove', '--slug', 'work']);
     expect('TWENTY_WORKSPACE_URL' in calls[0].env).toBe(false);
     expect(pendingChanges()).toEqual(['Disconnect crm-work']);
+  });
+
+  it('disconnect adds no pending text when crm.sh already reloaded Hermes (stack v0.3.18)', async () => {
+    writeTwentyWorkspace(dir, 'work', HOSTED_SETTINGS);
+    result = { code: 0, lines: NEW_REMOVE };
+    await make().disconnect('work');
+    expect(pendingChanges()).toEqual([]);
   });
 
   it('disconnect sets TWENTY_MCP_ENABLED in .env for the workspaces left, which crm.sh remove leaves', async () => {

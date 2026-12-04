@@ -27,6 +27,9 @@ interface CreateConfidentialServiceOptions {
   };
 }
 
+/** Providers with a real adapter; every other catalog provider runs on a scripted dev stand-in. */
+const LIVE_ADAPTER_IDS: ReadonlySet<string> = new Set(['near', 'prem', 'tinfoil', 'privatemode']);
+
 /**
  * The confidential pool runs on the bundled dev catalog. NEAR AI, Prem, Tinfoil and Privatemode
  * get their real adapters; the other providers are scripted dev stand-ins until theirs exist (ADR 0047). Off,
@@ -63,6 +66,7 @@ export function createConfidentialService(options: CreateConfidentialServiceOpti
       if (id === 'near' || id === 'prem' || id === 'tinfoil') return liveAdapters[id]({ apiKey, models: providerModelIds(catalog, id), log });
       return createDevAdapter(id, catalog, apiKey);
     },
+    isDevStandIn: (id) => catalog !== null && catalog.providers.some((p) => p.id === id) && !LIVE_ADAPTER_IDS.has(id),
     onChange,
     log,
   });

@@ -22,10 +22,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
-import { chromium } from 'playwright';
-import { build, preview } from 'vite';
+import { serveHarness } from '../lib/serveHarness.mjs';
 
 const PUBLIC_REPOSITORY = 'BoundaryApp/boundary-desktop';
 /** True only in a GitHub Actions run in the public repository. */
@@ -61,21 +58,13 @@ const HOLD_END = 90;
 /** A demo still going after this many frames has lost its reply. */
 const MAX_FRAMES = 30 * FPS;
 
-await build({
+const { url, browser, close } = await serveHarness({
   root,
-  configFile: false,
-  logLevel: 'warn',
-  // The harness bundles no release notes; the alias still has to resolve (ADR 0059).
-  resolve: { alias: { '@release-notes': path.resolve(root, '..', '..', 'src', 'release-notes-empty') } },
-  plugins: [react(), tailwindcss()],
-  define: { __BOUNDARY_APP_NAME__: '"Boundary"', __BOUNDARY_INSTANCE__: '""', global: 'globalThis' },
+  outDir: siteDir,
   // Unminified, so a page error names the function that threw.
-  build: { outDir: siteDir, emptyOutDir: true, minify: false, chunkSizeWarningLimit: 100_000 },
+  build: { minify: false, chunkSizeWarningLimit: 100_000 },
 });
-const server = await preview({ root, configFile: false, logLevel: 'warn', build: { outDir: siteDir }, preview: { port: 0 } });
-const url = server.resolvedUrls.local[0];
 
-const browser = await chromium.launch();
 let failed = false;
 
 async function openPage(theme, deviceScaleFactor) {
@@ -182,8 +171,7 @@ try {
   for (const theme of THEMES) await screenshot(theme);
   if (withDemo) for (const theme of THEMES) await demo(theme);
 } finally {
-  await browser.close();
-  server.httpServer.close();
+  await close();
   rmSync(siteDir, { recursive: true, force: true });
 }
 process.exitCode = failed ? 1 : 0;

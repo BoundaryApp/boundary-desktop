@@ -3,7 +3,8 @@ import { Check, Lock, Plus } from 'lucide-react';
 import type { AgentProfile } from '../../shared/types/hermesChat';
 import { BUILTIN_ASSISTANT_SLUG } from '../../shared/types/hermesChat';
 import { builtinAgent, builtinAgentName } from '../../shared/hermesAgentIdentity';
-import { useBuiltinAgentName, useStoredAgents, useToast } from './settingsPanelHooks';
+import { useToast } from './settingsPanelHooks';
+import { useBuiltinAgentName, useStoredAgents } from './useBuiltinAgentName';
 import type {
   CalendarAccess,
   CalendarAccountView,

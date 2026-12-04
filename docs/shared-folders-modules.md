@@ -1,6 +1,6 @@
 # Shared folders: what the pinned modules do
 
-[ADR 0049](adr/0049-shared-folders.md) left three questions about the modules for before the first phase. These answers come from `src/main/services/circles/__tests__/sharedFolderModules.net.test.ts` (part of `bun run test:circles`), run against `hypercore` 11.39.6, `autobase` 7.28.2 and `hyperblobs` 2.13.0 on macOS. Peers replicate over piped Corestore streams, the same `store.replicate` a swarm connection uses, without a testnet.
+[ADR 0049](adr/0049-shared-folders.md) left three questions about the modules for before the first phase. These answers come from `packages/circles/src/main/__tests__/sharedFolderModules.net.test.ts` (part of `bun run test:circles`), run against `hypercore` 11.39.6, `autobase` 7.28.2 and `hyperblobs` 2.13.0 on macOS. Peers replicate over piped Corestore streams, the same `store.replicate` a swarm connection uses, without a testnet.
 
 ## Blobs replicate sparsely
 

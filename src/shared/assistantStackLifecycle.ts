@@ -4,12 +4,17 @@ import {
 } from './assistantStackConstants';
 import { ASSISTANT_UI_SERVICES } from './assistantUiServices';
 import type {
+  AssistantStackErrorKind,
   AssistantStackLifecyclePhase,
   AssistantStackLifecycleSnapshot,
   AssistantStackLifecycleStage,
+  AssistantStackServicePhase,
   AssistantStackServiceProgress,
   AssistantStackServiceProgressState,
 } from './types/assistantStack';
+
+/** A card's state, phase, text and fill, written together so the phase never goes stale. */
+export type ServiceCardStatus = Pick<AssistantStackServiceProgress, 'state' | 'phase' | 'statusText' | 'progress'>;
 
 /**
  * Re-emit a base message with elapsed seconds while a long op is silent.
@@ -83,17 +88,13 @@ function titleForContainer(containerName: string): string {
 }
 
 export function seedServiceProgress(
-  state: AssistantStackServiceProgressState = 'pending',
-  statusText = 'Queued…',
-  progress = 0.05
+  status: ServiceCardStatus = { state: 'pending', phase: 'queued', statusText: 'Queued…', progress: 0.05 }
 ): AssistantStackServiceProgress[] {
   return BOUNDARY_ASSISTANT_CONTAINER_NAMES.map((containerName) => ({
     id: containerName,
     containerName,
     title: titleForContainer(containerName),
-    state,
-    statusText,
-    progress,
+    ...status,
   }));
 }
 
@@ -107,16 +108,13 @@ function defaultStageForPhase(
 }
 
 /** What each service card shows in a fresh snapshot for the stack's phase. */
-const PHASE_DEFAULTS: Record<
-  AssistantStackLifecyclePhase,
-  { state: AssistantStackServiceProgressState; text: string; progress: number }
-> = {
-  idle: { state: 'pending', text: 'Idle', progress: 0 },
-  starting: { state: 'pending', text: 'Queued…', progress: 0.05 },
-  ready: { state: 'done', text: 'Ready', progress: 1 },
-  stopping: { state: 'pending', text: 'Stopping…', progress: 0 },
-  stopped: { state: 'done', text: 'Stopped', progress: 1 },
-  error: { state: 'error', text: 'Error', progress: 0 },
+const PHASE_DEFAULTS: Record<AssistantStackLifecyclePhase, ServiceCardStatus> = {
+  idle: { state: 'pending', phase: 'idle', statusText: 'Idle', progress: 0 },
+  starting: { state: 'pending', phase: 'queued', statusText: 'Queued…', progress: 0.05 },
+  ready: { state: 'done', phase: 'ready', statusText: 'Ready', progress: 1 },
+  stopping: { state: 'pending', phase: 'stopping', statusText: 'Stopping…', progress: 0 },
+  stopped: { state: 'done', phase: 'stopped', statusText: 'Stopped', progress: 1 },
+  error: { state: 'error', phase: 'failed', statusText: 'Error', progress: 0 },
 };
 
 export function createLifecycleSnapshot(
@@ -124,13 +122,12 @@ export function createLifecycleSnapshot(
   options?: {
     message?: string;
     error?: string;
+    errorKind?: AssistantStackErrorKind;
     services?: AssistantStackServiceProgress[];
     stage?: AssistantStackLifecycleStage;
     stageStartedAt?: number;
   }
 ): AssistantStackLifecycleSnapshot {
-  const { state: defaultState, text: defaultText, progress: defaultProgress } = PHASE_DEFAULTS[phase];
-
   const now = Date.now();
   const stage = options?.stage ?? defaultStageForPhase(phase);
 
@@ -141,9 +138,10 @@ export function createLifecycleSnapshot(
     updatedAt: now,
     message: options?.message,
     error: options?.error,
+    ...(options?.errorKind ? { errorKind: options.errorKind } : {}),
     services:
       options?.services ??
-      seedServiceProgress(defaultState, defaultText, defaultProgress),
+      seedServiceProgress(PHASE_DEFAULTS[phase]),
   };
 }
 
@@ -245,8 +243,7 @@ export function monotonicProgress(
 
 export function mergeServiceProgress(
   existing: AssistantStackServiceProgress,
-  patch: Partial<AssistantStackServiceProgress> &
-    Pick<AssistantStackServiceProgress, 'progress'>,
+  patch: ServiceCardStatus,
   context?: string
 ): AssistantStackServiceProgress {
   return {
@@ -314,17 +311,34 @@ export function isLifecycleWaveBoundary(
   return false;
 }
 
-/** True when a card is mid pull/create/start (not terminal Pulled / cached / waiting). */
+/** Phases that wait on something else: the card shows as active but isn't moving yet. */
+const WAITING_PHASES: ReadonlySet<AssistantStackServicePhase> = new Set(['queued', 'waiting', 'waitingToStart', 'health']);
+
+/** Phases of a pull, create, start or configure underway. */
+const MOVING_PHASES: ReadonlySet<AssistantStackServicePhase> = new Set([
+  'pulling',
+  'creating',
+  'created',
+  'starting',
+  'started',
+  'configuring',
+]);
+
+/** Whether a card shows as in progress: working, or in a waiting or moving phase, and not complete. */
+export function isServiceCardActive(service: AssistantStackServiceProgress, complete: boolean): boolean {
+  if (complete) return false;
+  return (
+    service.state === 'working' ||
+    service.phase === 'pulled' ||
+    WAITING_PHASES.has(service.phase) ||
+    MOVING_PHASES.has(service.phase)
+  );
+}
+
+/** True when a card is mid pull, create or start, so its idle siblings are shown as queued. */
 function isActivelyBusyService(s: AssistantStackServiceProgress): boolean {
   if (s.state === 'done' || s.state === 'error') return false;
-  if (/^pulled$/i.test(s.statusText)) return false;
-  if (/^image (ready|cached)/i.test(s.statusText)) return false;
-  if (/^waiting to start/i.test(s.statusText)) return false;
-  if (/^queued/i.test(s.statusText)) return false;
-  return (
-    (s.state === 'working' || s.progress >= PROGRESS.creating) &&
-    /download|pull|extract|creat|start|healthy|ready|configur/i.test(s.statusText)
-  );
+  return (s.state === 'working' || s.progress >= PROGRESS.creating) && MOVING_PHASES.has(s.phase);
 }
 
 /** Mark still-idle / image-cached / Pulled cards while a peer is actively pulling or starting. */
@@ -341,12 +355,11 @@ export function markSiblingServicesQueued(
     if (isActivelyBusyService(service)) {
       return service;
     }
-    const pullDone =
-      /^pulled$/i.test(service.statusText) || service.progress >= PROGRESS.pulled;
+    const pullDone = service.phase === 'pulled' || service.progress >= PROGRESS.pulled;
     const hadCachedImage =
       pullDone ||
-      /^image (ready|cached)/i.test(service.statusText) ||
-      /^waiting to start/i.test(service.statusText) ||
+      service.phase === 'cached' ||
+      service.phase === 'waitingToStart' ||
       service.progress >= IMAGE_CACHED_PROGRESS;
     const floor = pullDone
       ? PROGRESS.pulled
@@ -356,6 +369,7 @@ export function markSiblingServicesQueued(
     return {
       ...service,
       state: 'pending',
+      phase: hadCachedImage ? 'waitingToStart' : 'queued',
       statusText: hadCachedImage
         ? 'Waiting to start…'
         : 'Queued — waiting on other images…',
@@ -384,7 +398,9 @@ export function applyLocalImageListing(
         service,
         {
           state: 'pending',
-          statusText: service.progress > 0.1 ? service.statusText : 'Queued…',
+          ...(service.progress > 0.1
+            ? { phase: service.phase, statusText: service.statusText }
+            : { phase: 'queued' as const, statusText: 'Queued…' }),
           progress: PROGRESS.queued,
         },
         `localImages:missing:${service.containerName}`
@@ -397,6 +413,7 @@ export function applyLocalImageListing(
       service,
       {
         state: 'pending',
+        phase: 'cached',
         statusText: 'Image cached',
         progress: IMAGE_CACHED_PROGRESS,
       },
@@ -502,14 +519,14 @@ export function progressFromComposeText(
     /** When true, treat terminal stop events as 100% done. */
     stopping?: boolean;
   }
-): { state: AssistantStackServiceProgressState; progress: number; statusText: string } {
+): ServiceCardStatus {
   const statusNorm = (status ?? '').toLowerCase();
   const textNorm = (text ?? '').trim();
   const label = textNorm || statusNorm || 'Updating…';
   const lower = label.toLowerCase();
 
   if (statusNorm === 'error' || lower.includes('error') || lower.includes('fail')) {
-    return { state: 'error', progress: 1, statusText: label };
+    return { state: 'error', phase: 'failed', progress: 1, statusText: label };
   }
 
   // Image / layer pulls: stay in the pull band; never service-complete.
@@ -530,7 +547,7 @@ export function progressFromComposeText(
     }
 
     if (statusNorm === 'done' && (lower.includes('pulled') || lower === 'pulled')) {
-      return { state: 'working', progress: PROGRESS.pulled, statusText: 'Pulled' };
+      return { state: 'working', phase: 'pulled', progress: PROGRESS.pulled, statusText: 'Pulled' };
     }
     if (lower.includes('download') || lower.includes('extract') || lower.includes('pull')) {
       const progress =
@@ -543,50 +560,51 @@ export function progressFromComposeText(
         fraction != null ? `Downloading ${Math.round(fraction * 100)}%` : label;
       return {
         state: 'working',
+        phase: 'pulling',
         progress: Math.min(PROGRESS.pullMax, progress),
         statusText: lower.includes('download') ? pctLabel : label,
       };
     }
     if (lower.includes('already exists') || lower.includes('waiting')) {
-      return { state: 'working', progress: PROGRESS.imageCached, statusText: label };
+      return { state: 'working', phase: 'waiting', progress: PROGRESS.imageCached, statusText: label };
     }
     if (statusNorm === 'done') {
-      return { state: 'working', progress: PROGRESS.pulled, statusText: label };
+      return { state: 'working', phase: 'pulled', progress: PROGRESS.pulled, statusText: label };
     }
-    return { state: 'working', progress: 0.3, statusText: label };
+    return { state: 'working', phase: 'working', progress: 0.3, statusText: label };
   }
 
   // Stop / remove terminal.
   if (lower.includes('stopped') || lower === 'removed' || lower.includes('removed')) {
-    return { state: 'done', progress: PROGRESS.stopped, statusText: label };
+    return { state: 'done', phase: 'stopped', progress: PROGRESS.stopped, statusText: label };
   }
   if (lower.includes('stopp') || lower.includes('remov')) {
-    return { state: 'working', progress: PROGRESS.stopping, statusText: label };
+    return { state: 'working', phase: 'stopping', progress: PROGRESS.stopping, statusText: label };
   }
 
   // Healthy is the only start-path 100%.
   if (lower === 'healthy' || lower.includes('healthy')) {
-    return { state: 'done', progress: PROGRESS.healthy, statusText: 'Healthy' };
+    return { state: 'done', phase: 'healthy', progress: PROGRESS.healthy, statusText: 'Healthy' };
   }
 
   if (lower === 'created' || (statusNorm === 'done' && lower.includes('creat'))) {
-    return { state: 'working', progress: PROGRESS.created, statusText: 'Created' };
+    return { state: 'working', phase: 'created', progress: PROGRESS.created, statusText: 'Created' };
   }
   if (lower.includes('creat')) {
-    return { state: 'working', progress: PROGRESS.creating, statusText: label };
+    return { state: 'working', phase: 'creating', progress: PROGRESS.creating, statusText: label };
   }
 
   if (lower === 'started' || (statusNorm === 'done' && lower.includes('start'))) {
     // No healthcheck services may never emit Healthy; Started is near-complete.
     // Callers that know Healthy is coming keep this as working @ 0.85.
-    return { state: 'working', progress: PROGRESS.started, statusText: 'Started' };
+    return { state: 'working', phase: 'started', progress: PROGRESS.started, statusText: 'Started' };
   }
   if (lower.includes('start')) {
-    return { state: 'working', progress: PROGRESS.starting, statusText: label };
+    return { state: 'working', phase: 'starting', progress: PROGRESS.starting, statusText: label };
   }
 
   if (lower.includes('wait')) {
-    return { state: 'working', progress: PROGRESS.siblingQueued, statusText: label };
+    return { state: 'working', phase: 'waiting', progress: PROGRESS.siblingQueued, statusText: label };
   }
 
   if (
@@ -594,18 +612,18 @@ export function progressFromComposeText(
     lower.includes('download') ||
     lower.includes('extract')
   ) {
-    return { state: 'working', progress: 0.35, statusText: label };
+    return { state: 'working', phase: 'pulling', progress: 0.35, statusText: label };
   }
 
   if (statusNorm === 'done' && (lower === 'built' || lower.includes('built'))) {
-    return { state: 'working', progress: PROGRESS.pulled, statusText: label };
+    return { state: 'working', phase: 'working', progress: PROGRESS.pulled, statusText: label };
   }
 
   if (statusNorm === 'working') {
-    return { state: 'working', progress: 0.55, statusText: label };
+    return { state: 'working', phase: 'working', progress: 0.55, statusText: label };
   }
 
-  return { state: 'working', progress: 0.45, statusText: label };
+  return { state: 'working', phase: 'working', progress: 0.45, statusText: label };
 }
 
 function eventLooksLikeImagePull(event: ComposeProgressEvent): boolean {
@@ -679,6 +697,7 @@ export function applyComposeProgressEvent(
         service,
         {
           state: mapped.state,
+          phase: mapped.phase,
           statusText: mapped.statusText,
           progress: proposed,
         },
@@ -701,6 +720,7 @@ export function markStackReadyAfterEnsure(
         service,
         {
           state: 'done',
+          phase: 'healthy',
           statusText: 'Healthy',
           progress: 1,
         },
@@ -712,7 +732,9 @@ export function markStackReadyAfterEnsure(
         service,
         {
           state: 'done',
-          statusText: service.statusText === 'Healthy' ? 'Healthy' : 'Ready',
+          ...(service.phase === 'healthy'
+            ? { phase: 'healthy' as const, statusText: 'Healthy' }
+            : { phase: 'ready' as const, statusText: 'Ready' }),
           progress: 1,
         },
         `readyAfterEnsure:${service.containerName}`

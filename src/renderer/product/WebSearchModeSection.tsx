@@ -5,7 +5,7 @@ import { Button } from '../components/ui/button';
 import { ChoiceGroup } from '../components/ui/choice-group';
 import { ChoiceRow } from '../components/ui/choice-row';
 import { Radio } from '../components/ui/radio';
-import { useBuiltinAgentName } from './settingsPanelHooks';
+import { useBuiltinAgentName } from './useBuiltinAgentName';
 import { errorText } from '../lib/errorText';
 import { Callout } from '../components/ui/alert';
 

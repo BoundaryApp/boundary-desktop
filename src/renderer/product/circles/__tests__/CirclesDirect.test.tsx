@@ -1,10 +1,10 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DirectConversation, DirectEvent, DirectMessage } from '../../../../shared/types/circles';
+import type { DirectConversation, DirectEvent, DirectMessage } from '../../../../../packages/circles/src/shared/types';
 import { CIRCLE_KEY as KEY, ME, circleMember, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
-import { resetRememberedForTests } from '../../chat/circle/threadParts';
+import { resetRememberedForTests } from '../chat/threadParts';
 
 const MAYA = 'bb'.repeat(32);
 const SAM = 'dd'.repeat(32);
@@ -76,7 +76,7 @@ vi.mock('../../chat/HermesChatRuntimeProvider', () => ({
 import { CirclesScreen } from '../CirclesScreen';
 import { openCircle, openDirect, resetCirclesOpenForTests } from '../circlesNavigation';
 import { placeDirect } from '../useDirectChat';
-import { replyQuoteText } from '../../../../shared/circleReplies';
+import { replyQuoteText } from '../chat/quoteText';
 import { useCircleNotificationClicks } from '../useCircleViewing';
 
 const WithClicks: React.FC = () => {

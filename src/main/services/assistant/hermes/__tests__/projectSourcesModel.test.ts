@@ -8,14 +8,18 @@ import {
   buildNextStep,
   catalogIsFresh,
   globMatch,
+  HandWrittenIndexError,
+  indexKind,
   MANIFEST_NAME,
   filterMountableContextRoots,
   parseSourcesYaml,
   refuseAddFolderReason,
   renderIndex,
+  serializeColonPaths,
   serializeSourcesYaml,
   shouldSkipRel,
   slugifySourceId,
+  splitColonPaths,
   sourcesFromData,
   visibilityForSource,
   writeIndex,
@@ -527,5 +531,82 @@ describe('next step and ids', () => {
 
   it('slugifies colliding source ids', () => {
     expect(slugifySourceId('this-project', ['this-project'])).toBe('this-project-2');
+  });
+});
+
+describe('stack path lists', () => {
+  it('splits and joins on colons on macOS and Linux', () => {
+    expect(splitColonPaths('/a: /b ::/c', 'darwin')).toEqual(['/a', '/b', '/c']);
+    expect(serializeColonPaths(['/a', '/b'], 'linux')).toBe('/a:/b');
+  });
+
+  it('round-trips Windows host paths through container paths', () => {
+    const list = serializeColonPaths(['C:\\Users\\a\\notes', 'D:\\vault'], 'win32');
+    expect(list).toBe('/mnt/c/Users/a/notes:/mnt/d/vault');
+    expect(splitColonPaths(list, 'win32')).toEqual(['C:\\Users\\a\\notes', 'D:\\vault']);
+  });
+
+  it('keeps a drive letter with its path when a Windows list holds host paths', () => {
+    expect(splitColonPaths('C:\\work:/mnt/d/vault:E:/x', 'win32')).toEqual(['C:\\work', 'D:\\vault', 'E:/x']);
+  });
+});
+
+describe('parity with the stack indexer', () => {
+  const sourcesFor = (extra: string) => [
+    { id: 'project', path: '.', retrieval: 'files' as const, include: ['**/*.md'], exclude: [] as string[] },
+    { id: 'stack', path: extra, retrieval: 'files' as const, include: ['**/*.md'], exclude: [] as string[] },
+  ];
+
+  it('skips node_modules and a stack checkout’s data folder, with or without git', async () => {
+    const hub = tmpDir('bd-src-par-hub-');
+    const stack = tmpDir('bd-src-par-stack-');
+    fs.writeFileSync(path.join(stack, 'docker-compose.yml'), 'services: {}\n');
+    fs.mkdirSync(path.join(stack, 'data', 'hermes', 'cron', 'output'), { recursive: true });
+    fs.writeFileSync(path.join(stack, 'data', 'hermes', 'cron', 'output', 'run.md'), '# Cron run\n');
+    fs.mkdirSync(path.join(stack, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(stack, 'docs', 'guide.md'), '# Guide\n');
+    fs.mkdirSync(path.join(hub, 'node_modules', 'pkg'), { recursive: true });
+    fs.writeFileSync(path.join(hub, 'node_modules', 'pkg', 'README2.md'), '# Package\n');
+    fs.writeFileSync(path.join(hub, 'notes.md'), '# Notes\n');
+
+    const { files } = await buildCatalog(hub, sourcesFor(stack));
+    expect(files.map((row) => row.path)).toEqual(['notes.md', path.resolve(stack, 'docs', 'guide.md')]);
+    expect(shouldSkipRel('node_modules/pkg/a.md')).toBe(true);
+  });
+
+  it('indexes a data folder that isn’t a stack checkout’s', async () => {
+    const hub = tmpDir('bd-src-par-plain-');
+    fs.mkdirSync(path.join(hub, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(hub, 'data', 'table.md'), '# Table\n');
+    const { files } = await buildCatalog(hub, [sourcesFor(hub)[0]!]);
+    expect(files.map((row) => row.path)).toEqual(['data/table.md']);
+  });
+
+  it('classifies INDEX.md as the stack does', () => {
+    const hub = tmpDir('bd-src-kind-');
+    expect(indexKind(hub)).toBe('none');
+    fs.writeFileSync(path.join(hub, 'sources.yaml'), 'version: 1\n');
+    expect(indexKind(hub)).toBe('generated');
+    fs.writeFileSync(path.join(hub, 'INDEX.md'), '# My map\n');
+    expect(indexKind(hub)).toBe('hand-written');
+    fs.writeFileSync(
+      path.join(hub, 'INDEX.md'),
+      '# Index\n\nRun from the repo root after you add or change source markdown:\n'
+    );
+    expect(indexKind(hub)).toBe('generated');
+    fs.writeFileSync(path.join(hub, 'INDEX.md'), '# My map\n');
+    fs.writeFileSync(path.join(hub, MANIFEST_NAME), '{}\n');
+    expect(indexKind(hub)).toBe('generated');
+  });
+
+  it('refuses to overwrite a hand-written INDEX.md', async () => {
+    const hub = tmpDir('bd-src-hand-');
+    fs.writeFileSync(path.join(hub, 'notes.md'), '# Notes\n');
+    fs.writeFileSync(path.join(hub, 'INDEX.md'), '# My map\n');
+    await expect(writeIndex(hub, [sourcesFor(hub)[0]!], false)).rejects.toBeInstanceOf(
+      HandWrittenIndexError
+    );
+    expect(fs.readFileSync(path.join(hub, 'INDEX.md'), 'utf8')).toBe('# My map\n');
+    expect(fs.existsSync(path.join(hub, MANIFEST_NAME))).toBe(false);
   });
 });

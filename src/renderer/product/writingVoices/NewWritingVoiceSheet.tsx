@@ -13,6 +13,7 @@ import type {
 import { Button } from '../../components/ui/button';
 import { Textarea } from '../../components/ui/textarea';
 import { Input } from '../../components/ui/input';
+import { errorText, useSheetAction } from '../../components/ui/use-sheet-action';
 import { WRITING_VOICE_ENOUGH_LONG_PIECES, WRITING_VOICE_LONG_PIECE_WORDS } from '../../../shared/writingVoiceLimits';
 
 const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
@@ -79,8 +80,7 @@ export const NewWritingVoiceSheet: React.FC<{
   const [summary, setSummary] = useState<WritingVoiceCheckSummary | null>(null);
   const [pasting, setPasting] = useState(false);
   const [pasteText, setPasteText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useSheetAction();
   const request = useRef(0);
   const model = useCalibratingModel();
 
@@ -92,7 +92,7 @@ export const NewWritingVoiceSheet: React.FC<{
     setPasting(false);
     setPasteText('');
     setError(null);
-  }, [open]);
+  }, [open, setError]);
 
   // One check per change of the list; an answer to an older list is dropped.
   useEffect(() => {
@@ -101,10 +101,17 @@ export const NewWritingVoiceSheet: React.FC<{
       setSummary(null);
       return;
     }
-    void window.electronAPI.writingVoices.check(sources).then((next) => {
-      if (id === request.current) setSummary(next);
-    });
-  }, [sources]);
+    window.electronAPI.writingVoices.check(sources).then(
+      (next) => {
+        if (id === request.current) setSummary(next);
+      },
+      (err: unknown) => {
+        if (id !== request.current) return;
+        setSummary(null);
+        setError(errorText(err));
+      }
+    );
+  }, [sources, setError]);
 
   const add = (more: WritingVoiceSource[]) =>
     setSources((current) => [...current, ...more.filter((s) => !current.some((c) => sameSource(c, s)))]);
@@ -131,10 +138,8 @@ export const NewWritingVoiceSheet: React.FC<{
     setPasting(false);
   };
 
-  const create = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const create = () =>
+    run(async () => {
       const result = await window.electronAPI.writingVoices.create({ name: name.trim(), sources });
       if ('voice' in result) {
         onCreated(result.voice);
@@ -142,10 +147,7 @@ export const NewWritingVoiceSheet: React.FC<{
       } else {
         setError(result.error);
       }
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const files = summary?.files ?? [];
 

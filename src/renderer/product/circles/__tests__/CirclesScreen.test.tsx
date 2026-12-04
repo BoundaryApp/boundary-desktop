@@ -7,7 +7,7 @@ import type {
   CircleMessage,
   CircleMessageRef,
   CirclesState,
-} from '../../../../shared/types/circles';
+} from '../../../../../packages/circles/src/shared/types';
 import { CIRCLE_KEY as KEY, ME, circleMember, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { clearChatScreenSnapshot } from '../../chat/chatScreenCache';
@@ -720,7 +720,7 @@ describe('the Circles destination', () => {
     await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
   });
 
-  it('opens a person from a who-line, with what they share and a link to Inference', async () => {
+  it('opens a person from a who-line, with what they share, which opens Inference at them', async () => {
     const offers = [{ identity: MAYA, name: 'Maya', isMine: false, online: true, available: true, away: false, models: [{ id: 'qwen3-32b' }] }];
     getState.mockResolvedValue({ ...running, snapshot: { identity: ME, circles: [{ ...circle, offers }] } });
     const opened = vi.fn();
@@ -735,7 +735,7 @@ describe('the Circles destination', () => {
     expect(within(panel).getByText('qwen3-32b')).toBeTruthy();
     // A member gets no membership actions.
     expect(within(panel).queryByRole('button', { name: 'Make member' })).toBeNull();
-    fireEvent.click(within(panel).getByRole('button', { name: 'Open in Inference' }));
+    fireEvent.click(within(panel).getByRole('button', { name: /^Maya’s model \(opens in Inference\)/ }));
     expect((opened.mock.calls[0][0] as CustomEvent).detail).toEqual({ person: MAYA });
     window.removeEventListener('boundary:open-inference', opened);
 

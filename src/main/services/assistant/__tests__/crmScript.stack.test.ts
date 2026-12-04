@@ -1,16 +1,20 @@
 /**
- * Stack contract: `scripts/crm.sh add` and `remove` (ADR 0031 §1). Runs the real script against
+ * Stack contract: `scripts/crm.sh add`, `remove` and `login-link`'s remote refusal (ADR 0031 §1). Runs the real script against
  * a throwaway HTTP server on 127.0.0.1 standing in for a hosted Twenty. `ENV_FILE` and
- * `CRM_WORKSPACES_DIR` point at a temp folder, so nothing in the stack tree changes. Needs only
- * the stack's checkout, `bash` and `curl`, not a running stack.
+ * `CRM_WORKSPACES_DIR` point at a temp folder, so nothing in the stack tree changes. From stack
+ * v0.3.18 `add` and `remove` run `addon.sh`, which reloads Hermes with `docker compose run` and
+ * `vault.sh reload-plugins`; `docker` here is a stub that records its calls, so the test never
+ * reaches a real compose project. Needs only the stack's checkout, `bash`, `curl` and `python3`.
  */
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { connectTwentyWorkspace, disconnectTwentyWorkspace } from '../../addons/crmScript';
+import { rekeyLocalTwenty } from '../../addons/twentyCrmInit';
+import type { TwentyWorkspace } from '../../../../shared/types/addons';
 import { defaultStackRoot } from './stackHarness';
 import { localRunScript } from '../../stackHost/localScript';
 
@@ -24,6 +28,13 @@ const NO_CATALOG_KEY = 'no-catalog-key-for-the-stack-test';
 
 /** The tools `crm.sh` requires at `?mode=meta` from stack v0.3.14 (CR 0029 R1). */
 const CATALOG_TOOLS = ['get_tool_catalog', 'learn_tools', 'execute_tool'];
+
+/** Records each call and prints nothing, so `compose ps` finds no running hermes. */
+const STUB_DOCKER = `#!/bin/bash
+echo "docker $* | project=\${COMPOSE_PROJECT_NAME:-}" >> "$STUB_LOG"
+exit 0
+`;
+const STUB_PROJECT = 'boundary-crm-stack-test';
 
 /**
  * A hosted Twenty as `crm.sh` checks it: POST `/mcp?mode=meta` answers `initialize` with 200 for
@@ -56,6 +67,7 @@ describe.skipIf(!hasScript)(
     let baseUrl: string;
     let tmp: string;
     let env: NodeJS.ProcessEnv;
+    let dockerLog: string;
 
     beforeAll(async () => {
       server = http.createServer((req, res) => {
@@ -68,8 +80,13 @@ describe.skipIf(!hasScript)(
       baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'crm-stack-test-'));
       fs.writeFileSync(path.join(tmp, '.env'), '');
+      fs.mkdirSync(path.join(tmp, 'bin'));
+      fs.writeFileSync(path.join(tmp, 'bin', 'docker'), STUB_DOCKER, { mode: 0o755 });
+      dockerLog = path.join(tmp, 'docker.log');
       env = {
-        PATH: process.env.PATH,
+        PATH: `${path.join(tmp, 'bin')}:${process.env.PATH ?? ''}`,
+        STUB_LOG: dockerLog,
+        COMPOSE_PROJECT_NAME: STUB_PROJECT,
         HOME: tmp,
         ENV_FILE: path.join(tmp, '.env'),
         CRM_WORKSPACES_DIR: path.join(tmp, 'workspaces'),
@@ -86,6 +103,35 @@ describe.skipIf(!hasScript)(
       if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
     });
 
+    // The Update Twenty action (twenty-crm-init, stack v0.3.18): the script takes
+    // init --slug S --rotate --json and, with the local instance off, prints the done line
+    // Boundary reads as twenty-off. Only this path runs here: with Twenty on, init would rotate
+    // the keys of whichever twenty-server `docker compose` finds. The rotation itself is the
+    // in-app check (docs/stack-contract.md, upgrade hooks section).
+    it('init --rotate --json with the local instance off is the twenty-off outcome', async () => {
+      const reloadHermes = vi.fn(async () => ({ success: true }));
+      const local: TwentyWorkspace = {
+        slug: 'main',
+        local: true,
+        url: 'http://twenty-server:3000',
+        workspaceUrl: '',
+        access: 'write',
+        skippedReason: null,
+        hasReadKey: true,
+        hasWriteKey: true,
+      };
+      const result = await rekeyLocalTwenty({
+        root: () => root!,
+        listWorkspaces: async () => [local],
+        scriptEnv: async () => env,
+        runScript: localRunScript(root!),
+        reloadHermes,
+        log: () => undefined,
+      });
+      expect(result).toMatchObject({ ok: false, reason: 'twenty-off' });
+      expect(reloadHermes).not.toHaveBeenCalled();
+    });
+
     it('adds a workspace, rejects a bad key, and removes the workspace', async () => {
       const input = {
         slug: 'stack-test',
@@ -96,7 +142,10 @@ describe.skipIf(!hasScript)(
         replace: false,
       };
       const added = await connectTwentyWorkspace(localRunScript(root!), env, input);
-      expect(added).toEqual({ ok: true, checks: ['[crm] TWENTY_KEY_RW: Twenty accepts it'] });
+      // A stack before v0.3.18 prints a "TWENTY_KEY_RW: Twenty accepts it" line; v0.3.18 none.
+      // With TWENTY_MCP_ENABLED off in .env, add turns it on after addon.sh's reload, so a reload
+      // is still owed (the pending restart line twentyService adds).
+      expect(added).toMatchObject({ ok: true, reloadOwed: true });
       const store = path.join(tmp, 'addons', 'twenty');
       const file = path.join(store, 'instances', 'stack-test.json');
       expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({ url: baseUrl, access: 'write' });
@@ -117,9 +166,36 @@ describe.skipIf(!hasScript)(
       const noKey = await connectTwentyWorkspace(localRunScript(root!), env, { ...input, slug: 'nokey', keyRw: '' });
       expect(noKey).toMatchObject({ ok: false, reason: 'invalid', message: expect.stringContaining('TWENTY_KEY_RW') });
 
-      await disconnectTwentyWorkspace(localRunScript(root!), env, 'stack-test');
+      // Open Twenty's sign-in link (CR 0023 R4): a remote workspace is refused with exit 1,
+      // nothing on stdout and the reason on stderr, which twentyLoginLink reads as `failed`.
+      const out: string[] = [];
+      const err: string[] = [];
+      const code = await localRunScript(root!)('scripts/crm.sh', ['login-link', '--slug', 'stack-test'], {
+        env,
+        timeoutMs: 60_000,
+        timeoutLine: 'timed out',
+        onStdout: (line) => out.push(line),
+        onStderr: (line) => err.push(line),
+      });
+      expect({ code, out }).toEqual({ code: 1, out: [] });
+      expect(err.join('\n')).toContain("isn't on the local instance");
+
+      // With the flag on, v0.3.18's addon.sh reload covers a second workspace and a remove.
+      const second = await connectTwentyWorkspace(localRunScript(root!), env, { ...input, slug: 'second' });
+      expect(second).toMatchObject({ ok: true, reloadOwed: false });
+      expect(await disconnectTwentyWorkspace(localRunScript(root!), env, 'second')).toEqual({ reloadOwed: false });
+
+      expect(await disconnectTwentyWorkspace(localRunScript(root!), env, 'stack-test')).toEqual({ reloadOwed: false });
       expect(fs.existsSync(file)).toBe(false);
-      await expect(disconnectTwentyWorkspace(localRunScript(root!), env, 'stack-test')).rejects.toThrow(/no workspace 'stack-test'/);
+      await expect(disconnectTwentyWorkspace(localRunScript(root!), env, 'stack-test')).rejects.toThrow(
+        /no (?:workspace '|instance )stack-test/
+      );
+
+      // Every compose call went to the stub, on the test's own project name.
+      const calls = fs.existsSync(dockerLog) ? fs.readFileSync(dockerLog, 'utf8').trim().split('\n').filter(Boolean) : [];
+      for (const call of calls) expect(call).toMatch(new RegExp(`project=${STUB_PROJECT}$`));
+      // Stack v0.3.18's addon.sh reloads Hermes after each connect and disconnect.
+      expect(calls.filter((call) => call.includes('run --rm -e HERMES_BOOTSTRAP_FORCE=1 hermes-api-bootstrap'))).toHaveLength(4);
     });
   }
 );

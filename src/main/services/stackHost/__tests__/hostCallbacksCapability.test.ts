@@ -33,7 +33,7 @@ vi.mock('electron', async () => {
   };
 });
 vi.mock('../../inference/router/chainRouter', () => ({ startChainRouter: h.startChainRouter }));
-vi.mock('../../circles/usedServices', async (importOriginal) => ({
+vi.mock('../../../../../packages/circles/src/main/usedServices', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   createUsedServices: h.createUsedServices,
 }));
@@ -42,8 +42,8 @@ import { ensureHostBridgeStarted } from '../../hostBridge/hostBridgeService';
 import { ensureInferenceRouterForStack } from '../../inference/inferenceRouterService';
 import { connectMacCalendars } from '../../assistant/calendar/macCalendarAccount';
 import { grantMac } from '../../assistant/calendar/macCalendarTokens';
-import { useService } from '../../circles/servicesView';
-import { startUsedServices } from '../../circles/usedServicesRuntime';
+import { useService } from '../../../../../packages/circles/src/main/servicesView';
+import { startUsedServices } from '../../../../../packages/circles/src/main/usedServicesRuntime';
 import { configureCircleSharing } from '../../circleSharing/circleSharing';
 
 const refusal = STACK_CAPABILITY_MISSING_TEXT.hostCallbacks;

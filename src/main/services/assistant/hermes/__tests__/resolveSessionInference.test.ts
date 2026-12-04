@@ -273,4 +273,35 @@ describe('resolveSessionInference', () => {
     expect(resolved?.slot).toBe('local');
     expect(resolved?.provenance).toBe('app-default');
   });
+
+  it('falls through to the app default for a project pinned to a provider that left the catalog', async () => {
+    const {
+      upsertStoredHermesProject,
+      setActiveHermesProjectId,
+      resetHermesProjectsStoreForTests,
+    } = await import('../hermesProjectStore');
+    const { setSessionProjectIds } = await import('../hermesAgentStore');
+    resetHermesProjectsStoreForTests();
+    await saveLocalLlmEndpoint({
+      runtime: 'ollama',
+      endpointUrl: 'http://127.0.0.1:11434/v1/',
+      modelId: 'qwen3:14b',
+    });
+    upsertStoredHermesProject({
+      id: 'p1',
+      name: 'Job Search',
+      hostPath: '/tmp/job',
+      containerPath: '/opt/projects/job',
+      slug: 'job',
+      kind: 'host-folder',
+      inference: { mode: 'provider:gone' as never, modelId: 'm' },
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    setSessionProjectIds({ s1: 'p1' });
+    setActiveHermesProjectId(null);
+    const resolved = await resolveSessionInference('s1');
+    expect(resolved?.slot).toBe('local');
+    expect(resolved?.provenance).toBe('app-default');
+  });
 });

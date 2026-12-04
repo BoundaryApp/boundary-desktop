@@ -1,5 +1,5 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
-import '../chat/circle/circleChat.css';
+import './chat/circleChat.css';
 import { PlacedCallBar } from './calls/PlacedCallBar';
 import { AREA_MIN_PX, DOCK_MIN_PX, ROW_PX, clampDockHeight, dockRowCount, readDockHeight, saveDockHeight } from './dockHeight';
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CircleOfferView } from '../../../../shared/types/circles';
+import type { CircleOfferView } from '../../../../../packages/circles/src/shared/types';
 import { alertsFor, diffOffers } from '../offerAlerts';
 
 const offer = (overrides: Partial<CircleOfferView> = {}): CircleOfferView => ({

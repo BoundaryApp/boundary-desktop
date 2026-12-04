@@ -13,8 +13,11 @@ import {
   type CallCheckResult,
   type CallCheckSample,
   type CallTunnelStats,
-} from '../../../shared/callCheck';
-import { CallPartAssembler, isCallPart, packCallMessage, type CallPart } from '../../../shared/callSignalParts';
+  CallPartAssembler,
+  isCallPart,
+  packCallMessage,
+  type CallPart,
+} from '@boundary/circles/shared';
 import { readConnectStats, readMediaStats, selectedPairId, statsList, tunnelCandidate, type StatsList } from './calls/callStats';
 
 /** Load runs open this many connections to one person, each with video both ways: a six-way mesh. */

@@ -11,6 +11,7 @@ import { InfoTip } from '../../components/ui/info-tip';
 import { openSettings } from '../settingsNavigation';
 import type { ChatInterrupts } from './useChatInterrupts';
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { useStackCapability } from '../stackCapabilities';
 
 /**
  * The one thing above the composer that waits on the user, most urgent first: a credential
@@ -27,7 +28,9 @@ export const ThreadInterrupts: React.FC<{
    * that opens the chat in the app window instead.
    */
   onOpenInWindow?: () => void;
-}> = ({ interrupts, projects, onFollowUp, onOpenInWindow }) => {
+  /** The text of that line's link. The in-window agent window opens Chat, so it says so. */
+  openInWindowLabel?: string;
+}> = ({ interrupts, projects, onFollowUp, onOpenInWindow, openInWindowLabel = `Answer in ${APP_NAME}’s window` }) => {
   const {
     approval,
     chatApprovals,
@@ -38,6 +41,9 @@ export const ThreadInterrupts: React.FC<{
     hostTools,
     codingAccess,
   } = interrupts;
+  // Without hostCallbacks (a stack on another computer) the host bridge never starts, so the
+  // tools stay off and a restart can't change that. Settings › Computer access says why.
+  const stackReachesHere = useStackCapability('hostCallbacks');
   if (credentialRequest) {
     const Card =
       credentialRequest.kind === 'vault.create_login'
@@ -82,7 +88,7 @@ export const ThreadInterrupts: React.FC<{
       <div className="wb-host-tools-note" role="status">
         This chat wants to work in a folder on your Mac.{' '}
         <button type="button" className="wb-saved-login-link" onClick={onOpenInWindow}>
-          Answer in {APP_NAME}’s window
+          {openInWindowLabel}
         </button>
       </div>
     );
@@ -145,7 +151,7 @@ export const ThreadInterrupts: React.FC<{
       </div>
     );
   }
-  if (hostTools === 'waiting' || hostTools === 'off') {
+  if ((hostTools === 'waiting' || hostTools === 'off') && stackReachesHere) {
     // Hermes retries a missing MCP server only every few minutes, so the chat can be ready
     // well before Boundary's tools are. Say so rather than let Hermes improvise.
     return (

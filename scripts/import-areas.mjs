@@ -8,11 +8,17 @@
 import { dirname, join, normalize } from 'node:path';
 
 /**
- * The area a `src/` path belongs to, or null outside `src/`.
+ * The area a path belongs to, or null outside `src/` and the workspace packages. A package's
+ * `src/main` and `src/shared` folders are `main:<name>` and `shared:<name>`.
  * @param {string} path repo-relative, forward slashes
  */
 export function areaOf(path) {
   const parts = path.split('/');
+  if (parts[0] === 'packages') {
+    const [, name, src, side] = parts;
+    if (src !== 'src' || parts.length < 5) return null;
+    return side === 'main' || side === 'shared' ? `${side}:${name}` : null;
+  }
   if (parts[0] !== 'src') return null;
   const [, top, second, third] = parts;
   if (top === 'experiments') return parts.length > 3 ? `exp:${second}` : 'exp:root';
@@ -30,20 +36,28 @@ export function areaOf(path) {
 }
 
 /**
- * Edges every area may use without an allowance: anything into `shared`, and renderer or
+ * Shared code: `shared` and package shared areas (`shared:circles`), which follow the same rules.
+ * @param {string | null} area
+ */
+function isSharedArea(area) {
+  return area === 'shared' || (area?.startsWith('shared:') ?? false);
+}
+
+/**
+ * Edges every area may use without an allowance: anything into shared code, and renderer or
  * experiment code into the design system components.
  * @param {string} key `"a -> b"`
  */
 export function alwaysAllowed(key) {
   const [from, to] = key.split(' -> ');
-  if (to === 'shared') return true;
+  if (isSharedArea(to)) return true;
   const side = sideOf(from);
   return to === 'ui:components' && (side === 'renderer' || side === 'experiment');
 }
 
 /** Which process an area's code runs in. Shared code may run in any of them. */
 function sideOf(area) {
-  if (area === 'shared') return 'shared';
+  if (isSharedArea(area)) return 'shared';
   if (area.startsWith('exp:')) return 'experiment';
   if (area.startsWith('main:')) return 'main';
   if (area.startsWith('ui:') || area.startsWith('renderer:')) return 'renderer';
@@ -73,7 +87,11 @@ const SUFFIXES = ['', '.ts', '.tsx', '.mjs', '.js', '/index.ts', '/index.tsx'];
  * @param {string} specifier
  * @param {(path: string) => boolean} isFile
  */
-function resolveImport(from, specifier, isFile) {
+function resolveImport(from, specifier, isFile, packages) {
+  if (specifier in packages) return { file: packages[specifier], named: true };
+  if (Object.keys(packages).some((name) => specifier.startsWith(`${name.split('/').slice(0, 2).join('/')}/`))) {
+    return { unresolved: specifier };
+  }
   if (!specifier.startsWith('.')) return null;
   const base = normalize(join(dirname(from), specifier)).split('\\').join('/');
   for (const suffix of SUFFIXES) {
@@ -102,24 +120,29 @@ export function isHostFile(path) {
  * @param {string[]} files
  * @param {(path: string) => string} read
  * @param {(path: string) => boolean} isFile
- * @returns {{ edges: Map<string, { from: string; to: string }[]>; imports: Map<string, string[]>; unresolved: { from: string; specifier: string }[] }}
- *   `edges` is keyed `"a -> b"`; `imports` maps each file to the files it imports.
+ * @param {Record<string, string>} [packages] a workspace package's import name (with its export
+ *   path, e.g. `@boundary/circles/shared`) to the file it resolves to
+ * @returns {{ edges: Map<string, { from: string; to: string }[]>; imports: Map<string, string[]>; named: Set<string>; unresolved: { from: string; specifier: string }[] }}
+ *   `edges` is keyed `"a -> b"`; `imports` maps each file to the files it imports; `named` holds
+ *   the `"from -> to"` pairs imported by package name.
  */
-export function importGraph(files, read, isFile) {
+export function importGraph(files, read, isFile, packages = {}) {
   const edges = new Map();
   const imports = new Map();
+  const named = new Set();
   const unresolved = [];
   for (const from of files) {
     const fromArea = areaOf(from);
     const targets = [];
     for (const specifier of importSpecifiers(read(from))) {
-      const resolved = resolveImport(from, specifier, isFile);
+      const resolved = resolveImport(from, specifier, isFile, packages);
       if (resolved === null) continue;
       if ('unresolved' in resolved) {
         unresolved.push({ from, specifier });
         continue;
       }
       targets.push(resolved.file);
+      if (resolved.named) named.add(`${from} -> ${resolved.file}`);
       const toArea = areaOf(resolved.file);
       if (toArea === null || toArea === fromArea) continue;
       const key = `${fromArea} -> ${toArea}`;
@@ -130,7 +153,7 @@ export function importGraph(files, read, isFile) {
     }
     imports.set(from, targets);
   }
-  return { edges, imports, unresolved };
+  return { edges, imports, named, unresolved };
 }
 
 /**
@@ -173,7 +196,7 @@ export function leavesArea(entry, imports) {
     const file = queue.shift();
     for (const target of imports.get(file) ?? []) {
       const targetArea = areaOf(target);
-      if (targetArea !== area && targetArea !== 'shared') {
+      if (targetArea !== area && !isSharedArea(targetArea)) {
         outside.push({ from: file, to: target });
         continue;
       }
@@ -203,6 +226,30 @@ export function hostViolations(edges, isClient, coreAreas) {
 }
 
 /**
+ * Host file imports that go somewhere other than a core area, shared code, another host file or
+ * one of the named feature files. Host files form no edges, so this reads the file import list.
+ * Also returns the named files no host file imports any more.
+ * @param {Map<string, string[]>} imports file to the files it imports
+ * @param {Set<string>} coreAreas
+ * @param {string[]} named feature files the host API offers on purpose
+ * @returns {{ outside: { from: string; to: string }[]; unused: string[] }}
+ */
+export function hostSourceViolations(imports, coreAreas, named) {
+  const outside = [];
+  const used = new Set();
+  for (const [from, targets] of imports) {
+    if (!isHostFile(from)) continue;
+    for (const to of targets) {
+      const area = areaOf(to);
+      if (isHostFile(to) || area === null || coreAreas.has(area) || isSharedArea(area)) continue;
+      if (named.includes(to)) used.add(to);
+      else outside.push({ from, to });
+    }
+  }
+  return { outside, unused: named.filter((file) => !used.has(file)) };
+}
+
+/**
  * Imports into an area with declared entries whose target is not one of them.
  * @param {Map<string, { from: string; to: string }[]>} edges
  * @param {Record<string, string[]>} entries area to its entry files
@@ -214,6 +261,55 @@ export function entryViolations(edges, entries) {
     const allowed = entries[key.split(' -> ')[1]];
     if (allowed === undefined) continue;
     found.push(...list.filter(({ to }) => !allowed.includes(to)));
+  }
+  return found;
+}
+
+/**
+ * Imports out of an entry-only area that go somewhere other than shared code, the design system
+ * components, a declared entry or one of the area's named exceptions. Host files form no edges,
+ * so they need no case. Also returns the exceptions no import from the area uses.
+ * @param {Map<string, { from: string; to: string }[]>} edges
+ * @param {string} area the entry-only area
+ * @param {Record<string, string[]>} entries area to its entry files
+ * @param {string[]} exceptions files the area may import directly
+ * @returns {{ outside: { from: string; to: string }[]; unused: string[] }}
+ */
+export function entryOnlyViolations(edges, area, entries, exceptions) {
+  const outside = [];
+  const used = new Set();
+  for (const [key, list] of edges) {
+    const [from, to] = key.split(' -> ');
+    if (from !== area || alwaysAllowed(key)) continue;
+    for (const found of list) {
+      if (exceptions.includes(found.to)) used.add(found.to);
+      else if (!(entries[to] ?? []).includes(found.to)) outside.push(found);
+    }
+  }
+  return { outside, unused: exceptions.filter((file) => !used.has(file)) };
+}
+
+/**
+ * Imports across a workspace package's edge. A package is closed: its files import only each
+ * other (and npm modules), and code outside it imports it only by its package name.
+ * @param {Map<string, string[]>} imports
+ * @param {Set<string>} named `"from -> to"` pairs imported by package name
+ * @param {Record<string, string>} roots package folder (with trailing slash) to package name
+ * @returns {{ from: string; to: string; reason: string }[]}
+ */
+export function packageViolations(imports, named, roots) {
+  const rootOf = (path) => Object.keys(roots).find((root) => path.startsWith(root)) ?? null;
+  const found = [];
+  for (const [from, targets] of imports) {
+    const fromRoot = rootOf(from);
+    for (const to of targets) {
+      const toRoot = rootOf(to);
+      if (fromRoot !== null && toRoot !== fromRoot) {
+        found.push({ from, to, reason: `${roots[fromRoot]} imports nothing from the app` });
+      } else if (toRoot !== null && fromRoot === null && !named.has(`${from} -> ${to}`)) {
+        found.push({ from, to, reason: `imports a package file by path; use ${roots[toRoot]}` });
+      }
+    }
   }
   return found;
 }

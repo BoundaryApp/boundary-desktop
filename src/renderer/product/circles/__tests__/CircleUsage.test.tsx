@@ -2,7 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { localDay } from '../../../../shared/utils/localDay';
-import type { CirclesState } from '../../../../shared/types/circles';
+import type { CirclesState } from '../../../../../packages/circles/src/shared/types';
 import { BO, circleMember, circleSharing, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { SharingUsage, YourUsage } from '../CircleUsage';

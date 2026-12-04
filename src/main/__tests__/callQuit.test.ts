@@ -160,11 +160,11 @@ describe('calls:live', () => {
   it('the live flag follows calls:live', () => {
     setCallLive(false);
     registerCallHandlers();
-    handlers['calls:live']({}, true);
+    handlers['calls:live']({ sender: new EventEmitter() }, true);
     expect(isCallLive()).toBe(true);
-    handlers['calls:live']({}, false);
+    handlers['calls:live']({ sender: new EventEmitter() }, false);
     expect(isCallLive()).toBe(false);
-    expect(() => handlers['calls:live']({}, 'yes')).toThrow();
+    expect(() => handlers['calls:live']({ sender: new EventEmitter() }, 'yes')).toThrow();
     expect(isCallLive()).toBe(false);
   });
 });

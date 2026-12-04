@@ -6,6 +6,7 @@ import { setupSteps } from './index';
 import { Button } from '../../components/ui/button';
 import { StartupScreen } from '../../product/startup/StartupScreen';
 import { startupServices } from '../../product/startup/startupModel';
+import { StackLocationErrorActions } from '../../product/StackLocationErrorActions';
 import {
   useAssistantStackLifecycle,
   useAssistantStackStatus,
@@ -66,6 +67,7 @@ export const AssistantStackStep: React.FC<SetupStepProps> = ({ title, descriptio
         error={error}
         onRetry={handleRetry}
         retrying={running}
+        errorActions={<StackLocationErrorActions errorKind={lifecycle.errorKind} />}
         setupSteps={stepper}
       />
     );

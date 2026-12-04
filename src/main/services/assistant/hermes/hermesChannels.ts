@@ -54,6 +54,7 @@ import {
   setStandingDmSessionId,
   upsertStoredChannel,
 } from './hermesAgentStore';
+import { errorText } from '../../../../shared/utils/errorText';
 
 /** A slug no other room has; `exceptId` lets a renamed room keep its own. */
 function uniqueChannelSlug(base: string, exceptId?: string): string {
@@ -88,7 +89,7 @@ export function listHermesChannels(): HermesChannelsListResult {
       success: false,
       channels: [],
       lastOpened: getLastOpened(),
-      error: err instanceof Error ? err.message : String(err),
+      error: errorText(err),
     };
   }
 }

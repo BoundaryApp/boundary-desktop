@@ -23,10 +23,39 @@ import {
   swapProjectTreePreservingData,
 } from './projectTreeSwap';
 import { backupStackDataBeforeUpgrade } from './stackDataBackup';
+import { stackVersionForRef } from './stackUpgradeHooks';
+import {
+  TWENTY_CRM_INIT_NEED,
+  type LocalStackUpgradeResult,
+  type StackUpgradeMessage,
+  type StackUpgradeNeed,
+} from '../../../shared/types/assistantStack';
 import { persistDebugLog } from '../../persistDebugLog';
 import { requireStackCapability } from '../stackHost/capabilities';
+import { errorText } from '../../../shared/utils/errorText';
 
 const execFileAsync = promisify(execFile);
+
+/**
+ * The command that unpacks the stack archive. Windows has no `unzip`; its own `tar.exe` (bsdtar,
+ * in System32 since Windows 10 1803) reads zip files. It's named by full path because Git Bash's
+ * GNU tar, which can't, may come first on `Path`.
+ */
+export function zipExtractCommand(
+  zipPath: string,
+  extractDir: string,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env
+): { file: string; args: string[] } {
+  if (platform === 'win32') {
+    const systemRoot = env.SystemRoot ?? env.SYSTEMROOT ?? 'C:\\Windows';
+    return {
+      file: path.win32.join(systemRoot, 'System32', 'tar.exe'),
+      args: ['-xf', zipPath, '-C', extractDir],
+    };
+  }
+  return { file: 'unzip', args: ['-q', '-o', zipPath, '-d', extractDir] };
+}
 
 export interface AssistantStackProvisionMarker {
   projectRef: string;
@@ -35,7 +64,19 @@ export interface AssistantStackProvisionMarker {
   hostSetupAt?: string;
   /** The tree whose locally built images (llm-proxy, the worker, …) were last built. */
   imagesBuiltRef?: string;
+  /** The release `projectRef` points at (`v0.3.18`), when Boundary knows it. */
+  projectVersion?: string;
+  /**
+   * Set by a pin move until the stack's upgrade hooks have run: the tree it moved from. `version`
+   * is null when Boundary can't tell which release that tree was.
+   */
+  upgradeFrom?: { ref: string; version: string | null };
+  /** The next `up` runs both Hermes bootstraps in full, as an upgrade hook's `reload_hermes` asks. */
+  hermesBootstrapForce?: boolean;
 }
+
+/** Marker fields a write keeps unless `partial` names them; naming one as undefined clears it. */
+const KEPT_UNLESS_NAMED = ['projectVersion', 'upgradeFrom', 'hermesBootstrapForce'] as const;
 
 export type ProvisionProgressCallback = (message: string) => void;
 
@@ -62,6 +103,16 @@ export function readProvisionMarker(): AssistantStackProvisionMarker | null {
       ...(typeof parsed.imagesBuiltRef === 'string'
         ? { imagesBuiltRef: parsed.imagesBuiltRef }
         : {}),
+      ...(typeof parsed.projectVersion === 'string' ? { projectVersion: parsed.projectVersion } : {}),
+      ...(parsed.upgradeFrom && typeof parsed.upgradeFrom.ref === 'string'
+        ? {
+            upgradeFrom: {
+              ref: parsed.upgradeFrom.ref,
+              version: typeof parsed.upgradeFrom.version === 'string' ? parsed.upgradeFrom.version : null,
+            },
+          }
+        : {}),
+      ...(parsed.hermesBootstrapForce === true ? { hermesBootstrapForce: true } : {}),
     };
   } catch {
     return null;
@@ -89,6 +140,10 @@ export async function writeProvisionMarker(
       ? { imagesBuiltRef: partial.imagesBuiltRef ?? existing?.imagesBuiltRef }
       : {}),
   };
+  for (const key of KEPT_UNLESS_NAMED) {
+    const value = key in partial ? partial[key] : existing?.[key];
+    if (value !== undefined) Object.assign(next, { [key]: value });
+  }
   await fs.promises.writeFile(
     resolveProvisionMarkerPath(),
     `${JSON.stringify(next, null, 2)}\n`,
@@ -112,6 +167,37 @@ export async function markImagesBuilt(): Promise<void> {
   await writeProvisionMarker({ projectRef: marker.projectRef, imagesBuiltRef: marker.projectRef });
 }
 
+/** The tree a pin move left the upgrade hooks to run for, or null when none are owed. */
+export function pendingStackUpgrade(): { from: { ref: string; version: string | null }; to: { ref: string; version: string | null } } | null {
+  const marker = readProvisionMarker();
+  if (!marker?.upgradeFrom) return null;
+  return {
+    from: marker.upgradeFrom,
+    to: { ref: marker.projectRef, version: marker.projectVersion ?? stackVersionForRef(marker.projectRef) },
+  };
+}
+
+/** The hooks are done (or can't run): clear the pending move, and keep any bootstrap request. */
+export async function finishStackUpgrade(options: { hermesBootstrapForce: boolean }): Promise<void> {
+  const marker = readProvisionMarker();
+  if (!marker) return;
+  await writeProvisionMarker({
+    projectRef: marker.projectRef,
+    upgradeFrom: undefined,
+    ...(options.hermesBootstrapForce ? { hermesBootstrapForce: true } : {}),
+  });
+}
+
+export function needsHermesBootstrapForce(): boolean {
+  return Boolean(readProvisionMarker()?.hermesBootstrapForce);
+}
+
+export async function clearHermesBootstrapForce(): Promise<void> {
+  const marker = readProvisionMarker();
+  if (!marker?.hermesBootstrapForce) return;
+  await writeProvisionMarker({ projectRef: marker.projectRef, hermesBootstrapForce: undefined });
+}
+
 export function isHostSetupComplete(): boolean {
   return Boolean(readProvisionMarker()?.hostSetupComplete);
 }
@@ -129,6 +215,76 @@ export async function markHostSetupComplete(): Promise<void> {
 
 function resolveUpgradeJournalPath(): string {
   return path.join(resolveAssistantStackHome(), '.upgrade.json');
+}
+
+/** What the upgrade hooks of the last pin move left for the user (stackUpgradeHooks.ts). */
+function resolveUpgradeResultPath(): string {
+  return path.join(resolveAssistantStackHome(), '.upgrade-result.json');
+}
+
+export function writeStackUpgradeResult(result: LocalStackUpgradeResult): void {
+  fs.mkdirSync(resolveAssistantStackHome(), { recursive: true });
+  fs.writeFileSync(resolveUpgradeResultPath(), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
+}
+
+function upgradeMessages(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value) ? value.filter((n): n is Record<string, unknown> => !!n && typeof n === 'object') : [];
+}
+
+function upgradeMessage(n: Record<string, unknown>): StackUpgradeMessage {
+  return {
+    message: typeof n.message === 'string' ? n.message : '',
+    version: typeof n.version === 'string' ? n.version : '',
+  };
+}
+
+/**
+ * A kept entry's id. Results saved before Boundary kept ids have none; the only entry a hook has
+ * reported so far is v0.3.18's Twenty one, which names `make crm-init`.
+ */
+function upgradeNeedId(n: Record<string, unknown>, message: string): string {
+  if (typeof n.id === 'string') return n.id;
+  return message.includes('make crm-init') ? TWENTY_CRM_INIT_NEED : '';
+}
+
+/** The kept result, or null when there is none or it doesn't parse. */
+export function readStackUpgradeResult(): LocalStackUpgradeResult | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(resolveUpgradeResultPath(), 'utf8')) as Record<string, unknown> | null;
+    if (!raw || typeof raw.from !== 'string' || typeof raw.to !== 'string') return null;
+    return {
+      from: raw.from,
+      to: raw.to,
+      at: typeof raw.at === 'string' ? raw.at : '',
+      needsUser: upgradeMessages(raw.needsUser).map((n): StackUpgradeNeed => {
+        const message = upgradeMessage(n);
+        return { id: upgradeNeedId(n, message.message), ...message };
+      }),
+      notices: upgradeMessages(raw.notices).map(upgradeMessage),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Drops the `needs_user` entries with this id from the kept result once Boundary has done them.
+ * Clears the result when nothing is left in it. Resolves with what is kept.
+ */
+export function removeStackUpgradeNeed(id: string): LocalStackUpgradeResult | null {
+  const result = readStackUpgradeResult();
+  if (!result) return null;
+  const next = { ...result, needsUser: result.needsUser.filter((n) => n.id !== id) };
+  if (next.needsUser.length === 0 && next.notices.length === 0) {
+    clearStackUpgradeResult();
+    return null;
+  }
+  writeStackUpgradeResult(next);
+  return next;
+}
+
+export function clearStackUpgradeResult(): void {
+  fs.rmSync(resolveUpgradeResultPath(), { force: true });
 }
 
 /** Holds the data backup from the last pin move (stackDataBackup.ts). */
@@ -213,7 +369,8 @@ export async function ensureSovereignProjectProvisioned(
     }
     await fs.promises.mkdir(extractDir, { recursive: true });
     onProgress?.('Extracting agent stack archive…');
-    await execFileAsync('unzip', ['-q', '-o', zipPath, '-d', extractDir]);
+    const extract = zipExtractCommand(zipPath, extractDir);
+    await execFileAsync(extract.file, extract.args);
 
     const entries = await fs.promises.readdir(extractDir, { withFileTypes: true });
     const top = entries.find((e) => e.isDirectory());
@@ -227,7 +384,8 @@ export async function ensureSovereignProjectProvisioned(
       );
     }
 
-    if (fs.existsSync(projectRoot)) {
+    const replacedTree = fs.existsSync(projectRoot);
+    if (replacedTree) {
       onProgress?.('Stopping the agent stack to upgrade it…');
       try {
         await options.beforeReplace?.();
@@ -235,7 +393,7 @@ export async function ensureSovereignProjectProvisioned(
         // Don't move data out from under running containers. A tree compose can't
         // read has nothing running from it, so carry on in that case.
         if (looksLikeProjectRoot(projectRoot)) {
-          const message = error instanceof Error ? error.message : String(error);
+          const message = errorText(error);
           throw new Error(`Couldn’t stop the agent stack before upgrading it: ${message}`, {
             cause: error,
           });
@@ -268,6 +426,10 @@ export async function ensureSovereignProjectProvisioned(
       hostSetupComplete: false,
       provisionedAt: new Date().toISOString(),
       hostSetupAt: undefined,
+      projectVersion: stackVersionForRef(ref) ?? undefined,
+      // The stack's upgrade hooks run after setup.sh (stackUpgradeHooks.ts). A move whose hooks
+      // haven't run yet keeps its starting point, so each hook between the two runs once.
+      upgradeFrom: upgradeFromFor(marker, replacedTree),
     });
 
     onProgress?.('Agent stack project ready.');
@@ -279,6 +441,19 @@ export async function ensureSovereignProjectProvisioned(
       await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch((): undefined => undefined);
     }
   }
+}
+
+/** Where a pin move started from, for the upgrade hooks; undefined for a fresh install. */
+function upgradeFromFor(
+  marker: AssistantStackProvisionMarker | null,
+  replacedTree: boolean
+): AssistantStackProvisionMarker['upgradeFrom'] {
+  if (!replacedTree || !marker) return undefined;
+  if (marker.upgradeFrom) return marker.upgradeFrom;
+  return {
+    ref: marker.projectRef,
+    version: marker.projectVersion ?? stackVersionForRef(marker.projectRef),
+  };
 }
 
 /** Remove staging dirs kept for an unfinished upgrade, once recovery has finished it. */

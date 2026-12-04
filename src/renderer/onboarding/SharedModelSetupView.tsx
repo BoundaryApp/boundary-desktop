@@ -2,10 +2,14 @@ import React, { useState } from 'react';
 import type { InferenceChainEntry } from '../../shared/types/inferenceChain';
 import { Callout } from '../components/ui/alert';
 import { chooseSharedModel } from './inferenceStatus';
-import { offerProviders } from '../product/circles/CircleOffers';
-import { JoinForm, NameForm } from '../product/circles/CirclesProfile';
-import { PersonModels, ProviderClaims } from '../product/circles/PersonPanel';
-import { useCirclesState } from '../product/circles/useCircles';
+import {
+  offerProviders,
+  JoinForm,
+  NameForm,
+  PersonModels,
+  ProviderClaims,
+  useCirclesState,
+} from '../product/circles';
 
 /**
  * The Model step for someone with no provider of their own (ADR 0036): name yourself, join a

@@ -7,14 +7,13 @@ import {
   BOUNDARY_SETUP_WORKSPACE,
 } from '../../../../shared/assistantStackConstants';
 import { EventEmitter } from 'node:events';
-import { spawnSync, type spawn } from 'node:child_process';
+import type { spawn } from 'node:child_process';
 import {
   buildSovereignSetupArgs,
   buildSovereignSetupEnv,
   checkPython3ForSetup,
   ensureDockerCompatibleCliOnPath,
   python3SetupError,
-  regenerateN8nCredentialsFromEnv,
   runSovereignSetup,
   __test,
 } from '../runSovereignSetup';
@@ -57,45 +56,12 @@ describe('runSovereignSetup helpers', () => {
     expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
   });
 
-  it('keeps the stack scripts on the host python3 and node unless the env says otherwise', () => {
+  it('keeps the stack scripts on the host python3 unless the env says otherwise', () => {
     const env = buildSovereignSetupEnv({ PATH: '/custom/bin' });
     expect(env.STACK_PYTHON).toBe('host');
-    expect(env.N8N_NODE).toBe('host');
+    expect(env.N8N_NODE).toBeUndefined();
     const developer = buildSovereignSetupEnv({ PATH: '/custom/bin', STACK_PYTHON: '' });
     expect(developer.STACK_PYTHON).toBe('');
-  });
-
-  it('stubs node when it is missing: skips the n8n script, fails on anything else', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-node-stub-'));
-    const shimDir = path.join(root, 'shim');
-    try {
-      const { env, stubbed } = await __test.ensureNodeOnPath({ PATH: '/nonexistent' }, shimDir);
-      expect(stubbed).toBe(true);
-      expect(env.PATH?.startsWith(`${shimDir}${path.delimiter}`)).toBe(true);
-      const stub = path.join(shimDir, 'node');
-      const run = (...args: string[]) => spawnSync('/bin/sh', [stub, ...args], { encoding: 'utf8' });
-      expect(run('scripts/generate-n8n-credentials.js').status).toBe(0);
-      const other = run('scripts/other.js');
-      expect(other.status).toBe(127);
-      expect(other.stderr).toContain('node is not installed; setup.sh ran: node scripts/other.js');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it('writes n8n credentials from .env without spawning node', async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-n8n-'));
-    try {
-      fs.writeFileSync(
-        path.join(root, '.env'),
-        'N8N_ENCRYPTION_KEY=enc\nLIGHTRAG_API_KEY=lr_key\nNEO4J_PASSWORD=pw\n'
-      );
-      await regenerateN8nCredentialsFromEnv({ projectRoot: root });
-      const dir = path.join(root, 'n8n', 'demo-data', 'credentials');
-      expect(fs.readdirSync(dir).sort()).toEqual(['LrH7tR4gApiKey01.json', 'N34jBas1cAuth001.json']);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
   });
 
   it('shims docker → podman (+ docker-compose) when docker is absent', async () => {
@@ -129,6 +95,11 @@ describe('checkPython3ForSetup', () => {
     expect(await checkPython3ForSetup({}, fakeSpawn('ENOENT'))).toBe('missing');
     expect(await checkPython3ForSetup({}, fakeSpawn(1))).toBe('missing');
     expect(python3SetupError('missing')).toMatch(/xcode-select --install/);
+  });
+
+  it('names a Windows install route instead of the Command Line Tools on Windows', () => {
+    expect(python3SetupError('missing', 'win32')).toMatch(/python\.org/);
+    expect(python3SetupError('missing', 'win32')).not.toMatch(/xcode-select/);
   });
 
   it('flags a python3 older than 3.9', async () => {

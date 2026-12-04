@@ -26,7 +26,10 @@ export interface TwentyServiceDeps {
 
 export interface TwentyService {
   listWorkspaces(): Promise<TwentyWorkspace[]>;
-  /** Adds a hosted workspace with crm.sh. Agents get it at the next assistant restart. */
+  /**
+   * Adds a hosted workspace with crm.sh. From stack v0.3.18 the script reloads Hermes; a restart
+   * line is added only when crm.sh says a reload is still owed.
+   */
   connect(input: TwentyConnectInput): Promise<TwentyConnectResult>;
   /** Deletes a hosted workspace's file with crm.sh. Refuses this Mac's own workspace. */
   disconnect(slug: string): Promise<void>;
@@ -67,8 +70,9 @@ export function createTwentyService(deps: TwentyServiceDeps): TwentyService {
     connect: (input) =>
       runExclusive(async () => {
         requireRoot();
-        const result = await connectTwentyWorkspace(deps.runScript, await scriptEnv(), input, deps.run);
-        if (result.ok) addPendingChange(`Connect crm-${input.slug} (${ACCESS_LABEL[input.access]})`);
+        const { reloadOwed, ...result } = await connectTwentyWorkspace(deps.runScript, await scriptEnv(), input, deps.run);
+        // From stack v0.3.18 the script has already reloaded Hermes, unless it says otherwise.
+        if (result.ok && reloadOwed) addPendingChange(`Connect crm-${input.slug} (${ACCESS_LABEL[input.access]})`);
         return result;
       }),
 
@@ -79,10 +83,11 @@ export function createTwentyService(deps: TwentyServiceDeps): TwentyService {
         if (workspace?.local) {
           throw new Error(`crm-${slug} is this Mac’s Twenty. Turn it off on its card instead.`);
         }
-        await disconnectTwentyWorkspace(deps.runScript, await scriptEnv(), slug, deps.run);
-        // crm.sh remove leaves TWENTY_MCP_ENABLED as it was.
+        const { reloadOwed } = await disconnectTwentyWorkspace(deps.runScript, await scriptEnv(), slug, deps.run);
+        // crm.sh remove leaves TWENTY_MCP_ENABLED as it was. When this turns it off, the reload
+        // the script ran has already dropped every hosted workspace's entry, so none is owed.
         await syncTwentyMcpFlag(stackFilesAt(root));
-        addPendingChange(`Disconnect crm-${slug}`);
+        if (reloadOwed) addPendingChange(`Disconnect crm-${slug}`);
       }),
 
     setAccess: (slug, access) =>

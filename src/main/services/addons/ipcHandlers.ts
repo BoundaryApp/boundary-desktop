@@ -24,6 +24,7 @@ import { electronSecretClipboard } from './secretClipboard';
 import { getTwentyService } from './twentyService';
 import { ADDON_SLUG } from '../../../shared/utils/slug';
 import { actualConnectInput, actualServerInput } from './actualAddon';
+import { probeActualSignIn } from './actualSignInMethod';
 import { actualOpenTarget, copyActualServerPassword, getActualService } from './actualRuntime';
 import { bitwardenConnectInput } from './bitwardenAddon';
 import { getBitwardenService, registerBitwardenStackHooks } from './bitwardenRuntime';
@@ -33,7 +34,7 @@ import { getEmailService } from './emailRuntime';
 import { copyVikunjaPassword, vikunjaAccount, vikunjaDataLeft } from './vikunjaAddon';
 import { getVikunjaService } from './vikunjaRuntime';
 import { n8nDataLeft } from './builtinAddons';
-import { cliOnStack } from './stackScripts';
+import { cliOnStack, runPlainOnStack } from './stackScripts';
 import { BOUNDARY_ASSISTANT_PROJECT_NAME } from '../../../shared/assistantStackConstants';
 
 /**
@@ -106,9 +107,14 @@ const NO_OWNER_LOGIN = 'This stack has no saved Twenty owner login.';
  * message on failure and the link never leaves main.
  */
 async function openTwenty(): Promise<{ success: boolean; error?: string; warning?: string }> {
-  const { root } = getLocalStackPaths();
   const files = getStackFiles();
-  const { url, signedIn, warning, reason } = await twentyLoginLink({ root, port: await twentyPort(files), endpoints: getStackEndpoints(), files });
+  const { url, signedIn, warning, reason } = await twentyLoginLink({
+    // stdout is only the link and stderr names the owner, so neither is logged.
+    runCrm: (args, { timeoutMs }) => runPlainOnStack('crm.sh', args, { timeoutMs }),
+    port: await twentyPort(files),
+    endpoints: getStackEndpoints(),
+    files,
+  });
   // Metadata only: never the link, its token or the password.
   const log = (opened: boolean) =>
     persistDebugLog('addons', 'twenty open', { signedIn, warning: reason ?? null, opened });
@@ -229,6 +235,7 @@ export function registerAddonHandlers(): void {
     const result = await getActualService().serverBudgets(actualServerInput(input));
     return { success: true, result };
   });
+  handle('addons:actual-sign-in-method', (_event, server) => probeActualSignIn(typeof server === 'string' ? server : ''));
   handleResult('addons:actual-connect', async (_event, input) => {
     const result = await getActualService().connect(actualConnectInput(input));
     return { success: true, result };

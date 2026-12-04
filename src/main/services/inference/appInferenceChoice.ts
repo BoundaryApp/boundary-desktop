@@ -6,9 +6,10 @@ import type {
   SetAppSharedModelResult,
 } from '../../../shared/types/onboarding';
 import { isVisibleChatProvider } from '../../../shared/inferenceDisplay';
+import { isStoredSlotId, storedSlotIds } from '../../../shared/inferenceSlots';
 import { chainEntryKey } from '../../../shared/inferenceChainKey';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { HEX_KEY_PATTERN } from '../../../shared/hexKeys';
+import { HEX_KEY_PATTERN } from '@boundary/circles/shared';
 import {
   appChoiceStorage,
   ensureV2Document,
@@ -59,9 +60,13 @@ export async function setAppDefault(slot: InferenceSlotId): Promise<SetAppDefaul
 /**
  * Make a shared model or a confidential pool the app default, in place of any slot (ADR 0036,
  * ADR 0047 §8). The caller has checked that it can serve now. Fallbacks stay; one naming this
- * model goes, as it is now the first entry.
+ * model goes, as it is now the first entry. With `only`, every fallback goes, so a failed turn
+ * has nowhere else to go.
  */
-export async function setAppSharedModel(entry: InferenceChainEntry): Promise<SetAppSharedModelResult> {
+export async function setAppSharedModel(
+  entry: InferenceChainEntry,
+  { only = false }: { only?: boolean } = {}
+): Promise<SetAppSharedModelResult> {
   ensureV2Document();
   const shared = entry.slot === 'confidential' ? wellFormedPoolEntry(entry) : wellFormedSharedEntry(entry);
   if (!shared) {
@@ -77,7 +82,7 @@ export async function setAppSharedModel(entry: InferenceChainEntry): Promise<Set
   appChoiceStorage.setShared(shared);
   appChoiceStorage.setAppDefault(null);
   appChoiceStorage.setFallbacks(
-    getAppFallbacks().filter((fallback) => chainEntryKey(fallback) !== chainEntryKey(shared))
+    only ? [] : getAppFallbacks().filter((fallback) => chainEntryKey(fallback) !== chainEntryKey(shared))
   );
   return { success: true, status: await getOpenAiOnboardingStatus() };
 }
@@ -101,9 +106,10 @@ export function restoreAppInferenceChoice({ appDefault, shared, fallbacks }: App
 }
 
 /**
- * Remove the app default's entries for Circles that can never come back (ADR 0039 §2). When that
- * was the default, the first fallback that may serve takes its place, then a connected provider,
- * as when the default is empty. With neither, nothing is chosen and Settings says so.
+ * Remove the app default's entries for Circles that can never come back (ADR 0039 §2), and slot
+ * entries for providers the catalog no longer lists (ADR 0074 §9). When that was the default, the
+ * first fallback that may serve takes its place, then a connected provider in the order of ADR
+ * 0074 §8, as when the default is empty. With neither, nothing is chosen and Settings says so.
  */
 export function dropAppEntries(
   isGone: (entry: InferenceChainEntry) => boolean,
@@ -111,7 +117,10 @@ export function dropAppEntries(
 ): void {
   ensureV2Document();
   const shared = getAppSharedModel();
-  const fallbacks = getAppFallbacks().filter((entry) => !isGone(entry));
+  const fallbacks = getAppFallbacks().filter(
+    (entry) =>
+      !isGone(entry) && (entry.slot === 'peer' || entry.slot === 'confidential' || isStoredSlotId(entry.slot))
+  );
   if (!shared || !isGone(shared)) {
     appChoiceStorage.setFallbacks(fallbacks);
     return;
@@ -129,7 +138,7 @@ export function dropAppEntries(
   );
   if (next?.slot === 'peer') appChoiceStorage.setShared(next);
   else if (next && next.slot !== 'confidential') appChoiceStorage.setAppDefault(next.slot);
-  else appChoiceStorage.setAppDefault((['local', 'openrouter', 'infrastructure'] as const).find(connected) ?? null);
+  else appChoiceStorage.setAppDefault(storedSlotIds().find(connected) ?? null);
   appChoiceStorage.setFallbacks(fallbacks.filter((entry) => entry !== next));
 }
 
@@ -147,12 +156,18 @@ function wellFormedPoolEntry(entry: InferenceChainEntry): InferenceChainEntry | 
   return { slot: 'confidential', modelId };
 }
 
+/** A `provider:` id the catalog no longer lists. */
+function isLeftCatalogSlot(slot: unknown): boolean {
+  return typeof slot === 'string' && slot.startsWith('provider:') && !isStoredSlotId(slot);
+}
+
 /**
  * Check a chain's fallbacks against its first entry. Only connected chat providers and
  * well-formed shared models are accepted, each slot and model once, and never the first
  * entry's own slot and model. A shared model is kept even while it is stale, so the user
  * sees it (ADR 0033 §10). A confidential pool is kept when it names a model and dropped
- * when it doesn't. `slots` defaults to the stored slots, read once.
+ * when it doesn't, and a provider that left the catalog is dropped. `slots` defaults to the
+ * stored slots, read once.
  */
 export async function keepChainFallbacks(
   primary: InferenceChainEntry | null,
@@ -183,6 +198,8 @@ export async function keepChainFallbacks(
       fallbacks.push(shared);
       continue;
     }
+    // A provider that left the catalog is dropped on this save, not refused (ADR 0074 §9).
+    if (isLeftCatalogSlot(entry.slot)) continue;
     // Fallbacks are the providers a chat can switch to; infrastructure stays hidden (ADR 0015 §3).
     if (!isVisibleChatProvider(entry.slot) || !(await slots.configured(entry.slot))) {
       return { ok: false, error: 'Connect that provider before adding it as a fallback.' };

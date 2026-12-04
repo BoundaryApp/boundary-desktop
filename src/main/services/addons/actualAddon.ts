@@ -16,6 +16,7 @@ import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
 import { flagOn, outcomeText, readStackFile, scriptFailure, type AddonScript, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
 import { isRecord } from '../../../shared/utils/isRecord';
+import { ADDON_ENABLE_TIMEOUT_MS } from './addonInstaller';
 
 // Actual Budget's connected budgets (spec decisions 18–25, CR 0026). The stack keeps everything:
 // `addon.sh connect actual` stores the session token, `instances/<slug>.json` holds the
@@ -45,7 +46,6 @@ const BUDGETS_TIMEOUT_MS = 120_000;
 const CONNECT_TIMEOUT_MS = 300_000;
 const STATUS_TIMEOUT_MS = 600_000;
 /** The first `enable` builds `actual-mcp` from the stack's tree. */
-const ENABLE_TIMEOUT_MS = 1_800_000;
 
 /** The stack tree can run Actual as an add-on: `addon.sh`, and a manifest with the init and connect hooks. */
 export async function actualAvailable(files: StackFiles): Promise<boolean> {
@@ -248,7 +248,7 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
 
   const enable: ActualService['enable'] = async (options = {}) => {
     const outcome = await deps.run('addon.sh', ['enable', 'actual', ...(options.reinit ? ['--reinit'] : []), '--json'], {
-      timeoutMs: ENABLE_TIMEOUT_MS,
+      timeoutMs: ADDON_ENABLE_TIMEOUT_MS,
       onLine: options.onLine,
     });
     deps.log('enable', { reinit: Boolean(options.reinit), outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });

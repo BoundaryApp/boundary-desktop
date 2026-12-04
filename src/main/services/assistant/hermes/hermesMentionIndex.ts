@@ -17,6 +17,7 @@ import {
   listStoredChannels,
   setMentionsSeenAt,
 } from './hermesAgentStore';
+import { errorText } from '../../../../shared/utils/errorText';
 
 type RoomMention = Omit<HermesMentionRecord, 'unseen'>;
 
@@ -149,7 +150,7 @@ export async function listHermesMentions(): Promise<HermesMentionsListResult> {
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
     return { success: true, mentions };
   } catch (err) {
-    return { success: false, mentions: [], error: err instanceof Error ? err.message : String(err) };
+    return { success: false, mentions: [], error: errorText(err) };
   }
 }
 

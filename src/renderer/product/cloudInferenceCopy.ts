@@ -1,3 +1,5 @@
+import { inferenceSlotLabel } from '../../shared/inferenceDisplay';
+import { isCatalogSlot } from '../../shared/inferenceSlots';
 import type { InferenceProvidersStatus } from '../../shared/types/onboarding';
 
 /** Stands in for the provider's name while a model a Circle member shares is the app default. */
@@ -7,7 +9,9 @@ const CONFIDENTIAL_PROVIDER = 'a confidential provider';
 
 /** Who the app default sends to when it leaves this Mac, for cloudInferenceNotice; null when it's Local. */
 export function appCloudProvider(status: InferenceProvidersStatus | null): string | null {
-  if (status?.appDefault === 'openrouter') return 'OpenRouter';
+  const slot = status?.appDefault;
+  // Only OpenRouter and catalog slots are named; a custom endpoint (infrastructure) answers null.
+  if (slot === 'openrouter' || isCatalogSlot(slot)) return inferenceSlotLabel(slot);
   if (status?.appSharedModel?.slot === 'confidential') return CONFIDENTIAL_PROVIDER;
   return status?.appSharedModel ? CIRCLE_MEMBER_PROVIDER : null;
 }

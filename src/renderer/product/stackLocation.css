@@ -1,0 +1,11 @@
+/* Where the agent stack runs, as a layer over the start-up screen (remote stack plan, phase 5). */
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+.wb-stack-location-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: transparent;
+}
+}

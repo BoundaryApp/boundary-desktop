@@ -1,6 +1,7 @@
 /**
- * Whether the confidential pool is available (ADR 0047). With it on, NEAR AI and Prem use their
- * real adapters, which contact those providers, and other providers use scripted dev stand-ins.
+ * Whether the confidential pool is available (ADR 0047). With it on, NEAR AI, Prem, Tinfoil and
+ * Privatemode use their real adapters, which contact those providers, and the other catalog entries
+ * (Chutes, Phala) use the scripted stand-ins from `createDevAdapter`.
  * It is on for an unpackaged run, and for a packaged one only when asked for at launch.
  */
 export function confidentialPoolEnabled(env: NodeJS.ProcessEnv, isPackaged: boolean): boolean {

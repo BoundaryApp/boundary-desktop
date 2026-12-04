@@ -1,19 +1,12 @@
 import React from 'react';
 import { CheckCircle2 } from 'lucide-react';
+import { isServiceCardActive } from '../../shared/assistantStackLifecycle';
 import type { AssistantStackServiceProgress } from '../../shared/types/assistantStack';
 
 export interface ServiceProgressCardsProps {
   services: AssistantStackServiceProgress[];
   /** Visual tone for the fill bar. */
   tone?: 'start' | 'stop';
-}
-
-function isActivelyProgressing(service: AssistantStackServiceProgress, complete: boolean): boolean {
-  if (complete) return false;
-  if (service.state === 'working') return true;
-  return /waiting|pulled|queued|download|configur|start|extract|pull|creat/i.test(
-    service.statusText
-  );
 }
 
 export const ServiceProgressCards: React.FC<ServiceProgressCardsProps> = ({
@@ -31,7 +24,7 @@ export const ServiceProgressCards: React.FC<ServiceProgressCardsProps> = ({
         // Main keeps progress monotonic within a start and resets it for the next one.
         const pct = Math.round(Math.min(1, Math.max(0, service.progress)) * 100);
         const complete = pct >= 100 && service.state === 'done';
-        const active = isActivelyProgressing(service, complete);
+        const active = isServiceCardActive(service, complete);
         return (
           <div
             key={service.id}

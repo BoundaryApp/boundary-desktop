@@ -7,7 +7,7 @@ import {
   deleteFailedChat,
   listPoolServedTurns,
   listSessionTurnWindows,
-  migrateSessionInference,
+  moveSessionRecords,
   clearSessionInference,
   clearSessionInferenceForProvider,
   getSessionAgentSlug,
@@ -67,6 +67,18 @@ describe('hermesAgentStore session inference', () => {
     clearSessionInference('s1');
     expect(getSessionInference('s1')).toBeNull();
     expect(getSessionAgentSlug('s1')).toBe('assistant');
+  });
+
+  it('reads an override for a catalog provider, and one for a provider that left the catalog as none', () => {
+    setSessionInference('a', { provider: 'provider:huggingface', modelId: 'hf-model' });
+    setSessionInference('b', { provider: 'provider:gone' as never, modelId: 'm' });
+    expect(getSessionInference('a')).toEqual({ provider: 'provider:huggingface', modelId: 'hf-model' });
+    expect(getSessionInference('b')).toBeNull();
+  });
+
+  it('reads a persisted override whose provider is not a string as none', () => {
+    setSessionInference('c', { provider: 42 as never, modelId: 'm' });
+    expect(getSessionInference('c')).toBeNull();
   });
 
   it('sweeps overrides for a disconnected provider', () => {
@@ -131,7 +143,7 @@ describe('hermesAgentStore pool turns', () => {
     appendPoolServedTurn('runtime', turn(1));
     appendSessionTurnWindow('runtime', window(1));
     appendSessionTurnWindow('stored', window(0));
-    migrateSessionInference('runtime', 'stored');
+    moveSessionRecords('runtime', 'stored');
     expect(listPoolServedTurns('stored')).toEqual([turn(1)]);
     expect(listPoolServedTurns('runtime')).toEqual([]);
     expect(listSessionTurnWindows('stored')).toEqual([window(0), window(1)]);
@@ -333,7 +345,7 @@ describe('hermesAgentStore kept writing voices', () => {
   it('moves a kept voice and its marks to a new session id, even with no inference marks', () => {
     setSessionWritingVoice('old', 'news');
     appendSessionWritingVoiceMark('old', { kind: 'kept', voiceId: 'news', voiceName: 'News' });
-    migrateSessionInference('old', 'new');
+    moveSessionRecords('old', 'new');
     expect(getSessionWritingVoice('new')).toBe('news');
     expect(listSessionWritingVoiceMarks('new')).toHaveLength(1);
     expect(listSessionWritingVoiceMarks('old')).toEqual([]);

@@ -116,6 +116,12 @@ describe('serializeCodingExtraRoots', () => {
   it('is empty with no roots', () => {
     expect(serializeCodingExtraRoots([])).toBe('');
   });
+
+  it('writes container paths on Windows, so drive letters do not split the list', () => {
+    expect(serializeCodingExtraRoots(['C:\\Users\\a\\code', 'D:\\src'], 'win32')).toBe(
+      ':/mnt/c/Users/a/code:/mnt/d/src'
+    );
+  });
 });
 
 describe('envShadowTargets', () => {

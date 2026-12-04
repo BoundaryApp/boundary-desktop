@@ -30,10 +30,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
-import { chromium } from 'playwright';
-import { build, preview } from 'vite';
+import { serveHarness } from '../lib/serveHarness.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const outDir = mkdtempSync(path.join(tmpdir(), 'sheet-layout-'));
@@ -64,18 +61,7 @@ const WIDTHS = [1400, 900];
 const INSPECTOR_VIEWS = ['view=circle-tab', 'view=circle-person', 'view=project', 'view=project-empty'];
 const widths = (query) => (INSPECTOR_VIEWS.includes(query) ? [1400] : WIDTHS);
 
-await build({
-  root,
-  configFile: false,
-  logLevel: 'warn',
-  // The harness bundles no release notes; the alias still has to resolve (ADR 0059).
-  resolve: { alias: { '@release-notes': path.resolve(root, '..', '..', 'src', 'release-notes-empty') } },
-  plugins: [react(), tailwindcss()],
-  define: { __BOUNDARY_APP_NAME__: '"Boundary"', __BOUNDARY_INSTANCE__: '""', global: 'globalThis' },
-  build: { outDir: path.join(outDir, 'site'), emptyOutDir: true },
-});
-const server = await preview({ root, configFile: false, logLevel: 'warn', build: { outDir: path.join(outDir, 'site') }, preview: { port: 0 } });
-const url = server.resolvedUrls.local[0];
+const { url, browser, close } = await serveHarness({ root, outDir: path.join(outDir, 'site') });
 
 /** Runs in the page; returns one line per problem. */
 const measure = () => {
@@ -235,7 +221,6 @@ const measure = () => {
   return problems;
 };
 
-const browser = await chromium.launch();
 let failed = false;
 try {
   for (const theme of ['dark', 'light']) {
@@ -255,8 +240,7 @@ try {
     }
   }
 } finally {
-  await browser.close();
-  server.httpServer.close();
+  await close();
 }
 console.log(`Screenshots: ${outDir}`);
 process.exitCode = failed ? 1 : 0;

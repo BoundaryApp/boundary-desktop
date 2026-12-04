@@ -40,6 +40,8 @@ Projects live in a per-Mac store (`hermes-projects`) and point at folders on tha
    - the project records the exported sessions and rooms point at (id, name, kind, host path);
    - the writing voice records those sessions, replies and agents point at.
 
+   Each of those voices' `voice/<id>` folder (samples and `STYLE.md`) is copied to `voices/<id>/` beside `boundary.json`, files mode 0600, skipping dotfiles.
+
    It leaves out what belongs to one install: `lastOpened`, `mentionsSeenAt`, `failedChats` (sends Hermes never stored), `roomSoulsSent` and `roomVoicesSent` (a target sends them again once), and `orchestrator`.
 
 4. **Boundary never opens the `.jsonl` files.** It reads `manifest.json` for counts and profile names, and its own `boundary.json`. Logs and the debug log carry counts, profile names and session ids, never titles, posts or voice text.
@@ -53,7 +55,7 @@ Projects live in a per-Mac store (`hermes-projects`) and point at folders on tha
 8. **Then Boundary reapplies its state, without overwriting.** The sessions it applies to are those whose profile was imported, minus `refused_ids`, `too_large_ids`, `invalid_ids` and `failed_ids`. Once the stack adds R6's id lists, Boundary uses them instead. For each of those sessions:
    - a record the target already has for that id is kept, and the exported one dropped;
    - a project id this Mac knows is kept. Otherwise a project with the same kind and host path here is used. Otherwise the chat is filed under No project, and the result lists the project's name;
-   - a writing voice id this stack lacks is added from `boundary.json`, unless a voice with the same name exists, which is used instead;
+   - a writing voice id this stack lacks is added from `boundary.json`, unless a voice with the same name exists, which is used instead. Its folder is put back from `voices/<id>/` unless this stack already has `voice/<id>`. A voice whose folder the export lacks is added as not calibrated, with a note to add samples;
    - `standingDmByAgent` is set only when the target has none for that agent.
 
    Rooms are added when their id is new, with their posts; a member whose agent wasn't created is dropped from the room's members. Applying the same folder twice changes nothing the second time.

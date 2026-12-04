@@ -9,34 +9,12 @@ import {
 
 const upstream = { url: 'https://openrouter.ai/api/v1', apiKey: 'sk-or-secret' };
 
-function routes(url: string, apiKeySet: boolean) {
-  return {
-    chat: { url, apiKeySet },
-    lightrag: { url, apiKeySet },
-    embed: { url: 'http://host.docker.internal:1234/v1', apiKeySet: false },
-  };
-}
-
-/** A fake proxy: GET returns `view`, POST records the body and returns the new view. */
-function fakeProxy(view: { url: string; api_key_set: boolean }, postStatus = 200) {
-  const pushes: unknown[] = [];
-  const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
-    if (init?.method === 'POST') {
-      pushes.push(JSON.parse(String(init.body)));
-      return new Response(postStatus === 200 ? JSON.stringify({}) : 'no', { status: postStatus });
-    }
-    return new Response(JSON.stringify({ chat: view, lightrag: view, embed: view }), {
-      status: 200,
-    });
-  });
-  return { fetchImpl: fetchImpl as unknown as typeof fetch, pushes };
-}
-
 /**
- * A proxy that reports boot_id and pushed (stack releases after v0.2.0). `restart()`
- * gives it a new boot_id and forgets every push, as a new process would.
+ * A proxy that reports boot_id and pushed, as the pinned stack's does. `restart()` gives it a new
+ * boot_id and forgets every push, as a new process would. `postStatus` other than 200 refuses
+ * pushes, and `malformed` drops boot_id from every answer.
  */
-function bootingProxy() {
+function bootingProxy({ postStatus = 200, malformed = false } = {}) {
   let boot = 1;
   let pushed = false;
   const pushes: unknown[] = [];
@@ -46,12 +24,13 @@ function bootingProxy() {
       chat: route,
       lightrag: route,
       embed: { url: '', api_key_set: false, pushed: false },
-      proxy: { boot_id: `boot-${boot}`, started_at: 1_791_331_200 + boot },
+      ...(malformed ? {} : { proxy: { boot_id: `boot-${boot}`, started_at: 1_791_331_200 + boot } }),
     });
   };
   const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
     if (init?.method === 'POST') {
       pushes.push(JSON.parse(String(init.body)));
+      if (postStatus !== 200) return new Response('no', { status: postStatus });
       pushed = true;
     }
     return new Response(view(), { status: 200 });
@@ -72,18 +51,8 @@ afterEach(() => {
 });
 
 describe('llmProxyKeyKeeper', () => {
-  it('needs a push when a route lost its key or points elsewhere', () => {
-    expect(proxyNeedsPush(routes(upstream.url, true), upstream)).toBe(false);
-    expect(proxyNeedsPush(routes(upstream.url, false), upstream)).toBe(true);
-    expect(proxyNeedsPush(routes('http://host.docker.internal:1234/v1', true), upstream)).toBe(
-      true
-    );
-    // A keyless local endpoint never reports a key; that is not a reason to push.
-    expect(proxyNeedsPush(routes(upstream.url, false), { ...upstream, apiKey: '' })).toBe(false);
-  });
-
-  it('pushes the key again after the proxy restarted without it', async () => {
-    const proxy = fakeProxy({ url: upstream.url, api_key_set: false });
+  it('pushes the key to a proxy that started without it', async () => {
+    const proxy = bootingProxy();
     keepLlmProxyUpstream(
       () => ({ baseUrl: 'http://127.0.0.1:4001', token: 't', fetchImpl: proxy.fetchImpl }),
       upstream
@@ -97,29 +66,27 @@ describe('llmProxyKeyKeeper', () => {
     ]);
   });
 
-  it('leaves a healthy proxy alone', async () => {
-    const proxy = fakeProxy({ url: upstream.url, api_key_set: true });
-    keepLlmProxyUpstream(
-      () => ({ baseUrl: 'http://127.0.0.1:4001', token: 't', fetchImpl: proxy.fetchImpl }),
-      upstream
-    );
-    expect(await checkLlmProxyUpstream()).toBe('ok');
-    expect(proxy.pushes).toEqual([]);
-  });
-
-  it('reports an unreachable proxy and a failed push', async () => {
+  it('reports an unreachable proxy, a failed push and a status without boot_id', async () => {
     const down = vi.fn(async () => {
       throw new Error('ECONNREFUSED');
     }) as unknown as typeof fetch;
     keepLlmProxyUpstream(() => ({ baseUrl: 'http://127.0.0.1:4001', token: 't', fetchImpl: down }), upstream);
     expect(await checkLlmProxyUpstream()).toBe('unreachable');
 
-    const refusing = fakeProxy({ url: upstream.url, api_key_set: false }, 401);
+    const refusing = bootingProxy({ postStatus: 401 });
     keepLlmProxyUpstream(
       () => ({ baseUrl: 'http://127.0.0.1:4001', token: 't', fetchImpl: refusing.fetchImpl }),
       upstream
     );
     expect(await checkLlmProxyUpstream()).toBe('failed');
+
+    const malformed = bootingProxy({ malformed: true });
+    keepLlmProxyUpstream(
+      () => ({ baseUrl: 'http://127.0.0.1:4001', token: 't', fetchImpl: malformed.fetchImpl }),
+      upstream
+    );
+    expect(await checkLlmProxyUpstream()).toBe('failed');
+    expect(malformed.pushes).toEqual([]);
   });
 
   it('does nothing before anything is kept, or without a token', async () => {
@@ -130,7 +97,7 @@ describe('llmProxyKeyKeeper', () => {
 
   it('checks on an interval', async () => {
     vi.useFakeTimers();
-    const proxy = fakeProxy({ url: upstream.url, api_key_set: false });
+    const proxy = bootingProxy();
     keepLlmProxyUpstream(
       () => ({ baseUrl: 'http://127.0.0.1:4001', token: 't', fetchImpl: proxy.fetchImpl }),
       upstream,
@@ -140,7 +107,8 @@ describe('llmProxyKeyKeeper', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(proxy.pushes).toHaveLength(1);
   });
-  it('uses boot_id and pushed when the proxy reports them', () => {
+
+  it('decides from boot_id and pushed', () => {
     const status = (bootId: string, pushed: boolean) => ({
       chat: { url: 'anything', apiKeySet: false, pushed },
       lightrag: { url: 'anything', apiKeySet: false, pushed },
@@ -148,12 +116,12 @@ describe('llmProxyKeyKeeper', () => {
       proxy: { bootId, startedAt: 0 },
     });
     // Same process, both routes pushed: fine even though no key or URL matches.
-    expect(proxyNeedsPush(status('a', true), upstream, 'a')).toBe(false);
+    expect(proxyNeedsPush(status('a', true), 'a')).toBe(false);
     // Restarted.
-    expect(proxyNeedsPush(status('b', true), upstream, 'a')).toBe(true);
-    expect(proxyNeedsPush(status('a', false), upstream, 'a')).toBe(true);
+    expect(proxyNeedsPush(status('b', true), 'a')).toBe(true);
+    expect(proxyNeedsPush(status('a', false), 'a')).toBe(true);
     // None of our pushes has landed yet; whatever is there may be someone else's.
-    expect(proxyNeedsPush(status('a', true), upstream, undefined)).toBe(true);
+    expect(proxyNeedsPush(status('a', true), undefined)).toBe(true);
   });
 
   it('pushes again after a restart, and only then', async () => {

@@ -70,6 +70,20 @@ describe('ThreadInterrupts in the desktop panel (ADR 0058 §14)', () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
+  it('names Chat in that line when the agent window asks it to', () => {
+    render(
+      <ThreadInterrupts
+        interrupts={codingAccess}
+        projects={[]}
+        onFollowUp={vi.fn()}
+        onOpenInWindow={vi.fn()}
+        openInWindowLabel="Answer in Chat"
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Answer in Chat' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Answer in Boundary’s window' })).toBeNull();
+  });
+
   it('draws an approval in place, since it fits', () => {
     const approval = {
       ...quiet(null),

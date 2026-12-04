@@ -26,6 +26,7 @@ export default defineConfig({
       'src/main/__tests__/**/*.test.ts',
       'src/shared/**/__tests__/**/*.test.ts',
       'src/__tests__/**/*.test.ts',
+      'packages/*/src/**/__tests__/**/*.test.ts',
       `${experimentsDir}/*/{main,shared}/**/__tests__/**/*.test.ts`,
     ],
     // The stack contract suite needs a running stack: `bun run test:stack` (vitest.stack.config.ts).
@@ -39,7 +40,11 @@ export default defineConfig({
       '**/*.live.test.ts',
       '**/*.podman.test.ts',
     ],
-    setupFiles: ['src/__tests__/setupOfflineFetch.ts', 'src/main/services/__tests__/electron-mock-setup.ts'],
+    setupFiles: [
+      'src/__tests__/setupOfflineFetch.ts',
+      'src/main/services/__tests__/electron-mock-setup.ts',
+      'packages/circles/src/main/__tests__/hostSetup.ts',
+    ],
     server: {
       deps: {
         external: ['electron', 'electron-store', 'electron-squirrel-startup'],

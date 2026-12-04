@@ -80,8 +80,8 @@ export type PoolExclusion =
   | 'context'
   | 'input-types'
   | 'key-unavailable'
-  | 'no-balance'
   | 'rate-limited'
+  | 'no-balance'
   | 'attestation-failed'
   | 'unhealthy'
   /** Only in a private project's stop: an added provider that doesn't offer the model at all. */

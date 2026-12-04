@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { requireStackCapability } from '../stackHost/capabilities';
+import { errorText } from '../../../shared/utils/errorText';
 
 /**
  * Paths inside the agent-stack tree that hold the user's data or secrets generated on
@@ -158,8 +159,8 @@ export async function swapProjectTreePreservingData(paths: ProjectSwapPaths): Pr
       for (const step of undo.reverse()) await step();
       await fs.promises.rm(journalPath, { force: true });
     } catch (undoError) {
-      const message = error instanceof Error ? error.message : String(error);
-      const undoMessage = undoError instanceof Error ? undoError.message : String(undoError);
+      const message = errorText(error);
+      const undoMessage = errorText(undoError);
       throw new Error(
         `${message} (${APP_NAME} couldn’t undo the partial upgrade: ${undoMessage}. ` +
           'It will finish the upgrade on the next launch; your data is still on disk.)',

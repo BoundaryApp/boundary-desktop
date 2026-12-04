@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
-import type { CirclesState } from '../../../shared/types/circles';
+import type { CirclesState } from '@boundary/circles/shared';
 import { formatTokenCount } from '../../../shared/utils/format';
 import { AppSwitchProgress } from '../AppSwitchProgress';
 import { useAppSwitch } from '../../onboarding/appSwitch';
-import { Avatar } from '../circles/CircleControls';
-import { offerProviders } from '../circles/CircleOffers';
-import { CircleSharingPanel } from '../circles/CircleSharingPanel';
-import { personEntries, ProviderClaims } from '../circles/PersonPanel';
-import { YourUsage } from '../circles/CircleUsage';
+import {
+  Avatar,
+  offerProviders,
+  CircleSharingPanel,
+  personEntries,
+  ProviderClaims,
+  YourUsage,
+} from '../circles';
 import { chainCandidates, entryKey, type ChainContext } from './entries';
 import { ModelConnections } from './ModelConnections';
 import { dryRun, removeEntry, shownStack } from './stack';

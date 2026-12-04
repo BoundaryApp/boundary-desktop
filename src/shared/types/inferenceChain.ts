@@ -1,4 +1,5 @@
 import type { InferenceProvenance } from './hermesChat';
+import type { PeerModelRef } from '@boundary/circles/shared';
 import type { InferenceSlotId } from './onboarding';
 
 /**
@@ -7,11 +8,6 @@ import type { InferenceSlotId } from './onboarding';
  */
 export type InferenceChainSlot = InferenceSlotId | 'peer' | 'confidential';
 
-/** Which shared model a `peer` entry names. `providerId` is the provider's identity key (ADR 0032 §2). */
-export interface PeerModelRef {
-  circleId: string;
-  providerId: string;
-}
 
 export interface InferenceChainEntry {
   slot: InferenceChainSlot;

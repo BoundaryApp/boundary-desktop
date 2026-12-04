@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { OAUTH_LLM_CAPABILITIES } from '../../../../../shared/llmConnectionDefaults';
+import { MANUAL_LLM_CAPABILITIES, OAUTH_LLM_CAPABILITIES } from '../../../../../shared/llmConnectionDefaults';
 import {
   clearOpenAiConfig,
   saveLlmConnection,
@@ -184,6 +184,35 @@ describe('patchHermesProject', () => {
     });
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/connect that provider/i);
+    expect(getStoredHermesProject('p1')?.inference?.mode).toBe('inherit');
+  });
+
+  it('pins a configured catalog slot', async () => {
+    await saveLlmConnection({
+      endpointUrl: 'https://router.huggingface.co/v1',
+      apiKey: 'hf-key',
+      modelId: 'hf-model',
+      provider: 'manual',
+      capabilities: MANUAL_LLM_CAPABILITIES,
+      slot: 'provider:huggingface',
+    });
+    const pinned = await patchHermesProject({ projectId: 'p1', inference: { mode: 'provider:huggingface' } });
+    expect(pinned.success).toBe(true);
+    expect(getStoredHermesProject('p1')?.inference).toEqual({ mode: 'provider:huggingface', modelId: 'hf-model' });
+  });
+
+  it('refuses a pin on a provider that left the catalog', async () => {
+    const result = await patchHermesProject({
+      projectId: 'p1',
+      inference: { mode: 'provider:gone' as never, modelId: 'm' },
+    });
+    expect(result).toMatchObject({ success: false, error: 'Invalid inference mode.' });
+    expect(getStoredHermesProject('p1')?.inference?.mode).toBe('inherit');
+  });
+
+  it('refuses a pin whose mode is not a string', async () => {
+    const result = await patchHermesProject({ projectId: 'p1', inference: { mode: 42 as never, modelId: 'm' } });
+    expect(result).toMatchObject({ success: false, error: 'Invalid inference mode.' });
     expect(getStoredHermesProject('p1')?.inference?.mode).toBe('inherit');
   });
 

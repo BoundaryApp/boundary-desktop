@@ -15,6 +15,7 @@ import {
   pathWithDockerCli,
   pingDockerEndpoint,
   readLoginShellPath,
+  withEnvPath,
   type DockerEndpointAttempt,
   type DockerEndpointSource,
   type PingDockerEndpoint,
@@ -42,6 +43,7 @@ import { APP_NAME } from '../../../shared/buildIdentity';
 import { engineCeilingMiB, engineSizeMiB } from '../../../shared/engineSizing';
 import { hasStackCapability } from '../stackHost/capabilities';
 import { STACK_CAPABILITY_MISSING_TEXT } from '../../../shared/stackCapabilities';
+import { errorText } from '../../../shared/utils/errorText';
 
 const execFileAsync = promisify(execFile);
 
@@ -183,14 +185,14 @@ async function probeSystemDocker(
   );
   const cliName = deps.platform === 'win32' ? 'docker.exe' : 'docker';
   const findCli = deps.findDockerCli ?? ((dirs: string[]) => findExecutable(cliName, dirs));
-  let searchDirs = dockerCliSearchDirs(deps.env, homeDir, null);
+  let searchDirs = dockerCliSearchDirs(deps.env, homeDir, null, deps.platform);
   let cliPath = winner ? findCli(searchDirs) : null;
   let loginShellPathRead = false;
-  if (winner && !cliPath) {
-    // Only spawn the login shell when the fixed directories came up empty.
+  if (winner && !cliPath && deps.platform !== 'win32') {
+    // Only spawn the login shell when the fixed directories came up empty. Windows has none.
     const loginShellPath = await (deps.readLoginShellPath ?? readLoginShellPath)(deps.env);
     loginShellPathRead = loginShellPath !== null;
-    searchDirs = dockerCliSearchDirs(deps.env, homeDir, loginShellPath);
+    searchDirs = dockerCliSearchDirs(deps.env, homeDir, loginShellPath, deps.platform);
     cliPath = findCli(searchDirs);
   }
   lastSystemDockerProbe = {
@@ -216,11 +218,11 @@ async function probeSystemDocker(
 
   // Pin the CLI to the endpoint that answered, so the CLI, compose and dockerode agree.
   const apiEndpoint = winner.endpoint;
-  const env: NodeJS.ProcessEnv = {
-    ...deps.env,
-    DOCKER_HOST: apiEndpoint,
-    PATH: pathWithDockerCli(cliPath, searchDirs),
-  };
+  const env: NodeJS.ProcessEnv = withEnvPath(
+    { ...deps.env, DOCKER_HOST: apiEndpoint },
+    pathWithDockerCli(cliPath, searchDirs, deps.platform),
+    deps.platform
+  );
 
   const exec = { env, timeout: 10_000 };
   let cliVersion: string;
@@ -232,7 +234,7 @@ async function probeSystemDocker(
     });
   } catch (error) {
     throw new ContainerRuntimeUnavailableError(
-      `Docker CLI not available: ${error instanceof Error ? error.message : String(error)}`
+      `Docker CLI not available: ${errorText(error)}`
     );
   }
 
@@ -244,7 +246,7 @@ async function probeSystemDocker(
     });
   } catch (error) {
     throw new ContainerRuntimeUnavailableError(
-      `Docker daemon not reachable: ${error instanceof Error ? error.message : String(error)}`
+      `Docker daemon not reachable: ${errorText(error)}`
     );
   }
 
@@ -425,10 +427,8 @@ export async function resolveContainerRuntime(
       logResolved('resolved bundled Podman', runtime);
       return runtime;
     } catch (bundledError) {
-      const dockerMsg =
-        dockerError instanceof Error ? dockerError.message : String(dockerError);
-      const bundledMsg =
-        bundledError instanceof Error ? bundledError.message : String(bundledError);
+      const dockerMsg = errorText(dockerError);
+      const bundledMsg = errorText(bundledError);
       const combined = `No container runtime available. Docker: ${dockerMsg}. Bundled Podman: ${bundledMsg}`;
       lastResolveError = combined;
       persistDebugLog('runtime', 'no container runtime available', {
@@ -489,14 +489,14 @@ export function resetContainerRuntimeCache(): void {
 /**
  * Stop the bundled Podman machine if this process started it. Quit calls this after the stack's
  * containers stop, so the VM and its memory don't outlive the app. System Docker is never
- * touched. Resolves true when it ran `podman machine stop`; rejects when that command fails.
+ * touched. Resolves true when it ran `podman machine stop`; rejects when that command fails, and
+ * the machine stays marked as started.
  */
 export async function stopBundledMachineIfStarted(
   execFileFn: typeof execFileAsync = execFileAsync
 ): Promise<boolean> {
   const started = startedBundledMachine;
   if (!started || !hasStackCapability('engineControl')) return false;
-  startedBundledMachine = null;
   const service = new PodmanMachineService({
     execFile: execFileFn,
     env: started.env,
@@ -507,5 +507,7 @@ export async function stopBundledMachineIfStarted(
   const oomKills = await service.oomKillCount();
   persistDebugLog('runtime', 'stopping bundled machine for quit', { oomKills });
   await service.stop();
+  // Cleared only after the stop worked, so a failed stop is tried again at quit.
+  if (startedBundledMachine === started) startedBundledMachine = null;
   return true;
 }

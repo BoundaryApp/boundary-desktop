@@ -7,8 +7,13 @@ describe('appCloudProvider', () => {
 
   it('names who the app default sends to, and nobody for Local', () => {
     expect(appCloudProvider({ ...status, appDefault: 'openrouter' })).toBe('OpenRouter');
+    expect(appCloudProvider({ ...status, appDefault: 'provider:huggingface' })).toBe('Hugging Face');
     expect(appCloudProvider({ ...status, appDefault: 'local' })).toBeNull();
     expect(appCloudProvider(null)).toBeNull();
+  });
+
+  it('names nobody for a custom endpoint (infrastructure), as before catalog slots', () => {
+    expect(appCloudProvider({ ...status, appDefault: 'infrastructure' })).toBeNull();
   });
 
   it('says a confidential provider, not a Circle member, for a pool first', () => {

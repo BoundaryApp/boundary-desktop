@@ -14,6 +14,7 @@ import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
 import { enableAddon, flagOn, readStackFile, scriptFailure, type AddonScript, type AddonScriptLine, type AddonScriptOutcome, type ScriptJsonOutcome } from './addonScript';
 import { isRecord } from '../../../shared/utils/isRecord';
+import { ADDON_ENABLE_TIMEOUT_MS } from './addonInstaller';
 
 // Bitwarden's connected accounts and the agent's access requests (spec decisions 26–32, CR 0028).
 // The stack keeps everything: `addon.sh connect bitwarden` writes the account file and its
@@ -30,7 +31,6 @@ const READ_TIMEOUT_MS = 120_000;
 /** The least time between two broker repairs, so a broker that stays down isn't restarted on every refresh. */
 const BROKER_REPAIR_INTERVAL_MS = 60_000;
 /** The first `enable` pulls the broker's image. */
-const ENABLE_TIMEOUT_MS = 1_800_000;
 
 /** Whether the add-on's manifest runs `bitwarden-signin` (stack v0.3.16's `services.signin`). */
 export async function stackHasSignInBrowser(files: StackFiles): Promise<boolean> {
@@ -352,7 +352,7 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
         lines: [],
       };
     }
-    return enableAddon(deps, 'bitwarden', { timeoutMs: ENABLE_TIMEOUT_MS, onLine: options.onLine });
+    return enableAddon(deps, 'bitwarden', { timeoutMs: ADDON_ENABLE_TIMEOUT_MS, onLine: options.onLine });
   };
 
   const disconnectUnlocked = async (slug: string): Promise<{ ok: true; message: string } | ActualScriptFailure> => {

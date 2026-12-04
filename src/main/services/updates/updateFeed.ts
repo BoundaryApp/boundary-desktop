@@ -39,7 +39,7 @@ function comparePrerelease(a: string[], b: string[]): number {
   return a.length - b.length;
 }
 
-/** Semver precedence, for the data version. Null when either version doesn't parse. */
+/** Semver precedence of two version strings. Null when either version doesn't parse. */
 export function compareVersions(a: string, b: string): number | null {
   const [x, y] = [parseVersion(a), parseVersion(b)];
   if (!x || !y) return null;
@@ -73,9 +73,12 @@ export function parseOffer({ version, releaseNotes, files, stackVersion }: Chann
   };
 }
 
-/** The name electron-updater turns into `<name>-mac.yml`. Only built architectures have a file. */
-export function channelName(channel: UpdateChannel, arch: string): string {
-  return `${channel}-darwin-${arch}`;
+/**
+ * On macOS, the name electron-updater turns into `<name>-mac.yml`; on Windows, the JSON feed
+ * `<name>.json` that WindowsUpdater reads. Only built platforms and architectures have a file.
+ */
+export function channelName(channel: UpdateChannel, platform: 'darwin' | 'win32', arch: string): string {
+  return `${channel}-${platform}-${arch}`;
 }
 
 export function defaultChannel(version: string): UpdateChannel {

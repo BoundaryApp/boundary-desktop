@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { loadYaml } from '../loadYaml';
-import { hermesProfileConfigRel, isBoundaryCdpUrl } from '../hostBridge/hermesProvision';
+import { hermesProfileConfigRel, hermesProfileEnvRel, isBoundaryCdpUrl } from '../hostBridge/hermesProvision';
 import type { StackFiles } from '../stackHost/types';
 
 /**
@@ -79,6 +79,77 @@ export async function readHermesProfileConfig(
   }
 }
 
+/**
+ * A value that is only `${NAME}`: how Hermes (v0.3.18 stack) stores a credential it moved to the
+ * profile's `.env`. `hermes config set model.api_key X` saves X as HERMES_MODEL_API_KEY in `.env`
+ * and writes `${HERMES_MODEL_API_KEY}` into config.yaml (hermes_cli/config_secret_refs.py), and
+ * `save_config` keeps the reference. Same pattern as that file's `_ENV_REF_ONLY_RE`.
+ */
+const ENV_REF_ONLY = /^\$\{([^}]+)\}$/;
+
+function envRefName(value: unknown): string | undefined {
+  return typeof value === 'string' ? ENV_REF_ONLY.exec(value.trim())?.[1] : undefined;
+}
+
+/** The `.env` names a profile's stored values reference at the scalar keys `desired` writes. */
+export function hermesEnvRefNames(desired: DesiredHermesProfile, current: Record<string, unknown> | null): string[] {
+  if (current === null) return [];
+  const keys = desired.set.map(([key]) => key);
+  if (desired.browserCdpUrl) keys.push('browser.cdp_url');
+  const names = keys.map((key) => envRefName(valueAt(current, key))).filter((name) => name !== undefined);
+  return [...new Set(names)];
+}
+
+/**
+ * Hermes's own `.env` reading (agent/secret_scope.py `_parse_env_text`): optional `export `,
+ * `#` comment lines, a trailing ` # …` on unquoted values, single quotes taken as is, and double
+ * quotes with `\"` and `\\` escapes, which is how `save_env_value` quotes a value.
+ */
+export function parseHermesEnv(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const raw of text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)) {
+    let line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (line.startsWith('export ')) line = line.slice('export '.length).trimStart();
+    const eq = line.indexOf('=');
+    const key = eq < 0 ? '' : line.slice(0, eq).trim();
+    if (key) out[key] = hermesEnvValue(line.slice(eq + 1));
+  }
+  return out;
+}
+
+function hermesEnvValue(raw: string): string {
+  const value = raw.trim();
+  const quote = value[0];
+  if (quote !== '"' && quote !== "'") return value.split(/\s+#/, 1)[0].trim();
+  let close = -1;
+  for (let i = 1; i < value.length; i++) {
+    if (quote === '"' && value[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (value[i] === quote) {
+      close = i;
+      break;
+    }
+  }
+  // A trailing ` # …` after the closing quote is a comment; anything else keeps the whole text.
+  const quoted = close > 0 && value.slice(close + 1).trimStart().startsWith('#') ? value.slice(0, close + 1) : value;
+  if (quoted.length < 2 || quoted.at(-1) !== quote) return quoted;
+  const inner = quoted.slice(1, -1);
+  return quote === "'" ? inner : inner.replace(/\\(["\\])/g, '$1');
+}
+
+/** A profile's `.env` as Hermes reads it; `{}` when it is missing or unreadable. */
+export async function readHermesProfileEnv(files: StackFiles, profile: string): Promise<Record<string, string>> {
+  try {
+    const text = await files.readText('data', hermesProfileEnvRel(profile));
+    return text === null ? {} : parseHermesEnv(text);
+  } catch {
+    return {};
+  }
+}
+
 function valueAt(config: Record<string, unknown>, key: string): unknown {
   let node: unknown = config;
   for (const part of key.split('.')) {
@@ -101,10 +172,20 @@ function sameScalar(current: unknown, desired: string): boolean {
  */
 export function planHermesProfileWrites(
   desired: DesiredHermesProfile,
-  current: Record<string, unknown> | null
+  current: Record<string, unknown> | null,
+  /** The profile's `.env`, for values stored as `${NAME}` (hermesEnvRefNames says when it's needed). */
+  env: Readonly<Record<string, string>> = {}
 ): HermesProfileWrites {
   const set: Array<[string, string]> = [];
-  const differs = (key: string, value: string) => current === null || !sameScalar(valueAt(current, key), value);
+  const differs = (key: string, value: string) => {
+    if (current === null) return true;
+    const stored = valueAt(current, key);
+    if (sameScalar(stored, value)) return false;
+    // Hermes keeps a secret as `${NAME}` with the value in `.env`: compare that value. A name
+    // `.env` lacks, or a different value there, still gets the key written.
+    const ref = envRefName(stored);
+    return ref === undefined || env[ref] !== value;
+  };
   for (const [key, value] of desired.set) {
     if (differs(key, value)) set.push([key, value]);
   }

@@ -1,29 +1,25 @@
 import React, { useState } from 'react';
+import { inferenceSlotLabel } from '../../../shared/inferenceDisplay';
 import type { TrustLevel } from '../../../shared/types/confidential';
 import type { InferenceChainEntry, InferenceStack, InferenceStackEntry } from '../../../shared/types/inferenceChain';
-import type { CirclesState } from '../../../shared/types/circles';
+import type { CirclesState } from '@boundary/circles/shared';
 import type { LlmSlotStatus } from '../../../shared/types/onboarding';
 import { formatTokenCount } from '../../../shared/utils/format';
 import { Sheet } from '../../components/ui/sheet';
-import { ProviderClaims } from '../circles/PersonPanel';
-import { describeChainEntry, entryKey, type ChainContext, type ChainEntryView } from './entries';
+import { ProviderClaims } from '../circles';
+import { describeChainEntry, entryKey, skippedNote, type ChainContext, type ChainEntryView } from './entries';
 import { PoolDetails } from './PoolDetails';
 import { entryState, moveEntry, skipReason, type DryRunStep } from './stack';
 import { Button } from '../../components/ui/button';
 import { testSlot } from '../../onboarding/modelConnection';
 import './inference.css';
 
-/**
- * One model stack drawn as numbered rungs on a spine (settings spec decision 3), at any level:
- * the app's Chat stack in Inference, a project's stack in its inspector, a chat's own from the
- * composer chip. Each level passes its list, how its entries are described, and how it saves.
- */
-
 /** Who stands behind an entry, for "Trust Maya" and the skip reasons. */
 function providerName(entry: InferenceChainEntry, circles: CirclesState): string {
   if (entry.slot === 'local') return 'Your local model';
   if (entry.slot === 'openrouter') return 'OpenRouter';
   if (entry.slot === 'confidential') return 'Confidential';
+  if (entry.slot !== 'peer') return inferenceSlotLabel(entry.slot);
   const identity = entry.peer?.providerId;
   for (const circle of circles.snapshot.circles) {
     const named =
@@ -113,6 +109,11 @@ export interface StackListProps {
   afterRung?: (index: number) => React.ReactNode;
 }
 
+/**
+ * One model stack drawn as numbered rungs on a spine (settings spec decision 3), at any level:
+ * the app's Chat stack in Inference, a project's stack in its inspector, a chat's own from the
+ * composer chip. Each level passes its list, how its entries are described, and how it saves.
+ */
 export const StackList: React.FC<StackListProps> = ({
   list,
   rungs,
@@ -162,7 +163,14 @@ export const StackList: React.FC<StackListProps> = ({
                   <span className="wb-inf-num">{index + 1}</span>
                   <span className="wb-inf-row-text">
                     <b>{rung.view.label}</b>
-                    <span>{step ? stepLine(step) : rung.view.detail}</span>
+                    {/* A reason shown in the status beside it isn't repeated here; a fix button takes the status's place. */}
+                    <span>
+                      {step
+                        ? stepLine(step)
+                        : rung.reason && !fix
+                          ? skippedNote(rung.view, index === 0 ? 'first' : 'fallback')
+                          : rung.view.detail}
+                    </span>
                   </span>
                 </button>
                 {fix ? (
@@ -251,11 +259,11 @@ export function EntryDetails({
   const source =
     entry.slot === 'local'
       ? 'This Mac'
-      : entry.slot === 'openrouter'
-        ? 'OpenRouter, in the cloud'
-        : entry.slot === 'confidential'
-          ? 'Confidential pool'
-          : view.detail.split('.')[0];
+      : entry.slot === 'confidential'
+        ? 'Confidential pool'
+        : entry.slot !== 'peer'
+          ? `${inferenceSlotLabel(entry.slot)}, in the cloud`
+          : view.source;
   // Shared models and pools have no slot of their own to test.
   const slotEntry = entry.slot !== 'peer' && entry.slot !== 'confidential';
   const runTest = async () => {

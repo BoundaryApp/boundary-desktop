@@ -3,12 +3,16 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ProductReadyShell } from '../ProductReadyShell';
 import { openSettings } from '../settingsNavigation';
+import { openTwenty, resetTwentyRequests } from '../addons/twentyNavigation';
 import { openInference } from '../inference/inferenceNavigation';
 
 vi.mock('../desktopAgent/DesktopAgentHost', () => ({
   DesktopAgentHost: () => <div>desktop-agent-host</div>,
 }));
 
+vi.mock('../agentButton/AgentWindow', () => ({
+  AgentWindow: () => <section role="dialog" aria-label="agent window" />,
+}));
 vi.mock('../chat/WorkbenchChatScreen', () => ({
   WorkbenchChatScreen: () => <div>chat-screen</div>,
 }));
@@ -86,6 +90,23 @@ describe('ProductReadyShell navigation', () => {
     act(() => openSettings({ tab: 'passwords', agentSlug: 'researcher' }));
     expect(screen.getByText('tab:passwords agent:researcher')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('moves to Services when a Circle links to Twenty’s page', () => {
+    const onNavigate = vi.fn();
+    render(<ProductReadyShell view="circles" onNavigate={onNavigate} />);
+    expect(onNavigate).not.toHaveBeenCalledWith('services');
+    act(() => openTwenty({ row: 'twenty-offered-c1-ada-twenty.main' }));
+    expect(onNavigate).toHaveBeenCalledWith('services');
+    resetTwentyRequests();
+  });
+
+  it('doesn’t move to Services for a Twenty link made before it mounted', () => {
+    openTwenty();
+    const onNavigate = vi.fn();
+    render(<ProductReadyShell view="circles" onNavigate={onNavigate} />);
+    expect(onNavigate).not.toHaveBeenCalledWith('services');
+    resetTwentyRequests();
   });
 
   it('opens the Settings screen for General, which is more than one panel', () => {
@@ -196,20 +217,31 @@ describe('ProductReadyShell navigation', () => {
     expect(onNavigate).toHaveBeenLastCalledWith('chat');
   });
 
-  it('shows the agent button everywhere but Chat, and ⌘J opens Chat from it until the window lands', () => {
+  it('shows the agent button everywhere but Chat, and ⌘J opens the agent window from it', () => {
     const onNavigate = vi.fn();
     const { rerender } = render(<ProductReadyShell view="chat" onNavigate={onNavigate} />);
     expect(screen.queryByRole('button', { name: /^Ask / })).toBeNull();
     // ⌘J on Chat does nothing, and isn't sent on to Chat as a chat command.
     fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
     expect(onNavigate).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'agent window' })).toBeNull();
 
     rerender(<ProductReadyShell view="resources" onNavigate={onNavigate} />);
     const button = screen.getByRole('button', { name: /^Ask / });
     // At its default spot the content area keeps room for it.
     expect(button.parentElement?.className).toContain('wb-agent-room');
     fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
-    expect(onNavigate).toHaveBeenLastCalledWith('chat');
+    expect(onNavigate).not.toHaveBeenCalled();
+    // The window sits beside the button in the content area, so a sheet's inert covers both.
+    expect(screen.getByRole('dialog', { name: 'agent window' }).parentElement).toBe(button.parentElement);
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
+    expect(screen.queryByRole('dialog', { name: 'agent window' })).toBeNull();
+
+    // Going to Chat closes it; coming back leaves it closed.
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
+    rerender(<ProductReadyShell view="chat" onNavigate={onNavigate} />);
+    rerender(<ProductReadyShell view="resources" onNavigate={onNavigate} />);
+    expect(screen.queryByRole('dialog', { name: 'agent window' })).toBeNull();
   });
 
   it('with the desktop button on, mounts it and shows no in-window button on any screen (ADR 0058 §2)', async () => {

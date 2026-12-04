@@ -16,7 +16,7 @@ import {
 } from '../../../../shared/assistantUiServices';
 import { __test } from '../AssistantStackService';
 import { buildEngineOverlayYaml } from '../engineOverlay';
-import { V0316_COMPOSE } from './engineOverlayFixture';
+import { V0317_COMPOSE } from './engineOverlayFixture';
 import { localStackEndpoints, localStackFiles } from '../../stackHost/localStackHost';
 
 const calDav = vi.hoisted(() => ({
@@ -157,9 +157,9 @@ describe('AssistantStackService helpers', () => {
     };
 
     it('writes the overlay on Podman and removes it again on Docker', () => {
-      const { root, overlay } = setUp(V0316_COMPOSE);
+      const { root, overlay } = setUp(V0317_COMPOSE);
       expect(__test.syncEngineOverlay('podman', root, overlay)).toBe(overlay);
-      expect(fs.readFileSync(overlay, 'utf8')).toBe(buildEngineOverlayYaml('podman', V0316_COMPOSE));
+      expect(fs.readFileSync(overlay, 'utf8')).toBe(buildEngineOverlayYaml('podman', V0317_COMPOSE));
       expect(__test.syncEngineOverlay('docker', root, overlay)).toBeNull();
       expect(fs.existsSync(overlay)).toBe(false);
     });
@@ -176,13 +176,11 @@ describe('AssistantStackService helpers', () => {
     expect(args.slice(-2)).toEqual(['-f', '/tmp/docker-compose.engine.yml']);
   });
 
-  it('builds multi-profile compose args for core+automation+coding+db+research, leaving rag to the LightRAG switch', () => {
+  it('builds multi-profile compose args for core+coding+db+research, leaving rag and automation to their add-ons', () => {
     const args = buildComposeProfileArgs();
     expect(args).toEqual([
       '--profile',
       'core',
-      '--profile',
-      'automation',
       '--profile',
       'coding',
       '--profile',
@@ -194,7 +192,6 @@ describe('AssistantStackService helpers', () => {
     ]);
     expect(BOUNDARY_ASSISTANT_COMPOSE_PROFILES).toEqual([
       'core',
-      'automation',
       'coding',
       'db',
       'research',

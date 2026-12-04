@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DesktopAgentStore } from '../desktopAgentSetting';
 import {
   BUTTON_WINDOW,
   PANEL_WINDOW,
@@ -47,11 +48,11 @@ function fakeWindow(): DesktopAgentWindow & Record<string, any> {
   return win;
 }
 
-function memoryStore() {
+function memoryStore(): DesktopAgentStore & { values: Record<string, unknown> } {
   const values: Record<string, unknown> = {};
   return {
     values,
-    get: (key: string) => values[key],
+    get: (key: string) => values[key] as never,
     set: (key: string, value: unknown) => {
       values[key] = value;
     },

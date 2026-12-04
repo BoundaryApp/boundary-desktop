@@ -5,6 +5,7 @@ import { CIRCLE_KEY, circleSharing, circleSnapshot, runningCircles } from '../..
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { resetIpcStoresForTests } from '../../../lib/ipcStore';
 import { ModelConnections } from '../ModelConnections';
+import { setStackCapabilitiesForTests } from '../../stackCapabilities';
 
 const onboardingApi = {
   getStatus: vi.fn(),
@@ -100,6 +101,42 @@ describe('Model sources', () => {
     expect(screen.getByRole('button', { name: 'Connect OpenRouter' }).className).toContain('wb-btn-solid');
   });
 
+  describe('with the agent stack on another computer', () => {
+    const noModel = { configured: false, encryptionAvailable: true, appDefault: null as null, slots: {} };
+    const ask = (model: unknown) => {
+      const getOwnModel = vi.fn().mockResolvedValue(model);
+      stubElectronAPI({ onboarding: onboardingApi, assistantStack: { getOwnModel } });
+      setStackCapabilitiesForTests({ hostCallbacks: false });
+      return getOwnModel;
+    };
+
+    it("offers no scan here and names the model set up on the stack's computer", async () => {
+      onboardingApi.getStatus.mockResolvedValue(noModel);
+      ask({ modelId: 'qwen3-30b', endpointUrl: 'http://host.docker.internal:1234/v1' });
+
+      render(<ModelConnections />);
+
+      expect(
+        await screen.findByText(
+          'Until you connect a model here, it uses the one set up on that computer: qwen3-30b at http://host.docker.internal:1234/v1.'
+        )
+      ).toBeTruthy();
+      expect(screen.getByText(/runs on another computer, so it can’t reach Ollama or LM Studio on this one yet/)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Scan this machine' })).toBeNull();
+      expect(screen.getByText('Connect OpenRouter')).toBeTruthy();
+    });
+
+    it('says a connected local model is out of its reach, and names no stack model while Boundary applies one', async () => {
+      onboardingApi.getStatus.mockResolvedValue(localOnlyStatus);
+      ask({ modelId: 'qwen3-30b', endpointUrl: null });
+
+      render(<ModelConnections />);
+
+      expect(await screen.findByText(/can’t reach this model on this one yet/)).toBeTruthy();
+      expect(screen.queryByText(/Until you connect a model here/)).toBeNull();
+    });
+  });
+
   it('shows sharing as a status line beside the local model, with the controls below it', async () => {
     onboardingApi.getStatus.mockResolvedValue(localOnlyStatus);
     const state = runningCircles({
@@ -175,5 +212,59 @@ describe('Model sources', () => {
     await waitFor(() => {
       expect(onboardingApi.clearLlmSlot).toHaveBeenCalledWith({ slot: 'local' });
     });
+  });
+
+  it('lists one card per catalog provider after OpenRouter', async () => {
+    onboardingApi.getStatus.mockResolvedValue(bothStatus);
+
+    render(<ModelConnections />);
+
+    const headings = (await screen.findAllByRole('heading', { level: 3 })).map((h) => h.textContent);
+    expect(headings.indexOf('Hugging Face')).toBeGreaterThan(headings.indexOf('OpenRouter'));
+    expect(screen.getByRole('button', { name: 'Paste a key' })).toBeTruthy();
+  });
+
+  it('shows a connected catalog provider with Make default while Local is the default', async () => {
+    onboardingApi.getStatus.mockResolvedValue({
+      ...bothStatus,
+      slots: {
+        ...bothStatus.slots,
+        'provider:huggingface': {
+          configured: true,
+          provider: 'huggingface',
+          providerDisplayName: 'Hugging Face',
+          modelId: 'deepseek-ai/DeepSeek-V4.1-Flash',
+          apiKey: { configured: true, preview: 'hf_…9z3k' },
+          health: 'reachable',
+        },
+      },
+    });
+
+    render(<ModelConnections />);
+
+    expect(await screen.findByText('hf_…9z3k')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Make default' })).toBeTruthy();
+  });
+
+  it('probes a configured catalog slot on load', async () => {
+    onboardingApi.getStatus.mockResolvedValue({
+      ...bothStatus,
+      slots: {
+        ...bothStatus.slots,
+        'provider:huggingface': {
+          configured: true,
+          endpointUrl: 'https://router.huggingface.co/v1',
+          provider: 'huggingface',
+          providerDisplayName: 'Hugging Face',
+          apiKey: { configured: true, preview: 'hf_…9z3k' },
+        },
+      },
+    });
+
+    render(<ModelConnections />);
+
+    await waitFor(() =>
+      expect(onboardingApi.probeSlotHealth).toHaveBeenCalledWith({ slot: 'provider:huggingface' })
+    );
   });
 });

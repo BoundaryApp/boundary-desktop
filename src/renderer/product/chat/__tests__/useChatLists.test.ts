@@ -32,7 +32,8 @@ stubElectronAPI({
 });
 
 import { useChatIds } from '../useChatIds';
-import { CHAT_LIST_FALLBACK_POLL_MS, useChatLists } from '../useChatLists';
+import { CHAT_LIST_FALLBACK_POLL_MS } from '../chatListRefresh';
+import { useChatLists } from '../useChatLists';
 
 const chat = (id: string) => ({
   id,

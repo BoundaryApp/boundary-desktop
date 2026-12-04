@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CirclesState } from '../../../../shared/types/circles';
+import type { CirclesState } from '../../../../../packages/circles/src/shared/types';
 import type {
   AppSwitchEvent,
   InferenceProvidersStatus,

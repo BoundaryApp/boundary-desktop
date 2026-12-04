@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { CircleNotifyGlobal } from '../../../shared/types/circles';
+import type { CircleNotifyGlobal } from '@boundary/circles/shared';
 import { SettingsRow, SettingsSection } from '../../components/settings/SettingsSection';
 import { Switch } from '../../components/ui/switch';
 

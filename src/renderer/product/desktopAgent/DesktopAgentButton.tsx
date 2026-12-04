@@ -2,11 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ariaShortcut, formatShortcut } from '../../../shared/appCommands';
 import { useOwnerDocument } from '../../components/ui/ownerDocument';
 import { rendererExperiments } from '../../experiments';
-import { useAgentActivity, useBuiltinName } from '../agentButton/agentActivity';
-import { AtMark } from '../chat/circle/AtMark';
+import { useAgentActivity } from '../agentButton/agentActivity';
+import { useBuiltinAgentName } from '../useBuiltinAgentName';
+import { AtMark, useCirclesUnread } from '../circles';
 import { Bubble } from '../chat/ConversationMark';
 import { WorkingDot } from '../chat/WorkingDot';
-import { useCirclesUnread } from '../circles/useCirclesUnread';
 import { isMacPlatform } from '../useAppShortcuts';
 import { toggleDesktopPanel, useDesktopPanelOpen, useDesktopPanelTab } from './desktopPanel';
 import './desktopAgent.css';
@@ -32,7 +32,7 @@ interface Drag {
  * edge on release. Its menu is the system's, from main.
  */
 export const DesktopAgentButton: React.FC = () => {
-  const name = useBuiltinName();
+  const name = useBuiltinAgentName();
   const panelOpen = useDesktopPanelOpen();
   const panelTab = useDesktopPanelTab();
   // A reply is in view once the panel shows the Agent tab, its picker one step away (§4).

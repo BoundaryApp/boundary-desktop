@@ -2,6 +2,7 @@ import { slugify } from '../utils/slug';
 import type { IpcResult } from '../ipc/result';
 import type { CodingAgentBusy } from './codingFolders';
 import type { ProjectCreateWhenBusy } from './projectCreate';
+import type { CatalogSlotId } from '../providerCatalog';
 
 /** Built-in default agent slug — no Hermes profile; today’s single chat, named. */
 export const BUILTIN_ASSISTANT_SLUG = 'assistant';
@@ -637,8 +638,8 @@ export type HermesChatPhase =
   | 'generating'
   | 'done';
 
-/** Chat override may only name a visible provider (Phase 2). */
-export type ChatInferenceProvider = 'local' | 'openrouter';
+/** Chat override may only name a visible provider (Phase 2): local, OpenRouter or a catalog slot. */
+export type ChatInferenceProvider = 'local' | 'openrouter' | CatalogSlotId;
 
 export type InferenceProvenance =
   | 'chat-override'
@@ -743,7 +744,7 @@ export interface ResolvedSessionInference {
   /** For `peer`, the shared model's own label (ADR 0036). */
   providerDisplayName: string;
   /** Which shared model, when `slot` is `peer`. */
-  peer?: import('./inferenceChain').PeerModelRef;
+  peer?: import('@boundary/circles/shared').PeerModelRef;
   provenance: InferenceProvenance;
   configured: boolean;
   health?: import('./onboarding').LlmSlotHealth;

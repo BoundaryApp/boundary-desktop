@@ -15,8 +15,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { writeTwentyWorkspace } from '../../addons/twentyWorkspaces';
 import { localStackFiles } from '../../stackHost/localStackHost';
 import { checkAgentRequest, readLimitedBody } from '../../hostBridge/requestGuard';
-import { startServiceListener, type ServiceListener } from '../../circles/serviceListener';
-import { listenerUrl } from '../../circles/usedServices';
+import { startServiceListener, type ServiceListener } from '../../../../../packages/circles/src/main/serviceListener';
+import { listenerUrl } from '../../../../../packages/circles/src/main/usedServices';
 import { defaultStackRoot } from './stackHarness';
 
 const root = process.env.BOUNDARY_ASSISTANT_ROOT?.trim() || defaultStackRoot();

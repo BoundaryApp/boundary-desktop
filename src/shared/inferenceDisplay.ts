@@ -5,9 +5,11 @@ import type {
   SessionInferenceMark,
 } from './types/hermesChat';
 import type { InferenceChainSlot } from './types/inferenceChain';
+import { catalogEntryForSlot } from './providerCatalog';
+import { isCatalogSlot } from './inferenceSlots';
 
-export function isVisibleChatProvider(slot: string): slot is ChatInferenceProvider {
-  return slot === 'local' || slot === 'openrouter';
+export function isVisibleChatProvider(slot: unknown): slot is ChatInferenceProvider {
+  return slot === 'local' || slot === 'openrouter' || isCatalogSlot(slot);
 }
 
 export function inferenceSlotLabel(slot: InferenceChainSlot): string {
@@ -15,7 +17,7 @@ export function inferenceSlotLabel(slot: InferenceChainSlot): string {
   if (slot === 'openrouter') return 'OpenRouter';
   if (slot === 'peer') return 'Shared model';
   if (slot === 'confidential') return 'Confidential';
-  return 'Custom';
+  return catalogEntryForSlot(slot)?.displayName ?? 'Custom';
 }
 
 export function shortModelId(modelId: string): string {
@@ -55,7 +57,8 @@ export function servingFallback(
   const last = marks.at(-1);
   if (last?.kind !== 'fell-back' || !resolved?.configured) return null;
   if (last.provider === resolved.slot && last.modelId === resolved.modelId) return null;
-  if (resolved.privacyLocked && last.provider === 'openrouter') return null;
+  // A shared model (`peer`) may be private, and the router decides that; a stored cloud slot never is.
+  if (resolved.privacyLocked && last.provider !== 'local' && last.provider !== 'peer') return null;
   const listed = resolved.fallbacks?.some(
     (entry) => entry.slot === last.provider && (!entry.modelId || entry.modelId === last.modelId)
   );

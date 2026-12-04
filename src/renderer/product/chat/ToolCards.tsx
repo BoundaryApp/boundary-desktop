@@ -7,7 +7,7 @@ import {
 } from '../../../shared/hermesToolPaths';
 import { FileActions } from './MessageActions';
 import { projectPathsOf } from './projectPaths';
-import { sharedToolSource } from '../addons/SharedTwenty';
+import { keyLine, sharedToolSource } from '../addons/SharedTwenty';
 import { useSharedServices } from '../addons/useSharedServices';
 
 export type ToolCardState = HermesChatToolEvent & {
@@ -138,7 +138,7 @@ export const ToolCard: React.FC<{
       </button>
       {from ? (
         <p className="from">
-          {from.providerName}’s {from.name} · {from.circleName}
+          {from.providerName}’s {from.name} · {from.circleName} · {keyLine(from)}
         </p>
       ) : null}
       {!collapsed ? (

@@ -23,9 +23,11 @@ vi.mock('electron', () => ({
 vi.mock('../../assistant/AssistantStackService', () => ({ isAssistantStackReady: async () => true }));
 vi.mock('../../assistant/AssistantStackStore', () => ({ getLastAppliedLlm: () => state.applied }));
 vi.mock('../../assistant/localStackMode', () => ({ isLocalAssistantStackMode: () => state.localStack }));
-vi.mock('../../circles/circlesService', () => ({
+vi.mock('../../../../../packages/circles/src/main/circlesService', () => ({
   sharedModelFacts: () => ({ providerTrusted: (id: string) => state.trusted.has(id) }),
 }));
+// Production code imports Circles through its entry; expose the mocks above through it.
+vi.mock('@boundary/circles/main', async () => ({ ...(await import('../../../../../packages/circles/src/main/circlesService')) }));
 vi.mock('../../inference/inferenceRouterService', () => ({ inferenceRouterChain: () => state.chain }));
 vi.mock('../../onboarding/OpenAiOnboardingStore', () => ({
   getSlotLlmConnection: async (slot: string) =>

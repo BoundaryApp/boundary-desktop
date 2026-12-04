@@ -23,6 +23,8 @@ import { secretPreview } from '../secrets/secretPreview';
 import { dummyApiKeyForLocalLlm } from './LocalLlmDiscovery';
 import { notifyConnectionSaved } from './onboardingExtensions';
 import { isOpenRouterUrl, sameEndpoint } from '../../../shared/utils/endpointUrl';
+import { isStoredSlotId, storedSlotIds } from '../../../shared/inferenceSlots';
+import { errorText } from '../../../shared/utils/errorText';
 
 const INFERENCE_SCHEMA_VERSION = 2;
 
@@ -38,11 +40,12 @@ export interface StoredConnection {
   lastSeenAt?: string;
 }
 
-interface InferenceSlots {
-  local?: StoredConnection;
-  openrouter?: StoredConnection;
-  infrastructure?: StoredConnection;
-}
+/**
+ * Keyed by slot id. A document can hold a `provider:` id the catalog no longer lists; reads skip
+ * it (ADR 0074 §9). Its connection stays on disk through other saves, and the IPC handlers refuse
+ * its id, so nothing in the app clears it. Its key is still listed by `storedApiKeys` for masking.
+ */
+type InferenceSlots = Partial<Record<InferenceSlotId, StoredConnection>>;
 
 interface OpenAiOnboardingStoreShape {
   schemaVersion?: number;
@@ -147,7 +150,7 @@ async function withStatus(
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorText(error),
       status: await getOpenAiOnboardingStatus(),
     };
   }
@@ -193,6 +196,11 @@ function readSlots(): InferenceSlots {
   return { ...(store.get('slots') ?? {}) };
 }
 
+/** A slot's connection, or undefined for an id the store doesn't keep (ADR 0074 §9). */
+function slotConnection(slots: InferenceSlots, slot: InferenceSlotId): StoredConnection | undefined {
+  return isStoredSlotId(slot) ? slots[slot] : undefined;
+}
+
 function writeSlots(slots: InferenceSlots): void {
   store.set('slots', slots);
 }
@@ -212,7 +220,11 @@ function removeSlot(slot: InferenceSlotId): void {
 
 /** Raw reads and writes of the app inference choice. appInferenceChoice owns the rules for it. */
 export const appChoiceStorage = {
-  appDefault: (): InferenceSlotId | null => store.get('appDefault') ?? null,
+  // An id that left the catalog reads as no default (ADR 0074 §9).
+  appDefault: (): InferenceSlotId | null => {
+    const slot = store.get('appDefault');
+    return isStoredSlotId(slot) ? slot : null;
+  },
   setAppDefault: (slot: InferenceSlotId | null): void => store.set('appDefault', slot),
   shared: (): InferenceChainEntry | null => store.get('appSharedModel') ?? null,
   setShared: (entry: InferenceChainEntry | null): void => {
@@ -233,8 +245,8 @@ export function storedChainSlots(): ChainSlots {
   ensureV2Document();
   const slots = readSlots();
   return {
-    modelId: (slot) => slots[slot]?.modelId?.trim() || undefined,
-    configured: (slot) => slotIsConfigured(slots[slot]),
+    modelId: (slot) => slotConnection(slots, slot)?.modelId?.trim() || undefined,
+    configured: (slot) => slotIsConfigured(slotConnection(slots, slot)),
   };
 }
 
@@ -243,7 +255,7 @@ async function decryptApiKey(encrypted: string | undefined): Promise<string | nu
   return tryDecryptFromBase64(encrypted, (reEncrypted) => {
     const slots = readSlots();
     let changed = false;
-    for (const slot of ['local', 'openrouter', 'infrastructure'] as const) {
+    for (const slot of storedSlotIds()) {
       const connection = slots[slot];
       if (connection?.encryptedApiKey !== encrypted) continue;
       slots[slot] = { ...connection, encryptedApiKey: reEncrypted };
@@ -342,7 +354,7 @@ async function buildSlotStatus(
 export async function getOpenAiOnboardingStatus(): Promise<InferenceProvidersStatus> {
   ensureV2Document();
   const slots = readSlots();
-  const appDefault = store.get('appDefault') ?? null;
+  const appDefault = appChoiceStorage.appDefault();
   const encryptionAvailable = await isOsEncryptionAvailable();
   const defaultConnection = appDefault ? slots[appDefault] : undefined;
   const appSharedModel = appChoiceStorage.shared();
@@ -356,7 +368,7 @@ export async function getOpenAiOnboardingStatus(): Promise<InferenceProvidersSta
     slots: {},
   };
 
-  for (const slot of ['local', 'openrouter', 'infrastructure'] as const) {
+  for (const slot of storedSlotIds()) {
     const slotStatus = await buildSlotStatus(slots[slot], slot);
     if (slotStatus) {
       status.slots[slot] = slotStatus;
@@ -381,7 +393,7 @@ export async function getOpenAiOnboardingStatus(): Promise<InferenceProvidersSta
 export async function getSlotApiKey(slot: InferenceSlotId | null): Promise<string | null> {
   ensureV2Document();
   if (!slot) return null;
-  return decryptApiKey(readSlots()[slot]?.encryptedApiKey);
+  return decryptApiKey(slotConnection(readSlots(), slot)?.encryptedApiKey);
 }
 
 /** Every stored model key, including OpenRouter's while disconnected. For masking only. */
@@ -430,7 +442,31 @@ export function getSlotConnectionMaterial(
   slot: InferenceSlotId
 ): Promise<(Omit<LlmConnection, 'modelId'> & { modelId?: string }) | null> {
   ensureV2Document();
-  return materialFromStored(readSlots()[slot]);
+  return materialFromStored(slotConnection(readSlots(), slot));
+}
+
+/**
+ * The stored key, auth scheme and extra headers to reuse for a request. Material only goes to
+ * the URL it was saved with: with `slot` and `endpointUrl`, that slot's material when its
+ * endpoint matches; with `slot` alone, that slot's material at its own endpoint; with
+ * `endpointUrl` alone, the first slot saved for that URL.
+ */
+export async function storedMaterialFor(input: {
+  slot?: InferenceSlotId | null;
+  endpointUrl?: string;
+}): Promise<(Omit<LlmConnection, 'modelId'> & { modelId?: string }) | null> {
+  const { slot, endpointUrl } = input;
+  if (slot) {
+    const material = await getSlotConnectionMaterial(slot);
+    if (!material) return null;
+    return endpointUrl === undefined || sameEndpoint(material.endpointUrl, endpointUrl) ? material : null;
+  }
+  if (endpointUrl === undefined) return null;
+  for (const candidate of storedSlotIds()) {
+    const material = await getSlotConnectionMaterial(candidate);
+    if (material && sameEndpoint(material.endpointUrl, endpointUrl)) return material;
+  }
+  return null;
 }
 
 /** Stored endpoint + key material for the app-default slot, even when model selection is still pending. */
@@ -481,7 +517,8 @@ function persistSlotConnection(
     capabilities: LlmConnectionCapabilities;
     extraHeaders?: Record<string, string>;
     lastSeenAt?: string;
-  }
+  },
+  options: { makeDefault?: boolean } = {}
 ): void {
   ensureV2Document();
   const saved = slot === 'openrouter' ? store.get('savedOpenRouterConnection') : undefined;
@@ -511,7 +548,7 @@ function persistSlotConnection(
   writeSlot(slot, connection);
   // The new key replaces a key kept by an earlier disconnect.
   if (saved) deleteStoreKey('savedOpenRouterConnection');
-  assignAppDefaultIfEmpty(slot);
+  if (options.makeDefault !== false) assignAppDefaultIfEmpty(slot);
   deleteStoreKey('pendingProviderSetup');
   notifyConnectionSaved();
 }
@@ -557,14 +594,12 @@ export async function saveLlmConnection(input: SaveLlmConnectionInput): Promise<
         endpointUrl,
       });
     const modelId = requireModelId(input.modelId);
+    // Callers pass the slot's stored key themselves when they reuse it (see storedMaterialFor).
     const apiKey = input.apiKey?.trim() ? requireApiKey(input.apiKey) : null;
-    // A blank key keeps the slot's stored key only while the slot stays on the same URL.
-    const existing = readSlots()[slot];
-    const storedKey = sameEndpoint(existing?.endpointUrl, endpointUrl) ? existing?.encryptedApiKey ?? '' : '';
     // A local server often needs no key; store a placeholder as saveLocalLlmEndpoint does.
     const encryptedApiKey = apiKey
       ? await encryptToBase64(apiKey)
-      : storedKey || (slot === 'local' ? await encryptToBase64(LOCAL_SERVER_PLACEHOLDER_API_KEY) : '');
+      : slot === 'local' ? await encryptToBase64(LOCAL_SERVER_PLACEHOLDER_API_KEY) : '';
     if (!encryptedApiKey) {
       throw new Error('Enter an API key.');
     }
@@ -578,7 +613,7 @@ export async function saveLlmConnection(input: SaveLlmConnectionInput): Promise<
       authScheme: input.authScheme ?? 'bearer',
       capabilities: input.capabilities,
       extraHeaders: input.extraHeaders,
-    });
+    }, { makeDefault: input.makeDefault });
   });
 }
 
@@ -593,7 +628,7 @@ export async function updateLlmModel(modelId: string, slot?: InferenceSlotId): P
     };
   }
 
-  const connection = readSlots()[target];
+  const connection = slotConnection(readSlots(), target);
   if (!connection || connection.capabilities?.modelChangePolicy !== 'selectable') {
     return {
       success: false,
@@ -650,13 +685,10 @@ export async function saveLocalLlmEndpoint(input: {
 
 async function nextDefaultAfterClear(cleared: InferenceSlotId): Promise<InferenceSlotId | null> {
   const slots = readSlots();
-  for (const slot of ['local', 'openrouter'] as const) {
+  for (const slot of storedSlotIds()) {
     if (slot !== cleared && (await slotIsConfigured(slots[slot]))) {
       return slot;
     }
-  }
-  if (cleared !== 'infrastructure' && (await slotIsConfigured(slots.infrastructure))) {
-    return 'infrastructure';
   }
   return null;
 }

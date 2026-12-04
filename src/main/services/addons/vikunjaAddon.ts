@@ -15,6 +15,7 @@ import type { ScriptAddonDeps } from './scriptAddonInstaller';
 import { copyThenClear, type SecretClipboard } from './secretClipboard';
 import { stackFilesAt } from '../stackHost/activeStack';
 import { isRecord } from '../../../shared/utils/isRecord';
+import { ADDON_ENABLE_TIMEOUT_MS } from './addonInstaller';
 
 // Todo lists (Vikunja, CR 0032, stack 0.3.15). The stack keeps everything: `addon.sh enable
 // vikunja` registers the database schema (hook `prepare`), starts `vikunja` and `vikunja-proxy`,
@@ -22,7 +23,6 @@ import { isRecord } from '../../../shared/utils/isRecord';
 // token; it opens the signed-in web app at the URL `addon.sh list --json` reports.
 
 /** `enable` pulls two images and runs `init` on its first run. */
-const ENABLE_TIMEOUT_MS = 1_800_000;
 const LIST_TIMEOUT_MS = 60_000;
 
 /** The stack tree offers Todo lists: `addon.sh`, and a manifest with the `prepare` hook (0.3.15). */
@@ -144,7 +144,7 @@ export interface VikunjaService {
 
 export function createVikunjaService(deps: VikunjaServiceDeps): VikunjaService {
   return {
-    enable: (options = {}) => enableAddon(deps, 'vikunja', { timeoutMs: ENABLE_TIMEOUT_MS, onLine: options.onLine }),
+    enable: (options = {}) => enableAddon(deps, 'vikunja', { timeoutMs: ADDON_ENABLE_TIMEOUT_MS, onLine: options.onLine }),
     refresh: async () => ({ enabled: await readVikunjaEnabled(stackFilesAt(deps.paths().root)) }),
     webUrl: async () => {
       const outcome = await deps.plain(['list', '--json'], { timeoutMs: LIST_TIMEOUT_MS });

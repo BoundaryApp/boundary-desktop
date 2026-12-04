@@ -1,6 +1,6 @@
 import type { InferenceChainEntry } from '../../shared/types/inferenceChain';
 import { listStoredHermesProjects, replaceStoredHermesProjects } from '../services/assistant/hermes/hermesProjectStore';
-import { circlesKeptByWipe, getProviderSettings } from '../services/circles/circlesStore';
+import { circlesKeptByWipe, getProviderSettings } from '@boundary/circles/main';
 import { dropAppEntries } from '../services/inference/appInferenceChoice';
 import { dropChatFallbacksInEveryStore } from './hermesAgentsStores';
 

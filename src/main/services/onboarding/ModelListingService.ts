@@ -5,6 +5,7 @@ import {
 } from './openrouterAaBenchmarks';
 import { endpointPath, isOpenRouterUrl } from '../../../shared/utils/endpointUrl';
 import { llmRequestHeaders } from './llmEndpoint';
+import { errorText } from '../../../shared/utils/errorText';
 
 const LIST_MODELS_TIMEOUT_MS = 30_000;
 
@@ -65,7 +66,13 @@ function buildRequestHeaders(input: ListEndpointModelsInput): Record<string, str
 
 export async function listEndpointModels(
   input: ListEndpointModelsInput
-): Promise<{ success: boolean; models: ListedModel[]; error?: string }> {
+): Promise<{
+  success: boolean;
+  models: ListedModel[];
+  error?: string;
+  /** The response status when the endpoint answered with a non-2xx status. */
+  httpStatus?: number;
+}> {
   const url = endpointPath(input.baseUrl, 'models');
   const headers = buildRequestHeaders(input);
   const shouldFetchAa = input.provider === 'openrouter' || isOpenRouterUrl(input.baseUrl);
@@ -91,6 +98,7 @@ export async function listEndpointModels(
         success: false,
         models: [],
         error: `HTTP ${res.status}${text ? `: ${text.slice(0, 200)}` : ''}`,
+        httpStatus: res.status,
       };
     }
 
@@ -126,7 +134,7 @@ export async function listEndpointModels(
     return {
       success: false,
       models: [],
-      error: error instanceof Error ? error.message : String(error),
+      error: errorText(error),
     };
   }
 }

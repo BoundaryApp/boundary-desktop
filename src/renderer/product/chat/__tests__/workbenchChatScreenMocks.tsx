@@ -15,6 +15,7 @@ export const WorkbenchThread = ({
   kind,
   initialDraft,
   initialQuote,
+  draftKey,
   focusText,
   dmTabs,
   onCreateAgentFromDraft,
@@ -32,6 +33,7 @@ export const WorkbenchThread = ({
   kind?: string | null;
   initialDraft?: string | null;
   initialQuote?: string | null;
+  draftKey?: number | null;
   focusText?: string | null;
   dmTabs?: { count: number; onChange: (tab: 'messages' | 'channels') => void } | null;
   onCreateAgentFromDraft?: (payload: { displayName: string; handle: string; role: string }) => void;
@@ -45,6 +47,7 @@ export const WorkbenchThread = ({
     {kind === 'side' ? ' side' : ''}
     {kind === 'channel' ? ' channel' : ''}
     {initialDraft ? <p>draft:{initialDraft}</p> : null}
+    {draftKey != null ? <p data-testid="draft-key">{draftKey}</p> : null}
     {initialQuote ? <p>quote:{initialQuote}</p> : null}
     {focusText ? <p>focus:{focusText}</p> : null}
     <button

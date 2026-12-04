@@ -50,7 +50,11 @@ function withoutExperiments(): Allowance[] {
     { type: 'exports', file: 'src/main/services/assistant/hermes/builtinAgentName.ts', symbol: 'notifyBuiltinAgentNameChanged', reason },
     // Host API names (src/main/host, src/renderer/host, src/preloadHost.ts) only experiments use.
     { type: 'files', file: 'src/main/host/experiments.ts', reason },
+    { type: 'files', file: 'src/main/host/featureFlags.ts', reason },
+    { type: 'files', file: 'src/main/host/files.ts', reason },
+    { type: 'exports', file: 'src/main/featureFlags.ts', symbol: 'appFeatureFlags', reason },
     { type: 'files', file: 'src/preloadHost.ts', reason },
+    { type: 'files', file: 'src/renderer/host/agent.ts', reason },
     { type: 'exports', file: 'src/main/host/log.ts', symbol: 'fileStatForLog', reason },
     { type: 'exports', file: 'src/main/host/log.ts', symbol: 'serializeError', reason },
     { type: 'exports', file: 'src/main/host/storage.ts', symbol: 'decryptFromBase64', reason },
@@ -77,48 +81,56 @@ const allowExperiments: Allowance[] = existsSync(experimentAllowances)
   : [];
 
 export default {
-  entry: [
-    'scripts/*.{js,mjs}',
-    // Loaded by import.meta.glob in src/main/experiments.ts, src/preloadExperiments.ts,
-    // src/renderer/experiments.ts and scripts/ui-screenshot/harness.tsx, which knip does not follow.
-    ...(hasExperiments ? [`${experiments}/*/{main,preload,renderer,screenshot}.ts`] : []),
-  ],
-  project: ['src/**/*.{ts,tsx,css}', 'scripts/**/*.{js,mjs}', '*.ts'],
-  // Forge's build entries (main, preload, host bridge, renderer index.html) come from the
-  // vite.*.config.ts files forge.config.ts names, which knip's Vite plugin reads.
-  vitest: {
-    config: [
-      'vitest.config.ts',
-      'src/main/vitest.main-services.config.ts',
-      'src/main/vitest.stack.config.ts',
-      'src/main/vitest.circles.config.ts',
-      'src/main/vitest.live.config.ts',
-      'src/renderer/vitest.renderer-unit.config.ts',
-    ],
+  workspaces: {
+    '.': {
+      entry: [
+        'scripts/*.{js,mjs}',
+        // Loaded by import.meta.glob in src/main/experiments.ts, src/preloadExperiments.ts,
+        // src/renderer/experiments.ts and scripts/ui-screenshot/harness.tsx, which knip does not follow.
+        ...(hasExperiments ? [`${experiments}/*/{main,preload,renderer,screenshot}.ts`] : []),
+      ],
+      project: ['src/**/*.{ts,tsx,css}', 'scripts/**/*.{js,mjs}', '*.ts'],
+      // Forge's build entries (main, preload, host bridge, renderer index.html) come from the
+      // vite.*.config.ts files forge.config.ts names, which knip's Vite plugin reads.
+      vitest: {
+        config: [
+          'vitest.config.ts',
+          'src/main/vitest.main-services.config.ts',
+          'src/main/vitest.stack.config.ts',
+          'src/main/vitest.circles.config.ts',
+          'src/main/vitest.live.config.ts',
+          'src/renderer/vitest.renderer-unit.config.ts',
+        ],
+      },
+      // Not the drizzle plugin: it would load the experiment's drizzle config, which creates folders.
+      drizzle: false,
+      // Dependencies may only shrink too: knip reports an entry here that no longer matches.
+      ignoreDependencies: [
+        // Imported by a store test; installed by electron-store.
+        'conf',
+        // Type import in forge.config.ts; installed by @electron-forge/cli.
+        '@electron-forge/shared-types',
+        // Run as a CLI against an experiment's drizzle config, which knip does not load (above).
+        'drizzle-kit',
+        // Loaded by file path (dist/wasm.js and privatemode.wasm), since its exports map offers neither.
+        'privatemode-ai',
+        // Used only by experiments; unused in a tree without them.
+        ...(hasExperiments
+          ? []
+          : ['better-sqlite3', 'drizzle-orm', 'zod', '@types/better-sqlite3', 'phaser']),
+      ],
+    },
+    // The Circles package (ADR 0071 point 11); its package.json `exports` are its entries.
+    'packages/circles': {
+      project: ['src/**/*.ts'],
+    },
   },
-  // Not the drizzle plugin: it would load the experiment's drizzle config, which creates folders.
-  drizzle: false,
   ignoreIssues: {
     // Vendored from the gateway's TypeScript client and re-synced as-is; treated as generated.
     'src/main/services/assistant/hermes/vendor/**': ['exports', 'types', 'files'],
   },
   // A type exported beside the code whose signature uses it is part of that module's interface.
   ignoreExportsUsedInFile: { interface: true, type: true },
-  // Dependencies may only shrink too: knip reports an entry here that no longer matches.
-  ignoreDependencies: [
-    // Imported by a store test; installed by electron-store.
-    'conf',
-    // Type import in forge.config.ts; installed by @electron-forge/cli.
-    '@electron-forge/shared-types',
-    // Run as a CLI against an experiment's drizzle config, which knip does not load (above).
-    'drizzle-kit',
-    // Loaded by file path (dist/wasm.js and privatemode.wasm), since its exports map offers neither.
-    'privatemode-ai',
-    // Used only by experiments; unused in a tree without them.
-    ...(hasExperiments
-      ? []
-      : ['better-sqlite3', 'drizzle-orm', 'zod', '@types/better-sqlite3', 'phaser']),
-  ],
   // The Swift toolchain, used by test:calendar-helper; it ships with Xcode, not npm. ffmpeg
   // encodes the demo in screenshot:ui; the Screenshot workflow installs it with Homebrew.
   // mkfifo is the POSIX tool htmlPreviewFiles.test.ts uses to make a FIFO.

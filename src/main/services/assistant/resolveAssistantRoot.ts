@@ -5,6 +5,7 @@ import { resolveAssistantDataRoot, resolveAssistantProjectRoot } from './assista
 import { stackMode } from './localStackMode';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { remoteStackFolderRefusal } from '../stackHost/stackHostLocation';
+import { errorText } from '../../../shared/utils/errorText';
 
 export class AssistantRootError extends Error {
   constructor(message: string) {
@@ -86,7 +87,7 @@ export function tryResolveAssistantRoot(): { root: string | null; error?: string
   } catch (error) {
     return {
       root: null,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorText(error),
     };
   }
 }

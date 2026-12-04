@@ -3,7 +3,7 @@ import { app } from 'electron';
 import { isAssistantStackReady } from '../assistant/AssistantStackService';
 import { getLastAppliedLlm } from '../assistant/AssistantStackStore';
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
-import { sharedModelFacts } from '../circles/circlesService';
+import { sharedModelFacts } from '@boundary/circles/main';
 import { inferenceRouterChain } from '../inference/inferenceRouterService';
 import { getSlotLlmConnection } from '../onboarding/OpenAiOnboardingStore';
 import { redactSecrets } from '../secrets/redact';

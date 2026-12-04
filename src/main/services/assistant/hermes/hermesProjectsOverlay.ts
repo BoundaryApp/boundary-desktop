@@ -8,6 +8,7 @@ import { resolveAssistantStackHome } from '../assistantPaths';
 import { getStackFiles } from '../../stackHost/activeStack';
 import type { StackFiles } from '../../stackHost/types';
 import { collectContextExtraRoots } from './hermesContextRoots';
+import { stackPathForHost } from '../stackPaths';
 import {
   currentCodingMounts,
   currentStackDataMasks,
@@ -106,17 +107,19 @@ export function buildHermesProjectsOverlayYaml(
     yamlQuote(`${p.hostPath}:${p.containerPath}:ro`)
   );
   const extraPaths = extraBindPaths(extraRoots);
-  const extraBinds = extraPaths.map((resolved) => yamlQuote(`${resolved}:${resolved}:ro`));
+  const extraBinds = extraPaths.map((resolved) => yamlQuote(`${resolved}:${stackPathForHost(resolved)}:ro`));
   const codingRoots = coding?.roots ?? [];
   const codingBinds = [
-    ...codingRoots.map((root) => yamlQuote(`${root}:${root}`)),
+    ...codingRoots.map((root) => yamlQuote(`${root}:${stackPathForHost(root)}`)),
     ...(coding?.shadows ?? []).map((target) =>
-      yamlQuote(`${coding?.shadowSource}:${target}:ro`)
+      yamlQuote(`${coding?.shadowSource}:${stackPathForHost(target)}:ro`)
     ),
   ];
 
   const projectPairs = hostFolders.map((p) => [p.hostPath, p.containerPath] as const);
-  const identity = (paths: readonly string[]) => paths.map((item) => [item, item] as const);
+  // The same folder inside the containers: its host path, or /mnt/<drive>/... on Windows.
+  const identity = (paths: readonly string[]) =>
+    paths.map((item) => [item, stackPathForHost(item)] as const);
   const projectMasks = stackDataMaskLines(projectPairs, masks);
   const codingMasks = stackDataMaskLines(identity(codingRoots), masks);
   const workerMasks = stackDataMaskLines(

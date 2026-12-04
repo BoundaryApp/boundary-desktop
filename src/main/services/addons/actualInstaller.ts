@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { expandHome } from '../../expandHome';
 import type { AddonFit } from '../../../shared/addonFit';
 import type { ActualAccess, ActualConnectInput, AddonInstallSnapshot, AddonStepId } from '../../../shared/types/addons';
 import { ADDON_LOCAL_REMOVE_MESSAGE, isActualFailure } from '../../../shared/types/addons';
@@ -76,9 +77,7 @@ export interface ActualInstaller {
 export async function actualDataDir(files: StackFiles, root: string): Promise<string> {
   const configured = (await readStackEnv(files, 'stack', '.env')).ACTUAL_DATA_DIR?.trim();
   const dir = configured || './data/actual/server';
-  const home = process.env.HOME ?? '';
-  const expanded = dir === '~' ? home : dir.startsWith('~/') ? path.join(home, dir.slice(2)) : dir;
-  return path.resolve(root, expanded);
+  return path.resolve(root, expandHome(dir));
 }
 
 export function createActualInstaller(deps: ActualInstallerDeps): ActualInstaller {

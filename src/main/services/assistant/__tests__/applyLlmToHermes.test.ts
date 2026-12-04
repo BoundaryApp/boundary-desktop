@@ -214,9 +214,10 @@ async function defaultFetch(url: string): Promise<Response> {
   if (url.endsWith('/admin/upstreams')) {
     return new Response(
       JSON.stringify({
-        chat: { url: '', api_key_set: true },
-        lightrag: { url: '', api_key_set: true },
-        embed: { url: '', api_key_set: false },
+        chat: { url: '', api_key_set: true, pushed: true },
+        lightrag: { url: '', api_key_set: true, pushed: true },
+        embed: { url: '', api_key_set: false, pushed: false },
+        proxy: { boot_id: 'boot-1', started_at: 0 },
       })
     );
   }

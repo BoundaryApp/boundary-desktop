@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CircleMemberView } from '../../../../shared/types/circles';
+import type { CircleMemberView } from '../../../../../packages/circles/src/shared/types';
 import { circleMember, circleSnapshot } from '../../../__tests__/circleFixtures';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { CircleNotifySection } from '../CircleNotifySection';

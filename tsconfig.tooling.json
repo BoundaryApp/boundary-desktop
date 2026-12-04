@@ -1,7 +1,9 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "noEmit": true
+    "noEmit": true,
+    // The vitest configs under src import each other with a .ts extension.
+    "allowImportingTsExtensions": true
   },
   "include": [
     "forge.env.d.ts",
@@ -9,9 +11,11 @@
     "src/preloadLagProbe.ts",
     "src/renderer/vite-env.d.ts",
     "*.config.ts",
+    "build/*.ts",
     "knip.ts",
     "scripts/**/*.ts",
-    "scripts/**/*.tsx"
+    "scripts/**/*.tsx",
+    "src/**/vitest.*.config.ts"
   ],
   "exclude": ["node_modules", "dist", "out"]
 }

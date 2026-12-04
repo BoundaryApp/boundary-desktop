@@ -328,6 +328,7 @@ describe('assistantStackLifecycle', () => {
         return {
           ...s,
           state: 'working' as const,
+          phase: 'pulling' as const,
           progress: 0.45,
           statusText: 'Downloading 80%',
         };
@@ -336,6 +337,7 @@ describe('assistantStackLifecycle', () => {
         return {
           ...s,
           state: 'working' as const,
+          phase: 'cached' as const,
           progress: 0.5,
           statusText: 'Image cached',
         };
@@ -357,6 +359,7 @@ describe('assistantStackLifecycle', () => {
         return {
           ...s,
           state: 'working' as const,
+          phase: 'pulling' as const,
           progress: 0.4,
           statusText: 'Downloading 40%',
         };
@@ -365,6 +368,7 @@ describe('assistantStackLifecycle', () => {
         return {
           ...s,
           state: 'working' as const,
+          phase: 'pulled' as const,
           progress: PROGRESS.pulled,
           statusText: 'Pulled',
         };
@@ -446,7 +450,7 @@ describe('assistantStackLifecycle', () => {
         ? { ...s, progress: 0.7, state: 'working' as const, statusText: 'Created' }
         : s
     );
-    const incoming = seedServiceProgress('pending', 'Waiting…', 0.05);
+    const incoming = seedServiceProgress({ state: 'pending', phase: 'waiting', statusText: 'Waiting…', progress: 0.05 });
     const merged = mergeServicesById(previous, incoming, 'test-reseed');
     expect(merged.find((s) => s.containerName === 'boundary-hermes')!.progress).toBe(0.7);
   });

@@ -1,6 +1,6 @@
 # Agent window
 
-The agent button sits over every screen but Chat ([ADR 0052](../adr/0052-circles-destination-and-floating-agent.md), [agent window spec](../agent-window-ux-study/spec.md)). Until the floating window lands, pressing it opens Chat. On macOS with **Keep the agent button on the desktop** on, the button leaves the window for the desktop ([ADR 0058](../adr/0058-agent-button-outside-the-app-window.md)); the steps for that are under [On the desktop](#on-the-desktop).
+The agent button sits over every screen but Chat and opens the agent window, a small chat with the built-in agent ([ADR 0052](../adr/0052-circles-destination-and-floating-agent.md), [agent window spec](../agent-window-ux-study/spec.md)). On macOS with **Keep the agent button on the desktop** on, the button leaves the window for the desktop ([ADR 0058](../adr/0058-agent-button-outside-the-app-window.md)); the steps for that are under [On the desktop](#on-the-desktop).
 
 ## The button
 
@@ -8,13 +8,31 @@ These steps are for the in-window button: Windows, Linux, or macOS with **Settin
 
 1. Open Circles, Inference, Services or Resources. The button is in the bottom right corner, with the built-in agent's mark. Hovering shows "Ask *name*" and ⌘J. Open Chat: the button is gone.
 2. On a Circle channel, the composer's send button is clear of it.
-3. Press the button, then go back and press ⌘J. Each opens Chat. ⌘J on Chat does nothing, and **File → Ask Your Agent** shows ⌘J.
+3. Press the button: the agent window opens beside it. Press it again, or ⌘J, and it closes. ⌘J on Chat does nothing, and **File → Ask Your Agent** shows ⌘J.
 4. Open a sheet, such as **Start or join a Circle → Start a Circle…**, or Settings from the rail. The sheet covers the button and the button takes no clicks.
-5. Drag the button toward the left side. The four corners show as dashed slots, and a line marks the edge it will snap to. Let go: it snaps to that edge, 16 pixels in. A press that moves less than about 4 pixels opens Chat instead.
+5. Drag the button toward the left side. The four corners show as dashed slots, and a line marks the edge it will snap to. Let go: it snaps to that edge, 16 pixels in. A press that moves less than about 4 pixels opens the window instead.
 6. Resize the window, then quit and reopen Boundary. The button is in the same place along the same edge.
 7. Right-click the button. **Bottom right**, **Bottom left**, **Top right** and **Top left** move it there. Escape closes the menu and returns focus to the button.
-8. Start a reply with the built-in agent in Chat, then open Circles before it finishes. The button shows a pulsing dot while the reply runs, then a solid dot once it ends. Press the button: the dot goes. A reply that finishes while you're on Chat leaves no dot, and replies from other agents don't count.
+8. Start a reply with the built-in agent in Chat, then open Circles before it finishes. The button shows a pulsing dot while the reply runs, then a solid dot once it ends. Open the window on another chat: the dot stays. Pick that chat in the window: the dot goes. A reply that finishes while you're on Chat, or while its chat is open in the window, leaves no dot, and replies from other agents don't count.
 9. With **Reduce motion** on in macOS Accessibility settings, the running dot doesn't pulse.
+
+## The window
+
+The same in-window setup as the button steps above.
+
+1. Open the window on Circles. It opens on the chat last open in it (in the window or the desktop panel), or the newest chat with the agent. The bar has the agent's mark and name, ⤢ and ×; under it are the chat list with each chat's project, **New chat**, and the line "Only you and *name* see this. It stays on this Mac." The composer reads "Ask *name* · only you see this", with no project chip, and has focus. The reply text, its cards, the files line, the hover actions and the composer sit in from the window's left and right edges, in line with the chat list and that line.
+2. Send a message and let the reply stream. Open Chat on the same chat: the message and reply are there. Send one in Chat, go back to Circles and open the window: it's there too.
+3. Start a long reply in the window and press ⤢ before it finishes. Chat opens on that chat and the reply keeps streaming there. A draft typed in the window is in Chat's composer.
+4. Press Escape while a reply runs: the window closes, the reply keeps going (the button pulses) and focus is on the button. Reopen it: the chat, scroll position and draft are as you left them. The stop button stops a reply. With focus on the Circle screen behind, Escape leaves the window open.
+5. Open a message's **More** menu in the window and press Escape: the menu closes and the window stays.
+6. Pick another chat from the list, close the window and reopen it: it opens on the chat you picked. **New chat** starts a chat in the same project as the one that was open.
+7. Drag the window's bottom right corner: it resizes between 384×520 and 480×720. Move the button to each corner and open the window: it opens toward the middle and stays on screen. Make the app window small and check it still fits.
+8. Drag text from a Circle message onto the window's composer: it isn't dropped. Paste works.
+9. Trigger an approval from the window (ask the agent to run a shell command with approvals on): it shows in the window. Ask for coding access to a folder: the window shows "This chat wants to work in a folder on your Mac" with **Answer in Chat**, which opens the chat in Chat.
+10. Open a sheet with the window open: the sheet covers both and neither takes clicks.
+11. With the button at bottom right, make the app window narrower than 720 pixels and open the window. It opens as a sheet against the content area's right side, 384 pixels wide, from under the title row to the bottom, with no resize corner. Widen the app window past 720 pixels: it goes back beside the button.
+12. Narrow the app window below 420 pixels: the sheet fills the content area's width, and nothing scrolls sideways, including the reply's table and the composer.
+13. Move the button to the top left and open the window in a narrow app window: the sheet comes from the left side. The traffic lights stay clear of the sheet's bar, and the title row still drags the window.
 
 ## On the desktop
 
@@ -41,7 +59,7 @@ macOS only. A build made for testing starts with **Settings → Chat → Keep th
 ### The panel
 
 13. Click the button. The panel opens toward the middle of the screen, 384 by 520 pixels or the size you last left it, with the agent's mark and name, **Agent** and **Circles**, ⤢ and ×. The cursor is in the message box.
-14. On **Agent**: the line reads "Only you and *name* see this. It stays on this Mac." and the box reads "Ask *name* · only you see this". There is no project chip.
+14. On **Agent**: the line reads "Only you and *name* see this. It stays on this Mac." and the box reads "Ask *name* · only you see this". There is no project chip. The reply text, its cards, the files line, the hover actions and the message box sit in from the panel's left and right edges, in line with the **Chat** picker and that line.
 15. The **Chat** picker lists your chats with the agent, newest first, each with its project. Pick another, then **New chat**: a new chat starts in the same project.
 16. Send a message in the panel and open the same chat in Chat: it's there, and the reverse. Type a draft in the panel and press ⤢: Boundary's window comes forward on that chat with the draft in the box, and the panel closes.
 17. Click into another app with the panel open: the panel stays. Escape, ×, the button and ⌘J (with Boundary in front) each close it. A running reply keeps running.

@@ -1,4 +1,4 @@
-import type { CircleOfferView } from '../../../shared/types/circles';
+import type { CircleOfferView } from '@boundary/circles/shared';
 import { joinNames } from '../../../shared/utils/format';
 
 export type OfferChangeKind = 'shared' | 'resumed' | 'online' | 'paused' | 'offline' | 'stopped';

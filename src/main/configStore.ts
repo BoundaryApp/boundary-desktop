@@ -1,4 +1,5 @@
 import Store from 'electron-store';
+import type { DesktopAgentSpot } from '../shared/types/desktopAgent';
 
 export interface WindowBounds {
   x?: number;
@@ -21,6 +22,14 @@ export interface BoundaryConfig {
   dataVersion?: string;
   /** The desktop button switch (ADR 0058). */
   desktopAgentButton?: boolean;
+  /** Where the desktop button sits on screen. */
+  desktopAgentSpot?: DesktopAgentSpot;
+  /** The desktop panel's size after the user last resized it. */
+  desktopAgentPanelSize?: { width: number; height: number };
+  /** **Hide button** was chosen from the button's menu. */
+  desktopAgentHidden?: boolean;
+  /** The panel's shortcut from any app, as an Electron accelerator. Null or unset means none. */
+  desktopAgentShortcut?: string | null;
   /** Plaintext secrets kept by older builds. Deleted at launch; nothing reads them. */
   apiKey?: unknown;
   secretToken?: unknown;

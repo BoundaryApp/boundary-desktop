@@ -1,7 +1,13 @@
-import { formatInferenceChipTitle, sharedModelLabel } from '../../../shared/inferenceDisplay';
+import {
+  formatInferenceChipTitle,
+  inferenceSlotLabel,
+  isVisibleChatProvider,
+  sharedModelLabel,
+} from '../../../shared/inferenceDisplay';
+import { storedSlotIds } from '../../../shared/inferenceSlots';
 import { chainEntryKey } from '../../../shared/inferenceChainKey';
-import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
-import type { CirclesState } from '../../../shared/types/circles';
+import type { InferenceChainEntry, InferenceChainStaleReason } from '../../../shared/types/inferenceChain';
+import type { CirclesState } from '@boundary/circles/shared';
 import type { InferenceSlotId, LlmSlotStatus } from '../../../shared/types/onboarding';
 import type { CanonicalModel } from '../../../shared/types/confidential';
 import type { ConfidentialProviderView, PoolRanking } from '../../../shared/types/confidentialState';
@@ -35,8 +41,11 @@ export interface ChainContext {
 export interface ChainEntryView {
   entry: InferenceChainEntry;
   label: string;
+  /** Where it comes from, such as "Cloud" or "Shared in Workshop", without whether it can serve. */
+  source: string;
+  /** Where it comes from and, when it can't serve, why and what that means at its place. */
   detail: string;
-  /** The router skips it now. */
+  /** The router skips it now: `staleReason` found a reason. */
   skipped: boolean;
   /** Skipped only because the provider is offline, so it can still be picked for when they're back. */
   offline?: boolean;
@@ -53,9 +62,51 @@ const SKIPPED_NOTE: Record<ChainPlace, string> = {
 
 export const entryKey = chainEntryKey;
 
-/** A pool's model name, or its id when the catalog doesn't name it. */
-function poolModelName(modelId: string, pools: PoolContext | undefined): string {
-  return pools?.models.find((model) => model.id === modelId)?.name ?? modelId;
+/**
+ * What a skipped rung says beside its reason: where it comes from and what skipping it means at
+ * its place. The reason itself is `skipReason`'s, so the rung says it once.
+ */
+export function skippedNote(view: ChainEntryView, place: ChainPlace): string {
+  return `${view.source}. ${SKIPPED_NOTE[place]}`;
+}
+
+/** A pool's model name from the catalog's models, or its id when the list doesn't name it or hasn't loaded. */
+export function poolModelName(models: readonly CanonicalModel[] | undefined, modelId: string): string {
+  return models?.find((model) => model.id === modelId)?.name || modelId;
+}
+
+/** How a pool is named on a rung, in the chat chip and as a chat's title. */
+export function poolLabel(modelName: string): string {
+  return `${inferenceSlotLabel('confidential')} · ${modelName}`;
+}
+
+const POOL_SOURCE = 'Confidential pool';
+
+/**
+ * Why an entry can't serve now, judged from what the renderer holds, in the order main's
+ * staleReason checks. Every skipped flag and stale mark in the renderer comes from here.
+ */
+export function staleReason(entry: InferenceChainEntry, ctx: ChainContext): InferenceChainStaleReason | null {
+  if (entry.slot === 'confidential') {
+    // Pools off, no provider added, or ranked and nobody serves: stale. A list drawn without
+    // rankings (the chat chip) or still waiting for this one doesn't mark it; main's plan decides.
+    if (!ctx.pools?.providers.some((provider) => provider.added)) return 'pool-no-provider';
+    const rankings = ctx.pools.rankings;
+    const modelId = entry.modelId?.trim() ?? '';
+    if (!rankings || !(modelId in rankings)) return null;
+    return rankings[modelId]?.serving.length ? null : 'pool-no-provider';
+  }
+  if (entry.slot !== 'peer') {
+    const slot = ctx.slots[entry.slot];
+    return slot?.configured && (entry.modelId?.trim() || slot.modelId) ? null : 'slot-not-configured';
+  }
+  const circle = ctx.circles.snapshot.circles.find((candidate) => candidate.key === entry.peer?.circleId);
+  if (ctx.circles.status !== 'running' || !circle) return 'left-circle';
+  const offer = circle.offers.find((candidate) => candidate.identity === entry.peer?.providerId);
+  if (!offer || !offer.available) return 'offer-withdrawn';
+  if (!offer.models.some((model) => model.id === entry.modelId?.trim())) return 'model-not-offered';
+  if (!ctx.circles.providers[entry.peer?.providerId ?? '']?.trusted) return 'provider-untrusted';
+  return offer.online ? null : 'provider-offline';
 }
 
 /**
@@ -63,20 +114,25 @@ function poolModelName(modelId: string, pools: PoolContext | undefined): string 
  * skipped when pools are off or a ranking says nobody serves it (ADR 0047 §8). Without a ranking
  * (the chip, the inspector) or while one loads, nothing is known here, so it isn't marked skipped.
  */
-function describePool(entry: InferenceChainEntry, pools: PoolContext | undefined, place: ChainPlace): ChainEntryView {
+function describePool(entry: InferenceChainEntry, ctx: ChainContext, place: ChainPlace): ChainEntryView {
+  const { pools } = ctx;
   const modelId = entry.modelId?.trim() ?? '';
   const view = (detail: string, skipped: boolean): ChainEntryView => ({
     entry,
-    label: `Confidential · ${poolModelName(modelId, pools)}`,
+    label: poolLabel(poolModelName(pools?.models, modelId)),
+    source: POOL_SOURCE,
     detail,
     skipped,
   });
-  if (!pools) return view(`No added provider serves this model now. ${SKIPPED_NOTE[place]}`, true);
-  if (!pools.providers.some((provider) => provider.added)) return view('No confidential providers added yet', true);
-  if (!pools.rankings) return view('Served by your confidential providers', false);
+  if (staleReason(entry, ctx)) {
+    // One reason, 'pool-no-provider'; the detail says which of its cases this is.
+    if (!pools) return view(`No added provider serves this model now. ${SKIPPED_NOTE[place]}`, true);
+    if (!pools.providers.some((provider) => provider.added)) return view('No confidential providers added yet', true);
+    return view('No provider in this pool can serve now', true);
+  }
+  if (!pools?.rankings) return view('Served by your confidential providers', false);
   if (!(modelId in pools.rankings)) return view('Finding who serves it', false);
   const serving = pools.rankings[modelId]?.serving ?? [];
-  if (serving.length === 0) return view('No provider in this pool can serve now', true);
   const first = serving[0];
   const name = pools.providers.find((provider) => provider.id === first.providerId)?.name ?? first.providerId;
   const count = `${serving.length} provider${serving.length === 1 ? '' : 's'}`;
@@ -86,7 +142,7 @@ function describePool(entry: InferenceChainEntry, pools: PoolContext | undefined
 /** A pool the user could add, with how many of their providers can serve it now. */
 function poolCandidate(model: CanonicalModel, pools: PoolContext): ChainEntryView {
   const entry: InferenceChainEntry = { slot: 'confidential', modelId: model.id };
-  const label = `Confidential · ${model.name}`;
+  const label = poolLabel(poolModelName([model], model.id));
   const serving = pools.rankings?.[model.id]?.serving ?? [];
   const carriers = pools.providers.filter((provider) => provider.added && provider.models.includes(model.id));
   const loading = !pools.rankings || !(model.id in pools.rankings);
@@ -98,7 +154,7 @@ function poolCandidate(model: CanonicalModel, pools: PoolContext): ChainEntryVie
         : loading
           ? 'Finding who serves it'
           : 'None of your providers can serve it now';
-  return { entry, label, detail, skipped: true };
+  return { entry, label, source: POOL_SOURCE, detail, skipped: true };
 }
 
 /** When `first`, nothing comes after the entry, so "skipped" means chats stop (ADR 0036). */
@@ -107,16 +163,18 @@ export function describeChainEntry(
   ctx: ChainContext,
   place: ChainPlace = 'fallback'
 ): ChainEntryView {
-  if (entry.slot === 'confidential') return describePool(entry, ctx.pools, place);
+  if (entry.slot === 'confidential') return describePool(entry, ctx, place);
+  const stale = staleReason(entry, ctx);
   if (entry.slot !== 'peer') {
     const slot = ctx.slots[entry.slot];
     const modelId = entry.modelId?.trim() || slot?.modelId || '';
-    const connected = Boolean(slot?.configured && modelId);
+    const source = entry.slot === 'local' ? 'On this Mac' : 'Cloud';
     return {
       entry,
-      label: modelId ? formatInferenceChipTitle(entry.slot, modelId) : formatInferenceChipTitle(entry.slot, ''),
-      detail: connected ? (entry.slot === 'local' ? 'On this Mac' : 'Cloud') : 'Not connected. Skipped.',
-      skipped: !connected,
+      label: formatInferenceChipTitle(entry.slot, modelId),
+      source,
+      detail: stale ? 'Not connected. Skipped.' : source,
+      skipped: stale !== null,
     };
   }
   const modelId = entry.modelId?.trim() ?? '';
@@ -126,38 +184,47 @@ export function describeChainEntry(
   const name = offer?.name ?? member?.name ?? 'A member';
   const settings = ctx.circles.providers[entry.peer?.providerId ?? ''];
   const label = sharedModelLabel(name, modelId);
-  const where = circle ? `Shared in ${circle.name}` : 'Shared model';
-  const skip = (why: string): ChainEntryView => ({ entry, label, detail: `${where}. ${why}`, skipped: true });
+  const source = circle ? `Shared in ${circle.name}` : 'Shared model';
+  const skip = (why: string): ChainEntryView => ({ entry, label, source, detail: `${source}. ${why}`, skipped: true });
   const note = SKIPPED_NOTE[place];
+  const privacy = settings?.private ? 'Can serve private projects' : 'Not for private projects';
 
-  if (ctx.circles.status !== 'running') return skip(`Circles aren’t connected. ${note}`);
-  // Circles has nothing to show for this one: Sharing would open with no panel.
-  if (!circle) return { entry, label, detail: `You’re no longer in that Circle. ${note} Choose another model.`, skipped: true };
-  if (!offer || !offer.available) return skip(`${name} isn’t sharing it now. ${note}`);
-  const offered = offer.models.find((model) => model.id === modelId);
-  if (!offered) return skip(`No longer shared. ${note}`);
-  if (!settings?.trusted) {
-    const trust: Record<ChainPlace, string> = {
-      first: `Trust ${name} in Inference to use it.`,
-      fallback: `Skipped until you trust ${name} in Inference.`,
-      candidate: `Can’t be used until you trust ${name} in Inference.`,
-    };
-    return skip(trust[place]);
+  switch (stale) {
+    case 'left-circle':
+      // One reason for both; the detail tells a stopped Circles from a Circle the user left.
+      if (ctx.circles.status !== 'running') return skip(`Circles aren’t connected. ${note}`);
+      // Circles has nothing to show for this one: Sharing would open with no panel.
+      return { entry, label, source, detail: `You’re no longer in that Circle. ${note} Choose another model.`, skipped: true };
+    case 'offer-withdrawn':
+      return skip(`${name} isn’t sharing it now. ${note}`);
+    case 'model-not-offered':
+      return skip(`No longer shared. ${note}`);
+    case 'provider-untrusted': {
+      const trust: Record<ChainPlace, string> = {
+        first: `Trust ${name} in Inference to use it.`,
+        fallback: `Skipped until you trust ${name} in Inference.`,
+        candidate: `Can’t be used until you trust ${name} in Inference.`,
+      };
+      return skip(trust[place]);
+    }
+    case 'provider-offline': {
+      const offline: Record<ChainPlace, string> = {
+        first: 'Offline now, so chats can’t send.',
+        fallback: 'Offline now. Skipped.',
+        candidate: 'Offline now, so it can’t be used yet.',
+      };
+      return { entry, label, source, detail: `${source}. ${offline[place]} ${privacy}.`, skipped: true, offline: true };
+    }
+    case null: {
+      const offered = offer?.models.find((model) => model.id === modelId);
+      const tools = place === 'first' && !offered?.tools ? ' Doesn’t support tool calls.' : '';
+      return { entry, label, source, detail: `${source}. ${privacy}.${tools}`, skipped: false };
+    }
+    case 'slot-not-configured':
+    case 'pool-no-provider':
+      // Slot and pool reasons don't apply to a shared model.
+      return skip(note);
   }
-  const privacy = settings.private ? 'Can serve private projects' : 'Not for private projects';
-  const offline: Record<ChainPlace, string> = {
-    first: 'Offline now, so chats can’t send.',
-    fallback: 'Offline now. Skipped.',
-    candidate: 'Offline now, so it can’t be used yet.',
-  };
-  const tools = place === 'first' && !offered.tools ? ' Doesn’t support tool calls.' : '';
-  return {
-    entry,
-    label,
-    detail: `${where}. ${offer.online ? privacy : `${offline[place]} ${privacy}`}.${tools}`,
-    skipped: !offer.online,
-    ...(offer.online ? {} : { offline: true }),
-  };
 }
 
 /**
@@ -184,7 +251,7 @@ export function chainCandidates(
   const taken = new Set([...(primary ? [primary] : []), ...fallbacks].map((entry) => entryKey({ ...entry, modelId: '' })));
   const takenExact = new Set([...(primary ? [primary] : []), ...fallbacks].map(entryKey));
   const candidates: ChainEntryView[] = [];
-  for (const slot of ['local', 'openrouter'] as const) {
+  for (const slot of storedSlotIds().filter(isVisibleChatProvider)) {
     const status = ctx.slots[slot];
     if (!status?.configured || !status.modelId || taken.has(entryKey({ slot }))) continue;
     candidates.push(describeChainEntry({ slot }, ctx, 'candidate'));

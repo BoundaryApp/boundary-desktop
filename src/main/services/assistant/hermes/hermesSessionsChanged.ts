@@ -28,8 +28,23 @@ export function emitHermesSessionsChanged(): void {
  * Tell every window a turn's end was noted for the chat (its fallback mark, its pool provider),
  * so a chip or transcript showing it fetches the snapshot after the record exists.
  */
+const notedListeners = new Set<(sessionIds: string[]) => void>();
+
+/** Main-process listeners for `broadcastInferenceNoted`, called with the same ids. */
+export function onInferenceNoted(listener: (sessionIds: string[]) => void): () => void {
+  notedListeners.add(listener);
+  return () => notedListeners.delete(listener);
+}
+
 export function broadcastInferenceNoted(sessionIds: string[]): void {
   broadcast('hermes-chat:inference-noted', { sessionIds });
+  for (const listener of notedListeners) {
+    try {
+      listener(sessionIds);
+    } catch {
+      /* one listener must not stop the rest */
+    }
+  }
 }
 
 /** Tell every window to list sessions again. */

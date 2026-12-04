@@ -5,17 +5,12 @@ import type { RuntimeKind } from '../containerRuntime/types';
 // every compose call (`syncEngineOverlay`). Each fallback becomes a no-op once the stack ships a
 // form both engines accept; remove it then.
 //
-// Change request 0041: a service-level tmpfs with `uid=` or `gid=` fails `up` with "unknown mount
-// option" (pkg/util/mount_opts.go accepts only mode, size, tmpcopyup, notmpcopyup and U there).
-// The stack gives bitwarden-broker `/run/bitwarden-sync:mode=0700,uid=…,gid=…` from v0.3.14 to
-// v0.3.16; v0.3.17 has `mode=1777`, so this fallback writes nothing on the current pin.
-//
 // Change request 0042 R2: for a local tmpfs volume, Podman takes `uid=` and `gid=` out of `o`
 // (pkg/domain/infra/abi/parse/parse.go) and mounts the tmpfs with the rest
-// (libpod/volume_internal_linux.go), so it comes up owned by root. The stack's bitwarden_signin
-// volume is `uid=…,gid=…,mode=0700,size=1m`, and the signer, running as HERMES_UID, can't create
-// its socket there. On Podman it gets `mode=1777,size=1m`; the signer creates the socket 0600.
-// The machine runs SELinux enforcing, and a tmpfs volume mounts as `tmpfs_t`, where a container
+// (libpod/volume_internal_linux.go), so it comes up owned by root, and the signer, running as
+// HERMES_UID, can't create its socket there. From v0.3.17 the stack's bitwarden_signin volume is
+// `mode=1777,size=1m` (R2); options with `uid=` or `gid=` still get that form on Podman. The
+// signer creates the socket 0600. The machine runs SELinux enforcing, and a tmpfs volume mounts as `tmpfs_t`, where a container
 // can create files but not bind a socket, so the options also carry
 // `context=system_u:object_r:container_file_t:s0`. Checked by hand on the bundled machine: with
 // it, the signer's user binds there, and a second container with the volume read-only connects.
@@ -36,9 +31,6 @@ import type { RuntimeKind } from '../containerRuntime/types';
 
 /** The engine overlay's file name, beside the pinned stack under userData. */
 export const ENGINE_OVERLAY_FILENAME = 'docker-compose.engine.yml';
-
-/** The services whose tmpfs lists get rewritten on Podman. */
-const TMPFS_SERVICES = ['bitwarden-broker'] as const;
 
 /** The named tmpfs volumes whose mount options get rewritten on Podman. */
 const TMPFS_VOLUMES = ['bitwarden_signin'] as const;
@@ -73,11 +65,6 @@ export function readServiceList(composeText: string, service: string, key: strin
   return entries.length ? entries : null;
 }
 
-/** The `tmpfs` list of `service`; see `readServiceList`. */
-export function readServiceTmpfs(composeText: string, service: string): string[] | null {
-  return readServiceList(composeText, service, 'tmpfs');
-}
-
 function unquote(value: string): string {
   if (value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.at(-1) === value[0]) {
     return value.slice(1, -1);
@@ -86,17 +73,10 @@ function unquote(value: string): string {
 }
 
 /**
- * One tmpfs entry as Podman takes it: `uid=` and `gid=` dropped, and with them the directory
+ * A tmpfs option list as Podman takes it: `uid=` and `gid=` dropped, and with them the directory
  * opened to every user (mode 1777, sticky) so the service's own user can still create files in
- * it. Entries without either option come back unchanged.
+ * it. A list without either option comes back unchanged.
  */
-export function podmanTmpfsEntry(entry: string): string {
-  const colon = entry.indexOf(':');
-  if (colon < 0) return entry;
-  return `${entry.slice(0, colon)}:${podmanTmpfsOptions(entry.slice(colon + 1))}`;
-}
-
-/** A tmpfs option list as Podman takes it; see `podmanTmpfsEntry`. */
 export function podmanTmpfsOptions(optionList: string): string {
   const options = optionList.split(',');
   const owner = (option: string) => /^(uid|gid)=/.test(option);
@@ -177,23 +157,10 @@ function podmanSeccompBlock(composeText: string, service: string): string | null
   return `${overrideList('security_opt', kept)}    cap_add:\n      - ${JSON.stringify(PODMAN_SANDBOX_CAP)}\n`;
 }
 
-/** The rewritten list, or null when the stack has none or Podman takes every entry. */
-function rewrittenList(
-  composeText: string,
-  service: string,
-  key: string,
-  rewrite: (entry: string) => string
-): string | null {
-  const entries = readServiceList(composeText, service, key);
-  if (!entries) return null;
-  const rewritten = entries.map(rewrite);
-  if (rewritten.every((entry, i) => entry === entries[i])) return null;
-  return overrideList(key, rewritten);
-}
-
 /**
  * The engine overlay for `kind`, or null when the engine needs none. On Podman, each listed
- * service whose stack list has an entry Podman rejects gets the whole list again, rewritten.
+ * service whose `security_opt` names a seccomp profile file gets the list again without it, and
+ * each listed tmpfs volume whose options Podman mounts wrongly gets them rewritten.
  */
 export function buildEngineOverlayYaml(kind: RuntimeKind, composeText: string): string | null {
   if (kind !== 'podman') return null;
@@ -201,7 +168,6 @@ export function buildEngineOverlayYaml(kind: RuntimeKind, composeText: string): 
   const add = (service: string, block: string | null) => {
     if (block) blocks.set(service, [...(blocks.get(service) ?? []), block]);
   };
-  for (const service of TMPFS_SERVICES) add(service, rewrittenList(composeText, service, 'tmpfs', podmanTmpfsEntry));
   for (const service of SECURITY_OPT_SERVICES) add(service, podmanSeccompBlock(composeText, service));
   const volumes = [...podmanVolumeOverrides(composeText)].map(
     ([volume, o]) => `  ${volume}:\n    driver_opts:\n      o: ${JSON.stringify(o)}\n`
@@ -209,10 +175,9 @@ export function buildEngineOverlayYaml(kind: RuntimeKind, composeText: string): 
   if (!blocks.size && !volumes.length) return null;
   const services = [...blocks].map(([service, parts]) => `  ${service}:\n${parts.join('')}`);
   return `# Generated by Boundary for the Podman engine — do not edit by hand.
-# Podman refuses uid= and gid= on a service tmpfs (change request 0041), drops them from a tmpfs
-# volume's mount options so it comes up owned by root (and labelled so no socket can be made in
-# it), and reads an inline seccomp profile as a
-# file path (change request 0042). These entries replace the stack's; the Chromium services get
+# Podman drops uid= and gid= from a tmpfs volume's mount options so it comes up owned by root
+# (and labelled so no socket can be made in it), and reads an inline seccomp profile as a file
+# path (change request 0042). These entries replace the stack's; the Chromium services get
 # Podman's default seccomp profile and CAP_SYS_CHROOT instead.
 ${services.length ? `services:\n${services.join('')}` : ''}${volumes.length ? `volumes:\n${volumes.join('')}` : ''}`;
 }

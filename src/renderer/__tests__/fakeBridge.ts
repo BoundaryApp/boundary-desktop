@@ -18,7 +18,7 @@ import type {
   IpcReturn,
 } from '../../shared/ipc/channels';
 import { ALL_STACK_CAPABILITIES } from '../../shared/stackCapabilities';
-import type { CirclesState } from '../../shared/types/circles';
+import type { CirclesState } from '../../../packages/circles/src/shared/types';
 import type {
   HermesChatApprovalEvent,
   HermesChatEndEvent,
@@ -28,7 +28,7 @@ import type {
   HermesChatToolEvent,
 } from '../../shared/types/hermesChat';
 import { emptyInferenceProvidersStatus } from '../../shared/types/onboarding';
-import type { SharedFolderOnMac } from '../../shared/types/sharedFolders';
+import type { SharedFolderOnMac } from '../../../packages/circles/src/shared/sharedFolders';
 import { track } from '../product/chat/__tests__/ipcCalls';
 
 export { settle } from '../product/chat/__tests__/ipcCalls';
@@ -63,10 +63,14 @@ export interface FakeBridge {
 
 /**
  * Leaves every mounted screen reads, answered as the local host would unless a test fakes them:
- * the stack host's capabilities, all present.
+ * the stack host's capabilities, all present and unchanging.
  */
 const DEFAULT_LEAVES: Record<string, Record<string, unknown>> = {
-  assistantStack: { getCapabilities: async () => ({ ...ALL_STACK_CAPABILITIES }) },
+  assistantStack: {
+    getCapabilities: async () => ({ ...ALL_STACK_CAPABILITIES }),
+    // They never change unless a test fakes the event.
+    onCapabilitiesChanged: () => (): void => undefined,
+  },
 };
 
 export function createFakeBridge(): FakeBridge {

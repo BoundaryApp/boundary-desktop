@@ -16,6 +16,8 @@ vi.mock('../../assistant/AssistantStackStore', () => ({
     return installed.ids;
   },
   setAddonInstalled: (...args: unknown[]): void => void installed.set.push(args),
+  getStoredStackLinkKey: () => ({}),
+  setStoredStackLinkKey: (): void => undefined,
 }));
 vi.mock('../../assistant/resolveAssistantRoot', () => ({
   tryResolveAssistantRoot: (): { root: string | null; error?: string } =>
@@ -200,7 +202,7 @@ describe('addonComposeState', () => {
     expect(await addonComposeProfiles()).toEqual([]);
   });
 
-  it('follows n8n’s and LightRAG’s flags in the stack’s .env, adding rag but not automation again', async () => {
+  it('follows n8n’s and LightRAG’s flags in the stack’s .env, adding automation and rag', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'builtin-profiles-'));
     try {
       fs.mkdirSync(path.join(root, 'scripts'));
@@ -217,8 +219,8 @@ describe('addonComposeState', () => {
       expect(await boundaryComposeProfileArgs()).toEqual(BOUNDARY_ASSISTANT_COMPOSE_PROFILES.flatMap((p) => ['--profile', p]));
       fs.writeFileSync(path.join(root, '.env'), 'AUTOMATION_ENABLED=1\nLIGHTRAG_MCP_ENABLED=1\n');
       expect(await installedAddonsHere()).toEqual(['n8n', 'lightrag']);
-      expect(BOUNDARY_ASSISTANT_COMPOSE_PROFILES).toContain('automation');
-      expect(await addonComposeProfiles()).toEqual(['rag']);
+      expect(BOUNDARY_ASSISTANT_COMPOSE_PROFILES).not.toContain('automation');
+      expect(await addonComposeProfiles()).toEqual(['automation', 'rag']);
       // Without the manifests (stack 0.3.12 and earlier) the flags aren't Boundary's to follow.
       fs.rmSync(path.join(root, 'addons'), { recursive: true });
       expect(await installedAddonsHere()).toEqual([]);

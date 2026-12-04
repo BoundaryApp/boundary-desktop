@@ -49,7 +49,7 @@ vi.mock('../quit', () => ({
   isQuitting: () => h.quitting,
   isInstallingUpdate: () => h.installingUpdate,
 }));
-vi.mock('../services/desktopAgent/ipcHandlers', () => ({ desktopAgentOn: () => h.desktopAgentOn }));
+vi.mock('../services/desktopAgent/desktopAgentSetting', () => ({ desktopAgentOn: () => h.desktopAgentOn }));
 vi.mock('../services/desktopAgent/desktopAgentWindows', () => ({
   adoptDesktopAgentWindow: vi.fn(),
   closeDesktopAgentWindows: vi.fn(),

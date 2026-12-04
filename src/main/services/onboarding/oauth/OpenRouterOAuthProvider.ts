@@ -59,8 +59,5 @@ export const openRouterOAuthProvider: OAuthPkceProviderDefinition = {
 
     return { apiKey: key.trim() };
   },
-  modelListing: {
-    extraHeaders: OPENROUTER_ATTRIBUTION_HEADERS,
-  },
-  inferenceHeaders: OPENROUTER_ATTRIBUTION_HEADERS,
+  extraHeaders: OPENROUTER_ATTRIBUTION_HEADERS,
 };

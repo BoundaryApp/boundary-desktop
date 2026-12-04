@@ -6,7 +6,10 @@ import type { SshStackHostLocation } from '../../../../shared/types/stackHostLoc
 import type { HostKeyCheck, SshConnection, SshTarget } from '../sshConnection';
 import { SshStackHostError, type SshStackHost, type SshStackHostDeps } from '../sshStackHost';
 import { connectSshStackLocation, type SshStackSelectionDeps } from '../stackHostSelection';
-import { sftpOverLocalFiles } from './sshTestDoubles';
+import { StackLinkError, StackLinkKeyError } from '../link/linkErrors';
+import { fakeOpenLink, fakeReverseConnection, sftpOverLocalFiles } from './sshTestDoubles';
+import { reverseForwards } from '../sshReverseForwards';
+import { portForwards } from '../sshPortForwards';
 
 const PIN = 'v0.3.17';
 const FINGERPRINT = 'SHA256:abc';
@@ -19,6 +22,7 @@ function fakeConnection(): SshConnection & { close: ReturnType<typeof vi.fn<() =
     exec: vi.fn(),
     sftp: sftpOverLocalFiles(),
     forwardOut: vi.fn(),
+    ...fakeReverseConnection(),
     hostKeyFingerprint: FINGERPRINT,
     closed: new Promise(() => {}),
     close: vi.fn<() => void>(),
@@ -41,6 +45,9 @@ function setup(overrides: Partial<SshStackSelectionDeps> & { offered?: string } 
     readKeyFile: async (file) => fs.readFileSync(file, 'utf8'),
     agentSocket: () => '/tmp/agent.sock',
     createHost: async (hostDeps) => (created.push(hostDeps), fakeHost),
+    openLink: async () => {
+      throw new Error('no link expected');
+    },
     homeDir: tmp,
     version: PIN,
     ...overrides,
@@ -125,6 +132,41 @@ describe('connectSshStackLocation', () => {
     expect(result.ok === false && result.message).toContain('ECONNREFUSED');
   });
 
+  it('hands adopted forwards to the host it creates', async () => {
+    fs.mkdirSync(stackFolder, { recursive: true });
+    fs.writeFileSync(path.join(stackFolder, '.stack-version'), `${PIN}\n`);
+    fs.writeFileSync(path.join(stackFolder, 'docker-compose.yml'), '');
+    const { deps, created } = setup();
+    const forwards = portForwards(null);
+    const reverse = reverseForwards(null);
+    await connectSshStackLocation(location(), deps, { forwards, reverse });
+    expect(created[0]?.forwards).toBe(forwards);
+    expect(created[0]?.reverse).toBe(reverse);
+  });
+
+  it('a client-authentication error is auth_failed', async () => {
+    const { deps } = setup({
+      connect: async () => {
+        // ssh2 sets this level when every sign-in method was refused (lib/client.js).
+        throw Object.assign(new Error('All configured authentication methods failed'), { level: 'client-authentication' });
+      },
+    });
+    const result = await connectSshStackLocation(location(), deps);
+    expect(result).toMatchObject({ ok: false, reason: 'auth_failed' });
+    expect(result.ok === false && result.message).toBe(
+      "Can't connect to ana@pc.example.com: All configured authentication methods failed"
+    );
+  });
+
+  it('a socket error stays connect_failed', async () => {
+    const { deps } = setup({
+      connect: async () => {
+        throw Object.assign(new Error('connect ECONNREFUSED'), { level: 'client-socket' });
+      },
+    });
+    expect(await connectSshStackLocation(location(), deps)).toMatchObject({ ok: false, reason: 'connect_failed' });
+  });
+
   it('reports a missing stack as needing an install, without installing or creating a host', async () => {
     const { deps, created, connection } = setup();
     expect(await connectSshStackLocation(location(), deps)).toMatchObject({
@@ -182,6 +224,64 @@ describe('connectSshStackLocation', () => {
       reason: 'host_failed',
       hostError: 'forwarding_refused',
       message: 'pc refuses port forwarding',
+    });
+  });
+
+  describe('over a listener link', () => {
+    const KEY = 'ab'.repeat(32);
+    const viaLocation = (extra: Partial<SshStackHostLocation> = {}) =>
+      location({ host: 'home', via: { kind: 'listener', listenerKey: KEY }, ...extra });
+
+    it('opens the SSH connection over the link’s duplex', async () => {
+      fs.mkdirSync(stackFolder);
+      fs.writeFileSync(path.join(stackFolder, '.stack-version'), `${PIN}\n`);
+      const link = fakeOpenLink();
+      const { deps, targets } = setup({ openLink: link.openLink });
+      expect(await connectSshStackLocation(viaLocation(), deps)).toEqual({ ok: true, host: fakeHost });
+      expect(link.keys).toEqual([KEY]);
+      expect(targets).toEqual([{ sock: link.links[0], username: 'ana', agent: '/tmp/agent.sock' }]);
+    });
+
+    it('reports each link failure reason with its message', async () => {
+      const label = 'ana@home';
+      const cases = [
+        ['listener_not_found', "No listener answers to that key. The listener isn't running on that computer, or the key is wrong. On a Mac it runs only while someone is logged in. Run ~/.local/bin/sovereign-ssh-listener status there."],
+        ['listener_unreachable', `Found the listener for ${label}, but couldn't open a direct path to it. If ~/.local/bin/sovereign-ssh-listener status there shows NAT type randomized, connect this computer from another network.`],
+        ['listener_refused', `The listener for ${label} didn't let this computer in. Allow this computer there with the command below. If you already have, run ~/.local/bin/sovereign-ssh-listener status there to check that the listener is running.`],
+      ] as const;
+      for (const [reason, text] of cases) {
+        const { deps, targets } = setup({ openLink: fakeOpenLink(new StackLinkError(reason, 'X')).openLink });
+        expect(await connectSshStackLocation(viaLocation(), deps)).toEqual({ ok: false, reason, message: text });
+        expect(targets).toEqual([]);
+      }
+    });
+
+    it('reports a key the keychain won’t open as key_unavailable', async () => {
+      const { deps } = setup({ openLink: fakeOpenLink(new StackLinkKeyError('No keychain.')).openLink });
+      expect(await connectSshStackLocation(viaLocation(), deps)).toEqual({
+        ok: false,
+        reason: 'key_unavailable',
+        message: 'No keychain.',
+      });
+    });
+
+    it('destroys the link when SSH fails', async () => {
+      const link = fakeOpenLink();
+      const { deps } = setup({ openLink: link.openLink, offered: 'SHA256:other' });
+      const result = await connectSshStackLocation(viaLocation(), deps);
+      expect(result).toMatchObject({ ok: false, reason: 'host_key_changed' });
+      expect(link.links[0].destroyed).toBe(true);
+    });
+
+    it('never opens a link for an address location', async () => {
+      fs.mkdirSync(stackFolder);
+      fs.writeFileSync(path.join(stackFolder, '.stack-version'), `${PIN}\n`);
+      const openLink = vi.fn(async () => {
+        throw new Error('no');
+      });
+      const { deps } = setup({ openLink });
+      await connectSshStackLocation(location(), deps);
+      expect(openLink).not.toHaveBeenCalled();
     });
   });
 });

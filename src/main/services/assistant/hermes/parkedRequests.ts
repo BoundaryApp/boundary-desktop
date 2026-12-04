@@ -1,3 +1,4 @@
+import { errorText } from '../../../../shared/utils/errorText';
 /**
  * Sends the answer to one parked server request. Throws when the answer can't reach Hermes
  * (the socket that asked is gone, or the RPC that carries it failed).
@@ -36,7 +37,7 @@ export class ParkedRequests<E extends { rpcRequestId: string; sessionId: string 
     try {
       await entry.respond(result);
     } catch (err) {
-      return { success: false, error: err instanceof Error ? err.message : String(err) };
+      return { success: false, error: errorText(err) };
     }
     this.entries.delete(rpcRequestId);
     return { success: true };

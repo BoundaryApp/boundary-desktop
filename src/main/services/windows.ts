@@ -11,6 +11,47 @@ export function broadcast<C extends IpcEventChannel>(channel: C, ...args: IpcEve
   }
 }
 
+declare global {
+  var mainWindow: Electron.BrowserWindow | undefined;
+}
+
+/** mainWindow.ts records the window it builds here, and clears it when that window closes. */
+export function setMainWindow(win: BrowserWindow | undefined): void {
+  global.mainWindow = win;
+}
+
+/** The parts of a page's webContents that tell when it goes away. */
+export interface PageEvents {
+  on(event: 'destroyed' | 'render-process-gone', listener: () => void): unknown;
+  on(event: 'did-start-navigation', listener: (details: NavigationDetails) => void): unknown;
+}
+
+export interface NavigationDetails {
+  isMainFrame?: boolean;
+  isSameDocument?: boolean;
+}
+
+/** A navigation that replaces the page: main frame, and not a hash or history-state change. */
+export function isPageNavigation(details: NavigationDetails | undefined): boolean {
+  return !!details?.isMainFrame && !details.isSameDocument;
+}
+
+const watchedPages = new WeakSet<object>();
+
+/**
+ * Call `cb` when this page closes, crashes or loads another page. Watching the same page twice
+ * adds no second listener (the first callback stays).
+ */
+export function onPageGone(page: PageEvents, cb: () => void): void {
+  if (watchedPages.has(page)) return;
+  watchedPages.add(page);
+  page.on('destroyed', cb);
+  page.on('render-process-gone', cb);
+  page.on('did-start-navigation', (details) => {
+    if (isPageNavigation(details)) cb();
+  });
+}
+
 let mainWindowFactory: (() => Promise<void>) | undefined;
 
 /** index.ts registers the main window factory (mainWindow.ts) here on start-up, so `showMainWindow` can re-create a closed window. */

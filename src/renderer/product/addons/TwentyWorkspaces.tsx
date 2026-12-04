@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Callout } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
 import { Pill } from '../../components/ui/badge';
 import { Segmented } from '../../components/ui/segmented';
@@ -11,6 +12,9 @@ import { agentName, openLocalTwenty, reloadTwenty } from './useTwenty';
 import { FromYourCircles, SharedLine, ShareSheet, usedSlugs } from './SharedTwenty';
 import { useSharedServices } from './useSharedServices';
 import { lineFromIpc } from './addonPageActions';
+import { clearTwentyShare, useTwentyRequest } from './twentyNavigation';
+import { LOCAL_TWENTY_SERVICE, twentyServiceId } from '@boundary/circles/shared';
+import type { SharingCircle } from '@boundary/circles/shared';
 
 const ACCESS_ORDER: TwentyAccess[] = ['read', 'write'];
 
@@ -69,15 +73,66 @@ const Row: React.FC<{
   </li>
 );
 
+/**
+ * Where one workspace is shared, a line per Circle, **Share with a Circle…** and its sheet. Shows
+ * nothing while Circles has no Circles.
+ */
+const Sharing: React.FC<{
+  service: string;
+  /** What agents see the workspace as; left out for this Mac's Twenty. */
+  workspace?: string;
+  keys?: React.ComponentProps<typeof ShareSheet>['keys'];
+  onAddKey?: () => void;
+}> = ({ service, workspace, keys, onAddKey }) => {
+  const { sharing: all } = useSharedServices();
+  const [sheet, setSheet] = useState<{ circle: string | null } | null>(null);
+  const sharing: SharingCircle[] = all.filter((circle) => circle.service === service);
+  const shared = sharing.filter((circle) => circle.offer);
+  const unshared = sharing.filter((circle) => !circle.offer);
+  // A request from a Circle's Shared section opens the sheet at that Circle once the view has it.
+  const { share } = useTwentyRequest();
+  const requested = share?.service === service && sharing.some((circle) => circle.circle === share.circle) ? share.circle : null;
+  useEffect(() => {
+    if (!requested) return;
+    setSheet({ circle: requested });
+    clearTwentyShare();
+  }, [requested]);
+  return (
+    <>
+      {shared.map((circle) => (
+        <SharedLine key={circle.circle} circle={circle} onChange={() => setSheet({ circle: circle.circle })} />
+      ))}
+      {unshared.length ? (
+        <button type="button" className="cursor-pointer text-brand hover:underline" onClick={() => setSheet({ circle: null })}>
+          {shared.length ? 'Share with another Circle…' : 'Share with a Circle…'}
+        </button>
+      ) : null}
+      {sheet ? (
+        <ShareSheet
+          circles={sheet.circle ? sharing.filter((c) => c.circle === sheet.circle) : unshared}
+          initial={sheet.circle}
+          workspace={workspace}
+          keys={keys}
+          onAddKey={
+            onAddKey
+              ? () => {
+                  setSheet(null);
+                  onAddKey();
+                }
+              : undefined
+          }
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+    </>
+  );
+};
+
 const LocalRow: React.FC<{ listing: AddonListing; workspace: TwentyWorkspace; onTurnOn(): void }> = ({
   listing,
   workspace,
   onTurnOn,
 }) => {
-  const { sharing } = useSharedServices();
-  const [sheet, setSheet] = useState<{ circle: string | null } | null>(null);
-  const shared = sharing.filter((circle) => circle.offer);
-  const unshared = sharing.filter((circle) => !circle.offer);
   const on = listing.installed;
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -130,21 +185,7 @@ const LocalRow: React.FC<{ listing: AddonListing; workspace: TwentyWorkspace; on
             </button>
           </span>
           {workspace.skippedReason ? <span className="w-full text-warn">{workspace.skippedReason}</span> : null}
-          {shared.map((circle) => (
-            <SharedLine key={circle.circle} circle={circle} onChange={() => setSheet({ circle: circle.circle })} />
-          ))}
-          {unshared.length ? (
-            <button type="button" className="cursor-pointer text-brand hover:underline" onClick={() => setSheet({ circle: null })}>
-              {shared.length ? 'Share with another Circle…' : 'Share with a Circle…'}
-            </button>
-          ) : null}
-          {sheet ? (
-            <ShareSheet
-              circles={sheet.circle ? sharing.filter((c) => c.circle === sheet.circle) : unshared}
-              initial={sheet.circle}
-              onClose={() => setSheet(null)}
-            />
-          ) : null}
+          <Sharing service={LOCAL_TWENTY_SERVICE} />
         </>
       ) : (
         <Button type="button" size="sm" onClick={onTurnOn}>
@@ -157,7 +198,11 @@ const LocalRow: React.FC<{ listing: AddonListing; workspace: TwentyWorkspace; on
   );
 };
 
-const HostedRow: React.FC<{ workspace: TwentyWorkspace; onDisconnect(): void }> = ({ workspace, onDisconnect }) => {
+const HostedRow: React.FC<{ workspace: TwentyWorkspace; onDisconnect(): void; onAddKey?: () => void }> = ({
+  workspace,
+  onDisconnect,
+  onAddKey,
+}) => {
   const [error, setError] = useState<string | null>(null);
 
   const setAccess = async (access: TwentyAccess) => {
@@ -203,6 +248,14 @@ const HostedRow: React.FC<{ workspace: TwentyWorkspace; onDisconnect(): void }> 
         Disconnect
       </button>
       {error ? <span className="w-full text-danger">{error}</span> : null}
+      {workspace.skippedReason ? null : (
+        <Sharing
+          service={twentyServiceId(workspace.slug)}
+          workspace={agentName(workspace)}
+          keys={{ hasReadKey: workspace.hasReadKey, hasWriteKey: workspace.hasWriteKey }}
+          onAddKey={onAddKey}
+        />
+      )}
     </Row>
   );
 };
@@ -213,8 +266,13 @@ const DisconnectSheet: React.FC<{
   onClose(): void;
 }> = ({ workspace, last, onClose }) => {
   const { busy, error, setError, run, dismiss } = useSheetAction();
+  const { sharing } = useSharedServices();
   if (!workspace) return null;
   const name = agentName(workspace);
+  // Its offer would stay in those Circles with no row to stop it from.
+  const sharedIn = sharing
+    .filter((circle) => circle.offer && circle.service === twentyServiceId(workspace.slug))
+    .map((circle) => circle.circleName);
 
   const close = () => dismiss(onClose);
   const confirm = async () => {
@@ -240,10 +298,14 @@ const DisconnectSheet: React.FC<{
           tone="danger"
           onCancel={close}
           confirmLabel={busy ? 'Disconnecting…' : 'Disconnect'}
+          confirmDisabled={sharedIn.length > 0}
           onConfirm={() => void confirm()}
         />
       }
     >
+      {sharedIn.length ? (
+        <Callout variant="warn">{`${name} is shared with ${sharedIn.join(', ')}. Stop sharing it there first.`}</Callout>
+      ) : null}
       <p className="wb-sheet-lede">
         {`Agents lose this workspace after the next assistant restart. The workspace and its records stay in Twenty. Boundary forgets the keys; revoke them in Twenty if you no longer need them.${last ? ' Twenty CRM then has nothing connected.' : ''}`}
       </p>
@@ -260,18 +322,14 @@ export const TwentyWorkspaces: React.FC<{
   onTurnOn(): void;
   /** Shown when nothing runs here yet; opens the install choices. */
   onRunHere?: () => void;
-}> = ({ listing, workspaces, onConnect, onTurnOn, onRunHere }) => {
+  /** Opens the connect sheet to connect a workspace again with another key. */
+  onAddKey?: (workspace: TwentyWorkspace) => void;
+}> = ({ listing, workspaces, onConnect, onTurnOn, onRunHere, onAddKey }) => {
   const [leaving, setLeaving] = useState<TwentyWorkspace | null>(null);
   const { offered } = useSharedServices();
   const fromCircles = usedSlugs(offered);
   const hosted = workspaces.filter((w) => !w.local && !fromCircles.has(w.slug));
   const local = workspaces.find((w) => w.local);
-  const setAccess = (slug: string, access: TwentyAccess): void => {
-    void window.electronAPI.addons.twenty
-      .setAccess(slug, access)
-      .catch((): void => undefined)
-      .finally((): void => void reloadTwenty());
-  };
   return (
     <>
     <Panel title="Workspaces" lead="Each one is a set of tools your default and browser agents can use, named as shown.">
@@ -279,7 +337,12 @@ export const TwentyWorkspaces: React.FC<{
         <ul className="flex flex-col">
           {local ? <LocalRow listing={listing} workspace={local} onTurnOn={onTurnOn} /> : null}
           {hosted.map((workspace) => (
-            <HostedRow key={workspace.slug} workspace={workspace} onDisconnect={() => setLeaving(workspace)} />
+            <HostedRow
+              key={workspace.slug}
+              workspace={workspace}
+              onDisconnect={() => setLeaving(workspace)}
+              onAddKey={onAddKey ? () => onAddKey(workspace) : undefined}
+            />
           ))}
         </ul>
       ) : null}
@@ -295,11 +358,28 @@ export const TwentyWorkspaces: React.FC<{
       </div>
       <DisconnectSheet workspace={leaving} last={!local && hosted.length === 1} onClose={() => setLeaving(null)} />
     </Panel>
+    <TwentyFromYourCircles workspaces={workspaces} />
+    </>
+  );
+};
+
+/**
+ * Workspaces others share with this user. The page shows it on its own when nothing is set up
+ * here yet, so a member can use a shared Twenty without one of their own.
+ */
+export const TwentyFromYourCircles: React.FC<{ workspaces: TwentyWorkspace[] }> = ({ workspaces }) => {
+  const { offered } = useSharedServices();
+  const setAccess = (slug: string, access: TwentyAccess): void => {
+    void window.electronAPI.addons.twenty
+      .setAccess(slug, access)
+      .catch((): void => undefined)
+      .finally((): void => void reloadTwenty());
+  };
+  return (
     <FromYourCircles
       offered={offered}
       accessOf={(slug) => workspaces.find((w) => w.slug === slug)?.access ?? null}
       accessSwitch={(slug, value) => <AccessSwitch value={value} onChange={(next) => setAccess(slug, next)} />}
     />
-    </>
   );
 };

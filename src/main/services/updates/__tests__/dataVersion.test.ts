@@ -1,12 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('electron', () => ({ app: {}, autoUpdater: {}, dialog: {}, BrowserWindow: {} }));
-vi.mock('electron-store', () => ({ default: class {} }));
-vi.mock('../../assistant/coding/codingGrants', () => ({}));
-vi.mock('../../assistant/hermes/hermesKanban', () => ({}));
-vi.mock('../../assistant/hermes/hermesRunningTurns', () => ({}));
-
-import { recordDataVersion } from '../ipcHandlers';
+import { describe, expect, it } from 'vitest';
+import { recordDataVersion } from '../dataVersion';
 
 function run(stored: unknown, version: string) {
   let value = stored;

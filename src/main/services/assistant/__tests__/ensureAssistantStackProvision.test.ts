@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   __test,
   ensureAssistantStackAndApplyLlm,
@@ -8,6 +8,7 @@ import {
   getAssistantStackLifecycle,
   setAssistantStackLifecycleCallback,
 } from '../AssistantStackService';
+import { ContainerRuntimeUnavailableError } from '../../containerRuntime/types';
 import { setAddonInstalled } from '../AssistantStackStore';
 import {
   enqueueFolderRemount,
@@ -30,6 +31,9 @@ const isHostSetupComplete = vi.fn();
 const markHostSetupComplete = vi.fn();
 const needsImageBuild = vi.fn();
 const markImagesBuilt = vi.fn();
+const needsHermesBootstrapForce = vi.fn();
+const clearHermesBootstrapForce = vi.fn();
+const runPendingLocalUpgrade = vi.fn();
 const ensureAddonMountSources = vi.fn(async (_root: string) => {});
 const httpOk = vi.fn();
 const removeIncompleteHermesProfiles = vi.fn();
@@ -141,6 +145,16 @@ vi.mock('../provisionSovereignStack', () => ({
   markHostSetupComplete: (...args: unknown[]) => markHostSetupComplete(...args),
   needsImageBuild: (...args: unknown[]) => needsImageBuild(...args),
   markImagesBuilt: (...args: unknown[]) => markImagesBuilt(...args),
+  needsHermesBootstrapForce: (...args: unknown[]) => needsHermesBootstrapForce(...args),
+  clearHermesBootstrapForce: (...args: unknown[]) => clearHermesBootstrapForce(...args),
+  pendingStackUpgrade: (): null => null,
+  finishStackUpgrade: async (): Promise<void> => undefined,
+  writeStackUpgradeResult: (): void => undefined,
+}));
+
+vi.mock('../stackUpgradeHooks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../stackUpgradeHooks')>()),
+  runPendingLocalUpgrade: (...args: unknown[]) => runPendingLocalUpgrade(...args),
 }));
 
 vi.mock('../hermes/hermesProjectsOverlay', async (importOriginal) => ({
@@ -211,7 +225,16 @@ function upCall(): { args: string[]; env: NodeJS.ProcessEnv } {
   return { args, env: (ups[0][2] as StreamingOptions).env ?? {} };
 }
 
+/** Captured before any test fakes timers, so a test can let real I/O run while time is fake. */
+const realSetImmediate = setImmediate;
+
 describe('ensureAssistantStackRunning host setup gating', () => {
+  // A test that times out never reaches its own `finally`; without this, its fake timers would
+  // leak into the tests after it.
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(() => {
     __test.resetModuleStateForTests();
     resetStackModeCacheForTests();
@@ -234,6 +257,9 @@ describe('ensureAssistantStackRunning host setup gating', () => {
     httpOk.mockReset();
     needsImageBuild.mockReset().mockReturnValue(false);
     markImagesBuilt.mockReset().mockResolvedValue(undefined);
+    needsHermesBootstrapForce.mockReset().mockReturnValue(false);
+    clearHermesBootstrapForce.mockReset().mockResolvedValue(undefined);
+    runPendingLocalUpgrade.mockReset().mockResolvedValue(null);
     clearLlmKeysFromProjectEnv.mockReset().mockResolvedValue(false);
     writeProjectsOverlay
       .mockReset()
@@ -413,6 +439,43 @@ describe('ensureAssistantStackRunning host setup gating', () => {
     }
   });
 
+  it('runs `up` again after an image download drops, and starts', async () => {
+    isHostSetupComplete.mockReturnValue(true);
+    let ups = 0;
+    stackComesUpOnCompose();
+    const comesUp = runComposeStreaming.getMockImplementation()!;
+    runComposeStreaming.mockImplementation(async (runtime, args, options) => {
+      if ((args as string[]).includes('up') && ++ups === 1) {
+        return {
+          stdout: '',
+          stderr:
+            '{"error":true,"message":"Error response from daemon: Head \\"https://registry-1.docker.io/v2/searxng/searxng/manifests/x\\": net/http: TLS handshake timeout"}',
+          code: 1,
+        };
+      }
+      return comesUp(runtime, args, options);
+    });
+    __test.resetLifecycle();
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      const started = ensureAssistantStackRunning().finally(() => {
+        settled = true;
+      });
+      // Give real I/O a turn of the event loop before each step: advancing fake time alone only
+      // runs microtasks, so on a loaded machine a fixed number of steps could end before the
+      // start reached its retry timer, and nothing would fire it afterwards.
+      while (!settled) {
+        await new Promise<void>((resolve) => realSetImmediate(resolve));
+        if (!settled) await vi.advanceTimersToNextTimerAsync();
+      }
+      expect((await started).success).toBe(true);
+      expect(ups).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('still starts when a listener rejects', async () => {
     isHostSetupComplete.mockReturnValue(true);
     stackComesUpOnCompose();
@@ -559,6 +622,44 @@ describe('ensureAssistantStackRunning host setup gating', () => {
       expect(markImagesBuilt).toHaveBeenCalledTimes(1);
     });
 
+    it('runs the upgrade hooks after setup.sh, before setup counts as done', async () => {
+      isHostSetupComplete.mockReturnValue(false);
+      const order: string[] = [];
+      runSovereignSetup.mockImplementation(async () => void order.push('setup.sh'));
+      runPendingLocalUpgrade.mockImplementation(async () => void order.push('upgrade.sh'));
+      markHostSetupComplete.mockImplementation(async () => void order.push('setup done'));
+      stackComesUpOnCompose(() => void order.push('up'));
+      __test.resetLifecycle();
+
+      expect((await ensureAssistantStackRunning()).success).toBe(true);
+      expect(order).toEqual(['setup.sh', 'upgrade.sh', 'setup done', 'up']);
+    });
+
+    it('fails the start when a hook fails, leaving setup to run again', async () => {
+      isHostSetupComplete.mockReturnValue(false);
+      runPendingLocalUpgrade.mockRejectedValue(new Error('upgrade hook v0.3.18 failed: error: pg_dump of twenty-db failed'));
+      stackComesUpOnCompose();
+      __test.resetLifecycle();
+
+      const result = await ensureAssistantStackRunning();
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/pg_dump of twenty-db failed/);
+      expect(markHostSetupComplete).not.toHaveBeenCalled();
+      expect(runComposeStreaming.mock.calls.some(([, args]) => (args as string[]).includes('up'))).toBe(false);
+    });
+
+    it('runs both Hermes bootstraps in full on the up a hook asked for, then clears the request', async () => {
+      isHostSetupComplete.mockReturnValue(true);
+      needsImageBuild.mockReturnValue(true);
+      needsHermesBootstrapForce.mockReturnValue(true);
+      stackComesUpOnCompose();
+      __test.resetLifecycle();
+
+      expect((await ensureAssistantStackRunning()).success).toBe(true);
+      expect(upCall().env.HERMES_BOOTSTRAP_FORCE).toBe('1');
+      expect(clearHermesBootstrapForce).toHaveBeenCalledTimes(1);
+    });
+
     it('starts without building when the images match the tree', async () => {
       isHostSetupComplete.mockReturnValue(true);
       stackComesUpOnCompose();
@@ -566,6 +667,7 @@ describe('ensureAssistantStackRunning host setup gating', () => {
 
       await ensureAssistantStackRunning();
       expect(upCall().args).not.toContain('--build');
+      expect(upCall().env.HERMES_BOOTSTRAP_FORCE).toBeUndefined();
       expect(markImagesBuilt).not.toHaveBeenCalled();
     });
   });
@@ -621,20 +723,19 @@ describe('ensureAssistantStackRunning host setup gating', () => {
       expect((await ensureAssistantStackRunning()).success).toBe(true);
     }
 
-    it('names every service but n8n’s when n8n is off, keeping the automation profile', async () => {
+    it('starts the whole profiles without automation, and runs no `config`, while n8n is off', async () => {
       await start();
       const args = upArgs();
-      expect(args).toEqual(expect.arrayContaining(['--profile', 'automation']));
-      expect(args.slice(args.indexOf('-d') + 1)).toEqual(['hermes', 'gptr-mcp']);
+      expect(args).not.toContain('automation');
+      expect(args[args.length - 1]).toBe('-d');
+      expect(runCompose.mock.calls.some(([, a]) => (a as string[]).includes('config'))).toBe(false);
     });
 
-    it('lists services with the crm profile when Twenty is installed and n8n is off', async () => {
+    it('passes the crm profile when Twenty is installed', async () => {
       const root = '/tmp/boundary-project';
       setAddonInstalled(root, 'twenty', true);
       try {
         await start();
-        const config = runCompose.mock.calls.find(([, a]) => (a as string[]).includes('config'));
-        expect((config?.[1] as string[]).join(' ')).toContain('--profile crm');
         expect(upArgs().join(' ')).toContain('--profile crm');
       } finally {
         setAddonInstalled(root, 'twenty', false);
@@ -666,7 +767,7 @@ describe('ensureAssistantStackRunning host setup gating', () => {
       expect(twentyMoves).toEqual([]);
     });
 
-    it('leaves n8n and the GPT Researcher API off the start-up cards while n8n is off', async () => {
+    it('leaves n8n off the start-up cards while n8n is off, and keeps the GPT Researcher API', async () => {
       const seen: AssistantStackLifecycleSnapshot[] = [];
       setAssistantStackLifecycleCallback((snapshot) => seen.push(snapshot));
       await start();
@@ -674,7 +775,7 @@ describe('ensureAssistantStackRunning host setup gating', () => {
       expect(names).toContain('boundary-hermes');
       expect(names).toContain('boundary-gptr-mcp');
       expect(names).not.toContain('boundary-n8n');
-      expect(names).not.toContain('boundary-gpt-researcher');
+      expect(names).toContain('boundary-gpt-researcher');
     });
   });
 
@@ -796,6 +897,26 @@ describe('ensureAssistantStackRunning host setup gating', () => {
     releaseRemount();
     await Promise.all([start, before, after]);
     expect(events).toEqual(['remount before', 'overlay', 'up', 'remount after']);
+  });
+
+  it('marks a container engine that cannot start as an engine failure', async () => {
+    isHostSetupComplete.mockReturnValue(true);
+    stackComesUpOnCompose();
+    runComposeStreaming.mockRejectedValue(new ContainerRuntimeUnavailableError('The Podman machine did not start.'));
+    __test.resetLifecycle();
+    const result = await ensureAssistantStackRunning();
+    expect(result).toMatchObject({ success: false, error: 'The Podman machine did not start.' });
+    expect(getAssistantStackLifecycle()).toMatchObject({ phase: 'error', errorKind: 'engine' });
+  });
+
+  it('gives other start failures no error kind', async () => {
+    isHostSetupComplete.mockReturnValue(true);
+    stackComesUpOnCompose();
+    runComposeStreaming.mockRejectedValue(new Error('something else'));
+    __test.resetLifecycle();
+    await ensureAssistantStackRunning();
+    expect(getAssistantStackLifecycle().phase).toBe('error');
+    expect(getAssistantStackLifecycle().errorKind).toBeUndefined();
   });
 
   it('shares one in-flight ensure across concurrent callers', async () => {
