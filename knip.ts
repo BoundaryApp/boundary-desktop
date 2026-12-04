@@ -50,6 +50,9 @@ function withoutExperiments(): Allowance[] {
     { type: 'exports', file: 'src/main/services/assistant/hermes/builtinAgentName.ts', symbol: 'notifyBuiltinAgentNameChanged', reason },
     // Host API names (src/main/host, src/renderer/host, src/preloadHost.ts) only experiments use.
     { type: 'files', file: 'src/main/host/experiments.ts', reason },
+    { type: 'files', file: 'src/main/host/featureFlags.ts', reason },
+    { type: 'files', file: 'src/main/host/files.ts', reason },
+    { type: 'exports', file: 'src/main/featureFlags.ts', symbol: 'appFeatureFlags', reason },
     { type: 'files', file: 'src/preloadHost.ts', reason },
     { type: 'files', file: 'src/renderer/host/agent.ts', reason },
     { type: 'exports', file: 'src/main/host/log.ts', symbol: 'fileStatForLog', reason },
