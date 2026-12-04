@@ -2,15 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../persistDebugLog', () => ({ persistDebugLog: vi.fn() }));
 
-import { notificationChoice, RingAlerts, type RingAlertDeps } from '../callRingAlerts';
-import { parseRingAlerts, type RingAlert } from '../../shared/calls/ringAlert';
+import { notificationChoice, RingAlerts, ringSoundState, type RingAlertDeps, type RingNoticeEvents } from '../callRingAlerts';
+import { parseRingAlerts, type RingAlert } from '../../../packages/circles/src/shared/calls/ringAlert';
 
 const SAM: RingAlert = { room: 'person/0123456789abcdef', title: 'Sam is calling', body: 'Book club · just you two' };
 const LEE: RingAlert = { room: 'person/1111111111111111', title: 'Lee is calling', body: 'Book club · just you two' };
 
 function setup(front = false) {
   const state = { front };
-  const shown: Array<{ ring: RingAlert; answer(): void; decline(): void; closed: number }> = [];
+  const shown: Array<RingNoticeEvents & { ring: RingAlert; closed: number }> = [];
   const deps: RingAlertDeps = {
     inFront: () => state.front,
     notify: vi.fn((ring, on) => {
@@ -112,9 +112,46 @@ describe('RingAlerts', () => {
     expect(deps.sound).toHaveBeenLastCalledWith(false);
   });
 
-  it('logs counts and states, never rooms or names', () => {
-    const { deps, alerts } = setup();
+  it('logs whether the system showed each notice, and when it can’t show one', () => {
+    const { deps, alerts, shown } = setup();
+    vi.mocked(deps.notify).mockReturnValueOnce(null);
     alerts.setRings([SAM]);
+    alerts.setRings([SAM, LEE]);
+    shown[0].shown();
+    shown[0].failed();
+    const messages = vi.mocked(deps.log).mock.calls.map(([message]) => message);
+    expect(messages).toEqual([
+      'ring notice unsupported',
+      'ring notified',
+      'ring alert started',
+      'ring notified',
+      'ring notice shown',
+      'ring notice failed',
+    ]);
+  });
+
+  it('logs how a ring was taken from its notice, with whether the window was in front', () => {
+    const { state, deps, alerts, shown } = setup();
+    alerts.setRings([SAM, LEE]);
+    shown[0].decline();
+    state.front = true;
+    shown[1].clicked();
+    shown[1].answer();
+    const actions = vi.mocked(deps.log).mock.calls.filter(([message]) => message === 'ring notice action').map(([, data]) => data);
+    expect(actions).toEqual([
+      { action: 'decline', front: false },
+      { action: 'click', front: true },
+      { action: 'answer', front: true },
+    ]);
+    // A click only brings the window forward; the page still owns the ring.
+    expect(deps.act).toHaveBeenCalledTimes(2);
+  });
+
+  it('logs counts and states, never rooms or names', () => {
+    const { deps, alerts, shown } = setup();
+    alerts.setRings([SAM]);
+    shown[0].shown();
+    shown[0].answer();
     alerts.setRings([]);
     const logged = JSON.stringify(vi.mocked(deps.log).mock.calls);
     expect(logged).not.toContain('person/');
@@ -149,5 +186,15 @@ describe('parseRingAlerts', () => {
   it('refuses anything but a list', () => {
     expect(parseRingAlerts(null)).toBeNull();
     expect(parseRingAlerts({ ...SAM })).toBeNull();
+  });
+});
+
+describe('ringSoundState', () => {
+  it('takes the audio states and the page’s own two, and nothing else', () => {
+    expect(ringSoundState('running')).toBe('running');
+    expect(ringSoundState('suspended')).toBe('suspended');
+    expect(ringSoundState('error')).toBe('error');
+    expect(ringSoundState('loud')).toBeNull();
+    expect(ringSoundState({ state: 'running' })).toBeNull();
   });
 });

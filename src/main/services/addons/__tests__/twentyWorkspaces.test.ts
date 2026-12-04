@@ -4,6 +4,7 @@ import {
   hasActiveHostedWorkspaces,
   listTwentyWorkspaces,
   localWorkspaceId,
+  readTwentyWorkspaceKeys,
   removeTwentyWorkspace,
   setTwentyWorkspaceAccess,
   setTwentyWorkspaceUrl,
@@ -125,6 +126,17 @@ describe('listTwentyWorkspaces', () => {
     expect(byslug.b).toMatchObject({ access: 'read', skippedReason: reason });
     expect(byslug.c).toMatchObject({ access: 'read', skippedReason: null });
     expect(byslug.d).toMatchObject({ access: 'write', skippedReason: null });
+  });
+});
+
+describe('readTwentyWorkspaceKeys', () => {
+  it('reads each key that is set, trimmed, and null for one that isn’t', async () => {
+    put('acme', HOSTED_SETTINGS, { keyRo: 'ro-token\n', keyRw: '' });
+    await expect(readTwentyWorkspaceKeys(files, 'acme')).resolves.toEqual({ ro: 'ro-token', rw: null });
+  });
+
+  it('reads nothing for a slug the store wouldn’t accept', async () => {
+    await expect(readTwentyWorkspaceKeys(files, '../acme')).resolves.toEqual({ ro: null, rw: null });
   });
 });
 

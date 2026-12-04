@@ -4,6 +4,7 @@ import type {
   DiscoverLocalLlmsResult,
   LocalLlmRuntime,
 } from '../../../shared/types/onboarding';
+import { errorText } from '../../../shared/utils/errorText';
 
 const LOCAL_LLM_PROBE_TIMEOUT_MS = 400;
 
@@ -163,7 +164,7 @@ export async function discoverLocalLlms(
     return {
       success: false,
       endpoints: [],
-      error: error instanceof Error ? error.message : String(error),
+      error: errorText(error),
     };
   }
 }

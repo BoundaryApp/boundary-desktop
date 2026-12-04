@@ -21,13 +21,6 @@ export function agentChats(threads: readonly HermesChatThreadSummary[]): HermesC
   return threads.filter((thread) => thread.kind === 'hermes').sort(newestFirst);
 }
 
-/** The chat the panel lands on: the one it last showed while it is still listed, else the newest. */
-export function landPanelChat(stored: string | null, threads: readonly HermesChatThreadSummary[]): string | null {
-  const chats = agentChats(threads);
-  if (stored && chats.some((thread) => thread.id === stored)) return stored;
-  return chats[0]?.id ?? null;
-}
-
 /** @internal Vitest only. */
 export function resetPanelChatForTests(): void {
   panelChat.reset();

@@ -44,7 +44,7 @@ it('names the file the release workflows upload', async () => {
   const requested: string[] = [];
   const provider = new GenericProvider(
     { provider: 'generic', url: 'https://x.test/f' },
-    { channel: channelName('beta', 'arm64'), isAddNoCacheQuery: false } as never,
+    { channel: channelName('beta', 'darwin', 'arm64'), isAddNoCacheQuery: false } as never,
     { platform: 'darwin', executor: null as never, isUseMultipleRangeRequest: false }
   );
   vi.spyOn(provider as never as { httpRequest: (url: URL) => Promise<string> }, 'httpRequest')

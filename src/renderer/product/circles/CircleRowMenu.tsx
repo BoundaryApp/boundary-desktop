@@ -1,6 +1,6 @@
 import { MoreHorizontal } from 'lucide-react';
 import React from 'react';
-import type { CircleNotifyLevel, CircleSnapshot } from '../../../shared/types/circles';
+import type { CircleNotifyLevel, CircleSnapshot } from '@boundary/circles/shared';
 import {
   Menu,
   MenuContent,

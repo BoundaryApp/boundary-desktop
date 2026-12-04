@@ -7,12 +7,21 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { resolveAssistantProjectRoot, resolveAssistantStackHome } from '../assistantPaths';
 import {
   __test,
+  clearHermesBootstrapForce,
   ensureSovereignProjectProvisioned,
+  finishStackUpgrade,
   markHostSetupComplete,
+  needsHermesBootstrapForce,
+  pendingStackUpgrade,
+  clearStackUpgradeResult,
+  readStackUpgradeResult,
+  removeStackUpgradeNeed,
+  writeStackUpgradeResult,
   markImagesBuilt,
   needsImageBuild,
   readProvisionMarker,
   writeProvisionMarker,
+  zipExtractCommand,
 } from '../provisionSovereignStack';
 import {
   BOUNDARY_ASSISTANT_BASE_COMPOSE_FILE,
@@ -136,6 +145,126 @@ describe('provisionSovereignStack', () => {
     expect(fs.readFileSync(path.join(root, 'data', 'hermes', 'state.db'), 'utf8')).toBe('chats');
     expect(fs.readFileSync(path.join(root, '.env'), 'utf8')).toBe('SECRET=keep\n');
     expect(readProvisionMarker()).toMatchObject({ projectRef: 'new-ref', hostSetupComplete: false });
+  });
+
+  it('a pin move records where it came from until the upgrade hooks finish', async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response(zipBytes, { status: 200, headers: { 'Content-Type': 'application/zip' } })
+    ) as unknown as typeof fetch;
+    const v0317 = '3e11babf21f65ccff18d4f3dbaf72a4697a2da8f';
+
+    await resetStackHome();
+    // A fresh install owes no hooks.
+    await ensureSovereignProjectProvisioned({ ref: v0317, fetchImpl, archiveSha256: null });
+    expect(pendingStackUpgrade()).toBeNull();
+    expect(readProvisionMarker()?.projectVersion).toBe('v0.3.17');
+    await markHostSetupComplete();
+
+    await ensureSovereignProjectProvisioned({ ref: 'next-ref', fetchImpl, archiveSha256: null });
+    expect(pendingStackUpgrade()).toEqual({
+      from: { ref: v0317, version: 'v0.3.17' },
+      to: { ref: 'next-ref', version: null },
+    });
+    // A second move before the hooks ran keeps the first starting point.
+    await ensureSovereignProjectProvisioned({ ref: SOVEREIGN_AGENT_STACK_REF, fetchImpl, archiveSha256: null });
+    expect(pendingStackUpgrade()).toEqual({
+      from: { ref: v0317, version: 'v0.3.17' },
+      to: { ref: SOVEREIGN_AGENT_STACK_REF, version: 'v0.3.18' },
+    });
+    // Unrelated marker writes keep it.
+    await markHostSetupComplete();
+    await markImagesBuilt();
+    expect(pendingStackUpgrade()?.from.version).toBe('v0.3.17');
+
+    await finishStackUpgrade({ hermesBootstrapForce: true });
+    expect(pendingStackUpgrade()).toBeNull();
+    expect(needsHermesBootstrapForce()).toBe(true);
+    await markImagesBuilt();
+    expect(needsHermesBootstrapForce()).toBe(true);
+    await clearHermesBootstrapForce();
+    expect(needsHermesBootstrapForce()).toBe(false);
+    expect(readProvisionMarker()).toMatchObject({ projectRef: SOVEREIGN_AGENT_STACK_REF, projectVersion: 'v0.3.18' });
+  });
+
+  it('keeps the upgrade result until it is cleared', async () => {
+    await resetStackHome();
+    expect(readStackUpgradeResult()).toBeNull();
+    const result = {
+      from: 'v0.3.17',
+      to: 'v0.3.18',
+      at: '2026-11-21T12:00:00.000Z',
+      needsUser: [{ id: 'some-step', message: 'm', version: 'v0.3.18' }],
+      notices: [] as Array<{ message: string; version: string }>,
+    };
+    writeStackUpgradeResult(result);
+    expect(readStackUpgradeResult()).toEqual(result);
+    clearStackUpgradeResult();
+    expect(readStackUpgradeResult()).toBeNull();
+    fs.writeFileSync(path.join(resolveAssistantStackHome(), '.upgrade-result.json'), 'not json');
+    expect(readStackUpgradeResult()).toBeNull();
+  });
+
+  it('gives a result saved without ids the Twenty id when its message names make crm-init', async () => {
+    await resetStackHome();
+    fs.writeFileSync(
+      path.join(resolveAssistantStackHome(), '.upgrade-result.json'),
+      JSON.stringify({
+        from: 'v0.3.17',
+        to: 'v0.3.18',
+        at: 'x',
+        needsUser: [
+          { message: 'Once it is up, run make crm-init ROTATE=1, then make hermes-reload.', version: 'v0.3.18' },
+          { message: 'Something else.', version: 'v0.3.18' },
+        ],
+        notices: [],
+      })
+    );
+    expect(readStackUpgradeResult()?.needsUser.map((n) => n.id)).toEqual(['twenty-crm-init', '']);
+  });
+
+  it('drops one needs-you entry, and the whole result once nothing is left', async () => {
+    await resetStackHome();
+    const need = (id: string) => ({ id, message: id, version: 'v0.3.18' });
+    writeStackUpgradeResult({
+      from: 'v0.3.17',
+      to: 'v0.3.18',
+      at: 'x',
+      needsUser: [need('twenty-crm-init'), need('other')],
+      notices: [],
+    });
+    expect(removeStackUpgradeNeed('twenty-crm-init')?.needsUser).toEqual([need('other')]);
+    expect(readStackUpgradeResult()?.needsUser).toEqual([need('other')]);
+    expect(removeStackUpgradeNeed('other')).toBeNull();
+    expect(readStackUpgradeResult()).toBeNull();
+    expect(removeStackUpgradeNeed('other')).toBeNull();
+  });
+
+  it('keeps the notices after the last needs-you entry goes', async () => {
+    await resetStackHome();
+    const notices = [{ message: 'n', version: 'v0.3.18' }];
+    writeStackUpgradeResult({
+      from: 'v0.3.17',
+      to: 'v0.3.18',
+      at: 'x',
+      needsUser: [{ id: 'twenty-crm-init', message: 'm', version: 'v0.3.18' }],
+      notices,
+    });
+    expect(removeStackUpgradeNeed('twenty-crm-init')).toMatchObject({ needsUser: [], notices });
+  });
+
+  it('a marker from before projectVersion maps a pinned ref to its release', async () => {
+    await resetStackHome();
+    fs.writeFileSync(
+      path.join(resolveAssistantStackHome(), '.provision.json'),
+      JSON.stringify({ projectRef: '1e50da5658ad0d529f0e39fefe51b23a73e02c75', hostSetupComplete: true })
+    );
+    fs.mkdirSync(resolveAssistantProjectRoot(), { recursive: true });
+    fs.writeFileSync(path.join(resolveAssistantProjectRoot(), BOUNDARY_ASSISTANT_BASE_COMPOSE_FILE), 'services: {}\n');
+    const fetchImpl = vi.fn(
+      async () => new Response(zipBytes, { status: 200, headers: { 'Content-Type': 'application/zip' } })
+    ) as unknown as typeof fetch;
+    await ensureSovereignProjectProvisioned({ ref: SOVEREIGN_AGENT_STACK_REF, fetchImpl, archiveSha256: null });
+    expect(pendingStackUpgrade()?.from).toEqual({ ref: '1e50da5658ad0d529f0e39fefe51b23a73e02c75', version: 'v0.3.16' });
   });
 
   it('leaves everything in place when the stack can’t be stopped', async () => {
@@ -276,5 +405,41 @@ describe('provisionSovereignStack', () => {
       'Downloading archive 100%',
     ]);
     fs.rmSync(path.dirname(dest), { recursive: true, force: true });
+  });
+  describe('zipExtractCommand', () => {
+    it('uses unzip outside Windows', () => {
+      expect(zipExtractCommand('/t/stack.zip', '/t/extract', 'linux', {})).toEqual({
+        file: 'unzip',
+        args: ['-q', '-o', '/t/stack.zip', '-d', '/t/extract'],
+      });
+    });
+
+    it("uses System32's tar.exe on Windows, not whichever tar is on Path", () => {
+      expect(
+        zipExtractCommand('C:\\t\\stack.zip', 'C:\\t\\extract', 'win32', { SystemRoot: 'D:\\Win' })
+      ).toEqual({
+        file: 'D:\\Win\\System32\\tar.exe',
+        args: ['-xf', 'C:\\t\\stack.zip', '-C', 'C:\\t\\extract'],
+      });
+      expect(zipExtractCommand('a.zip', 'out', 'win32', {}).file).toBe('C:\\Windows\\System32\\tar.exe');
+    });
+
+    // macOS's tar is bsdtar, like Windows' tar.exe, so the Windows arguments can run here.
+    it.runIf(process.platform === 'darwin')('bsdtar with the Windows arguments unpacks the archive', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sas-bsdtar-'));
+      try {
+        const zipPath = path.join(dir, 'stack.zip');
+        fs.writeFileSync(zipPath, zipBytes);
+        const out = path.join(dir, 'extract');
+        fs.mkdirSync(out);
+        const { args } = zipExtractCommand(zipPath, out, 'win32', {});
+        execFileSync('tar', args);
+        const tree = path.join(out, 'sovereign-agent-stack-fixture');
+        expect(fs.existsSync(path.join(tree, BOUNDARY_ASSISTANT_BASE_COMPOSE_FILE))).toBe(true);
+        expect(fs.readFileSync(path.join(tree, 'scripts', 'setup.sh'), 'utf8')).toContain('echo ok');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 });

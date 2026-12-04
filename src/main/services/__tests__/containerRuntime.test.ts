@@ -251,8 +251,49 @@ describe('resolveContainerRuntime', () => {
       ...systemDockerDeps(),
     });
 
-    expect(runtime.apiEndpoint).toBe('npipe:////./pipe/docker_engine');
+    expect(runtime.apiEndpoint).toBe('npipe:////./pipe/dockerDesktopLinuxEngine');
     expect(runtime.version.compose).toBeNull();
+  });
+
+  it('finds Docker Desktop on Windows through Path, without a login shell', async () => {
+    const execFile = vi.fn(async () => ({ stdout: '27.0.0\n', stderr: '' }));
+    const readLoginShellPath = vi.fn(async () => 'C:\\nowhere');
+    const cliDir = 'C:\\Program Files\\Docker\\Docker\\resources\\bin';
+    const findDockerCli = vi.fn((dirs: string[]) => (dirs.includes(cliDir) ? `${cliDir}\\docker.exe` : null));
+
+    const runtime = await resolveContainerRuntime({
+      execFile: execFile as never,
+      platform: 'win32',
+      arch: 'x64',
+      env: { Path: 'C:\\Windows\\system32;C:\\Windows', ProgramFiles: 'C:\\Program Files' },
+      ...systemDockerDeps({ reachable: (endpoint) => endpoint === 'npipe:////./pipe/docker_engine' }),
+      homeDir: 'C:\\Users\\test',
+      readLoginShellPath,
+      findDockerCli,
+    });
+
+    expect(runtime.cliPath).toBe(`${cliDir}\\docker.exe`);
+    expect(runtime.apiEndpoint).toBe('npipe:////./pipe/docker_engine');
+    expect(findDockerCli.mock.calls[0][0].slice(0, 3)).toEqual(['C:\\Windows\\system32', 'C:\\Windows', cliDir]);
+    expect(readLoginShellPath).not.toHaveBeenCalled();
+    expect(Object.keys(runtime.env).filter((key) => key.toUpperCase() === 'PATH')).toEqual(['Path']);
+    expect(runtime.env.Path?.split(';').slice(0, 3)).toEqual([cliDir, 'C:\\Windows\\system32', 'C:\\Windows']);
+  });
+
+  it('does not read a login shell on Windows when no CLI is found', async () => {
+    const readLoginShellPath = vi.fn(async () => null);
+    await expect(
+      resolveContainerRuntime({
+        execFile: vi.fn() as never,
+        platform: 'win32',
+        arch: 'x64',
+        env: {},
+        ...systemDockerDeps({ cli: null }),
+        readLoginShellPath,
+        resolveBundledPaths: () => null,
+      })
+    ).rejects.toThrow();
+    expect(readLoginShellPath).not.toHaveBeenCalled();
   });
 
   it('keeps an explicit DOCKER_HOST and tries nothing else', async () => {
@@ -491,6 +532,23 @@ describe('stopBundledMachineIfStarted', () => {
     );
     // A second quit step (update install after a failed quit, say) has nothing left to stop.
     await expect(stopBundledMachineIfStarted(stopExec as never)).resolves.toBe(false);
+    expect(stopCalls()).toBe(1);
+  });
+
+  it('keeps the machine marked as started when its stop fails, so a later stop tries again', async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-bundled-'));
+    const { deps, settlers } = makeBundledDeps(root);
+    const resolving = getContainerRuntime(deps);
+    await vi.waitFor(() => expect(settlers).toHaveLength(1));
+    settlers[0]!.resolve();
+    await resolving;
+
+    const failingStop = vi.fn(async (_bin: string, args: string[]) => {
+      if (args[1] === 'stop') throw new Error('machine stop timed out');
+      return { stdout: 'oom_kill 0\n', stderr: '' };
+    });
+    await expect(stopBundledMachineIfStarted(failingStop as never)).rejects.toThrow('machine stop timed out');
+    await expect(stopBundledMachineIfStarted(stopExec as never)).resolves.toBe(true);
     expect(stopCalls()).toBe(1);
   });
 

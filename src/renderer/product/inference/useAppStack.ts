@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { InferenceChainEntry, InferenceStack } from '../../../shared/types/inferenceChain';
 import { runAppSwitch } from '../../onboarding/appSwitch';
 import { takeInferenceStatus, useInferenceStatus } from '../../onboarding/inferenceStatus';
-import { useCirclesState } from '../circles/useCircles';
+import { useCirclesState } from '../circles';
 import { stackChange, storedStack } from './stack';
 
 /**

@@ -1,11 +1,14 @@
 import path from 'node:path';
 import { SOVEREIGN_AGENT_STACK_VERSION } from '../../../shared/assistantStackConstants';
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { SSH_STACK_CAPABILITIES } from '../../../shared/stackCapabilities';
 import { isRecord } from '../../../shared/utils/isRecord';
 import type { AssistantStackPortKey } from '../../../shared/types/assistantStack';
 import { parseEnv } from '../assistant/stackEnv';
 import type { SshConnection } from './sshConnection';
 import { portForwards, type PortForwards } from './sshPortForwards';
+import { reverseForwards, type ReverseForwards } from './sshReverseForwards';
+import { parseJsonObjectLine } from './jsonLine';
 import { sshStackCommands } from './sshStackCommands';
 import { sftpStackFiles } from './sshStackFiles';
 import type { StackEndpoints, StackFiles, StackHost } from './types';
@@ -67,6 +70,8 @@ export type SshStackHostErrorCode =
   | 'script_failed'
   /** A stack script printed something that isn't its JSON. */
   | 'bad_output'
+  /** A stack script couldn't find `docker` on the host, even in Docker's usual macOS folders. */
+  | 'docker_missing'
   /** The stack's version isn't the pinned one. */
   | 'version_mismatch'
   /** `status.sh` reported that the host's container engine didn't answer (CR 0037 R7, stack v0.3.17). */
@@ -75,6 +80,8 @@ export type SshStackHostErrorCode =
   | 'port_not_forwarded'
   /** The host's sshd refuses forwarding (`AllowTcpForwarding no`, or `no-port-forwarding` on the key). */
   | 'forwarding_refused'
+  /** The host's sshd refuses forwards back to this computer (`AllowTcpForwarding local`, `PermitListen`). */
+  | 'remote_forwarding_refused'
   /** The stack has no folder on this computer. */
   | 'not_local';
 
@@ -102,10 +109,26 @@ export interface SshStackHost extends StackHost {
   refreshEndpoints(): Promise<StackStatus>;
   /** Reads the stack's credentials (`scripts/credentials.sh --json`) on each call. */
   credentials(): Promise<StackCredentials>;
-  /** Ends every forward and the SSH connection. */
+  /**
+   * Ends every forward and the SSH connection. After a drop it ends only the connection: the
+   * forwards were handed over through {@link dropped}.
+   */
   close(): Promise<void>;
   /** Resolves once the SSH connection has closed, for whatever reason. */
   closed: Promise<void>;
+  /**
+   * Resolves when the connection closes without {@link close} being called, with the forwards
+   * detached and still listening on their local ports. The caller owns them from then on: it
+   * hands them to the next host (`SshStackHostDeps.forwards`) or closes them. Never resolves
+   * after `close()`.
+   */
+  dropped: Promise<PortForwards>;
+  /**
+   * Ports on the host's 127.0.0.1 that reach listeners on this computer. Like the forwards, they
+   * are detached, not closed, on a drop, and the caller hands them to the next host
+   * (`SshStackHostDeps.reverse`). Nothing exposes a port before phase 6b.
+   */
+  reverse: ReverseForwards;
 }
 
 export interface SshStackHostDeps {
@@ -119,6 +142,18 @@ export interface SshStackHostDeps {
   version?: string;
   /** Time limit for `status.sh` and `credentials.sh`. */
   scriptTimeoutMs?: number;
+  /**
+   * Forwards a dropped host handed over, so the local ports stay the same. The host attaches them
+   * to its connection and forwards each port its status publishes; a port the status no longer
+   * publishes stays listening and reaches nothing. When connecting fails they are detached, not
+   * closed, and stay the caller's.
+   */
+  forwards?: PortForwards;
+  /**
+   * Reverse forwards a dropped host handed over. The host attaches them in the background, asking
+   * for each remote port they had; a refusal leaves them empty for the callback probe to report.
+   */
+  reverse?: ReverseForwards;
 }
 
 const STATUS_SCRIPT = 'scripts/status.sh';
@@ -126,15 +161,25 @@ const CREDENTIALS_SCRIPT = 'scripts/credentials.sh';
 // status.sh runs `docker compose config`, `ps` and a python3 container from the Hermes image.
 const DEFAULT_SCRIPT_TIMEOUT_MS = 60_000;
 
+/** A shell's "not found" for `docker`: bash, dash and zsh each word it differently. */
+const DOCKER_NOT_FOUND = /\bdocker: (command )?not found|command not found: docker\b/;
+
+/**
+ * The last stderr line, with the line before it when the last is the script's own `error:`
+ * summary: the stack's scripts print the failed command's output first, then that summary.
+ */
+function scriptFailureLines(stderr: string[]): string {
+  const last = stderr.at(-1);
+  if (!last) return '';
+  const before = stderr.at(-2);
+  return last.startsWith('error:') && before ? `${before} (${last})` : last;
+}
+
 /** The last stdout line that parses as a JSON object. */
 function lastJsonObject(lines: string[]): Record<string, unknown> | null {
   for (let i = lines.length - 1; i >= 0; i--) {
-    try {
-      const value: unknown = JSON.parse(lines[i]);
-      if (isRecord(value)) return value;
-    } catch {
-      /* a line that isn't JSON */
-    }
+    const value = parseJsonObjectLine(lines[i]);
+    if (value) return value;
   }
   return null;
 }
@@ -214,7 +259,7 @@ async function probeForwarding(forwardOut: SshConnection['forwardOut'], port: St
     if ((error as { reason?: unknown }).reason !== ADMINISTRATIVELY_PROHIBITED) return;
     throw new SshStackHostError(
       'forwarding_refused',
-      `The SSH server on ${hostLabel} doesn't allow port forwarding, which ${APP_NAME} needs to reach the agent stack. Set AllowTcpForwarding yes (or local) in its sshd_config.`
+      `The SSH server on ${hostLabel} doesn't allow port forwarding, which ${APP_NAME} needs to reach the agent stack. Set AllowTcpForwarding yes in its sshd_config.`
     );
   }
 }
@@ -278,11 +323,14 @@ export async function createSshStackHost(deps: SshStackHostDeps): Promise<SshSta
       onStderr: (line) => err.push(line),
     });
     if (code !== 0) {
-      const last = err.at(-1);
-      throw new SshStackHostError(
-        'script_failed',
-        `${script} on ${hostLabel} exited with ${code}${last ? `: ${last}` : ''}`
-      );
+      if (err.some((line) => DOCKER_NOT_FOUND.test(line))) {
+        throw new SshStackHostError(
+          'docker_missing',
+          `${script} on ${hostLabel} found no docker command. Install Docker there, or add the folder that holds docker to the PATH an SSH command gets on that computer.`
+        );
+      }
+      const said = scriptFailureLines(err);
+      throw new SshStackHostError('script_failed', `${script} on ${hostLabel} exited with ${code}${said ? `: ${said}` : ''}`);
     }
     return out;
   };
@@ -308,7 +356,8 @@ export async function createSshStackHost(deps: SshStackHostDeps): Promise<SshSta
     return status;
   };
 
-  const forwards: PortForwards = portForwards(connection.forwardOut);
+  const forwards: PortForwards = deps.forwards ?? portForwards(connection.forwardOut);
+  deps.forwards?.attach(connection.forwardOut);
   const forwardAll = async (status: StackStatus) => {
     for (const p of tcpPorts(status)) await forwards.forward(forwardHost(p.host_ip), p.host);
   };
@@ -320,10 +369,15 @@ export async function createSshStackHost(deps: SshStackHostDeps): Promise<SshSta
     const first = tcpPorts(current)[0];
     if (first) await probeForwarding(connection.forwardOut, first, hostLabel);
   } catch (error) {
-    await forwards.close();
+    if (deps.forwards) deps.forwards.detach();
+    else await forwards.close();
     connection.close();
     throw error;
   }
+
+  const reverse: ReverseForwards = deps.reverse ?? reverseForwards(connection);
+  // Errors are the callback probe's to report (6b); connecting doesn't wait for re-binds.
+  if (deps.reverse) void deps.reverse.attach(connection).catch((): void => undefined);
 
   const notForwarded = (what: string) =>
     new SshStackHostError(
@@ -352,18 +406,29 @@ export async function createSshStackHost(deps: SshStackHostDeps): Promise<SshSta
   const port: StackEndpoints['port'] = (key) => localFor(remotePort(key), `The ${key} port`);
 
   let closing: Promise<void> | null = null;
+  let handedOver = false;
   const close = () => {
-    closing ??= forwards.close().finally(() => connection.close());
+    closing ??= (handedOver ? Promise.resolve() : Promise.all([forwards.close(), reverse.close()]).then((): void => undefined)).finally(() =>
+      connection.close()
+    );
     return closing;
   };
-  void connection.closed.then(() => close());
+  let resolveDropped: (forwards: PortForwards) => void = () => undefined;
+  const dropped = new Promise<PortForwards>((resolve) => (resolveDropped = resolve));
+  void connection.closed.then(() => {
+    if (closing) return;
+    handedOver = true;
+    forwards.detach();
+    reverse.detach();
+    resolveDropped(forwards);
+  });
 
   return {
     kind: 'ssh',
     commands,
     files,
     endpoints: { port, url: (key, urlPath = '') => `http://127.0.0.1:${port(key)}${urlPath}`, portUrl },
-    capabilities: { hostFolders: false, hostCallbacks: false, provision: false, engineControl: false },
+    capabilities: { ...SSH_STACK_CAPABILITIES },
     get localPaths(): never {
       throw new SshStackHostError(
         'not_local',
@@ -386,5 +451,7 @@ export async function createSshStackHost(deps: SshStackHostDeps): Promise<SshSta
     },
     close,
     closed: connection.closed,
+    dropped,
+    reverse,
   };
 }

@@ -5,13 +5,13 @@ import {
   forgetSavedOpenRouterKey,
   getLlmConnection,
   getOpenAiOnboardingStatus,
-  getSlotApiKey,
   getSlotConnectionMaterial,
   getStoredLlmConnectionMaterial,
   reconnectSavedOpenRouterKey,
   saveLlmConnection,
   saveLocalLlmEndpoint,
   saveOAuthCredentials,
+  storedMaterialFor,
   updateLlmModel,
 } from './OpenAiOnboardingStore';
 import {
@@ -32,6 +32,7 @@ import {
   retargetProjectInferenceModel,
 } from '../assistant/hermes/hermesProjects';
 import { isVisibleChatProvider } from '../../../shared/inferenceDisplay';
+import { isCatalogSlot, isStoredSlotId } from '../../../shared/inferenceSlots';
 import { listEndpointModels } from './ModelListingService';
 import { sendOnboardingTestMessage } from './OnboardingOpenAiClient';
 import { cancelActiveOAuthPkceFlow, startOAuthPkceFlow } from './oauth/OAuthPkceFlowService';
@@ -39,7 +40,6 @@ import { listOAuthProviders } from './oauth/registry';
 import { dummyApiKeyForLocalLlm, discoverLocalLlms } from './LocalLlmDiscovery';
 import { hasLoadedLocalLlmModel, preferredLocalLlmModelId } from '../../../shared/localLlm';
 import { verifyChatCompletionEndpoint } from './endpointVerification';
-import { sameEndpoint } from '../../../shared/utils/endpointUrl';
 import type {
   AdoptLocalLlmInput,
   AdoptLocalLlmResult,
@@ -66,8 +66,19 @@ import type {
   UpdateLlmModelResult,
   ClearLlmSlotInput,
 } from '../../../shared/types/onboarding';
+import { errorText } from '../../../shared/utils/errorText';
 
 let registered = false;
+
+const UNKNOWN_SLOT = { success: false, error: 'Unknown model source.' } as const;
+
+/**
+ * Whether a renderer-sent slot names a stored slot. A `provider:` id passes only while the catalog
+ * lists it (ADR 0074 §3). With `optional`, an absent slot passes and the handler picks one.
+ */
+function slotAccepted(slot: unknown, optional = false): boolean {
+  return (optional && slot == null) || isStoredSlotId(slot);
+}
 
 async function adoptLocalLlm(input: AdoptLocalLlmInput): Promise<AdoptLocalLlmResult> {
   const discovery = await discoverLocalLlms();
@@ -148,26 +159,30 @@ async function applyAppInferenceToHermes(): Promise<void> {
 async function saveLlmConnectionHandler(
   input: SaveLlmConnectionInput
 ): Promise<SaveLlmConnectionResult> {
+  if (!slotAccepted(input.slot, true)) return UNKNOWN_SLOT;
   const slot = resolveSaveSlot(input);
   // A stored key is only sent to the URL it was saved with, and never to another slot's endpoint.
-  const slotMaterial = await getSlotConnectionMaterial(slot);
-  const stored = slotMaterial && sameEndpoint(slotMaterial.endpointUrl, input.endpointUrl) ? slotMaterial : null;
+  const stored = await storedMaterialFor({ slot, endpointUrl: input.endpointUrl });
   const apiKey = input.apiKey?.trim() || stored?.apiKey;
   const authScheme = input.authScheme ?? stored?.authScheme;
-  const verification = await verifyChatCompletionEndpoint({
-    baseUrl: input.endpointUrl,
-    apiKey,
-    modelId: input.modelId,
-    provider: input.provider,
-    authScheme,
-    extraHeaders: stored?.extraHeaders,
-  });
-  if (!verification.ok) {
-    return {
-      success: false,
-      error: verification.error ?? 'The selected endpoint did not return a valid chat response.',
-      status: await getOpenAiOnboardingStatus(),
-    };
+  // A catalog slot is saved without a test chat: a key the provider refuses (401) or an account
+  // without credits (402) is kept, and the card's probe after the save reports the slot's health.
+  if (!isCatalogSlot(slot)) {
+    const verification = await verifyChatCompletionEndpoint({
+      baseUrl: input.endpointUrl,
+      apiKey,
+      modelId: input.modelId,
+      provider: input.provider,
+      authScheme,
+      extraHeaders: stored?.extraHeaders,
+    });
+    if (!verification.ok) {
+      return {
+        success: false,
+        error: verification.error ?? 'The selected endpoint did not return a valid chat response.',
+        status: await getOpenAiOnboardingStatus(),
+      };
+    }
   }
 
   const result = await saveLlmConnection({
@@ -176,6 +191,8 @@ async function saveLlmConnectionHandler(
     apiKey,
     authScheme,
     extraHeaders: input.extraHeaders ?? stored?.extraHeaders,
+    // An unchecked catalog key never becomes the default unless the caller asks for it.
+    makeDefault: isCatalogSlot(slot) ? (input.makeDefault ?? false) : input.makeDefault,
   });
 
   if (result.success) {
@@ -186,6 +203,7 @@ async function saveLlmConnectionHandler(
 }
 
 async function updateLlmModelHandler(input: UpdateLlmModelInput): Promise<UpdateLlmModelResult> {
+  if (!slotAccepted(input.slot, true)) return UNKNOWN_SLOT;
   const slot = input.slot ?? getAppDefaultSlot();
   const status = await getOpenAiOnboardingStatus();
   const slotStatus = slot ? status.slots[slot] : undefined;
@@ -197,13 +215,14 @@ async function updateLlmModelHandler(input: UpdateLlmModelInput): Promise<Update
     };
   }
 
-  const storedKey = await getSlotApiKey(slot);
+  const stored = await storedMaterialFor({ slot, endpointUrl: slotStatus.endpointUrl });
   const verified = await verifyChatCompletionEndpoint({
     baseUrl: slotStatus.endpointUrl,
-    apiKey: storedKey ?? undefined,
+    apiKey: stored?.apiKey,
     modelId: input.modelId,
     provider: slotStatus.provider,
     authScheme: slotStatus.authScheme,
+    extraHeaders: stored?.extraHeaders,
   });
   if (!verified.ok) {
     return {
@@ -228,6 +247,7 @@ async function updateLlmModelHandler(input: UpdateLlmModelInput): Promise<Update
 async function listConfiguredEndpointModels(
   input?: ListConfiguredEndpointModelsInput
 ): Promise<ListEndpointModelsResult> {
+  if (!slotAccepted(input?.slot, true)) return { ...UNKNOWN_SLOT, models: [] };
   const slot = input?.slot ?? getAppDefaultSlot();
   const connection = slot ? await getSlotConnectionMaterial(slot) : await getStoredLlmConnectionMaterial();
   if (!connection) {
@@ -244,6 +264,7 @@ async function listConfiguredEndpointModels(
 }
 
 async function setAppDefaultHandler(input: SetAppDefaultInput): Promise<SetAppDefaultResult> {
+  if (!slotAccepted(input.slot)) return UNKNOWN_SLOT;
   return switchAppInference({ slot: input.slot }, () => setAppDefault(input.slot));
 }
 
@@ -257,6 +278,7 @@ async function setAppSharedModelHandler(input: SetAppSharedModelInput): Promise<
 }
 
 async function clearSlotHandler(input: ClearLlmSlotInput): Promise<SaveLlmConnectionResult> {
+  if (!slotAccepted(input.slot)) return UNKNOWN_SLOT;
   // Hermes only needs the new connection when the cleared slot was the app default.
   const wasDefault = getAppDefaultSlot() === input.slot;
   const result = await clearLlmSlot(input.slot);
@@ -282,6 +304,7 @@ async function reconnectSavedKeyHandler(): Promise<SaveLlmConnectionResult> {
 }
 
 async function probeSlotHealthHandler(input: ProbeSlotHealthInput): Promise<ProbeSlotHealthResult> {
+  if (!slotAccepted(input.slot)) return { ...UNKNOWN_SLOT, health: 'unknown' };
   return probeSlotHealth(input.slot);
 }
 
@@ -337,7 +360,7 @@ export function registerOnboardingHandlers(): void {
       return {
         success: false,
         providers: [],
-        error: error instanceof Error ? error.message : String(error),
+        error: errorText(error),
       };
     }
   });
@@ -384,19 +407,15 @@ export function registerOnboardingHandlers(): void {
   handleResult(
     'onboarding:list-endpoint-models',
     async (_event, input: ListEndpointModelsInput): Promise<ListEndpointModelsResult> => {
-      if (!input.apiKey && input.baseUrl) {
-        for (const slot of ['local', 'openrouter', 'infrastructure'] as const) {
-          const stored = await getSlotConnectionMaterial(slot);
-          if (stored && sameEndpoint(stored.endpointUrl, input.baseUrl)) {
-            return listEndpointModels({
-              ...input,
-              apiKey: stored.apiKey,
-              authScheme: input.authScheme ?? stored.authScheme,
-              extraHeaders: input.extraHeaders ?? stored.extraHeaders,
-              provider: input.provider ?? stored.provider,
-            });
-          }
-        }
+      const stored = input.apiKey || !input.baseUrl ? null : await storedMaterialFor({ endpointUrl: input.baseUrl });
+      if (stored) {
+        return listEndpointModels({
+          ...input,
+          apiKey: stored.apiKey,
+          authScheme: input.authScheme ?? stored.authScheme,
+          extraHeaders: input.extraHeaders ?? stored.extraHeaders,
+          provider: input.provider ?? stored.provider,
+        });
       }
       return listEndpointModels(input);
     }
@@ -421,6 +440,6 @@ export function registerOnboardingHandlers(): void {
   handleResult(
     'onboarding:send-llm-test-message',
     async (_event, input: SendLlmTestMessageInput): Promise<SendLlmTestMessageResult> =>
-      sendOnboardingTestMessage(input.message, input.slot)
+      slotAccepted(input.slot, true) ? sendOnboardingTestMessage(input.message, input.slot) : UNKNOWN_SLOT
   );
 }

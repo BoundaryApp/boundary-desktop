@@ -1,17 +1,14 @@
 import React from 'react';
 import type { AppCommand } from '../../shared/appCommands';
-import { useSharingAttention } from './circles/CircleSharingPanel';
+import { useSharingAttention, CirclesScreen, AtMark, useCirclesUnread } from './circles';
 import { AddonAttentionDot } from './addons/AddonStoppedAlert';
 import { AssistantServicesScreen } from './AssistantServicesScreen';
 import { ResourcesScreen } from './ResourcesScreen';
 import { InferenceScreen } from './inference/InferenceScreen';
-import { CirclesScreen } from './circles/CirclesScreen';
 import { WorkbenchChatScreen } from './chat/WorkbenchChatScreen';
 import { useKanbanSnapshot } from './chat/kanbanActivity';
 import { useRunningTurns } from './chat/runningTurns';
 import { WorkingDot } from './chat/WorkingDot';
-import { AtMark } from './chat/circle/AtMark';
-import { useCirclesUnread } from './circles/useCirclesUnread';
 import { useAppBadge } from './appBadge';
 
 /**

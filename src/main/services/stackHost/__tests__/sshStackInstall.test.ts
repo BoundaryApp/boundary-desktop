@@ -6,6 +6,7 @@ import { remoteCommand, type SshExec } from '../sshStackCommands';
 import type { SftpOps } from '../sshStackFiles';
 import {
   DETACHED_LAUNCHER,
+  followStackInstall,
   installStackOverSsh,
   parseInstallLine,
   readInstalledStack,
@@ -209,7 +210,7 @@ describe('installStackOverSsh', () => {
     expect(files.get(`${RUN}/install.sh`)).toEqual(release.installScript);
     expect(modes.get(`${RUN}/install.sh`)).toBe(0o600);
     const launch = commands.find((c) => c.includes('nohup'))!;
-    expect(launch.startsWith(`cd ${RUN} && exec sh -c `)).toBe(true);
+    expect(launch.startsWith(remoteCommand(RUN, ['sh', '-c']))).toBe(true);
     expect(launch).toContain(
       ` sh bash install.sh --version v0.3.16 --dir /srv/stack --tarball ${RUN}/sovereign-agent-stack-v0.3.16.tar.gz` +
         ` --sha256 ${release.sha256} --json --skip-volume ollama_data -- --db --research`
@@ -228,6 +229,22 @@ describe('installStackOverSsh', () => {
     expect(result.needsUser.map((n) => n.id)).toEqual(['bitwarden-in-page-fill']);
     expect(removed()).toBe(true);
     expect(killed()).toBe(false);
+  });
+
+  it('reports the run folder once install.sh has started, and not when it fails to start', async () => {
+    const started: { runFolder: string; startedAt: number }[] = [];
+    const done = install({ onStarted: (run) => started.push(run) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(started).toEqual([{ runFolder: RUN, startedAt: Date.now() }]);
+    log(`${LINES.fresh}\n`);
+    exit(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await done;
+
+    started.length = 0;
+    answers.launch = { exitCode: 127, stderr: 'nohup is not installed' };
+    await expect(install({ onStarted: (run) => started.push(run) })).rejects.toMatchObject({ code: 'not_started' });
+    expect(started).toEqual([]);
   });
 
   it('passes neither --skip-volume nor -- unless asked, and reads a fresh install', async () => {
@@ -296,6 +313,52 @@ describe('installStackOverSsh', () => {
     });
     expect(killed()).toBe(false);
     expect(removed()).toBe(false);
+  });
+
+  it('connection_lost carries seenLines and the start time', async () => {
+    const startedAt = Date.now();
+    const done = install().catch((e: unknown) => e);
+    log(`${LINES.check}\n${LINES.verify}\n`);
+    await vi.advanceTimersByTimeAsync(0);
+    sftp.readFile = () => Promise.reject(Object.assign(new Error('No SFTP connection'), { code: 4 }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await done).toMatchObject({ code: 'connection_lost', seenLines: 2, startedAt });
+  });
+
+  it('followStackInstall from seenLines 3 reports only later steps', async () => {
+    log(`${LINES.check}\n${LINES.verify}\n${LINES.stopRunning}\n${LINES.stopDone}\n${LINES.upgraded}\n`);
+    exit(0);
+    const steps: string[] = [];
+    const seen: number[] = [];
+    const result = await followStackInstall({
+      connection: { exec, sftp },
+      runFolder: RUN,
+      hostLabel: 'me@pc',
+      seenLines: 3,
+      startedAt: Date.now(),
+      pollMs: 1_000,
+      onStep: (s) => steps.push(`${s.step}:${s.status}`),
+      onLines: (n) => seen.push(n),
+    });
+    expect(steps).toEqual(['stop:done']);
+    expect(seen.at(-1)).toBe(6);
+    expect(result).toMatchObject({ version: 'v0.3.16' });
+    expect(removed()).toBe(true);
+  });
+
+  it('followStackInstall counts the time limit from startedAt', async () => {
+    const done = followStackInstall({
+      connection: { exec, sftp },
+      runFolder: RUN,
+      hostLabel: 'me@pc',
+      seenLines: 0,
+      startedAt: Date.now() - 4_000,
+      timeoutMs: 5_000,
+      pollMs: 1_000,
+    }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await done).toMatchObject({ code: 'timed_out', runFolder: RUN });
+    expect(killed()).toBe(true);
   });
 
   it("names why the run didn't start, and removes its folder", async () => {

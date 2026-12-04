@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copyOwnerPassword, readOwnerLogin, twentyLoginLink, twentyPort } from '../twentySignIn';
+import { copyOwnerPassword, LOGIN_LINK_TIMEOUT_MS, readOwnerLogin, twentyLoginLink, twentyPort } from '../twentySignIn';
+import { stackFilesAt } from '../../stackHost/activeStack';
 import { fakeSecretClipboard } from './secretClipboardFake';
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import { signedInLocalSettings, writeTwentyWorkspace, twentyWorkspacesDir } from './twentyStoreFixtures';
@@ -14,8 +15,8 @@ const endpoints = localStackEndpoints(() => DEFAULT_ASSISTANT_STACK_PORTS);
 
 const PASSWORD = 'pw-s3cret-value';
 const TOKEN = 'tok/en+1=';
-const WARN_REJECTED = 'Twenty didn’t accept the saved owner login, so it opens at its sign-in page.';
-const WARN_DOWN = 'Twenty isn’t answering, so it opens without signing in.';
+const WARN_NOT_SIGNED_IN = 'Boundary couldn’t sign you in to Twenty, so it opens at its sign-in page.';
+const WARN_TIMED_OUT = 'Twenty took too long to answer, so it opens without signing in.';
 
 let root: string;
 
@@ -26,17 +27,6 @@ function writeEnv(lines: string[]): void {
 function writeWorkspace(id = 'ws-1', url = 'http://localhost:3000/'): void {
   writeTwentyWorkspace(twentyWorkspacesDir(root), 'main', signedInLocalSettings(id, url));
 }
-
-const answer = (body: unknown, status = 200) =>
-  vi.fn(async () => new Response(JSON.stringify(body), { status }));
-
-const signInBody = (id = 'ws-1') => ({
-  data: {
-    signIn: {
-      availableWorkspaces: { availableWorkspacesForSignIn: [{ id, loginToken: TOKEN }] },
-    },
-  },
-});
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'twenty-signin-'));
@@ -92,68 +82,59 @@ describe('readOwnerLogin', () => {
 });
 
 describe('twentyLoginLink', () => {
-  it('builds the verify link from the matching workspace and posts to /metadata', async () => {
-    const fetchImpl = answer(signInBody());
-    const result = await twentyLoginLink({ root, port: 3000, endpoints, fetchImpl });
-    expect(result).toEqual({
-      url: `http://localhost:3000/verify?loginToken=${encodeURIComponent(TOKEN)}`,
-      signedIn: true,
+  // What `crm.sh login-link` prints at v0.3.17: the link as the only stdout line on success;
+  // `[crm] ERROR: …` on stderr and exit 1 on any failure, such as a remote workspace or
+  // twenty-server not running.
+  const LINK = `http://localhost:3000/verify?loginToken=${TOKEN}`;
+  const files = () => stackFilesAt(root);
+  const runner = (result: { code: number; stdout: string } | Error) =>
+    vi.fn(async (_args: string[], _opts: { timeoutMs: number }) => {
+      if (result instanceof Error) throw result;
+      return result;
     });
-    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('http://127.0.0.1:3000/metadata');
-    expect(init.method).toBe('POST');
-    expect((init.headers as Record<string, string>)['content-type']).toBe('application/json');
-    const sent = JSON.parse(init.body as string);
-    expect(sent.query).toContain('signIn(email: $e, password: $p)');
-    expect(sent.variables).toEqual({ e: 'owner@example.com', p: PASSWORD });
-  });
-
-  it('refuses redirects, so the password goes only to Twenty', async () => {
-    const fetchImpl = answer(signInBody());
-    await twentyLoginLink({ root, port: 3000, endpoints, fetchImpl });
-    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(init.redirect).toBe('error');
-  });
-
-  it('adds a slash when the workspace address lacks one', async () => {
-    writeWorkspace('ws-1', 'http://localhost:3000');
-    const result = await twentyLoginLink({ root, port: 3000, endpoints, fetchImpl: answer(signInBody()) });
-    expect(result.url).toMatch(/^http:\/\/localhost:3000\/verify\?loginToken=/);
-  });
-
-  it('uses the given port for the request', async () => {
-    const fetchImpl = answer(signInBody());
-    await twentyLoginLink({ root, port: 3456, endpoints, fetchImpl });
-    expect((fetchImpl.mock.calls[0] as unknown as [string])[0]).toBe('http://127.0.0.1:3456/metadata');
-  });
-
   const plain = { url: 'http://localhost:3000/', signedIn: false };
+
+  it('runs crm.sh login-link for main and opens the link it prints', async () => {
+    const runCrm = runner({ code: 0, stdout: `${LINK}\n` });
+    const result = await twentyLoginLink({ runCrm, port: 3000, endpoints, files: files() });
+    expect(result).toEqual({ url: LINK, signedIn: true });
+    expect(runCrm).toHaveBeenCalledWith(['login-link', '--slug', 'main'], { timeoutMs: LOGIN_LINK_TIMEOUT_MS });
+  });
+
+  it('never passes the owner password to the script', async () => {
+    const runCrm = runner({ code: 0, stdout: LINK });
+    await twentyLoginLink({ runCrm, port: 3000, endpoints, files: files() });
+    expect(JSON.stringify(runCrm.mock.calls)).not.toContain(PASSWORD);
+  });
+
   it.each([
-    ['a workspace id that does not match', answer(signInBody('other')), WARN_REJECTED, 'rejected'],
-    ['HTTP 500', answer({}, 500), WARN_REJECTED, 'rejected'],
-    ['GraphQL errors', answer({ errors: [{ message: `bad ${PASSWORD}` }] }), WARN_REJECTED, 'rejected'],
-    ['an unreadable body', vi.fn(async () => new Response('<html>', { status: 200 })), WARN_REJECTED, 'rejected'],
-    ['a thrown fetch', vi.fn(async () => { throw new Error(`down ${PASSWORD} ${TOKEN}`); }), WARN_DOWN, 'down'],
-  ])('gives the plain address and a warning for %s', async (_name, fetchImpl, warning, reason) => {
-    const result = await twentyLoginLink({ root, port: 3000, endpoints, fetchImpl: fetchImpl as never });
+    ['a non-zero exit (remote workspace, server off)', { code: 1, stdout: '' }, WARN_NOT_SIGNED_IN, 'failed'],
+    ['empty stdout on exit 0', { code: 0, stdout: '' }, WARN_NOT_SIGNED_IN, 'no_link'],
+    ['more than one stdout line', { code: 0, stdout: `[crm] note\n${LINK}\n` }, WARN_NOT_SIGNED_IN, 'no_link'],
+    ['a line that is not a verify link', { code: 0, stdout: 'http://localhost:3000/\n' }, WARN_NOT_SIGNED_IN, 'no_link'],
+    ['a verify link with no token', { code: 0, stdout: 'http://localhost:3000/verify?loginToken=\n' }, WARN_NOT_SIGNED_IN, 'no_link'],
+    ['a link that is not http', { code: 0, stdout: `file:///verify?loginToken=${TOKEN}` }, WARN_NOT_SIGNED_IN, 'no_link'],
+    ['a timeout', { code: 124, stdout: '' }, WARN_TIMED_OUT, 'timeout'],
+    ['bash not starting', { code: 127, stdout: '' }, WARN_TIMED_OUT, 'timeout'],
+    ['a thrown runner', new Error(`boom ${TOKEN}`), WARN_NOT_SIGNED_IN, 'failed'],
+  ])('gives the plain address and a warning for %s', async (_name, outcome, warning, reason) => {
+    const result = await twentyLoginLink({ runCrm: runner(outcome), port: 3000, endpoints, files: files() });
     expect(result).toEqual({ ...plain, warning, reason });
-    expect(JSON.stringify(result)).not.toContain(PASSWORD);
     expect(JSON.stringify(result)).not.toContain(TOKEN);
   });
 
-  it('warns that the login was not accepted when .env has no owner login', async () => {
-    fs.rmSync(path.join(root, '.env'));
-    const fetchImpl = answer(signInBody());
-    const result = await twentyLoginLink({ root, port: 3000, endpoints, fetchImpl });
-    expect(result).toEqual({ ...plain, warning: WARN_REJECTED, reason: 'rejected' });
-    expect(fetchImpl).not.toHaveBeenCalled();
+  it('adds a slash to the plain address when the workspace address lacks one', async () => {
+    writeWorkspace('ws-1', 'http://localhost:3000');
+    const result = await twentyLoginLink({ runCrm: runner({ code: 1, stdout: '' }), port: 3000, endpoints, files: files() });
+    expect(result.url).toBe('http://localhost:3000/');
   });
 
-  it('falls back to localhost on the port when no workspace address is recorded', async () => {
+  it('opens localhost on the port without running the script when no workspace is recorded', async () => {
     fs.rmSync(twentyWorkspacesDir(root), { recursive: true });
-    const result = await twentyLoginLink({ root, port: 3100, endpoints, fetchImpl: answer(signInBody()) });
-    expect(result.url).toBe('http://localhost:3100/');
-    expect(result.signedIn).toBe(false);
+    const runCrm = runner({ code: 0, stdout: LINK });
+    const result = await twentyLoginLink({ runCrm, port: 3100, endpoints, files: files() });
+    expect(result).toEqual({ url: 'http://localhost:3100/', signedIn: false, warning: WARN_NOT_SIGNED_IN, reason: 'no_workspace' });
+    expect(runCrm).not.toHaveBeenCalled();
   });
 });
 

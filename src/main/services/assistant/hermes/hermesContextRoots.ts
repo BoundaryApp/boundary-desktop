@@ -7,6 +7,7 @@ import { getStackFiles } from '../../stackHost/activeStack';
 import type { StackFiles } from '../../stackHost/types';
 import type { ProjectEnv } from '../projectEnv';
 import { readStackEnv, writeStackEnvValues } from '../stackEnv';
+import { stackPathForHost } from '../stackPaths';
 import { listStoredHermesProjects } from './hermesProjectStore';
 import { isLocalAssistantStackMode } from '../localStackMode';
 import { codingGrantPaths } from '../coding/codingMounts';
@@ -88,8 +89,12 @@ export async function persistContextExtraRoots(
 /** The compose override of a developer checkout, relative to the stack folder. */
 const OVERRIDE_REL = 'docker-compose.override.yml';
 
+function contextBind(root: string): string {
+  return `${root}:${stackPathForHost(root)}`;
+}
+
 function contextBindLine(root: string): string {
-  return `      - ${JSON.stringify(`${root}:${root}:ro`)}`;
+  return `      - ${JSON.stringify(`${contextBind(root)}:ro`)}`;
 }
 
 /**
@@ -130,7 +135,7 @@ export async function upsertHermesContextOverrideBinds(
   const lines = text.split(/(?<=\n)/);
   let serviceIdx = lines.findIndex((line) => line.replace(/\n$/, '') === `  ${service}:`);
   const block = serviceIdx < 0 ? '' : lines.slice(serviceIdx, serviceBlockEnd(lines, serviceIdx)).join('');
-  const needed = roots.filter((root) => !block.includes(`${root}:${root}`));
+  const needed = roots.filter((root) => !block.includes(contextBind(root)));
   if (needed.length === 0) {
     return;
   }

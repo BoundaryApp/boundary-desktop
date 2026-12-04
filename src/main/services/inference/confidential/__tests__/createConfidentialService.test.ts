@@ -58,6 +58,18 @@ function serviceWithSpies(dir = resourcesDir) {
 }
 
 describe('createConfidentialService', () => {
+  it('says chutes and phala are dev stand-ins and the providers with real adapters are not', () => {
+    const { service } = serviceWithSpies();
+    expect(service.isDevStandIn('chutes')).toBe(true);
+    expect(service.isDevStandIn('phala')).toBe(true);
+    for (const id of ['near', 'prem', 'tinfoil', 'privatemode', 'unknown']) expect(service.isDevStandIn(id)).toBe(false);
+  });
+
+  it('says no provider is a dev stand-in while the pool is off', () => {
+    const service = createConfidentialService({ enabled: false, resourcesDir: '/nowhere', makeStore: vi.fn(), makeSpendLog: vi.fn(), onChange: vi.fn() });
+    expect(service.isDevStandIn('chutes')).toBe(false);
+  });
+
   it('builds no store when the flag is off, and reports disabled', async () => {
     const makeStore = vi.fn();
     const makeSpendLog = vi.fn();

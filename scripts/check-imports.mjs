@@ -10,7 +10,19 @@
  *   through a host file (`src/main/host/`, `src/renderer/host/`, `src/preloadExperiments.ts`,
  *   `src/preloadHost.ts`) and isn't a named exception in `hostExceptions`, and an exception no
  *   import uses any more,
- * - an import into an area that declares `entries`, of a file that isn't one of them.
+ * - an import by a host file of anything but a core area, shared code, another host file or a
+ *   feature file named in `hostSources`, and a `hostSources` file no host file imports any more,
+ * - an import into an area that declares `entries`, of a file that isn't one of them,
+ * - an import out of an entry-only area (`entryOnly`) that isn't into shared code, the design
+ *   system components, a host file, a declared entry or one of the area's named file exceptions;
+ *   an exception no import uses, one without a reason, more than `MAX_ENTRY_ONLY_EXCEPTIONS`
+ *   of them, and an entry-only area with no source files,
+ * - an import across a workspace package's edge (`packages/<name>/`): a package file importing
+ *   anything outside its package, or app code importing a package file by path instead of by
+ *   the package's name. A package's `src/main` and `src/shared` are areas like any other.
+ *
+ * Experiments declare their own entries and entry-only rules in drift-allowances.json, so
+ * this file never names one.
  *
  * Test files are not checked. A new edge is a design decision: add it to `allow` in the same
  * change and say why in the commit, or route the import through `shared` or an existing seam.
@@ -19,16 +31,20 @@
  *   node scripts/check-imports.mjs --list 'a -> b' print the imports behind one edge
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   alwaysAllowed,
   areaOf,
+  entryOnlyViolations,
   entryViolations,
   forbiddenReason,
+  hostSourceViolations,
   hostViolations,
   importGraph,
+  isHostFile,
   leavesArea,
+  packageViolations,
 } from './import-areas.mjs';
 
 /** Edges between areas as of 2026-11-20. Remove entries as they go; add one only on purpose. */
@@ -128,6 +144,7 @@ const allow = new Set([
   'main:setup -> main:core',
   'main:setup -> main:services-root',
   'main:stackHost -> main:assistant',
+  'main:stackHost -> main:core',
   'main:updates -> main:core',
   'main:updates -> main:secrets',
   'main:updates -> main:services-root',
@@ -143,6 +160,7 @@ const allow = new Set([
   'ui:addons -> ui:calendar',
   'ui:addons -> ui:shell',
   'ui:agentButton -> renderer:core',
+  'ui:agentButton -> ui:agentPanel',
   'ui:agentButton -> ui:chat',
   'ui:agentButton -> ui:shell',
   'ui:agentPanel -> renderer:core',
@@ -156,6 +174,7 @@ const allow = new Set([
   'ui:chat -> ui:shell',
   'ui:chat -> ui:writingVoices',
   'ui:circles -> renderer:core',
+  'ui:circles -> ui:addons',
   'ui:circles -> ui:chat',
   'ui:circles -> ui:inference',
   'ui:circles -> ui:shell',
@@ -195,22 +214,54 @@ const allow = new Set([
  * Entries bundled into their own process. Everything they import, directly or not, stays in
  * the entry's area or `shared`, so the process carries no app code it doesn't own.
  */
-const closedEntries = ['src/main/services/circles/networkProcess.ts', 'src/main/services/hostBridge/bridgeProcess.ts'];
+const closedEntries = ['packages/circles/src/main/networkProcess.ts', 'src/main/services/hostBridge/bridgeProcess.ts'];
 
 /** Areas whose imports of the core must go through host files. */
-const hostClients = (area) => area.startsWith('exp:') || area === 'main:circles';
+const hostClients = (area) => area.startsWith('exp:');
 
 /** The core app. Host clients reach these only through host files or a named exception. */
 const coreAreas = new Set(['main:core', 'main:services-root', 'main:secrets', 'renderer:core', 'ui:shell', 'preload']);
 
 /** Areas that may only be imported through these files, keyed by area. */
-const entries = {};
+const entries = {
+  'main:circles': ['packages/circles/src/main/index.ts'],
+  'shared:circles': ['packages/circles/src/shared/index.ts', 'packages/circles/src/shared/utils.ts'],
+  'ui:circles': ['src/renderer/product/circles/index.ts', 'src/renderer/product/circles/chat/circleChat.css'],
+};
 
 /**
  * Host-client imports of a core file that isn't a host file, as `"<area> -> <file>"`, each kept
  * because only one feature uses the name. Experiments name theirs in drift-allowances.json.
  */
 const hostExceptions = new Set();
+
+/**
+ * Feature files host files re-export, each with a reason. Host files otherwise import only core
+ * areas, shared code and each other, so the host API doesn't become a way into every feature.
+ */
+const hostSources = [
+  {
+    to: 'src/renderer/product/chat/runningTurns.ts',
+    reason: 'useRunningTurns lists the agent turns running now; chat keeps that store.',
+  },
+  {
+    to: 'src/renderer/product/inference/inferenceNavigation.ts',
+    reason: 'openInference opens Inference at a person or sheet; the event it sends is Inference’s own.',
+  },
+];
+
+/**
+ * Areas that import only through host files, shared code, components and declared entries,
+ * each with its named file exceptions (`{ to, reason }`). Experiments list theirs in
+ * drift-allowances.json.
+ * @type {Map<string, { to: string; reason: string }[]>}
+ */
+const entryOnly = new Map();
+
+/** A stopping rule: an area that needs a fourth exception is missing something in the host API. */
+const MAX_ENTRY_ONLY_EXCEPTIONS = 3;
+
+const setupProblems = [];
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -220,6 +271,23 @@ if (existsSync(experimentAllowances)) {
   const experiments = JSON.parse(readFileSync(experimentAllowances, 'utf8'));
   for (const key of experiments.imports ?? []) allow.add(key);
   for (const { edge } of experiments.hostExceptions ?? []) hostExceptions.add(edge);
+  for (const [area, files] of Object.entries(experiments.entries ?? {})) {
+    if (area.startsWith('exp:')) entries[area] = files;
+    else setupProblems.push(`  drift-allowances.json declares entries for ${area}; only experiments declare theirs there.`);
+  }
+  for (const [area, exceptions] of Object.entries(experiments.entryOnly ?? {})) {
+    if (!area.startsWith('exp:')) {
+      setupProblems.push(`  drift-allowances.json makes ${area} entry-only; only experiments are entry-only there.`);
+      continue;
+    }
+    entryOnly.set(area, exceptions);
+    for (const { to } of exceptions.filter(({ to }) => !isHostFile(to))) {
+      // An exception allows its area edge, so the imports list names only entry edges, and
+      // counts as a host exception when it names a core file, so it is listed once.
+      allow.add(`${area} -> ${areaOf(to)}`);
+      if (coreAreas.has(areaOf(to))) hostExceptions.add(`${area} -> ${to}`);
+    }
+  }
 }
 
 const isTest = (name) => /\.test\.tsx?$/.test(name) || name.startsWith('vitest.');
@@ -235,11 +303,29 @@ function sources(dir) {
   });
 }
 
+/**
+ * Workspace packages: each one's folder and name, and its import names (`<name>/<export>`)
+ * mapped to the files its package.json `exports` names.
+ */
+const packageRoots = {};
+const packageExports = {};
+const packagesDir = join(root, 'packages');
+for (const folder of existsSync(packagesDir) ? readdirSync(packagesDir).sort() : []) {
+  const manifest = join(packagesDir, folder, 'package.json');
+  if (!existsSync(manifest)) continue;
+  const { name, exports = {} } = JSON.parse(readFileSync(manifest, 'utf8'));
+  packageRoots[`packages/${folder}/`] = name;
+  for (const [subpath, target] of Object.entries(exports)) {
+    packageExports[posix.join(name, subpath)] = posix.join('packages', folder, target);
+  }
+}
+
 const isFile = (path) => existsSync(join(root, path)) && statSync(join(root, path)).isFile();
-const { edges, imports, unresolved } = importGraph(
-  sources(join(root, 'src')).sort(),
+const { edges, imports, named, unresolved } = importGraph(
+  [...sources(join(root, 'src')), ...(existsSync(packagesDir) ? sources(packagesDir) : [])].sort(),
   (path) => readFileSync(join(root, path), 'utf8'),
   isFile,
+  packageExports,
 );
 
 const listIndex = process.argv.indexOf('--list');
@@ -248,7 +334,7 @@ if (listIndex >= 0) {
   process.exit(0);
 }
 
-const problems = [];
+const problems = [...setupProblems];
 for (const [key, found] of [...edges].sort(([a], [b]) => a.localeCompare(b))) {
   const example = `${found[0].from} imports ${found[0].to}`;
   const reason = forbiddenReason(key);
@@ -277,9 +363,52 @@ for (const exception of hostExceptions) {
   if (!usedExceptions.has(exception))
     problems.push(`  ${exception}: host exception no longer imported. Remove the exception.`);
 }
+{
+  const { outside, unused } = hostSourceViolations(
+    imports,
+    coreAreas,
+    hostSources.map(({ to }) => to),
+  );
+  for (const { from, to } of outside) {
+    problems.push(
+      `  ${from} imports ${to}: host files re-export the core, and this is a feature file. Add it to hostSources with a reason if the host API should offer it.`,
+    );
+  }
+  for (const to of unused) problems.push(`  hostSources names ${to}, which no host file imports. Remove it.`);
+}
 for (const { from, to } of entryViolations(edges, entries)) {
   const area = areaOf(to);
   problems.push(`  ${from} imports ${to}: ${area} is only imported through its entries (${entries[area].join(', ')}).`);
+}
+for (const [area, exceptions] of entryOnly) {
+  const files = exceptions.map(({ to }) => to);
+  const { outside, unused } = entryOnlyViolations(edges, area, entries, files);
+  for (const { from, to } of outside) {
+    problems.push(
+      `  ${from} imports ${to}: ${area} imports only host files, shared code, components, declared entries and its named exceptions.`,
+    );
+  }
+  if (![...imports.keys()].some((file) => areaOf(file) === area)) {
+    problems.push(`  ${area} is entry-only but has no source files. Remove it from entryOnly.`);
+  }
+  for (const to of unused) {
+    problems.push(
+      isHostFile(to)
+        ? `  ${area} -> ${to}: host files need no exception. Remove it.`
+        : `  ${area} -> ${to}: exception no longer imported. Remove it.`,
+    );
+  }
+  for (const { to, reason } of exceptions) {
+    if (!reason?.trim()) problems.push(`  ${area} -> ${to}: an exception needs a one-line reason.`);
+  }
+  if (exceptions.length > MAX_ENTRY_ONLY_EXCEPTIONS) {
+    problems.push(
+      `  ${area} names ${exceptions.length} exceptions; at most ${MAX_ENTRY_ONLY_EXCEPTIONS}. Add what is missing to the host API instead.`,
+    );
+  }
+}
+for (const { from, to, reason } of packageViolations(imports, named, packageRoots)) {
+  problems.push(`  ${from} imports ${to}: ${reason}.`);
 }
 for (const { from, specifier } of unresolved) problems.push(`  ${from}: cannot resolve '${specifier}'.`);
 

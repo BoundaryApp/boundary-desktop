@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { InferenceChainEntry, InferenceStack, InferenceStackEntry } from '../../../../shared/types/inferenceChain';
 import { emptyInferenceProvidersStatus } from '../../../../shared/types/onboarding';
-import { dryRun, entryState, moveEntry, removeEntry, skipReason, stackChange, storedStack } from '../stack';
+import { dryRun, entryState, levelRefuses, moveEntry, removeEntry, skipReason, stackChange, storedStack } from '../stack';
 
 const PEER = { circleId: 'c'.repeat(64), providerId: 'a'.repeat(64) };
 const local: InferenceChainEntry = { slot: 'local' };
@@ -99,5 +99,14 @@ describe('the Inference stack', () => {
       steps: [{ outcome: 'skipped', reason: 'Not answering' }, { outcome: 'private' }, { outcome: 'private' }],
       answeredBy: null,
     });
+  });
+});
+
+describe('levelRefuses', () => {
+  it('refuses a catalog provider first in a private project, with the private-project copy', () => {
+    const list: InferenceChainEntry[] = [{ slot: 'provider:huggingface' }, { slot: 'local' }];
+    expect(levelRefuses(list, { privacyLocked: true })).toBe('This project is private, so the first model must be Local.');
+    expect(levelRefuses(list, { privacyLocked: false })).toBeNull();
+    expect(levelRefuses([{ slot: 'peer' }], { privacyLocked: false })).toMatch(/A shared model can follow/);
   });
 });

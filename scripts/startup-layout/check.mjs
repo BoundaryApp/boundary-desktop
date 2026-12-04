@@ -16,10 +16,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
-import { chromium } from 'playwright';
-import { build, preview } from 'vite';
+import { serveHarness } from '../lib/serveHarness.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const outDir = mkdtempSync(path.join(tmpdir(), 'startup-layout-'));
@@ -39,17 +36,7 @@ const SIZES = [
 /** Matches STORY_DELAY_MS in StartupScreen.tsx: a launch shows the story slot after this. */
 const STORY_DELAY_MS = 6_000;
 
-await build({
-  root,
-  configFile: false,
-  logLevel: 'warn',
-  resolve: { alias: { '@release-notes': path.join(root, 'notes') } },
-  plugins: [react(), tailwindcss()],
-  define: { __BOUNDARY_APP_NAME__: '"Boundary"', __BOUNDARY_INSTANCE__: '""', global: 'globalThis' },
-  build: { outDir: path.join(outDir, 'site'), emptyOutDir: true },
-});
-const server = await preview({ root, configFile: false, logLevel: 'warn', build: { outDir: path.join(outDir, 'site') }, preview: { port: 0 } });
-const url = server.resolvedUrls.local[0];
+const { url, browser, close } = await serveHarness({ root, outDir: path.join(outDir, 'site'), releaseNotesDir: path.join(root, 'notes') });
 
 /** Runs in the page; returns one line per problem. */
 const measure = () => {
@@ -103,7 +90,6 @@ const measure = () => {
   return problems;
 };
 
-const browser = await chromium.launch();
 let failed = false;
 try {
   for (const theme of ['dark', 'light']) {
@@ -136,8 +122,7 @@ try {
     }
   }
 } finally {
-  await browser.close();
-  server.httpServer.close();
+  await close();
 }
 console.log(`Screenshots: ${outDir}`);
 process.exitCode = failed ? 1 : 0;

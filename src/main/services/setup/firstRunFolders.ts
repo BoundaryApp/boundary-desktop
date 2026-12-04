@@ -23,6 +23,7 @@ import {
   recordOptionalStepOutcome,
   setPendingFirstRunFolders,
 } from './SetupProgressStore';
+import { errorText } from '../../../shared/utils/errorText';
 
 /** The setup flow's Folders step (first-run spec, Phase 2). */
 const FOLDERS_STEP_ID = 'folders';
@@ -100,7 +101,7 @@ export async function applyFirstRunFolders(): Promise<ApplyFirstRunFoldersResult
   } catch (error) {
     result = {
       success: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorText(error),
       activeId: null,
     };
   }

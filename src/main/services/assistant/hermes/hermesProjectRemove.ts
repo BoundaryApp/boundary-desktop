@@ -29,6 +29,7 @@ import {
 } from './hermesProjectStore';
 import { splitColonPaths } from './projectSourcesModel';
 import { samePath } from '../../hostPaths';
+import { errorText } from '../../../../shared/utils/errorText';
 
 /** Removing a project (ADR 0067). */
 
@@ -71,7 +72,7 @@ function warn(message: string, error?: unknown): void {
     console.warn(`[projects] remove: ${message}`);
     return;
   }
-  console.warn(`[projects] remove: ${message}`, error instanceof Error ? error.message : String(error));
+  console.warn(`[projects] remove: ${message}`, errorText(error));
 }
 
 function fail(error: string, extra: Partial<HermesProjectRemoveResult> = {}): HermesProjectRemoveResult {
@@ -222,7 +223,7 @@ async function removeMadeProject(
     } catch (error) {
       return fail(
         `${project.name} couldn’t be moved to the Trash: ${
-          error instanceof Error ? error.message : String(error)
+          errorText(error)
         }`
       );
     }

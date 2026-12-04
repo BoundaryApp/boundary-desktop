@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { CirclesState } from '../../../shared/types/circles';
+import type { CirclesState } from '@boundary/circles/shared';
 
 const STOPPED: CirclesState = {
   status: 'stopped',

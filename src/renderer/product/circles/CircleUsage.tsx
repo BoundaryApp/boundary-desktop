@@ -1,8 +1,13 @@
 import React, { useState } from 'react';
-import { limitFor, usedToday } from '../../../shared/circleUsage';
+import {
+  limitFor,
+  usedToday,
+  type CircleLimit,
+  type CircleLimits,
+  type CirclesState,
+} from '@boundary/circles/shared';
 import { localDay } from '../../../shared/utils/localDay';
 import { formatTokenCount } from '../../../shared/utils/format';
-import type { CircleLimit, CircleLimits, CirclesState } from '../../../shared/types/circles';
 import { Input } from '../../components/ui/input';
 import { CircleButton } from './CircleControls';
 import { useAction } from './useCircles';

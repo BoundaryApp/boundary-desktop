@@ -30,6 +30,7 @@ vi.mock('../provisionSovereignStack', async (importOriginal) => ({
 
 import {
   ensureAssistantStackRunning,
+  getAssistantStackLifecycle,
   getAssistantStackAccess,
   getLocalStackPaths,
 } from '../AssistantStackService';
@@ -98,5 +99,58 @@ describe('a stack on another computer', () => {
     const result = await ensureAssistantStackRunning();
     expect(result).toMatchObject({ success: false, error: state.selection.message });
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(getAssistantStackLifecycle()).toMatchObject({ phase: 'error', errorKind: 'remote' });
+  });
+
+  it('marks a stack that does not answer as a remote failure', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockResolvedValue({ ok: false });
+      const pending = ensureAssistantStackRunning();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(await pending).toMatchObject({ success: false });
+      expect(getAssistantStackLifecycle()).toMatchObject({ phase: 'error', errorKind: 'remote' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe('when the connection drops while ready', () => {
+    beforeEach(async () => {
+      // An earlier test leaves fetch answering not-ok.
+      fetchMock.mockResolvedValue({ ok: true });
+      await ensureAssistantStackRunning();
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('carries link while reconnecting and clears it once back', async () => {
+      host.drop();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getAssistantStackLifecycle()).toMatchObject({
+        phase: 'ready',
+        link: { state: 'reconnecting', host: 'ana@pc.example.com', since: Date.now(), attempts: 0, reason: null },
+      });
+      state.selection = { ok: true, host: createFakeSshStackHost({ ports: { apiServer: 50123 } }) };
+      await vi.advanceTimersByTimeAsync(1000);
+      const after = getAssistantStackLifecycle();
+      expect(after.phase).toBe('ready');
+      expect(after.link).toBeUndefined();
+    });
+
+    it('a stop shows the remote error with the stop message', async () => {
+      host.drop();
+      await vi.advanceTimersByTimeAsync(0);
+      state.selection = { ok: false, reason: 'listener_refused', message: 'The listener for ana@pc.example.com didn’t let this computer in.' };
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(getAssistantStackLifecycle()).toMatchObject({
+        phase: 'error',
+        errorKind: 'remote',
+        error: 'The listener for ana@pc.example.com didn’t let this computer in.',
+      });
+    });
   });
 });

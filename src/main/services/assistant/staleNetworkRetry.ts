@@ -1,3 +1,4 @@
+import { errorText } from '../../../shared/utils/errorText';
 /**
  * Stopping the stack uses `compose stop`, so its containers outlive the run. If the project's
  * networks are later removed and recreated (`docker network prune`, an engine reset), those
@@ -8,7 +9,7 @@
 const STALE_NETWORK = /network [0-9a-f]{12,64} not found/i;
 
 export function isStaleNetworkError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorText(error);
   return STALE_NETWORK.test(message);
 }
 

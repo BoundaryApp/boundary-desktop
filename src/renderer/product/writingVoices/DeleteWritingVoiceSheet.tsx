@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
+import { errorText, useSheetAction } from '../../components/ui/use-sheet-action';
 import type { WritingVoiceUser, WritingVoiceView } from '../../../shared/types/writingVoices';
 
 const USE_TEXT = { 'chat-replies': 'chat replies', drafts: 'drafts' } as const;
@@ -18,24 +19,28 @@ export const DeleteWritingVoiceSheet: React.FC<{
   onClose: () => void;
   onDeleted: (id: string) => void;
 }> = ({ voice, open, onClose, onDeleted }) => {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useSheetAction();
   const [users, setUsers] = useState<WritingVoiceUser[]>([]);
   const [chats, setChats] = useState(0);
 
   useEffect(() => {
     if (!open) return undefined;
     let live = true;
-    void window.electronAPI.writingVoices.users(voice.id).then((result) => {
-      if (live && 'agents' in result) {
-        setUsers(result.agents);
-        setChats(result.chats ?? 0);
+    window.electronAPI.writingVoices.users(voice.id).then(
+      (result) => {
+        if (live && 'agents' in result) {
+          setUsers(result.agents);
+          setChats(result.chats ?? 0);
+        }
+      },
+      (err: unknown) => {
+        if (live) setError(errorText(err));
       }
-    });
+    );
     return () => {
       live = false;
     };
-  }, [open, voice.id]);
+  }, [open, voice.id, setError]);
   const line = usersLine(users);
   const chatsLine =
     chats === 1
@@ -44,20 +49,15 @@ export const DeleteWritingVoiceSheet: React.FC<{
         ? `${chats} chats that kept this voice go back to their agents' voices.`
         : null;
 
-  const confirm = async () => {
-    setBusy(true);
-    setError(null);
-    try {
+  const confirm = () =>
+    run(async () => {
       const result = await window.electronAPI.writingVoices.delete(voice.id);
       if ('error' in result) setError(result.error);
       else {
         onClose();
         onDeleted(voice.id);
       }
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   return (
     <Sheet

@@ -1,13 +1,8 @@
 import type { MessageBoxOptions } from 'electron';
 import { handle } from './ipc';
+import { onPageGone, type PageEvents } from './services/windows';
 
 type ShowDialog = (options: MessageBoxOptions) => Promise<{ response: number }>;
-
-/** The parts of a renderer's webContents that tell when its page goes away. */
-interface LiveSender {
-  on(event: 'destroyed' | 'render-process-gone', listener: () => void): unknown;
-  on(event: 'did-start-navigation', listener: (details: { isMainFrame?: boolean; isSameDocument?: boolean }) => void): unknown;
-}
 
 /** The parts of the main window the quit dialog needs. */
 export interface QuitWindow {
@@ -22,8 +17,7 @@ export interface QuitWindow {
 let callLive = false;
 let asking = false;
 /** The page that last said a call is on; its going away ends the call. */
-let liveSender: LiveSender | null = null;
-const watched = new WeakSet<LiveSender>();
+let liveSender: PageEvents | null = null;
 
 export function setCallLive(live: boolean): void {
   callLive = live;
@@ -34,29 +28,18 @@ export function isCallLive(): boolean {
   return callLive;
 }
 
-/** Clear the flag when this page closes, crashes or loads another page, since it can't say so itself. */
-function watchSender(sender: LiveSender): void {
-  if (watched.has(sender)) return;
-  watched.add(sender);
-  const gone = () => {
-    if (liveSender === sender) setCallLive(false);
-  };
-  sender.on('destroyed', gone);
-  sender.on('render-process-gone', gone);
-  sender.on('did-start-navigation', (details) => {
-    if (details?.isMainFrame && !details.isSameDocument) gone();
-  });
-}
-
 /** The renderer reports whether a call is on. It sends false then true when switching calls. */
 export function registerCallHandlers(): void {
   handle('calls:live', (event, live: unknown) => {
     if (typeof live !== 'boolean') throw new Error('calls:live takes a boolean.');
     setCallLive(live);
-    const sender = (event as { sender?: LiveSender } | undefined)?.sender;
+    const sender = event.sender;
     if (live && sender) {
       liveSender = sender;
-      watchSender(sender);
+      // Clear the flag when this page closes, crashes or loads another page, since it can't say so itself.
+      onPageGone(sender, () => {
+        if (liveSender === sender) setCallLive(false);
+      });
     }
   });
 }

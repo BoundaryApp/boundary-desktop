@@ -22,10 +22,8 @@ export interface OAuthPkceProviderDefinition {
     codeVerifier: string;
     fetchImpl?: typeof fetch;
   }): Promise<OAuthPkceExchangeResult>;
-  modelListing?: {
-    extraHeaders?: Record<string, string>;
-  };
-  inferenceHeaders?: Record<string, string>;
+  /** Stored on the connection and sent with every request to it: listing, verification, chat and routing. */
+  extraHeaders?: Record<string, string>;
 }
 
 export interface OAuthPkceFlowResult {

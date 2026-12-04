@@ -3,6 +3,7 @@ import type { AssistantStackLifecycleSnapshot } from '../../shared/types/assista
 import { useStackStart } from './assistantStack';
 import { StartupScreen } from './startup/StartupScreen';
 import { startupServices } from './startup/startupModel';
+import { StackLocationErrorActions } from './StackLocationErrorActions';
 
 export interface AssistantStackStartingScreenProps {
   lifecycle: AssistantStackLifecycleSnapshot;
@@ -34,6 +35,7 @@ export const AssistantStackStartingScreen: React.FC<AssistantStackStartingScreen
       error={error}
       onRetry={isError ? () => void start() : undefined}
       retrying={running}
+      errorActions={isError ? <StackLocationErrorActions errorKind={lifecycle.errorKind} /> : undefined}
     />
   );
 };

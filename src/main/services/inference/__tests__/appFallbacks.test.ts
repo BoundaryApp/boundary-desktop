@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { OAUTH_LLM_CAPABILITIES } from '../../../../shared/llmConnectionDefaults';
+import { MANUAL_LLM_CAPABILITIES, OAUTH_LLM_CAPABILITIES } from '../../../../shared/llmConnectionDefaults';
 import {
   clearLlmSlot,
   clearOpenAiConfig,
@@ -98,5 +98,54 @@ describe('app default fallbacks', () => {
     ]);
     expect(result.success).toBe(true);
     expect(getAppFallbacks()).toEqual([{ slot: 'confidential', modelId: 'qwen' }]);
+  });
+
+  describe('catalog slots', () => {
+    const saveHuggingFace = () =>
+      saveLlmConnection({
+        endpointUrl: 'https://router.huggingface.co/v1',
+        apiKey: 'hf-key',
+        modelId: 'm',
+        provider: 'manual',
+        capabilities: MANUAL_LLM_CAPABILITIES,
+        slot: 'provider:huggingface',
+      });
+
+    it('keeps a configured catalog slot as a fallback', async () => {
+      await saveHuggingFace();
+      const result = await setAppFallbacks([{ slot: 'local' }, { slot: 'provider:huggingface' }]);
+      expect(result.success).toBe(true);
+      // local is the app default here, so only the catalog slot is a fallback.
+      expect(getAppFallbacks()).toEqual([{ slot: 'provider:huggingface' }]);
+    });
+
+    it('refuses a catalog slot that is not configured', async () => {
+      const result = await setAppFallbacks([{ slot: 'local' }, { slot: 'provider:huggingface' }]);
+      expect(result).toMatchObject({
+        success: false,
+        error: 'Connect that provider before adding it as a fallback.',
+      });
+      expect(getAppFallbacks()).toEqual([]);
+    });
+
+    it('drops a provider that left the catalog without refusing the save', async () => {
+      await saveHuggingFace();
+      const result = await setAppFallbacks([
+        { slot: 'provider:gone' as never },
+        { slot: 'provider:huggingface' },
+      ]);
+      expect(result.success).toBe(true);
+      expect(getAppFallbacks()).toEqual([{ slot: 'provider:huggingface' }]);
+    });
+
+    it('refuses a fallback whose slot is not a string, as it does an unknown id', async () => {
+      await saveHuggingFace();
+      const result = await setAppFallbacks([{ slot: 42 as never }, { slot: 'provider:huggingface' }]);
+      expect(result).toMatchObject({
+        success: false,
+        error: 'Connect that provider before adding it as a fallback.',
+      });
+      expect(getAppFallbacks()).toEqual([]);
+    });
   });
 });

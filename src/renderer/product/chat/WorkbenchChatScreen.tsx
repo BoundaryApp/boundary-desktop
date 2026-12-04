@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import type { HermesConversationKind } from '../../../shared/types/hermesChat';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesChat';
+import { type HermesConversationKind, BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesChat';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { newestFirst } from '../../../shared/utils/sort';
 import { HermesChatRuntimeProvider } from './HermesChatRuntimeProvider';
@@ -29,12 +28,16 @@ import { ChatRail, railOrder } from './ChatRail';
 import type { CenterMode } from './centerMode';
 import { headKindLine } from './conversationKinds';
 import { useAppCommand } from '../useAppShortcuts';
-import { useCirclesState } from '../circles/useCircles';
-import { useCircleChannels } from '../circles/useCircleChat';
-import { openCircle } from '../circles/circlesNavigation';
+import {
+  useCirclesState,
+  useCircleChannels,
+  openCircle,
+  ShareToCircleSheet,
+  type CircleShareDraft,
+  type CircleShareTarget,
+} from '../circles';
 import { clearProjectOpenRequest, useProjectOpenRequest } from './projectOpenRequest';
-import { useChatOpenRequests } from './chatOpenRequests';
-import { ShareToCircleSheet, type CircleShareDraft, type CircleShareTarget } from './circle/ShareToCircleSheet';
+import { useChatOpenRequests, useChatSendRequests } from './chatOpenRequests';
 import { EmptyProjectSheet } from './EmptyProjectSheet';
 import { MoveProjectSheet } from './MoveProjectSheet';
 import { ProjectPane } from './ProjectPane';
@@ -431,6 +434,7 @@ export const WorkbenchChatScreen: React.FC = () => {
 
   // The desktop panel's ⤢ opens its chat here (ADR 0058 §10).
   useChatOpenRequests((chatId) => void openThread(chatId));
+  useChatSendRequests({ newChat: (projectId, text) => nav.startChatHere(text, projectId), sendIn: nav.sendInChat });
 
   const mentionsPaneActions = {
     onOpenInRoom: (m: Parameters<typeof nav.openMentionInRoom>[0]): void =>

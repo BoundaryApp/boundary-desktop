@@ -2,6 +2,7 @@ import type {
   HermesChatMessage,
   HermesChatRewindRequest,
 } from '../../../../shared/types/hermesChat';
+import { errorText } from '../../../../shared/utils/errorText';
 
 /**
  * Edit and Retry replace a session's history from one user turn onward with
@@ -66,5 +67,5 @@ export function describeRewindError(err: unknown): string {
       : null;
   if (code === 4018 || code === 4030) return REWIND_STALE_MESSAGE;
   if (code === 4004 || code === 4028 || code === 4029) return REWIND_UNSUPPORTED_MESSAGE;
-  return err instanceof Error ? err.message : String(err);
+  return errorText(err);
 }

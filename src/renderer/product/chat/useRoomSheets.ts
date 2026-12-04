@@ -6,7 +6,8 @@ import type {
 } from '../../../shared/types/hermesChat';
 import { newestFirst } from '../../../shared/utils/sort';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
-import { defaultThreadId, type ChatIds, type SameChat } from './useChatIds';
+import type { ChatIds } from './useChatIds';
+import { defaultThreadId, type SameChat } from './useOpenChatIds';
 import type { ChatLists } from './useChatLists';
 
 /**

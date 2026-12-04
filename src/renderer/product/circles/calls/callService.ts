@@ -5,8 +5,11 @@
  * answered, declined or stopped. Media comes from the camera and microphone, asked for only when
  * about to be used.
  */
-import { CALL_ANSWER_MS, CALL_STATE_EVERY_MS, CALL_STUN, type CallState } from '../../../../shared/calls/callMessages';
 import {
+  CALL_ANSWER_MS,
+  CALL_STATE_EVERY_MS,
+  CALL_STUN,
+  type CallState,
   CALL_RING_TOPIC,
   Dialer,
   RingInbox,
@@ -15,14 +18,17 @@ import {
   type CallRingMessage,
   type DialStatus,
   type Ring,
-} from '../../../../shared/calls/callRing';
-import { CallRooms } from '../../../../shared/calls/callRooms';
-import { CallSession, type CallParticipant, type CallTransport, type LinkReport } from '../../../../shared/calls/callSession';
+  CallRooms,
+  CallSession,
+  type CallParticipant,
+  type CallTransport,
+  type LinkReport,
+  type CallPart,
+  Listeners,
+  type CirclesState,
+} from '@boundary/circles/shared';
 import { CallLogger } from './callLogger';
-import type { CallPart } from '../../../../shared/callSignalParts';
-import { Listeners } from '../../../../shared/calls/listeners';
 import { createWebrtcPeer, type WebrtcPeer } from './webrtcPeer';
-import type { CirclesState } from '../../../../shared/types/circles';
 import { fallsBackToDefault } from './deviceFallback';
 
 type Kind = 'audio' | 'video';

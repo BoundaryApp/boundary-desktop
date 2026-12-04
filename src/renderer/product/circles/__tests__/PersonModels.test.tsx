@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CirclesState } from '../../../../shared/types/circles';
+import type { CirclesState } from '../../../../../packages/circles/src/shared/types';
 import type { InferenceChainEntry } from '../../../../shared/types/inferenceChain';
 import type { AppSwitchEvent, InferenceSlotId } from '../../../../shared/types/onboarding';
 import { BO as bo, CIRCLE_KEY as KEY, ME, circleMember, circleOffer, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';

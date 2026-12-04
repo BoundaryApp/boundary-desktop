@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   dataRoot: '',
   compose: vi.fn(),
+  writeHermesEntries: vi.fn(),
   composeWithInput: vi.fn(),
   requestMcp: vi.fn(),
   storeData: {} as Record<string, unknown>,
@@ -50,6 +51,7 @@ vi.mock('../../AssistantStackService', () => ({
   getAssistantStackAccess: () => ({
     compose: h.compose,
     composeWithInput: h.composeWithInput,
+    writeHermesEntries: h.writeHermesEntries,
     dataRoot: h.dataRoot,
   }),
 }));
@@ -88,7 +90,6 @@ import {
 import { serial } from '../calendarCommon';
 import { persistDebugLog } from '../../../../persistDebugLog';
 import { CALDAV_CHANGE_TOOLS, CALDAV_READ_TOOLS } from '../calendarModel';
-import { HERMES_CONFIG_SECRET_ENV } from '../../hermesConfigSetExec';
 
 const PW = 'abcd-efgh-ijkl-mnop';
 const OK_PROBE =
@@ -102,14 +103,11 @@ function envOf(profile: string): string {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
 }
 
-/** The `hermes config set` calls: [profile flag, key, entry JSON from the environment]. */
-function configSets(): Array<{ args: string[]; entry: Record<string, unknown> }> {
-  return h.compose.mock.calls
-    .filter(([args]) => (args as string[]).includes('config'))
-    .map(([args, opts]) => ({
-      args: args as string[],
-      entry: JSON.parse((opts as { env: NodeJS.ProcessEnv }).env[HERMES_CONFIG_SECRET_ENV] as string),
-    }));
+/** The calendar entry writes: profile ('' is the default), key and entry. */
+function configSets(): Array<{ profile: string; key: string; entry: Record<string, unknown> }> {
+  return h.writeHermesEntries.mock.calls.flatMap(([profile, entries]) =>
+    (entries as Array<[string, Record<string, unknown>]>).map(([key, entry]) => ({ profile: profile as string, key, entry }))
+  );
 }
 
 function connect(access: Record<string, 'off' | 'read' | 'change'>) {
@@ -131,6 +129,7 @@ beforeEach(() => {
   // A start kept from an earlier test would skip the `up -d` a test may look for.
   resetCalendarServiceForTests();
   h.compose.mockReset().mockResolvedValue({ stdout: '', stderr: '' });
+  h.writeHermesEntries.mockReset().mockResolvedValue(undefined);
   h.composeWithInput.mockReset().mockResolvedValue({ stdout: OK_PROBE, stderr: '', code: 0 });
   h.events = [];
   h.requestMcp.mockReset().mockImplementation(async (method: string) => {
@@ -174,8 +173,8 @@ describe('connectCalendar', () => {
 
     const sets = configSets();
     expect(sets).toHaveLength(1);
-    expect(sets[0].args).toContain('mcp_servers.calendar-personal');
-    expect(sets[0].args).not.toContain('-p');
+    expect(sets[0].key).toBe('mcp_servers.calendar-personal');
+    expect(sets[0].profile).toBe('');
     expect(sets[0].entry).toMatchObject({ trust: 'untrusted', headers: { 'X-Caldav-Url': 'https://caldav.icloud.com/' } });
     expect(JSON.stringify(sets[0].entry)).not.toContain(PW);
     expect(h.requestMcp).toHaveBeenCalledWith('reload.mcp', { confirm: true });
@@ -196,7 +195,7 @@ describe('connectCalendar', () => {
     await connect({ assistant: 'change', researcher: 'read' });
     const sets = configSets();
     expect(sets).toHaveLength(2);
-    const byProfile = Object.fromEntries(sets.map((s) => [s.args.includes('-p') ? 'researcher' : 'default', s.entry]));
+    const byProfile = Object.fromEntries(sets.map((s) => [s.profile === '' ? 'default' : s.profile, s.entry]));
     expect(byProfile.default).toMatchObject({ trust: 'untrusted', tools: { include: [...CALDAV_READ_TOOLS, ...CALDAV_CHANGE_TOOLS] } });
     expect(byProfile.researcher).toMatchObject({ trust: 'untrusted', tools: { include: [...CALDAV_READ_TOOLS] } });
     expect(envOf('researcher')).toContain(`BOUNDARY_CALENDAR_PERSONAL_PASSWORD=${PW}`);

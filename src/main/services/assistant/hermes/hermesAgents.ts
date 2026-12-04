@@ -43,6 +43,7 @@ import {
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
 import { hasStackCapability, stackCapabilityRefusal } from '../../stackHost/capabilities';
+import { errorText } from '../../../../shared/utils/errorText';
 
 const RESERVED_SLUGS = new Set([
   BUILTIN_ASSISTANT_SLUG,
@@ -173,7 +174,7 @@ export async function listHermesAgents(): Promise<HermesAgentsListResult> {
       success: false,
       agents: listStoredAgents(),
       standingDmByAgent: getStandingDmMap(),
-      error: err instanceof Error ? err.message : String(err),
+      error: errorText(err),
     };
   }
 }
@@ -379,12 +380,22 @@ async function createHermesAgentNow(
   } catch (err) {
     // Still register it: the profile may already exist, or the gateway may lag. Turns route to
     // the profile and surface their own errors.
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorText(err);
     if (!/already|exists/i.test(message)) {
       console.warn('[hermesAgents] profile not created', slug, message);
     }
   }
 
+  await registerNewAgent(agent);
+
+  // No DM yet: the first message sent to the agent starts it and claims it (claimNewSession).
+  // An empty session made now would not be stored by Hermes, so it could not be resumed later.
+  return { success: true, agent };
+}
+
+/** Stores a new agent's record and registry row, then writes its profile's limits and MCP servers. */
+async function registerNewAgent(agent: AgentProfile): Promise<void> {
+  const { slug } = agent;
   upsertStoredAgent(agent);
   await upsertRegistry(agent);
 
@@ -399,10 +410,54 @@ async function createHermesAgentNow(
         err instanceof Error ? err.message : err
       );
     });
+}
 
-  // No DM yet: the first message sent to the agent starts it and claims it (claimNewSession).
-  // An empty session made now would not be stored by Hermes, so it could not be resumed later.
-  return { success: true, agent };
+export type ExportedAgentCreate =
+  | { kind: 'created'; agent: AgentProfile }
+  | { kind: 'exists' }
+  | { kind: 'failed'; error: string };
+
+/**
+ * Creates an agent from a chat history export (ADR 0070 §6) under its exported slug, since the
+ * stack's import matches profiles by name. A slug already taken here means the agent exists, so
+ * nothing is created. Unlike a new agent, the profile must exist before the import runs, so a
+ * gateway error fails the create. Hermes's `profiles.create` makes `profiles/<slug>/` and writes
+ * `soul` before it replies (`tui_gateway/methods_profiles.py`, `hermes_cli/profiles.py`), and
+ * `sessions.sh import` takes a profile to exist when that folder does. Model and toolsets start
+ * at this install's defaults, as for any new agent.
+ */
+export function createHermesAgentFromExport(exported: AgentProfile, soul: string | null): Promise<ExportedAgentCreate> {
+  return createQueue(async () => {
+    const slug = exported.slug;
+    if (RESERVED_SLUGS.has(slug) || exported.builtIn) return { kind: 'failed', error: `“${slug}” is reserved here.` };
+    const taken =
+      (await mergeAgents()).some((a) => a.slug === slug) ||
+      (await getStackFiles().exists('data', `hermes/profiles/${slug}`));
+    if (taken) return { kind: 'exists' };
+    const agent: AgentProfile = {
+      slug,
+      displayName: exported.displayName,
+      handle: exported.handle,
+      role: exported.role,
+      builtIn: false,
+      createdAt: exported.createdAt,
+    };
+    try {
+      const gateway = getHermesGatewaySession();
+      await gateway.ensureConnected();
+      await gateway.createProfile({
+        name: slug,
+        description: agent.role,
+        soul: soul?.trim() ? soul : soulForRole(agent.displayName, agent.role),
+        mirrorCredentials: true,
+      });
+    } catch (err) {
+      const message = errorText(err);
+      if (!/already|exists/i.test(message)) return { kind: 'failed', error: message };
+    }
+    await registerNewAgent(agent);
+    return { kind: 'created', agent };
+  });
 }
 
 /**
@@ -452,7 +507,7 @@ export async function updateHermesAgent(
         if (!ok) error = 'Saved, but Hermes didn’t take all of the change. Try again.';
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorText(err);
       error = `Saved, but Hermes didn’t take the change: ${message}`;
     }
   }

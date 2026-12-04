@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useReducer } from 'react';
-import { isPersonRoom } from '../../../../shared/calls/callRing';
-import type { LiveRoom } from '../../../../shared/calls/callRooms';
+import { isPersonRoom, type LiveRoom } from '@boundary/circles/shared';
 import { getCallService, type Call, type JoinOptions } from './callService';
 
 /**

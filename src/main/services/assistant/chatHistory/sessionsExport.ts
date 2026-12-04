@@ -1,4 +1,4 @@
-import { outcomeText, runAddonScript } from '../../addons/addonScript';
+import { outcomeText, runAddonScript, type AddonScriptOutcome } from '../../addons/addonScript';
 import { SCRIPT_CANCELLED } from '../../stackHost/localScript';
 import type { StackCommands } from '../../stackHost/types';
 
@@ -76,7 +76,15 @@ export async function runSessionsExport(run: SessionsExportRun): Promise<Session
       profiles,
     };
   }
-  if (outcome.kind === 'exited' && (outcome.code === SCRIPT_CANCELLED || run.signal?.aborted)) return { kind: 'cancelled' };
+  return unfinishedOutcome(outcome, run.signal);
+}
+
+/** A `sessions.sh` run that ended without a done line: cancelled, or failed with a named error. */
+export function unfinishedOutcome(
+  outcome: Exclude<AddonScriptOutcome, { kind: 'done' }>,
+  signal: AbortSignal | undefined
+): { kind: 'cancelled' } | { kind: 'failed'; error: string; message: string } {
+  if (outcome.kind === 'exited' && (outcome.code === SCRIPT_CANCELLED || signal?.aborted)) return { kind: 'cancelled' };
   if (outcome.kind === 'error') return { kind: 'failed', error: outcome.error, message: outcome.message };
   return { kind: 'failed', error: 'command_failed', message: outcomeText(outcome) };
 }

@@ -17,7 +17,7 @@ import { scanCss } from './css-spacing.mjs';
 
 /** @type {Record<string, { spacing: number; duplicates: number }>} */
 const allow = {
-  'src/renderer/product/chat/circle/circleChat.css': { spacing: 8, duplicates: 0 },
+  'src/renderer/product/circles/chat/circleChat.css': { spacing: 8, duplicates: 0 },
   'src/renderer/product/chat/workbench.css': { spacing: 97, duplicates: 8 },
   'src/renderer/product/inference/inference.css': { spacing: 21, duplicates: 0 },
   'src/renderer/product/resources.css': { spacing: 9, duplicates: 0 },

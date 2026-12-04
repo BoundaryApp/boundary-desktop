@@ -44,7 +44,7 @@ Out of scope: an attacker who already runs code as the user on the host, and a m
 
 What shipped:
 
-- The model key no longer appears in host argv when Boundary runs `hermes config set`, and errors are redacted (`hermesConfigSetExec.ts`).
+- The model key no longer appears in host argv when Boundary writes Hermes settings, and errors are redacted. Settings now go to Hermes on stdin (`hermesConfigApply.ts`).
 - **Credential prompt.** Hermes's `secret`, `vault.unlock_prompt`, `vault.save_login` and `vault.code` requests show a masked card in the ADR 0006 slot.
   - The value goes renderer → main → WebSocket once and is never logged.
   - The renderer event never carries a value.

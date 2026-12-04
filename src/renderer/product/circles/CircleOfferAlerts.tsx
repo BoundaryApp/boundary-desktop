@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { CircleOfferView, CirclesState } from '../../../shared/types/circles';
+import type { CircleOfferView, CirclesState } from '@boundary/circles/shared';
 import { openInference } from '../inference/inferenceNavigation';
 import { alertsFor, diffOffers, type OfferAlert, type OfferChange } from './offerAlerts';
 import { useCirclesState } from './useCircles';

@@ -1,12 +1,13 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app } from 'electron';
 import { BOUNDARY_ASSISTANT_OVERLAY_FILENAME } from '../../../shared/assistantStackConstants';
+import { expandHome } from '../../expandHome';
 import { persistDebugLog } from '../../persistDebugLog';
 import { readEnvFile } from './stackEnv';
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { errorText } from '../../../shared/utils/errorText';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -82,12 +83,7 @@ function expandAssistantEnvPath(raw: string, projectRoot: string): string {
   if (!trimmed) {
     return resolveAssistantDataRoot(projectRoot);
   }
-  let expanded = trimmed;
-  if (expanded === '~') {
-    expanded = os.homedir();
-  } else if (expanded.startsWith('~/')) {
-    expanded = path.join(os.homedir(), expanded.slice(2));
-  }
+  const expanded = expandHome(trimmed);
   if (path.isAbsolute(expanded)) {
     return path.resolve(expanded);
   }
@@ -281,7 +277,7 @@ export async function removeIncompleteHermesProfiles(
         persistDebugLog('assistant-stack', 'could not remove incomplete Hermes profile', {
           profileDir,
           code: (error as NodeJS.ErrnoException).code,
-          error: error instanceof Error ? error.message : String(error),
+          error: errorText(error),
         });
       }
     }

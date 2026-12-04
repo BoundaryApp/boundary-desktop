@@ -7,6 +7,7 @@ import type { MacCalendarSummary } from '../../../../../shared/types/calendars';
 const h = vi.hoisted(() => ({
   dataRoot: '',
   compose: vi.fn(),
+  writeHermesEntries: vi.fn(),
   requestMcp: vi.fn(),
   helperRequest: vi.fn(),
   log: vi.fn(),
@@ -56,7 +57,7 @@ vi.mock('../../../stackHost/activeStack', async () => {
 
 vi.mock('../../AssistantStackService', () => ({
   isAssistantStackReady: async () => true,
-  getAssistantStackAccess: () => ({ compose: h.compose, composeWithInput: vi.fn(), dataRoot: h.dataRoot }),
+  getAssistantStackAccess: () => ({ compose: h.compose, composeWithInput: vi.fn(), writeHermesEntries: h.writeHermesEntries, dataRoot: h.dataRoot }),
 }));
 
 vi.mock('../../hermes/hermesAgentStore', () => ({
@@ -103,7 +104,6 @@ import { connectCalendar, recheckCalendar, removeCalendar, runDailyCalendarCheck
 import { MAC_TOKEN_ENV, defaultAllowedCalendarIds } from '../calendarModel';
 import { hasCalDavAccounts, type StoredCalendarAccount } from '../calendarStore';
 import { MAC_CHANGE_TOOLS, MAC_READ_TOOLS } from '../macCalendarTools';
-import { HERMES_CONFIG_SECRET_ENV } from '../../hermesConfigSetExec';
 
 /** Synthetic calendars, one of each kind the choose step treats differently. */
 const CALENDARS: MacCalendarSummary[] = [
@@ -126,14 +126,11 @@ function tokenIn(profile: string): string | undefined {
   return new RegExp(`^${MAC_TOKEN_ENV}=([0-9a-f]+)$`, 'm').exec(envOf(profile))?.[1];
 }
 
-/** The `hermes config set` calls: [args, entry JSON from the environment]. */
-function configSets(): Array<{ args: string[]; entry: Record<string, unknown> }> {
-  return h.compose.mock.calls
-    .filter(([args]) => (args as string[]).includes('config'))
-    .map(([args, opts]) => ({
-      args: args as string[],
-      entry: JSON.parse((opts as { env: NodeJS.ProcessEnv }).env[HERMES_CONFIG_SECRET_ENV] as string),
-    }));
+/** The calendar entry writes: profile ('' is the default), key and entry. */
+function configSets(): Array<{ profile: string; key: string; entry: Record<string, unknown> }> {
+  return h.writeHermesEntries.mock.calls.flatMap(([profile, entries]) =>
+    (entries as Array<[string, Record<string, unknown>]>).map(([key, entry]) => ({ profile: profile as string, key, entry }))
+  );
 }
 
 function storedMac(): StoredCalendarAccount | undefined {
@@ -158,6 +155,7 @@ beforeEach(() => {
   h.bridgeRefuses = false;
   h.log.mockReset();
   h.compose.mockReset().mockResolvedValue({ stdout: '', stderr: '' });
+  h.writeHermesEntries.mockReset().mockResolvedValue(undefined);
   h.helperRequest.mockReset().mockImplementation(async (op: string) => {
     if (op === 'status') return { access: h.access };
     if (op === 'requestAccess') {
@@ -235,6 +233,7 @@ describe('connectMacCalendars', () => {
     expect(await connectMac({ assistant: 'read' }, ['cal-gone'])).toEqual({ success: false, error: 'Choose at least one calendar.' });
     expect(storedMac()).toBeUndefined();
     expect(h.compose).not.toHaveBeenCalled();
+    expect(h.writeHermesEntries).not.toHaveBeenCalled();
   });
 
   it('gives each granted agent its own token and entry, and none to agents set to off', async () => {
@@ -255,8 +254,8 @@ describe('connectMacCalendars', () => {
 
     const sets = configSets();
     expect(sets).toHaveLength(2);
-    const byProfile = Object.fromEntries(sets.map((s) => [s.args.includes('-p') ? s.args[s.args.indexOf('-p') + 1] : 'default', s]));
-    expect(byProfile.default.args).toContain('mcp_servers.calendar-mac');
+    const byProfile = Object.fromEntries(sets.map((s) => [s.profile === '' ? 'default' : s.profile, s]));
+    expect(byProfile.default.key).toBe('mcp_servers.calendar-mac');
     expect(byProfile.default.entry).toEqual({
       url: 'http://host.docker.internal:47001/calendar',
       timeout: 60,
@@ -315,10 +314,12 @@ describe('access changes and removal', () => {
   it('saves a new allowed list without touching Hermes', async () => {
     await connectMac({ assistant: 'read' });
     h.compose.mockClear();
+    h.writeHermesEntries.mockClear();
     h.requestMcp.mockClear();
     const result = await setMacCalendars({ allowedCalendarIds: ['cal-bday'] });
     expect(result).toMatchObject({ success: true, account: { allowedCalendarIds: ['cal-bday'] } });
     expect(h.compose).not.toHaveBeenCalled();
+    expect(h.writeHermesEntries).not.toHaveBeenCalled();
     expect(h.requestMcp).not.toHaveBeenCalled();
     expect(await setMacCalendars({ allowedCalendarIds: [] })).toEqual({ success: false, error: 'Choose at least one calendar.' });
     expect(storedMac()?.allowedCalendarIds).toEqual(['cal-bday']);
@@ -361,9 +362,8 @@ describe('access changes and removal', () => {
 
 describe('partial failures', () => {
   it('gives the bridge the tokens agents hold when a later grant fails, and skips the reload', async () => {
-    h.compose.mockImplementation(async (args: string[]) => {
-      if (args.includes('config') && args.includes('researcher')) throw new Error('config set failed');
-      return { stdout: '', stderr: '' };
+    h.writeHermesEntries.mockImplementation(async (profile: string) => {
+      if (profile === 'researcher') throw new Error('Hermes profile “researcher” settings weren’t written');
     });
     const result = await connectMac({ assistant: 'read', researcher: 'read' });
     expect(result.success).toBe(false);
@@ -422,6 +422,7 @@ describe('CalDAV accounts beside the Mac account', () => {
     const result = await setCalendarAccess({ slug: 'personal', access: { assistant: 'read' } });
     expect(result).toMatchObject({ success: false, error: expect.stringMatching(/can’t read this calendar’s password/) });
     expect(h.compose).not.toHaveBeenCalled();
+    expect(h.writeHermesEntries).not.toHaveBeenCalled();
   });
 });
 

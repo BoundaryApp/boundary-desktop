@@ -1,23 +1,9 @@
-// bitwarden-broker, web-browser and bitwarden-signin as stack v0.3.16's docker-compose.yml has
-// them (lines 2392–2418, 2319–2342, 2490–2522 and 2755–2759), trimmed.
-export const V0316_COMPOSE = `services:
+// web-browser, bitwarden-broker and bitwarden-signin as stack v0.3.17's docker-compose.yml has
+// them (lines 2279–2306, 2352–2385, 2450–2480 and 2706–2721), trimmed.
+export const V0317_COMPOSE = `services:
   hermes:
     tmpfs:
       - /tmp
-  bitwarden-broker:
-    profiles: ["bitwarden"]
-    container_name: \${CONTAINER_PREFIX:-}bitwarden-broker
-    # The host user, as email-imap and the Hermes readers of instances/ run:
-    # the store keeps instances/ at 0700, owned by that user.
-    user: "\${HERMES_UID:-1000}:\${HERMES_GID:-1000}"
-    read_only: true
-    tmpfs:
-      - /tmp
-      # The Unix socket for manual unlocks (python3 -m broker.unlock, run with
-      # docker compose exec as the same user). A tmpfs, so its owner follows
-      # HERMES_UID; nothing else mounts it.
-      - /run/bitwarden-sync:mode=0700,uid=\${HERMES_UID:-1000},gid=\${HERMES_GID:-1000}
-    cap_drop: [ALL]
   web-browser:
     profiles: ["web-browser"]
     read_only: true
@@ -31,6 +17,19 @@ export const V0316_COMPOSE = `services:
       - seccomp=./compose/bitwarden-signin/seccomp.json
     environment:
       - WEB_BROWSER_LISTEN=0.0.0.0:9222
+  bitwarden-broker:
+    profiles: ["bitwarden"]
+    container_name: \${CONTAINER_PREFIX:-}bitwarden-broker
+    user: "\${HERMES_UID:-1000}:\${HERMES_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp
+      # The Unix socket for manual unlocks. No uid= or gid=: Podman refuses
+      # both on a service tmpfs (CR 0041).
+      - /run/bitwarden-sync:mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
   bitwarden-signin:
     profiles: ["bitwarden"]
     read_only: true
@@ -56,5 +55,5 @@ volumes:
     driver_opts:
       type: tmpfs
       device: tmpfs
-      o: "uid=\${HERMES_UID:-1000},gid=\${HERMES_GID:-1000},mode=0700,size=1m"
+      o: "mode=1777,size=1m"
 `;

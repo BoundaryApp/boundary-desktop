@@ -1,5 +1,8 @@
 import React from 'react';
 import { AgentBrowserPanel } from './AgentBrowserPanel';
+import { AssistantRestartSection } from './AssistantRestartSection';
+import { ChatHistorySection } from './ChatHistorySection';
+import { StackLocationSection } from './StackLocationSection';
 import { CalendarsPanel } from './CalendarsPanel';
 import { CodingFoldersPanel } from './CodingFoldersPanel';
 import { ComputerAccessPanel } from './ComputerAccessPanel';
@@ -19,6 +22,13 @@ export interface SettingsPanelContext {
 
 /** What each panel tab renders, for both the Settings screen and the sheet. */
 export const SETTINGS_PANELS: Record<SettingsPanelTab, (context: SettingsPanelContext) => React.ReactNode> = {
+  assistant: () => (
+    <>
+      <StackLocationSection />
+      <AssistantRestartSection />
+      <ChatHistorySection />
+    </>
+  ),
   'reply-text': () => <ReplyTextPanel />,
   'writing-voices': ({ request }) => <WritingVoicesPanel startCreating={request.newWritingVoice} />,
   passwords: ({ request }) => <PasswordsLoginsPanel initialAgentSlug={request.agentSlug} />,

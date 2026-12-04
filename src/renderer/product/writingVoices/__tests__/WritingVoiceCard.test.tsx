@@ -187,5 +187,36 @@ describe('WritingVoiceCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
     expect(await screen.findByText("1 chat that kept this voice goes back to its agent's voice.")).toBeTruthy();
   });
-});
 
+  it('shows a thrown save error and is no longer busy', async () => {
+    api.setNeverDoes.mockRejectedValue(new Error('IPC channel closed'));
+    show(view());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('IPC channel closed')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('shows a thrown delete error on the sheet and is no longer busy', async () => {
+    api.users.mockResolvedValue({ success: true, agents: [] });
+    api.delete.mockRejectedValue(new Error('IPC channel closed'));
+    show(view());
+    fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
+    const sheet = screen.getByRole('dialog');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Delete voice' }));
+    expect(await within(sheet).findByText('IPC channel closed')).toBeTruthy();
+    expect((within(sheet).getByRole('button', { name: 'Delete voice' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(onDeleted).not.toHaveBeenCalled();
+  });
+
+  it('shows a thrown users lookup error on the delete sheet and still deletes', async () => {
+    api.users.mockRejectedValue(new Error('IPC channel closed'));
+    api.delete.mockResolvedValue({ success: true });
+    show(view());
+    fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
+    const sheet = screen.getByRole('dialog');
+    expect(await within(sheet).findByText('IPC channel closed')).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Delete voice' }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith('ops'));
+  });
+});

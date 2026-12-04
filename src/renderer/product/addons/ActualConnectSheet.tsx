@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Callout } from '../../components/ui/alert';
 import { Input } from '../../components/ui/input';
 import { Field } from '../../components/ui/field';
@@ -11,6 +11,7 @@ import {
   type ActualAccess,
   type ActualConnectInput,
   type ActualServerBudget,
+  type ActualSignInMethod,
 } from '../../../shared/types/addons';
 import { AccessRadios, ChangeWayLink, STILL_SHEET } from './addonFormParts';
 import { connectErrorText, refreshActual } from './useActual';
@@ -27,6 +28,33 @@ import { ADDON_SLUG_RULE } from './addonCopy';
 // the form, which drops them.
 
 const URL_START = /^https?:\/\/\S+$/;
+
+/** How long the address has to stay still before the sheet asks the server how it signs in. */
+export const SIGN_IN_CHECK_DELAY_MS = 500;
+
+const PASSWORD_HINT =
+  'The password Actual’s login screen asks for on this server. Whoever set up the server chose it the first time they opened it, and everyone who uses the server shares it.';
+const TOKEN_HINT =
+  'Sign in to Actual in your browser, open the developer tools, and under Application → IndexedDB → actual → asyncStorage copy the value of user-token. It isn’t a cookie, and the password you sign in with won’t work here.';
+
+type SignInCheck = ActualSignInMethod | { method: 'checking' } | null;
+
+/** The line under the credential field: what the check found, before the link that switches fields. */
+function signInLine(check: SignInCheck, useToken: boolean): string {
+  if (!check) return '';
+  switch (check.method) {
+    case 'checking':
+      return 'Checking how this server signs in… ';
+    case 'password':
+      return useToken ? 'This server signs in with a password. ' : 'This server signs in with a password, so Boundary needs it. ';
+    case 'openid':
+      return useToken ? 'This server signs in through OpenID, so Boundary needs a session token. ' : 'This server signs in through OpenID. ';
+    case 'header':
+      return useToken ? 'This server signs in through a proxy, so Boundary needs a session token. ' : 'This server signs in through a proxy. ';
+    case 'unknown':
+      return 'Boundary couldn’t check how this server signs in. ';
+  }
+}
 
 export const ACTUAL_ACCESS_HELP: Record<ActualAccess, string> = {
   read: 'Chats get only the read-only tools for this budget.',
@@ -62,6 +90,12 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
   const [server, setServer] = useState(local ? '' : preset.server);
   const [password, setPassword] = useState('');
   const [useToken, setUseToken] = useState(false);
+  // What the server said about its sign-in, and whether the user has overridden the field it picked.
+  const [check, setCheck] = useState<SignInCheck>(null);
+  const [userPicked, setUserPicked] = useState(false);
+  const checkSeq = useRef(0);
+  const userPickedRef = useRef(userPicked);
+  userPickedRef.current = userPicked;
   const [token, setToken] = useState('');
   const [budgets, setBudgets] = useState<ActualServerBudget[] | null>(null);
   const [syncId, setSyncId] = useState(preset.syncId ?? '');
@@ -97,6 +131,30 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
     slugOk &&
     !(exists && !replace) &&
     !(needsEncryption && encryption === '');
+
+  // Ask the server how it signs in once the address stops changing, and show the field that works
+  // there. A stale answer (the address changed since) is dropped. The user's own pick wins until
+  // they change the address.
+  useEffect(() => {
+    const seq = ++checkSeq.current;
+    if (local || !URL_START.test(server)) {
+      setCheck(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setCheck({ method: 'checking' });
+      void window.electronAPI.addons.actual
+        .signInMethod(server)
+        .catch((): ActualSignInMethod => ({ method: 'unknown' }))
+        .then((found) => {
+          if (seq !== checkSeq.current) return;
+          setCheck(found);
+          if (found.method !== 'unknown' && !userPickedRef.current) setUseToken(found.method !== 'password');
+        });
+    }, SIGN_IN_CHECK_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [local, server]);
+  const notSetUp = check !== null && 'setUp' in check && !check.setUp;
 
   const edited = () => {
     setFailure(null);
@@ -211,7 +269,9 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
       <p className="wb-sheet-lede">
         {local
           ? 'The stack signs in to this Mac’s server with the password it generated.'
-          : 'Boundary sends the password to the agent stack, which signs in once and keeps only the session it gets back. Boundary keeps neither.'}
+          : useToken
+            ? 'Boundary sends the session token to the agent stack, which keeps it to sign in. Boundary doesn’t keep it.'
+            : 'Boundary sends the password to the agent stack, which signs in once and keeps only the session it gets back. Boundary keeps neither.'}
       </p>
       {local ? null : (
         <>
@@ -225,6 +285,7 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
               spellCheck={false}
               onChange={(e) => {
                 setServer(e.target.value.trim());
+                setUserPicked(false);
                 credentialsChanged();
               }}
             />
@@ -233,7 +294,7 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
             <Field
               label="Session token"
               htmlFor="actual-connect-token"
-              hint="For a server that signs in through OpenID. Sign in to Actual in your browser, open the developer tools, and under Application → IndexedDB → actual → asyncStorage copy the value of user-token. It isn’t a cookie."
+              hint={TOKEN_HINT}
             >
               <Input
                 id="actual-connect-token"
@@ -250,7 +311,7 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
               />
             </Field>
           ) : (
-            <Field label="Server password" htmlFor="actual-connect-password">
+            <Field label="Server password" htmlFor="actual-connect-password" hint={PASSWORD_HINT}>
               <Input
                 id="actual-connect-password"
                 type="password"
@@ -264,13 +325,20 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
               />
             </Field>
           )}
-          <p className="mb-3 text-xs">
+          {notSetUp ? (
+            <Callout variant="warn" className="mb-3">
+              Nobody has set this server up yet. Open it in your browser and set its password, then come back.
+            </Callout>
+          ) : null}
+          <p className="mb-3 text-xs" aria-live="polite">
+            <span className="text-fg-muted">{signInLine(check, useToken)}</span>
             <button
               type="button"
               className="cursor-pointer text-brand hover:underline"
               disabled={busy !== null}
               onClick={() => {
                 setUseToken(!useToken);
+                setUserPicked(true);
                 credentialsChanged();
               }}
             >

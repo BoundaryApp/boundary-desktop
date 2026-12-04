@@ -66,7 +66,8 @@ const stackGuardAllowed = [
   'src/main/services/assistant/stackDataBackup.ts',
   // The local host's own compose context; its provisioning and host bridge steps check provision
   // and hostCallbacks.
-  'src/main/services/assistant/AssistantStackService.ts',
+  'src/main/services/assistant/stackCompose.ts',
+  'src/main/services/assistant/stackAccess.ts',
   // Tools on this machine: ssh-keygen, the Mac calendar helper, `id -F`, Chrome.
   'src/main/services/assistant/hermesWorkerKey.ts',
   'src/main/services/assistant/calendar/macCalendarHelper.ts',
@@ -82,8 +83,10 @@ const stackGuardAllowed = [
   'src/main/services/assistant/hermes/hermesProjects.ts',
   'src/main/services/assistant/hermes/hermesProjectSources.ts',
   'src/main/services/assistant/hermes/hermesProjectsOverlay.ts',
-  // The export folder a person picks on this machine (Export history checks hostFolders).
+  // The export folder a person picks on this machine (Export and Import history check hostFolders).
   'src/main/services/assistant/chatHistory/chatHistoryExport.ts',
+  'src/main/services/assistant/chatHistory/chatHistoryImport.ts',
+  'src/main/services/assistant/chatHistory/voiceFolders.ts',
   // Reveals SOUL.md in Finder, which needs a path on this machine (checks hostFolders).
   'src/main/services/assistant/hermes/hermesAgents.ts',
   // Sample files a person picks on this machine, and revealing a voice's folder in Finder.
@@ -218,7 +221,7 @@ export default defineConfig([
   },
   {
     // Type information for the code in tsconfig.json, which the rules here and below need.
-    files: ['src/**/*.{ts,tsx}'],
+    files: ['src/**/*.{ts,tsx}', 'packages/*/src/**/*.{ts,tsx}'],
     ignores: testFiles,
     languageOptions: {
       parserOptions: {
@@ -241,7 +244,7 @@ export default defineConfig([
     },
   },
   {
-    files: ['src/**/*.{ts,tsx}'],
+    files: ['src/**/*.{ts,tsx}', 'packages/*/src/**/*.{ts,tsx}'],
     ignores: [...testFiles, ...ipcHelperFiles, ...rawIpcAllowed],
     plugins: { boundary: { rules: { 'no-raw-renderer-send': noRawRendererSend } } },
     rules: {
@@ -262,7 +265,7 @@ export default defineConfig([
     },
   },
   {
-    files: ['src/main/**/*.{ts,tsx}'],
+    files: ['src/main/**/*.{ts,tsx}', 'packages/circles/src/main/**/*.{ts,tsx}'],
     ignores: testFiles,
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',

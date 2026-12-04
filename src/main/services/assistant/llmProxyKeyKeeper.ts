@@ -31,29 +31,13 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let inFlight: Promise<LlmProxyCheck> | null = null;
 
 /**
- * True when the proxy no longer serves what Boundary pushed.
- *
- * A proxy that reports `boot_id` (stack v0.3.0+) says so directly: it restarted, or a route
- * hasn't been pushed since it started. Until one of our pushes has succeeded, a route
- * pushed by someone else may hold another upstream, so that needs a push too.
- *
- * An older proxy is judged from its routes: a URL other than ours, or a missing key when
- * ours has one (a keyless local server never reports a key, so that alone is no reason to
- * push).
+ * True when the proxy no longer serves what Boundary pushed: it restarted, or a route hasn't been
+ * pushed since it started. Until one of our pushes has succeeded, a route pushed by someone else
+ * may hold another upstream, so that needs a push too.
  */
-export function proxyNeedsPush(
-  status: LlmProxyStatus,
-  upstream: LlmProxyUpstream,
-  lastBootId?: string
-): boolean {
-  const routes = [status.chat, status.lightrag];
-  if (status.proxy) {
-    if (!lastBootId || status.proxy.bootId !== lastBootId) return true;
-    return routes.some((route) => route.pushed === false);
-  }
-  return routes.some(
-    (route) => route.url !== upstream.url || (Boolean(upstream.apiKey) && !route.apiKeySet)
-  );
+export function proxyNeedsPush(status: LlmProxyStatus, lastBootId?: string): boolean {
+  if (!lastBootId || status.proxy.bootId !== lastBootId) return true;
+  return !status.chat.pushed || !status.lightrag.pushed;
 }
 
 /**
@@ -76,7 +60,7 @@ export function keepLlmProxyUpstream(
 
 /** Record the proxy process a successful push reached, from the status it returned. */
 export function noteLlmProxyPushed(status: LlmProxyStatus): void {
-  if (state && status.proxy) state.bootId = status.proxy.bootId;
+  if (state) state.bootId = status.proxy.bootId;
 }
 
 export function stopKeepingLlmProxyUpstream(): void {
@@ -102,10 +86,10 @@ async function runCheck(): Promise<LlmProxyCheck> {
   const target = await current?.getTarget();
   if (!current || !target) return 'idle';
   const status = await readLlmProxyStatus(target);
-  if (!status.ok || !('status' in status)) return 'unreachable';
-  if (!proxyNeedsPush(status.status, current.upstream, current.bootId)) return 'ok';
+  if (!('status' in status)) return status.malformed ? 'failed' : 'unreachable';
+  if (!proxyNeedsPush(status.status, current.bootId)) return 'ok';
   const pushed = await pushLlmProxyUpstream(target, current.upstream);
-  if (!pushed.ok || !('status' in pushed)) return 'failed';
+  if (!('status' in pushed)) return 'failed';
   if (state === current) noteLlmProxyPushed(pushed.status);
   return 'repushed';
 }

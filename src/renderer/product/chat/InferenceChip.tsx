@@ -3,11 +3,11 @@ import {
   formatInferenceChipTitle,
   formatInferenceProvenance,
   inferenceMarkLabel,
+  isVisibleChatProvider,
   servingFallback,
   servingPoolTurn,
 } from '../../../shared/inferenceDisplay';
 import type {
-  ChatInferenceProvider,
   PoolServedTurn,
   ResolvedSessionInference,
   SessionInferenceMark,
@@ -16,12 +16,12 @@ import { isConfidentialEntry, type InferenceChainEntry } from '../../../shared/t
 import { useInferenceStatus } from '../../onboarding/inferenceStatus';
 import { CLOUD_INFERENCE_SHORT } from '../cloudInferenceCopy';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
-import { useCirclesState } from '../circles/useCircles';
-import { describeChainEntry, entryIsPrivate, entryKey, type ChainContext } from '../inference/entries';
+import { useCirclesState } from '../circles';
+import { describeChainEntry, entryIsPrivate, entryKey, poolModelName, type ChainContext } from '../inference/entries';
 import { CONFIDENTIAL_COPY } from '../inference/confidentialCopy';
 import { LevelBadge } from '../inference/LevelBadge';
 import { LevelStackSheet } from '../inference/LevelStackSheet';
-import { poolContext, poolModelName, poolTitle, useConfidentialState, usePoolPrivacy } from '../inference/useConfidentialState';
+import { poolContext, poolTitle, useConfidentialState, usePoolPrivacy } from '../inference/useConfidentialState';
 
 /** The stack a chat resolves to, first to last: the supplying level's, never merged (ADR 0033 §1). */
 function resolvedStack(resolved: ResolvedSessionInference | null): InferenceChainEntry[] {
@@ -109,10 +109,10 @@ export const InferenceChip: React.FC<InferenceChipProps> = ({
         : formatInferenceChipTitle(resolved.slot, resolved.modelId);
   // Local's health is probed for this chat; a cloud slot's comes with the status main pushes.
   const primaryHealth =
-    resolved?.slot === 'openrouter'
-      ? status?.slots.openrouter?.health
-      : resolved?.slot === 'local'
-        ? resolved.health
+    resolved?.slot === 'local'
+      ? resolved.health
+      : resolved && isVisibleChatProvider(resolved.slot)
+        ? status?.slots[resolved.slot]?.health
         : undefined;
   const unreachable = primaryHealth === 'unreachable';
   // A restart or a refused send says more about the next turn than the last one's fallback does.
@@ -122,7 +122,7 @@ export const InferenceChip: React.FC<InferenceChipProps> = ({
   const title = fallback
     ? inferenceMarkLabel(fallback)
     : poolTurn
-      ? CONFIDENTIAL_COPY.servedBy(poolModelName(confidential, poolTurn.modelId), poolTurn.providerName)
+      ? CONFIDENTIAL_COPY.servedBy(poolModelName(poolContext(confidential)?.models, poolTurn.modelId), poolTurn.providerName)
       : primaryTitle;
   const provenance = privacyRefused
     ? 'not private, can’t send'
@@ -179,12 +179,12 @@ export const InferenceChip: React.FC<InferenceChipProps> = ({
   // chat's first entry as a provider, so a shared model can only follow it.
   const saveChatStack = async (list: InferenceChainEntry[]): Promise<string | null> => {
     const [first, ...fallbacks] = list;
-    if (!sessionId || !first || first.slot === 'peer' || first.slot === 'confidential') {
-      return 'A chat’s stack starts with Local or OpenRouter.';
+    if (!sessionId || !first || !isVisibleChatProvider(first.slot)) {
+      return 'A chat’s stack starts with Local or a cloud provider.';
     }
     const result = await window.electronAPI.hermesChat.setSessionInference({
       sessionId,
-      provider: first.slot as ChatInferenceProvider,
+      provider: first.slot,
       modelId: first.modelId?.trim() || status?.slots[first.slot]?.modelId || '',
       fallbacks,
     });

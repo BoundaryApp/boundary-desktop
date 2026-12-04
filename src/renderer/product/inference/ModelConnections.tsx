@@ -18,12 +18,15 @@ import {
   useOAuthSignIn,
 } from '../../onboarding/modelConnection';
 import { cloudInferenceNotice, cloudKeyLimitTip } from '../cloudInferenceCopy';
-import { CircleSharingLine } from '../circles/CircleSharingPanel';
-import { useCirclesState } from '../circles/useCircles';
+import { CircleSharingLine, useCirclesState } from '../circles';
 import { Callout, LoadingBlock } from '../../components/ui/alert';
+import { CatalogProviderCard } from './CatalogProviderCard';
 import { ConfidentialProviders } from './ConfidentialProviders';
+import { PROVIDER_CATALOG, catalogSlotId } from '../../../shared/providerCatalog';
 import { RepliesAtOnceRow } from './RepliesAtOnce';
 import { Button } from '../../components/ui/button';
+import { useStackCapability } from '../stackCapabilities';
+import type { StackOwnModel } from '../../../shared/types/stackLocation';
 
 function formatLastSeen(iso?: string): string | null {
   if (!iso) return null;
@@ -69,6 +72,38 @@ function dotClass(slot: LlmSlotStatus | undefined, kind: 'local' | 'openrouter')
 }
 
 /**
+ * What the Local card says when the agent stack runs on another computer: a scan here finds
+ * servers the stack can't reach, and with no model applied the stack uses its own `.env` model.
+ */
+function RemoteStackModelNote({
+  ownModel,
+  boundaryModel,
+  localConnected,
+}: {
+  ownModel: StackOwnModel | null;
+  boundaryModel: boolean;
+  localConnected: boolean;
+}) {
+  const own = boundaryModel
+    ? null
+    : ownModel?.modelId
+      ? `Until you connect a model here, it uses the one set up on that computer: ${ownModel.modelId}${
+          ownModel.endpointUrl ? ` at ${ownModel.endpointUrl}` : ''
+        }.`
+      : 'Until you connect a model here, it uses the model set up on that computer, if any.';
+  return (
+    <div className="wb-inference-empty">
+      <p>
+        {localConnected
+          ? 'Your agent runs on another computer, so it can’t reach this model on this one yet.'
+          : 'Your agent runs on another computer, so it can’t reach Ollama or LM Studio on this one yet.'}
+      </p>
+      {own ? <p>{own}</p> : null}
+    </div>
+  );
+}
+
+/**
  * Where models come from: a runtime on this Mac and OpenRouter, each connected, tested, given its
  * model and disconnected here (settings spec phase 3). Order and fallbacks are the stack's.
  */
@@ -103,6 +138,23 @@ export const ModelConnections: React.FC<{
   const [testBySlot, setTestBySlot] = useState<Partial<Record<InferenceSlotId, string>>>({});
   const { status, error: statusError } = useInferenceStatus();
   const loading = status === null;
+  // A stack on another computer can't reach a model server on this one until reverse forwards
+  // (remote stack plan, phase 6), and answers with its own .env model while Boundary applies none.
+  const stackReachesHere = useStackCapability('hostCallbacks');
+  const [stackOwnModel, setStackOwnModel] = useState<StackOwnModel | null>(null);
+  useEffect(() => {
+    if (stackReachesHere) return;
+    let live = true;
+    void Promise.resolve()
+      .then(() => window.electronAPI.assistantStack.getOwnModel())
+      .then((model) => {
+        if (live) setStackOwnModel(model);
+      })
+      .catch((): void => undefined);
+    return () => {
+      live = false;
+    };
+  }, [stackReachesHere]);
 
   // Follow the saved model when it changes (a save here, or setup), not on every probe answer,
   // so an unsaved pick stays put.
@@ -154,8 +206,15 @@ export const ModelConnections: React.FC<{
       void probe('openrouter');
       void refreshModels('openrouter');
     }
+    for (const entry of PROVIDER_CATALOG) {
+      if (status.slots?.[catalogSlotId(entry.id)]?.configured) void probe(catalogSlotId(entry.id));
+    }
     // Probe once after the first status load.
-  }, [status?.slots.local?.endpointUrl, status?.slots.openrouter?.endpointUrl]);
+  }, [
+    status?.slots.local?.endpointUrl,
+    status?.slots.openrouter?.endpointUrl,
+    PROVIDER_CATALOG.map((entry) => status?.slots?.[catalogSlotId(entry.id)]?.endpointUrl ?? '').join('|'),
+  ]);
 
   const handleScan = async () => {
     setBusy(true);
@@ -403,9 +462,16 @@ export const ModelConnections: React.FC<{
                     <h3>Local</h3>
                     <span className={`wb-inference-pill ${localMeta.tone}`}>{localMeta.label}</span>
                   </div>
-                  {!local ? (
+                  {!stackReachesHere && (
+                    <RemoteStackModelNote
+                      ownModel={stackOwnModel}
+                      boundaryModel={Boolean(status?.configured)}
+                      localConnected={Boolean(local)}
+                    />
+                  )}
+                  {!local && !stackReachesHere ? null : !local ? (
                     <div className="wb-inference-empty">
-                      <p>Finds Ollama and LM Studio on this Mac.</p>
+                      <p>Finds Ollama and LM Studio on this computer.</p>
                       <div className="wb-inference-actions">
                         <Button
                           variant={openrouter ? 'secondary' : 'primary'}
@@ -695,6 +761,15 @@ export const ModelConnections: React.FC<{
                     </>
                   )}
                 </article>
+
+                {PROVIDER_CATALOG.map((entry) => (
+                  <CatalogProviderCard
+                    key={entry.id}
+                    entry={entry}
+                    status={status?.slots?.[catalogSlotId(entry.id)]}
+                    isDefault={status?.appDefault === catalogSlotId(entry.id)}
+                  />
+                ))}
               </div>
           )}
                 {status?.appDefault === 'infrastructure' && infrastructure && (

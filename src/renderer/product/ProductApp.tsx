@@ -9,6 +9,11 @@ import { DESTINATIONS, type ProductDestination } from './destinations';
 import { useAssistantStackLifecycle, useAssistantStackStatus } from './assistantStack';
 import { probeLog } from '../debug/lagProbe';
 import { BugReportLayer } from './bugReport/BugReportLayer';
+import { StackLocationLayer } from './StackLocationLayer';
+import {
+  useStackLocationLayerRequests,
+  type StackLocationLayerRequest,
+} from './stackLocationLayerEvents';
 import { useBugReportRequests } from './bugReport/bugReportEvents';
 
 const SCREEN_NAMES: Record<string, string> = {
@@ -51,6 +56,8 @@ export const ProductApp: React.FC = () => {
   // Help › Report a Bug… works in every state, so the sheet lives here (bug report spec).
   const [reporting, setReporting] = useState(false);
   useBugReportRequests(() => setReporting(true));
+  const [locationLayer, setLocationLayer] = useState<StackLocationLayerRequest | null>(null);
+  useStackLocationLayerRequests(setLocationLayer);
 
   const quitting = lifecycle.phase === 'stopping' || lifecycle.phase === 'stopped';
   const showStarting =
@@ -113,10 +120,15 @@ export const ProductApp: React.FC = () => {
 
   return (
     <>
-      <div className="contents" inert={reporting}>
+      <div className="contents" inert={reporting || locationLayer !== null}>
         {main}
         <AssistantStackQuitOverlay lifecycle={lifecycle} />
       </div>
+      {locationLayer ? (
+        <div className="contents" inert={reporting}>
+          <StackLocationLayer choice={locationLayer.choice} onClose={() => setLocationLayer(null)} />
+        </div>
+      ) : null}
       {reporting ? <BugReportLayer screen={reportScreenName(screen)} onClose={() => setReporting(false)} /> : null}
       {/* Above the start-up screen and the workbench, so notes opened while starting stay up. */}
       <WhatsNewLayer

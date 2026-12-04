@@ -14,6 +14,7 @@ import type { RuntimeProvisionStage } from '../../../shared/types/capability';
 import { persistDebugLog, serializeError, truncateForLog } from '../../persistDebugLog';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { engineSizeMiB } from '../../../shared/engineSizing';
+import { errorText } from '../../../shared/utils/errorText';
 
 const defaultExecFileAsync = promisify(execFile);
 
@@ -286,7 +287,7 @@ export class PodmanMachineService {
       try {
         await this.initMachine(report);
       } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
+        const detail = errorText(error);
         if (/already exists/i.test(detail)) {
           persistDebugLog('podman', 'init reported already exists; starting instead', {
             machineName: this.machineName,
@@ -322,7 +323,7 @@ export class PodmanMachineService {
       try {
         await this.run(['machine', 'start', this.machineName], { timeout: 300_000 });
       } catch (error) {
-        const detail = error instanceof Error ? error.message : String(error);
+        const detail = errorText(error);
         if (await this.freeActiveSlot(detail, report)) {
           await this.run(['machine', 'start', this.machineName], { timeout: 300_000 });
         } else if (/krunkit/i.test(detail)) {
@@ -674,7 +675,7 @@ export class PodmanMachineService {
     }
     throw new ContainerRuntimeUnavailableError(
       `Timed out waiting for Podman machine socket: ${
-        lastError instanceof Error ? lastError.message : String(lastError)
+        errorText(lastError)
       }`
     );
   }

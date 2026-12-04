@@ -255,7 +255,7 @@ export interface TwentyFake {
 
 export interface AddonsFake {
   twenty: TwentyFake;
-  actual: Record<'overview' | 'refresh' | 'serverBudgets' | 'connect' | 'disconnect' | 'setAccess' | 'open' | 'copyPassword', ReturnType<typeof vi.fn>>;
+  actual: Record<'overview' | 'refresh' | 'serverBudgets' | 'signInMethod' | 'connect' | 'disconnect' | 'setAccess' | 'open' | 'copyPassword', ReturnType<typeof vi.fn>>;
   bitwarden: Record<'overview' | 'refresh' | 'connect' | 'disconnect' | 'unlock' | 'lock' | 'sync' | 'onChanged', ReturnType<typeof vi.fn>>;
   /** Sends an overview as main's `addons:bitwarden-changed` would. */
   emitBitwarden: (o: BitwardenOverview) => void;
@@ -326,6 +326,7 @@ export function stubAddons(
     overview: vi.fn(async () => overview),
     refresh: vi.fn(async () => overview),
     serverBudgets: vi.fn(async () => ({ success: true, result: { ok: true, budgets: [] } })),
+    signInMethod: vi.fn(async () => ({ method: 'password', setUp: true })),
     connect: vi.fn(async () => ({ success: true, result: { ok: true, mcp: [] } })),
     disconnect: vi.fn(async () => ({ success: true, result: { ok: true } })),
     setAccess: vi.fn(async () => ({ success: true, result: { ok: true, mcp: [] } })),

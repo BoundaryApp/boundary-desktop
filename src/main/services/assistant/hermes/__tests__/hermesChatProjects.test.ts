@@ -14,7 +14,7 @@ vi.mock('../hermesGatewaySession', () => ({
 
 import {
   getSessionProjectId,
-  migrateSessionInference,
+  moveSessionRecords,
   resetHermesAgentsStoreForTests,
   setSessionProjectIds,
   setStandingDmSessionId,
@@ -218,7 +218,7 @@ describe('chats belong to projects (ADR 0024)', () => {
     it('carries the project and its marks to the new id', () => {
       setSessionProjectIds({ 'runtime-1': 'p-job' });
       moveConversationsToProject({ sessionIds: ['runtime-1'], projectId: 'p-site' });
-      migrateSessionInference('runtime-1', 'stored-1');
+      moveSessionRecords('runtime-1', 'stored-1');
       expect(conversationProjectId('stored-1')).toBe('p-site');
       expect(listConversationProjectMarks('stored-1')).toHaveLength(1);
     });

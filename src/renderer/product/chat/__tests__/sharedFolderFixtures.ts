@@ -1,5 +1,5 @@
 import { CIRCLE_KEY, ME, circleMember, circleSnapshot } from '../../../__tests__/circleFixtures';
-import type { SharedFolderChange, SharedFolderListing, SharedFolderSummary } from '../../../../shared/types/sharedFolders';
+import type { SharedFolderChange, SharedFolderListing, SharedFolderSummary } from '../../../../../packages/circles/src/shared/sharedFolders';
 
 /** Sam's identity key: the Studio admin and the folder's other manager, offline by default. */
 export const SAM = 'bb'.repeat(32);

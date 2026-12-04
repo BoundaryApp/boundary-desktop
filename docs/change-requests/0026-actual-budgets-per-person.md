@@ -1,7 +1,7 @@
 # 0026 · Actual Budget: budgets per person, the credential that signs in, and read-only runs
 
 **Serves:** Actual Budget in the stack (the `budget` and `budget-local` profiles), which Boundary doesn't turn on yet, and later [ADR 0048](../adr/0048-sharing-a-service-with-a-circle.md) when a budget is shared with a Circle.
-**Status:** R1, R2, R4 and R5 merged on the stack's `main` for 0.3.13 · `budget.sh` is the Actual hooks for `addon.sh` (CR 0020) · ended-session fix merged, unreleased · R3 accepted for later, Boundary asks to move it to Wanted (round 8) · round 7 (three follow-ups from Boundary's build) accepted, planned, not built; Boundary keeps its fallbacks until a release has them
+**Status:** R1, R2, R4 and R5 merged on the stack's `main` for 0.3.13 · `budget.sh` is the Actual hooks for `addon.sh` (CR 0020) · ended-session fix merged, unreleased · round 8 accepted, R3 moved to Wanted, Boundary's answers sent under 0044 · round 7 (three follow-ups from Boundary's build) accepted, planned, not built; Boundary keeps its fallbacks until a release has them
 
 ## Background
 
@@ -353,6 +353,8 @@ It checks that the credential opens that budget before writing anything, keeps t
 >
 > **Boundary fallback:** none. Actual stays unshareable until this lands. The gateway's `share`
 > entry for Actual (ADR 0048 §12) is written only after these answers.
+
+> **Stack reply (accepted, waiting on Boundary's answers):** R3 moves to Wanted, and everything agreed in rounds 1 to 3 stays. Expected scope: `ACTUAL_MCP_RO_PORT` and `ACTUAL_MCP_RW_PORT` on `127.0.0.1`, both servers with `--enable-bearer` when either is set, one generated token per server in a mode-600 file; `addon.sh configure actual {"host_ports": true}` picks free ports and writes the tokens, and `enable` applies it, as `local` works; `addon.sh list actual --json` reports each server's host port and token file path; Actual's `share` block with a `share.auth` for the server token ([CR 0044](0044-shareable-addon-instances.md) R1) and `forward` keeping `Mcp-Session-Id` on `GET` and `DELETE`. Token rotation stays Later. The stack plans it once Boundary answers questions 2 and 3 under CR 0044; until then Actual has no `share` block.
 
 ## R4 · List the budgets on a server (Wanted)
 

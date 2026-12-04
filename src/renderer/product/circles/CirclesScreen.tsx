@@ -1,16 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '../../components/ui/button';
-import { CirclePlace } from '../chat/circle/CirclePlace';
-import { JoiningPage } from '../chat/circle/JoiningPage';
-import { StartJoinSheets, type StartJoinSheet } from '../chat/circle/StartJoinSheets';
-import { CirclesMark } from '../chat/circle/CirclesMark';
+import { CirclePlace } from './chat/CirclePlace';
+import { JoiningPage } from './chat/JoiningPage';
+import { StartJoinSheets, type StartJoinSheet } from './chat/StartJoinSheets';
+import { CirclesMark } from './chat/CirclesMark';
 import { requestOpenProject } from '../chat/projectOpenRequest';
 import { CircleAreaHeader } from './CircleAreaHeader';
 import { getCallService } from './calls/callService';
 import { CallView } from './calls/CallView';
 import { closeCallView, useCallViewOpen } from './calls/callViewState';
 import { useCallService } from './calls/useCallService';
-import type { CircleSnapshot } from '../../../shared/types/circles';
+import type { CircleSnapshot } from '@boundary/circles/shared';
 import { CirclesDock } from './CirclesDock';
 import { CirclesRail } from './CirclesRail';
 import {
@@ -26,7 +26,7 @@ import {
 import { useCircleChannels } from './useCircleChat';
 import { useCirclesState } from './useCircles';
 import { useDirectUnread } from './useDirectChat';
-import '../chat/circle/circleChat.css';
+import './chat/circleChat.css';
 
 /** The current call at full size, kept current as the call changes. */
 const CallArea: React.FC<{ circles: CircleSnapshot[] }> = ({ circles }) => {

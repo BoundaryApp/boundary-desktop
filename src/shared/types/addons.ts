@@ -217,6 +217,17 @@ export interface ActualServerInput {
   sessionToken?: string;
 }
 
+/**
+ * How a remote Actual server signs people in, from its unauthenticated `needs-bootstrap` reply.
+ * `password` servers take the shared server password; `openid` and `header` (a sign-in proxy)
+ * servers need a session token copied from the browser. `setUp` is false until someone has opened
+ * the server and set its password. `unknown` covers unreachable servers and replies that aren't
+ * Actual's.
+ */
+export type ActualSignInMethod =
+  | { method: 'password' | 'openid' | 'header'; setUp: boolean }
+  | { method: 'unknown' };
+
 export interface ActualServerBudget {
   syncId: string;
   name: string;

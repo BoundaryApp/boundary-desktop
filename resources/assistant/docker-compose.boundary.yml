@@ -1,7 +1,7 @@
 # Boundary-owned overlay for the pinned sovereign-agent-stack project under
 # userData/assistant-stack/project (see github.com/kaxline/sovereign-agent-stack).
 # Applied as: compose -p boundary-assistant -f docker-compose.yml -f <this>
-#   --profile core --profile rag --profile automation --profile coding --profile db …
+#   --profile core --profile coding --profile db --profile research … (plus add-on profiles)
 # Follows the stack's docs/extending.md. Most of what makes this a second copy comes from
 # the compose environment Boundary passes, not from this file:
 #   CONTAINER_PREFIX=boundary-, IMAGE_PREFIX=boundary-assistant, HERMES_TERMINAL_BACKEND=ssh,
@@ -26,6 +26,11 @@
 #   probes to start-up, but Podman's compat API drops it, so `interval` is the setting that
 #   works on both engines. `retries` is raised with it, so a service gets the same seconds
 #   to recover. Neo4j stays slower because its probe starts a JVM (cypher-shell).
+# - `init: true` on services whose main process runs as PID 1 without a SIGTERM handler
+#   (Python and the opencode binary). PID 1 ignores a signal it doesn't handle, so
+#   `compose stop` waited out its 10-second timeout and killed each of them (exit 137), and
+#   quit took about 32 seconds. The engine's init (tini on Docker, catatonit on Podman) runs
+#   as PID 1 instead and passes SIGTERM on, so they stop in about a second.
 
 services:
   hermes-api-bootstrap:
@@ -49,6 +54,7 @@ services:
       - ${BOUNDARY_ASSISTANT_DATA}/hermes/memories:/opt/data/profiles/api-server/memories
       - ${BOUNDARY_ASSISTANT_DATA}/hermes/memories:/opt/data/profiles/browser/memories
   llm-proxy:
+    init: true
     healthcheck:
       interval: 5s
       retries: 12
@@ -119,6 +125,7 @@ services:
       - ${BOUNDARY_ASSISTANT_DATA}/inputs:/data/shared:ro
 
   opencode:
+    init: true
     healthcheck:
       interval: 5s
       retries: 18
@@ -136,6 +143,7 @@ services:
       retries: 18
 
   search-gate:
+    init: true
     healthcheck:
       interval: 5s
       retries: 18
@@ -151,9 +159,16 @@ services:
       retries: 18
 
   gptr-mcp:
+    init: true
     healthcheck:
       interval: 5s
       retries: 36
+
+  sql-mcp-ro:
+    init: true
+
+  sql-mcp-rw:
+    init: true
 
   opencode-mcp:
     healthcheck:

@@ -22,6 +22,7 @@ import type {
 import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesChat';
 import { BUILTIN_AGENT_FALLBACK } from '../../../../shared/hermesAgentIdentity';
 import { newestFirst } from '../../../../shared/utils/sort';
+import { isVisibleChatProvider } from '../../../../shared/inferenceDisplay';
 import {
   type AssistantStackIdentity,
   activeAssistantStackIdentity,
@@ -348,8 +349,13 @@ export function removeSessionProjectMark(markId: string): void {
   if (changed) store().set('sessionProjectMarks', all);
 }
 
+/**
+ * The chat's override, or null. One naming a provider a chat can't pick, such as one that left
+ * the catalog, reads as none, so the chat follows its project or the app (ADR 0074 §9).
+ */
 export function getSessionInference(sessionId: string): SessionInferenceOverride | null {
-  return store().get('sessionMeta')?.[sessionId]?.inference ?? null;
+  const inference = store().get('sessionMeta')?.[sessionId]?.inference;
+  return inference && isVisibleChatProvider(inference.provider) ? inference : null;
 }
 
 export function setSessionInference(
@@ -433,13 +439,7 @@ export function moveSessionWritingVoice(from: string, to: string): void {
     if (!getSessionWritingVoice(to)) updateSessionMeta(to, { writingVoiceId: kept });
     setSessionWritingVoice(from, null);
   }
-  const marks = { ...(store().get('sessionWritingVoiceMarks') ?? {}) };
-  const fromMarks = marks[from] ?? [];
-  if (fromMarks.length === 0) return;
-  const seen = new Set((marks[to] ?? []).map((m) => m.id));
-  marks[to] = [...(marks[to] ?? []), ...fromMarks.filter((m) => !seen.has(m.id))];
-  delete marks[from];
-  store().set('sessionWritingVoiceMarks', marks);
+  mergeMarks('sessionWritingVoiceMarks', from, to);
 }
 
 /** Sessions that keep `voiceId`, for a delete. */
@@ -559,6 +559,19 @@ export function closeSessionTurnWindow(sessionId: string, startedAt: string, end
 }
 
 /** Moves one session's list under another id, oldest first, keeping the newest `limit`. */
+type MarksKey = 'sessionWritingVoiceMarks' | 'sessionProjectMarks' | 'sessionInferenceMarks';
+
+/** Append `from`'s marks to `to`'s, skipping ids `to` already has, and drop `from`'s list. */
+function mergeMarks(key: MarksKey, from: string, to: string): void {
+  const all = { ...((store().get(key) as Record<string, { id: string }[]> | undefined) ?? {}) };
+  const moving = all[from] ?? [];
+  if (moving.length === 0) return;
+  const seen = new Set((all[to] ?? []).map((m) => m.id));
+  all[to] = [...(all[to] ?? []), ...moving.filter((m) => !seen.has(m.id))];
+  delete all[from];
+  store().set(key, all as never);
+}
+
 function moveSessionList<T>(key: 'poolServedTurns' | 'sessionTurnWindows', fromId: string, toId: string, at: (item: T) => string): void {
   const all = { ...((store().get(key) as Record<string, T[]> | undefined) ?? {}) };
   const from = all[fromId] ?? [];
@@ -712,10 +725,16 @@ function moveFailedChat(fromId: string, toId: string): void {
 
 /**
  * A chat's session id changed (a resume, an offline placeholder replaced): carry what belongs
- * to the chat, not the id. That is its inference override and its project (ADR 0024), with
- * their transcript marks.
+ * to the chat, not the id. Any new per-session record that belongs to the chat moves here.
+ * Today that is:
+ * - the failed-chat record (its turns merge with any already under `toId`)
+ * - the inference override, the project (ADR 0024) and the writing voice, each only when
+ *   `toId` has none of its own (the inference override always wins from `fromId`)
+ * - the writing-voice, project and inference transcript marks
+ * - pool-served turns and turn windows
+ * Speakers and channel posts stay where they are; they have their own ordering rules.
  */
-export function migrateSessionInference(fromId: string, toId: string): void {
+export function moveSessionRecords(fromId: string, toId: string): void {
   if (!fromId || !toId || fromId === toId) return;
   moveFailedChat(fromId, toId);
   const meta = { ...(store().get('sessionMeta') ?? {}) };
@@ -732,34 +751,11 @@ export function migrateSessionInference(fromId: string, toId: string): void {
     };
     store().set('sessionMeta', meta);
   }
-  const voiceMarks = { ...(store().get('sessionWritingVoiceMarks') ?? {}) };
-  const fromVoiceMarks = voiceMarks[fromId] ?? [];
-  if (fromVoiceMarks.length > 0) {
-    const seenVoice = new Set((voiceMarks[toId] ?? []).map((m) => m.id));
-    voiceMarks[toId] = [...(voiceMarks[toId] ?? []), ...fromVoiceMarks.filter((m) => !seenVoice.has(m.id))];
-    delete voiceMarks[fromId];
-    store().set('sessionWritingVoiceMarks', voiceMarks);
-  }
-  const projectMarks = { ...(store().get('sessionProjectMarks') ?? {}) };
-  const fromProjectMarks = projectMarks[fromId] ?? [];
-  if (fromProjectMarks.length > 0) {
-    const seenProject = new Set((projectMarks[toId] ?? []).map((m) => m.id));
-    projectMarks[toId] = [
-      ...(projectMarks[toId] ?? []),
-      ...fromProjectMarks.filter((m) => !seenProject.has(m.id)),
-    ];
-    delete projectMarks[fromId];
-    store().set('sessionProjectMarks', projectMarks);
-  }
+  mergeMarks('sessionWritingVoiceMarks', fromId, toId);
+  mergeMarks('sessionProjectMarks', fromId, toId);
   moveSessionList<PoolServedTurn>('poolServedTurns', fromId, toId, (turn) => turn.at);
   moveSessionList<StoredTurnWindow>('sessionTurnWindows', fromId, toId, (w) => w.startedAt);
-  const marks = { ...(store().get('sessionInferenceMarks') ?? {}) };
-  const fromMarks = marks[fromId] ?? [];
-  if (fromMarks.length === 0) return;
-  const seen = new Set((marks[toId] ?? []).map((m) => m.id));
-  marks[toId] = [...(marks[toId] ?? []), ...fromMarks.filter((m) => !seen.has(m.id))];
-  delete marks[fromId];
-  store().set('sessionInferenceMarks', marks);
+  mergeMarks('sessionInferenceMarks', fromId, toId);
 }
 
 export function listStoredChannels(): ChannelRecord[] {
@@ -960,6 +956,16 @@ export function setRoomVoiceSent(roomKey: string, agentSlug: string, hash: strin
 export function readHermesAgentStoreSnapshot(): HermesAgentsStoreShape {
   ensureBuiltin();
   return structuredClone({ ...STORE_DEFAULTS, ...store().store });
+}
+
+/**
+ * Writes whole keys of the store, for reapplying an import's records (ADR 0070 §8). The caller
+ * builds each value from {@link readHermesAgentStoreSnapshot} with nothing awaited between.
+ */
+export function writeHermesAgentStoreKeys(patch: Partial<HermesAgentsStoreShape>): void {
+  for (const [key, value] of Object.entries(patch) as Array<[keyof HermesAgentsStoreShape, unknown]>) {
+    if (value !== undefined) store().set(key, value as never);
+  }
 }
 
 /** Test helper — wipe store state. */

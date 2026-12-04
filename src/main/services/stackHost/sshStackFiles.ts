@@ -35,7 +35,8 @@ export interface SftpOps {
   rmdir(folder: string): Promise<void>;
 }
 
-function isSftpMissing(error: unknown): boolean {
+/** True for the error SFTP gives for a file or folder that isn’t there. */
+export function isSftpMissing(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   return code === 2 || code === 'ENOENT';
 }

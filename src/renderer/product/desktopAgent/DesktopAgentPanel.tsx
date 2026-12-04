@@ -4,12 +4,13 @@ import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesChat';
 import { Button } from '../../components/ui/button';
 import { useOwnerDocument, useOwnerWindow } from '../../components/ui/ownerDocument';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
-import { useBuiltinName } from '../agentButton/agentActivity';
+import { useBuiltinAgentName } from '../useBuiltinAgentName';
 import { AgentChatPanel } from '../agentPanel/AgentChatPanel';
 import { usePanelChat } from '../agentPanel/agentPanelChat';
+import { useFocusComposer } from '../agentPanel/useFocusComposer';
 import { AgentMark } from '../chat/ConversationMark';
 import { requestChatOpen } from '../chat/chatOpenRequests';
-import { openCircle } from '../circles/circlesNavigation';
+import { openCircle } from '../circles';
 import { dispatchAppCommand } from '../useAppShortcuts';
 import { CirclesPanelTab } from './CirclesPanelTab';
 import {
@@ -84,26 +85,6 @@ function useEscapeClosesPanel(): void {
   }, [doc, win]);
 }
 
-/** Opening puts focus in the composer (§3), once it has drawn. */
-function useFocusComposer(root: React.RefObject<HTMLElement | null>, tab: DesktopPanelTab): void {
-  const win = useOwnerWindow();
-  useEffect(() => {
-    const at = root.current;
-    if (tab !== 'agent' || !at) return undefined;
-    const focus = (): boolean => {
-      const input = at.querySelector<HTMLElement>('textarea:not([aria-hidden])');
-      input?.focus();
-      return Boolean(input);
-    };
-    if (focus()) return undefined;
-    const observer = new (win as Window & typeof globalThis).MutationObserver(() => {
-      if (focus()) observer.disconnect();
-    });
-    observer.observe(at, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [root, tab, win]);
-}
-
 /**
  * The desktop panel (ADR 0058 §6 to §12), drawn into its own window: tabs for the built-in agent
  * and Circles under a bar with the agent's mark and name, ⤢ and ×. It stays open when the user
@@ -111,7 +92,7 @@ function useFocusComposer(root: React.RefObject<HTMLElement | null>, tab: Deskto
  */
 export const DesktopAgentPanel: React.FC = () => {
   const tab = useDesktopPanelTab();
-  const name = useBuiltinName();
+  const name = useBuiltinAgentName();
   const chatId = usePanelChat();
   const root = useRef<HTMLDivElement>(null);
   const onExpand = useCallback((id: string | null) => expand(id), []);
@@ -123,7 +104,7 @@ export const DesktopAgentPanel: React.FC = () => {
     doc.body.classList.add('wb-desktop-panel-doc');
     return () => doc.body.classList.remove('wb-desktop-panel-doc');
   }, [doc]);
-  useFocusComposer(root, tab);
+  useFocusComposer(root, tab === 'agent');
 
   return (
     <Tabs value={tab} onValueChange={(value) => setDesktopPanelTab(value as DesktopPanelTab)} asChild>

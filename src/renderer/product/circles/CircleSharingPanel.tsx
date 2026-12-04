@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { CircleSharing, CircleSnapshot, CirclesState } from '../../../shared/types/circles';
+import type { CircleSharing, CircleSnapshot, CirclesState } from '@boundary/circles/shared';
 import type { InferenceProvidersStatus, ListedModel } from '../../../shared/types/onboarding';
 import { Callout } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';

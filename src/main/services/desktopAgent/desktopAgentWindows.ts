@@ -4,6 +4,7 @@ import {
   DESKTOP_PANEL_WINDOW,
   type AgentButtonCorner,
 } from '../../../shared/types/desktopAgent';
+import type { DesktopAgentStore } from './desktopAgentSetting';
 import { BUTTON_SIZE, nearestScreenSpot, panelBounds, placeButton, type Rect, type ScreenSpot, type SpotDisplay } from './screenSpot';
 
 /**
@@ -31,11 +32,6 @@ export interface DesktopAgentWindow {
   setBounds(bounds: Rect): void;
   getBounds(): Rect;
   on(event: 'closed' | 'resized', listener: () => void): unknown;
-}
-
-interface DesktopAgentStore {
-  get(key: 'desktopAgentSpot' | 'desktopAgentPanelSize' | 'desktopAgentHidden'): unknown;
-  set(key: 'desktopAgentSpot' | 'desktopAgentPanelSize' | 'desktopAgentHidden', value: unknown): void;
 }
 
 interface Screen {
@@ -78,14 +74,15 @@ function placeAgain(): void {
 }
 
 function storedSpot(): ScreenSpot | null {
-  const value = deps?.store.get('desktopAgentSpot') as Partial<ScreenSpot> | undefined;
+  // Stored values can be stale or edited by hand, so check them rather than trust the type.
+  const value: Partial<ScreenSpot> | undefined = deps?.store.get('desktopAgentSpot');
   if (!value || typeof value.displayId !== 'number' || typeof value.along !== 'number') return null;
   if (!['top', 'right', 'bottom', 'left'].includes(value.edge as string)) return null;
   return value as ScreenSpot;
 }
 
 function storedPanelSize(): { width: number; height: number } {
-  const value = deps?.store.get('desktopAgentPanelSize') as { width?: unknown; height?: unknown } | undefined;
+  const value: { width?: unknown; height?: unknown } | undefined = deps?.store.get('desktopAgentPanelSize');
   return typeof value?.width === 'number' && typeof value.height === 'number'
     ? { width: value.width, height: value.height }
     : PANEL_DEFAULT;

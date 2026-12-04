@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { SharedFolderOnMac } from '../../../shared/types/sharedFolders';
+import type { SharedFolderOnMac } from '@boundary/circles/shared';
 import { joinNames } from '../../../shared/utils/format';
 import { folderKey } from './codingFolderView';
 

@@ -162,7 +162,7 @@ export function agentStoreMock(f: ChatSessionFakes) {
     consumeUnconsumedPosted: vi.fn(() => []),
     listChannelPosts: vi.fn(() => []),
     migrateChannelPosts: vi.fn(),
-    migrateSessionInference: vi.fn(),
+    moveSessionRecords: vi.fn(),
     getSessionProjectId: vi.fn(() => 'proj-1'),
     copySessionInference: vi.fn(),
     getSessionBranch: vi.fn(() => null),

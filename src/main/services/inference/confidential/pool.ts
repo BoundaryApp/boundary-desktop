@@ -9,7 +9,12 @@ import {
   type TrustLevel,
   type TurnProfile,
 } from '../../../../shared/types/confidential';
-import type { ConfidentialLiveView, PoolExclusion, PoolRanking } from '../../../../shared/types/confidentialState';
+import type {
+  ConfidentialLiveView,
+  ConfidentialProviderView,
+  PoolExclusion,
+  PoolRanking,
+} from '../../../../shared/types/confidentialState';
 import { effectivePrice, turnCost } from './prices';
 
 /**
@@ -43,6 +48,23 @@ export interface RankPoolInput {
   now: number;
 }
 
+/** A reason in an added provider's live state that keeps it out of the pool. */
+export type LiveProblem = NonNullable<ConfidentialProviderView['problem']>;
+
+/**
+ * The first problem in a provider's live state, for both routing and the Settings card, so a
+ * provider is held out for the same reason it is shown with. Rate limited comes before no
+ * balance: a rate limit clears on its own, and the Settings card showed it first.
+ */
+export function liveProblem(live: ProviderLiveState, now: number): LiveProblem | null {
+  if (live.keyUnavailable) return 'key-unavailable';
+  if (live.rateLimitedUntil !== null && live.rateLimitedUntil > now) return 'rate-limited';
+  if (live.balance !== null && live.balance <= 0) return 'no-balance';
+  if (live.attestation === 'failed') return 'attestation-failed';
+  if (!live.healthy || (live.unhealthyUntil !== null && live.unhealthyUntil > now)) return 'unhealthy';
+  return null;
+}
+
 function exclusion(
   input: RankPoolInput,
   floor: TrustLevel,
@@ -62,12 +84,7 @@ function exclusion(
   if (request.tools && live.toolsWork === false) return 'no-tools';
   if (request.tokens !== undefined && request.tokens > offer.contextLength) return 'context';
   if (!request.inputTypes.every((type) => offer.inputTypes.includes(type))) return 'input-types';
-  if (live.keyUnavailable) return 'key-unavailable';
-  if (live.balance !== null && live.balance <= 0) return 'no-balance';
-  if (live.rateLimitedUntil !== null && live.rateLimitedUntil > now) return 'rate-limited';
-  if (live.attestation === 'failed') return 'attestation-failed';
-  if (!live.healthy || (live.unhealthyUntil !== null && live.unhealthyUntil > now)) return 'unhealthy';
-  return null;
+  return liveProblem(live, now);
 }
 
 export function rankPool(input: RankPoolInput): PoolRanking {

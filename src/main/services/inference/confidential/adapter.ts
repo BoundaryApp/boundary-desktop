@@ -3,7 +3,8 @@ import type { ModelPrice, Precision } from '../../../../shared/types/confidentia
 /**
  * One confidential provider, as the router talks to it (ADR 0047 §2). An adapter encrypts
  * requests, checks the provider's hardware, lists its models, reads the balance and maps the
- * provider's errors to the kinds below. Each provider gets its own; phase 2 has only a fake.
+ * provider's errors to the kinds below. Each provider gets its own: NEAR AI, Prem, Tinfoil and
+ * Privatemode have real adapters, and the other catalog entries use `createDevAdapter`.
  */
 
 export type AdapterFailure =

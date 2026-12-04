@@ -24,6 +24,7 @@ const h = vi.hoisted(() => {
       calendarHelper: step('calendarHelper'),
       experiments: step('experiments'),
       circlesNetwork: step('circlesNetwork'),
+      stackLink: step('stackLink'),
       usedServices: step('usedServices'),
       circles: step('circles'),
       inferenceRouter: step('inferenceRouter'),
@@ -61,16 +62,19 @@ vi.mock('../services/updates/ipcHandlers', () => ({ quitAndInstallUpdate: h.quit
 vi.mock('../services/assistant/AssistantStackService', () => ({
   announceAssistantStackStopping: vi.fn(),
   stopAssistantStack: h.steps.assistantStack,
+  stopStackLink: h.steps.stackLink,
 }));
 vi.mock('../services/assistant/hermes/workloadScheduler', () => ({ withdrawHeldTurnsForQuit: h.steps.heldTurns }));
 vi.mock('../services/hostBridge/hostBridgeService', () => ({ stopHostBridge: h.steps.hostBridge }));
 vi.mock('../services/assistant/calendar/macCalendarHelper', () => ({ stopMacCalendarHelper: h.steps.calendarHelper }));
 vi.mock('../experiments', () => ({ stopExperiments: h.steps.experiments }));
-vi.mock('../services/circles/networkSpike', () => ({ stopCirclesNetworkSpike: h.steps.circlesNetwork }));
-vi.mock('../services/circles/usedServicesRuntime', () => ({
+vi.mock('../../../packages/circles/src/main/networkSpike', () => ({ stopCirclesNetworkSpike: h.steps.circlesNetwork }));
+vi.mock('../../../packages/circles/src/main/usedServicesRuntime', () => ({
   getUsedServices: () => ({ closeAll: h.steps.usedServices }),
 }));
-vi.mock('../services/circles/circlesService', () => ({ stopCircles: h.steps.circles }));
+vi.mock('../../../packages/circles/src/main/circlesService', () => ({ stopCircles: h.steps.circles }));
+// Production code imports Circles through its entry; expose the mocks above through it.
+vi.mock('@boundary/circles/main', async () => ({ ...(await import('../../../packages/circles/src/main/networkSpike')), ...(await import('../../../packages/circles/src/main/usedServicesRuntime')), ...(await import('../../../packages/circles/src/main/circlesService')) }));
 vi.mock('../services/inference/inferenceRouterService', () => ({ stopInferenceRouter: h.steps.inferenceRouter }));
 vi.mock('../services/containerRuntime', () => ({ stopBundledMachineIfStarted: h.steps.bundledMachine }));
 vi.mock('../services/dockerService', () => ({ dockerService: { destroy: h.steps.dockerDestroy } }));
@@ -126,6 +130,7 @@ describe('runQuitTeardown', () => {
       'calendarHelper',
       'experiments',
       'circlesNetwork',
+      'stackLink',
       'usedServices',
       'circles',
       'inferenceRouter',
@@ -133,7 +138,7 @@ describe('runQuitTeardown', () => {
       'bundledMachine',
       'dockerDestroy',
     ]);
-    expect(Object.keys(stepMs)).toHaveLength(12);
+    expect(Object.keys(stepMs)).toHaveLength(13);
   });
 
   it('logs a failed step and still runs the rest', async () => {

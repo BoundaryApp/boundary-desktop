@@ -11,6 +11,7 @@ import { slugify } from '../../../../shared/utils/slug';
 import { hostFolderProject } from './hostFolderProject';
 import { pickSavePath } from '../../saveDialog';
 import { isPathUnder } from '../../hostPaths';
+import { errorText } from '../../../../shared/utils/errorText';
 
 /**
  * Reply extras that touch the host (message-actions spec, Phase 4). These are the
@@ -55,7 +56,7 @@ export async function saveReplyToProject(
     await fs.writeFile(picked, body, 'utf8');
     return { success: true, path: picked };
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : String(err) };
+    return { success: false, error: errorText(err) };
   }
 }
 

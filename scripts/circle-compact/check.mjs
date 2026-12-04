@@ -8,27 +8,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
-import { chromium } from 'playwright';
-import { build, preview } from 'vite';
+import { serveHarness } from '../lib/serveHarness.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const outDir = mkdtempSync(path.join(tmpdir(), 'circle-compact-'));
 const WIDTH = 320;
 
-await build({
-  root,
-  configFile: false,
-  logLevel: 'warn',
-  // The harness bundles no release notes; the alias still has to resolve (ADR 0059).
-  resolve: { alias: { '@release-notes': path.resolve(root, '..', '..', 'src', 'release-notes-empty') } },
-  plugins: [react(), tailwindcss()],
-  define: { __BOUNDARY_APP_NAME__: '""', __BOUNDARY_INSTANCE__: '""', global: 'globalThis' },
-  build: { outDir: path.join(outDir, 'site'), emptyOutDir: true },
-});
-const server = await preview({ root, configFile: false, logLevel: 'warn', build: { outDir: path.join(outDir, 'site') }, preview: { port: 0 } });
-const url = server.resolvedUrls.local[0];
+const { url, browser, close } = await serveHarness({ root, outDir: path.join(outDir, 'site') });
 
 /**
  * Whether the page scrolls sideways, and the elements that pass the viewport's right edge with
@@ -152,7 +138,6 @@ const bubbleContrast = (bubble) => {
   return { fill: ratio(fill, page), text: ratio(rgb(style.color), fill) };
 };
 
-const browser = await chromium.launch();
 let failed = false;
 try {
   for (const theme of ['dark', 'light']) {
@@ -241,7 +226,6 @@ try {
     await page.close();
   }
 } finally {
-  await browser.close();
-  await new Promise((resolve) => server.httpServer.close(resolve));
+  await close();
 }
 process.exit(failed ? 1 : 0);

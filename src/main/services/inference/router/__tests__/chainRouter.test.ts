@@ -94,6 +94,27 @@ describe('chain router', () => {
     expect(fake.calls[0].init.headers).toMatchObject({ Authorization: 'Api-Key bt-key', 'X-Team': 'blue' });
   });
 
+  it('sends a catalog provider its bearer key and the slot’s model', async () => {
+    const huggingFace: RouterChain = {
+      ...chain,
+      entries: [state('provider:huggingface:hf/model', { entry: { slot: 'provider:huggingface' }, private: false })],
+      upstreams: {
+        'provider:huggingface:hf/model': {
+          baseUrl: 'http://hf.test/v1',
+          apiKey: 'hf-key',
+          authScheme: 'bearer',
+          modelId: 'hf/model',
+        },
+      },
+    };
+    const fake = upstreams({ 'hf.test': ok('from hugging face') });
+    await start({ fetchImpl: fake.fetchImpl, getChain: () => huggingFace });
+    const res = await post(userTurn);
+    expect(res.status).toBe(200);
+    expect(fake.calls[0].init.headers).toMatchObject({ Authorization: 'Bearer hf-key' });
+    expect(fake.calls[0].body.model).toBe('hf/model');
+  });
+
   it('refuses requests without the token or with an Origin', async () => {
     await start();
     const url = `http://127.0.0.1:${router!.port}/v1/models`;

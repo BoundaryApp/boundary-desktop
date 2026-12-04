@@ -54,6 +54,18 @@ describe('checkInferenceRoute', () => {
     expect(checkInferenceRoute([{ ...cloud, slot: 'infrastructure' }], trusted).ok).toBe(false);
   });
 
+  it('refuses a catalog provider as a cloud model', () => {
+    const huggingFace: RouteEntry = {
+      slot: 'provider:huggingface',
+      modelId: 'hf/model',
+      endpoint: 'https://router.huggingface.co/v1',
+    };
+    expect(checkInferenceRoute([local, huggingFace], trusted)).toEqual({
+      ok: false,
+      reason: 'Refused because hf/model is a cloud model.',
+    });
+  });
+
   it('refuses a local slot aimed at a remote host or an unreadable endpoint', () => {
     expect(checkInferenceRoute([{ ...local, endpoint: 'https://api.example.com/v1' }], trusted).ok).toBe(false);
     expect(checkInferenceRoute([{ ...local, endpoint: 'not a url' }], trusted).ok).toBe(false);

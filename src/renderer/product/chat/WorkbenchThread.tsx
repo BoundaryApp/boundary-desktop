@@ -69,7 +69,8 @@ import {
   replyTimesKey,
 } from './PoolReplyLine';
 import { CONFIDENTIAL_COPY } from '../inference/confidentialCopy';
-import { poolModelName, useConfidentialState } from '../inference/useConfidentialState';
+import { poolModelName } from '../inference/entries';
+import { poolContext, useConfidentialState } from '../inference/useConfidentialState';
 import { ThreadInterrupts } from './ThreadInterrupts';
 import { MentionMenu } from './MentionMenu';
 import { useLiveTurn } from './useLiveTurn';
@@ -162,6 +163,11 @@ interface WorkbenchThreadProps {
   initialSend?: boolean;
   /** A quote waiting above the composer once (Mentions: Continue in DM, ADR 0023 §6). */
   initialQuote?: string | null;
+  /**
+   * Changes with each hand-off, so one that arrives while this chat is already open still
+   * lands, including the same text twice.
+   */
+  draftKey?: number | null;
   onDraftConsumed?: () => void;
   /** Mentions: Open in #room scrolls to your message with this text, once. */
   focusText?: string | null;
@@ -190,9 +196,10 @@ interface WorkbenchThreadProps {
   /**
    * The agent panel's layout (ADR 0058 §7): no header, since the panel draws its own; no
    * project chip; `placeholder` for the idle composer; Escape left to close the panel rather
-   * than stop a reply; and prompts too wide for 384 pixels opened in the app window.
+   * than stop a reply; and prompts too wide for 384 pixels opened in the app window, by a link
+   * reading `openLabel` when set.
    */
-  compact?: { placeholder: string; onOpenInWindow: () => void } | null;
+  compact?: { placeholder: string; onOpenInWindow: () => void; openLabel?: string } | null;
   /** A chat's name and how to open it, for the held line's links (workload plan Phase 1a). */
   resolveChat?: (sessionId: string) => ChatLink;
 }
@@ -259,6 +266,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   initialDraft = null,
   initialSend = false,
   initialQuote = null,
+  draftKey = null,
   onDraftConsumed,
   focusText = null,
   dmTabs = null,
@@ -451,9 +459,11 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
     [onQuote, activeProject, onShareToCircle, onCheckReply]
   );
 
-  // A branch from a prompt hands the prompt back, unsent. Once per mount: the runtime
-  // for this chat is ready by the time the thread mounts.
+  // A branch from a prompt hands the prompt back, unsent. Once per hand-off: at mount, or
+  // when `draftKey` changes while this chat is open. The runtime for this chat is ready by the
+  // time the thread mounts.
   const draftRef = useRef({ initialDraft, initialSend, initialQuote, onDraftConsumed });
+  draftRef.current = { initialDraft, initialSend, initialQuote, onDraftConsumed };
   useEffect(() => {
     const {
       initialDraft: draft,
@@ -469,7 +479,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
       armSendVoice();
       aui.composer.send();
     }
-  }, [aui, armSendVoice]);
+  }, [aui, armSendVoice, draftKey]);
 
   // Open in #room: once the transcript is in, bring your message into view and mark it.
   // Matched by text, newest first; if it is not found the log stays at the bottom.
@@ -831,7 +841,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
     const lines = new Map<string, PoolReplyLineView>();
     for (const [id, turn] of poolOwners) {
       lines.set(id, {
-        text: CONFIDENTIAL_COPY.servedBy(poolModelName(confidential, turn.modelId), turn.providerName),
+        text: CONFIDENTIAL_COPY.servedBy(poolModelName(poolContext(confidential)?.models, turn.modelId), turn.providerName),
         level: turn.level,
       });
     }
@@ -1013,6 +1023,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
         projects={projects}
         onFollowUp={sendNow}
         onOpenInWindow={compact?.onOpenInWindow}
+        openInWindowLabel={compact?.openLabel}
       />
 
       <div

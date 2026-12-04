@@ -1,5 +1,6 @@
 import { shell } from 'electron';
 import { handleResult } from './ipc';
+import { errorText } from '../shared/utils/errorText';
 
 /** Open `url` in the system browser. Anything but an http(s) URL is refused. */
 export async function openHttpUrlExternally(
@@ -19,7 +20,7 @@ export async function openHttpUrlExternally(
     return { success: true };
   } catch (error) {
     console.error('Error opening URL:', error);
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    return { success: false, error: errorText(error) };
   }
 }
 

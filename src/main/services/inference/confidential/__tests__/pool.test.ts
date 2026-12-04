@@ -7,7 +7,7 @@ import {
   type ModelPrice,
   type PoolSettings,
 } from '../../../../../shared/types/confidential';
-import { choosePoolProvider, rankPool, type ProviderLiveState, type RankPoolInput } from '../pool';
+import { choosePoolProvider, liveProblem, rankPool, type ProviderLiveState, type RankPoolInput } from '../pool';
 
 const NOW = Date.parse('2026-11-08T12:00:00Z');
 
@@ -134,6 +134,15 @@ describe('rankPool', () => {
       'rate-limited'
     );
     expect(serving(rankPool(input({ providers: { ...input().providers, near: liveOk({ rateLimitedUntil: NOW }) } })))).toContain('near');
+  });
+
+  it('gives rate limited before no balance, the same reason the Settings card shows', () => {
+    const both = liveOk({ rateLimitedUntil: NOW + 1, balance: 0 });
+    expect(reason(rankPool(input({ providers: { ...input().providers, near: both } })), 'near')).toBe('rate-limited');
+    expect(liveProblem(both, NOW)).toBe('rate-limited');
+    // Once the rate limit passes, both report the balance.
+    expect(reason(rankPool(input({ providers: { ...input().providers, near: both }, now: NOW + 1 })), 'near')).toBe('no-balance');
+    expect(liveProblem(both, NOW + 1)).toBe('no-balance');
   });
 
   it('excludes a failed attestation and lets unchecked through', () => {

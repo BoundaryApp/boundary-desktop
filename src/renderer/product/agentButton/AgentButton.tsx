@@ -1,9 +1,11 @@
-import React, { useRef, useState } from 'react';
-import { useAgentActivity, useBuiltinName } from './agentActivity';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useAgentActivity } from './agentActivity';
+import { useBuiltinAgentName } from '../useBuiltinAgentName';
 import { ariaShortcut, formatShortcut } from '../../../shared/appCommands';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui/menu';
 import { rendererExperiments } from '../../experiments';
 import { Bubble } from '../chat/ConversationMark';
+import { usePanelChat } from '../agentPanel/agentPanelChat';
 import { WorkingDot } from '../chat/WorkingDot';
 import { isMacPlatform, useAppCommand } from '../useAppShortcuts';
 import {
@@ -15,6 +17,7 @@ import {
   useAgentButtonSpot,
   type AgentButtonEdge,
 } from './agentButtonSpot';
+import { AgentWindow } from './AgentWindow';
 import './agentButton.css';
 
 /** Movement under this many pixels is a click, not a drag (spec decision 3). */
@@ -29,28 +32,45 @@ interface Drag {
 }
 
 /**
- * The built-in agent over every screen but Chat (ADR 0052 §7, agent window spec decisions 1 to 4):
- * a button with the agent's chat mark in the content area's corner. It sits under sheets and
- * menus. Until the floating window lands (spec phase 3), pressing it or ⌘J opens Chat.
+ * The built-in agent over every screen but Chat (ADR 0052 §7–8, agent window spec decisions 1 to
+ * 9): a button with the agent's chat mark in the content area's corner, which opens and closes
+ * the agent window beside it. Both sit under sheets and menus.
  */
-export const AgentButton: React.FC<{ hidden: boolean; onOpen: () => void }> = ({ hidden, onOpen }) => {
+export const AgentButton: React.FC<{ hidden: boolean }> = ({ hidden }) => {
   const spot = useAgentButtonSpot();
-  const name = useBuiltinName();
-  const { running, replied, clear } = useAgentActivity(hidden);
+  const name = useBuiltinAgentName();
+  const [open, setOpen] = useState(false);
+  const chatId = usePanelChat();
+  const showing = open ? chatId : null;
+  const { running, replied, seen } = useAgentActivity(hidden, showing);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [menu, setMenu] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   // A drag ends with a click event; this swallows it.
   const dragged = useRef(false);
 
-  const open = (): void => {
-    clear();
-    onOpen();
+  const close = useCallback((): void => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  }, []);
+  const toggle = (): void => {
+    if (open) close();
+    else setOpen(true);
   };
 
   useAppCommand((command) => {
-    if (command === 'toggle-agent' && !hidden) open();
+    if (command === 'toggle-agent' && !hidden) toggle();
   });
+
+  // Opening a chat in the window clears its reply dot, and only its own (decision 2).
+  useEffect(() => {
+    if (showing) seen(showing);
+  }, [showing, seen]);
+
+  // Chat shows the agent's chats itself, so the window closes there.
+  useEffect(() => {
+    if (hidden) setOpen(false);
+  }, [hidden]);
 
   if (hidden) return null;
 
@@ -100,6 +120,7 @@ export const AgentButton: React.FC<{ hidden: boolean; onOpen: () => void }> = ({
         className={`wb-agent-button${drag?.at ? ' is-dragging' : ''}${Figure ? ' has-figure' : ''}`}
         style={style}
         aria-label={label}
+        aria-expanded={open}
         aria-keyshortcuts={ariaShortcut('toggle-agent', isMac)}
         title={`${label}  ${formatShortcut('toggle-agent', isMac)}`}
         onPointerDown={onPointerDown}
@@ -111,7 +132,7 @@ export const AgentButton: React.FC<{ hidden: boolean; onOpen: () => void }> = ({
             dragged.current = false;
             return;
           }
-          open();
+          toggle();
         }}
         onContextMenu={(event) => {
           event.preventDefault();
@@ -124,6 +145,7 @@ export const AgentButton: React.FC<{ hidden: boolean; onOpen: () => void }> = ({
         {running ? <WorkingDot label={`${name} is working`} className="wb-agent-button-badge" /> : null}
         {replied && !running ? <span className="wb-agent-button-dot" role="img" aria-label={`${name} replied`} /> : null}
       </button>
+      {open ? <AgentWindow name={name} spot={spot} onClose={close} /> : null}
       <Menu open={menu} onOpenChange={setMenu}>
         {/* The menu opens from a right-click on the button, so its trigger is an inert box over
             the button that only places the menu; clicks and keys stay with the button. */}

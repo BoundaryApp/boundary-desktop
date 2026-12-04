@@ -3,13 +3,13 @@ import type { AppSwitchEvent, AppSwitchResult } from '../../shared/types/onboard
 import { createIpcStore, useIpcStore } from '../lib/ipcStore';
 import { takeInferenceStatus } from './inferenceStatus';
 
+// Set while Cancel is on its way to main: a stage already sent mustn't bring the target back.
+let cancelling = false;
+
 /**
  * The app default change running in main, if any. Main owns it and pushes each stage; a change
  * outlives the Settings screen, so coming back to Settings shows it still running.
  */
-// Set while Cancel is on its way to main: a stage already sent mustn't bring the target back.
-let cancelling = false;
-
 const store = createIpcStore<AppSwitchEvent>({
   initial: { appSwitch: null },
   start: (self) => {

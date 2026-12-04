@@ -1,12 +1,12 @@
 import React from 'react';
 import { Button } from '../../components/ui/button';
-import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesChatThreadSummary,
-  HermesProjectRecord,
+import {
+  type AgentProfile,
+  type ChannelRecord,
+  type HermesChatThreadSummary,
+  type HermesProjectRecord,
+  hermesSessionSourceLabel,
 } from '../../../shared/types/hermesChat';
-import { hermesSessionSourceLabel } from '../../../shared/types/hermesChat';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { BuiltinAgentSectionMark, ConversationMark } from './ConversationMark';
 import { ProjectPicker } from './ProjectPicker';
@@ -21,7 +21,7 @@ import {
   useKanbanSnapshot,
   useNowSeconds,
 } from './kanbanActivity';
-import { PlacedCallBar } from '../circles/calls/PlacedCallBar';
+import { PlacedCallBar } from '../circles';
 import { StackCapabilityNote, useStackCapability } from '../stackCapabilities';
 import type { CenterMode } from './centerMode';
 

@@ -1,3 +1,4 @@
+import { errorText } from '../shared/utils/errorText';
 /**
  * Startup smoke check for packaged builds (`BOUNDARY_SMOKE_EXIT=1`). CI launches each package
  * this way: the app exits 0 once the main window's renderer has loaded and mounted something
@@ -56,7 +57,7 @@ export function attachSmokeExit(webContents: SmokeWebContents, deps: SmokeDeps):
         })
         .catch((error: unknown) => {
           finish(1, 'smoke: could not read #root', {
-            error: error instanceof Error ? error.message : String(error),
+            error: errorText(error),
           });
         });
     }, deps.mountDelayMs ?? SMOKE_MOUNT_DELAY_MS);
@@ -65,6 +66,6 @@ export function attachSmokeExit(webContents: SmokeWebContents, deps: SmokeDeps):
 
 /** Startup failed before the window opened. A smoke run must not report that as success. */
 export function failSmokeRun(deps: Pick<SmokeDeps, 'exit' | 'log'>, error: unknown): void {
-  deps.log('smoke: startup failed', { error: error instanceof Error ? error.message : String(error) });
+  deps.log('smoke: startup failed', { error: errorText(error) });
   deps.exit(1);
 }

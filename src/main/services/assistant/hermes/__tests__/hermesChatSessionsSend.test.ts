@@ -15,6 +15,7 @@ import {
   createHermesChat,
   handleHermesChatCancel,
   listHermesChatThreads,
+  openAgentDm,
   resetHermesChatSessionsForTests,
   startHermesChatStream,
 } from '../hermesChatSessions';
@@ -238,6 +239,76 @@ describe("startHermesChatStream with an agent's session", () => {
     createSessionWithSeed.mockResolvedValue('fresh-2');
     await send('dm-dead');
     expect(createSessionWithSeed).toHaveBeenCalledWith({ profile: null, historyBudget: 8000, context: 'VOICE' });
+  });
+
+  // Which gateway and record calls a send makes, in order, so a refactor of how a replacement
+  // session is adopted can't reorder them.
+  const callOrder = (): string[] => {
+    const named: [string, { mock: { invocationCallOrder: number[] } }][] = [
+      ...Object.entries(f.gw.fns).filter(([name]) => name !== 'storedSessionId'),
+      ['setSessionAgentSlug', vi.mocked(store.setSessionAgentSlug)],
+      ['moveSessionRecords', vi.mocked(store.moveSessionRecords)],
+      ['setStandingDmSessionId', vi.mocked(store.setStandingDmSessionId)],
+    ] as never;
+    return named
+      .flatMap(([name, fn]) => fn.mock.invocationCallOrder.map((at) => [at, name] as const))
+      .sort((a, b) => a[0] - b[0])
+      .map(([, name]) => name);
+  };
+
+  it('replaces a placeholder DM on its first send, in a fixed call order', async () => {
+    const dm = await openAgentDm({ agentSlug: 'ana' });
+    const placeholder = dm.thread!.id;
+    vi.mocked(store.getStandingDmSessionId).mockReturnValue(placeholder);
+    vi.clearAllMocks();
+    vi.mocked(store.getStandingDmSessionId).mockReturnValue(placeholder);
+    createSessionWithSeed.mockResolvedValue('fresh-p');
+
+    const result = await send(placeholder);
+    expect(result).toMatchObject({ success: true, sessionId: 'fresh-p' });
+    await vi.waitFor(() => expect(submitPrompt).toHaveBeenCalled());
+
+    expect(resumeSession).not.toHaveBeenCalled();
+    expect(createSessionWithSeed).toHaveBeenCalledWith({ profile: null, historyBudget: 8000, context: null });
+    expect(store.moveSessionRecords).toHaveBeenCalledWith(placeholder, 'fresh-p');
+    expect(store.setStandingDmSessionId).toHaveBeenCalledWith('ana', 'fresh-p');
+    expect(callOrder()).toEqual([
+      'ensureConnected',
+      'createSessionWithSeed',
+      'setSessionAgentSlug',
+      'moveSessionRecords',
+      'setStandingDmSessionId',
+      'ensureConnected',
+      'getMaxTurns',
+      'getTurnLiveness',
+      'applyToolsEnabled',
+      'submitPrompt',
+    ]);
+  });
+
+  it('replaces a DM Hermes never stored, in a fixed call order', async () => {
+    vi.mocked(store.getStandingDmSessionId).mockReturnValue('dm-dead');
+    resumeSession.mockRejectedValue(new Error('session not found'));
+    createSessionWithSeed.mockResolvedValue('fresh-3');
+
+    const result = await send('dm-dead');
+    expect(result).toMatchObject({ success: true, sessionId: 'fresh-3' });
+    await vi.waitFor(() => expect(submitPrompt).toHaveBeenCalled());
+
+    expect(store.moveSessionRecords).toHaveBeenCalledWith('dm-dead', 'fresh-3');
+    expect(callOrder()).toEqual([
+      'ensureConnected',
+      'resumeSession',
+      'createSessionWithSeed',
+      'setSessionAgentSlug',
+      'moveSessionRecords',
+      'setStandingDmSessionId',
+      'ensureConnected',
+      'getMaxTurns',
+      'getTurnLiveness',
+      'applyToolsEnabled',
+      'submitPrompt',
+    ]);
   });
 
   it('starts a first chat with the context', async () => {
@@ -485,7 +556,7 @@ describe('startHermesChatStream inference gate', () => {
       resumeSession.mockRejectedValueOnce(new Error('session not found'));
       const result = await send();
       expect(result).toEqual(expect.objectContaining({ success: true, sessionId: 'sess-again' }));
-      expect(store.migrateSessionInference).toHaveBeenCalledWith('sess-new', 'sess-again');
+      expect(store.moveSessionRecords).toHaveBeenCalledWith('sess-new', 'sess-again');
       await vi.waitFor(() => expect(submitPrompt).toHaveBeenCalledWith('sess-again', 'hello', expect.anything()));
     });
 

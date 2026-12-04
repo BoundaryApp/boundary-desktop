@@ -48,6 +48,14 @@ export interface ExperimentDestination {
   useAttention?: () => boolean;
 }
 
+/** A tab of its own in Settings, after the app's tabs. */
+export interface ExperimentSettingsTab {
+  /** Unique across experiments. The tab's value is `experiment:<id>`. */
+  id: string;
+  label: string;
+  Panel: ComponentType;
+}
+
 /**
  * What a private experiment (one folder under ../experiments, absent from the public
  * repository) adds to the renderer. Read these when rendering, not at module load: an
@@ -75,6 +83,8 @@ export interface RendererExperiment {
   BuiltinAgentPortrait?: ComponentType<BuiltinAgentPortraitProps>;
   /** A section in Settings → General, after Appearance. */
   SettingsSection?: ComponentType;
+  /** Tabs in Settings, after the app's own. */
+  settingsTabs?: ExperimentSettingsTab[];
   /** Drawn over every screen, beside the update card, for cards an experiment must show wherever the user is. */
   Overlay?: ComponentType;
   /** Screens with a button in the icon rail. */
@@ -91,4 +101,8 @@ export const rendererExperiments: RendererExperiment[] = Object.values(modules).
 
 export function experimentDestinations(): ExperimentDestination[] {
   return rendererExperiments.flatMap((experiment) => experiment.destinations ?? []);
+}
+
+export function experimentSettingsTabs(): ExperimentSettingsTab[] {
+  return rendererExperiments.flatMap((experiment) => experiment.settingsTabs ?? []);
 }

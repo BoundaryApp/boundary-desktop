@@ -19,6 +19,7 @@ import type {
 import type { FirstRunFolder } from '../../../../shared/types/setupProgress';
 import { getSlotLlmConnection } from '../../onboarding/OpenAiOnboardingStore';
 import { keepChainFallbacks } from '../../inference/appInferenceChoice';
+import { isVisibleChatProvider } from '../../../../shared/inferenceDisplay';
 import { getProjectEnv, recreateHermesForProjectMounts } from '../AssistantStackService';
 import { resolveAssistantUserContentRoot } from '../assistantPaths';
 import { resolveActiveAssistantRoot } from '../resolveAssistantRoot';
@@ -64,6 +65,7 @@ import { dialogStartFolder, rememberDialogPick } from '../../dialogFolders';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import { stackCapabilityRefusal } from '../../stackHost/capabilities';
 import { hostFolderProject } from './hostFolderProject';
+import { errorText } from '../../../../shared/utils/errorText';
 
 let connecting = false;
 
@@ -145,7 +147,7 @@ async function remountProjectsNow(
     await writeStoredProjectsOverlay(extraRoots);
   } catch (error) {
     await undoProjectRemount(options);
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    return { success: false, error: errorText(error) };
   }
   const projects = listStoredHermesProjects();
   const label =
@@ -231,7 +233,35 @@ async function activateOnGateway(
   }
 }
 
+/**
+ * Activate the project on the gateway, and store the gateway's id when it differs from the
+ * record's (an `fs:` id materializes to a UUID on first activate).
+ */
+async function activateAndRecord(
+  project: HermesProjectRecord
+): Promise<{ hermesProjectId?: string | null; rpcAvailable: boolean }> {
+  const rpc = await activateOnGateway(project);
+  if (rpc.hermesProjectId && rpc.hermesProjectId !== project.hermesProjectId) {
+    project.hermesProjectId = rpc.hermesProjectId;
+    project.updatedAt = new Date().toISOString();
+    upsertStoredHermesProject(project);
+  }
+  return rpc;
+}
+
+/**
+ * Projects are folders bound from this computer, so a stack host without `hostFolders` (an SSH
+ * host) has none to show. The store keeps this computer's projects for when the stack comes
+ * back here, and the renderer shows the capability's sentence where the list would be.
+ */
+function projectsUnavailable(): boolean {
+  return stackCapabilityRefusal('hostFolders') !== null;
+}
+
 export function listResult(extra?: Partial<HermesProjectsListResult>): HermesProjectsListResult {
+  if (projectsUnavailable()) {
+    return { success: true, projects: [], activeId: null, connecting: false };
+  }
   return {
     success: true,
     projects: listStoredHermesProjects(),
@@ -253,6 +283,8 @@ function sameProjects(
 }
 
 export async function listHermesProjects(): Promise<HermesProjectsListResult> {
+  // No stack folder here to place library projects in, and nothing to merge them into.
+  if (projectsUnavailable()) return listResult();
   const stored = listStoredHermesProjects();
   const previousActiveId = getActiveHermesProjectId();
   const dataRoot = resolveDataRoot();
@@ -360,13 +392,7 @@ export async function createHostFolderHermesProject(
     const busy = await codingFoldersBusy();
     if (busy.busy) {
       if (!payload.whenCodingBusy) {
-        return {
-          success: false,
-          error: 'A coding task is running.',
-          codingBusy: busy,
-          projects: listStoredHermesProjects(),
-          activeId: getActiveHermesProjectId(),
-        };
+        return { ...listResult(), success: false, error: 'A coding task is running.', codingBusy: busy };
       }
       waitForTask = payload.whenCodingBusy === 'wait';
     }
@@ -415,13 +441,7 @@ export async function createHostFolderHermesProject(
   if (!mount.success || !project) {
     steps.fail();
     if (coding && project) await finishProjectFolderGrant(project, mount.error ?? 'failed');
-    return {
-      success: false,
-      error: mount.error,
-      projects: listStoredHermesProjects(),
-      activeId: getActiveHermesProjectId(),
-      connecting: false,
-    };
+    return { ...listResult(), success: false, error: mount.error };
   }
   // TS loses the narrowing made inside the callbacks.
   const created: HermesProjectRecord = project;
@@ -437,21 +457,13 @@ export async function createHostFolderHermesProject(
   }
 
   steps.start('open');
-  const rpc = await activateOnGateway(created);
-  if (rpc.hermesProjectId) {
-    created.hermesProjectId = rpc.hermesProjectId;
-    created.updatedAt = new Date().toISOString();
-    upsertStoredHermesProject(created);
-  }
+  const rpc = await activateAndRecord(created);
   steps.done('open');
 
   return {
-    success: true,
+    ...listResult({ rpcAvailable: rpc.rpcAvailable }),
     project: created,
-    projects: listStoredHermesProjects(),
     activeId: created.id,
-    connecting: false,
-    rpcAvailable: rpc.rpcAvailable,
     ...(codingError ? { codingError } : {}),
   };
 }
@@ -494,20 +506,8 @@ export async function createEmptyHermesProject(
   // list, so neither the overlay nor the containers change.
 
   // Do not projects.create — library mkdir is enough; set_active materializes.
-  const rpc = await activateOnGateway(project);
-  if (rpc.hermesProjectId) {
-    project.hermesProjectId = rpc.hermesProjectId;
-    project.updatedAt = new Date().toISOString();
-    upsertStoredHermesProject(project);
-  }
-
-  return {
-    success: true,
-    project,
-    projects: listStoredHermesProjects(),
-    activeId: project.id,
-    rpcAvailable: rpc.rpcAvailable,
-  };
+  const rpc = await activateAndRecord(project);
+  return { ...listResult({ rpcAvailable: rpc.rpcAvailable }), project, activeId: project.id };
 }
 
 /**
@@ -582,14 +582,7 @@ export async function applyFirstRunHermesProjects(
 
   // The first pick goes last, so it ends up as the gateway's active project too.
   for (const project of [...ordered.slice(1), ordered[0]]) {
-    const rpc = await activateOnGateway(project);
-    if (rpc.hermesProjectId && rpc.hermesProjectId !== project.hermesProjectId) {
-      upsertStoredHermesProject({
-        ...project,
-        hermesProjectId: rpc.hermesProjectId,
-        updatedAt: new Date().toISOString(),
-      });
-    }
+    await activateAndRecord(project);
   }
   setActiveHermesProjectId(ordered[0].id);
   return { success: true, activeId: ordered[0].id };
@@ -609,11 +602,7 @@ export async function selectHermesProject(
     } catch {
       /* optional */
     }
-    return {
-      success: true,
-      projects: listStoredHermesProjects(),
-      activeId: null,
-    };
+    return listResult();
   }
 
   const project = getStoredHermesProject(projectId);
@@ -625,20 +614,8 @@ export async function selectHermesProject(
   project.updatedAt = new Date().toISOString();
   upsertStoredHermesProject(project);
 
-  const rpc = await activateOnGateway(project);
-  if (rpc.hermesProjectId && rpc.hermesProjectId !== project.hermesProjectId) {
-    project.hermesProjectId = rpc.hermesProjectId;
-    project.updatedAt = new Date().toISOString();
-    upsertStoredHermesProject(project);
-  }
-
-  return {
-    success: true,
-    project,
-    projects: listStoredHermesProjects(),
-    activeId: project.id,
-    rpcAvailable: rpc.rpcAvailable,
-  };
+  const rpc = await activateAndRecord(project);
+  return { ...listResult({ rpcAvailable: rpc.rpcAvailable }), project, activeId: project.id };
 }
 
 /** The pin's privacy settings, carried wherever the pin is rebuilt. */
@@ -663,7 +640,7 @@ async function normalizeProjectInference(
       },
     };
   }
-  if (pin.mode !== 'local' && pin.mode !== 'openrouter') {
+  if (!isVisibleChatProvider(pin.mode)) {
     return { ok: false, error: 'Invalid inference mode.' };
   }
   const connection = await getSlotLlmConnection(pin.mode);
@@ -709,11 +686,10 @@ export async function patchHermesProject(
   const privacyLocalOnly = payload.inference.privacyLocalOnly ?? project.inference?.privacyLocalOnly;
   if (privacyLocalOnly === true && !wasPrivate && projectTurnRunning(project.id)) {
     return {
+      ...listResult(),
       success: false,
       error: 'A reply in this project is still running. Turn on Private when it finishes.',
       project,
-      projects: listStoredHermesProjects(),
-      activeId: getActiveHermesProjectId(),
     };
   }
   // Allow level B belongs to a private project: leaving it out keeps it, and Private off clears it.
@@ -728,23 +704,12 @@ export async function patchHermesProject(
   });
   // `=== false`, not `!`: without strictNullChecks only the literal compare narrows.
   if (normalized.ok === false) {
-    return {
-      success: false,
-      error: normalized.error,
-      project,
-      projects: listStoredHermesProjects(),
-      activeId: getActiveHermesProjectId(),
-    };
+    return { ...listResult(), success: false, error: normalized.error, project };
   }
   project.inference = normalized.inference;
   project.updatedAt = new Date().toISOString();
   upsertStoredHermesProject(project);
-  return {
-    success: true,
-    project,
-    projects: listStoredHermesProjects(),
-    activeId: getActiveHermesProjectId(),
-  };
+  return { ...listResult(), project };
 }
 
 /** Reset pins that named a disconnected visible provider to inherit. */
@@ -841,20 +806,8 @@ export async function changeHermesProjectFolder(
     await scheduleCodingRemount();
   }
 
-  const rpc = await activateOnGateway(project);
-  if (rpc.hermesProjectId) {
-    project.hermesProjectId = rpc.hermesProjectId;
-    project.updatedAt = new Date().toISOString();
-    upsertStoredHermesProject(project);
-  }
-
-  return {
-    success: true,
-    project,
-    projects: listStoredHermesProjects(),
-    activeId: project.id,
-    rpcAvailable: rpc.rpcAvailable,
-  };
+  const rpc = await activateAndRecord(project);
+  return { ...listResult({ rpcAvailable: rpc.rpcAvailable }), project, activeId: project.id };
 }
 
 export async function revealHermesProjectInFinder(
@@ -884,7 +837,7 @@ export async function completeHermesPath(
     return {
       success: false,
       items: [],
-      error: err instanceof Error ? err.message : String(err),
+      error: errorText(err),
     };
   }
 }

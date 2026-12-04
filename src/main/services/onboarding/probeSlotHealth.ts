@@ -69,7 +69,9 @@ export async function probeSlotHealth(slot: InferenceSlotId): Promise<ProbeSlotH
     extraHeaders: material.extraHeaders,
   });
   if (!listed.success) {
-    const health = listed.error?.includes('HTTP 401') ? 'unauthorized' : 'unreachable';
+    // 401 and 403 mean the key was refused. Anything else, 402 included, reads as unreachable.
+    const health: LlmSlotHealth =
+      listed.httpStatus === 401 || listed.httpStatus === 403 ? 'unauthorized' : 'unreachable';
     return {
       success: true,
       health,

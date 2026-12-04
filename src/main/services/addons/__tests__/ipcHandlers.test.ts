@@ -35,6 +35,7 @@ const h = vi.hoisted(() => ({
   open: vi.fn(async (_url: string) => undefined),
   link: vi.fn(async (_deps: unknown) => ({ url: 'http://localhost:3000/verify?loginToken=TOK', signedIn: true }) as { url: string; signedIn: boolean; warning?: string }),
   copy: vi.fn((_deps: unknown) => true),
+  plain: vi.fn(async (_script: string, _args: string[], _opts: unknown) => ({ code: 0, stdout: '', stderrTail: [] })),
   debugLog: vi.fn((_area: string, _message: string, _data?: Record<string, unknown>) => undefined),
   email: {
     saveAccount: vi.fn(async (_input: unknown) => ({ ok: true }) as unknown),
@@ -80,6 +81,10 @@ vi.mock('../../stackHost/activeStack', async () => {
     stackFilesAt: (stackRoot: string) => localStackFiles({ stackRoot, userContentRoot: () => `${stackRoot}/data` }),
   };
 });
+vi.mock('../stackScripts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../stackScripts')>()),
+  runPlainOnStack: (script: string, args: string[], opts: unknown) => h.plain(script, args, opts),
+}));
 vi.mock('../emailRuntime', () => ({ getEmailService: () => h.email }));
 vi.mock('../twentyService', () => ({ getTwentyService: () => h.twenty }));
 vi.mock('../addonCatalog', async (importOriginal) => ({
@@ -570,9 +575,16 @@ describe('addon handlers', () => {
   it('opens Twenty at the login link without returning it', async () => {
     const result = await call('addons:twenty-open');
     expect(result).toEqual({ success: true });
-    expect(h.link).toHaveBeenCalledWith({ root: '/stack', port: 3456, endpoints: expect.anything(), files: expect.anything() });
+    expect(h.link).toHaveBeenCalledWith({ runCrm: expect.any(Function), port: 3456, endpoints: expect.anything(), files: expect.anything() });
     expect(h.open).toHaveBeenCalledWith('http://localhost:3000/verify?loginToken=TOK');
     expect(JSON.stringify(result)).not.toContain('TOK');
+  });
+
+  it('asks the stack for the link with crm.sh on the active stack host', async () => {
+    await call('addons:twenty-open');
+    const { runCrm } = h.link.mock.calls.at(-1)![0] as { runCrm: (a: string[], o: { timeoutMs: number }) => Promise<unknown> };
+    await runCrm(['login-link', '--slug', 'main'], { timeoutMs: 60_000 });
+    expect(h.plain).toHaveBeenCalledWith('crm.sh', ['login-link', '--slug', 'main'], { timeoutMs: 60_000 });
   });
 
   it('passes the sign-in warning on', async () => {
@@ -583,13 +595,13 @@ describe('addon handlers', () => {
   it('logs whether the open signed in and why not, without the link, token or password', async () => {
     h.debugLog.mockClear();
     await call('addons:twenty-open');
-    h.link.mockResolvedValueOnce({ url: 'http://localhost:3000/', signedIn: false, warning: 'W', reason: 'down' } as never);
+    h.link.mockResolvedValueOnce({ url: 'http://localhost:3000/', signedIn: false, warning: 'W', reason: 'failed' } as never);
     await call('addons:twenty-open');
     h.open.mockRejectedValueOnce(new Error('Failed to open http://localhost:3000/verify?loginToken=TOK'));
     await call('addons:twenty-open');
     expect(h.debugLog.mock.calls).toEqual([
       ['addons', 'twenty open', { signedIn: true, warning: null, opened: true }],
-      ['addons', 'twenty open', { signedIn: false, warning: 'down', opened: true }],
+      ['addons', 'twenty open', { signedIn: false, warning: 'failed', opened: true }],
       ['addons', 'twenty open', { signedIn: true, warning: null, opened: false }],
     ]);
     const logged = JSON.stringify(h.debugLog.mock.calls);

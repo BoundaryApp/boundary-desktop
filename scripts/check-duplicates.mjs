@@ -20,10 +20,6 @@ const allow = [
     reason: 'The test, connect and replace-password handlers check the same fields and report a partial save the same way, with different steps between.',
   },
   {
-    files: ['src/main/services/assistant/hermes/hermesChatSessions.ts'],
-    reason: 'startHermesChatStream replaces an unsaved DM with a new session in two branches that drop different ids and title it differently.',
-  },
-  {
     files: ['src/main/services/assistant/hermes/hermesProjects.ts'],
     reason: 'Project actions end by activating on the gateway and listing projects, varying in the connecting flag and when the id is written; two check the host folder the same way.',
   },
@@ -38,6 +34,18 @@ const allow = [
   {
     files: ['src/renderer/product/chat/EmptyProjectSheet.tsx', 'src/renderer/product/chat/NewProjectSheet.tsx'],
     reason: 'Both new-project sheets repeat the Create and Cancel actions and the name field.',
+  },
+  {
+    files: ['packages/circles/src/shared/utils.ts', 'src/shared/utils/localDay.ts'],
+    reason: 'The Circles package imports nothing from the app (ADR 0071 point 11); a few-line helper is copied.',
+  },
+  {
+    files: ['packages/circles/src/shared/utils.ts', 'src/shared/utils/serialQueue.ts'],
+    reason: 'The Circles package imports nothing from the app (ADR 0071 point 11); a few-line helper is copied.',
+  },
+  {
+    files: ['packages/circles/src/shared/utils.ts', 'src/shared/utils/slug.ts'],
+    reason: 'The Circles package imports nothing from the app (ADR 0071 point 11); a few-line helper is copied.',
   },
 ];
 

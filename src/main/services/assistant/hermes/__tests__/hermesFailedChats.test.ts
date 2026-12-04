@@ -61,6 +61,7 @@ vi.mock('../hermesSessionsChanged', () => ({
   broadcastSessionsChanged: vi.fn(),
   broadcastInferenceNoted: vi.fn(),
   onHermesSessionsChanged: vi.fn(),
+  onInferenceNoted: vi.fn(),
 }));
 
 import {
@@ -73,7 +74,7 @@ import {
 import {
   addFailedTurn,
   getFailedChat,
-  migrateSessionInference,
+  moveSessionRecords,
   replaceFailedTurn,
   resetHermesAgentsStoreForTests,
   setStoredSessionAlias,
@@ -157,7 +158,7 @@ describe('the failed-chat record', () => {
   it('follows a session id swap, and the chat is no longer local', () => {
     addFailedTurn('old', { ...chat, local: true }, { text: 'One', ...failure, at: 'a' });
     addFailedTurn('new', chat, { text: 'Two', ...failure, at: 'b' });
-    migrateSessionInference('old', 'new');
+    moveSessionRecords('old', 'new');
     expect(getFailedChat('old')).toBeNull();
     expect(getFailedChat('new')?.turns.map((t) => t.text)).toEqual(['One', 'Two']);
     expect(getFailedChat('new')?.local).toBeUndefined();
@@ -166,7 +167,7 @@ describe('the failed-chat record', () => {
   it('stays put when both ids name one stored session', () => {
     setStoredSessionAlias('run-2', 'stored-2');
     addFailedTurn('stored-2', chat, { text: 'One', ...failure, at: 'a' });
-    migrateSessionInference('stored-2', 'run-2');
+    moveSessionRecords('stored-2', 'run-2');
     expect(getFailedChat('stored-2')?.turns).toHaveLength(1);
   });
 });

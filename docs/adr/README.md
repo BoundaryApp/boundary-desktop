@@ -14,7 +14,8 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  │    │         └── 0017 Project inference pin and resolve order
  │    │              └── 0033 Inference chains and a host-side router (amends 0016 §4)
  │    │                   ├── 0035 Turn admission and a model gate in the router (proposed, would amend 0033 §5–6)
- │    │                   └── 0047 Confidential providers in pools, routed by expected cost (proposed, would amend 0033 §2, §4–7)
+ │    │                   ├── 0047 Confidential providers in pools, routed by expected cost (proposed, would amend 0033 §2, §4–7)
+ │    │                   └── 0074 A slot for each catalog provider (proposed, would amend 0015 §1, 0033 §1, §4)
  │    ├── 0003 Workbench chrome (A + B affordances + light theme)
  │    │    ├── 0013 Project sources inspector (H + I)
     │    │    └── 0028 Coding folders (L)
@@ -55,6 +56,7 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  │    └── 0065 The browser relay has a second client for the credential backend (proposed, amends 0027)
  ├── 0031 Checks on the stack contract and on drift
  │    ├── 0062 The stack runs on a stack host, local or reached over SSH (proposed)
+ │    │    └── 0073 Folders on a remote stack: file tools for sources, a synced copy for coding (proposed)
  │    └── 0071 Import boundaries between areas (proposed)
  ├── 0046 Long-running actions can be cancelled or undone
  │    └── 0055 The container engine is sized to what is turned on (proposed)
@@ -64,6 +66,7 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
       │     └── 0039 Shared models that can't serve (amends 0034 §3, 0036 §5)
       ├── 0038 Changing Circle operations after release
       ├── 0048 Sharing a service with a Circle (proposed)
+      │     └── 0072 Sharing a connected instance with a Circle (proposed, would amend 0048 §5, §10, §12)
       ├── 0049 Shared folders: a folder replicated to every member of a Circle (proposed)
       └── 0042 Circle chats: channels in the Circle's log at format 2, each Circle a place in the chat (proposed)
           ├── 0043 Circles live in the chat, models live in Inference (proposed)
@@ -150,6 +153,9 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
 | [0069](0069-inspector-closed-by-default.md) | Proposed | The inspector starts closed and opens on request |
 | [0070](0070-moving-chat-history-between-installs.md) | Proposed | Moving chat history between installs |
 | [0071](0071-import-boundaries-between-areas.md) | Proposed | Import boundaries between areas |
+| [0072](0072-sharing-connected-instances.md) | Proposed · would amend 0048 §5, §10, §12 | Sharing a connected instance with a Circle |
+| [0073](0073-folders-on-a-remote-stack.md) | Proposed | Folders on a remote stack: file tools for sources, a synced copy for coding |
+| [0074](0074-a-slot-for-each-catalog-provider.md) | Proposed · would amend 0015 §1, 0033 §1, §4 | A slot for each catalog provider |
 
 ## Host bridge research
 

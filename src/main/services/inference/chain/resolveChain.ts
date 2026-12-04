@@ -1,12 +1,13 @@
+import type { PeerModelRef } from '@boundary/circles/shared';
 import type { InferenceSlotId } from '../../../../shared/types/onboarding';
 import { chainEntryKey } from '../../../../shared/inferenceChainKey';
+import { isStoredSlotId } from '../../../../shared/inferenceSlots';
 import type {
   InferenceChain,
   InferenceChainEntry,
   InferenceChainEntryState,
   InferenceChainLevels,
   InferenceChainStaleReason,
-  PeerModelRef,
   PickedInferenceChain,
 } from '../../../../shared/types/inferenceChain';
 import type { PoolStatus } from '../confidential/confidentialService';
@@ -61,7 +62,8 @@ function staleReason(
 ): InferenceChainStaleReason | null {
   if (entry.slot === 'confidential') return poolStatusOf(entry, facts)?.serves ? null : 'pool-no-provider';
   if (entry.slot !== 'peer') {
-    return facts.slotConfigured(entry.slot) ? null : 'slot-not-configured';
+    // A provider that left the catalog has no slot, whatever the store holds (ADR 0074 §9).
+    return isStoredSlotId(entry.slot) && facts.slotConfigured(entry.slot) ? null : 'slot-not-configured';
   }
   if (!entry.peer || !facts.circleJoined(entry.peer.circleId)) return 'left-circle';
   const offer = facts.peerOffer(entry.peer);

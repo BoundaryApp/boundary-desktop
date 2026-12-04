@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { formatInferenceChipTitle } from '../../../shared/inferenceDisplay';
+import { formatInferenceChipTitle, isVisibleChatProvider } from '../../../shared/inferenceDisplay';
 import type {
   HermesProjectRecord,
   HermesProjectRemoveResult,
@@ -8,7 +8,7 @@ import type {
   ProjectInferencePin,
 } from '../../../shared/types/hermesChat';
 import { useInferenceStatus } from '../../onboarding/inferenceStatus';
-import { useCirclesState } from '../circles/useCircles';
+import { useCirclesState } from '../circles';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
 import { describeChainEntry, entryIsPrivate, entryKey, type ChainContext } from '../inference/entries';
 import { LevelStackSheet } from '../inference/LevelStackSheet';
@@ -315,8 +315,8 @@ export const ProjectSourcesRail: React.FC<ProjectSourcesRailProps> = ({
   // shared model can only follow one (LevelStackSheet refuses that order before it gets here).
   const saveProjectStack = async (list: InferenceChainEntry[]): Promise<string | null> => {
     const [first, ...fallbacks] = list;
-    if (!first || (first.slot !== 'local' && first.slot !== 'openrouter')) {
-      return 'A project’s stack starts with Local or OpenRouter.';
+    if (!first || !isVisibleChatProvider(first.slot)) {
+      return 'A project’s stack starts with Local or a cloud provider.';
     }
     return applyPin({
       mode: first.slot,

@@ -1,13 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper, type Stats } from 'ssh2';
+import type { ReverseForwardConnection } from './sshReverseForwards';
 import type { SshExec } from './sshStackCommands';
 import type { SftpOps, SftpStat } from './sshStackFiles';
 
-/** Where and how to reach a stack host (remote stack plan, phase 4). */
-export interface SshTarget {
-  host: string;
-  port?: number;
+/** How to sign in to a stack host (remote stack plan, phase 4). */
+export interface SshSignIn {
   username: string;
   /** A private key in OpenSSH or PEM form. Without it, `agent` is used. */
   privateKey?: string;
@@ -16,6 +15,9 @@ export interface SshTarget {
   agent?: string;
 }
 
+/** Where and how to reach a stack host: an address, or a stream already open to it (a link). */
+export type SshTarget = SshSignIn & ({ host: string; port?: number } | { sock: Duplex });
+
 /**
  * Decides whether to trust the host's key, given its SHA-256 fingerprint as `ssh-keygen -l`
  * prints it (`SHA256:…`). The first connection asks the user; later ones compare with the pinned
@@ -23,7 +25,12 @@ export interface SshTarget {
  */
 export type HostKeyCheck = (fingerprint: string) => boolean | Promise<boolean>;
 
-export interface SshConnection {
+/**
+ * An SSH connection to a stack host. Its reverse-forward half ({@link ReverseForwardConnection})
+ * binds on the host's 127.0.0.1; ssh2 1.16.0 gives the same REQUEST_FAILURE for a busy port and a
+ * policy refusal, which `ReverseForwards` tells apart.
+ */
+export interface SshConnection extends ReverseForwardConnection {
   exec: SshExec;
   sftp: SftpOps;
   /**
@@ -39,12 +46,23 @@ export interface SshConnection {
   close(): void;
 }
 
+/**
+ * Tags ssh2 1.16.0's error for a REQUEST_FAILURE reply ("Unable to bind to …") as
+ * `request_failed`. A request failed by the connection closing ("No response from server",
+ * "Not connected") stays untagged, so `ReverseForwards` doesn't take a drop for a refusal.
+ */
+function requestFailed(error: Error): Error {
+  return error.message.startsWith('Unable to bind') ? Object.assign(error, { code: 'request_failed' }) : error;
+}
+
 /** `SHA256:<base64 without padding>`, as OpenSSH prints a key's fingerprint. */
 function sshFingerprint(key: Buffer): string {
   return `SHA256:${createHash('sha256').update(key).digest('base64').replace(/=+$/, '')}`;
 }
 
 const READY_TIMEOUT_MS = 20_000;
+/** Reverse forwards bind here on the host, never a wider address (remote stack plan, phase 6). */
+const LOOPBACK = '127.0.0.1';
 const KEEPALIVE_MS = 15_000;
 
 function promisify<T>(fn: (cb: (error: Error | undefined | null, value: T) => void) => void): Promise<T> {
@@ -130,8 +148,7 @@ export async function connectSsh(target: SshTarget, checkHostKey: HostKeyCheck):
   const client = new Client();
   let fingerprint = '';
   const config: ConnectConfig = {
-    host: target.host,
-    port: target.port ?? 22,
+    ...('sock' in target ? { sock: target.sock } : { host: target.host, port: target.port ?? 22 }),
     username: target.username,
     privateKey: target.privateKey,
     passphrase: target.passphrase,
@@ -169,6 +186,24 @@ export async function connectSsh(target: SshTarget, checkHostKey: HostKeyCheck):
         // The originator address is informational; sshd logs it and nothing else reads it.
         client.forwardOut('127.0.0.1', 0, host, port, (error, channel) => (error ? reject(error) : resolve(channel)))
       ),
+    forwardIn: (port) =>
+      new Promise<number>((resolve, reject) => {
+        try {
+          client.forwardIn(LOOPBACK, port, (error, bound) => (error ? reject(requestFailed(error)) : resolve(bound)));
+        } catch (error) {
+          reject(error);
+        }
+      }),
+    unforwardIn: (port) =>
+      new Promise<void>((resolve, reject) => {
+        try {
+          client.unforwardIn(LOOPBACK, port, (error) => (error ? reject(error) : resolve()));
+        } catch (error) {
+          reject(error);
+        }
+      }),
+    onForwardedConnection: (fn) =>
+      client.on('tcp connection', (info, accept, reject) => fn(info.destPort, accept, reject)),
     hostKeyFingerprint: fingerprint,
     closed,
     close: () => client.end(),

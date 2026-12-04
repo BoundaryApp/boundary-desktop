@@ -6,7 +6,7 @@
  * Descriptions go whole, once candidates stop arriving (1.5 s) or gathering ends, 5 s at the most;
  * the tunnel endpoint goes in as a remote candidate below any real one (ADR 0044 §9).
  */
-import type { LinkState, PeerLink } from '../../../../shared/calls/callSession';
+import type { LinkState, PeerLink } from '@boundary/circles/shared';
 import { tunnelCandidate } from './callStats';
 import type { StatsSource } from './callLogger';
 

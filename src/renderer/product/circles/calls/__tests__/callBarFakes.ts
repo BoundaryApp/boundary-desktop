@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import type { CallParticipant } from '../../../../../shared/calls/callSession';
+import type { CallParticipant } from '../../../../../../packages/circles/src/shared/calls/callSession';
 import type { Call } from '../callService';
 
 export const ME = 'a1'.repeat(32);

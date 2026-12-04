@@ -9,7 +9,7 @@ import type {
   HermesProjectRemoveResult,
   HermesProjectSourcesInspect,
 } from '../../../../shared/types/hermesChat';
-import type { CirclesState } from '../../../../shared/types/circles';
+import type { CirclesState } from '../../../../../packages/circles/src/shared/types';
 import { replied } from '../../../__tests__/mockReplies';
 import { ProjectSourcesRail } from '../ProjectSourcesRail';
 import { patchProjectInference } from '../useProjects';
@@ -192,6 +192,31 @@ describe('ProjectSourcesRail', () => {
       fireEvent.click(toggle);
       expect(await screen.findByText('Could not update the project.')).toBeTruthy();
       expect(toggle.hasAttribute('disabled')).toBe(false);
+    });
+
+    it('lets a project’s stack start with a catalog provider', async () => {
+      getStatus.mockResolvedValue({
+        ...bothConfigured,
+        slots: {
+          ...bothConfigured.slots,
+          'provider:huggingface': { configured: true, modelId: 'Qwen/Qwen3-8B', health: 'reachable' as const },
+        },
+      });
+      rail({ mode: 'local', modelId: 'qwen3:14b', fallbacks: [{ slot: 'provider:huggingface' }] });
+      await waitFor(() => expect(stackRows()[1]).toMatch(/Hugging Face · Qwen3-8B/));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit stack' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Stack for this project' });
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Move Hugging Face · Qwen3-8B up' }));
+      await waitFor(() => {
+        expect(patchProject).toHaveBeenCalledWith({
+          projectId: 'p1',
+          inference: {
+            mode: 'provider:huggingface',
+            modelId: 'Qwen/Qwen3-8B',
+            fallbacks: [{ slot: 'local', modelId: 'qwen3:14b' }],
+          },
+        });
+      });
     });
 
     it('says when the stack starts on the cloud, and lets only Local come first', async () => {

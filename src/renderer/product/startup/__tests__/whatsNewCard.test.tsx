@@ -29,7 +29,7 @@ vi.mock('../../whatsNew/content', () => ({
 const openWhatsNew = vi.hoisted(() => vi.fn());
 vi.mock('../../whatsNew/WhatsNewLayer', () => ({ openWhatsNew }));
 
-const services = seedServiceProgress('pending', 'Queued…', 0.05);
+const services = seedServiceProgress({ state: 'pending', phase: 'queued', statusText: 'Queued…', progress: 0.05 });
 const reduced = { matches: false };
 
 function startup(over: Partial<WhatsNewSnapshot> = {}) {

@@ -24,6 +24,7 @@ import {
 } from './addonScript';
 import { stackFilesAt } from '../stackHost/activeStack';
 import { isRecord } from '../../../shared/utils/isRecord';
+import { ADDON_ENABLE_TIMEOUT_MS } from './addonInstaller';
 
 // The IMAP email add-on (stack v0.3.13). The stack keeps everything: `addon.sh configure email`
 // stores settings and accounts, `addon.sh run email mailboxes` lists a mailbox, and the
@@ -35,7 +36,6 @@ import { isRecord } from '../../../shared/utils/isRecord';
 const MAILBOXES_TIMEOUT_MS = 900_000;
 const CONFIGURE_TIMEOUT_MS = 120_000;
 const LIST_TIMEOUT_MS = 60_000;
-const ENABLE_TIMEOUT_MS = 1_800_000;
 
 const BUSY_MESSAGE = 'Another add-on change is running. Try again in a moment.';
 
@@ -333,7 +333,7 @@ export function createEmailService(deps: EmailServiceDeps): EmailService {
   };
 
   const enableUnlocked = async (options: { onLine?: (l: AddonScriptLine) => void } = {}): Promise<AddonScriptOutcome> => {
-    return enableAddon(deps, 'email', { timeoutMs: ENABLE_TIMEOUT_MS, onLine: options.onLine });
+    return enableAddon(deps, 'email', { timeoutMs: ADDON_ENABLE_TIMEOUT_MS, onLine: options.onLine });
   };
 
   return {

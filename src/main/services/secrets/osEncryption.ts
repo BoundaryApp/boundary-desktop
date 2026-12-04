@@ -1,5 +1,6 @@
 import { safeStorage } from 'electron';
 import { persistDebugLog } from '../../persistDebugLog';
+import { errorText } from '../../../shared/utils/errorText';
 
 /**
  * OS-keychain encryption through Electron's async `safeStorage` API. Values are stored as base64.
@@ -34,7 +35,7 @@ export async function decryptFromBase64(
       persistDebugLog('secrets', 're-encrypted a stored secret');
     } catch (error) {
       persistDebugLog('secrets', 're-encrypting a stored secret failed', {
-        error: error instanceof Error ? error.message : String(error),
+        error: errorText(error),
       });
     }
   }

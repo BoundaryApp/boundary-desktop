@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { V0316_COMPOSE } from '../../assistant/__tests__/engineOverlayFixture';
+import { V0317_COMPOSE } from '../../assistant/__tests__/engineOverlayFixture';
 import { removeStaleSignerVolume, SIGNER_VOLUME_NAME, volumeMountOption, type SignerVolumeDeps } from '../signerVolume';
 import type { RuntimeKind } from '../../containerRuntime/types';
 
@@ -17,7 +17,7 @@ function deps(over: { kind?: RuntimeKind; compose?: string; inspect?: () => Prom
   const log = vi.fn();
   const value: SignerVolumeDeps = {
     runtimeKind: async () => over.kind ?? 'podman',
-    composeText: async () => over.compose ?? V0316_COMPOSE,
+    composeText: async () => over.compose ?? V0317_COMPOSE,
     cli,
     log,
   };
@@ -82,21 +82,16 @@ describe('removeStaleSignerVolume', () => {
   });
 
   it('removes a volume made from the stack’s unlabelled CR 0042 R2 options', async () => {
-    const r2 = V0316_COMPOSE.replace(
-      'o: "uid=${HERMES_UID:-1000},gid=${HERMES_GID:-1000},mode=0700,size=1m"',
-      'o: "mode=1777,size=1m"'
-    );
-    expect(r2).not.toBe(V0316_COMPOSE);
-    const d = deps({ compose: r2, inspect: async () => options('mode=1777,size=1m') });
+    const d = deps({ inspect: async () => options('mode=1777,size=1m') });
     expect(await removeStaleSignerVolume(d.value)).toBe('removed');
   });
 
   it('stops once the stack’s volume options need no override', async () => {
-    const fixed = V0316_COMPOSE.replace(
-      'o: "uid=${HERMES_UID:-1000},gid=${HERMES_GID:-1000},mode=0700,size=1m"',
+    const fixed = V0317_COMPOSE.replace(
+      'o: "mode=1777,size=1m"',
       'o: "mode=1777,size=1m,context=system_u:object_r:container_file_t:s0"'
     );
-    expect(fixed).not.toBe(V0316_COMPOSE);
+    expect(fixed).not.toBe(V0317_COMPOSE);
     const d = deps({ compose: fixed });
     expect(await removeStaleSignerVolume(d.value)).toBe('no_override');
     expect(d.cli).not.toHaveBeenCalled();

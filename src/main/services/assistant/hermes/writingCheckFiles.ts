@@ -14,6 +14,7 @@ import { isPathUnder } from '../../hostPaths';
 import { getStoredHermesProject } from './hermesProjectStore';
 import { resolveInsideProject } from './hermesReplyFiles';
 import { stackCapabilityRefusal } from '../../stackHost/capabilities';
+import { errorText } from '../../../../shared/utils/errorText';
 
 /**
  * Project files for the writing check (writing check spec, phase 4). A user action on the
@@ -92,7 +93,7 @@ export async function readProjectFileForCheck(
     };
   } catch (err) {
     logRead('error', payload.relativePath, started);
-    return { success: false, error: err instanceof Error ? err.message : String(err) };
+    return { success: false, error: errorText(err) };
   }
 }
 

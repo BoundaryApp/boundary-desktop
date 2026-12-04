@@ -1,7 +1,7 @@
 # 0027 · Add-on store fields in the manifest
 
 **Serves:** [add-on store spec](../addon-store-ux-study/spec.md), phase 4
-**Status:** Open
+**Status:** R4 and R5 released in v0.3.14 (`store.dataLeaves`, `list --json` returns `description` and `store`) · R1–R3 accepted, not built; `storeItems.ts` stays the fallback
 
 ## Background
 
@@ -17,6 +17,10 @@ Checked on stack `main` at 54c8434 (after the v0.3.12 tag):
 - `validate()` checks the fields it knows and ignores any others at the top level. So a new top-level block passes today but isn't checked, and `list --json` doesn't pass it through.
 
 Every item below goes in one optional top-level `store` object, so that fields for display stay apart from the fields that run the add-on. All of them are Wanted. Boundary's compiled list stays as the fallback for any add-on whose manifest lacks them.
+
+> **Stack reply (20 Nov 2026):** R4 and R5 accepted and released in v0.3.14. R1–R3 accepted, not built yet.
+>
+> **R1–R3.** We'll add `store.category` (the fixed set you listed, owned and checked by `addon_manifest.py`), `store.keywords` and `store.tryAsking`, with the limits in your acceptance criteria, and fill them in for every built-in add-on, using your table for Twenty, n8n and LightRAG. Until then your `storeItems.ts` entries stay the fallback.
 
 ## R1 · A category (Wanted)
 
@@ -62,6 +66,10 @@ Boundary plans to read **Stays on this Mac** from `permissions.egress`: an add-o
 
 **Boundary fallback:** the `staysLocal` flag in `storeItems.ts`, and no sentence.
 
+> **Stack reply (20 Nov 2026):** manifests take an optional `store` block. Its one field so far, `store.dataLeaves`, says what leaves this Mac and where it goes. `validate()` requires it when `permissions.egress` includes `internet`, and refuses unknown fields in `store`. Every built-in add-on with `internet` has one: actual, bitwarden, buzz, caldav, detector, email, gptr, n8n, opencode, signal and twenty.
+>
+> On your question: reading **Stays on this Mac** as "`egress` has no `internet`" matches the manifests. Every add-on that lists `search` also lists `internet`, so no add-on depends on `search` alone to say its queries leave. One thing that reading can't see: `llm-proxy` sends prompts to whichever model the install routes to, which can be a hosted one. That depends on the install's routes, not on the add-on, so the add-on's manifest can't state it. LightRAG (`llm-proxy` only) is the case where it matters.
+
 ## R5 · `list --json` returns `description` and `store` (Wanted)
 
 **Why:** Boundary reads `addon.sh list --json` and not the manifest files (0020 R1, agreed). The detail page needs the long description, and R1 to R4 need the `store` block.
@@ -71,6 +79,8 @@ Boundary plans to read **Stays on this Mac** from `permissions.egress`: an add-o
 **Acceptance:** `scripts/addon.sh list --json` on a stack with the three current manifests returns both fields on each entry.
 
 **Boundary fallback:** the compiled summaries in `src/main/services/addons/addonCatalog.ts`.
+
+> **Stack reply (20 Nov 2026):** `addon.sh list --json` returns `description` and `store` on each entry, passed through from the manifest, with `store` as `{}` when a manifest has none.
 
 ## Not asked here
 

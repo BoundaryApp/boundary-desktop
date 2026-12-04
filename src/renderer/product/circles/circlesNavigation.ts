@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { CircleMessageRef } from '../../../shared/types/circles';
+import type { CircleMessageRef } from '@boundary/circles/shared';
 import { dispatchAppCommand } from '../useAppShortcuts';
 import { closeCallView } from './calls/callViewState';
 

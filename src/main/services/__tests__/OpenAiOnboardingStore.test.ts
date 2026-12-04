@@ -1,4 +1,5 @@
 import { safeStorage } from 'electron';
+import Store from 'electron-store';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   classifyInferenceSlot,
@@ -11,6 +12,9 @@ import {
   getSlotConnectionMaterial,
   getStoredLlmConnectionMaterial,
   saveLlmConnection,
+  getSlotLlmConnection,
+  storedApiKeys,
+  storedMaterialFor,
   saveLocalLlmEndpoint,
   saveOAuthCredentials,
   updateLlmModel,
@@ -76,8 +80,10 @@ describe('OpenAiOnboardingStore', () => {
     expect(oauth.status?.appDefault).toBe('local');
     expect(oauth.status?.slots.local?.modelId).toBe('llama3:latest');
 
+    // The save handler passes the stored key back in (storedMaterialFor).
     const saved = await saveLlmConnection({
       endpointUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'sk-or-persisted',
       modelId: 'anthropic/claude-sonnet-4',
       provider: 'openrouter',
       capabilities: OAUTH_LLM_CAPABILITIES,
@@ -174,7 +180,7 @@ describe('OpenAiOnboardingStore', () => {
     expect(result.status?.slots.infrastructure?.modelId).toBe('anthropic/claude-sonnet-4.6');
   });
 
-  it('keeps a slot key on a blank-key save only while the slot URL is unchanged', async () => {
+  it('requires a key on a blank-key save to a remote slot, leaving the stored connection', async () => {
     await saveLlmConnection({
       endpointUrl: 'https://first.example/v1',
       apiKey: 'sk-first',
@@ -183,24 +189,41 @@ describe('OpenAiOnboardingStore', () => {
       capabilities: MANUAL_LLM_CAPABILITIES,
     });
 
-    const sameUrl = await saveLlmConnection({
+    // Reusing the stored key is the caller's job (storedMaterialFor), so the store never copies it.
+    const blank = await saveLlmConnection({
       endpointUrl: 'https://first.example/v1/',
       modelId: 'm2',
       provider: 'manual',
       capabilities: MANUAL_LLM_CAPABILITIES,
     });
-    expect(sameUrl.success).toBe(true);
+    expect(blank.success).toBe(false);
+    expect(blank.error).toBe('Enter an API key.');
+    expect(blank.status?.slots.infrastructure?.modelId).toBe('m');
     expect(await getSlotApiKey('infrastructure')).toBe('sk-first');
+  });
 
-    const otherUrl = await saveLlmConnection({
-      endpointUrl: 'https://second.example/v1',
+  it('returns stored material only for the endpoint it was saved with', async () => {
+    await saveLlmConnection({
+      endpointUrl: 'https://first.example/v1',
+      apiKey: 'sk-first',
       modelId: 'm',
       provider: 'manual',
+      authScheme: 'api-key',
       capabilities: MANUAL_LLM_CAPABILITIES,
+      extraHeaders: { 'X-Tenant': 'acme' },
+      slot: 'infrastructure',
     });
-    expect(otherUrl.success).toBe(false);
-    expect(otherUrl.error).toBe('Enter an API key.');
-    expect(otherUrl.status?.slots.infrastructure?.endpointUrl).toBe('https://first.example/v1');
+
+    const bySlot = await storedMaterialFor({ slot: 'infrastructure' });
+    expect(bySlot).toMatchObject({ apiKey: 'sk-first', authScheme: 'api-key', extraHeaders: { 'X-Tenant': 'acme' } });
+    expect(await storedMaterialFor({ slot: 'infrastructure', endpointUrl: 'https://first.example/v1/' })).toMatchObject({
+      apiKey: 'sk-first',
+    });
+    expect(await storedMaterialFor({ slot: 'infrastructure', endpointUrl: 'https://second.example/v1' })).toBeNull();
+    expect(await storedMaterialFor({ slot: 'local', endpointUrl: 'https://first.example/v1' })).toBeNull();
+    expect(await storedMaterialFor({ endpointUrl: 'https://first.example/v1' })).toMatchObject({ apiKey: 'sk-first' });
+    expect(await storedMaterialFor({ endpointUrl: 'https://second.example/v1' })).toBeNull();
+    expect(await storedMaterialFor({})).toBeNull();
   });
 
   it('saves a first keyless local server with a placeholder key', async () => {
@@ -313,5 +336,146 @@ describe('OpenAiOnboardingStore', () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain('OS encryption is not available');
     expect(await getSlotApiKey(getAppDefaultSlot())).toBeNull();
+  });
+});
+
+describe('catalog provider slots (ADR 0074)', () => {
+  const HF = 'provider:huggingface' as const;
+  const saveHuggingFace = (makeDefault?: boolean) =>
+    saveLlmConnection({
+      endpointUrl: 'https://router.huggingface.co/v1',
+      apiKey: 'hf-secret-token',
+      modelId: 'deepseek-ai/DeepSeek-V4.1-Flash',
+      provider: 'huggingface',
+      providerDisplayName: 'Hugging Face',
+      authScheme: 'bearer',
+      capabilities: MANUAL_LLM_CAPABILITIES,
+      slot: HF,
+      ...(makeDefault === undefined ? {} : { makeDefault }),
+    });
+  const saveOpenRouter = () =>
+    saveLlmConnection({
+      endpointUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'sk-or-key',
+      modelId: 'openai/gpt-4o',
+      provider: 'openrouter',
+      capabilities: OAUTH_LLM_CAPABILITIES,
+    });
+  const saveInfrastructure = () =>
+    saveLlmConnection({
+      endpointUrl: 'https://example.test/v1',
+      apiKey: 'sk-infra',
+      modelId: 'm',
+      provider: 'manual',
+      capabilities: MANUAL_LLM_CAPABILITIES,
+    });
+  /** The raw document, as electron-store's mock shares it by name. */
+  const rawStore = () => new Store<Record<string, any>>({ name: 'openai-onboarding' });
+
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    await clearOpenAiConfig();
+  });
+
+  it('stores the key encrypted and shows only a preview in status', async () => {
+    const result = await saveHuggingFace();
+    expect(result.success).toBe(true);
+    const stored = rawStore().get('slots')[HF];
+    expect(stored.encryptedApiKey).toBeTruthy();
+    expect(stored.encryptedApiKey).not.toBe('hf-secret-token');
+
+    const status = await getOpenAiOnboardingStatus();
+    expect(status.slots[HF]).toMatchObject({ configured: true, modelId: 'deepseek-ai/DeepSeek-V4.1-Flash' });
+    expect(status.slots[HF]?.apiKey?.configured).toBe(true);
+    expect(JSON.stringify(status)).not.toContain('hf-secret-token');
+  });
+
+  it('reads the connection back decrypted and lists its key for masking', async () => {
+    await saveHuggingFace();
+    const connection = await getSlotLlmConnection(HF);
+    expect(connection).toMatchObject({
+      endpointUrl: 'https://router.huggingface.co/v1',
+      apiKey: 'hf-secret-token',
+      authScheme: 'bearer',
+    });
+    expect(await storedApiKeys()).toContain('hf-secret-token');
+  });
+
+  it('stores a re-encrypted key in the catalog slot', async () => {
+    await saveHuggingFace();
+    const before = rawStore().get('slots')[HF].encryptedApiKey;
+    vi.spyOn(safeStorage, 'decryptStringAsync').mockImplementation(async (buf: Buffer) => ({
+      result: buf.toString('utf-8'),
+      shouldReEncrypt: true,
+    }));
+    vi.spyOn(safeStorage, 'encryptStringAsync').mockImplementation(async (value: string) =>
+      Buffer.from(`rotated:${value}`, 'utf-8')
+    );
+    await getSlotApiKey(HF);
+    const after = rawStore().get('slots')[HF].encryptedApiKey;
+    expect(after).not.toBe(before);
+    expect(Buffer.from(after, 'base64').toString('utf-8')).toBe('rotated:hf-secret-token');
+  });
+
+  it('makes the first saved slot the app default unless makeDefault is false', async () => {
+    await saveHuggingFace(false);
+    expect(getAppDefaultSlot()).toBeNull();
+    await saveHuggingFace();
+    expect(getAppDefaultSlot()).toBe(HF);
+  });
+
+  it('moves the default to openrouter when the default catalog slot is cleared', async () => {
+    await saveHuggingFace();
+    await saveOpenRouter();
+    await saveInfrastructure();
+    expect(getAppDefaultSlot()).toBe(HF);
+
+    const result = await clearLlmSlot(HF);
+    expect(result.status?.appDefault).toBe('openrouter');
+    expect(result.status?.slots[HF]).toBeUndefined();
+  });
+
+  it('moves the default to infrastructure when nothing else is configured', async () => {
+    await saveHuggingFace();
+    await saveInfrastructure();
+    const result = await clearLlmSlot(HF);
+    expect(result.status?.appDefault).toBe('infrastructure');
+  });
+
+  it('picks the catalog slot before infrastructure when openrouter is cleared', async () => {
+    await saveOpenRouter();
+    await saveInfrastructure();
+    await saveHuggingFace();
+    expect(getAppDefaultSlot()).toBe('openrouter');
+    const result = await clearLlmSlot('openrouter');
+    expect(result.status?.appDefault).toBe(HF);
+  });
+
+  it('loads a slot whose provider left the catalog, leaving it out of status', async () => {
+    await saveHuggingFace();
+    const raw = rawStore();
+    const slots = raw.get('slots');
+    raw.set('slots', { ...slots, 'provider:gone': slots[HF] });
+    raw.set('appDefault', 'provider:gone');
+
+    const status = await getOpenAiOnboardingStatus();
+    expect(status.appDefault).toBeNull();
+    expect(status.configured).toBe(false);
+    expect(Object.keys(status.slots)).toEqual([HF]);
+    expect(getAppDefaultSlot()).toBeNull();
+    expect(await getLlmConnection()).toBeNull();
+    expect(raw.get('slots')['provider:gone']).toBeDefined();
+  });
+
+  it('keeps a left provider\'s slot on disk through other saves, with its key still masked', async () => {
+    await saveHuggingFace();
+    const raw = rawStore();
+    const slots = raw.get('slots');
+    raw.set('slots', { [HF]: slots[HF], 'provider:gone': slots[HF] });
+    await clearLlmSlot(HF);
+    await saveOpenRouter();
+
+    expect(raw.get('slots')['provider:gone']).toBeDefined();
+    expect(await storedApiKeys()).toContain('hf-secret-token');
   });
 });

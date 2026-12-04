@@ -11,7 +11,7 @@
 | Phase | Status | Depends on |
 | --- | --- | --- |
 | 1 Linux builds against the distribution's Docker or Podman | In progress | — |
-| 2 Windows builds against Docker Desktop | Not started | — |
+| 2 Windows builds against Docker Desktop | Built; Windows checks pending | — |
 | 3 Linux preview releases | Not started | 1 |
 | 4 Bundled engine on Windows over WSL2, then Windows releases | Not started | 2, bind-mount spike |
 | 5 Updates on Windows and Linux | Not started | 3 |
@@ -36,14 +36,18 @@ Local check: `scripts/linux-build-check/run.sh` builds the deb and rpm in an Ubu
 
 ## Phase 2: Windows
 
-- `src/main/index.ts` returns after `app.quit()` when `electron-squirrel-startup` handles a Squirrel event, so install and update events don't run migrations.
-- A `.ico` icon, and `setupIcon` on the Squirrel maker.
-- Docker detection on Windows reads `Path` as well as `PATH`, looks in `C:\Program Files\Docker\Docker\resources\bin`, and skips the login-shell probe.
-- Stack setup scripts need a shell. The candidate is running them inside the Podman machine's distribution once phase 4 lands; until then they need Git Bash or WSL.
-- Host-path lists stop using `:` as a separator.
-- Test Build on `windows-latest` starts with type check, package and smoke launch. The unit suite joins once tests stop hard-coding POSIX host paths.
+- Squirrel.Windows starts the app with `--squirrel-install`, `--squirrel-updated`, `--squirrel-uninstall` or `--squirrel-obsolete`. `src/main/squirrelGate.ts` is the first module `src/main/index.ts` imports: on those runs it waits on a promise that never settles, so no later module loads, nothing opens a store in userData, and the single-instance lock and migrations don't run. `electron-squirrel-startup` quits once Update.exe has added or removed the shortcuts, and the gate exits after 8 seconds if it never does, inside the 10 seconds Squirrel allows an uninstall run before killing it. Uninstall leaves `%LOCALAPPDATA%\boundary_desktop` behind on purpose: Squirrel deletes the install folder, then recreates it with a `.dead` file so a machine-wide install isn't reinstalled at the next sign-in, and Update.exe can't delete itself while it runs. The main bundle is built as one file (`codeSplitting: false` in `vite.main.config.ts`); with shared chunks, `index.js` imported them ahead of its own code and they ran before the gate.
+- `src/assets/icon.ico` comes from `scripts/build-icons.sh` with the other icons. Packager swaps the icon's extension for the platform, so `packagerConfig.icon` stays `icon.icns` and Windows gets `icon.ico`. The Squirrel maker's `setupIcon` uses the `.ico` beside `BOUNDARY_APP_ICON` when one exists, else the default. The uninstall list in Windows Settings still shows Electron's icon: Squirrel's `iconUrl` needs an http URL.
+- Docker detection on Windows tries the current Docker context, then Docker Desktop's `npipe:////./pipe/dockerDesktopLinuxEngine` and `npipe:////./pipe/docker_engine`. It looks for `docker.exe` on `Path` (whatever the key's case), then in `resources\bin` under `C:\Program Files\Docker\Docker` and `%LOCALAPPDATA%\Programs\DockerDesktop`, Docker Desktop's all-users and per-user install folders. It skips the login-shell probe. The runtime's environment has one `Path` key.
+- The stack binds host folders at the same path inside its containers and reads them back as colon-separated lists (`HERMES_WRITE_SAFE_ROOT`, `CODING_EXTRA_ROOTS`, `CONTEXT_EXTRA_ROOTS`). A Windows path can be neither, so on Windows a host path maps to `/mnt/<drive>/...` (`src/main/services/assistant/stackPaths.ts`), the layout WSL2 uses, and the lists keep the stack's colon format. This applies only to a stack on the same machine: host folders are bound only when the stack host has the `hostFolders` capability ([ADR 0062](adr/0062-the-stack-runs-on-a-stack-host.md)), which an SSH host doesn't. Agent replies that name a file then use the `/mnt/c/...` path; links in chat don't map it back yet.
+- Stack setup, add-on scripts and the profile sync are bash scripts. The local stack host runs them (`src/main/services/stackHost/localScript.ts`), and on Windows it uses Git Bash, found on `Path` or under `Program Files\Git` (`localBash.ts`). It skips `bash.exe` in System32, which is WSL's launcher and doesn't get Boundary's environment. Without Git Bash a script exits 127 with a line saying to install Git for Windows, and setup stops with the same message before its python3 check. An SSH stack host runs the scripts on that host, so a Windows Boundary using one needs neither Git Bash nor Docker Desktop. Phase 4 may run them inside the Podman machine's distribution instead.
+- Test Build on `windows-latest` runs the type check, a named set of unit tests with no POSIX host paths, `make` for the Squirrel installer (uploaded as a build artifact for testers) and a smoke launch. The rest of the unit suite joins once its tests stop hard-coding POSIX host paths.
 
-Local check: a Windows 11 ARM VM in UTM or Parallels, which runs x64 builds under emulation.
+### Testing Windows builds
+
+Windows builds are for testers. They need Docker Desktop running Linux containers, Git for Windows (for Git Bash) and Python 3.9 or newer that `python3` reaches from Git Bash. Install with the `Setup.exe` from a Test Build run's artifacts. Docker Desktop needs WSL2, which needs virtualization turned on: Task Manager's Performance tab shows it under CPU.
+
+Local check: an x64 Windows PC or cloud machine, or a Windows 11 ARM VM in UTM or Parallels, which runs x64 builds under emulation. A cloud machine may not offer nested virtualization, and then can't run Docker Desktop.
 
 ## Phase 3: Linux preview releases
 

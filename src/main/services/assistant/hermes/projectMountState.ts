@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { errorText } from '../../../../shared/utils/errorText';
 
 /**
  * Host folders the running Hermes container was created with, or null when Boundary doesn't
@@ -50,7 +51,7 @@ export function enqueueFolderRemount(
     .catch(
       (error: unknown): FolderRemountOutcome => ({
         success: false,
-        error: error instanceof Error ? error.message : String(error),
+        error: errorText(error),
       })
     );
   unsettled += 1;

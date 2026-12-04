@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { CircleSnapshot } from '../../../../shared/types/circles';
+import type { CircleSnapshot } from '@boundary/circles/shared';
 import { useCirclesState } from '../useCircles';
 
 export interface CallNames {

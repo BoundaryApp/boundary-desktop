@@ -6,7 +6,7 @@ import { expectedOffsets, type StartTiming } from '../../../../shared/startupTim
 import { STARTUP_TOOLS } from '../startupModel';
 import { STORY_CARD_MS, STORY_DELAY_MS, StartupScreen } from '../StartupScreen';
 
-const services = seedServiceProgress('pending', 'Queued…', 0.05);
+const services = seedServiceProgress({ state: 'pending', phase: 'queued', statusText: 'Queued…', progress: 0.05 });
 
 describe('StartupScreen', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -178,11 +178,11 @@ describe('StartupScreen', () => {
 
   it('shows each service card at the progress main reports for this start', () => {
     const { rerender } = render(
-      <StartupScreen variant="launch" stage="error" services={seedServiceProgress('working', 'Pulling', 0.8)} error="compose failed" />
+      <StartupScreen variant="launch" stage="error" services={seedServiceProgress({ state: 'working', phase: 'pulling', statusText: 'Pulling', progress: 0.8 })} error="compose failed" />
     );
     expect(screen.getAllByRole('status', { name: /80%/ }).length).toBeGreaterThan(0);
     rerender(
-      <StartupScreen variant="launch" stage="error" services={seedServiceProgress('working', 'Pulling', 0.1)} error="compose failed" />
+      <StartupScreen variant="launch" stage="error" services={seedServiceProgress({ state: 'working', phase: 'pulling', statusText: 'Pulling', progress: 0.1 })} error="compose failed" />
     );
     expect(screen.queryAllByRole('status', { name: /80%/ })).toHaveLength(0);
     expect(screen.getAllByRole('status', { name: /10%/ }).length).toBeGreaterThan(0);

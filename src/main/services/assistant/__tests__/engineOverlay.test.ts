@@ -3,15 +3,12 @@ import { load } from 'js-yaml';
 import {
   buildEngineOverlayYaml,
   isSeccompProfileFile,
-  podmanTmpfsEntry,
   podmanTmpfsOptions,
   podmanVolumeOptions,
   readServiceList,
   readVolumeMountOptions,
-  readServiceTmpfs,
 } from '../engineOverlay';
-import { V0316_COMPOSE } from './engineOverlayFixture';
-
+import { V0317_COMPOSE } from './engineOverlayFixture';
 
 type OverlayService = { tmpfs?: string[]; security_opt?: string[]; cap_add?: string[] };
 
@@ -27,30 +24,25 @@ function overlayServices(yaml: string): Record<string, OverlayService> {
 
 const SECCOMP_FILE = 'seccomp=./compose/bitwarden-signin/seccomp.json';
 
-describe('readServiceTmpfs', () => {
-  it('reads the broker list past comments and leaves other services alone', () => {
-    expect(readServiceTmpfs(V0316_COMPOSE, 'bitwarden-broker')).toEqual([
-      '/tmp',
-      '/run/bitwarden-sync:mode=0700,uid=${HERMES_UID:-1000},gid=${HERMES_GID:-1000}',
+describe('readServiceList', () => {
+  it('reads security_opt past comments between entries', () => {
+    expect(readServiceList(V0317_COMPOSE, 'web-browser', 'security_opt')).toEqual([
+      'no-new-privileges:true',
+      SECCOMP_FILE,
     ]);
+    expect(readServiceList(V0317_COMPOSE, 'bitwarden-signin', 'security_opt')).toEqual([
+      'no-new-privileges:true',
+      SECCOMP_FILE,
+    ]);
+  });
+
+  it('reads the broker tmpfs list past comments', () => {
+    expect(readServiceList(V0317_COMPOSE, 'bitwarden-broker', 'tmpfs')).toEqual(['/tmp', '/run/bitwarden-sync:mode=1777']);
   });
 
   it('is null without the service or its list', () => {
-    expect(readServiceTmpfs('services:\n  hermes:\n    image: x\n', 'bitwarden-broker')).toBeNull();
-    expect(readServiceTmpfs('services:\n  bitwarden-broker:\n    image: x\n  hermes:\n    tmpfs:\n      - /tmp\n', 'bitwarden-broker')).toBeNull();
-  });
-});
-
-describe('readServiceList', () => {
-  it('reads security_opt past comments between entries', () => {
-    expect(readServiceList(V0316_COMPOSE, 'web-browser', 'security_opt')).toEqual([
-      'no-new-privileges:true',
-      SECCOMP_FILE,
-    ]);
-    expect(readServiceList(V0316_COMPOSE, 'bitwarden-signin', 'security_opt')).toEqual([
-      'no-new-privileges:true',
-      SECCOMP_FILE,
-    ]);
+    expect(readServiceList('services:\n  hermes:\n    image: x\n', 'bitwarden-broker', 'tmpfs')).toBeNull();
+    expect(readServiceList('services:\n  bitwarden-broker:\n    image: x\n  hermes:\n    tmpfs:\n      - /tmp\n', 'bitwarden-broker', 'tmpfs')).toBeNull();
   });
 
   it('is null for the flow form', () => {
@@ -72,29 +64,13 @@ describe('isSeccompProfileFile', () => {
   });
 });
 
-describe('podmanTmpfsEntry', () => {
-  it('drops uid and gid and opens the directory with the sticky bit', () => {
-    expect(podmanTmpfsEntry('/run/bitwarden-sync:mode=0700,uid=${HERMES_UID:-1000},gid=${HERMES_GID:-1000}')).toBe(
-      '/run/bitwarden-sync:mode=1777'
-    );
-    expect(podmanTmpfsEntry('/run/x:uid=1000,size=1m')).toBe('/run/x:mode=1777,size=1m');
-  });
-
-  it('leaves entries Podman takes unchanged', () => {
-    expect(podmanTmpfsEntry('/tmp')).toBe('/tmp');
-    expect(podmanTmpfsEntry('/run/x:mode=0700,size=1m')).toBe('/run/x:mode=0700,size=1m');
-  });
-});
-
 describe('readVolumeMountOptions', () => {
   it("reads the signer volume's o option", () => {
-    expect(readVolumeMountOptions(V0316_COMPOSE, 'bitwarden_signin')).toBe(
-      'uid=${HERMES_UID:-1000},gid=${HERMES_GID:-1000},mode=0700,size=1m'
-    );
+    expect(readVolumeMountOptions(V0317_COMPOSE, 'bitwarden_signin')).toBe('mode=1777,size=1m');
   });
 
   it('is null without the volume or its option', () => {
-    expect(readVolumeMountOptions(V0316_COMPOSE, 'web_browser_profile')).toBeNull();
+    expect(readVolumeMountOptions(V0317_COMPOSE, 'web_browser_profile')).toBeNull();
     expect(readVolumeMountOptions('services:\n  bitwarden_signin:\n', 'bitwarden_signin')).toBeNull();
   });
 });
@@ -125,55 +101,41 @@ describe('podmanVolumeOptions', () => {
 
 describe('buildEngineOverlayYaml', () => {
   it('gives Docker no overlay, so the stack definition stays as it is', () => {
-    expect(buildEngineOverlayYaml('docker', V0316_COMPOSE)).toBeNull();
+    expect(buildEngineOverlayYaml('docker', V0317_COMPOSE)).toBeNull();
   });
 
-  it('replaces the broker tmpfs list on Podman, keeping /tmp', () => {
-    const yaml = buildEngineOverlayYaml('podman', V0316_COMPOSE);
-    expect(yaml).not.toBeNull();
-    expect(yaml).toContain('  bitwarden-broker:\n    tmpfs: !override\n');
-    expect(overlayServices(yaml!)['bitwarden-broker']).toEqual({ tmpfs: ['/tmp', '/run/bitwarden-sync:mode=1777'] });
+  it('leaves the broker and its tmpfs list alone on Podman', () => {
+    const yaml = buildEngineOverlayYaml('podman', V0317_COMPOSE)!;
+    expect(yaml).not.toContain('bitwarden-broker:');
     expect(yaml).not.toContain('hermes:');
   });
 
   it("gives the signer and web-browser Podman's default profile and CAP_SYS_CHROOT, keeping no-new-privileges", () => {
-    const yaml = buildEngineOverlayYaml('podman', V0316_COMPOSE)!;
+    const yaml = buildEngineOverlayYaml('podman', V0317_COMPOSE)!;
     expect(yaml).toContain('  bitwarden-signin:\n    security_opt: !override\n');
     const services = overlayServices(yaml);
+    expect(Object.keys(services)).toEqual(['bitwarden-signin', 'web-browser']);
     for (const service of ['bitwarden-signin', 'web-browser']) {
       expect(services[service]).toEqual({ security_opt: ['no-new-privileges:true'], cap_add: ['SYS_CHROOT'] });
     }
     expect(yaml).not.toContain('seccomp=');
   });
 
-  it("rewrites the signer volume's mount options on Podman", () => {
-    expect(overlayVolumes(buildEngineOverlayYaml('podman', V0316_COMPOSE)!)).toEqual({
+  it("labels the signer volume's mount options on Podman", () => {
+    expect(overlayVolumes(buildEngineOverlayYaml('podman', V0317_COMPOSE)!)).toEqual({
       bitwarden_signin: { driver_opts: { o: 'mode=1777,size=1m,context=system_u:object_r:container_file_t:s0' } },
     });
   });
 
   it('writes an empty security_opt when the profile file was the only entry', () => {
-    const only = V0316_COMPOSE.replace(/( {2}bitwarden-signin:[\s\S]*?security_opt:\n) {6}- no-new-privileges:true\n/, '$1');
+    const only = V0317_COMPOSE.replace(/( {2}bitwarden-signin:[\s\S]*?security_opt:\n) {6}- no-new-privileges:true\n/, '$1');
     const yaml = buildEngineOverlayYaml('podman', only)!;
     expect(yaml).toContain('  bitwarden-signin:\n    security_opt: !override []\n    cap_add:\n');
     expect(overlayServices(yaml)['bitwarden-signin']).toEqual({ security_opt: [], cap_add: ['SYS_CHROOT'] });
   });
 
-  it('keeps the seccomp fallback once the stack fixes the tmpfs, and the reverse', () => {
-    const tmpfsFixed = V0316_COMPOSE.replace(/mode=0700,uid=[^\n]*/, 'mode=1777');
-    expect(Object.keys(overlayServices(buildEngineOverlayYaml('podman', tmpfsFixed)!))).toEqual([
-      'bitwarden-signin',
-      'web-browser',
-    ]);
-    const seccompFixed = V0316_COMPOSE.replaceAll(SECCOMP_FILE, 'seccomp=unconfined');
-    expect(buildEngineOverlayYaml('podman', seccompFixed)).not.toContain('cap_add');
-    expect(Object.keys(overlayServices(buildEngineOverlayYaml('podman', seccompFixed)!))).toEqual(['bitwarden-broker']);
-  });
-
-  it('keeps only the volume label once the stack ships CR 0041 R1, 0042 R1 and R2', () => {
-    const fixed = V0316_COMPOSE.replace(/mode=0700,uid=[^\n]*/, 'mode=1777')
-      .replaceAll(`      - ${SECCOMP_FILE}\n`, '')
-      .replace(/o: "uid=[^"]*"/, 'o: "mode=1777,size=1m"');
+  it('keeps only the volume label once the stack drops the seccomp profile file', () => {
+    const fixed = V0317_COMPOSE.replaceAll(`      - ${SECCOMP_FILE}\n`, '');
     const yaml = buildEngineOverlayYaml('podman', fixed)!;
     expect(yaml).not.toContain('services:');
     expect(overlayVolumes(yaml)).toEqual({
@@ -182,9 +144,10 @@ describe('buildEngineOverlayYaml', () => {
   });
 
   it('gives Podman no overlay once the stack labels the volume too, or has none of the services', () => {
-    const labelled = V0316_COMPOSE.replace(/mode=0700,uid=[^\n]*/, 'mode=1777')
-      .replaceAll(`      - ${SECCOMP_FILE}\n`, '')
-      .replace(/o: "uid=[^"]*"/, 'o: "mode=1777,size=1m,context=system_u:object_r:container_file_t:s0"');
+    const labelled = V0317_COMPOSE.replaceAll(`      - ${SECCOMP_FILE}\n`, '').replace(
+      'o: "mode=1777,size=1m"',
+      'o: "mode=1777,size=1m,context=system_u:object_r:container_file_t:s0"'
+    );
     expect(buildEngineOverlayYaml('podman', labelled)).toBeNull();
     expect(buildEngineOverlayYaml('podman', 'services:\n  hermes:\n    image: x\n')).toBeNull();
   });

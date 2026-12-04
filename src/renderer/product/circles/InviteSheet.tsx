@@ -1,7 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Copy } from 'lucide-react';
-import { isOpenInvite, openInvitesNamed } from '../../../shared/circleInvites';
-import type { CircleCreatedInvite, CircleInviteView, CircleSnapshot, CirclesState } from '../../../shared/types/circles';
+import {
+  isOpenInvite,
+  openInvitesNamed,
+  type CircleCreatedInvite,
+  type CircleInviteView,
+  type CircleSnapshot,
+  type CirclesState,
+} from '@boundary/circles/shared';
 import { CircleButton, TextButton } from './CircleControls';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';

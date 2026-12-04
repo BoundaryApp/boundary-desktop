@@ -10,12 +10,9 @@ import { useInferenceStatus } from '../onboarding/inferenceStatus';
 import { appCloudProvider } from './cloudInferenceCopy';
 import { SETTINGS_PANELS } from './settingsPanels';
 import { SETTINGS_TABS, isSettingsPanelTab, type SettingsTab } from './settingsNavigation';
-import { rendererExperiments } from '../experiments';
+import { experimentSettingsTabs, rendererExperiments } from '../experiments';
 import { dispatchAppCommand } from './useAppShortcuts';
-import { CirclesProfileSection } from './circles/CirclesProfile';
-import { NotificationsSettingsSection } from './circles/NotificationsSettingsSection';
-import { AssistantRestartSection } from './AssistantRestartSection';
-import { ChatHistorySection } from './ChatHistorySection';
+import { CirclesProfileSection, NotificationsSettingsSection } from './circles';
 import { useDesktopAgentSwitch } from './desktopAgent/useDesktopAgentSwitch';
 import { PanelShortcutField } from './desktopAgent/PanelShortcutField';
 import { APP_NAME } from '../../shared/buildIdentity';
@@ -40,8 +37,10 @@ export const ProductSettingsScreen: React.FC<ProductSettingsScreenProps> = ({
   const [replyText] = useReplyText();
   const [busySend, setBusySend] = useBusySendPref();
   const desktopAgent = useDesktopAgentSwitch();
-  const [tab, setTab] = useState<SettingsTab>(isSettingsPanelTab(initialTab) ? initialTab : 'general');
+  // An app tab, or `experiment:<id>` for a tab an experiment adds.
+  const [tab, setTab] = useState<string>(isSettingsPanelTab(initialTab) ? initialTab : 'general');
   const { status } = useInferenceStatus();
+  const experimentTabs = experimentSettingsTabs();
 
   return (
     <section className="wb-inference wb-reading" aria-label="Settings">
@@ -49,14 +48,25 @@ export const ProductSettingsScreen: React.FC<ProductSettingsScreenProps> = ({
         Back to chat
       </Button>
       <h1>Settings</h1>
-      <Tabs value={tab} onValueChange={(value) => setTab(value as SettingsTab)}>
+      <Tabs value={tab} onValueChange={setTab}>
       <TabsList aria-label="Settings sections" className="mt-4 mb-2">
         {SETTINGS_TABS.map((t) => (
           <TabsTrigger key={t.id} value={t.id} data-guide-anchor={`settings-${t.id}`}>
             {t.label}
           </TabsTrigger>
         ))}
+        {experimentTabs.map((t) => (
+          <TabsTrigger key={t.id} value={`experiment:${t.id}`}>
+            {t.label}
+          </TabsTrigger>
+        ))}
       </TabsList>
+
+      {experimentTabs.map(({ id, Panel }) => (
+        <TabsContent key={id} value={`experiment:${id}`}>
+          {tab === `experiment:${id}` ? <Panel /> : null}
+        </TabsContent>
+      ))}
 
       {SETTINGS_TABS.map((t) => (
       <TabsContent key={t.id} value={t.id}>
@@ -151,10 +161,6 @@ export const ProductSettingsScreen: React.FC<ProductSettingsScreenProps> = ({
               </Button>
             </SettingsRow>
           </SettingsSection>
-
-          <AssistantRestartSection />
-
-          <ChatHistorySection />
 
           <CirclesProfileSection />
           </>

@@ -283,6 +283,59 @@ describe('createHermesAgent', () => {
   });
 });
 
+describe('createHermesAgentFromExport (ADR 0070 §6)', () => {
+  const exported = {
+    slug: 'writer-2',
+    displayName: 'Writer',
+    handle: 'Writer',
+    role: 'Drafts posts.',
+    builtIn: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    chatRepliesVoiceId: 'v-1',
+  };
+
+  beforeEach(() => {
+    vi.resetModules();
+    createProfile.mockReset().mockResolvedValue(undefined);
+    upsertStoredAgent.mockClear();
+    dataRoot.dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-agents-')), 'data');
+  });
+
+  it('creates the profile under the exported slug with the exported SOUL.md', async () => {
+    const { createHermesAgentFromExport } = await import('../hermesAgents');
+    const result = await createHermesAgentFromExport(exported, '# Writer\nExported soul.\n');
+    expect(result.kind).toBe('created');
+    expect(createProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'writer-2', description: 'Drafts posts.', soul: '# Writer\nExported soul.\n' })
+    );
+    // Its writing voices are set by the reapply, once the voices are matched here.
+    expect(upsertStoredAgent).toHaveBeenCalledWith({
+      slug: 'writer-2',
+      displayName: 'Writer',
+      handle: 'Writer',
+      role: 'Drafts posts.',
+      builtIn: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+  });
+
+  it('creates nothing when the profile folder or an agent already has the slug', async () => {
+    fs.mkdirSync(path.join(dataRoot.dir, 'hermes', 'profiles', 'writer-2'), { recursive: true });
+    const { createHermesAgentFromExport } = await import('../hermesAgents');
+    expect(await createHermesAgentFromExport(exported, null)).toEqual({ kind: 'exists' });
+    expect(await createHermesAgentFromExport({ ...exported, slug: 'assistant' }, null)).toMatchObject({ kind: 'failed' });
+    expect(createProfile).not.toHaveBeenCalled();
+    expect(upsertStoredAgent).not.toHaveBeenCalled();
+  });
+
+  it('fails when the gateway can’t make the profile, so the import reports the agent as not created', async () => {
+    createProfile.mockRejectedValue(new Error('gateway down'));
+    const { createHermesAgentFromExport } = await import('../hermesAgents');
+    expect(await createHermesAgentFromExport(exported, null)).toEqual({ kind: 'failed', error: 'gateway down' });
+    expect(upsertStoredAgent).not.toHaveBeenCalled();
+  });
+});
+
 describe('updateHermesAgent (ADR 0010 §4)', () => {
   const ana = {
     slug: 'ana',

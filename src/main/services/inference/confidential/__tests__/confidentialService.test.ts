@@ -693,6 +693,18 @@ describe('ConfidentialService', () => {
       expect(ranking?.excluded).toContainEqual({ providerId: 'prem', reason: 'rate-limited' });
     });
 
+    it('reports a provider both rate limited and out of balance as rate limited, in ranking and on its card', async () => {
+      const ctx = setup();
+      await ctx.service.addProvider('prem', 'key-a');
+      ctx.service.noteFailure('prem', { kind: 'no-balance' });
+      ctx.service.noteFailure('prem', { kind: 'rate-limited' });
+      await ctx.service.setSettings(DEFAULT_POOL_SETTINGS);
+      const prem = enabled(await ctx.service.state()).providers.find((p) => p.id === 'prem');
+      expect(prem).toMatchObject({ problem: 'rate-limited', live: { balance: 0 } });
+      const ranking = await ctx.service.rank('qwen', { privateProject: false });
+      expect(ranking?.excluded).toContainEqual({ providerId: 'prem', reason: 'rate-limited' });
+    });
+
     it('sets the balance to zero or the hardware check to failed', async () => {
       expect((await noted({ kind: 'no-balance' })).live?.balance).toBe(0);
       expect((await noted({ kind: 'attestation-failed' })).live?.attestation).toBe('failed');

@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CirclesState } from '../../../../shared/types/circles';
+import type { CirclesState } from '../../../../../packages/circles/src/shared/types';
 import type { InferenceStack, InferenceStackEntry } from '../../../../shared/types/inferenceChain';
 import { localDay } from '../../../../shared/utils/localDay';
 import { CIRCLE_KEY as CIRCLE, circleOffer, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';
@@ -178,6 +178,21 @@ describe('Inference', () => {
     expect(api.circles.setProviderSettings).toHaveBeenCalledWith({ identity: MAYA, private: false, trusted: true });
   });
 
+  it('says a skipped rung’s reason once, in its status', async () => {
+    setUp();
+    const paused = circles(true);
+    paused.snapshot.circles[0]!.offers[0]!.available = false;
+    api.circles.getState.mockResolvedValue(paused);
+    const withdrawn = stack(false);
+    withdrawn.entries[1] = { ...withdrawn.entries[1]!, stale: 'offer-withdrawn' };
+    api.onboarding.describeAppStack.mockResolvedValue(withdrawn);
+    render(<InferenceScreen />);
+    await waitFor(() => expect(rungs()[1]?.textContent).toMatch(/Maya isn’t sharing now/));
+    const text = rungs()[1]!.textContent ?? '';
+    expect(text).toMatch(/Shared in Book club\. Skipped\./);
+    expect(text).not.toMatch(/isn’t sharing it now/);
+  });
+
   it('lists what each person shares, with their trust beside it', async () => {
     setUp();
     render(<InferenceScreen />);
@@ -339,7 +354,7 @@ describe('Inference with confidential pools', () => {
     expect(screen.getByRole('button', { name: /Move Confidential · .* up/ })).toHaveProperty('disabled', true);
     expect(
       screen.queryByText(
-        'A confidential pool can follow Local or OpenRouter here, but can’t come first. To start with one, put it first in Inference, then go back to the Chat stack here.'
+        'A confidential pool can follow Local or a cloud provider here, but can’t come first. To start with one, put it first in Inference, then go back to the Chat stack here.'
       )
     ).toBeTruthy();
   });

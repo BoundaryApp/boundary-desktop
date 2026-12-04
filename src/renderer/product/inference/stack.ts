@@ -9,8 +9,9 @@ import type {
   InferenceStack,
   InferenceStackEntry,
 } from '../../../shared/types/inferenceChain';
+import { isVisibleChatProvider } from '../../../shared/inferenceDisplay';
 import type { InferenceProvidersStatus, LlmSlotStatus } from '../../../shared/types/onboarding';
-import { entryIsPrivate, entryKey, type ChainContext } from './entries';
+import { entryIsPrivate, entryKey, staleReason, type ChainContext } from './entries';
 
 /**
  * The stored stack, first to last. The infrastructure slot never answers chats, so it isn't
@@ -80,7 +81,10 @@ export function entryState(stack: InferenceStack | null, entry: InferenceChainEn
   return stack?.entries.find((state) => state.key === entryKey(entry)) ?? null;
 }
 
-/** Why an entry is skipped right now, in the words the chat's provenance line uses. */
+/**
+ * Why an entry is skipped right now, in the words the chat's provenance line uses: the one map
+ * from a stale reason (main's, or `staleReason`'s) or a slot's health to a sentence.
+ */
 export function skipReason(
   state: InferenceStackEntry | null,
   slot: LlmSlotStatus | undefined,
@@ -127,30 +131,6 @@ export function dryRun(
   return { steps, answeredBy };
 }
 
-/** Why an entry can't serve now, judged from what the renderer holds (see describeStackHere). */
-function staleHere(entry: InferenceChainEntry, ctx: ChainContext): InferenceChainStaleReason | null {
-  if (entry.slot === 'confidential') {
-    // Pools off, no provider added, or ranked and nobody serves: stale. A list drawn without
-    // rankings (the chat chip) or still waiting for this one doesn't mark it; main's plan decides.
-    if (!ctx.pools?.providers.some((provider) => provider.added)) return 'pool-no-provider';
-    const rankings = ctx.pools.rankings;
-    const modelId = entry.modelId?.trim() ?? '';
-    if (!rankings || !(modelId in rankings)) return null;
-    return rankings[modelId]?.serving.length ? null : 'pool-no-provider';
-  }
-  if (entry.slot !== 'peer') {
-    const slot = ctx.slots[entry.slot];
-    return slot?.configured && (entry.modelId?.trim() || slot.modelId) ? null : 'slot-not-configured';
-  }
-  const circle = ctx.circles.snapshot.circles.find((candidate) => candidate.key === entry.peer?.circleId);
-  if (ctx.circles.status !== 'running' || !circle) return 'left-circle';
-  const offer = circle.offers.find((candidate) => candidate.identity === entry.peer?.providerId);
-  if (!offer || !offer.available) return 'offer-withdrawn';
-  if (!offer.models.some((model) => model.id === entry.modelId?.trim())) return 'model-not-offered';
-  if (!ctx.circles.providers[entry.peer?.providerId ?? '']?.trusted) return 'provider-untrusted';
-  return offer.online ? null : 'provider-offline';
-}
-
 /**
  * A chat's or project's stack described in the renderer, in the shape main gives the app's
  * (describeAppStack), from the slot status and Circles state the renderer already has. Main has
@@ -161,7 +141,7 @@ function staleHere(entry: InferenceChainEntry, ctx: ChainContext): InferenceChai
 export function describeStackHere(list: InferenceChainEntry[], ctx: ChainContext): InferenceStack {
   const cut = list.findIndex((entry) => !entryIsPrivate(entry, ctx));
   const entries = list.map((entry, index) => {
-    const stale = staleHere(entry, ctx);
+    const stale = staleReason(entry, ctx);
     return {
       entry,
       key: entryKey(entry),
@@ -187,12 +167,12 @@ export function levelRefuses(list: InferenceChainEntry[], options: { privacyLock
   const first = list[0];
   if (!first) return 'Keep at least one model.';
   if (first.slot === 'confidential') {
-    return 'A confidential pool can follow Local or OpenRouter here, but can’t come first. To start with one, put it first in Inference, then go back to the Chat stack here.';
+    return 'A confidential pool can follow Local or a cloud provider here, but can’t come first. To start with one, put it first in Inference, then go back to the Chat stack here.';
   }
   if (first.slot === 'peer') {
-    return 'A shared model can follow Local or OpenRouter here, but can’t come first. To start with one, put it first in Inference, then go back to the Chat stack here.';
+    return 'A shared model can follow Local or a cloud provider here, but can’t come first. To start with one, put it first in Inference, then go back to the Chat stack here.';
   }
-  if (first.slot !== 'local' && first.slot !== 'openrouter') return 'Start with Local or OpenRouter.';
+  if (first.slot !== 'local' && !isVisibleChatProvider(first.slot)) return 'Start with Local or a cloud provider.';
   if (options.privacyLocked && first.slot !== 'local') return 'This project is private, so the first model must be Local.';
   return null;
 }

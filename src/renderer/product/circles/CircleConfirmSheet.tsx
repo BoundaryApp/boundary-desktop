@@ -1,5 +1,5 @@
 import React from 'react';
-import type { CircleMemberView, CircleSnapshot } from '../../../shared/types/circles';
+import type { CircleMemberView, CircleSnapshot } from '@boundary/circles/shared';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { useAction } from './useCircles';
 

@@ -5,6 +5,11 @@ import {
   type StackHostLocation,
 } from '../../../shared/types/stackHostLocation';
 
+/** BOUNDARY_ASSISTANT_ROOT names a stack folder on this computer, which overrides the stored location. */
+export function stackLocationFixedByEnv(): boolean {
+  return Boolean(process.env.BOUNDARY_ASSISTANT_ROOT?.trim());
+}
+
 /**
  * Where the stack this session talks to runs, from the stored location (remote stack plan,
  * phase 4d). BOUNDARY_ASSISTANT_ROOT names a stack folder on this computer and wins, as it wins
@@ -12,7 +17,7 @@ import {
  * local stack.
  */
 export function readStackHostLocation(): { location: StackHostLocation } | { error: string } {
-  if (process.env.BOUNDARY_ASSISTANT_ROOT?.trim()) return { location: { kind: 'local' } };
+  if (stackLocationFixedByEnv()) return { location: { kind: 'local' } };
   return parseStackHostLocation(getStoredStackHostLocation());
 }
 

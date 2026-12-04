@@ -76,7 +76,7 @@ describe('sshStackCommands', () => {
     const { exec, commands } = shExec();
     await runEcho(commandsAt(exec), [], { ...process.env, STACK_CLIENT: 'boundary' });
     expect(commands[0]).toContain('STACK_CLIENT=boundary');
-    expect(commands[0]).not.toContain('PATH=');
+    expect(commands[0]).not.toContain(`PATH=${process.env.PATH}`);
   });
 
   it('adds profiles to the ones the host’s .env turns on', async () => {
@@ -142,6 +142,44 @@ describe('sshStackCommands', () => {
       return { exitCode: 1 };
     };
     await expect(commandsAt(exec).compose(['up', '-d', 'x'])).rejects.toThrow('docker compose up exited with 1: no such service: x');
-    expect(commands[0]).toBe(`cd ${shellQuote(root)} && exec docker compose up -d x`);
+    expect(commands[0]).toBe(remoteCommand(root, ['docker', 'compose', 'up', '-d', 'x']));
   });
+
+  // macOS sshd gives `ssh host 'cmd'` this PATH, and Docker Desktop's CLI is in none of it.
+  const SSHD_PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
+  const shells = ['/bin/sh', '/bin/bash', '/bin/zsh', '/usr/local/bin/fish', '/opt/homebrew/bin/fish'].filter((s) => fs.existsSync(s));
+
+  // A made-up command name, so a real docker on this machine can't answer in its place.
+  it.each(shells)("finds commands in Docker's macOS folders under %s as the login shell, after the host's own PATH", async (shell) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ssh home '));
+    const own = path.join(home, 'own bin');
+    const tool = 'boundary-test-docker';
+    try {
+      fs.mkdirSync(path.join(home, '.docker', 'bin'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.docker', 'bin', tool), '#!/bin/sh\necho "docker-desktop $* in $(pwd)"\n', { mode: 0o755 });
+      const run = async (env: NodeJS.ProcessEnv, argv: string[], vars: NodeJS.ProcessEnv = {}) => {
+        const out: Buffer[] = [];
+        const { exec } = shExec({ shell, env });
+        const { exitCode } = await exec(remoteCommand(root, argv, vars), { onStdout: (c) => out.push(c), onStderr: () => undefined });
+        return { code: exitCode, out: Buffer.concat(out).toString('utf8').trim() };
+      };
+      expect(await run({ PATH: SSHD_PATH, HOME: home }, [tool, 'version'])).toEqual({
+        code: 0,
+        out: `docker-desktop version in ${root}`,
+      });
+
+      // One the host's own PATH finds first wins.
+      fs.mkdirSync(own);
+      fs.writeFileSync(path.join(own, tool), '#!/bin/sh\necho own\n', { mode: 0o755 });
+      const hostPath = { PATH: `${own}:${SSHD_PATH}`, HOME: home };
+      expect((await run(hostPath, [tool])).out).toBe('own');
+
+      // Arguments and environment values reach the command word for word.
+      const echo = await run(hostPath, ['sh', 'scripts/echo.sh', "it's $HOME", 'a b'], { STACK_CLIENT: 'x y $PATH' });
+      expect(echo.out.split('\n').slice(0, 3)).toEqual(["arg:it's $HOME", 'arg:a b', 'client:x y $PATH']);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
 });

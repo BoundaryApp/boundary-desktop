@@ -1,6 +1,7 @@
 /**
  * The chat screen as a new visitor would see it, from made-up data, for shoot.mjs. Every name,
- * folder and message below is invented. `?theme=light` picks the light palette.
+ * folder and message below is invented. `?theme=light` picks the light palette. The agent window
+ * check (`scripts/agent-window/check.mjs`) opens the agent window over `?view=circles` here.
  *
  * The images are published, so the harness shows only what the public repository ships. The
  * built-in agent takes its name from the app, and nothing here names a private experiment.
@@ -20,9 +21,10 @@ import type {
   CircleChannel,
   CircleMessage,
   CircleReaction,
+  SharedServicesView,
   DirectConversation,
   DirectMessage,
-} from '../../src/shared/types/circles';
+} from '@boundary/circles/shared';
 import type {
   AgentProfile,
   ChannelRecord,
@@ -307,10 +309,31 @@ const addonOn = params.get('addon');
  * Without it the harness has no chatHistory API and the section reads as idle.
  */
 const historyExported = params.get('history') === 'exported';
+/**
+ * `?history=review` shows the "Import these chats?" sheet instead: a folder whose agents are
+ * Boundary's own, one this install has and one it lacks, offered for creating first.
+ */
+const historyReview = params.get('history') === 'review';
+const reviewState = {
+  phase: 'review' as const,
+  folder: '/Users/ada/Documents/Boundary history 2026-11-09',
+  boundaryFile: 'ok' as const,
+  profiles: [
+    { profile: 'default', label: BUILTIN_AGENT_FALLBACK.displayName, sessions: 121, here: true, create: null },
+    { profile: 'researcher', label: 'Researcher', sessions: 19, here: true, create: null },
+    {
+      profile: 'gardener',
+      label: 'Gardener',
+      sessions: 8,
+      here: false,
+      create: { displayName: 'Gardener', role: 'Plans beds, planting dates and the watering rota.' },
+    },
+  ],
+};
 const chatHistory = {
   status: ok({
     unavailable: null,
-    state: {
+    state: historyReview ? reviewState : {
       phase: 'exported',
       folder: '/Users/ada/Documents/Boundary history 2026-11-09',
       sessions: 148,
@@ -420,6 +443,11 @@ const JUN = 'e'.repeat(64);
 const CIRCLE = 'c'.repeat(64);
 const memberNames: Record<string, string> = { [ME]: 'Ada', [PRIYA]: 'Priya', [TOMAS]: 'Tomás', [JUN]: 'Jun' };
 
+/**
+ * `?shared=1` has Ada share her Twenty with Garden club (Jun has no access yet) and Priya share
+ * a model there, for the Circle's Shared section. Without it the Circle shares nothing.
+ */
+const sharedShown = params.get('shared') === '1';
 const circleState = runningCircles({
   identity: ME,
   circles: [
@@ -433,6 +461,9 @@ const circleState = runningCircles({
         circleMember({ identity: TOMAS, name: 'Tomás' }),
         circleMember({ identity: JUN, name: 'Jun', online: false }),
       ],
+      offers: sharedShown
+        ? [{ identity: PRIYA, name: 'Priya', isMine: false, models: [{ id: 'qwen3:14b', tools: true }], available: true, away: false, online: true }]
+        : [],
     }),
     circleSnapshot({ key: 'f'.repeat(64), name: 'Neighbours', format: 3 }),
   ],
@@ -529,6 +560,24 @@ const stoppedCircles = {
   sharing: { models: [] as unknown[], circles: [] as unknown[], paused: false, away: false },
 };
 
+const sharedServicesView: SharedServicesView = {
+  sharing: [
+    {
+      service: 'twenty.main',
+      credential: 'member',
+      circle: CIRCLE,
+      circleName: 'Garden club',
+      offer: { levels: ['read'], away: false, available: true },
+      members: [
+        { identity: PRIYA, name: 'Priya', level: 'read', callsToday: 4 },
+        { identity: TOMAS, name: 'Tomás', level: 'read', callsToday: 0 },
+        { identity: JUN, name: 'Jun', level: null, callsToday: 0 },
+      ],
+    },
+  ],
+  offered: [],
+};
+
 const withState = <T extends object>(value: T) => () => Promise.resolve({ success: true, state: circleState, ...value });
 
 /** Bridge namespaces whose calls need a real-looking reply; the rest are inert. */
@@ -559,7 +608,7 @@ const bridge: Record<string, Record<string, unknown>> = {
     onChatChunk: listen('onChatChunk'),
     onChatEnd: listen('onChatEnd'),
   },
-  ...(historyExported ? { chatHistory } : {}),
+  ...(historyExported || historyReview ? { chatHistory } : {}),
   agents: {
     list: ok({ success: true, agents, standingDmByAgent: { [BUILTIN_ASSISTANT_SLUG]: builtinDmShown ? BUILTIN_DM : null, researcher: 'dm-researcher', editor: 'dm-editor' } }),
     // The Agent tab's Soul section shows when the excerpt isn't the start of the role.
@@ -597,8 +646,21 @@ const bridge: Record<string, Record<string, unknown>> = {
     dmMessages: ({ key, peer }: { key: string; peer: string }) =>
       withState({ messages: key === CIRCLE && peer === PRIYA ? directMessages : [], more: false })(),
     foldersList: withState({ folders: [] }),
+    ...(sharedShown ? { services: ok({ success: true, view: sharedServicesView }) } : {}),
     notifyPrefs: ok({ prefs: { level: 'default', channelMentions: true }, resolved: 'all', people: 4, global: { enabled: true, showText: true } }),
     foldersOnMac: ok({ success: true, folders: [] }),
+  },
+  // Settings → Assistant: this Mac runs the stack, and Check connection finds a running one on
+  // another computer. All values are invented.
+  stackLocation: {
+    getState: ok({ location: null, storedError: null, fixedByEnv: false, version: '0.3.18', job: null, listenerAvailable: false }),
+    check: ok({
+      kind: 'ready',
+      label: 'homeserver.local',
+      host: 'homeserver.local',
+      version: '0.3.18',
+      location: { kind: 'ssh', host: 'homeserver.local', port: 22, user: 'ada', key: { kind: 'agent' }, stackFolder: '~/assistant', hostKeyFingerprint: 'SHA256:xYz0pQ1rStUvWxYzAbCdEfGhIjKlMnOpQrStUvWxYz0' },
+    }),
   },
   kanban: {
     snapshot: ok({ available: true, tasks: [], checkedAt: Math.round(NOW / 1000) }),

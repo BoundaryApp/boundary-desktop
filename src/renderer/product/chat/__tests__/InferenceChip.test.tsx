@@ -623,6 +623,60 @@ describe('InferenceChip', () => {
     });
   });
 
+  describe('a catalog provider (ADR 0074)', () => {
+    const withCatalog = (health: 'reachable' | 'unreachable' = 'reachable') => ({
+      ...bothConfigured,
+      slots: {
+        ...bothConfigured.slots,
+        'provider:huggingface': { configured: true, modelId: 'Qwen/Qwen3-8B', health },
+      },
+    });
+    const catalogResolved: HermesSessionInferenceResult = {
+      success: true,
+      override: null,
+      resolved: {
+        slot: 'provider:huggingface',
+        modelId: 'Qwen/Qwen3-8B',
+        providerDisplayName: 'Hugging Face',
+        provenance: 'app-default',
+        configured: true,
+        needsRestart: false,
+      },
+      marks: [],
+      poolTurns: [],
+      turnWindows: [],
+    };
+
+    it('reads the chip’s health from that slot’s status', async () => {
+      getStatus.mockResolvedValue(withCatalog());
+      getSessionInference.mockResolvedValue(catalogResolved);
+      render(<InferenceChip sessionId="s1" />);
+      const chip = await screen.findByRole('button', { name: /Hugging Face · Qwen3-8B/ });
+      expect(chip.textContent).not.toContain('unreachable');
+      await act(async () => pushStatus.current?.(withCatalog('unreachable')));
+      expect(chip.textContent).toContain('unreachable');
+      await act(async () => pushStatus.current?.(bothConfigured));
+    });
+
+    it('saves a chat stack that starts with it', async () => {
+      getStatus.mockResolvedValue(withCatalog());
+      getSessionInference.mockResolvedValue(resolvedLocal('chat-override', [{ slot: 'provider:huggingface' }]));
+      render(<InferenceChip sessionId="s1" />);
+      fireEvent.click(await screen.findByRole('button', { name: /Inference · Local · qwen3:14b/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit stack' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Stack for this chat' });
+      fireEvent.click(await within(sheet).findByRole('button', { name: 'Move Hugging Face · Qwen3-8B up' }));
+      await waitFor(() => {
+        expect(setSessionInference).toHaveBeenLastCalledWith({
+          sessionId: 's1',
+          provider: 'provider:huggingface',
+          modelId: 'Qwen/Qwen3-8B',
+          fallbacks: [{ slot: 'local', modelId: 'qwen3:14b' }],
+        });
+      });
+    });
+  });
+
   it('keeps the list as it was and says why when main refuses the stack', async () => {
     getSessionInference.mockResolvedValue(resolvedLocal('chat-override', [{ slot: 'openrouter' }]));
     setSessionInference.mockResolvedValue({ success: false, override: null, resolved: null, marks: [], error: 'That provider is not connected.' });
@@ -655,7 +709,7 @@ describe('InferenceChip', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Inference · Bo's qwen3-8b/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit stack' }));
     const sheet = await screen.findByRole('dialog', { name: 'Stack for this chat' });
-    expect(within(sheet).getByText(/A shared model can follow Local or OpenRouter here, but can’t come first/)).toBeTruthy();
+    expect(within(sheet).getByText(/A shared model can follow Local or a cloud provider here, but can’t come first/)).toBeTruthy();
     expect((within(sheet).getByRole('button', { name: /^Move .*qwen3-8b up$/ }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(sheet).getByRole('button', { name: 'Move Local · qwen3:14b up' }));
     await waitFor(() => {

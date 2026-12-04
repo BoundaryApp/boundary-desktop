@@ -36,7 +36,7 @@ describe('STARTUP_TOOLS', () => {
 
 describe('startupTools', () => {
   it('drops a tool none of whose containers start, as Automations while n8n is off', () => {
-    const seeded = seedServiceProgress('pending', 'Queued…', 0.05);
+    const seeded = seedServiceProgress({ state: 'pending', phase: 'queued', statusText: 'Queued…', progress: 0.05 });
     expect(startupTools(seeded).map((t) => t.id)).toEqual(STARTUP_TOOLS.map((t) => t.id));
     const withoutN8n = seeded.filter((s) => s.containerName !== 'boundary-n8n');
     expect(startupTools(withoutN8n).map((t) => t.id)).not.toContain('automations');
@@ -45,7 +45,7 @@ describe('startupTools', () => {
 });
 
 describe('toolState', () => {
-  const seeded = seedServiceProgress('pending', 'Queued…', 0.05);
+  const seeded = seedServiceProgress({ state: 'pending', phase: 'queued', statusText: 'Queued…', progress: 0.05 });
 
   it('is pending until a container starts', () => {
     expect(toolState(tool('memory'), seeded)).toBe('pending');
@@ -125,7 +125,7 @@ describe('toolFill', () => {
     reached: {},
     fromHistory: true,
   });
-  const queued = seedServiceProgress('pending', 'Queued…', 0.05);
+  const queued = seedServiceProgress({ state: 'pending', phase: 'queued', statusText: 'Queued…', progress: 0.05 });
 
   it('follows time toward when earlier starts had the tool up', () => {
     const history = timing({ 'boundary-n8n': 100_000 });

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_POOL_SETTINGS } from '../../../../../shared/types/confidential';
-import { OAUTH_LLM_CAPABILITIES } from '../../../../../shared/llmConnectionDefaults';
+import { MANUAL_LLM_CAPABILITIES, OAUTH_LLM_CAPABILITIES } from '../../../../../shared/llmConnectionDefaults';
 import { clearLastAppliedLlm, setLastAppliedLlm } from '../../AssistantStackStore';
 import {
   clearOpenAiConfig,
@@ -56,8 +56,8 @@ vi.mock('../../../inference/inferenceRouterService', () => ({
   },
 }));
 
-vi.mock('../../../circles/circlesService', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../circles/circlesService')>()),
+vi.mock('../../../../../../packages/circles/src/main/circlesService', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../../../packages/circles/src/main/circlesService')>()),
   sharedProviderNames: (...args: unknown[]) => sharedProviderNames(...args),
   ensureCirclesStarted: async (): Promise<void> => undefined,
   sharedModelFacts: () => ({
@@ -78,11 +78,28 @@ vi.mock('../../hermesProfileLimits', async (importOriginal) => ({
     modelId === 'qwen3:14b' ? 32_768 : 200_000,
 }));
 
+let remoteStack = false;
+vi.mock('../../../stackHost/stackHostLocation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../stackHost/stackHostLocation')>()),
+  isRemoteStackLocation: () => remoteStack,
+}));
+
 vi.mock('../../AssistantStackService', () => ({
   applyLlmConnectionToHermes: (...args: unknown[]) => applyLlmConnectionToHermes(...args),
   settleHermesApply: async (): Promise<void> => undefined,
   applyLlmSlotToHermes: vi.fn(),
 }));
+
+function saveHuggingFace() {
+  return saveLlmConnection({
+    endpointUrl: 'https://router.huggingface.co/v1',
+    apiKey: 'hf-key',
+    modelId: 'hf-model',
+    provider: 'manual',
+    capabilities: MANUAL_LLM_CAPABILITIES,
+    slot: 'provider:huggingface',
+  });
+}
 
 describe('ensureResolvedInferenceReady', () => {
   beforeEach(() => {
@@ -93,6 +110,7 @@ describe('ensureResolvedInferenceReady', () => {
     clearLastAppliedLlm();
     resetRunningTurnsForTests();
     routerPushed = false;
+    remoteStack = false;
     saveLocalLlmEndpoint({
       runtime: 'ollama',
       endpointUrl: 'http://127.0.0.1:11434/v1/',
@@ -108,6 +126,43 @@ describe('ensureResolvedInferenceReady', () => {
     if (result.ok === false) {
       expect(result.errorCode).toBe('local-unreachable');
     }
+    expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
+  });
+
+  describe('the local-unreachable copy names the chat’s first cloud entry', () => {
+    async function unreachableError(fallbacks: InferenceChainEntry[]) {
+      probeSlotHealth.mockResolvedValue({ success: true, health: 'unreachable' });
+      // Neither cloud entry is connected, so the chain stays one direct entry.
+      setSessionInference('s1', { provider: 'local', modelId: 'qwen3:14b', fallbacks });
+      const { ensureResolvedInferenceReady } = await import('../sessionInference');
+      const result = await ensureResolvedInferenceReady('s1');
+      expect(result).toMatchObject({ ok: false, errorCode: 'local-unreachable' });
+      return result.ok === false ? result.error : '';
+    }
+
+    it('names a catalog provider by its label', async () => {
+      expect(await unreachableError([{ slot: 'provider:huggingface' }, { slot: 'openrouter' }])).toBe(
+        'Local model unreachable. Retry, or send this message via Hugging Face.'
+      );
+    });
+
+    it('keeps the OpenRouter copy when OpenRouter is first, or the chat lists no cloud entry', async () => {
+      const openRouter = 'Local model unreachable. Retry, or send this message via OpenRouter.';
+      expect(await unreachableError([{ slot: 'openrouter' }, { slot: 'provider:huggingface' }])).toBe(openRouter);
+      expect(await unreachableError([])).toBe(openRouter);
+    });
+  });
+
+  it('refuses with no model chosen, except on a stack on another computer, which uses its own', async () => {
+    clearOpenAiConfig();
+    const { ensureResolvedInferenceReady } = await import('../sessionInference');
+    expect(await ensureResolvedInferenceReady('s1')).toEqual({
+      ok: false,
+      error: 'No model is chosen, so your message wasn’t sent. Choose one in Inference.',
+    });
+    remoteStack = true;
+    expect(await ensureResolvedInferenceReady('s1')).toEqual({ ok: true });
+    expect(probeSlotHealth).not.toHaveBeenCalled();
     expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
   });
 
@@ -780,6 +835,21 @@ describe('a private project (ADR 0033 §4)', () => {
     const local = await setSessionInferenceOverride({ sessionId: 's1', provider: 'local', modelId: 'qwen3:14b' });
     expect(local.success).toBe(true);
   });
+
+  it('refuses to start a chat on a catalog provider, as on OpenRouter', async () => {
+    await saveHuggingFace();
+    const { setSessionInferenceOverride } = await import('../sessionInference');
+    const result = await setSessionInferenceOverride({
+      sessionId: 's1',
+      provider: 'provider:huggingface',
+      modelId: 'hf-model',
+    });
+    expect(result).toMatchObject({
+      success: false,
+      override: null,
+      error: 'This project is private, so its chats can’t use a cloud model.',
+    });
+  });
 });
 
 describe('noteFallbackServed', () => {
@@ -839,6 +909,16 @@ describe('noteFallbackServed', () => {
     const { listSessionInferenceMarks } = await import('../hermesAgentStore');
     noteFallbackServed('s1', 1_000);
     expect(listSessionInferenceMarks('s1').at(-1)?.at).toBe(new Date(1_000).toISOString());
+  });
+
+  it('marks a chat that a catalog provider answered with that provider', async () => {
+    latestServed = { slot: 'provider:huggingface', modelId: 'hf-model', fellBack: true, requestedAt: 2_000, at: 2_000 };
+    const { noteFallbackServed } = await import('../sessionInference');
+    const { listSessionInferenceMarks } = await import('../hermesAgentStore');
+    noteFallbackServed('s1', 1_000);
+    expect(listSessionInferenceMarks('s1').at(-1)).toEqual(
+      expect.objectContaining({ kind: 'fell-back', provider: 'provider:huggingface', modelId: 'hf-model' })
+    );
   });
 
   it('marks nothing when the primary answers a chat that never fell back', async () => {
@@ -988,9 +1068,9 @@ describe('noteFallbackServed after a turn a pool answered', () => {
 
   it('ends a window under the id the chat moved to during the turn', async () => {
     const { getSessionInferenceSnapshot, noteTurnEnded, noteTurnStarted } = await import('../sessionInference');
-    const { migrateSessionInference } = await import('../hermesAgentStore');
+    const { moveSessionRecords } = await import('../hermesAgentStore');
     noteTurnStarted('runtime', 900);
-    migrateSessionInference('runtime', 'revived');
+    moveSessionRecords('runtime', 'revived');
     noteTurnEnded(['revived', 'runtime'], 900, 1_500);
     expect((await getSessionInferenceSnapshot('revived')).turnWindows).toEqual([
       { startedAt: new Date(900).toISOString(), endedAt: new Date(1_500).toISOString() },
@@ -1135,6 +1215,50 @@ describe('setSessionInferenceOverride fallbacks', () => {
 
     const swapped = await setSessionInferenceOverride({ sessionId: 's1', provider: 'openrouter', modelId: '' });
     expect(swapped.override).toEqual({ provider: 'openrouter', modelId: 'anthropic/claude-sonnet-4' });
+  });
+
+  it('starts a chat on a configured catalog provider outside a private project', async () => {
+    await saveHuggingFace();
+    const { setSessionInferenceOverride } = await import('../sessionInference');
+    const result = await setSessionInferenceOverride({
+      sessionId: 's1',
+      provider: 'provider:huggingface',
+      modelId: '',
+      fallbacks: [{ slot: 'local' }],
+    });
+    expect(result.success).toBe(true);
+    expect(result.override).toEqual({
+      provider: 'provider:huggingface',
+      modelId: 'hf-model',
+      fallbacks: [{ slot: 'local' }],
+    });
+    expect(result.marks.at(-1)).toEqual(
+      expect.objectContaining({ kind: 'switched', provider: 'provider:huggingface', modelId: 'hf-model' })
+    );
+  });
+
+  it.each([
+    ['infrastructure', 'infrastructure'],
+    ['a provider that left the catalog', 'provider:gone'],
+    ['a non-string provider', 42],
+  ])('refuses %s before writing anything', async (_name, provider) => {
+    // A custom endpoint fills the infrastructure slot, which chats never see (ADR 0015 §3).
+    await saveLlmConnection({
+      endpointUrl: 'https://other.example/v1',
+      apiKey: 'sk-other',
+      modelId: 'm',
+      provider: 'manual',
+      capabilities: MANUAL_LLM_CAPABILITIES,
+    });
+    const { setSessionInferenceOverride } = await import('../sessionInference');
+    const result = await setSessionInferenceOverride({
+      sessionId: 's1',
+      provider: provider as never,
+      modelId: 'm',
+    });
+    expect(result).toMatchObject({ success: false, error: 'That provider is not connected.' });
+    expect(result.override).toBeNull();
+    expect(result.marks).toEqual([]);
   });
 
   it('refuses a fallback that is not connected and keeps the override as it was', async () => {

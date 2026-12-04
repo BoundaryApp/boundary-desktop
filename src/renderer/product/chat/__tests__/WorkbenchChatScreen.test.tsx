@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import * as ipcCalls from './ipcCalls';
 import { dispatchAppCommand } from '../../useAppShortcuts';
-import { requestChatOpen } from '../chatOpenRequests';
+import { requestChatOpen, requestChatSend, requestNewChat } from '../chatOpenRequests';
 import { readChatDraft, resetChatDraftsForTests } from '../chatDrafts';
 import { startNewChatWithDraft } from '../newChatDraft';
 import {
@@ -85,6 +85,39 @@ describe('WorkbenchChatScreen chrome', () => {
     await act(async () => requestChatOpen('t-webui'));
     expect(screen.getByText('thread:Resume summary')).toBeTruthy();
     expect(setLastOpened).toHaveBeenCalledWith({ kind: 'hermes', id: 't-webui' });
+  });
+
+  it('starts a chat in the asked project and queues the text to send', async () => {
+    await renderScreen();
+    let result: unknown;
+    await act(async () => {
+      result = await requestNewChat({ projectId: 'p-x', text: 'hello' });
+    });
+    expect(createHermesChat).toHaveBeenCalledWith({ projectId: 'p-x' });
+    expect(result).toEqual({ chatId: 't-new' });
+    expect(screen.getByText('draft:hello')).toBeTruthy();
+  });
+
+  it('opens a chat and queues the text to send there', async () => {
+    await renderScreen();
+    await act(async () => {
+      await requestChatSend({ chatId: 't-webui', text: 'again' });
+    });
+    expect(screen.getByText('thread:Resume summary')).toBeTruthy();
+    expect(screen.getByText('draft:again')).toBeTruthy();
+  });
+
+  it('hands a second send to the chat that is already open, with a new key', async () => {
+    await renderScreen();
+    await act(async () => {
+      await requestChatSend({ chatId: 't-webui', text: 'again' });
+    });
+    const first = screen.getByTestId('draft-key').textContent;
+    await act(async () => {
+      await requestChatSend({ chatId: 't-webui', text: 'again' });
+    });
+    expect(screen.getByText('draft:again')).toBeTruthy();
+    expect(screen.getByTestId('draft-key').textContent).not.toBe(first);
   });
 
   it('renames the open channel from its title menu (ADR 0010 §3)', async () => {

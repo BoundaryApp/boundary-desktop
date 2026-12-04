@@ -11,7 +11,7 @@ export default defineConfig({
   test: {
     ...mainServices.test,
     name: 'circles',
-    include: ['src/main/services/circles/**/__tests__/**/*.net.test.ts'],
+    include: ['packages/circles/src/main/**/__tests__/**/*.net.test.ts'],
     exclude: [...configDefaults.exclude],
     testTimeout: 120_000,
     hookTimeout: 60_000,

@@ -61,8 +61,8 @@ export function setAddonInstalledHere(id: AddonId, installed: boolean): void {
  * Compose profiles of the installed add-ons. Actual's follow its two flags in the stack's
  * `.env`: `budget` (the MCP containers) while connected budgets get tools, `budget-local` while
  * this Mac's server runs. Bitwarden's `bitwarden` (the broker) follows `BITWARDEN_ENABLED`, Todo lists' `todo` follows
- * `VIKUNJA_MCP_ENABLED` and LightRAG's `rag` follows `LIGHTRAG_MCP_ENABLED`. n8n's `automation` is
- * always one of Boundary's profiles, so it isn't repeated here.
+ * `VIKUNJA_MCP_ENABLED` and LightRAG's `rag` follows `LIGHTRAG_MCP_ENABLED`, and n8n's `automation`
+ * follows `AUTOMATION_ENABLED`.
  * Boundary's COMPOSE_PROFILES replaces the one `addon.sh` syncs into
  * `.env`, so the managed stack needs them here.
  */

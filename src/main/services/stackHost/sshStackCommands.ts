@@ -1,3 +1,4 @@
+import { errorText } from '../../../shared/utils/errorText';
 import { SCRIPT_CANCELLED, SCRIPT_NOT_STARTED, SCRIPT_TIMED_OUT } from './localScript';
 import type { StackCommands } from './types';
 
@@ -26,18 +27,42 @@ export function shellQuote(value: string): string {
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
- * `cd <folder> && exec env K=V … <argv>` for any POSIX login shell. Values in `env` go on the
- * host's command line, which other users of that host can see in its process list, so callers
- * put credentials on stdin, never in `env`.
+ * Where the docker CLI is installed on macOS (the same places as `wellKnownDockerCliDirs` in
+ * containerRuntime/systemDocker.ts). sshd gives a command run as `ssh host 'cmd'` a non-login
+ * shell with `PATH=/usr/bin:/bin:/usr/sbin:/sbin` on macOS, which has none of them, so `docker`
+ * isn't found unless the user's shell startup files add one.
+ */
+const DOCKER_CLI_DIRS = [
+  '/usr/local/bin',
+  '/opt/homebrew/bin',
+  '$HOME/.docker/bin',
+  '/Applications/Docker.app/Contents/Resources/bin',
+  '$HOME/.orbstack/bin',
+  '$HOME/.rd/bin',
+];
+
+/**
+ * Run by `/bin/sh` with the folder as `$0` and the command as `"$@"`. It appends the Docker
+ * folders, so the host's own `PATH` still wins: a Linux host's `docker` and macOS's `/bin/bash`
+ * stay the ones that run. It has no `'` or `\\`, so it reads the same as one quoted word in sh,
+ * bash, zsh and fish, whichever is the user's login shell.
+ */
+const STACK_COMMAND_SCRIPT = `PATH="$PATH:${DOCKER_CLI_DIRS.join(':')}"; export PATH; cd "$0" && exec "$@"`;
+
+/**
+ * `exec /bin/sh -c <script> <folder> env K=V … <argv>`: runs `argv` from `folder` with Docker's
+ * usual macOS folders on `PATH`, whatever the login shell. Only quoted words reach that shell, so
+ * it expands nothing. Values in `env` go on the host's command line, which other users of that
+ * host can see in its process list, so callers put credentials on stdin, never in `env`.
  */
 export function remoteCommand(folder: string, argv: string[], env: NodeJS.ProcessEnv = {}): string {
   const assignments = Object.entries(env).flatMap(([key, value]) => {
     if (value === undefined) return [];
     if (!ENV_NAME.test(key)) throw new Error(`Not an environment variable name: ${key}`);
-    return [`${key}=${shellQuote(value)}`];
+    return [`${key}=${value}`];
   });
-  const words = [...(assignments.length ? ['env', ...assignments] : []), ...argv.map(shellQuote)];
-  return `cd ${shellQuote(folder)} && exec ${words.join(' ')}`;
+  const words = ['/bin/sh', '-c', STACK_COMMAND_SCRIPT, folder, ...(assignments.length ? ['env', ...assignments] : []), ...argv];
+  return `exec ${words.map(shellQuote).join(' ')}`;
 }
 
 /** Splits chunks into lines and passes each non-blank one on. */
@@ -201,7 +226,7 @@ export function sshStackCommands(deps: SshStackCommandsDeps): StackCommands {
       try {
         command = remoteCommand(stackRoot, ['bash', script, ...args], ownVariables(options.env));
       } catch (error) {
-        options.onStderr(error instanceof Error ? error.message : String(error));
+        options.onStderr(errorText(error));
         return SCRIPT_NOT_STARTED;
       }
       try {
@@ -215,7 +240,7 @@ export function sshStackCommands(deps: SshStackCommandsDeps): StackCommands {
         if (result.timedOut) options.onStderr(options.timeoutLine);
         return result.code ?? 1;
       } catch (error) {
-        options.onStderr(error instanceof Error ? error.message : String(error));
+        options.onStderr(errorText(error));
         return SCRIPT_NOT_STARTED;
       }
     },

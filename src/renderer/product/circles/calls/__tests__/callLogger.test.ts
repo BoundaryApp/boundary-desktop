@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CallLogInput } from '../../../../../shared/calls/callLog';
+import type { CallLogInput } from '../../../../../../packages/circles/src/shared/calls/callLog';
 import { CallLogger, LOG_SAMPLE_MS, type StatsSource } from '../callLogger';
 
 const MAYA = 'ff2e6bbf'.repeat(8);
@@ -12,8 +12,9 @@ type Stats = Array<Record<string, unknown> & { id: string; type: string }>;
 function stats({ pair = 'p1', tunnel = false, received = 0, lost = 0, bytes = 0, freezes = 0 } = {}): Stats {
   return [
     { id: 't', type: 'transport', selectedCandidatePairId: pair, bytesSent: bytes, bytesReceived: bytes },
-    { id: pair, type: 'candidate-pair', localCandidateId: 'l', remoteCandidateId: 'r', currentRoundTripTime: 0.068 },
-    { id: 'l', type: 'local-candidate', candidateType: tunnel ? 'host' : 'srflx' },
+    { id: pair, type: 'candidate-pair', state: 'succeeded', localCandidateId: 'l', remoteCandidateId: 'r', currentRoundTripTime: 0.068 },
+    { id: 'l', type: 'local-candidate', candidateType: tunnel ? 'host' : 'srflx', address: '192.168.1.4', protocol: 'udp', networkType: 'wifi' },
+    { id: 'l6', type: 'local-candidate', candidateType: 'host', address: 'fe80::1', protocol: 'udp' },
     tunnel
       ? { id: 'r', type: 'remote-candidate', candidateType: 'host', address: '127.0.0.1', port: TUNNEL }
       : { id: 'r', type: 'remote-candidate', candidateType: 'srflx', address: '203.0.113.9', port: 40000 },
@@ -46,7 +47,22 @@ describe('CallLogger', () => {
     const link = new Source(stats({ tunnel: true }));
     await logger.connected({ identity: MAYA, role: 'answer', ms: 812 }, link);
     expect(logged).toEqual([
-      { kind: 'connect', s: '0123abcd', peer: 'ff2e6bbf', role: 'answer', ms: 812, path: 'tunnel', localType: 'host', remoteType: 'host', rttMs: 68 },
+      {
+        kind: 'connect',
+        s: '0123abcd',
+        peer: 'ff2e6bbf',
+        role: 'answer',
+        ms: 812,
+        path: 'tunnel',
+        localType: 'host',
+        remoteType: 'host',
+        rttMs: 68,
+        localClass: 'v4-private',
+        remoteClass: 'loopback',
+        protocol: 'udp',
+        localNetwork: 'wifi',
+      },
+      { kind: 'candidates', s: '0123abcd', peer: 'ff2e6bbf', localClasses: 'v4-private,v6-link-local', pairs: 1, pairsSucceeded: 1 },
     ]);
   });
 
@@ -56,7 +72,7 @@ describe('CallLogger', () => {
     link.next = stats({ pair: 'p2', received: 990, lost: 10, bytes: 1_250_000, freezes: 1 });
     await vi.advanceTimersByTimeAsync(LOG_SAMPLE_MS);
     logger.ended({ identity: MAYA, seconds: 10 }, link);
-    expect(logged[1]).toEqual({
+    expect(logged.find((input) => input.kind === 'end')).toEqual({
       kind: 'end',
       s: '0123abcd',
       peer: 'ff2e6bbf',
@@ -99,6 +115,82 @@ describe('CallLogger', () => {
     read.mockClear();
     await vi.advanceTimersByTimeAsync(LOG_SAMPLE_MS * 2);
     expect(read).not.toHaveBeenCalled();
-    expect(logged.map((input) => input.kind)).toEqual(['end', 'connect']);
+    expect(logged.map((input) => input.kind)).toEqual(['end', 'connect', 'candidates']);
+  });
+
+  it('logs the path shape with a VPN flag as yes or no', async () => {
+    const report = stats();
+    (report[2] as Record<string, unknown>).vpn = true;
+    await logger.connected({ identity: MAYA, role: 'offer', ms: 500 }, new Source(report));
+    expect(logged[0]).toMatchObject({ kind: 'connect', localClass: 'v4-private', remoteClass: 'v4-public', localVpn: 'yes' });
+  });
+
+  it('logs a sample for each window while connected', async () => {
+    const link = new Source(stats({ received: 0, bytes: 0 }));
+    await logger.connected({ identity: MAYA, role: 'offer', ms: 500 }, link);
+    link.next = stats({ received: 500, bytes: 625_000 });
+    await vi.advanceTimersByTimeAsync(LOG_SAMPLE_MS);
+    link.next = stats({ received: 990, lost: 10, bytes: 1_250_000 });
+    await vi.advanceTimersByTimeAsync(LOG_SAMPLE_MS);
+    const samples = logged.filter((input) => input.kind === 'sample');
+    expect(samples).toHaveLength(2);
+    expect(samples[0]).toMatchObject({ kind: 'sample', s: '0123abcd', peer: 'ff2e6bbf', seconds: 5, kbpsIn: 1000, packetsLost: 0 });
+    expect(samples[1]).toMatchObject({ seconds: 5, kbpsIn: 1000, packetsLost: 10, lossInPct: 2 });
+    expect(samples[0].pair).toMatch(/^[0-9a-f]{8}$/);
+  });
+
+  it('logs a path switch before that window’s sample, and still counts it at the end', async () => {
+    const link = new Source(stats({ pair: 'p1' }));
+    await logger.connected({ identity: MAYA, role: 'offer', ms: 500 }, link);
+    link.next = stats({ pair: 'p2', tunnel: true });
+    await vi.advanceTimersByTimeAsync(LOG_SAMPLE_MS);
+    expect(logged.map((input) => input.kind)).toEqual(['connect', 'candidates', 'path-switch', 'sample']);
+    expect(logged[2]).toEqual({
+      kind: 'path-switch',
+      s: '0123abcd',
+      peer: 'ff2e6bbf',
+      localClass: 'v4-private',
+      remoteClass: 'loopback',
+      protocol: 'udp',
+      pair: logged[3].pair,
+    });
+    logger.ended({ identity: MAYA, seconds: 5 }, link);
+    expect(logged[4]).toMatchObject({ kind: 'end', pathSwitches: 1 });
+  });
+
+  it('skips a window whose stats can’t be read and covers it in the next sample', async () => {
+    const link = new Source(stats());
+    await logger.connected({ identity: MAYA, role: 'offer', ms: 500 }, link);
+    vi.spyOn(link, 'getStats').mockRejectedValueOnce(new Error('busy'));
+    await vi.advanceTimersByTimeAsync(LOG_SAMPLE_MS);
+    expect(logged.filter((input) => input.kind === 'sample')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(LOG_SAMPLE_MS);
+    expect(logged.filter((input) => input.kind === 'sample')).toEqual([expect.objectContaining({ seconds: 10 })]);
+  });
+
+  it('logs no sample after the link ends, even one whose stats were still being read', async () => {
+    const link = new Source(stats());
+    await logger.connected({ identity: MAYA, role: 'offer', ms: 500 }, link);
+    let release: (value: Stats) => void = () => undefined;
+    vi.spyOn(link, 'getStats').mockImplementationOnce(() => new Promise<Stats>((resolve) => (release = resolve)));
+    await vi.advanceTimersByTimeAsync(LOG_SAMPLE_MS);
+    logger.ended({ identity: MAYA, seconds: 5 }, link);
+    release(stats({ received: 10 }));
+    await vi.advanceTimersByTimeAsync(LOG_SAMPLE_MS * 2);
+    expect(logged.map((input) => input.kind)).toEqual(['connect', 'candidates', 'end']);
+  });
+
+  it('skips a tick while the last reading is still in flight, so windows never overlap', async () => {
+    const link = new Source(stats());
+    await logger.connected({ identity: MAYA, role: 'offer', ms: 500 }, link);
+    let release: (value: Stats) => void = () => undefined;
+    const read = vi.spyOn(link, 'getStats').mockImplementationOnce(() => new Promise<Stats>((resolve) => (release = resolve)));
+    await vi.advanceTimersByTimeAsync(LOG_SAMPLE_MS * 2);
+    expect(read).toHaveBeenCalledTimes(1);
+    release(stats({ received: 10 }));
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(LOG_SAMPLE_MS);
+    const samples = logged.filter((input) => input.kind === 'sample');
+    expect(samples.map((input) => input.seconds)).toEqual([10, 5]);
   });
 });

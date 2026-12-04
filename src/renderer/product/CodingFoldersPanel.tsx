@@ -23,7 +23,7 @@ import { ChoiceRow } from '../components/ui/choice-row';
 import { Radio } from '../components/ui/radio';
 import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
 import { SettingsSection } from '../components/settings/SettingsSection';
-import { useBuiltinAgentName } from './settingsPanelHooks';
+import { useBuiltinAgentName } from './useBuiltinAgentName';
 
 /**
  * Settings › Coding agent (ADR 0028 §2, mock flow 4): every folder the coding agent can reach,

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { CircleOfferView, CirclesState } from '../../../../shared/types/circles';
+import type { CircleOfferView, CirclesState } from '../../../../../packages/circles/src/shared/types';
 import type { InferenceChainEntry } from '../../../../shared/types/inferenceChain';
 import { BO, CIRCLE_KEY as CIRCLE, ME, circleOffer, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';
-import { chainCandidates, describeChainEntry, type ChainContext } from '../entries';
+import { chainCandidates, describeChainEntry, poolModelName, staleReason, type ChainContext } from '../entries';
 import { describeStackHere, levelRefuses } from '../stack';
 import { EMPTY_RANKING, QWEN_RANKING, poolState } from '../../../__tests__/confidentialFixtures';
 import type { PoolRanking } from '../../../../shared/types/confidentialState';
@@ -74,6 +74,25 @@ describe('describeChainEntry', () => {
     });
   });
 
+  it('is skipped exactly when staleReason finds a reason', () => {
+    const states: CirclesState[] = [
+      circles(),
+      circles({ status: 'starting' }),
+      circles({ snapshot: { identity: ME, circles: [] } }),
+      circles({}, { available: false }),
+      circles({ providers: {} }),
+      circles({}, { online: false }),
+    ];
+    const entries: InferenceChainEntry[] = [shared(), shared('gone'), { slot: 'local' }, { slot: 'openrouter' }];
+    for (const state of states) {
+      for (const ctx of [{ slots, circles: state }, { slots: {}, circles: state }]) {
+        for (const entry of entries) {
+          expect(describeChainEntry(entry, ctx).skipped).toBe(staleReason(entry, ctx) !== null);
+        }
+      }
+    }
+  });
+
   it('marks a disconnected provider skipped', () => {
     expect(describeChainEntry({ slot: 'openrouter' }, { slots: { local: slots.local }, circles: circles() })).toMatchObject({
       skipped: true,
@@ -94,6 +113,7 @@ describe('a confidential pool', () => {
     expect(describeChainEntry(pool, ctx)).toEqual({
       entry: pool,
       label: 'Confidential · meta-llama/llama-3.3-70b',
+      source: 'Confidential pool',
       detail: 'No added provider serves this model now. Skipped.',
       skipped: true,
     });
@@ -137,6 +157,13 @@ describe('a confidential pool', () => {
     expect(none.detail).toBe('No confidential providers added yet');
   });
 
+  it('names a pool by its catalog model, or its id when the list lacks it', () => {
+    const models = state.enabled === true ? state.models : [];
+    expect(poolModelName(models, 'qwen')).toBe('Qwen 3.8 27B');
+    expect(poolModelName(models, 'unknown')).toBe('unknown');
+    expect(poolModelName(undefined, 'qwen')).toBe('qwen');
+  });
+
   it('is offered once per catalog model, only when pools are on', () => {
     const ctx = { slots, circles: circles(), pools: pools({ qwen: QWEN_RANKING, dsflash: EMPTY_RANKING }) };
     const offered = chainCandidates({ slot: 'local' }, [], ctx).filter((view) => view.entry.slot === 'confidential');
@@ -156,13 +183,25 @@ describe('a confidential pool', () => {
 
   it('can’t come first in a chat’s or project’s stack, and may follow', () => {
     expect(levelRefuses([pool, { slot: 'local' }], { privacyLocked: false })).toBe(
-      'A confidential pool can follow Local or OpenRouter here, but can’t come first. To start with one, put it first in Inference, then go back to the Chat stack here.'
+      'A confidential pool can follow Local or a cloud provider here, but can’t come first. To start with one, put it first in Inference, then go back to the Chat stack here.'
     );
     expect(levelRefuses([{ slot: 'local' }, pool], { privacyLocked: false })).toBeNull();
   });
 });
 
 describe('chainCandidates', () => {
+  it('offers a configured catalog provider after OpenRouter, named from the catalog', () => {
+    const withCatalog: ChainContext['slots'] = {
+      ...slots,
+      'provider:huggingface': { configured: true, modelId: 'Qwen/Qwen3-8B' } as ChainContext['slots']['local'],
+    };
+    const views = chainCandidates(null, [], { slots: withCatalog, circles: circles() });
+    const labels = views.map((view) => view.label);
+    expect(labels.slice(0, 3)).toEqual(['Local · qwen3:14b', 'OpenRouter · claude-sonnet-4', 'Hugging Face · Qwen3-8B']);
+    expect(views[2].detail).toBe('Cloud');
+    expect(views[2].entry).toEqual({ slot: 'provider:huggingface' });
+  });
+
   it('offers the other provider and others’ shared models not already in the chain', () => {
     const labels = chainCandidates({ slot: 'local' }, [shared()], { slots, circles: circles() }).map((view) => view.label);
     expect(labels).toEqual(['OpenRouter · claude-sonnet-4', "Bo's gemma"]);

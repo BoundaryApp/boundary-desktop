@@ -5,7 +5,6 @@ import { broadcast } from '../../windows';
 import { editProfileEnvs } from '../../hostBridge/hermesProvision';
 import { getStackFiles } from '../../stackHost/activeStack';
 import { getAssistantStackAccess } from '../AssistantStackService';
-import { buildHermesConfigSetExec } from '../hermesConfigSetExec';
 import { removeEnvLines, upsertEnvLines } from '../stackEnv';
 import { resolveProfileForAgent } from '../hermes/hermesAgents';
 import { listStoredAgents } from '../hermes/hermesAgentStore';
@@ -79,21 +78,14 @@ export async function writeCalendarEntry(
   secret: { envKey: string; value: string },
   entry: Record<string, unknown>
 ): Promise<void> {
-  const { compose } = getAssistantStackAccess();
   const profile = profileFor(agentSlug);
   const written = await editProfileEnv(profile, (current) =>
     upsertEnvLines(current, { [secret.envKey]: secret.value })
   );
   if (!written) return;
-  // The entry names the secret's env key, not the value; it still goes through the environment
-  // so the username and URL stay off the command line.
-  const { args, env } = buildHermesConfigSetExec(
-    profile,
-    `mcp_servers.${calendarServerName(slug)}`,
-    JSON.stringify(entry),
-    { secret: true }
-  );
-  await compose(args, { timeout: 60_000, env });
+  // The entry names the secret's env key, not the value; the apply sends it on stdin, so the
+  // username and URL stay off the command line too.
+  await getAssistantStackAccess().writeHermesEntries(profile, [[`mcp_servers.${calendarServerName(slug)}`, entry]]);
 }
 
 /** Take a calendar entry away from one agent: the entry, then the secret's env key. */

@@ -4,7 +4,7 @@ import type {
   CircleSharing,
   CircleSnapshot,
   CirclesState,
-} from '../../shared/types/circles';
+} from '../../../packages/circles/src/shared/types';
 
 /** This user's identity key in the default state. */
 export const ME = 'a'.repeat(64);

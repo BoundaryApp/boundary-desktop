@@ -149,11 +149,27 @@ describe('evaluateHostCapability', () => {
     });
   });
 
-  it('fails memory just below the threshold', () => {
+  // Windows and Linux report installed memory less what firmware and the kernel reserve, so a
+  // 16 GB machine reads a little under 16 GiB. The check compares whole gigabytes, as shown.
+  it('passes a 16 GB machine that reports a little under 16 GiB', () => {
     const assessment = evaluateHostCapability({
       runtimeRunning: true,
       composeVersion: '2.38.2',
-      totalMemoryBytes: ASSISTANT_STACK_REQUIREMENTS.minTotalMemoryBytes - 1,
+      totalMemoryBytes: gib(15.6),
+      cpuCores: 8,
+      freeDiskBytes: gib(40),
+    });
+    const memory = assessment.checks.find((c) => c.id === 'memory');
+    expect(memory?.passed).toBe(true);
+    expect(memory?.actual).toBe('16 GB');
+    expect(assessment.passed).toBe(true);
+  });
+
+  it('fails memory that rounds below the threshold', () => {
+    const assessment = evaluateHostCapability({
+      runtimeRunning: true,
+      composeVersion: '2.38.2',
+      totalMemoryBytes: gib(15.5) - 1,
       cpuCores: 8,
       freeDiskBytes: gib(40),
     });

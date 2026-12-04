@@ -3,7 +3,8 @@ import type { PoolStop } from '../../../shared/types/confidentialState';
 import { CONFIDENTIAL_COPY, exclusionText } from '../inference/confidentialCopy';
 import { LevelBadge } from '../inference/LevelBadge';
 import { openInference } from '../inference/inferenceNavigation';
-import { poolModelName, useConfidentialState } from '../inference/useConfidentialState';
+import { poolModelName } from '../inference/entries';
+import { poolContext, useConfidentialState } from '../inference/useConfidentialState';
 import { Button } from '../../components/ui/button';
 
 /** What the stop says when there's no local model to send with; the same words as the plain stop. */
@@ -48,7 +49,7 @@ export const PoolStopPrompt: React.FC<{
             </li>
           ))
         ) : (
-          <li>{copy.noneAdded(poolModelName(confidential, stop.modelId))}</li>
+          <li>{copy.noneAdded(poolModelName(poolContext(confidential)?.models, stop.modelId))}</li>
         )}
       </ul>
       <p>

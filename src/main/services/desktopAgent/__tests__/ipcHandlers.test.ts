@@ -41,9 +41,9 @@ const showWindow = vi.fn();
 async function registerWithButton() {
   vi.resetModules();
   config.set('desktopAgentButton', true);
-  const { registerDesktopAgentSettingHandlers } = await import('../ipcHandlers');
+  const { startDesktopAgent } = await import('../startDesktopAgent');
   const { adoptDesktopAgentWindow } = await import('../desktopAgentWindows');
-  registerDesktopAgentSettingHandlers(config as never, showWindow, vi.fn());
+  startDesktopAgent({ store: config as never, showWindow, togglePanel: vi.fn() });
   const button = fakeChildWindow();
   adoptDesktopAgentWindow(button as never, 'boundary-agent-button');
   return button;

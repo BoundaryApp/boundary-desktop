@@ -1,4 +1,5 @@
 import { persistDebugLog } from '../../persistDebugLog';
+import { errorName } from '../../../shared/utils/errorText';
 
 /** Why the `hermes` container was started, restarted or recreated. */
 export type HermesReplacedReason = 'start' | 'settings-restart' | 'web-search' | 'project-mounts' | 'addon-reload';
@@ -25,7 +26,7 @@ export function notifyHermesReplaced(reason: HermesReplacedReason): void {
     const failed = (error: unknown) =>
       persistDebugLog('assistant-stack', 'hermes-replaced listener failed', {
         reason,
-        error: error instanceof Error ? error.name : typeof error,
+        error: errorName(error),
       });
     try {
       void Promise.resolve(listener(reason)).catch(failed);

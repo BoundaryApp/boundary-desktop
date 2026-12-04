@@ -97,7 +97,7 @@ const OWN_CONTROL: Record<string, { count: number; reason: string }> = {
   'src/renderer/product/agentButton/AgentButton.tsx': { count: 1, reason: "the draggable floating agent button, drawn as the agent's figure" },
   'src/renderer/product/chat/WorkbenchChatScreen.tsx': { count: 2, reason: 'toast dismiss: moves with a Toast primitive' },
   'src/renderer/product/circles/CircleOfferAlerts.tsx': { count: 1, reason: 'toast dismiss: moves with a Toast primitive' },
-  'src/renderer/product/chat/circle/CirclePlace.tsx': { count: 1, reason: 'toast dismiss: moves with a Toast primitive' },
+  'src/renderer/product/circles/chat/CirclePlace.tsx': { count: 1, reason: 'toast dismiss: moves with a Toast primitive' },
   'src/renderer/product/chat/WorkbenchThread.tsx': { count: 1, reason: "the composer's @ chip: a .wb-chip in the composer's chip row, not an icon button" },
   'src/renderer/product/circles/CirclesDock.tsx': { count: 1, reason: 'a Circle row: CircleRowContent draws its name' },
   'src/renderer/product/desktopAgent/CirclesPanelTab.tsx': { count: 1, reason: 'a Circle row: CircleRowContent draws its name' },

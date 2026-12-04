@@ -110,3 +110,22 @@ describe('getMainWindow and showMainWindow', () => {
     expect(factory).not.toHaveBeenCalled();
   });
 });
+
+describe('onPageGone', () => {
+  it('fires for destroyed, a crash and a page-replacing navigation, and once per page', async () => {
+    const { EventEmitter } = await import('node:events');
+    const { onPageGone } = await import('../windows');
+    const page = new EventEmitter();
+    const cb = vi.fn();
+    onPageGone(page, cb);
+    onPageGone(page, vi.fn());
+    expect(page.listenerCount('destroyed')).toBe(1);
+    page.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
+    page.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true });
+    expect(cb).not.toHaveBeenCalled();
+    page.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+    page.emit('render-process-gone', {}, { reason: 'crashed' });
+    page.emit('destroyed');
+    expect(cb).toHaveBeenCalledTimes(3);
+  });
+});

@@ -8,7 +8,7 @@ Builds [ADR 0032](adr/0032-circles.md) (Circles), [0033](adr/0033-inference-chai
 | --- | --- | --- |
 | 0 Network process packaging spike | Built; the signed build and two-Mac test run with the first release candidate | |
 | 1 Chain model and resolver | Done | |
-| 2 Router and chain UI | In progress: fallbacks shipped for the app default, project pins and chat overrides; live proxy case not started | 1 |
+| 2 Router and chain UI | Built: fallbacks shipped for the app default, project pins and chat overrides; live proxy case passed against a running stack (22 Nov 2026) | 1 |
 | 3 Circles: identity, invites, roles, presence | Built; not yet tried in the app or between two Macs | 0 |
 | 4 Shared models | In progress: sharing from Inference with away mode, offers, the provider's gateway, shared entries in the router, the ordered chain editor, the Private and Trusted settings, and a shared model as the app default work, and a project's **Private** switch holds its chat sends to private entries; untrusted providers don't serve until change request 0015; metering and quotas are built, not yet tried between two Macs | 2, 3 |
 | 5 Circle chats | In progress: [ADR 0042](adr/0042-circle-chats.md) and the [Circle chats spec](circle-chats-ux-study/spec.md); format 2 and the chat service (spec phases 1 and 2) are built, and Circles as places in the chat (phase 3) are in progress | 3 |
@@ -45,7 +45,7 @@ Phases 0 and 1 can run at the same time, and so can 2 and 3.
 
 **Shipped so far.** The router, routing when the chain has more than one usable entry, Hermes sized for the chain, and a transcript mark when a fallback answers. The app default, a project pin and a chat override each hold fallbacks. With two providers a chain has at most one fallback, so each level has a switch: in Settings, in the project's Inference block, and in the chip's menu, where turning it on in a chat that inherits gives the chat its own override.
 
-**Still to do.** A live case for a request through `llm-proxy` to the router.
+The live case for a request through `llm-proxy` to the router (`inferenceRouter.stack.test.ts`) passed against a running stack on 22 Nov 2026.
 
 **After the stack's next 0.3.x tag.** Pin it, then push OpenRouter as the proxy's fallback behind the router when the chain ends with OpenRouter and no privacy lock cuts it (change request 0014 R1). Once the stack confirms R3 on a live stack, the router keys sessions by the root session id Hermes already sends, which lets chats on different chains run at the same time and puts each fallback mark on the right chat.
 
@@ -89,7 +89,7 @@ Each record has `confirmed`, and a change event fires when that flips. Listeners
 
 ## Shared services
 
-A member shares a service, for now their local Twenty, as [ADR 0048](adr/0048-sharing-a-service-with-a-circle.md) sets out. The offer is a `member` record of app `services`, keyed by the service's id (`twenty.main` for the local workspace), whose value `parseServiceOffer` (`src/shared/serviceOffers.ts`) checks: `kind`, `name`, `levels` (`read`, or `read` and `write`), `available` and `away`. Grants are never in the log. Main keeps each member's keys encrypted with `safeStorage` (`sharedServices.ts`), and hands them with each service's address to the network process with the `service-sharing` request, which replaces what it had. Taking access away stops the gateway first and revokes the keys in Twenty after; a revoke that fails is retried when Circles next start.
+A member shares a service, for now their local Twenty, as [ADR 0048](adr/0048-sharing-a-service-with-a-circle.md) sets out. The offer is a `member` record of app `services`, keyed by the service's id (`twenty.main` for the local workspace), whose value `parseServiceOffer` (`packages/circles/src/shared/serviceOffers.ts`) checks: `kind`, `name`, `levels` (`read`, or `read` and `write`), `available` and `away`. Grants are never in the log. Main keeps each member's keys encrypted with `safeStorage` (`sharedServices.ts`), and hands them with each service's address to the network process with the `service-sharing` request, which replaces what it had. Taking access away stops the gateway first and revokes the keys in Twenty after; a revoke that fails is retried when Circles next start.
 
 Calls travel on a `service` channel (`boundary/service/1`) beside `inference`, built on the same request-and-reply link (`gatewayLink.ts`). `requestService(circleKey, provider, request)` on the network asks a member's gateway; the gateway (`serviceGateway.ts`) answers only `POST /mcp`, only from a current member's device, and only for a member granted the level asked, and refuses while the offer's `available` is false.
 

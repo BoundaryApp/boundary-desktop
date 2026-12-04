@@ -44,7 +44,13 @@ class FakeUpdater extends EventEmitter {
 }
 
 function setup(
-  overrides: { version?: string; feedBase?: string; inApplications?: boolean; feedKey?: FeedKey } = {}
+  overrides: {
+    version?: string;
+    feedBase?: string;
+    inApplications?: boolean;
+    feedKey?: FeedKey;
+    platform?: 'darwin' | 'win32';
+  } = {}
 ) {
   const values: UpdateStoreShape = {};
   const updater = new FakeUpdater();
@@ -56,6 +62,7 @@ function setup(
   const service = new UpdateService({
     currentVersion: updater.current,
     stackVersion: 'v0.3.7',
+    platform: overrides.platform ?? 'darwin',
     arch: 'arm64',
     feedBase: overrides.feedBase ?? 'https://x.test/f',
     inApplications: () => overrides.inApplications ?? true,
@@ -409,6 +416,15 @@ describe('UpdateService', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(runningWork).not.toHaveBeenCalled();
     expect(installAndRestart).not.toHaveBeenCalled();
+  });
+
+  it('can wait a day for the first check, as on a Squirrel.Windows first run', async () => {
+    const { service, updater } = setup();
+    service.start({ checkNow: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+    expect(updater.checkForUpdates).toHaveBeenCalledOnce();
   });
 
   it('checks daily, and not at all with checks off', async () => {

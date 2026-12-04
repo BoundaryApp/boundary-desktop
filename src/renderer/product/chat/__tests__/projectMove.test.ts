@@ -56,6 +56,15 @@ describe('projectMove (ADR 0024)', () => {
     ).toMatchObject({ slot: 'local', source: 'chat' });
   });
 
+  it('treats a project pinned to a provider that left the catalog as unpinned, as main does', () => {
+    const gone = project('gone', 'Gone', { mode: 'provider:gone' as never, modelId: 'm' });
+    expect(effectiveInference(gone, null, status)).toEqual({
+      slot: 'openrouter',
+      modelId: 'deepseek/deepseek-v3.2',
+      source: 'app',
+    });
+  });
+
   it('warns when a move sends the chat to the cloud', () => {
     const effects = moveEffects({
       agentName: 'Hermes',
@@ -68,6 +77,23 @@ describe('projectMove (ADR 0024)', () => {
     expect(effects.map((e) => e.kind)).toEqual(['folder', 'sources', 'history', 'cloud']);
     expect(effects[0].text).toContain('~/site');
     expect(effects[3].text).toContain('OpenRouter');
+  });
+
+  it('warns when a move sends the chat to a catalog provider', () => {
+    const catalog: InferenceProvidersStatus = {
+      ...status,
+      appDefault: 'provider:huggingface',
+      slots: { ...status.slots, 'provider:huggingface': { configured: true, modelId: 'Qwen/Qwen3-8B' } },
+    };
+    const effects = moveEffects({
+      agentName: 'Hermes',
+      from: local,
+      to: inherits,
+      inferenceBefore: effectiveInference(local, null, catalog),
+      inferenceAfter: effectiveInference(inherits, null, catalog),
+    });
+    expect(effects.at(-1)).toMatchObject({ kind: 'cloud' });
+    expect(effects.at(-1)?.text).toContain('Hugging Face');
   });
 
   it('warns when a move sends the chat to an app default that is a confidential pool', () => {

@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { openMenu } from '../../../__tests__/openMenu';
+import { setStackCapabilitiesForTests } from '../../stackCapabilities';
 import {
   countProjectSources,
   inspectRemoveProject,
@@ -191,6 +192,22 @@ describe('WorkbenchChatScreen chrome', () => {
         )
       );
       expect(screen.queryByRole('heading', { name: 'Remove Job Search?' })).toBeNull();
+    });
+  });
+
+  describe('a stack on another computer (ADR 0062)', () => {
+    afterEach(() => setStackCapabilitiesForTests({}));
+
+    it('shows why there are no projects instead of an error', async () => {
+      setStackCapabilitiesForTests({ hostFolders: false });
+      listProjects.mockResolvedValue({ success: true, projects: [], activeId: null, connecting: false });
+      await renderScreen();
+
+      expect(
+        await screen.findByText("Your agent runs on another computer, so it can't use folders on this one.")
+      ).toBeTruthy();
+      expect(screen.queryByText(/Could not load projects|no folder on this computer/)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Choose folder…' })).toBeNull();
     });
   });
 });

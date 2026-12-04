@@ -21,6 +21,8 @@ const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const WORK_POLL_MS = 15_000;
 /** Longest a download may go without receiving a byte. Electron's `net` has no socket timeout. */
 const STALL_MS = 60_000;
+/** Squirrel.Windows reports no progress, so on Windows the stall timer limits the whole download. */
+const WINDOWS_DOWNLOAD_LIMIT_MS = 15 * 60_000;
 /** Time to read what just finished, or to stop the restart, before it goes ahead. */
 const LAST_CALL_SECONDS = 30;
 
@@ -74,6 +76,8 @@ export interface UpdateServiceDeps {
   currentVersion: string;
   /** The stack version this build pins, to tell whether an update moves it. */
   stackVersion: string;
+  /** Windows updates through Squirrel.Windows, which reports no download progress. */
+  platform: 'darwin' | 'win32';
   arch: string;
   /** Empty when the build has no feed, as in dev builds and forks. */
   feedBase: string;
@@ -134,9 +138,10 @@ export class UpdateService {
     deps.squirrel.on('update-not-available', () => this.downloadFailed('update-not-available'));
   }
 
-  start(): void {
+  /** `checkNow: false` waits for the first interval, as on Squirrel.Windows' first run. */
+  start({ checkNow = true }: { checkNow?: boolean } = {}): void {
     if (this.blocked() !== 'none') return;
-    void this.scheduledCheck();
+    if (checkNow) void this.scheduledCheck();
     this.checkTimer ??= setInterval(() => void this.scheduledCheck(), CHECK_INTERVAL_MS);
   }
 
@@ -177,12 +182,12 @@ export class UpdateService {
   async check(options: { manual: boolean }): Promise<UpdateSnapshot> {
     if (this.blocked() !== 'none' || this.checking) return this.snapshot();
     if (this.phase === 'downloading' || this.phase === 'ready') return this.snapshot();
-    const { store, updater, arch } = this.deps;
+    const { store, updater, platform, arch } = this.deps;
     this.checking = true;
     this.error = null;
     this.changed();
     try {
-      updater.channel = channelName(this.channel(), arch);
+      updater.channel = channelName(this.channel(), platform, arch);
       // Setting a channel turns downgrades on.
       updater.allowDowngrade = false;
       updater.requestHeaders = await this.readFeedHeaders();
@@ -238,7 +243,7 @@ export class UpdateService {
       const cancel = this.cancelDownload;
       this.downloadFailed('stalled');
       cancel?.cancel();
-    }, STALL_MS);
+    }, this.deps.platform === 'win32' ? WINDOWS_DOWNLOAD_LIMIT_MS : STALL_MS);
   }
 
   private clearStallTimer(): void {

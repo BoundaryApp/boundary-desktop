@@ -15,10 +15,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows joins once it packages and launches; see docs/windows-linux-plan.md.
-        os: [macos-latest, ubuntu-latest]
+        # Windows runs type check, a named set of unit tests, packaging and a launch; the full
+        # suite joins once tests stop hard-coding POSIX host paths (docs/windows-linux-plan.md).
+        os: [macos-latest, ubuntu-latest, windows-latest]
 
     steps:
+      # Windows runners check out with CRLF line endings, which changes checksummed files and
+      # the shell scripts the stack runs.
+      - name: Keep LF line endings (Windows)
+        if: matrix.os == 'windows-latest'
+        run: git config --global core.autocrlf false
+
       - name: Checkout code
         uses: actions/checkout@v7
 
@@ -35,6 +42,8 @@ jobs:
       - name: Install dependencies
         run: node scripts/setup-dependencies.js
 
+      # The `bun run check:*` steps below are package.json's `check:static`, in its order;
+      # `bun run check` fails when they differ.
       - name: Release notes
         run: bun run check:release-notes
 
@@ -42,13 +51,28 @@ jobs:
         run: bun run type-check
 
       - name: Python for embedded-program tests
+        if: matrix.os != 'windows-latest'
         # The runner image ships python3; the tests that run Boundary's in-container Python skip without it.
         run: python3 --version
 
       - name: Unit tests
+        if: matrix.os != 'windows-latest'
         run: bun run test
 
+      # Tests with no POSIX host paths: the smoke exit, container paths for host folders and the
+      # Git Bash lookup. The rest of the suite, including the Windows cases in the Docker detection
+      # and startup tests, hard-codes POSIX host paths and runs on macOS and Linux only for now.
+      - name: Unit tests (Windows subset)
+        if: matrix.os == 'windows-latest'
+        run: >-
+          bunx vitest run
+          src/main/__tests__/smokeExit.test.ts
+          src/main/services/assistant/__tests__/stackPaths.test.ts
+          src/main/services/stackHost/__tests__/localBash.test.ts
+
+      # Lint and the source checks below read the same files on every platform.
       - name: Lint
+        if: matrix.os != 'windows-latest'
         run: bun run lint
         env:
           # Type-aware lint needs more than the runner's default ~2 GB heap; at 2 GB it aborts
@@ -56,18 +80,22 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
 
       - name: Unused files and exports
+        if: matrix.os != 'windows-latest'
         run: bun run check:unused
 
       - name: Repeated blocks
+        if: matrix.os != 'windows-latest'
         run: bun run check:duplicates
 
       - name: Spacing tokens
+        if: matrix.os != 'windows-latest'
         run: bun run check:spacing
 
       - name: Import boundaries
         run: bun run check:imports
 
       - name: Stack archive checksum
+        if: matrix.os != 'windows-latest'
         run: bun run check:stack-archive
 
       - name: Calendar helper tests (macOS)
@@ -79,9 +107,25 @@ jobs:
         run: bun run fetch:container-runtime
 
       - name: Package application (no distributables)
+        if: matrix.os != 'windows-latest'
         run: bun run build
         env:
           NODE_ENV: production
+
+      # Testers install from this Setup.exe; Windows isn't released yet (docs/windows-linux-plan.md).
+      - name: Package and make the Squirrel installer (Windows)
+        if: matrix.os == 'windows-latest'
+        run: bun run make
+        env:
+          NODE_ENV: production
+
+      - name: Upload the Windows installer for testers
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: boundary-windows-x64-${{ github.sha }}
+          path: out/make/squirrel.windows/x64/
+          retention-days: 14
 
       - name: Verify Forge package output
         shell: bash
@@ -128,3 +172,14 @@ jobs:
             exit 1
           fi
           BOUNDARY_SMOKE_EXIT=1 xvfb-run -a "$exe"
+
+      - name: Launch the packaged app (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path out -Filter Boundary.exe -Recurse -Depth 1 | Select-Object -First 1
+          if (-not $exe) { Write-Error 'No packaged Boundary.exe under out/'; exit 1 }
+          $env:BOUNDARY_SMOKE_EXIT = '1'
+          $process = Start-Process -FilePath $exe.FullName -Wait -PassThru
+          Write-Host "Boundary exited with $($process.ExitCode)"
+          exit $process.ExitCode

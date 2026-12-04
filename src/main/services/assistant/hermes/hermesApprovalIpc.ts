@@ -6,6 +6,7 @@ import type {
   HermesChatApprovalRespondPayload,
   HermesChatRespondResult,
 } from '../../../../shared/types/hermesChat';
+import { errorText } from '../../../../shared/utils/errorText';
 
 /**
  * Live approvals answer over the socket that asked; approvals replayed from `approval.pending`
@@ -53,7 +54,7 @@ export async function handleHermesChatApprovalReceived(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: errorText(err),
     };
   }
 }

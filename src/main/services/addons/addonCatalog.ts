@@ -115,11 +115,12 @@ export const VIKUNJA_ENTRY: AddonCatalogEntry = {
 };
 
 /**
- * n8n with the GPT Researcher API its starter research workflow calls (addons/n8n/addon.json,
- * stack 0.3.13): `n8n-import` runs once before `n8n` starts. `automation` is already one of
- * Boundary's profiles, for `gptr-mcp`, so turning n8n on adds no profile; `up` leaves n8n's services
- * out while it's off. Compose sets no memory limit for either, so the figures are estimates. Its
- * port is one of Boundary's own (`ports.n8n`), so the fit check doesn't look at it.
+ * n8n (addons/n8n/addon.json, stack 0.3.13): `n8n-import` runs once before `n8n` starts, and its
+ * profile `automation` joins Boundary's compose calls while it's installed. The stack's manifest
+ * also lists the GPT Researcher API its starter research workflow calls, but Boundary runs that on
+ * every install (the `research` profile, through its compose overlay), so removing n8n leaves it.
+ * Compose sets no memory limit, so the figures are estimates. Its port is one of Boundary's own
+ * (`ports.n8n`), so the fit check doesn't look at it.
  */
 export const N8N_ENTRY: AddonCatalogEntry = {
   id: 'n8n',
@@ -128,7 +129,7 @@ export const N8N_ENTRY: AddonCatalogEntry = {
   version: '2.47.4',
   profile: 'automation',
   flags: ['AUTOMATION_ENABLED'],
-  services: ['n8n', 'gpt-researcher'],
+  services: ['n8n'],
   reserveMiB: 1024,
   limitMiB: 2048,
   downloadBytes: 1_500_000_000,

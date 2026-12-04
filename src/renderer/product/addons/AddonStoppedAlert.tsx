@@ -110,9 +110,10 @@ const BitwardenUnlockCard: React.FC<{ slugs: string[]; onUnlock(slug: string): v
 
 /**
  * On every screen, one card per installed add-on whose server isn't running once the stack is
- * ready, such as a local stack brought up by its own `make up` without the add-on.
+ * ready, such as a local stack brought up by its own `make up` without the add-on. `lead` goes
+ * first in the same stack, for a card that may render nothing.
  */
-export const AddonStoppedAlerts: React.FC = () => {
+export const AddonStoppedAlerts: React.FC<{ lead?: React.ReactNode }> = ({ lead }) => {
   const phase = useAssistantStackLifecycle().phase;
   useReloadAddonsWhenReady(phase);
   // Decision 22: a budget whose sign-in stopped working shows before anyone asks in chat.
@@ -134,8 +135,9 @@ export const AddonStoppedAlerts: React.FC = () => {
   const listings = useStoppedAddonAlerts();
   return (
     <>
-      {listings.length || locked.length ? (
+      {listings.length || locked.length || lead ? (
         <div className="wb-addon-alerts">
+          {lead}
           {listings.map((listing) => (
             <AlertCard key={listing.entry.id} listing={listing} />
           ))}

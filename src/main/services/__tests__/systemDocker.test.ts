@@ -10,8 +10,10 @@ import {
   findReachableDockerEndpoint,
   pathWithDockerCli,
   readDockerContextEndpoint,
+  readEnvPath,
   readLoginShellPath,
   resetLoginShellPathCache,
+  withEnvPath,
 } from '../containerRuntime/systemDocker';
 
 let home: string;
@@ -115,9 +117,16 @@ describe('dockerEndpointCandidates', () => {
     ]);
   });
 
-  it('uses the named pipe on Windows', () => {
+  it('tries the current context, then Docker Desktop\'s two named pipes, on Windows', () => {
     expect(dockerEndpointCandidates({}, home, 'win32')).toEqual([
+      { endpoint: 'npipe:////./pipe/dockerDesktopLinuxEngine', source: 'socket' },
       { endpoint: 'npipe:////./pipe/docker_engine', source: 'socket' },
+    ]);
+    writeContext('remote', 'tcp://10.0.0.9:2375');
+    expect(dockerEndpointCandidates({}, home, 'win32').map((c) => c.endpoint)).toEqual([
+      'tcp://10.0.0.9:2375',
+      'npipe:////./pipe/dockerDesktopLinuxEngine',
+      'npipe:////./pipe/docker_engine',
     ]);
   });
 });
@@ -149,7 +158,8 @@ describe('docker CLI search', () => {
     const dirs = dockerCliSearchDirs(
       { PATH: '/usr/bin:/bin' },
       home,
-      '/Users/x/.nix/bin:/usr/bin'
+      '/Users/x/.nix/bin:/usr/bin',
+      'darwin'
     );
     expect(dirs.slice(0, 4)).toEqual(['/usr/bin', '/bin', '/usr/local/bin', '/opt/homebrew/bin']);
     expect(dirs).toContain(path.join(home, '.docker', 'bin'));
@@ -170,7 +180,32 @@ describe('docker CLI search', () => {
   });
 
   it('puts the CLI directory first in PATH', () => {
-    expect(pathWithDockerCli('/opt/x/docker', ['/usr/bin', '/opt/x'])).toBe('/opt/x:/usr/bin');
+    expect(pathWithDockerCli('/opt/x/docker', ['/usr/bin', '/opt/x'], 'darwin')).toBe('/opt/x:/usr/bin');
+    expect(
+      pathWithDockerCli('C:\\Docker\\bin\\docker.exe', ['C:\\Windows', 'C:\\Docker\\bin'], 'win32')
+    ).toBe('C:\\Docker\\bin;C:\\Windows');
+  });
+
+  it('reads Windows\' Path key and adds Docker Desktop\'s install folders', () => {
+    const dirs = dockerCliSearchDirs(
+      { Path: 'C:\\Windows\\system32;C:\\Windows', LOCALAPPDATA: 'C:\\Users\\t\\AppData\\Local' },
+      'C:\\Users\\t',
+      null,
+      'win32'
+    );
+    expect(dirs).toEqual([
+      'C:\\Windows\\system32',
+      'C:\\Windows',
+      'C:\\Program Files\\Docker\\Docker\\resources\\bin',
+      'C:\\Users\\t\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin',
+    ]);
+  });
+
+  it('sets one PATH key, dropping other casings on Windows only', () => {
+    expect(withEnvPath({ Path: 'a', PATH: 'b', X: '1' }, 'c', 'win32')).toEqual({ Path: 'c', X: '1' });
+    expect(withEnvPath({ PATH: 'a', Path: 'keep' }, 'c', 'darwin')).toEqual({ PATH: 'c', Path: 'keep' });
+    expect(readEnvPath({ path: 'C:\\x' }, 'win32')).toBe('C:\\x');
+    expect(readEnvPath({ Path: '/x' }, 'linux')).toBe('');
   });
 });
 
@@ -186,6 +221,12 @@ describe('readLoginShellPath', () => {
     await readLoginShellPath({ SHELL: '/bin/zsh' }, run as never);
     expect(run).toHaveBeenCalledTimes(1);
     expect(run).toHaveBeenCalledWith('/bin/zsh', ['-ilc', expect.any(String)], expect.objectContaining({ timeout: 5_000 }));
+  });
+
+  it('returns null on Windows without spawning anything', async () => {
+    const run = vi.fn();
+    expect(await readLoginShellPath({}, run as never, 'win32')).toBeNull();
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('returns null when the shell fails or times out', async () => {

@@ -165,6 +165,27 @@ describe('applyPrivacyLock', () => {
   });
 });
 
+describe('a catalog provider', () => {
+  it('is not private, so the privacy lock cuts it', () => {
+    const states = describeInferenceChain(
+      [{ slot: 'local' }, { slot: 'provider:huggingface' }, { slot: 'local', modelId: 'other' }],
+      facts()
+    );
+    expect(states.map((s) => [s.key, s.private, s.stale])).toEqual([
+      ['local:', true, null],
+      ['provider:huggingface:', false, null],
+      ['local:other', true, null],
+    ]);
+    const locked = applyPrivacyLock(states, true);
+    expect(locked.ok && locked.entries.map((s) => s.key)).toEqual(['local:']);
+  });
+
+  it('is stale slot-not-configured once it leaves the catalog, whatever the slot store says', () => {
+    const [state] = describeInferenceChain([{ slot: 'provider:gone' as never }], facts({ slotConfigured: () => true }));
+    expect(state).toMatchObject({ stale: 'slot-not-configured', private: false });
+  });
+});
+
 describe('chainContextLength', () => {
   it('is the smallest known context among usable entries', () => {
     expect(chainContextLength(describeInferenceChain(chain, facts()))).toBe(32_768);

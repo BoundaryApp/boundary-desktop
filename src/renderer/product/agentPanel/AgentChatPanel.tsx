@@ -3,9 +3,13 @@ import type { AgentProfile, HermesChatThreadSummary, HermesProjectRecord } from 
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { HermesChatRuntimeProvider } from '../chat/HermesChatRuntimeProvider';
 import { WorkbenchThread } from '../chat/WorkbenchThread';
-import { agentChats, landPanelChat, panelChatNow, setPanelChat, usePanelChat } from './agentPanelChat';
+import { useChatListRefresh } from '../chat/chatListRefresh';
+import { keepIfEqual } from '../chat/useChatLists';
+import { defaultThreadId, useOpenChatIds } from '../chat/useOpenChatIds';
+import { agentChats, panelChatNow, setPanelChat, usePanelChat } from './agentPanelChat';
 import { Button } from '../../components/ui/button';
 import { NativeSelect } from '../../components/ui/native-select';
+import './agentPanel.css';
 
 const noop = (): void => undefined;
 
@@ -19,7 +23,14 @@ interface PanelLists {
   loaded: boolean;
 }
 
-/** The agent's chats, the agents and the projects, read again whenever main says sessions changed. */
+const listThreads = () => window.electronAPI.hermesChat.listThreads();
+const listAgents = () => window.electronAPI.agents.list();
+
+/**
+ * The agent's chats, the agents and the projects, read again when Chat reads its lists (once a
+ * burst of sessions changes settles, the agents when one changes, the chats on the fallback
+ * poll). A failed list keeps the last one; an unchanged one keeps its object.
+ */
 function usePanelLists(): [PanelLists, (thread: HermesChatThreadSummary) => void] {
   const [lists, setLists] = useState<PanelLists>({
     threads: [],
@@ -29,29 +40,56 @@ function usePanelLists(): [PanelLists, (thread: HermesChatThreadSummary) => void
     rpcAvailable: true,
     loaded: false,
   });
+  const applyThreads = useCallback((threads: Awaited<ReturnType<typeof listThreads>>) => {
+    if (!threads.success) return;
+    setLists((prev) => {
+      const next = keepIfEqual(threads.threads)(prev.threads);
+      return next === prev.threads && prev.loaded ? prev : { ...prev, threads: next, loaded: true };
+    });
+  }, []);
+  const applyAgents = useCallback((agents: Awaited<ReturnType<typeof listAgents>>) => {
+    if (!agents.success) return;
+    setLists((prev) => {
+      const next = keepIfEqual(agents.agents)(prev.agents);
+      return next === prev.agents ? prev : { ...prev, agents: next };
+    });
+  }, []);
   const load = useCallback(async () => {
     try {
       const [threads, agents, projects] = await Promise.all([
-        window.electronAPI.hermesChat.listThreads(),
-        window.electronAPI.agents.list(),
+        listThreads(),
+        listAgents(),
         window.electronAPI.projects.list(),
       ]);
-      setLists((prev) => ({
-        threads: threads.success ? threads.threads : prev.threads,
-        agents: agents.success ? agents.agents : prev.agents,
-        projects: projects.success ? projects.projects : prev.projects,
-        connecting: projects.success ? Boolean(projects.connecting) : prev.connecting,
-        rpcAvailable: projects.success ? projects.rpcAvailable !== false : prev.rpcAvailable,
-        loaded: prev.loaded || threads.success,
-      }));
+      applyThreads(threads);
+      applyAgents(agents);
+      if (projects.success) {
+        setLists((prev) => {
+          const next = keepIfEqual(projects.projects)(prev.projects);
+          const connecting = Boolean(projects.connecting);
+          const rpcAvailable = projects.rpcAvailable !== false;
+          return next === prev.projects && connecting === prev.connecting && rpcAvailable === prev.rpcAvailable
+            ? prev
+            : { ...prev, projects: next, connecting, rpcAvailable };
+        });
+      }
     } catch {
-      // The lists stay as they were; the next sessions change reads them again.
+      // The lists stay as they were; the next refresh reads them again.
     }
-  }, []);
+  }, [applyThreads, applyAgents]);
   useEffect(() => {
     void load();
-    return window.electronAPI.hermesChat.onSessionsChanged(() => void load());
   }, [load]);
+  const reloadLists = useCallback((): void => {
+    void load();
+  }, [load]);
+  const reloadAgents = useCallback(() => {
+    void Promise.resolve().then(listAgents).then(applyAgents).catch((): void => undefined);
+  }, [applyAgents]);
+  const reloadThreads = useCallback(() => {
+    void Promise.resolve().then(listThreads).then(applyThreads).catch((): void => undefined);
+  }, [applyThreads]);
+  useChatListRefresh({ reloadLists, reloadAgents, reloadThreads });
   const addThread = useCallback(
     (thread: HermesChatThreadSummary) =>
       setLists((prev) => ({ ...prev, threads: [thread, ...prev.threads.filter((t) => t.id !== thread.id)] })),
@@ -69,33 +107,32 @@ function usePanelLists(): [PanelLists, (thread: HermesChatThreadSummary) => void
 export const AgentChatPanel: React.FC<{
   /** Opens `chatId` in the app window; a prompt too wide for the panel offers it. */
   onExpand: (chatId: string | null) => void;
-}> = ({ onExpand }) => {
+  /** The text of the link that prompt shows; the desktop panel's default names the app window. */
+  expandLabel?: string;
+}> = ({ onExpand, expandLabel }) => {
   const [lists, addThread] = usePanelLists();
   const chatId = usePanelChat();
-  const [toolsEnabled, setToolsEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // Hermes can run a chat under another id than the one lists give. The panel keeps the
+  // Hermes can run a chat under another id than the one lists give. The panel stores the
   // listed id, and hands the runtime the id it runs under so a streaming turn isn't remounted.
-  const [runtime, setRuntime] = useState<{ chat: string; id: string } | null>(null);
-  const sessionId = runtime && runtime.chat === chatId ? runtime.id : chatId;
-  const sameChat = useCallback(
-    (a: string, b: string) => a === b || (runtime !== null && [a, b].every((id) => id === runtime.chat || id === runtime.id)),
-    [runtime]
-  );
+  const { openId: sessionId, sameChat, adoptResolvedId, toolsEnabled, setToolsEnabled } = useOpenChatIds({
+    id: chatId,
+    set: setPanelChat,
+    keeps: 'listed',
+  });
+  // The panel's picker lists threads as they are; there is no row to rename.
   const onSessionResolved = useCallback(
-    (resolvedId: string, storedId?: string) => {
-      const listed = storedId ?? panelChatNow() ?? resolvedId;
-      setRuntime({ chat: listed, id: resolvedId });
-      setPanelChat(listed);
-    },
-    []
+    (resolvedId: string, storedId?: string) => adoptResolvedId(resolvedId, noop, storedId),
+    [adoptResolvedId]
   );
 
-  // The first list lands the panel: the chat it last showed, else the agent's newest.
+  // The first list lands the panel: the chat it last showed while it is still one of the
+  // agent's chats, else the agent's newest.
   const { loaded, threads } = lists;
   useEffect(() => {
     if (!loaded) return;
-    setPanelChat(landPanelChat(panelChatNow(), threads));
+    const stored = panelChatNow();
+    setPanelChat(defaultThreadId(agentChats(threads), [], stored ? { kind: 'hermes', id: stored } : null));
     // Only the first: later lists keep the open chat, even one a send has just renamed.
   }, [loaded]);
 
@@ -124,8 +161,8 @@ export const AgentChatPanel: React.FC<{
   };
 
   const compact = useMemo(
-    () => ({ placeholder: `Ask ${name} · only you see this`, onOpenInWindow: () => onExpand(chatId) }),
-    [name, onExpand, chatId]
+    () => ({ placeholder: `Ask ${name} · only you see this`, onOpenInWindow: () => onExpand(chatId), openLabel: expandLabel }),
+    [name, onExpand, chatId, expandLabel]
   );
 
   return (

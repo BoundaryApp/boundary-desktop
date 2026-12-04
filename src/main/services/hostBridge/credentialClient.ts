@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeFileAtomic } from '../../fsAtomic';
 import { CREDENTIALS_BROWSER_PATH } from './requestGuard';
 
 /**
@@ -98,24 +99,6 @@ export class CredentialTokens {
   }
 }
 
-/**
- * Replace `name` in `dir` with `value` in one step: a new file of mode 0600 is written beside it
- * and renamed over it, so the broker never reads a half-written value.
- */
-async function writeSecretFile(dir: string, name: string, value: string): Promise<void> {
-  const target = path.join(dir, name);
-  const temp = path.join(dir, `.${name}.${randomBytes(6).toString('hex')}.tmp`);
-  try {
-    await fs.promises.writeFile(temp, `${value}\n`, { mode: 0o600, flag: 'wx' });
-    // writeFile's mode is masked by umask; 0600 is narrower than any umask leaves, but say it anyway.
-    await fs.promises.chmod(temp, 0o600);
-    await fs.promises.rename(temp, target);
-  } catch (err) {
-    await fs.promises.rm(temp, { force: true }).catch((): void => undefined);
-    throw err;
-  }
-}
-
 export type CredentialFilesResult = 'written' | 'no-folder';
 
 /**
@@ -131,8 +114,9 @@ export async function writeCredentialClientFiles(
   }
   const folder = await fs.promises.stat(secretsDir).catch((): null => null);
   if (!folder?.isDirectory()) return 'no-folder';
-  await writeSecretFile(secretsDir, CREDENTIAL_TOKEN_FILE, values.token);
-  await writeSecretFile(secretsDir, CREDENTIAL_URL_FILE, values.url);
+  // 0600 files replaced in one step, so the broker never reads a half-written value.
+  await writeFileAtomic(path.join(secretsDir, CREDENTIAL_TOKEN_FILE), `${values.token}\n`, { mode: 0o600 });
+  await writeFileAtomic(path.join(secretsDir, CREDENTIAL_URL_FILE), `${values.url}\n`, { mode: 0o600 });
   return 'written';
 }
 

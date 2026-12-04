@@ -1,9 +1,15 @@
-import path from 'node:path';
+import { errorText } from '../../../shared/utils/errorText';
 import { sshLocationLabel, type SshStackHostLocation } from '../../../shared/types/stackHostLocation';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import type { HostKeyCheck, SshConnection, SshTarget } from './sshConnection';
+import type { Duplex } from 'node:stream';
+import type { HostKeyCheck, SshConnection, SshSignIn, SshTarget } from './sshConnection';
 import { SshStackHostError, type SshStackHost, type SshStackHostDeps, type SshStackHostErrorCode } from './sshStackHost';
+import { StackLinkError, StackLinkKeyError, type LinkFailureReason } from './link/linkErrors';
 import { readInstalledStack, type InstalledStack } from './sshStackInstall';
+import { expandHome } from '../../expandHome';
+import { STACK_LISTENER_STATUS_COMMAND } from '../../../shared/stackListenerCommand';
+import type { PortForwards } from './sshPortForwards';
+import type { ReverseForwards } from './sshReverseForwards';
 
 /** Why an SSH stack location gave no host. */
 export type SshStackSelectionFailure =
@@ -13,8 +19,10 @@ export type SshStackSelectionFailure =
   | 'host_key_unconfirmed'
   /** The host offered another key than the stored fingerprint. */
   | 'host_key_changed'
-  /** The SSH connection failed: unreachable, refused, or authentication failed. */
+  /** The SSH connection failed: unreachable, refused, or dropped before signing in. */
   | 'connect_failed'
+  /** The host refused every sign-in method (ssh2's `client-authentication` error level). */
+  | 'auth_failed'
   /** The stack folder is missing or empty. */
   | 'needs_install'
   /** The stack is another version than the pin; `found` says which. */
@@ -22,7 +30,13 @@ export type SshStackSelectionFailure =
   /** The stack folder holds files that aren't a stack install or checkout. */
   | 'not_a_stack'
   /** Connected at the pin, but the stack host refused (`hostError` has its code). */
-  | 'host_failed';
+  | 'host_failed'
+  /** No listener answers to the stored key. */
+  | 'listener_not_found'
+  /** The listener was found but no direct path opened to it. */
+  | 'listener_unreachable'
+  /** The listener didn't let this computer in. */
+  | 'listener_refused';
 
 export type SshStackSelection =
   | { ok: true; host: SshStackHost }
@@ -46,13 +60,73 @@ export interface SshStackSelectionDeps {
   /** The SSH agent to use for `{ kind: 'agent' }`, or undefined when there is none. */
   agentSocket(): string | undefined;
   createHost(deps: SshStackHostDeps): Promise<SshStackHost>;
-  /** This machine's home folder, for a key path that starts with `~/`. */
+  /** Opens a link (a HyperDHT stream) to the stack listener with this public key. */
+  openLink(listenerKey: string): Promise<Duplex>;
+  /** This machine's home folder, for a key path that is `~` or starts with `~/`. */
   homeDir: string;
   /** The stack version this build needs. */
   version: string;
 }
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** ssh2 gives a refused sign-in the error level `client-authentication` (lib/client.js). */
+export const isAuthFailure = (error: unknown) => (error as { level?: unknown } | null)?.level === 'client-authentication';
+
+/** Connects to `target`; when that throws, the link under it (a `sock`) is destroyed before the error goes on. */
+export async function connectTarget(
+  target: SshTarget,
+  checkHostKey: HostKeyCheck,
+  deps: Pick<SshStackSelectionDeps, 'connect'>
+): Promise<SshConnection> {
+  try {
+    return await deps.connect(target, checkHostKey);
+  } catch (error) {
+    if ('sock' in target) target.sock.destroy();
+    throw error;
+  }
+}
+
+const linkMessages: Record<LinkFailureReason, (label: string) => string> = {
+  listener_not_found: () =>
+    `No listener answers to that key. The listener isn't running on that computer, or the key is wrong. On a Mac it runs only while someone is logged in. Run ${STACK_LISTENER_STATUS_COMMAND} there.`,
+  listener_unreachable: (label) =>
+    `Found the listener for ${label}, but couldn't open a direct path to it. If ${STACK_LISTENER_STATUS_COMMAND} there shows NAT type randomized, connect this computer from another network.`,
+  listener_refused: (label) =>
+    `The listener for ${label} didn't let this computer in. Allow this computer there with the command below. If you already have, run ${STACK_LISTENER_STATUS_COMMAND} there to check that the listener is running.`,
+};
+
+/**
+ * The SSH target for a location: signed in through the agent or with the key file read now, and
+ * reached at its host and port, or, for a `via` location, over a link opened to its listener. An
+ * error says why the key reference or the link can't be used.
+ */
+export async function sshTargetFor(
+  location: SshStackHostLocation,
+  deps: Pick<SshStackSelectionDeps, 'agentSocket' | 'readKeyFile' | 'homeDir' | 'openLink'>
+): Promise<{ target: SshTarget } | { error: string; reason: SshStackSelectionFailure }> {
+  const label = sshLocationLabel(location);
+  const signIn: SshSignIn = { username: location.user };
+  if (location.key.kind === 'agent') {
+    const agent = deps.agentSocket();
+    if (!agent) return { error: `No SSH agent is running on this computer to sign in to ${label}.`, reason: 'key_unavailable' };
+    signIn.agent = agent;
+  } else {
+    const keyPath = expandHome(location.key.path, deps.homeDir);
+    try {
+      signIn.privateKey = await deps.readKeyFile(keyPath);
+    } catch (error) {
+      return { error: `Can't read the SSH key ${keyPath}: ${errorText(error)}`, reason: 'key_unavailable' };
+    }
+  }
+  if (!location.via) return { target: { ...signIn, host: location.host, port: location.port ?? 22 } };
+  try {
+    return { target: { ...signIn, sock: await deps.openLink(location.via.listenerKey) } };
+  } catch (error) {
+    if (error instanceof StackLinkError) return { error: linkMessages[error.reason](label), reason: error.reason };
+    if (error instanceof StackLinkKeyError) return { error: error.message, reason: 'key_unavailable' };
+    throw error;
+  }
+}
 
 /**
  * Connects to the stack an SSH location names and returns it as a stack host (remote stack
@@ -63,36 +137,27 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
  */
 export async function connectSshStackLocation(
   location: SshStackHostLocation,
-  deps: SshStackSelectionDeps
+  deps: SshStackSelectionDeps,
+  /**
+   * `forwards` and `reverse`: a dropped host's, so a reconnect keeps the same local ports and asks
+   * for the same remote ones.
+   */
+  options: { forwards?: PortForwards; reverse?: ReverseForwards } = {}
 ): Promise<SshStackSelection> {
   const label = sshLocationLabel(location);
   const where = `${label}:${location.stackFolder}`;
 
-  const target: SshTarget = { host: location.host, port: location.port ?? 22, username: location.user };
-  if (location.key.kind === 'agent') {
-    const agent = deps.agentSocket();
-    if (!agent) {
-      return { ok: false, reason: 'key_unavailable', message: `No SSH agent is running on this computer to sign in to ${label}.` };
-    }
-    target.agent = agent;
-  } else {
-    const keyPath = location.key.path.startsWith('~/')
-      ? path.join(deps.homeDir, location.key.path.slice(2))
-      : location.key.path;
-    try {
-      target.privateKey = await deps.readKeyFile(keyPath);
-    } catch (error) {
-      return { ok: false, reason: 'key_unavailable', message: `Can't read the SSH key ${keyPath}: ${message(error)}` };
-    }
-  }
+  const signIn = await sshTargetFor(location, deps);
+  if ('error' in signIn) return { ok: false, reason: signIn.reason, message: signIn.error };
+  const { target } = signIn;
 
   let offered: string | null = null;
   let connection: SshConnection;
   try {
-    connection = await deps.connect(target, (fingerprint) => {
+    connection = await connectTarget(target, (fingerprint) => {
       offered = fingerprint;
       return !!location.hostKeyFingerprint && fingerprint === location.hostKeyFingerprint;
-    });
+    }, deps);
   } catch (error) {
     if (offered && !location.hostKeyFingerprint) {
       return {
@@ -110,7 +175,11 @@ export async function connectSshStackLocation(
         fingerprint: offered,
       };
     }
-    return { ok: false, reason: 'connect_failed', message: `Can't connect to ${label}: ${message(error)}` };
+    return {
+      ok: false,
+      reason: isAuthFailure(error) ? 'auth_failed' : 'connect_failed',
+      message: `Can't connect to ${label}: ${errorText(error)}`,
+    };
   }
 
   let installed: InstalledStack;
@@ -118,7 +187,7 @@ export async function connectSshStackLocation(
     installed = await readInstalledStack(connection.sftp, location.stackFolder);
   } catch (error) {
     connection.close();
-    return { ok: false, reason: 'connect_failed', message: `Can't read ${where}: ${message(error)}` };
+    return { ok: false, reason: 'connect_failed', message: `Can't read ${where}: ${errorText(error)}` };
   }
   const refuse = (selection: Extract<SshStackSelection, { ok: false }>): SshStackSelection => {
     connection.close();
@@ -156,7 +225,14 @@ export async function connectSshStackLocation(
   }
 
   try {
-    const host = await deps.createHost({ connection, stackRoot: location.stackFolder, hostLabel: label, version: deps.version });
+    const host = await deps.createHost({
+      connection,
+      stackRoot: location.stackFolder,
+      hostLabel: label,
+      version: deps.version,
+      ...(options.forwards ? { forwards: options.forwards } : {}),
+      ...(options.reverse ? { reverse: options.reverse } : {}),
+    });
     return { ok: true, host };
   } catch (error) {
     // createSshStackHost closes the connection when it fails.
@@ -175,7 +251,7 @@ export async function connectSshStackLocation(
     return {
       ok: false,
       reason: 'host_failed',
-      message: message(error),
+      message: errorText(error),
       installed,
       ...(error instanceof SshStackHostError ? { hostError: error.code } : {}),
     };

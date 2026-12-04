@@ -10,7 +10,7 @@ import { isRecord } from '../../../shared/utils/isRecord';
 //
 // Every add-on installer runs its scripts through this module.
 
-export type AddonScript = 'addon.sh' | 'budget.sh' | 'vault.sh' | 'web-browser-secrets.sh' | 'env.sh' | 'sessions.sh';
+export type AddonScript = 'addon.sh' | 'crm.sh' | 'budget.sh' | 'vault.sh' | 'web-browser-secrets.sh' | 'env.sh' | 'sessions.sh';
 
 /** A `pull`, `setup`, `budget` or other non-final line. */
 export type AddonScriptLine = { phase: string } & Record<string, unknown>;

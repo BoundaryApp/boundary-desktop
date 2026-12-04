@@ -12,8 +12,7 @@ import {
 import type { InferenceSlotId } from '../../../shared/types/onboarding';
 import { lookupModelContextLength } from '../assistant/hermesProfileLimits';
 import { upstreamIsLocal } from '../assistant/hermesStreamTimeout';
-import { diag } from '../circles/circlesDiagnostics';
-import { ensureCirclesStarted, sharedModelFacts } from '../circles/circlesService';
+import { diag, ensureCirclesStarted, sharedModelFacts } from '@boundary/circles/main';
 import { getSlotLlmConnection, type LlmConnection } from '../onboarding/OpenAiOnboardingStore';
 import { getAppDefaultSlot, getAppFallbacks, getAppSharedModel } from './appInferenceChoice';
 import {
@@ -236,13 +235,13 @@ async function poolStatuses(
   return { statuses, ...(floor ? { floor } : {}) };
 }
 
+/** A describe this slow is logged, with each context lookup's time, to show where it waited. */
+const SLOW_DESCRIBE_MS = 1_000;
+
 /**
  * Read each entry's connection or offer and its context, drop entries that resolve to one
  * already listed, and mark each stale or private (ADR 0033). Sends nothing to any model.
  */
-/** A describe this slow is logged, with each context lookup's time, to show where it waited. */
-const SLOW_DESCRIBE_MS = 1_000;
-
 async function describeChain(
   primary: ChainPrimary,
   fallbacks: InferenceChainEntry[],

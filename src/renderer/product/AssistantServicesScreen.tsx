@@ -18,6 +18,7 @@ import { Ring, StoreTile } from './addons/StoreTile';
 import { onServicesHome, type StoreItem } from './addons/storeItems';
 import { startStoppedAddon } from './addons/useAddons';
 import { openBuiltinAddon, openServiceUrl, useStoreItems } from './addons/useStoreItems';
+import { takeTwentyPage, twentyPagePending, useTwentyRequest } from './addons/twentyNavigation';
 import { ServiceTile, TileGrid, type TileMenuItem, type TileTone } from './services/ServiceTile';
 import { useStackCapability } from './stackCapabilities';
 
@@ -283,8 +284,15 @@ const AddonsRow: React.FC<{ store(page: StorePage): void; show(line: string | nu
 
 // ---------- Screen ----------
 
+const TWENTY_PAGE: StorePage = { view: 'detail', id: 'twenty' };
+
 export const AssistantServicesScreen: React.FC = () => {
-  const [store, setStore] = useState<StorePage | null>(null);
+  // Twenty's page when a Circle's Shared section asked for it, then on each later request.
+  const [store, setStore] = useState<StorePage | null>(() => (twentyPagePending() ? TWENTY_PAGE : null));
+  const { seq: twentyRequest } = useTwentyRequest();
+  useEffect(() => {
+    if (takeTwentyPage()) setStore(TWENTY_PAGE);
+  }, [twentyRequest]);
   const assistantStackStatus = useAssistantStackStatus();
   const [openError, setOpenError] = useState<string | null>(null);
 

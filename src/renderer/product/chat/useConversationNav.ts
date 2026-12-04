@@ -25,6 +25,8 @@ export interface PendingDraft {
   send?: boolean;
 }
 
+let draftKeys = 0;
+
 /**
  * Opening conversations: a chat, a room, an agent's DM or a new Hermes chat, recorded as the
  * last opened. Also the one-shot hand-offs to the opened chat (a draft, a quote, the message
@@ -61,7 +63,12 @@ export function useConversationNav({
   const { activeThreadId, setActiveThreadId, sameChat } = ids;
   const { threads, setThreads, setThreadError, agents, standingDmByAgent, setStandingDmByAgent } =
     lists;
-  const [pendingDraft, setPendingDraft] = useState<PendingDraft | null>(null);
+  const [pendingDraft, setDraftState] = useState<(PendingDraft & { key: number }) | null>(null);
+  // Each hand-off gets a new key, so the open chat's thread takes it even when it doesn't remount.
+  const setPendingDraft = useCallback(
+    (draft: PendingDraft | null) => setDraftState(draft ? { ...draft, key: (draftKeys += 1) } : null),
+    []
+  );
   // Mentions (ADR 0023 §6): the message Open in #room should bring into view.
   const [focusMessage, setFocusMessage] = useState<{ sessionId: string; text: string } | null>(
     null
@@ -165,16 +172,16 @@ export function useConversationNav({
 
   /**
    * ⌘N and the section plus: a new Hermes chat, whatever is open (ADR 0023). It starts in
-   * the project the rail shows (ADR 0024 §1).
+   * the project the rail shows (ADR 0024 §1), or in `projectId` when given (null: no project).
    */
-  const newHermesChat = useCallback(async (): Promise<string | null> => {
+  const newHermesChat = useCallback(async (projectId?: string | null): Promise<string | null> => {
     setThreadError(null);
     // Taken up front: a chat that fails to create drops the text rather than leaving it
     // for an unrelated chat.
     const draft = takeNewChatDraft();
     try {
       const result = await window.electronAPI.hermesChat.createHermesChat({
-        projectId: activeProjectId,
+        projectId: projectId === undefined ? activeProjectId : projectId,
       });
       if (!result.success || !result.thread) {
         setThreadError(result.error ?? 'Could not start a chat.');
@@ -217,12 +224,24 @@ export function useConversationNav({
   );
 
   /** The project page's composer: a chat that lives here, sent at once when there is text. */
+  /** A new chat that sends `text` from its composer, in the rail's project or in `projectId`. */
   const startChatHere = useCallback(
-    async (text?: string) => {
-      const id = await newHermesChat();
+    async (text?: string, projectId?: string | null): Promise<string | null> => {
+      const id = await newHermesChat(projectId);
       if (id && text) setPendingDraft({ sessionId: id, text, send: true });
+      return id;
     },
     [newHermesChat]
+  );
+
+  /** Opens a chat and sends `text` from its composer. */
+  const sendInChat = useCallback(
+    async (chatId: string, text: string): Promise<boolean> => {
+      await openThread(chatId);
+      setPendingDraft({ sessionId: chatId, text, send: true });
+      return true;
+    },
+    [openThread]
   );
 
   const roomOf = useCallback(
@@ -339,6 +358,7 @@ export function useConversationNav({
     initialDraft: forOpen ? (pendingDraft.text ?? null) : null,
     initialSend: Boolean(forOpen && pendingDraft.send),
     initialQuote: forOpen ? (pendingDraft.quote ?? null) : null,
+    draftKey: forOpen ? pendingDraft.key : null,
     onDraftConsumed: consumeDraft,
     focusText:
       focusMessage && sameChat(focusMessage.sessionId, activeThreadId) ? focusMessage.text : null,
@@ -351,6 +371,7 @@ export function useConversationNav({
     newHermesChat,
     deleteFailedChat,
     startChatHere,
+    sendInChat,
     openMentionInRoom,
     continueMention,
     askMentionAgain,

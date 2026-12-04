@@ -79,6 +79,8 @@ export interface StartupScreenProps {
   error?: string | null;
   onRetry?: () => void;
   retrying?: boolean;
+  /** More buttons beside **Try again** on an error, such as **Stack location…**. */
+  errorActions?: React.ReactNode;
   /** Setup's stepper, shown on first run so the last step reads as part of setup. */
   setupSteps?: { steps: StepperStep[]; currentId: string };
 }
@@ -114,6 +116,7 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
   error,
   onRetry,
   retrying = false,
+  errorActions,
   setupSteps,
 }) => {
   const isError = Boolean(error) || stage === 'error';
@@ -273,10 +276,15 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
             </div>
           )}
 
-          {isError && onRetry && (
-            <Button type="button" className="su-retry" onClick={onRetry} disabled={retrying}>
-              {retrying ? 'Retrying…' : 'Try again'}
-            </Button>
+          {isError && (onRetry || errorActions) && (
+            <div className="su-retry-row flex flex-wrap justify-center gap-2">
+              {onRetry && (
+                <Button type="button" className="su-retry" onClick={onRetry} disabled={retrying}>
+                  {retrying ? 'Retrying…' : 'Try again'}
+                </Button>
+              )}
+              {errorActions}
+            </div>
           )}
         </div>
 

@@ -55,3 +55,21 @@ describe('installed add-ons in the stack store', () => {
     expect(getInstalledAddons(MANAGED)).toEqual(['twenty']);
   });
 });
+
+describe('the stored stack location', () => {
+  it('writes the location the stack host selection reads', async () => {
+    const { getStoredStackHostLocation, setStoredStackHostLocation } = await import('../AssistantStackStore');
+    const location = {
+      kind: 'ssh' as const,
+      host: 'homeserver.local',
+      user: 'sam',
+      key: { kind: 'agent' as const },
+      stackFolder: '/home/sam/agent-stack',
+      hostKeyFingerprint: 'SHA256:abc',
+    };
+    setStoredStackHostLocation(location);
+    expect(getStoredStackHostLocation()).toEqual(location);
+    setStoredStackHostLocation({ kind: 'local' });
+    expect(getStoredStackHostLocation()).toEqual({ kind: 'local' });
+  });
+});

@@ -6,6 +6,7 @@ import {
   buildChannelFile,
   buildFeed,
   feedLabel,
+  parseOptions,
   pinnedStackVersion,
 } from '../../../../../scripts/write-update-feed.mjs';
 
@@ -47,5 +48,41 @@ describe('write-update-feed', () => {
       stackVersion: 'v0.3.7',
       files: [{ url: 'https://example.com/a.zip', sha512: 'cd', size: 1 }],
     });
+  });
+
+  describe('command line', () => {
+    const base = ['--channel', 'beta', '--version', '0.0.1-labs.16', '--repo', 'o/r', '--out', 'f.json'];
+
+    it('defaults to darwin, which needs the channel file', () => {
+      expect(() => parseOptions([...base, '--zip', 'a.zip'])).toThrow('--channel-out');
+      expect(parseOptions([...base, '--zip', 'a.zip', '--channel-out', 'f.yml'])).toMatchObject({
+        platform: 'darwin',
+        channelOut: 'f.yml',
+      });
+    });
+
+    it('writes the JSON feed only for win32', () => {
+      const nupkg = 'boundary_labs-0.0.1-labs16-full.nupkg';
+      expect(parseOptions([...base, '--platform', 'win32', '--zip', nupkg])).toMatchObject({
+        platform: 'win32',
+        zip: nupkg,
+        channelOut: undefined,
+      });
+      expect(() =>
+        parseOptions([...base, '--platform', 'win32', '--zip', nupkg, '--channel-out', 'f.yml'])
+      ).toThrow('win32 has the JSON feed only');
+    });
+
+    it('rejects an unknown platform or argument', () => {
+      expect(() => parseOptions([...base, '--zip', 'a', '--platform', 'linux'])).toThrow('--platform');
+      expect(() => parseOptions([...base, '--zip', 'a', '--channel-out', 'f', '--zips', 'b'])).toThrow(
+        'Unknown argument: --zips'
+      );
+    });
+  });
+
+  it('keeps the dotted Labs version as currentRelease, which names the Windows bucket folder', () => {
+    const feed = buildFeed({ ...release, version: '0.0.1-labs.16', channel: 'beta', stackVersion: undefined });
+    expect(feed.currentRelease).toBe('0.0.1-labs.16');
   });
 });

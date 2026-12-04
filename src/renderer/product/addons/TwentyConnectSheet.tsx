@@ -75,17 +75,25 @@ function checkRows(url: string, keys: Array<'RW' | 'RO'>, outcome: 'running' | '
   return names.slice(0, at + 1).map((r, i) => ({ ...r, look: i === at ? 'fail' : 'done' }));
 }
 
-const ConnectForm: React.FC<{ existing: string[]; onClose(): void; onChangeWay?(): void }> = ({
+/** A connected workspace to connect again, such as to add a read-only key before sharing it. */
+export interface ReplacingWorkspace {
+  slug: string;
+  url: string;
+  access: TwentyAccess;
+}
+
+const ConnectForm: React.FC<{ existing: string[]; replacing?: ReplacingWorkspace; onClose(): void; onChangeWay?(): void }> = ({
   existing,
+  replacing,
   onClose,
   onChangeWay,
 }) => {
-  const [url, setUrl] = useState('');
-  const [slug, setSlug] = useState('');
+  const [url, setUrl] = useState(replacing?.url ?? '');
+  const [slug, setSlug] = useState(replacing?.slug ?? '');
   const [rw, setRw] = useState('');
   const [ro, setRo] = useState('');
-  const [access, setAccess] = useState<TwentyAccess>('write');
-  const [replace, setReplace] = useState(false);
+  const [access, setAccess] = useState<TwentyAccess>(replacing?.access ?? 'write');
+  const [replace, setReplace] = useState(replacing !== undefined);
   const sheet = useSheetAction();
   const checking = sheet.busy;
   const [returned, setFailure] = useState<{ title: string; body: string; rows: Row[] } | null>(null);
@@ -130,7 +138,7 @@ const ConnectForm: React.FC<{ existing: string[]; onClose(): void; onChangeWay?(
       onClose={onClose}
       busy={checking}
       titleId="twenty-connect-title"
-      title="Connect a hosted Twenty workspace"
+      title={replacing ? `Connect crm-${replacing.slug} again` : 'Connect a hosted Twenty workspace'}
       {...(onChangeWay
         ? { ...STILL_SHEET, kicker: <ChangeWayLink disabled={checking} onClick={onChangeWay} /> }
         : { className: 'wb-sheet-wide' })}
@@ -145,8 +153,9 @@ const ConnectForm: React.FC<{ existing: string[]; onClose(): void; onChangeWay?(
       }
     >
       <p className="wb-sheet-lede">
-        In Twenty, open Settings, then the API section, and create a key. Give it a role that can read and write
-        records. A second key with a read-only role is optional; unattended runs need it.
+        {replacing
+          ? 'Boundary can’t show the keys this workspace has, so enter each key you want it to keep. To add a read-only key, create one in Twenty under Settings, then the API section, with a role that can only read records. Address and name stay as they are.'
+          : 'In Twenty, open Settings, then the API section, and create a key. Give it a role that can read and write records. A second key with a read-only role is optional; unattended runs need it.'}
       </p>
       <Field label="Twenty address" htmlFor="twenty-connect-url" hint="The instance address. The key picks the workspace.">
         <Input
@@ -154,6 +163,7 @@ const ConnectForm: React.FC<{ existing: string[]; onClose(): void; onChangeWay?(
           value={url}
           placeholder="https://crm.example.com"
           disabled={checking}
+          readOnly={replacing !== undefined}
           autoComplete="off"
           spellCheck={false}
           onChange={(e) => {
@@ -189,6 +199,7 @@ const ConnectForm: React.FC<{ existing: string[]; onClose(): void; onChangeWay?(
           className="font-mono" aria-invalid={Boolean(isMain || (slug && !slugOk))}
           value={slug}
           disabled={checking}
+          readOnly={replacing !== undefined}
           autoComplete="off"
           spellCheck={false}
           onChange={(e) => {
@@ -294,6 +305,8 @@ export const TwentyConnectSheet: React.FC<{
   open: boolean;
   /** The workspace names already in use, without `crm-`. */
   existing: string[];
+  /** Set to connect a workspace again under the same name, replacing its keys. */
+  replacing?: ReplacingWorkspace;
   onClose(): void;
   /** Set when the store's Get opened this as its second step: back to the choice of ways. */
   onChangeWay?(): void;

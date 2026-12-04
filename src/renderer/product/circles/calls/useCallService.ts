@@ -1,5 +1,5 @@
 import { useEffect, useReducer } from 'react';
-import type { Ring } from '../../../../shared/calls/callRing';
+import type { Ring } from '@boundary/circles/shared';
 import { getCallService, type Call, type CallService, type Missed } from './callService';
 
 /**

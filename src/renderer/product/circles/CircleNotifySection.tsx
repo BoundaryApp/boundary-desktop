@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { MENTIONS_FORMAT } from '../../../shared/circleMentions';
-import type { CircleNotifyLevel, CircleNotifyPrefs, CircleSnapshot } from '../../../shared/types/circles';
+import {
+  MENTIONS_FORMAT,
+  type CircleNotifyLevel,
+  type CircleNotifyPrefs,
+  type CircleSnapshot,
+} from '@boundary/circles/shared';
 import { Segmented } from '../../components/ui/segmented';
 import { announceNotifyPrefs } from './useCircleChat';
 import { Switch } from '../../components/ui/switch';

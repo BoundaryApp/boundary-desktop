@@ -19,7 +19,9 @@ import {
   buildHermesConfigApplyInput,
   hasHermesWrites,
   HERMES_CONFIG_APPLY_ARGS,
+  hermesEnvRefNames,
   parseHermesConfigApplyOutput,
+  parseHermesEnv,
   planHermesProfileWrites,
   type DesiredHermesProfile,
 } from '../hermesConfigApply';
@@ -228,7 +230,12 @@ describe.skipIf(!probe.ok)(`Hermes config.yaml keys and the settings program${sk
       expect(cat.code).toBe(0);
       const stored = loadYaml(cat.stdout) as Record<string, unknown>;
       expect(stored.platform_hints).toEqual({ boundary: BOUNDARY_PLATFORM_HINT });
-      expect(hasHermesWrites(planHermesProfileWrites(want, stored))).toBe(false);
+      // Hermes keeps `model.api_key` as a reference to the profile's `.env`
+      // (hermes_cli/config_secret_refs.py), so the plan reads `.env` as writeHermesConfig does.
+      expect(hermesEnvRefNames(want, stored)).toEqual(['HERMES_MODEL_API_KEY']);
+      const envCat = await execInHermes(target, ['cat', `${dir}/.env`]);
+      expect(envCat.code).toBe(0);
+      expect(hasHermesWrites(planHermesProfileWrites(want, stored, parseHermesEnv(envCat.stdout)))).toBe(false);
     }
     const refusedCat = await execInHermes(target, ['cat', `${home}/profiles/${REFUSED_PROFILE}/config.yaml`]);
     const refusedStored = loadYaml(refusedCat.stdout) as {

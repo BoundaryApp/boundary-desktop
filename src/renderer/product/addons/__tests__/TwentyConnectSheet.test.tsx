@@ -151,4 +151,30 @@ describe('TwentyConnectSheet', () => {
     expect((screen.getByLabelText('Read-write API key') as HTMLInputElement).value).toBe('');
     expect(addons.twenty.connect).not.toHaveBeenCalled();
   });
+
+  it('connects a workspace again under its name, replacing its keys, to add a read-only key', () => {
+    const addons = stubAddons([listing()]);
+    render(
+      <TwentyConnectSheet
+        open
+        existing={['acme']}
+        replacing={{ slug: 'acme', url: 'https://crm.example.com', access: 'write' }}
+        onClose={() => undefined}
+      />
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Connect crm-acme again' });
+    expect((within(dialog).getByLabelText('Twenty address') as HTMLInputElement).readOnly).toBe(true);
+    expect((within(dialog).getByLabelText('Name') as HTMLInputElement).readOnly).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText('Read-write API key'), { target: { value: 'rw-key' } });
+    fireEvent.change(within(dialog).getByLabelText(/Read-only API key/), { target: { value: 'ro-key' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Check and replace' }));
+    expect(addons.twenty.connect).toHaveBeenCalledWith({
+      slug: 'acme',
+      url: 'https://crm.example.com',
+      keyRw: 'rw-key',
+      keyRo: 'ro-key',
+      access: 'write',
+      replace: true,
+    });
+  });
 });

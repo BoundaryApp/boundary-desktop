@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 /** Settings tabs that other screens can open directly. */
 export type SettingsTab =
   | 'general'
+  | 'assistant'
   | 'reply-text'
   | 'writing-voices'
   | 'passwords'
@@ -22,6 +23,7 @@ export type SettingsPanelTab = Exclude<SettingsTab, 'general'>;
  */
 const SETTINGS_TAB_INFO: Record<SettingsTab, { label: string; titled?: boolean }> = {
   general: { label: 'General' },
+  assistant: { label: 'Assistant' },
   'reply-text': { label: 'Reply text' },
   'writing-voices': { label: 'Writing voices' },
   passwords: { label: 'Passwords & Logins' },

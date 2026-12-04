@@ -1,4 +1,4 @@
-import { app, BrowserWindow, type Display } from 'electron';
+import { app, BrowserWindow, screen, type Display } from 'electron';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APP_NAME } from '../shared/buildIdentity';
@@ -14,7 +14,7 @@ import { isInstallingUpdate, isQuitting } from './quit';
 import { shouldBlockSandboxedFrameNavigation } from './sandboxedFrameNavigation';
 import { attachSmokeExit, isSmokeRun, type SmokeDeps } from './smokeExit';
 import { installBoardWebviewGuards } from './services/assistant/hermes/hermesBoard';
-import { desktopAgentOn } from './services/desktopAgent/ipcHandlers';
+import { desktopAgentOn } from './services/desktopAgent/desktopAgentSetting';
 import {
   adoptDesktopAgentWindow,
   closeDesktopAgentWindows,
@@ -22,13 +22,10 @@ import {
 } from './services/desktopAgent/desktopAgentWindows';
 import { shouldHideOnClose } from './services/desktopAgent/windowLifecycle';
 import { installPermissionHandlers } from './services/media';
+import { getMainWindow, isPageNavigation, setMainWindow } from './services/windows';
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string;
-
-declare global {
-  var mainWindow: Electron.BrowserWindow | undefined;
-}
 
 const log = createFileLogger(import.meta.url);
 
@@ -72,9 +69,9 @@ export function restoredBounds(
 /** Save the display the main window is on, so it reopens there (macOS Spaces). */
 export async function saveDisplayForQuit(store: ConfigStore): Promise<void> {
   if (process.platform !== 'darwin') return;
-  if (!global.mainWindow || global.mainWindow.isDestroyed()) return;
-  const { screen } = await import('electron');
-  const currentDisplay = screen.getDisplayNearestPoint(global.mainWindow.getBounds());
+  const win = getMainWindow();
+  if (!win) return;
+  const currentDisplay = screen.getDisplayNearestPoint(win.getBounds());
   if (currentDisplay) {
     store.set('lastDisplayId', currentDisplay.id);
     log('Saved display info for Space persistence');
@@ -96,7 +93,6 @@ function contentSecurityPolicy(isDevelopment: boolean): string {
 /** Build the main window, with its bounds restored, and load the app into it. */
 export function createMainWindowFactory({ store, isDevelopment, smokeDeps }: MainWindowDeps): () => Promise<void> {
   return async () => {
-    const { screen } = await import('electron');
     const lastDisplayId = store.get('lastDisplayId');
     const displays = screen.getAllDisplays();
     if (displays.some((d) => d.id === lastDisplayId)) {
@@ -155,7 +151,7 @@ export function createMainWindowFactory({ store, isDevelopment, smokeDeps }: Mai
         backgroundThrottling: !desktopAgentOn(store),
       },
     });
-    global.mainWindow = win;
+    setMainWindow(win);
     installBoardWebviewGuards(win);
 
     // The window shows only the app. New windows and navigation elsewhere are refused, and
@@ -184,8 +180,8 @@ export function createMainWindowFactory({ store, isDevelopment, smokeDeps }: Mai
       adoptDesktopAgentWindow(child, frameName);
     });
     // A reload or crash recovery replaces the page that drew them; the new page opens its own.
-    win.webContents.on('did-start-navigation', (details: { isMainFrame?: boolean; isSameDocument?: boolean }) => {
-      if (details?.isMainFrame && !details.isSameDocument) closeDesktopAgentWindows();
+    win.webContents.on('did-start-navigation', (details) => {
+      if (isPageNavigation(details)) closeDesktopAgentWindows();
     });
     win.webContents.on('will-navigate', (event, url) => {
       if (isAppUrl(url)) return;
@@ -224,9 +220,7 @@ export function createMainWindowFactory({ store, isDevelopment, smokeDeps }: Mai
     win.on('closed', () => {
       persistDebugLog('startup', 'main window closed', {});
       // On macOS the app outlives the window; nothing should reach the destroyed one.
-      if (global.mainWindow === win) {
-        global.mainWindow = undefined;
-      }
+      if (global.mainWindow === win) setMainWindow(undefined);
     });
     win.on('close', (e) => {
       persistDebugLog('startup', 'main window close requested', {

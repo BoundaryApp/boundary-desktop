@@ -6,7 +6,7 @@ import { storedHostBridgeTokens } from '../hostBridge/hostBridgeStore';
 import { currentCredentialClientTokens } from '../hostBridge/hostBridgeService';
 import { ConfidentialStore } from '../inference/confidential/confidentialStore';
 import { storedApiKeys } from '../onboarding/OpenAiOnboardingStore';
-import { storedUpdateFeedKey } from '../updates/ipcHandlers';
+import { readStoredFeedKey } from '../updates/feedKey';
 
 /** One place Boundary keeps secrets, read for masking a report. */
 export interface SecretSource {
@@ -51,7 +51,7 @@ const SECRET_SOURCES: SecretSource[] = [
   { name: 'credential client token', read: currentCredentialClientTokens },
   { name: 'calendar passwords', read: () => Promise.all(listCalendarAccounts().map(decryptCalendarPassword)) },
   { name: 'confidential keys', read: confidentialKeys },
-  { name: 'update key', read: async () => [await storedUpdateFeedKey()] },
+  { name: 'update key', read: async () => [await readStoredFeedKey()] },
   { name: 'stack env', read: stackEnvSecrets },
 ];
 

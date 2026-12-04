@@ -6,14 +6,20 @@ import {
   ensureAssistantStackRunningInBackground,
   getAssistantStackLifecycle,
   getAssistantStackStatus,
+  reconnectStackHostNow,
   setAssistantStackLifecycleCallback,
   setAssistantStackReadyCallback,
   getWebSearchModeState,
   setWebSearchModeRunning,
 } from './AssistantStackService';
 import { createStartupNotifier } from './startupNotice';
+import { clearStackUpgradeResult, readStackUpgradeResult, removeStackUpgradeNeed } from './provisionSovereignStack';
+import { runExclusive } from '../addons/addonLock';
+import { rekeyLocalTwentyOnStack } from '../addons/twentyCrmInit';
+import { onCallbackStateChange } from '../stackHost/callbackState';
 import { getStackCapabilities } from '../stackHost/capabilities';
-import type { AssistantStackLifecycleSnapshot } from '../../../shared/types/assistantStack';
+import { readStackOwnModel } from './stackOwnModel';
+import { TWENTY_CRM_INIT_NEED, type AssistantStackLifecycleSnapshot } from '../../../shared/types/assistantStack';
 
 const noticeStartup = createStartupNotifier();
 
@@ -25,10 +31,13 @@ function broadcastLifecycle(snapshot: AssistantStackLifecycleSnapshot): void {
 export function registerAssistantStackHandlers(): void {
   setAssistantStackLifecycleCallback(broadcastLifecycle);
   setAssistantStackReadyCallback((ready) => broadcast('assistant-stack:ready', ready));
+  onCallbackStateChange(() => broadcast('stack-host:capabilities-changed', getStackCapabilities()));
 
   handle('assistant-stack:get-status', async () => getAssistantStackStatus());
 
   handle('stack-host:capabilities', async () => getStackCapabilities());
+
+  handle('stack-host:own-model', async () => readStackOwnModel());
 
   handle('assistant-stack:get-lifecycle', async () => getAssistantStackLifecycle());
 
@@ -40,6 +49,18 @@ export function registerAssistantStackHandlers(): void {
   });
 
   handleResult('assistant-stack:ensure-and-apply-llm', async () => ensureAssistantStackAndApplyLlm());
+
+  handle('assistant-stack:get-upgrade-result', async () => readStackUpgradeResult());
+  handle('assistant-stack:dismiss-upgrade-result', async () => clearStackUpgradeResult());
+  handle('assistant-stack:reconnect-now', async () => reconnectStackHostNow());
+  // The one needs-you entry Boundary can do itself. It runs under the add-on lock, since it
+  // runs crm.sh and reloads Hermes as add-on changes do.
+  handleResult('assistant-stack:resolve-upgrade-need', async (_event, id) => {
+    if (id !== TWENTY_CRM_INIT_NEED) return { success: false, error: `Boundary can’t do “${id}” for you.` };
+    const outcome = await runExclusive(rekeyLocalTwentyOnStack);
+    if ('reason' in outcome) return { success: false, error: outcome.message };
+    return { success: true, result: removeStackUpgradeNeed(id) };
+  });
 
   handle('assistant-stack:get-web-search-mode', async () => getWebSearchModeState());
   handleResult('assistant-stack:set-web-search-mode', async (_event, mode) =>

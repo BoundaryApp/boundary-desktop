@@ -10,7 +10,8 @@ import {
 } from 'lucide-react';
 import { BUILTIN_ASSISTANT_SLUG } from '../../shared/types/hermesChat';
 import { builtinAgent, builtinAgentName } from '../../shared/hermesAgentIdentity';
-import { useStoredAgents, useToast } from './settingsPanelHooks';
+import { useToast } from './settingsPanelHooks';
+import { useStoredAgents } from './useBuiltinAgentName';
 import type {
   VaultIdentifierType,
   VaultListResult,

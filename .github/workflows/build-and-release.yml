@@ -67,6 +67,22 @@ jobs:
       fail-fast: false
       matrix:
         # Windows / Linux packaging disabled for now — uncomment to re-enable.
+        # When you do, add these back to the Create Release body below:
+        #
+        #   Under ### Downloads:
+        #     **Windows:**
+        #     - `.exe` - Windows installer (Squirrel)
+        #
+        #     **Linux:**
+        #     - `.deb` - Debian/Ubuntu package
+        #     - `.rpm` - Red Hat/Fedora package
+        #
+        #   Under ### Installation Instructions:
+        #     **Windows:** Download the `.exe` installer and run it.
+        #
+        #     **Linux:**
+        #     - For .deb: `sudo dpkg -i Boundary-*.deb`
+        #     - For .rpm: `sudo rpm -i Boundary-*.rpm`
         os: [macos-latest]
         # os: [macos-latest, windows-latest, ubuntu-latest]
         include:
@@ -183,22 +199,9 @@ jobs:
             - `.dmg` - macOS installer
             - `.zip` - macOS app archive, used by in-app updates
 
-            **Windows:**
-            - `.exe` - Windows installer (Squirrel)
-
-            **Linux:**
-            - `.deb` - Debian/Ubuntu package
-            - `.rpm` - Red Hat/Fedora package
-
             ### Installation Instructions
 
             **macOS:** Download the `.dmg` file, mount it, and drag Boundary to your Applications folder.
-
-            **Windows:** Download the `.exe` installer and run it.
-
-            **Linux:**
-            - For .deb: `sudo dpkg -i Boundary-*.deb`
-            - For .rpm: `sudo rpm -i Boundary-*.rpm`
           files: ./release-assets/*
           draft: false
           # Final versions stay prereleases too, until Promote to Stable marks them Latest.

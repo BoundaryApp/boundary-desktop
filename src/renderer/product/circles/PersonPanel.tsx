@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { CircleProviderSettings, CirclesState } from '../../../shared/types/circles';
+import type { CircleProviderSettings, CirclesState } from '@boundary/circles/shared';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
 import { CircleButton, CircleSwitch } from './CircleControls';
 import { beginAppSwitch, endAppSwitch, useAppSwitch } from '../../onboarding/appSwitch';

@@ -1,6 +1,6 @@
 import { outcomeText, runAddonScript } from '../addons/addonScript';
 import type { StackCommands, StackFiles } from '../stackHost/types';
-import { removeEnvLines, upsertEnvLines, writeStackEnvValues } from './stackEnv';
+import { removeEnvLines, upsertEnvLines } from './stackEnv';
 
 /**
  * Changes to keys in the stack's project `.env` that a client may write (remote stack plan,
@@ -10,8 +10,8 @@ import { removeEnvLines, upsertEnvLines, writeStackEnvValues } from './stackEnv'
  * the change written to the file instead.
  *
  * Add-on switches (`*_ENABLED`, `COMPOSE_PROFILES`) belong to `addon.sh`. Keys outside
- * `env.sh`'s allowlist (`DETECTOR_PORT`, `LIGHTRAG_LLM_*`, keys Boundary retired) and secrets
- * (values go on the script's command line) are written with `writeStackEnvValues` instead.
+ * `env.sh`'s allowlist (`DETECTOR_PORT`, keys Boundary retired) and secrets (values go on the
+ * script's command line) are written with `writeStackEnvValues` instead.
  */
 export interface ProjectEnv {
   /** Sets each key. True when the file changed. */
@@ -22,12 +22,8 @@ export interface ProjectEnv {
 
 const ENV_SCRIPT = 'scripts/env.sh';
 
-/**
- * What `env.sh` accepts at v0.3.16 (its `client_writable`), minus the add-on switches. v0.3.17 also
- * accepts `LIGHTRAG_LLM_*` and `EMBEDDING_*`; they stay off this list so an older stack's script
- * never refuses a change Boundary routes to it.
- */
-const CLIENT_WRITABLE = /^(?:LLM_(?!PROXY_ADMIN_TOKEN$)[A-Z0-9_]*|[A-Z][A-Z0-9_]*_IMAGE(?:_TAG)?|HERMES_TERMINAL_BACKEND|CODING_[A-Z0-9_]*|CONTEXT_[A-Z0-9_]*|CALDAV_TZ)$/;
+/** What `env.sh` accepts at the pinned v0.3.17 (its `client_writable`), minus the add-on switches. */
+const CLIENT_WRITABLE = /^(?:LLM_(?!PROXY_ADMIN_TOKEN$)[A-Z0-9_]*|LIGHTRAG_LLM_[A-Z0-9_]*|EMBEDDING_[A-Z0-9_]*|[A-Z][A-Z0-9_]*_IMAGE(?:_TAG)?|HERMES_TERMINAL_BACKEND|CODING_[A-Z0-9_]*|CONTEXT_[A-Z0-9_]*|CALDAV_TZ)$/;
 
 /** Whether `env.sh` lets a client change `key`. */
 export function isClientWritableEnvKey(key: string): boolean {
@@ -120,21 +116,4 @@ export function projectEnvVia(commands: ScriptRunner, files: StackFiles): Projec
       return changed;
     },
   };
-}
-
-/**
- * Sets keys `env.sh` accepts through `env`, and the rest (`DETECTOR_PORT`, `LIGHTRAG_LLM_*`)
- * through the file. True when anything changed.
- */
-export async function setProjectEnvValues(
-  env: ProjectEnv,
-  files: StackFiles,
-  values: Record<string, string>
-): Promise<boolean> {
-  const entries = Object.entries(values);
-  const viaScript = Object.fromEntries(entries.filter(([key]) => isClientWritableEnvKey(key)));
-  const viaFile = Object.fromEntries(entries.filter(([key]) => !isClientWritableEnvKey(key)));
-  const fileChanged = Object.keys(viaFile).length ? await writeStackEnvValues(files, 'stack', '.env', viaFile) : false;
-  const scriptChanged = Object.keys(viaScript).length ? await env.set(viaScript) : false;
-  return fileChanged || scriptChanged;
 }

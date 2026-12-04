@@ -25,6 +25,7 @@ import { resetPanelChatForTests, setPanelChat, usePanelChat } from '../agentPane
 import { ChatRuntimeHost } from '../../chat/chatRuntimeHost';
 import { resetChatDraftsForTests } from '../../chat/chatDrafts';
 import { setRunningTurnsForTests } from '../../chat/runningTurns';
+import { CHAT_LIST_FALLBACK_POLL_MS, SESSIONS_CHANGED_DEBOUNCE_MS } from '../../chat/chatListRefresh';
 
 const hob: AgentProfile = {
   slug: 'hermes',
@@ -165,6 +166,41 @@ describe('AgentChatPanel (ADR 0058 §7)', () => {
     expect(picker().value).toBe('s-launch');
   });
 
+  it('keeps every id a chat has run under when its id changes twice', async () => {
+    runtimeIds = { 's-launch': 'rt-1' };
+    await show();
+    chat.nextStart = { sessionId: 'rt-2' };
+    await send('still there?');
+    await chat.finish();
+    await settle();
+    expect(panelChat()).toBe('s-launch');
+    expect(picker().value).toBe('s-launch');
+
+    // A turn another window runs under either earlier id is this chat's.
+    for (const id of ['rt-1', 's-launch']) {
+      await act(async () =>
+        setRunningTurnsForTests([
+          { requestId: `req-${id}`, sessionIds: [id], agentSlug: null, startedAt: new Date().toISOString() },
+        ])
+      );
+      expect(screen.getByText(/is still working/)).toBeTruthy();
+      await act(async () => setRunningTurnsForTests([]));
+    }
+  });
+
+  it('keeps the Tools switch per chat', async () => {
+    await show();
+    const tools = () => screen.getByRole('switch', { name: 'Tools' });
+    await act(async () => fireEvent.click(tools()));
+    expect(tools().getAttribute('aria-checked')).toBe('false');
+    await act(async () => fireEvent.change(picker(), { target: { value: 's-resume' } }));
+    await settle();
+    expect(tools().getAttribute('aria-checked')).toBe('true');
+    await act(async () => fireEvent.change(picker(), { target: { value: 's-launch' } }));
+    await settle();
+    expect(tools().getAttribute('aria-checked')).toBe('false');
+  });
+
   it('lists the agent’s chats newest first with their projects, and opens the one picked', async () => {
     await show();
     const options = within(picker()).getAllByRole('option').map((option) => option.textContent);
@@ -197,5 +233,32 @@ describe('AgentChatPanel (ADR 0058 §7)', () => {
     await settle();
     expect(chat.cancelChat).not.toHaveBeenCalled();
     await chat.finish();
+  });
+
+  it('takes the agent’s new name when main says it changed, without a remount', async () => {
+    await show();
+    vi.spyOn(window.electronAPI.agents, 'list').mockResolvedValue({
+      success: true,
+      agents: [{ ...hob, displayName: 'Wren' }],
+      standingDmByAgent: {},
+    });
+    await bridge.emit('hermes-agents:changed', undefined);
+    await settle();
+    expect(composer().placeholder).toBe('Ask Wren · only you see this');
+  });
+
+  it('lists again once a burst of session changes settles, and on the fallback poll', async () => {
+    await show();
+    const listThreads = vi.spyOn(window.electronAPI.hermesChat, 'listThreads');
+    await bridge.emit('hermes-chat:sessions-changed', undefined);
+    await bridge.emit('hermes-chat:sessions-changed', undefined);
+    await bridge.emit('hermes-chat:sessions-changed', undefined);
+    expect(listThreads).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(SESSIONS_CHANGED_DEBOUNCE_MS));
+    await settle();
+    expect(listThreads).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTime(CHAT_LIST_FALLBACK_POLL_MS));
+    await settle();
+    expect(listThreads).toHaveBeenCalledTimes(2);
   });
 });

@@ -23,6 +23,8 @@ const h = vi.hoisted(() => {
     menuTemplate: [] as any[],
     appReady: false,
     squirrel: false,
+    /** Startup steps whose order matters, as they ran. */
+    startupOrder: [] as string[],
   };
 
   const electron = {
@@ -59,7 +61,7 @@ const h = vi.hoisted(() => {
       setApplicationMenu: vi.fn(),
     }),
     MenuItem: function MenuItem() {},
-    globalShortcut: { register: vi.fn(() => true), unregister: vi.fn() },
+    globalShortcut: { register: vi.fn((_accelerator: string) => true), unregister: vi.fn((_accelerator: string) => undefined) },
     nativeTheme: { on: vi.fn(), shouldUseDarkColors: false, themeSource: 'system' },
     shell: { openExternal: vi.fn(async () => undefined) },
     dialog: { showMessageBox: vi.fn() },
@@ -108,7 +110,6 @@ vi.mock('../services/onboarding/ipcHandlers', () => ({ registerOnboardingHandler
 vi.mock('../services/updates/ipcHandlers', () => ({
   updateMenuItem: vi.fn(() => ({ label: 'Check for Updates…', click: vi.fn() })),
   quitAndInstallUpdate: vi.fn(),
-  recordDataVersion: vi.fn(),
   registerUpdateHandlers: vi.fn(),
   startUpdates: vi.fn(async () => undefined),
   closeUpdatedCard: vi.fn(),
@@ -140,6 +141,8 @@ vi.mock('../services/assistant/AssistantStackService', () => ({
   announceAssistantStackStopping: vi.fn(),
   ensureAssistantStackOnLaunch: vi.fn(async () => undefined),
   stopAssistantStack: h.services.stopAssistantStack,
+  startStackLinkSpike: vi.fn(),
+  stopStackLink: vi.fn(async () => undefined),
 }));
 vi.mock('../services/onboarding/LocalLlmWatcher', () => ({ startLocalLlmWatcher: vi.fn() }));
 vi.mock('../experiments', () => ({
@@ -163,7 +166,18 @@ vi.mock('../services/desktopAgent/desktopAgentWindows', async (importOriginal) =
     }),
   };
 });
-vi.mock('../migrations', () => ({ runStartupMigrations: vi.fn() }));
+vi.mock('../migrations', () => ({ runStartupMigrations: vi.fn(() => h.state.startupOrder.push('migrations')) }));
+// Mock factories outlive vi.resetModules, so every fresh copy of main shares this one Circles module.
+vi.mock('@boundary/circles/main', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@boundary/circles/main')>();
+  return {
+    ...real,
+    configureCircles: vi.fn((host: Parameters<typeof real.configureCircles>[0]) => {
+      h.state.startupOrder.push('circles host');
+      real.configureCircles(host);
+    }),
+  };
+});
 
 const realPlatform = process.platform;
 let exitSpy: ReturnType<typeof vi.spyOn>;
@@ -271,6 +285,13 @@ describe('boot', () => {
     expect(h.state.processHandlers.uncaughtException).toBeTypeOf('function');
   });
 
+  // The migrations read Circles' store, which throws until Circles has the app's host.
+  it("gives Circles the app's host before the startup migrations run", async () => {
+    h.state.startupOrder = [];
+    await loadMain();
+    expect(h.state.startupOrder).toEqual(['circles host', 'migrations']);
+  });
+
   it('sets the menu, then opens the window, on ready', async () => {
     await loadMain();
     const win = await ready();
@@ -289,17 +310,47 @@ describe('boot', () => {
     expect(h.services.persistDebugLog).toHaveBeenCalledWith('startup', 'ready handler threw', expect.anything());
     expect(Win.made).toHaveLength(0);
   });
+});
 
-  // Before, `app.quit()` did not stop the code below it, so an install or uninstall run went on
-  // to claim the lock, register handlers and could open a window.
-  it('quits a Squirrel install or uninstall run before anything else starts', async () => {
+// Before, `app.quit()` did not stop the code below it, so an install or uninstall run went on
+// to claim the lock, register handlers and could open a window. Stores also opened while main's
+// modules imported, so squirrelGate.ts must stop the run before any other import.
+describe('Squirrel install, update and uninstall runs', () => {
+  it('loads nothing past the gate and exits if Update.exe never closes', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    h.state.appHandlers = {};
+    Win.reset();
     h.state.squirrel = true;
-    await loadMain('win32');
-    expect(h.electron.app.quit).toHaveBeenCalledOnce();
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    const loading = import('../index');
+    let settled = false;
+    void loading.then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    const { runStartupMigrations } = await import('../migrations');
+    expect(settled).toBe(false);
+    expect(h.services.persistDebugLog).not.toHaveBeenCalled();
+    expect(runStartupMigrations).not.toHaveBeenCalled();
     expect(h.electron.app.on).not.toHaveBeenCalled();
     expect(h.electron.ipcMain.handle).not.toHaveBeenCalled();
     expect(h.electron.app.setAppUserModelId).not.toHaveBeenCalled();
     expect(Win.made).toHaveLength(0);
+
+    // Before Squirrel's 10 s limit on uninstall, after which it kills the app.
+    await vi.advanceTimersByTimeAsync(7_999);
+    expect(h.electron.app.exit).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.electron.app.exit).toHaveBeenCalledWith(0);
+  });
+
+  it('runs migrations and registers the app lifecycle on a normal launch', async () => {
+    await loadMain('win32');
+    const { runStartupMigrations } = await import('../migrations');
+    expect(runStartupMigrations).toHaveBeenCalledTimes(1);
+    expect(h.state.appHandlers.ready).toBeTypeOf('function');
   });
 });
 
@@ -414,5 +465,36 @@ describe('the desktop button switch (ADR 0058)', () => {
     h.services.closeDesktopAgentWindows.mockImplementation(() => order.push('close desktop windows'));
     await h.state.ipcHandlers['desktop-agent:set']({}, false);
     expect(order).toEqual(['show', 'close desktop windows']);
+  });
+
+  it('holds the shortcut, tells the page, then sets throttling and the windows, on and off', async () => {
+    config().set('desktopAgentButton', false);
+    config().set('desktopAgentShortcut', 'Alt+Space');
+    await loadMain();
+    const win = await ready();
+    const order: string[] = [];
+    h.electron.globalShortcut.register.mockImplementation((accelerator: string) => {
+      order.push(`register ${accelerator}`);
+      return true;
+    });
+    h.electron.globalShortcut.unregister.mockImplementation((accelerator: string) => {
+      order.push(`unregister ${accelerator}`);
+    });
+    win.webContents.send.mockImplementation((channel: string, ...args: unknown[]) => {
+      if (channel === 'desktop-agent:changed') order.push(`changed ${String(args[0])}`);
+    });
+    win.webContents.setBackgroundThrottling.mockImplementation((on: boolean) => {
+      order.push(`throttling ${on}`);
+    });
+    win.show.mockImplementation(() => order.push('show'));
+    h.services.closeDesktopAgentWindows.mockImplementation(() => order.push('close desktop windows'));
+
+    await h.state.ipcHandlers['desktop-agent:set']({}, true);
+    expect(order).toEqual(['register Alt+Space', 'changed true', 'throttling false']);
+
+    order.length = 0;
+    closeEvent(win);
+    await h.state.ipcHandlers['desktop-agent:set']({}, false);
+    expect(order).toEqual(['unregister Alt+Space', 'changed false', 'throttling true', 'show', 'close desktop windows']);
   });
 });

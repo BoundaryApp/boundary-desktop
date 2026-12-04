@@ -17,6 +17,8 @@ import {
 } from '../hermes/hermesEndpoints';
 import { currentBoardSlug, overlongUncappedRuns, tasksFromBoard } from '../hermes/hermesKanban';
 import { wakeHermesBridgeServer } from '../../hostBridge/hermesWake';
+import { localStackFiles } from '../../stackHost/localStackHost';
+import { readLlmProxyAdminToken, readLlmProxyStatus } from '../llmProxyAdmin';
 import { probeStack, skipNote } from './stackHarness';
 
 const probe = await probeStack();
@@ -37,6 +39,16 @@ describe.skipIf(!probe.ok)(`stack HTTP endpoints${skipNote(probe)}`, () => {
       signal: AbortSignal.timeout(5_000),
     });
     expect(res.ok).toBe(true);
+  });
+
+  it('GET /admin/upstreams on llm-proxy reports boot_id and each route\'s pushed (readLlmProxyStatus)', async () => {
+    if (!probe.ok) return;
+    const { root, ports } = probe.target;
+    const token = await readLlmProxyAdminToken(localStackFiles({ stackRoot: root, userContentRoot: () => root }));
+    expect(token).toBeTruthy();
+    const result = await readLlmProxyStatus({ baseUrl: `http://127.0.0.1:${ports.llmProxyAdmin}`, token: token! });
+    // Not ok here means unreachable, or malformed: no boot_id or a route without pushed.
+    expect(result).toMatchObject({ ok: true, status: { proxy: { bootId: expect.any(String) } } });
   });
 
   it('POST /auth/password-login sets a session cookie, and /api/auth/ws-ticket returns a ticket', async () => {

@@ -1,4 +1,4 @@
-import type { CirclesState } from '../../../shared/types/circles';
+import type { CirclesState } from '@boundary/circles/shared';
 
 /** People who offer the user a model, once each, in the order their Circles list them. */
 export function offerProviders(circles: CirclesState): Map<string, string> {

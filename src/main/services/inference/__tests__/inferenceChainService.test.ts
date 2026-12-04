@@ -2,11 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_POOL_SETTINGS, type TrustLevel } from '../../../../shared/types/confidential';
 import type { PoolStatus } from '../confidential/confidentialService';
 import type { PoolStop } from '../../../../shared/types/confidentialState';
-import type { InferenceChainEntry, PeerModelRef } from '../../../../shared/types/inferenceChain';
+import type { PeerModelRef } from '@boundary/circles/shared';
+import type { InferenceChainEntry } from '../../../../shared/types/inferenceChain';
 
 let appShared: InferenceChainEntry | null = null;
 let appFallbacks: InferenceChainEntry[] = [];
-const connections: Record<string, { endpointUrl: string; modelId: string; apiKey?: string } | null> = {};
+const connections: Record<
+  string,
+  { endpointUrl: string; modelId: string; apiKey?: string; authScheme?: 'bearer' } | null
+> = {};
 const slotReads: string[] = [];
 vi.mock('../../onboarding/OpenAiOnboardingStore', () => ({
   getSlotLlmConnection: async (slot: string) => {
@@ -27,7 +31,7 @@ vi.mock('../../assistant/hermesProfileLimits', () => ({
   },
 }));
 const diag = vi.hoisted(() => vi.fn());
-vi.mock('../../circles/circlesDiagnostics', () => ({ diag, short: (key: string) => key.slice(0, 8) }));
+vi.mock('../../../../../packages/circles/src/main/circlesDiagnostics', () => ({ diag, short: (key: string) => key.slice(0, 8) }));
 
 /** What the Circles running now say: joined Circles and each provider's available offer. */
 const circles = {
@@ -38,7 +42,7 @@ const circles = {
   trusted: new Set<string>(),
   private: new Set<string>(),
 };
-vi.mock('../../circles/circlesService', () => ({
+vi.mock('../../../../../packages/circles/src/main/circlesService', () => ({
   ensureCirclesStarted: async (): Promise<void> => undefined,
   sharedModelFacts: () => ({
     running: circles.running,
@@ -51,6 +55,8 @@ vi.mock('../../circles/circlesService', () => ({
     providerPrivate: (id: string) => circles.private.has(id),
   }),
 }));
+// Production code imports Circles through its entry; expose the mocks above through it.
+vi.mock('@boundary/circles/main', async () => ({ ...(await import('../../../../../packages/circles/src/main/circlesDiagnostics')), ...(await import('../../../../../packages/circles/src/main/circlesService')) }));
 
 const { describeAppStack, planAppInferenceChain, planInferenceChain, setInferenceChainConfidential, sharedModelCantServe } =
   await import('../inferenceChainService');
@@ -205,6 +211,35 @@ describe('planInferenceChain with shared models', () => {
     circles.private.add(PEER.providerId);
     const plan = await planInferenceChain(lockedLocal, [shared()], { privacyLocked: true });
     expect(plan.kind === 'routed' && plan.chain.entries.map((state) => state.private)).toEqual([true, true]);
+  });
+});
+
+describe('a chain with a catalog provider (ADR 0074)', () => {
+  const huggingFace = { slot: 'provider:huggingface' as const, modelId: 'hf/model' };
+  beforeEach(() => {
+    connections['provider:huggingface'] = {
+      endpointUrl: 'https://router.huggingface.co/v1',
+      modelId: 'hf/model',
+      apiKey: 'hf-key',
+      authScheme: 'bearer',
+    };
+  });
+
+  it('routes it before OpenRouter with the slot’s address, key and bearer auth', async () => {
+    const plan = await planInferenceChain(huggingFace, [{ slot: 'openrouter' }]);
+    expect(plan.kind).toBe('routed');
+    if (plan.kind !== 'routed') return;
+    expect(Object.keys(plan.chain.upstreams)).toEqual(['provider:huggingface:hf/model', 'openrouter:']);
+    expect(plan.chain.upstreams['provider:huggingface:hf/model']).toMatchObject({
+      baseUrl: 'https://router.huggingface.co/v1',
+      apiKey: 'hf-key',
+      authScheme: 'bearer',
+      modelId: 'hf/model',
+    });
+  });
+
+  it('plans a one-entry chain as direct', async () => {
+    expect(await planInferenceChain(huggingFace, [])).toEqual({ kind: 'direct' });
   });
 });
 

@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  appChoiceStorage,
   clearOpenAiConfig,
   getLlmConnection,
   getOpenAiOnboardingStatus,
   saveLlmConnection,
 } from '../../onboarding/OpenAiOnboardingStore';
 import {
+  dropAppEntries,
   getAppDefaultSlot,
   getAppFallbacks,
   getAppSharedModel,
@@ -13,7 +15,7 @@ import {
   setAppFallbacks,
   setAppSharedModel,
 } from '../appInferenceChoice';
-import { OAUTH_LLM_CAPABILITIES } from '../../../../shared/llmConnectionDefaults';
+import { MANUAL_LLM_CAPABILITIES, OAUTH_LLM_CAPABILITIES } from '../../../../shared/llmConnectionDefaults';
 
 describe('a shared model as the app default (ADR 0036)', () => {
   const shared = {
@@ -73,6 +75,16 @@ describe('a shared model as the app default (ADR 0036)', () => {
     expect(getAppFallbacks()).toEqual([{ slot: 'openrouter' }]);
   });
 
+  it('drops every fallback when asked to be the only entry', async () => {
+    await openRouter();
+    await setAppSharedModel(shared);
+    await setAppFallbacks([{ slot: 'openrouter' }]);
+    expect(getAppFallbacks()).toEqual([{ slot: 'openrouter' }]);
+    expect((await setAppSharedModel(shared, { only: true })).success).toBe(true);
+    expect(getAppSharedModel()).toEqual(shared);
+    expect(getAppFallbacks()).toEqual([]);
+  });
+
   it('goes with the rest when everything is cleared', async () => {
     await setAppSharedModel(shared);
     await clearOpenAiConfig();
@@ -85,5 +97,50 @@ describe('a shared model as the app default (ADR 0036)', () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Connect that provider/i);
     expect(getAppDefaultSlot()).toBeNull();
+  });
+});
+
+describe('dropAppEntries with catalog slots (ADR 0074 §8, §9)', () => {
+  const shared = {
+    slot: 'peer' as const,
+    modelId: 'qwen3-8b',
+    peer: { circleId: 'c'.repeat(64), providerId: 'b'.repeat(64) },
+  };
+  const save = (slot: 'provider:huggingface' | 'infrastructure', endpointUrl: string) =>
+    saveLlmConnection({
+      endpointUrl,
+      apiKey: 'key',
+      modelId: 'm',
+      provider: 'manual',
+      capabilities: MANUAL_LLM_CAPABILITIES,
+      slot,
+    });
+
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    await clearOpenAiConfig();
+  });
+
+  it('picks a connected catalog slot before infrastructure when the shared default is gone', async () => {
+    await setAppSharedModel(shared);
+    await save('infrastructure', 'https://infra.example/v1');
+    await save('provider:huggingface', 'https://router.huggingface.co/v1');
+
+    dropAppEntries(() => true, () => false);
+
+    expect(getAppSharedModel()).toBeNull();
+    expect(getAppDefaultSlot()).toBe('provider:huggingface');
+  });
+
+  it('drops fallbacks naming a provider that left the catalog', async () => {
+    await save('provider:huggingface', 'https://router.huggingface.co/v1');
+    appChoiceStorage.setFallbacks([
+      { slot: 'provider:gone' as never },
+      { slot: 'provider:huggingface' },
+    ]);
+
+    dropAppEntries(() => false, () => false);
+
+    expect(getAppFallbacks()).toEqual([{ slot: 'provider:huggingface' }]);
   });
 });

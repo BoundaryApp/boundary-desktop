@@ -18,6 +18,7 @@ import {
   isWebSearchMode,
   type WebSearchMode,
 } from '../../../shared/webSearchMode';
+import type { StackHostLocation } from '../../../shared/types/stackHostLocation';
 import { readStoreFromMemory } from '../storeMemoryCache';
 import { sameEndpoint } from '../../../shared/utils/endpointUrl';
 
@@ -61,6 +62,24 @@ interface AssistantStackStoreShape {
    * another build may have written it; `stackHost/stackHostLocation.ts` checks it.
    */
   stackHostLocation?: unknown;
+  /** This install's listener-key seed, encrypted by the OS keychain (`encryptToBase64`). */
+  stackLinkSeed?: string;
+  /** The public key of `stackLinkSeed`, lowercase hex. A cache; the seed decides. */
+  stackLinkPublicKey?: string;
+  /** An install or upgrade whose `install.sh` was running on another computer; cleared when its job ends. */
+  installRun?: unknown;
+}
+
+/** An `install.sh` run on another computer, kept so a restart can follow it. */
+export interface StoredInstallRun {
+  /** The location it runs against, as `JSON.stringify` wrote it. */
+  key: string;
+  /** The run folder on the host. */
+  runFolder: string;
+  kind: 'install' | 'upgrade';
+  version: string;
+  /** When following began, for the time limit (ms since the epoch). */
+  startedAt: number;
 }
 
 // Read from memory: every Hermes record lookup checks the root override here.
@@ -180,6 +199,43 @@ export function getStoredIsolationMode(): AssistantStackIsolationMode {
 /** The stored stack location as written, unchecked. Read it through `readStackHostLocation`. */
 export function getStoredStackHostLocation(): unknown {
   return store.get('stackHostLocation');
+}
+
+/** Stores where the stack runs. Only the location switch writes it, after a check passed. */
+export function setStoredStackHostLocation(location: StackHostLocation): void {
+  store.set('stackHostLocation', location);
+}
+
+/** The stored install run, or null when there is none or it doesn't read as one. */
+export function getStoredInstallRun(): StoredInstallRun | null {
+  const run = store.get('installRun') as Partial<StoredInstallRun> | undefined;
+  if (!run || typeof run !== 'object') return null;
+  const { key, runFolder, kind, version, startedAt } = run;
+  if (typeof key !== 'string' || typeof runFolder !== 'string' || typeof version !== 'string') return null;
+  if ((kind !== 'install' && kind !== 'upgrade') || typeof startedAt !== 'number') return null;
+  return { key, runFolder, kind, version, startedAt };
+}
+
+/** Stores the run an install job follows, or clears it with null. Only `stackInstallJob` writes it. */
+export function setStoredInstallRun(run: StoredInstallRun | null): void {
+  if (run) store.set('installRun', run);
+  else store.delete('installRun');
+}
+
+/** This install's listener key as stored: the encrypted seed and the plain public key. */
+export function getStoredStackLinkKey(): { seed?: string; publicKey?: string } {
+  const seed = store.get('stackLinkSeed');
+  const publicKey = store.get('stackLinkPublicKey');
+  return {
+    ...(typeof seed === 'string' && seed ? { seed } : {}),
+    ...(typeof publicKey === 'string' && publicKey ? { publicKey } : {}),
+  };
+}
+
+/** Stores this install's listener key. Only `stackHost/link/stackLinkKey` writes it. */
+export function setStoredStackLinkKey(value: { seed: string; publicKey: string }): void {
+  store.set('stackLinkSeed', value.seed);
+  store.set('stackLinkPublicKey', value.publicKey);
 }
 
 export function getAssistantRootOverride(): string | null {

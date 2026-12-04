@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { CirclesState } from '../../../shared/types/circles';
+import type { CirclesState } from '@boundary/circles/shared';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Sheet } from '../../components/ui/sheet';

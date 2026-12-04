@@ -1,8 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { persistDebugLog } from '../../persistDebugLog';
 import { hasStackCapability } from '../stackHost/capabilities';
-import { diag } from '../circles/circlesDiagnostics';
-import { fetchSharedModel } from '../circles/circlesService';
+import { diag, fetchSharedModel } from '@boundary/circles/main';
 import type { PoolMoveReason } from '../../../shared/types/confidential';
 import type { PoolSender } from './confidential/poolSender';
 import { startChainRouter, type ChainRouter, type RouterChain, type RouterServed } from './router/chainRouter';

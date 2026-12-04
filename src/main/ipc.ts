@@ -7,6 +7,7 @@ import type {
   IpcReturn,
 } from '../shared/ipc/channels';
 import { persistDebugLog } from './persistDebugLog';
+import { errorText, errorName } from '../shared/utils/errorText';
 
 export type IpcHandler<C extends IpcChannel> = (
   event: IpcMainInvokeEvent,
@@ -52,9 +53,9 @@ export function handleResult<C extends IpcResultChannel>(channel: C, handler: Ip
     } catch (error) {
       persistDebugLog('ipc', 'handler threw', {
         channel,
-        errorName: error instanceof Error ? error.name : typeof error,
+        errorName: errorName(error),
       });
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
+      return { success: false, error: errorText(error) };
     }
   });
 }

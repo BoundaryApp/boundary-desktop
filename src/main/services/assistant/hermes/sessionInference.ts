@@ -19,7 +19,7 @@ import { getSlotLlmConnection } from '../../onboarding/OpenAiOnboardingStore';
 import { keepChainFallbacks } from '../../inference/appInferenceChoice';
 import { applyLlmConnectionToHermes, settleHermesApply } from '../AssistantStackService';
 import { getLastAppliedLlm, llmFingerprintsMatch } from '../AssistantStackStore';
-import { sharedModelFacts, sharedProviderNames } from '../../circles/circlesService';
+import { sharedModelFacts, sharedProviderNames } from '@boundary/circles/main';
 import {
   chainPoolSettings,
   chainPoolsEnabled,
@@ -52,6 +52,7 @@ import {
 } from './hermesAgentStore';
 import { resolveSessionInference, sessionPrivacyLocked, sessionProjectPin } from './resolveSessionInference';
 import { listRunningTurns, notePoolFloorSent, poolFloorSent } from './hermesRunningTurns';
+import { isRemoteStackLocation } from '../../stackHost/stackHostLocation';
 
 /**
  * The lowest provider level a private chat's pools may use: its project's, from Pool settings and
@@ -60,6 +61,15 @@ import { listRunningTurns, notePoolFloorSent, poolFloorSent } from './hermesRunn
 function sessionPoolFloor(sessionId: string | null | undefined, privacyLocked: boolean): TrustLevel | undefined {
   const settings = privacyLocked ? chainPoolSettings() : null;
   return settings ? projectConfidentialFloor(sessionProjectPin(sessionId), settings) : undefined;
+}
+
+/**
+ * The cloud provider a local-unreachable send names: the chain's first cloud entry, or
+ * OpenRouter when the chain lists none.
+ */
+function firstCloudLabel(fallbacks: InferenceChainEntry[]): string {
+  const cloud = fallbacks.find((entry) => entry.slot !== 'local' && isVisibleChatProvider(entry.slot));
+  return inferenceSlotLabel(cloud?.slot ?? 'openrouter');
 }
 
 /** The level's whole chain, cut by the lock: the one answer the send and the chip both use. */
@@ -176,29 +186,28 @@ export async function setSessionInferenceOverride(
       error: 'Missing session.',
     };
   }
+  // Refusals after the session id is known still report the chat's current inference.
+  const refused = async (error: string): Promise<HermesSessionInferenceResult> => ({
+    success: false,
+    override: getSessionInference(sessionId),
+    resolved: await resolveForChat(sessionId),
+    marks: listSessionInferenceMarks(sessionId),
+    poolTurns: listPoolServedTurns(sessionId),
+    turnWindows: listTurnWindows(sessionId),
+    error,
+  });
+  // Only a provider a chat can pick: never infrastructure (ADR 0015 §3), a provider that left the
+  // catalog, or a value that isn't a slot id.
+  if (!isVisibleChatProvider(payload.provider)) {
+    return refused('That provider is not connected.');
+  }
   // A chain may keep a cloud fallback, which the lock cuts; a chat can't start on one (ADR 0033 §4).
   if (payload.provider !== 'local' && sessionPrivacyLocked(sessionId)) {
-    return {
-      success: false,
-      override: getSessionInference(sessionId),
-      resolved: await resolveForChat(sessionId),
-      marks: listSessionInferenceMarks(sessionId),
-      poolTurns: listPoolServedTurns(sessionId),
-      turnWindows: listTurnWindows(sessionId),
-      error: 'This project is private, so its chats can’t use a cloud model.',
-    };
+    return refused('This project is private, so its chats can’t use a cloud model.');
   }
   const connection = await getSlotLlmConnection(payload.provider);
   if (!connection) {
-    return {
-      success: false,
-      override: getSessionInference(sessionId),
-      resolved: await resolveForChat(sessionId),
-      marks: listSessionInferenceMarks(sessionId),
-      poolTurns: listPoolServedTurns(sessionId),
-      turnWindows: listTurnWindows(sessionId),
-      error: 'That provider is not connected.',
-    };
+    return refused('That provider is not connected.');
   }
   const modelId = payload.modelId.trim() || connection.modelId;
   const prior = getSessionInference(sessionId);
@@ -258,7 +267,8 @@ type InferenceApplyListener = (
 ) => void;
 
 type InferenceReady =
-  | { ok: true; resolved: ResolvedSessionInference }
+  /** `resolved` is absent when a stack on another computer answers with its own model. */
+  | { ok: true; resolved?: ResolvedSessionInference }
   | { ok: false; error: string; errorCode?: HermesChatStartErrorCode; sharedUnavailable?: boolean; provider?: string };
 
 function slotAnswerName(slot: InferenceSlotId): string {
@@ -332,6 +342,10 @@ async function resolvedInferenceReady(
   });
   const resolved = await resolveSessionInference(sessionId);
   if (!resolved?.configured) {
+    // Boundary has applied no model to a stack on another computer, so it answers with the model
+    // its own .env names (ensureAssistantStackAndApplyLlm skips the apply). If it has none,
+    // Hermes says so in the reply.
+    if (isRemoteStackLocation()) return { ok: true };
     return {
       ok: false,
       error: 'No model is chosen, so your message wasn’t sent. Choose one in Inference.',
@@ -426,7 +440,7 @@ async function resolvedInferenceReady(
           ? 'Your shared model isn’t available and your local model didn’t answer, so your message wasn’t sent.'
           : privacyLocked
             ? 'Local model unreachable. Retry when it’s back.'
-            : 'Local model unreachable. Retry, or send this message via OpenRouter.',
+            : `Local model unreachable. Retry, or send this message via ${firstCloudLabel(fallbacks)}.`,
         errorCode: 'local-unreachable',
         ...(sharedUnavailable ? { sharedUnavailable } : {}),
       };

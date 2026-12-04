@@ -6,7 +6,7 @@ import { APP_NAME } from '../../shared/buildIdentity';
 import { Callout, LoadingBlock } from '../components/ui/alert';
 import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
 import { Button } from '../components/ui/button';
-import { useBuiltinAgentName } from './settingsPanelHooks';
+import { useBuiltinAgentName } from './useBuiltinAgentName';
 import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
 
 /**

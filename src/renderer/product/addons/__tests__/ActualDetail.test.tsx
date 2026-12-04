@@ -1,14 +1,18 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActualBudget, ActualOverview } from '../../../../shared/types/addons';
 import { AddonDetail } from '../AddonDetail';
+import { SIGN_IN_CHECK_DELAY_MS } from '../ActualConnectSheet';
 import { actualListing, stubAddons } from './addonFixtures';
 
 // Actual's page against a fake main (spec decisions 20 and 22): the connect sheet's error paths,
 // and Sign in again on a row whose session ended.
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const SERVER = 'https://budget.example.com';
 
@@ -185,7 +189,14 @@ describe('ActualDetail connect sheet', () => {
     renderPage();
     const { dialog } = await openSheet();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Use a session token instead' }));
-    expect(within(dialog).getByText(/IndexedDB → actual → asyncStorage copy the value of user-token\. It isn’t a cookie\./)).toBeTruthy();
+    expect(within(dialog).getByText(/IndexedDB → actual → asyncStorage copy the value of user-token\. It isn’t a cookie,/)).toBeTruthy();
+  });
+
+  it('says what the server password is', async () => {
+    stubAddons([actualListing()]);
+    renderPage();
+    const { dialog } = await openSheet();
+    expect(within(dialog).getByText(/The password Actual’s login screen asks for on this server\./)).toBeTruthy();
   });
 
   it('runs the first budget as an install while Actual is off, and shows the steps at once', async () => {
@@ -209,6 +220,102 @@ describe('ActualDetail connect sheet', () => {
       remote: { server: SERVER, sessionToken: 'tok', slug: 'home', syncId: 'home-1', access: 'write', replace: false },
     });
     expect(addons.actual.connect).not.toHaveBeenCalled();
+  });
+});
+
+describe('ActualDetail connect sheet sign-in check', () => {
+  // The sheet opens with real timers; the check's delay then runs on fake ones.
+  async function typeAddress(field: (name: string) => HTMLInputElement, value = SERVER) {
+    vi.useFakeTimers();
+    fireEvent.change(field('Server address'), { target: { value } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SIGN_IN_CHECK_DELAY_MS);
+    });
+  }
+
+  it('asks for a session token when the server signs in through OpenID, and lets the user switch back', async () => {
+    const addons = stubAddons([actualListing()]);
+    addons.actual.signInMethod.mockResolvedValue({ method: 'openid', setUp: true });
+    renderPage();
+    const { dialog, field } = await openSheet();
+    expect(addons.actual.signInMethod).not.toHaveBeenCalled();
+    await typeAddress(field);
+    expect(addons.actual.signInMethod).toHaveBeenCalledWith(SERVER);
+    expect(within(dialog).queryByLabelText('Server password')).toBeNull();
+    expect(field('Session token')).toBeTruthy();
+    expect(within(dialog).getByText(/This server signs in through OpenID, so Boundary needs a session token\./)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Use the server password instead' }));
+    expect(field('Server password')).toBeTruthy();
+    expect(within(dialog).getByText(/This server signs in through OpenID\.$/)).toBeTruthy();
+  });
+
+  it('treats a sign-in proxy like OpenID', async () => {
+    const addons = stubAddons([actualListing()]);
+    addons.actual.signInMethod.mockResolvedValue({ method: 'header', setUp: true });
+    renderPage();
+    const { dialog, field } = await openSheet();
+    await typeAddress(field);
+    expect(field('Session token')).toBeTruthy();
+    expect(within(dialog).getByText(/signs in through a proxy, so Boundary needs a session token/)).toBeTruthy();
+  });
+
+  it('keeps the field the user picked when the same address answers later', async () => {
+    const addons = stubAddons([actualListing()]);
+    let answer: (v: unknown) => void = () => undefined;
+    addons.actual.signInMethod.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    renderPage();
+    const { dialog, field } = await openSheet();
+    await typeAddress(field);
+    expect(within(dialog).getByText(/Checking how this server signs in/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Use a session token instead' }));
+    await act(async () => answer({ method: 'password', setUp: true }));
+    expect(field('Session token')).toBeTruthy();
+    expect(within(dialog).getByText(/This server signs in with a password\.$/)).toBeTruthy();
+  });
+
+  it('checks only the address the user stopped at', async () => {
+    const addons = stubAddons([actualListing()]);
+    addons.actual.signInMethod.mockResolvedValue({ method: 'openid', setUp: true });
+    renderPage();
+    const { field } = await openSheet();
+    vi.useFakeTimers();
+    fireEvent.change(field('Server address'), { target: { value: 'https://old.example.com' } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SIGN_IN_CHECK_DELAY_MS - 1);
+    });
+    await typeAddress(field);
+    expect(addons.actual.signInMethod).toHaveBeenCalledTimes(1);
+    expect(addons.actual.signInMethod).toHaveBeenCalledWith(SERVER);
+  });
+
+  it('keeps the password field and says so when the check fails', async () => {
+    const addons = stubAddons([actualListing()]);
+    addons.actual.signInMethod.mockResolvedValue({ method: 'unknown' });
+    renderPage();
+    const { dialog, field } = await openSheet();
+    await typeAddress(field);
+    expect(field('Server password')).toBeTruthy();
+    expect(within(dialog).getByText(/Boundary couldn’t check how this server signs in\./)).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Use a session token instead' })).toBeTruthy();
+  });
+
+  it('treats a check that throws as unknown', async () => {
+    const addons = stubAddons([actualListing()]);
+    addons.actual.signInMethod.mockRejectedValue(new Error('ipc gone'));
+    renderPage();
+    const { dialog, field } = await openSheet();
+    await typeAddress(field);
+    expect(field('Server password')).toBeTruthy();
+    expect(within(dialog).getByText(/Boundary couldn’t check how this server signs in\./)).toBeTruthy();
+  });
+
+  it('says when nobody has set the server up', async () => {
+    const addons = stubAddons([actualListing()]);
+    addons.actual.signInMethod.mockResolvedValue({ method: 'password', setUp: false });
+    renderPage();
+    const { dialog, field } = await openSheet();
+    await typeAddress(field);
+    expect(within(dialog).getByRole('alert').textContent).toMatch(/Nobody has set this server up yet\./);
   });
 });
 

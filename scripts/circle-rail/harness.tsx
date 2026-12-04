@@ -5,7 +5,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import type { CircleChannel, CircleSnapshot } from '../../src/shared/types/circles';
+import type { CircleChannel, CircleSnapshot } from '@boundary/circles/shared';
 import { CircleAreaHeader } from '../../src/renderer/product/circles/CircleAreaHeader';
 import { CirclesDock } from '../../src/renderer/product/circles/CirclesDock';
 import { CirclesRail } from '../../src/renderer/product/circles/CirclesRail';
@@ -14,7 +14,7 @@ import { useScrollToTopOn } from '../../src/renderer/product/circles/useScrollTo
 import '../../src/index.css';
 import '../../src/renderer/product/chat/workbench.css';
 import '../../src/renderer/product/circles/circles.css';
-import '../../src/renderer/product/chat/circle/circleChat.css';
+import '../../src/renderer/product/circles/chat/circleChat.css';
 
 if (new URLSearchParams(window.location.search).get('theme') === 'light') {
   document.documentElement.dataset.theme = 'light';

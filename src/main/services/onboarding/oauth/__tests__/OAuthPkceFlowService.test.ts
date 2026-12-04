@@ -24,6 +24,10 @@ describe('startOAuthPkceFlow', () => {
     const result = await startOAuthPkceFlow('openrouter');
 
     expect(result.apiKey).toBe('sk-or-test');
+    expect(result.extraHeaders).toStrictEqual({
+      'HTTP-Referer': 'https://boundary.local',
+      'X-OpenRouter-Title': 'Boundary Desktop',
+    });
     expect(vi.mocked(openRouterOAuthProvider.exchangeCode).mock.calls[0][0].code).toBe('instant');
   });
 

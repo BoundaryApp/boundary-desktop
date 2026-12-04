@@ -9,7 +9,9 @@ import {
   buildHermesConfigApplyInput,
   type DesiredHermesProfile,
   HERMES_CONFIG_APPLY_ARGS,
+  hermesEnvRefNames,
   hermesWritesNeedRestart,
+  parseHermesEnv,
   parseHermesConfigApplyOutput,
   planHermesProfileWrites,
   readHermesProfileConfig,
@@ -107,6 +109,63 @@ describe('planHermesProfileWrites', () => {
     expect(planHermesProfileWrites(want, { mcp_servers: { todos: { ...entry } } }).entries).toEqual([]);
     expect(planHermesProfileWrites(want, { mcp_servers: { todos: JSON.stringify(entry) } }).entries).toHaveLength(1);
     expect(planHermesProfileWrites(want, {}).entries).toHaveLength(1);
+  });
+});
+
+// Hermes v0.3.18 stores a credential set through `hermes config set` as a reference
+// (hermes_cli/config_secret_refs.py): `model.api_key` lands in the profile's `.env` as
+// HERMES_MODEL_API_KEY and config.yaml holds `${HERMES_MODEL_API_KEY}`.
+describe('secret references', () => {
+  const want: DesiredHermesProfile = {
+    profile: '',
+    set: [
+      ['model.default', 'm'],
+      ['model.api_key', 'local-llm'],
+    ],
+  };
+  const stored = { model: { default: 'm', api_key: '${HERMES_MODEL_API_KEY}' } };
+
+  it('writes nothing when the referenced .env value matches', () => {
+    expect(hermesEnvRefNames(want, stored)).toEqual(['HERMES_MODEL_API_KEY']);
+    expect(planHermesProfileWrites(want, stored, { HERMES_MODEL_API_KEY: 'local-llm' }).set).toEqual([]);
+  });
+
+  it('writes the key when .env holds another value, lacks the name, or was not read', () => {
+    const planned = (env?: Record<string, string>) => planHermesProfileWrites(want, stored, env).set;
+    expect(planned({ HERMES_MODEL_API_KEY: 'real-key' })).toEqual([['model.api_key', 'local-llm']]);
+    expect(planned({ OTHER: 'local-llm' })).toEqual([['model.api_key', 'local-llm']]);
+    expect(planned()).toEqual([['model.api_key', 'local-llm']]);
+  });
+
+  it('names no reference for literal values, partial templates or an unreadable config', () => {
+    expect(hermesEnvRefNames(want, { model: { api_key: 'local-llm' } })).toEqual([]);
+    expect(hermesEnvRefNames(want, { model: { api_key: 'Bearer ${TOKEN}' } })).toEqual([]);
+    expect(hermesEnvRefNames(want, null)).toEqual([]);
+  });
+
+  it('reads .env as Hermes does, including the quoting save_env_value writes', () => {
+    const env = parseHermesEnv(
+      [
+        '\uFEFF# comment',
+        'HERMES_MODEL_API_KEY=local-llm',
+        'export SPACED = "a b # c"',
+        'ESCAPED="say \\"hi\\" \\\\ done"',
+        "SINGLE='x # y'",
+        'TRAILING=value # note',
+        'HASH=foo#bar',
+        'QUOTED_NOTE="q" # note',
+        'not a line',
+      ].join('\n')
+    );
+    expect(env).toEqual({
+      HERMES_MODEL_API_KEY: 'local-llm',
+      SPACED: 'a b # c',
+      ESCAPED: 'say "hi" \\ done',
+      SINGLE: 'x # y',
+      TRAILING: 'value',
+      HASH: 'foo#bar',
+      QUOTED_NOTE: 'q',
+    });
   });
 });
 

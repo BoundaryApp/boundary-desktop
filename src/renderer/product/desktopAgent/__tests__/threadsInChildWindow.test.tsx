@@ -3,16 +3,16 @@ import { createPortal } from 'react-dom';
 import { cleanup, fireEvent, render, within } from '@testing-library/react';
 import { Window as HappyWindow } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CircleMessage, CircleSnapshot } from '../../../../shared/types/circles';
+import type { CircleMessage, CircleSnapshot } from '../../../../../packages/circles/src/shared/types';
 import { ME, circleMember, circleSnapshot } from '../../../__tests__/circleFixtures';
 import { installElectronAPI } from '../../../__tests__/electronApiFake';
 import { flushMenu, openMenu } from '../../../__tests__/openMenu';
 import { OwnerDocumentProvider } from '../../../components/ui/ownerDocument';
-import { CircleThread } from '../../chat/circle/CircleThread';
+import { CircleThread } from '../../circles/chat/CircleThread';
 import type { CircleChatView } from '../../circles/useCircleChat';
 
 // The real picker needs layout the test DOM lacks; only the thread's own handling matters here.
-vi.mock('../../chat/circle/EmojiPickerSheet', () => ({ default: (): null => null }));
+vi.mock('../../circles/chat/EmojiPickerSheet', () => ({ default: (): null => null }));
 
 /**
  * The real Circle thread drawn in a second window, as the desktop panel draws it (ADR 0058). Its

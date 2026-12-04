@@ -15,6 +15,13 @@ import { toServerEntries, toThreadMessage } from './chatHistoryMessages';
 import { findRunningTurn, isOwnedRunningTurn, useRunningTurns } from './runningTurns';
 import { useHostedChatRuntime, type ChatRuntimeCore } from './chatRuntimeHost';
 import { ChatAdoptionContext, type IsAdoption } from './useOnChatSwitch';
+import {
+  chatLoadedState,
+  initialChatState,
+  nextChatState,
+  reloadChatState,
+  type ChatAdoption,
+} from './chatState';
 
 const ServerPathContext = createContext<ServerPath | null>(null);
 
@@ -65,38 +72,28 @@ export const HermesChatRuntimeProvider: React.FC<HermesChatRuntimeProviderProps>
   sameChat,
   children,
 }) => {
-  const [history, setHistory] = useState<HermesChatMessage[] | undefined>(undefined);
-  // A reload of the open chat, applied to the mounted runtime in place (keeps the composer).
-  const [refreshed, setRefreshed] = useState<HermesChatMessage[] | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  const [refreshing, setRefreshing] = useState(false);
-  const loadedForRef = useRef<string | null>(null);
+  // An empty id is a new chat too.
+  const chatId = sessionId || null;
+  const [state, setState] = useState(() => initialChatState(chatId));
   // Owned by the mounted runtime (HermesChatRuntimeInner); the adapter reads it per run.
   const serverPathRef = useRef<ServerPath | null>(null);
-  const [historyReady, setHistoryReady] = useState(!sessionId);
-  // Which chat `history` belongs to. On a switch, the first render still holds the old
-  // chat's history; mounting then would seed the new runtime (and its server path)
-  // with the wrong messages and spend one-shot props such as a branch draft.
-  const [historyFor, setHistoryFor] = useState<string | null>(sessionId);
-  // The id the mounted runtime was made for. A send can hand back this chat's real session
-  // id (a DM's placeholder or a new chat with no id gets one on its first send); that id is
-  // adopted in place, so the runtime keeps the turn it is streaming instead of remounting
-  // and dropping it. `from` is null for a new chat.
-  const [mountKey, setMountKey] = useState<string>(sessionId ?? 'none');
-  const adoptedRef = useRef<{ from: string | null; to: string } | null>(null);
-  // The last adoption, kept after the effect below has handled it: the thread's per-chat
+  // Set when a send hands back this chat's real session id (a DM's placeholder or a new
+  // chat with no id gets one on its first send), so the id change is adopted in place.
+  const adoptedRef = useRef<ChatAdoption | null>(null);
+  // The last adoption, kept after the switch has been adopted: the thread's per-chat
   // state reads it to tell adoption from a switch (useOnChatSwitch).
-  const lastAdoptionRef = useRef<{ from: string | null; to: string } | null>(null);
+  const lastAdoptionRef = useRef<ChatAdoption | null>(null);
   const isAdoption = useCallback<IsAdoption>((from, to) => {
     const last = lastAdoptionRef.current;
     return last !== null && last.from === from && last.to === to;
   }, []);
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
-  const adopting =
-    adoptedRef.current !== null &&
-    adoptedRef.current.to === sessionId &&
-    historyFor === adoptedRef.current.from;
+  // Moved to the new chat during render, so a switch never mounts the runtime with the
+  // old chat's history (that would seed the new runtime and its server path with the
+  // wrong messages and spend one-shot props such as a branch draft).
+  const chat = nextChatState(state, chatId, adoptedRef.current);
+  if (chat !== state) setState(chat);
   const toolsEnabledRef = useRef(toolsEnabled);
   toolsEnabledRef.current = toolsEnabled;
   const agentSlugRef = useRef(agentSlug);
@@ -129,76 +126,44 @@ export const HermesChatRuntimeProvider: React.FC<HermesChatRuntimeProviderProps>
       return;
     }
     if (!isOwnedRunningTurn(prev.requestId)) {
-      setRefreshing(true);
-      setReloadKey((k) => k + 1);
+      setState(reloadChatState);
     }
   }, [sessionId, runningTurn?.requestId]);
 
   useEffect(() => {
-    let cancelled = false;
-    const adopted = adoptedRef.current;
-    if (adopted && adopted.to === sessionId && loadedForRef.current === adopted.from) {
-      adoptedRef.current = null;
-      loadedForRef.current = sessionId;
-      setHistoryFor(sessionId);
-      return;
-    }
     adoptedRef.current = null;
-    if (!sessionId) {
-      setHistory(undefined);
-      setHistoryFor(null);
-      setMountKey('none');
-      setHistoryReady(true);
-      loadedForRef.current = null;
-      return;
-    }
+  }, [chatId]);
 
-    // Reloading the open chat keeps it on screen until the new history arrives.
-    const reloading = loadedForRef.current === sessionId;
-    if (!reloading) {
-        setHistoryReady(false);
-      setHistory(undefined);
-      setRefreshed(null);
-    }
-
+  const { load, status } = chat;
+  useEffect(() => {
+    if (!chatId || status === 'ready') return;
+    let cancelled = false;
     void (async () => {
+      let messages: HermesChatMessage[] | null = null;
       try {
-        const result = await window.electronAPI.hermesChat.getHistory({ sessionId });
+        const result = await window.electronAPI.hermesChat.getHistory({ sessionId: chatId });
         if (cancelled) return;
-        if (
-          result.sessionId &&
-          result.sessionId !== sessionId &&
-          onSessionResolvedRef.current
-        ) {
+        if (result.sessionId && result.sessionId !== chatId && onSessionResolvedRef.current) {
           onSessionResolvedRef.current(result.sessionId);
         }
         // A branch's copied messages lost their times and tool rows when Hermes seeded
         // them; show neither rather than the moment of branching or "No tools used".
         const seeded = result.branch?.seededCount ?? 0;
-        const loaded = result.success
-          ? result.messages.map((m, i) =>
-              i < seeded ? { ...m, timestamp: undefined, toolCount: undefined } : m
-            )
-          : [];
-        if (!reloading) setHistory(loaded);
-        else if (result.success) setRefreshed(loaded);
-      } catch {
-        if (!cancelled && !reloading) setHistory([]);
-      } finally {
-        if (!cancelled) {
-          setHistoryFor(sessionId);
-          setMountKey(sessionId);
-          setHistoryReady(true);
-          setRefreshing(false);
-          loadedForRef.current = sessionId;
+        if (result.success) {
+          messages = result.messages.map((m, i) =>
+            i < seeded ? { ...m, timestamp: undefined, toolCount: undefined } : m
+          );
         }
+      } catch {
+        // A first load shows an empty chat; an in-place reload keeps what is on screen.
       }
+      if (!cancelled) setState((s) => chatLoadedState(s, chatId, load, messages));
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [sessionId, reloadKey]);
+  }, [chatId, load, status]);
 
   const adapter = useMemo<ChatModelAdapter>(
     () =>
@@ -221,22 +186,21 @@ export const HermesChatRuntimeProvider: React.FC<HermesChatRuntimeProviderProps>
 
   const sendContext = useMemo(() => ({ register }), [register]);
 
-  // Remount LocalRuntime when session or hydrated history changes.
-  if (!adopting && (!historyReady || historyFor !== (sessionId ?? null))) {
+  if (chat.status === 'loading') {
     return <LoadingChat />;
   }
 
   return (
     <InferenceSendContext.Provider value={sendContext}>
       <ChatAdoptionContext.Provider value={isAdoption}>
-        <HistoryRefreshingContext.Provider value={refreshing}>
+        <HistoryRefreshingContext.Provider value={chat.status === 'refreshing'}>
           <HermesChatRuntimeInner
-            key={`${mountKey}:${agentSlug ?? ''}`}
+            key={`${chat.mountKey}:${agentSlug ?? ''}`}
             adapter={adapter}
-            history={history}
-            refreshed={refreshed}
+            history={chat.history}
+            refreshed={chat.refreshed}
             serverPathRef={serverPathRef}
-            ids={[mountKey === 'none' ? null : mountKey, sessionId]}
+            ids={[chat.mountKey === 'none' ? null : chat.mountKey, sessionId]}
             agentSlug={agentSlug}
             sameChat={sameChat}
           >

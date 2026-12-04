@@ -1,9 +1,9 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { circleSnapshot, runningCircles } from '../../../../__tests__/circleFixtures';
-import { CALL_ANSWER_MS } from '../../../../../shared/calls/callMessages';
-import { CALL_RING_MS } from '../../../../../shared/calls/callRing';
-import type { LinkState } from '../../../../../shared/calls/callSession';
+import { CALL_ANSWER_MS } from '../../../../../../packages/circles/src/shared/calls/callMessages';
+import { CALL_RING_MS } from '../../../../../../packages/circles/src/shared/calls/callRing';
+import type { LinkState } from '../../../../../../packages/circles/src/shared/calls/callSession';
 import { getCallService, resetCallServiceForTests } from '../callService';
 import { useCallService } from '../useCallService';
 import { installCallFakes, stopped, type CallEvent, type CallFakes } from './callFakes';

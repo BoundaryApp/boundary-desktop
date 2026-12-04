@@ -9,6 +9,8 @@ import { APP_NAME } from '../../shared/buildIdentity';
 import { Button } from '../components/ui/button';
 import { Switch } from '../components/ui/switch';
 import { Input } from '../components/ui/input';
+import type { LocalStackUpgradeResult } from '../../shared/types/assistantStack';
+import { LocalUpgradeCallout } from './stackLocationCallouts';
 
 type HeroTone = UpdateDescription['tone'];
 
@@ -19,6 +21,50 @@ const HERO_ICON: Record<HeroTone, React.ReactNode> = {
 };
 
 /** The personal key a gated feed needs. The field never shows the saved key. */
+/**
+ * What the agent stack's upgrade hooks left after the last pin move, until dismissed. Read again
+ * when the stack becomes ready, since the hooks run during that start.
+ */
+function useLocalUpgradeResult(): [
+  LocalStackUpgradeResult | null,
+  () => void,
+  (id: string) => Promise<string | null>,
+] {
+  const [result, setResult] = useState<LocalStackUpgradeResult | null>(null);
+  useEffect(() => {
+    const stack = window.electronAPI?.assistantStack;
+    if (!stack?.getUpgradeResult) return;
+    let live = true;
+    const load = (): void => {
+      void stack.getUpgradeResult().then((next) => {
+        if (live) setResult(next);
+      });
+    };
+    load();
+    const off = stack.onReady((ready) => {
+      if (ready) load();
+    });
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
+  const dismiss = () => {
+    setResult(null);
+    void window.electronAPI?.assistantStack?.dismissUpgradeResult();
+  };
+  // Resolves with the error to show, or null once main has done the entry and dropped it.
+  const resolve = async (id: string): Promise<string | null> => {
+    const stack = window.electronAPI?.assistantStack;
+    if (!stack?.resolveUpgradeNeed) return 'This build can’t do that step.';
+    const outcome = await stack.resolveUpgradeNeed(id);
+    if (!outcome.success) return outcome.error ?? 'That step failed.';
+    setResult(outcome.result ?? null);
+    return null;
+  };
+  return [result, dismiss, resolve];
+}
+
 const FeedKeyRow: React.FC<{ onSave: (key: string) => void }> = ({ onSave }) => {
   const [key, setKey] = useState('');
   return (
@@ -51,6 +97,7 @@ const FeedKeyRow: React.FC<{ onSave: (key: string) => void }> = ({ onSave }) => 
 export const UpdatesPanel: React.FC = () => {
   const state = useUpdates();
   const { restart, sheet } = useRestartToInstall();
+  const [upgrade, dismissUpgrade, resolveUpgradeNeed] = useLocalUpgradeResult();
   const api = window.electronAPI?.updates;
   const showCard = state?.showCard ?? false;
 
@@ -134,6 +181,11 @@ export const UpdatesPanel: React.FC = () => {
         <SettingsRow label="Your tools" hint={`Update with ${APP_NAME}`}>
           <span className="wb-update-version">{SOVEREIGN_AGENT_STACK_VERSION.replace(/^v/, '')}</span>
         </SettingsRow>
+        {upgrade ? (
+          <div className="wb-settings-row">
+            <LocalUpgradeCallout result={upgrade} onDismiss={dismissUpgrade} onResolve={resolveUpgradeNeed} />
+          </div>
+        ) : null}
       </SettingsSection>
 
       <SettingsSection id="settings-updates-preferences" title="Preferences">

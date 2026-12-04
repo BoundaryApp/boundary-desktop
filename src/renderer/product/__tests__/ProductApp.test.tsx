@@ -45,6 +45,14 @@ vi.mock('../AssistantStackQuitOverlay', async () => {
   };
 });
 
+vi.mock('../StackLocationLayer', () => ({
+  StackLocationLayer: ({ choice, onClose }: { choice?: string; onClose: () => void }) => (
+    <button type="button" onClick={onClose}>
+      location-layer {choice ?? 'stored'}
+    </button>
+  ),
+}));
+
 describe('ProductApp gating', () => {
   afterEach(() => {
     vi.clearAllMocks();
@@ -71,7 +79,7 @@ describe('ProductApp gating', () => {
     });
     useAssistantStackLifecycle.mockReturnValue(
       createLifecycleSnapshot('starting', {
-        services: seedServiceProgress('working', 'Starting…', 0.5),
+        services: seedServiceProgress({ state: 'working', phase: 'starting', statusText: 'Starting…', progress: 0.5 }),
       })
     );
 
@@ -188,6 +196,20 @@ describe('ProductApp gating', () => {
     render(<ProductApp />);
     expect(screen.getByText('starting-screen')).toBeTruthy();
     expect(applyFirstRunFolders).not.toHaveBeenCalled();
+  });
+
+  it('opens the stack location over the start-up screen and closes it', async () => {
+    useSetup.mockReturnValue({ allComplete: true, assistantStackStatus: { setupComplete: true, ready: false } });
+    useAssistantStackLifecycle.mockReturnValue(createLifecycleSnapshot('error', { error: 'x', errorKind: 'remote' }));
+    const { ProductApp } = await import('../ProductApp');
+    const { openStackLocationLayer } = await import('../stackLocationLayerEvents');
+    render(<ProductApp />);
+    expect(screen.getByText('starting-screen')).toBeTruthy();
+    act(() => openStackLocationLayer({ choice: 'ssh' }));
+    const layer = screen.getByRole('button', { name: 'location-layer ssh' });
+    expect(screen.getByText('starting-screen').closest('[inert]')).toBeTruthy();
+    act(() => layer.click());
+    expect(screen.queryByRole('button', { name: /location-layer/ })).toBeNull();
   });
 });
 

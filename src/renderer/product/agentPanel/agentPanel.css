@@ -1,0 +1,49 @@
+/* The built-in agent's chat in a 384-pixel panel: the desktop panel's Agent tab (ADR 0058 §7)
+   and the in-window agent window (agent window spec decision 5). */
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+/* The thread's log and composer pad with --chat-inline, which Chat sets on .wb-center. The panel
+   sits outside it, so it sets its own: the bar's and privacy line's inset. */
+.wb-agent-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  --chat-inline: var(--space-3);
+}
+
+.wb-agent-panel-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+.wb-agent-panel-picker {
+  flex: 1;
+  min-width: 0;
+}
+
+.wb-agent-panel-privacy,
+.wb-agent-panel-error {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+}
+
+.wb-agent-panel-thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Chat hangs a message's hover row 6px into its gutter so the icons line up with the text. In
+   this gutter that would put the row nearer the edge than everything else, so it stays inside. */
+.wb-agent-panel .wb-acts {
+  left: 0;
+  right: 0;
+}
+}

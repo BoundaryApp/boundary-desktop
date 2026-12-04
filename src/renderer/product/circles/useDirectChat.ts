@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePerCircle } from './usePerCircle';
-import type { CircleMessageRef, CirclesResult, DirectConversation, DirectEvent, DirectMessage } from '../../../shared/types/circles';
+import {
+  type CircleMessageRef,
+  type CirclesResult,
+  type DirectConversation,
+  type DirectEvent,
+  type DirectMessage,
+  TYPING_SHOWN_MS,
+} from '@boundary/circles/shared';
 
 /** Messages a conversation opens with, and each page of older ones. */
 const PAGE = 50;
 /** "Maya is typing…" goes this long after her last typing signal, as in channels. */
-const TYPING_SHOWN_MS = 6_000;
 
 const api = () => window.electronAPI.circles;
 

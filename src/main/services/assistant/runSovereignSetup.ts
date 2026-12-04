@@ -6,12 +6,10 @@ import {
   BOUNDARY_SETUP_WORKSPACE,
 } from '../../../shared/assistantStackConstants';
 import { SCRIPT_TIMED_OUT } from '../stackHost/localScript';
-import { localStackFiles } from '../stackHost/localStackHost';
 import type { StackCommands } from '../stackHost/types';
-import { writeN8nDemoCredentials } from './n8nCredentials';
-import { parseEnv } from './stackEnv';
 import { persistDebugLog } from '../../persistDebugLog';
 import { hasStackCapability, requireStackCapability } from '../stackHost/capabilities';
+import { stackBashCommand, WINDOWS_BASH_MISSING } from '../stackHost/localBash';
 
 export interface RunSovereignSetupOptions {
   projectRoot: string;
@@ -46,7 +44,7 @@ export function buildSovereignSetupArgs(options: {
 }
 
 /**
- * Build PATH / env so setup.sh can find openssl and a system Node, if there is one.
+ * Build PATH / env so setup.sh can find openssl and python3.
  */
 export function buildSovereignSetupEnv(
   baseEnv: NodeJS.ProcessEnv = process.env
@@ -54,74 +52,20 @@ export function buildSovereignSetupEnv(
   const env: NodeJS.ProcessEnv = { ...baseEnv };
   const pathParts = (env.PATH ?? '').split(path.delimiter).filter(Boolean);
 
-  // Ensure common macOS locations are present for openssl / node.
+  // Ensure common macOS locations are present for openssl / python3.
   for (const extra of ['/usr/bin', '/bin', '/usr/local/bin', '/opt/homebrew/bin']) {
     if (!pathParts.includes(extra)) {
       pathParts.push(extra);
     }
   }
   env.PATH = pathParts.join(path.delimiter);
-  // From stack v0.3.11, setup.sh and crm.sh run their Python in the Hermes image and n8n's
-  // credentials script in the n8n image, through `docker run` with the stack root bind-mounted.
-  // On a first install that pulls the Hermes image inside setup.sh, under its timeout and with no
-  // pull progress. Keep the host python3 (checked by checkPython3ForSetup) and the node stub
-  // until that path has been tried on bundled Podman. A value already in the env wins.
+  // From stack v0.3.11, setup.sh and crm.sh run their Python in the Hermes image through
+  // `docker run` with the stack root bind-mounted. On a first install that pulls the Hermes image
+  // inside setup.sh, under its timeout and with no pull progress. Keep the host python3 (checked
+  // by checkPython3ForSetup) until that path has been tried on bundled Podman. A value already in
+  // the env wins.
   env.STACK_PYTHON ??= 'host';
-  env.N8N_NODE ??= 'host';
   return env;
-}
-
-/** The one Node script setup.sh runs. Boundary writes its output in TypeScript instead. */
-const N8N_CREDENTIALS_SCRIPT = 'scripts/generate-n8n-credentials.js';
-
-/**
- * setup.sh requires `node` and runs it once, for generate-n8n-credentials.js. When the Mac
- * has no Node, put a stub `node` on PATH that skips that script (Boundary writes the
- * credentials itself afterwards) and fails on anything else, so a new Node step in a
- * future setup.sh shows up as an error instead of being skipped.
- *
- * Electron-as-Node can't stand in: the RunAsNode fuse is off in packaged builds, so
- * `ELECTRON_RUN_AS_NODE=1 Boundary` opens a second copy of the app.
- */
-async function ensureNodeOnPath(
-  env: NodeJS.ProcessEnv,
-  shimDir: string
-): Promise<{ env: NodeJS.ProcessEnv; stubbed: boolean }> {
-  const whichNode = await new Promise<boolean>((resolve) => {
-    const child = spawn('node', ['-e', 'process.exit(0)'], {
-      env,
-      stdio: 'ignore',
-    });
-    child.on('error', () => resolve(false));
-    child.on('exit', (code) => resolve(code === 0));
-  });
-  if (whichNode) {
-    persistDebugLog('sovereign-setup', 'system node available; no node stub', {
-      shimDir,
-    });
-    return { env, stubbed: false };
-  }
-
-  await fs.promises.mkdir(shimDir, { recursive: true });
-  const shimPath = path.join(shimDir, 'node');
-  const script = [
-    '#!/bin/sh',
-    '# Boundary stub: this Mac has no Node. Boundary writes the n8n credentials itself.',
-    `if [ "$#" -eq 1 ] && [ "$1" = "${N8N_CREDENTIALS_SCRIPT}" ]; then`,
-    '  exit 0',
-    'fi',
-    'echo "Boundary: node is not installed; setup.sh ran: node $*" >&2',
-    'exit 127',
-    '',
-  ].join('\n');
-  await fs.promises.writeFile(shimPath, script, { mode: 0o755 });
-  persistDebugLog('sovereign-setup', 'created node stub; n8n credentials written in-app', {
-    shimPath,
-  });
-  return {
-    env: { ...env, PATH: `${shimDir}${path.delimiter}${env.PATH ?? ''}` },
-    stubbed: true,
-  };
 }
 
 function findBinaryOnPath(binary: string, env: NodeJS.ProcessEnv): string | null {
@@ -212,47 +156,20 @@ export function checkPython3ForSetup(
   });
 }
 
-export function python3SetupError(problem: 'missing' | 'too-old'): string {
-  return problem === 'too-old'
-    ? 'The agent stack’s setup needs Python 3.9 or newer. Update python3, then try again.'
-    : 'The agent stack’s setup needs Python 3 on this Mac. Install Apple’s Command Line Tools ' +
-        '(accept the macOS prompt, or run `xcode-select --install` in Terminal), then try again.';
-}
-
-function isN8nCredentialsEnvError(output: string): boolean {
-  return /Set N8N_ENCRYPTION_KEY and LIGHTRAG_API_KEY/i.test(output);
-}
-
-/**
- * Write the n8n demo credentials from the secrets in .env, in TypeScript. Used when setup.sh
- * ran without Node, and when its `source <(grep|sed)` races on macOS bash 3.2 and leaves
- * the script without its secrets.
- */
-export async function regenerateN8nCredentialsFromEnv(options: {
-  projectRoot: string;
-  onProgress?: (message: string) => void;
-}): Promise<void> {
-  const envPath = path.join(options.projectRoot, '.env');
-  const contents = await fs.promises.readFile(envPath, 'utf8');
-  const keys = parseEnv(contents);
-  if (!keys.N8N_ENCRYPTION_KEY || !keys.LIGHTRAG_API_KEY) {
-    throw new Error(
-      'Cannot regenerate n8n credentials: N8N_ENCRYPTION_KEY / LIGHTRAG_API_KEY missing from .env'
-    );
+export function python3SetupError(
+  problem: 'missing' | 'too-old',
+  platform: NodeJS.Platform = process.platform
+): string {
+  if (problem === 'too-old') {
+    return 'The agent stack’s setup needs Python 3.9 or newer. Update python3, then try again.';
   }
-
-  options.onProgress?.('Regenerating n8n demo credentials from project .env…');
-  // Only the stack folder is written, so the user content folder is not looked up.
-  const files = localStackFiles({
-    stackRoot: options.projectRoot,
-    userContentRoot: () => path.join(options.projectRoot, 'data'),
-  });
-  await writeN8nDemoCredentials(files, {
-    N8N_ENCRYPTION_KEY: keys.N8N_ENCRYPTION_KEY,
-    LIGHTRAG_API_KEY: keys.LIGHTRAG_API_KEY,
-    NEO4J_PASSWORD: keys.NEO4J_PASSWORD,
-    NEO4J_USERNAME: keys.NEO4J_USERNAME,
-  });
+  if (platform === 'win32') {
+    // Windows' own python3 is a Microsoft Store shortcut that exits non-zero until installed.
+    return 'The agent stack’s setup needs Python 3.9 or newer. Install it from python.org or the ' +
+      'Microsoft Store so that `python3` runs in Git Bash, then try again.';
+  }
+  return 'The agent stack’s setup needs Python 3 on this Mac. Install Apple’s Command Line Tools ' +
+    '(accept the macOS prompt, or run `xcode-select --install` in Terminal), then try again.';
 }
 
 /**
@@ -286,9 +203,6 @@ export async function runSovereignSetup(
     projectRoot: options.projectRoot,
     isPackagedHint: Boolean(process.resourcesPath),
   });
-  const nodeOnPath = await ensureNodeOnPath(env, shimDir);
-  env = nodeOnPath.env;
-
   // Fresh-Mac simulation: hide real Docker Desktop CLIs after system bins are re-added.
   // Keep DOCKER_HOST / CONTAINERS_CONF from the resolved container runtime.
   if (env.BOUNDARY_EMULATE_NO_DOCKER === '1') {
@@ -306,6 +220,12 @@ export async function runSovereignSetup(
   }
 
   env = await ensureDockerCompatibleCliOnPath(env, shimDir);
+
+  // runLocalScript would refuse too, but say so before the python3 check, whose failure on a
+  // Windows machine without Git Bash would point at the wrong fix.
+  if (!stackBashCommand(env)) {
+    throw new Error(WINDOWS_BASH_MISSING);
+  }
 
   const pythonProblem = await checkPython3ForSetup(env);
   if (pythonProblem) {
@@ -373,30 +293,13 @@ export async function runSovereignSetup(
   }
   if (code === SCRIPT_TIMED_OUT) throw new Error(timeoutLine);
 
-  const combined = `${stderr}\n${stdout}`;
-  const n8nCredError = isN8nCredentialsEnvError(combined);
-
-  if (code === 0 && !nodeOnPath.stubbed) {
-    return;
-  }
-
-  if (code === 0 || n8nCredError) {
-    await regenerateN8nCredentialsFromEnv({
-      projectRoot: options.projectRoot,
-      onProgress: options.onProgress,
-    });
-    return;
-  }
-
-  throw new Error(
-    `setup.sh exited with code ${code ?? 'unknown'}.\n${combined.trim()}`.trim()
-  );
+  if (code === 0) return;
+  const output = `${stderr}\n${stdout}`.trim();
+  throw new Error(`setup.sh exited with code ${code ?? 'unknown'}.\n${output}`.trim());
 }
 
 /** Exported for tests */
 export const __test = {
-  ensureNodeOnPath,
   ensureDockerCompatibleCliOnPath,
   findBinaryOnPath,
-  isN8nCredentialsEnvError,
 };

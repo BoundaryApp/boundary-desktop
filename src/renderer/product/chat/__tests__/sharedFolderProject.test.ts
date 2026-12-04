@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { SharedFolderOnMac } from '../../../../shared/types/sharedFolders';
+import type { SharedFolderOnMac } from '../../../../../packages/circles/src/shared/sharedFolders';
 import { composerSharedHint, sharedFolderAt, sharedFoldersIn, sharedRowView } from '../sharedFolderProject';
 
 const folder = (extra: Partial<SharedFolderOnMac> = {}): SharedFolderOnMac => ({
