@@ -44,7 +44,7 @@ Stack scripts run through `StackCommands.runScript`, which runs `bash <script>` 
 
 **1e. The guard.** `eslint.config.js` flags imports of `fs`, `fs/promises` and `child_process` (with or without `node:`) and `127.0.0.1` in string and template literals in `src/main/services/{assistant,addons,hostBridge}` (Hermes and coding code live under `assistant/`), outside tests and the vendored Hermes sources. `stackHost/` sits outside those folders. `stackGuardAllowed` lists the files that still act on this machine, each with its reason from 1c and 1d: provisioning and location resolution, the local host's own compose context in `AssistantStackService`, tools on this machine, engine port probes, host folders, operations `StackFiles` lacks, paths `.env` may set anywhere, loopback checks on URLs a person typed, and the host bridge's own listener and files. The allow list shrinks as phases land.
 
-Live check: `bun run test:stack` passes unchanged after each step, and a Labs build starts the stack from cold with `BOUNDARY_EMULATE_NO_DOCKER=1`.
+Live check: `bun run test:stack` passes unchanged after each step, and a packaged build starts the stack from cold with `BOUNDARY_EMULATE_NO_DOCKER=1`.
 
 ## Phase 2: capabilities
 

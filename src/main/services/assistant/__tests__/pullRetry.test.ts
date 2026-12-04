@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PULL_RETRY_DELAYS_MS, isTransientPullError, withPullRetry } from '../pullRetry';
 
-// The failure seen starting labs.14 while Docker Hub was slow to answer.
+// The failure seen starting a build while Docker Hub was slow to answer.
 const TLS_TIMEOUT =
   'Compose exited with code 1: {"error":true,"message":"Error response from daemon: Head \\"https://registry-1.docker.io/v2/searxng/searxng/manifests/2026.10.24-ef0ec03da\\": net/http: TLS handshake timeout"}';
 

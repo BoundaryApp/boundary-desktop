@@ -9,7 +9,7 @@ import { describeStartupError } from '../../../../shared/startupErrors';
 import type { ContainerRuntime } from '../../containerRuntime/types';
 
 // The tail of the failure from a `bun run dev` start on Docker Desktop on 2026-11-25, with a
-// stopped Labs stack holding 11 networks, as the app showed it.
+// stopped second stack holding 11 networks, as the app showed it.
 const POOLS_EXHAUSTED = [
   'Compose exited with code 1: Built"}',
   '{"id":"Image boundary-assistant-search-gate:local","status":"Done","text":"Built"}',
@@ -24,8 +24,8 @@ const docker = { kind: 'docker' } as ContainerRuntime;
 const podman = { kind: 'podman' } as ContainerRuntime;
 
 const INSPECT = JSON.stringify([
-  { Name: 'boundary-labs-assistant_default', Labels: { 'com.docker.compose.project': 'boundary-labs-assistant' }, Containers: {} },
-  { Name: 'boundary-labs-assistant_internal', Labels: { 'com.docker.compose.project': 'boundary-labs-assistant' }, Containers: {} },
+  { Name: 'boundary-other-assistant_default', Labels: { 'com.docker.compose.project': 'boundary-other-assistant' }, Containers: {} },
+  { Name: 'boundary-other-assistant_internal', Labels: { 'com.docker.compose.project': 'boundary-other-assistant' }, Containers: {} },
   { Name: 'other_default', Labels: { 'com.docker.compose.project': 'other' }, Containers: { abc: { Name: 'other-web-1' } } },
   { Name: 'boundary-dev-assistant_default', Labels: { 'com.docker.compose.project': 'boundary-dev-assistant' }, Containers: {} },
   { Name: 'blog_default', Labels: { 'com.docker.compose.project': 'blog' } },
@@ -45,7 +45,7 @@ describe('isAddressPoolsExhausted', () => {
 
 describe('unusedNetworkProjects', () => {
   it('names projects whose networks no running container uses, without the one starting', () => {
-    expect(unusedNetworkProjects(INSPECT, 'boundary-dev-assistant')).toEqual(['blog', 'boundary-labs-assistant']);
+    expect(unusedNetworkProjects(INSPECT, 'boundary-dev-assistant')).toEqual(['blog', 'boundary-other-assistant']);
   });
 
   it('gives nothing for output it can’t read', () => {
@@ -61,7 +61,7 @@ describe('listUnusedNetworkProjects', () => {
     );
     await expect(listUnusedNetworkProjects(docker, run, 'boundary-dev-assistant')).resolves.toEqual([
       'blog',
-      'boundary-labs-assistant',
+      'boundary-other-assistant',
     ]);
     expect(run.mock.calls.map((call) => call[1])).toEqual([
       ['network', 'ls', '-q', '--filter', 'label=com.docker.compose.project'],
@@ -81,11 +81,11 @@ describe('listUnusedNetworkProjects', () => {
 
 describe('the start-up screen copy', () => {
   it('names the projects when Boundary found some', () => {
-    const error = withUnusedNetworkProjects(new Error(POOLS_EXHAUSTED), ['blog', 'boundary-labs-assistant']);
+    const error = withUnusedNetworkProjects(new Error(POOLS_EXHAUSTED), ['blog', 'boundary-other-assistant']);
     const described = describeStartupError(error.message);
     expect(described.kind).toBe('address-pools');
     expect(described.title).toBe('The container engine has run out of network addresses');
-    expect(described.body).toContain('no running container uses: blog, boundary-labs-assistant.');
+    expect(described.body).toContain('no running container uses: blog, boundary-other-assistant.');
     expect(described.body).toContain('docker compose -p <name> down');
     expect(described.body).toContain('default-address-pools in Docker Desktop’s Settings, Docker Engine');
     expect(described.body).not.toContain('{"error"');

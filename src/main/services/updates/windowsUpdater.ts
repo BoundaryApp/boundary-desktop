@@ -18,7 +18,7 @@ export interface SquirrelWindows {
 
 export interface WindowsUpdaterDeps {
   currentVersion: string;
-  /** The same base the macOS updater reads, e.g. `https://labs.example.com/feed`. */
+  /** The same base the macOS updater reads, e.g. `https://updates.example.com/feed`. */
   feedBase: string;
   /** The personal key, which goes in Squirrel's feed path because Squirrel can't send headers. */
   readKey: () => Promise<string | null>;

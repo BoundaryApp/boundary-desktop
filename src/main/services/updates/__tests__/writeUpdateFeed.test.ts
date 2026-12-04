@@ -51,7 +51,7 @@ describe('write-update-feed', () => {
   });
 
   describe('command line', () => {
-    const base = ['--channel', 'beta', '--version', '0.0.1-labs.16', '--repo', 'o/r', '--out', 'f.json'];
+    const base = ['--channel', 'beta', '--version', '0.0.1-rc.16', '--repo', 'o/r', '--out', 'f.json'];
 
     it('defaults to darwin, which needs the channel file', () => {
       expect(() => parseOptions([...base, '--zip', 'a.zip'])).toThrow('--channel-out');
@@ -62,7 +62,7 @@ describe('write-update-feed', () => {
     });
 
     it('writes the JSON feed only for win32', () => {
-      const nupkg = 'boundary_labs-0.0.1-labs16-full.nupkg';
+      const nupkg = 'boundary-0.0.1-rc16-full.nupkg';
       expect(parseOptions([...base, '--platform', 'win32', '--zip', nupkg])).toMatchObject({
         platform: 'win32',
         zip: nupkg,
@@ -81,8 +81,8 @@ describe('write-update-feed', () => {
     });
   });
 
-  it('keeps the dotted Labs version as currentRelease, which names the Windows bucket folder', () => {
-    const feed = buildFeed({ ...release, version: '0.0.1-labs.16', channel: 'beta', stackVersion: undefined });
-    expect(feed.currentRelease).toBe('0.0.1-labs.16');
+  it('keeps the dotted prerelease version as currentRelease, which names the Windows bucket folder', () => {
+    const feed = buildFeed({ ...release, version: '0.0.1-rc.16', channel: 'beta', stackVersion: undefined });
+    expect(feed.currentRelease).toBe('0.0.1-rc.16');
   });
 });

@@ -21,7 +21,7 @@ class FakeSquirrel extends EventEmitter {
   });
   finishDownload() {
     this.emit('update-available');
-    this.emit('update-downloaded', {}, 'notes', '0.0.1-labs17', new Date(), this.feedURL);
+    this.emit('update-downloaded', {}, 'notes', '0.0.1-rc17', new Date(), this.feedURL);
   }
 }
 
@@ -35,7 +35,7 @@ function jsonFeed(version: string) {
         updateTo: {
           name: `Boundary ${version}`,
           version,
-          url: `builds/${version}/win32-x64/boundary_labs-${version}-full.nupkg`,
+          url: `builds/${version}/win32-x64/boundary-${version}-full.nupkg`,
           sha256: 'ab',
           size: 150_000_000,
           notes: 'First line\nSecond line',
@@ -46,15 +46,15 @@ function jsonFeed(version: string) {
   };
 }
 
-function setup({ feedVersion = '0.0.1-labs.17', status = 200 } = {}) {
+function setup({ feedVersion = '0.0.1-rc.17', status = 200 } = {}) {
   const squirrel = new FakeSquirrel();
   const fetch = vi.fn(async (_url: string, _init: { headers: Record<string, string> }) =>
     status === 200 ? Response.json(jsonFeed(feedVersion)) : new Response('Unauthorized', { status })
   );
   const feedKey: FeedKey = { stored: () => true, read: async () => KEY, write: async () => undefined };
   const updater = new WindowsUpdater({
-    currentVersion: '0.0.1-labs.16',
-    feedBase: 'https://labs.example.com/feed/',
+    currentVersion: '0.0.1-rc.16',
+    feedBase: 'https://updates.example.com/feed/',
     readKey: feedKey.read,
     squirrel,
     fetch,
@@ -63,11 +63,11 @@ function setup({ feedVersion = '0.0.1-labs.17', status = 200 } = {}) {
   const installAndRestart = vi.fn();
   const log = vi.fn();
   const service = new UpdateService({
-    currentVersion: '0.0.1-labs.16',
+    currentVersion: '0.0.1-rc.16',
     stackVersion: 'v0.3.18',
     platform: 'win32',
     arch: 'x64',
-    feedBase: 'https://labs.example.com/feed/',
+    feedBase: 'https://updates.example.com/feed/',
     inApplications: () => true,
     feedKey,
     updater,
@@ -99,11 +99,11 @@ describe('WindowsUpdater', () => {
   it('checks the Windows JSON feed with the key as a bearer header', async () => {
     const { service, fetch } = setup();
     const snapshot = await available(service);
-    expect(fetch).toHaveBeenCalledWith('https://labs.example.com/feed/beta-win32-x64.json', {
+    expect(fetch).toHaveBeenCalledWith('https://updates.example.com/feed/beta-win32-x64.json', {
       headers: { Authorization: `Bearer ${KEY}` },
     });
     expect(snapshot).toMatchObject({
-      version: '0.0.1-labs.17',
+      version: '0.0.1-rc.17',
       summary: ['First line', 'Second line'],
       size: 150_000_000,
       stackChanges: false,
@@ -111,20 +111,20 @@ describe('WindowsUpdater', () => {
   });
 
   it('offers nothing when the feed names this version or an older one', async () => {
-    for (const feedVersion of ['0.0.1-labs.16', '0.0.1-labs.9']) {
+    for (const feedVersion of ['0.0.1-rc.16', '0.0.1-rc.9']) {
       const { service } = setup({ feedVersion });
       expect((await service.check({ manual: false })).phase).toBe('idle');
     }
   });
 
-  it('orders labs.10 after labs.9, as the feed check reads the dotted version', async () => {
+  it('orders rc.10 after rc.9, as the feed check reads the dotted version', async () => {
     const squirrel = new FakeSquirrel();
     const updater = new WindowsUpdater({
-      currentVersion: '0.0.1-labs.9',
+      currentVersion: '0.0.1-rc.9',
       feedBase: 'https://x.test/feed',
       readKey: async () => KEY,
       squirrel,
-      fetch: async () => Response.json(jsonFeed('0.0.1-labs.10')),
+      fetch: async () => Response.json(jsonFeed('0.0.1-rc.10')),
     });
     updater.channel = 'beta-win32-x64';
     expect((await updater.checkForUpdates())?.isUpdateAvailable).toBe(true);
@@ -144,13 +144,13 @@ describe('WindowsUpdater', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(downloading).toMatchObject({ phase: 'downloading', downloadPercent: null });
     expect(squirrel.setFeedURL).toHaveBeenCalledWith({
-      url: `https://labs.example.com/feed/win32-x64/${KEY}`,
+      url: `https://updates.example.com/feed/win32-x64/${KEY}`,
     });
     expect(squirrel.checkForUpdates).toHaveBeenCalledOnce();
 
     squirrel.finishDownload();
     expect(service.snapshot()).toMatchObject({ phase: 'ready', downloadPercent: null });
-    expect(values.installing).toEqual({ version: '0.0.1-labs.17', summary: ['First line', 'Second line'] });
+    expect(values.installing).toEqual({ version: '0.0.1-rc.17', summary: ['First line', 'Second line'] });
 
     await service.restart({ force: false });
     expect(installAndRestart).toHaveBeenCalledOnce();
