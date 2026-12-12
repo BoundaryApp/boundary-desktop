@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -66,7 +66,7 @@ describe('UI the desktop panel draws', () => {
   );
 });
 
-/** Every non-test source file under `dir`, relative to `src/`. */
+/** Every non-test source file under `dir`, relative to `src/`; none when `dir` is absent, as experiments are in a public tree. */
 function sourceFiles(dir: string): string[] {
   const src = resolve(__dirname, '../../../..');
   const walk = (at: string): string[] =>
@@ -75,7 +75,8 @@ function sourceFiles(dir: string): string[] {
       if (entry.isDirectory()) return entry.name === '__tests__' ? [] : walk(path);
       return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [relative(src, path)] : [];
     });
-  return walk(resolve(src, dir));
+  const root = resolve(src, dir);
+  return existsSync(root) ? walk(root) : [];
 }
 
 // Any UI can end up in the panel, and a direct write had three different failure styles.
