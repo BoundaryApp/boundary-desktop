@@ -27,6 +27,7 @@ import {
   renameChannel,
   renderScreen,
   setLastOpened,
+  sessionsChanged,
   setUpScreen,
   tearDownScreen,
   updateAgent,
@@ -251,6 +252,61 @@ describe('WorkbenchChatScreen chrome', () => {
       const { lede } = await deleteOpenRoom(null);
       expect(lede).toContain('No project');
       expect(await screen.findByText('thread:Elsewhere chat')).toBeTruthy();
+    });
+
+    // The delete once wrote back the lists captured at the click, dropping this chat.
+    it('keeps a chat that arrived while the delete was running', async () => {
+      listChannels.mockResolvedValue({
+        success: true,
+        channels: [room(null)],
+        lastOpened: { kind: 'channel', id: 'ch1' },
+      });
+      listThreads.mockResolvedValue({ success: true, threads: threadsFor(null) });
+      let finishDelete: (result: unknown) => void = () => undefined;
+      deleteChannel.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finishDelete = resolve;
+          })
+      );
+      await renderScreen();
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete channel…' }));
+      const sheet = screen.getByRole('dialog', { name: 'Delete #launch-prep' });
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Delete channel' }));
+      // waitFor and findBy settle every tracked call first, so they'd wait on the held delete.
+      await act(async () => {});
+      expect(deleteChannel).toHaveBeenCalled();
+
+      const arrived = {
+        id: 't-arrived',
+        title: 'Arrived chat',
+        source: 'boundary',
+        kind: 'hermes',
+        agentSlug: 'assistant',
+        projectId: null as string | null,
+        updatedAt: at(2),
+      };
+      listThreads.mockResolvedValue({ success: true, threads: [...threadsFor(null), arrived] });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        await act(async () => {
+          for (const cb of [...sessionsChanged]) cb();
+          await vi.advanceTimersByTimeAsync(400);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(screen.getByRole('button', { name: /Arrived chat/ })).toBeTruthy();
+
+      await act(async () => {
+        finishDelete({ success: true, sessionIds: ['t-ch'], projectId: null });
+      });
+      await ipcCalls.settle();
+      expect(screen.queryByRole('dialog', { name: /Delete/ })).toBeNull();
+      expect(screen.getByRole('button', { name: /Arrived chat/ })).toBeTruthy();
     });
 
     // A room whose project was removed lists under No project, but its stored id once came

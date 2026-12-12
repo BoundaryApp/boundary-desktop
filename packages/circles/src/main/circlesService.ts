@@ -16,16 +16,21 @@ import {
   type CircleProviderSettings,
   type CircleReadPosition,
   type CircleRole,
+  type CircleSnapshot,
   type CircleSharing,
   type CirclesResult,
   type CirclesSnapshot,
   type CirclesState,
   type DirectMessage,
-  keptMentions, PeerModelRef 
+  isMessageId,
+  keptMentions,
+  PeerModelRef,
+  type ShareLevel,
 } from '../shared';
 import { localDay, slugify  } from '../shared/utils';
 import { setAwayBlocker } from './awayMode';
-import { isMessageId, isRecordName, type CircleMessageShared, type CircleRecordScope } from './circleOps';
+import { CHAT_APP, MAX_CHANNEL_NAME } from './circleChat';
+import { cleanOffer, isRecordName, MAX_OFFERED_MODELS, type CircleMessageShared, type CircleRecordScope } from './circleOps';
 import { encodeSignal, isSignalTopic, type CircleSignal } from './circleSignals';
 import { diag } from './circlesDiagnostics';
 import {
@@ -64,13 +69,15 @@ import {
   storedCircleKeys,
 } from './circlesStore';
 import { NETWORK_ENTRY } from './networkEntry';
-import { createKeyedRegistry, createRegistry, errorKind } from './handlerRegistry';
+import { createKeyedRegistry, createRegistry } from './handlerRegistry';
 import { createCircleNotifier, type CircleMessageChange, type Viewing } from './circleNotifier';
 import { circleNotifierDeps } from './circleNotifications';
-import { SERVICES_APP, HEX_KEY_PATTERN, shortKey } from '../shared';
+import { GENERAL_CHANNEL_ID, LOCAL_TWENTY_SERVICE, SERVICES_APP, HEX_KEY_PATTERN, isName, shortKey } from '../shared';
 import { createSharedServices, type CircleMembership } from './sharedServices';
+import { getUsedServices } from './usedServicesRuntime';
 import { circlesHost, circlesSharing } from './circlesHost';
-import { errorFromKind, errorName } from './gatewayCommon';
+import { errorFromKind } from './gatewayCommon';
+import { errorName, errorText } from './errorKind';
 import type {
   CallContext,
   CallTunnelAction,
@@ -138,9 +145,14 @@ const removedHandlers = createRegistry<string>();
 const leavingHandlers = createRegistry<string>();
 const recordHandlers = createKeyedRegistry<CircleRecordChange>(() => postRecordApps());
 
+/** Writes a failure to the debug log with the error's class and code, never its message. */
+function logFailure(what: string, error: unknown): void {
+  circlesHost().persistDebugLog('circles', what, { error: errorName(error) });
+}
+
 /** For handlers whose events carry nothing private: logs which registry and the error's class. */
 function handlerFailed(registry: string): (error: unknown) => void {
-  return (error) => diag('main.handler-failed', { registry, error: errorKind(error) });
+  return (error) => diag('main.handler-failed', { registry, error: errorName(error) });
 }
 
 export type { CircleMessageChange } from './circleNotifier';
@@ -189,10 +201,22 @@ const sharedServices = createSharedServices({
   load: loadServiceGrants,
   save: saveServiceGrants,
   // Read at call time: this runs at import, before the app configures Circles.
-  mintKeys: (name, level) => circlesSharing().services.mintKeys(name, level),
-  revokeKeys: (ids) => circlesSharing().services.revokeKeys(ids),
+  mintsMemberKeys: (service) => {
+    const { services } = circlesSharing();
+    if (services.mintsMemberKeys) return services.mintsMemberKeys(service);
+    const signIn = services.ownerSignIn(service);
+    return signIn === 'saved' || signIn === 'refused';
+  },
+  mintKeys: (service, name, level) => circlesSharing().services.mintKeys(service, name, level),
+  revokeKeys: (service, ids) => circlesSharing().services.revokeKeys(service, ids),
+  released: async (service) => {
+    if (service === LOCAL_TWENTY_SERVICE || (await offeredByMe(service))) return;
+    await circlesSharing().services.unshared(service);
+  },
   upstreamFor: (service) => circlesSharing().services.upstreamFor(service),
   instanceKeys: (service) => circlesSharing().services.instanceKeys(service),
+  prepare: async (service, levels) => circlesSharing().services.prepare?.(service, levels),
+  afterChange: async (changed, grants) => circlesSharing().services.afterChange?.(changed, grants),
   setOffer: (circle, service, offer) =>
     requestOrThrow({ op: 'record-set', key: circle, app: SERVICES_APP, scope: 'member', record: service, value: offer }),
   deleteOffer: (circle, service) =>
@@ -200,6 +224,8 @@ const sharedServices = createSharedServices({
   push: async (sharing) => {
     if (child && state.status === 'running') await requestOrThrow({ op: 'service-sharing', sharing });
   },
+  handout: (service) => circlesSharing().services.handout(service),
+  send: (circle, identity, topic, payload) => sendCircleSignal(circle, topic, payload, identity),
   log: (message, data) => circlesHost().persistDebugLog('circles', message, data ?? {}),
 });
 
@@ -209,14 +235,28 @@ const sharedServices = createSharedServices({
  * trusted yet (not in the snapshot, joining, catching up, or needing an update) is `null`, so
  * nobody loses access because this device hasn't caught up.
  */
+/** The Circle with this key in the current snapshot, if this device has it. */
+export function circleByKey(key: string): CircleSnapshot | undefined {
+  return state.snapshot.circles.find((circle) => circle.key === key);
+}
+
+/**
+ * The Circle when its member list can be trusted: this user is a member, it is open for writing,
+ * and its apply hasn't stopped at a newer format. Otherwise someone missing from the list may only
+ * be not yet replicated, or someone listed may have been removed. Undefined when it isn't settled.
+ */
+export function settledCircle(key: string): CircleSnapshot | undefined {
+  const circle = circleByKey(key);
+  return circle && circle.writable && !circle.needsUpdate && circle.myRole !== null ? circle : undefined;
+}
+
 function serviceMembership(): CircleMembership {
   const { kept, leaving } = storedCircleKeys();
   const membership: CircleMembership = {};
   for (const key of kept) {
     if (leaving.includes(key)) continue;
-    const circle = state.status === 'running' ? state.snapshot.circles.find((candidate) => candidate.key === key) : undefined;
-    const settled = circle && circle.writable && !circle.needsUpdate && circle.myRole !== null;
-    membership[key] = settled ? circle.members.map((member) => member.identity) : null;
+    const circle = state.status === 'running' ? settledCircle(key) : undefined;
+    membership[key] = circle ? circle.members.map((member) => member.identity) : null;
   }
   return membership;
 }
@@ -225,10 +265,45 @@ function serviceMembership(): CircleMembership {
 let syncedMembership = '';
 
 /**
+ * The Circles this Mac keeps and isn't leaving: those in the store, and those in the snapshot
+ * while Circles run. A Circle left, deleted or removed from is in neither.
+ */
+export function presentCircleKeys(): Set<string> {
+  const { kept, leaving } = storedCircleKeys();
+  const keys = new Set(kept);
+  if (state.status === 'running') for (const circle of state.snapshot.circles) keys.add(circle.key);
+  for (const key of leaving) keys.delete(key);
+  return keys;
+}
+
+/** The Circles the last used-services pass ran with, so it runs again only when they change. */
+let forgotPresent: string | null = null;
+
+/**
+ * Stops using services from Circles that are gone (ADR 0048 §9). Only while Circles run: before
+ * that the snapshot is empty. A service the stack couldn't unregister waits for the next change,
+ * the next launch or **Stop using**.
+ */
+function forgetGoneCircles(): void {
+  if (state.status !== 'running') return;
+  const present = presentCircleKeys();
+  const key = [...present].sort().join(',');
+  if (key === forgotPresent) return;
+  forgotPresent = key;
+  getUsedServices()
+    .forgetCircles(present)
+    .catch((error: unknown) => {
+      if (forgotPresent === key) forgotPresent = null;
+      logFailure('used services circle check failed', error);
+    });
+}
+
+/**
  * Hand the gateway its grants, drop grants for people who are no longer members, and retry
  * failed revokes. `always` runs it even when membership hasn't changed, as when Circles start.
  */
 function syncSharedServices(always: boolean): void {
+  forgetGoneCircles();
   if (state.status !== 'running' && !always) return;
   const membership = serviceMembership();
   const key = JSON.stringify(membership);
@@ -237,13 +312,38 @@ function syncSharedServices(always: boolean): void {
   sharedServices.sync(membership).catch((error: unknown) => {
     // The next snapshot tries again, not only the next membership change.
     if (syncedMembership === key) syncedMembership = '';
-    circlesHost().persistDebugLog('circles', 'shared services sync failed', { error: error instanceof Error ? error.name : typeof error });
+    logFailure('shared services sync failed', error);
   });
+}
+
+/**
+ * Whether this user offers `service` in any Circle this device keeps. True when a Circle's
+ * records can't be read, so nothing is forgotten on a guess.
+ */
+async function offeredByMe(service: string): Promise<boolean> {
+  if (state.status !== 'running') return true;
+  const me = state.snapshot.identity;
+  for (const circle of state.snapshot.circles) {
+    const result = await getCircleRecords(circle.key, SERVICES_APP);
+    if (!result.success) return true;
+    if (result.records.some((record) => record.identity === me && record.scope === 'member' && record.key === service)) return true;
+  }
+  return false;
 }
 
 /** The provider's side of shared services, for the share sheet and the shared rows. */
 export function getSharedServices(): typeof sharedServices {
   return sharedServices;
+}
+
+/** Every grant's service and level, for readying an instance again after its own access changes. */
+export function sharedServiceGrants(): Promise<Array<{ service: string; level: ShareLevel }>> {
+  return sharedServices.grants();
+}
+
+/** Runs the shared-services sync now, as after a provider signs in to a workspace again. */
+export function retrySharedServices(): Promise<void> {
+  return sharedServices.sync(serviceMembership());
 }
 
 function setState(next: Partial<CirclesState>): void {
@@ -281,7 +381,7 @@ async function start(): Promise<void> {
     seeds = await loadCircleSeeds();
     circles = await listCircleSecrets();
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorText(error);
     setState({ status: 'failed', error: message });
     throw error;
   }
@@ -310,9 +410,7 @@ async function start(): Promise<void> {
           postRecordApps();
           resolve();
           readyHandlers.emit(undefined, handlerFailed('ready'));
-          syncSharing().catch((error: unknown) => {
-            circlesHost().persistDebugLog('circles', 'sharing sync failed', { error: error instanceof Error ? error.message : String(error) });
-          });
+          syncSharingLogged();
           syncSharedServices(true);
           return;
         case 'circles-snapshot':
@@ -336,7 +434,6 @@ async function start(): Promise<void> {
         case 'stack-link-failed':
         case 'stack-link-opened':
         case 'stack-link-ready':
-        case 'stack-link-spike-done':
           return;
         case 'diag':
           diag(message.event, message.data, 'net', message.at);
@@ -425,9 +522,7 @@ function onSnapshot(snapshot: CirclesSnapshot): void {
   setState({ snapshot, inviteCodeIds: pruneInviteCodes(snapshot.circles) });
   syncSharedServices(false);
   if (!caughtUp) return;
-  syncSharing().catch((error: unknown) => {
-    circlesHost().persistDebugLog('circles', 'sharing sync failed', { error: error instanceof Error ? error.message : String(error) });
-  });
+  syncSharingLogged();
 }
 
 /** Admitted: there's nothing left to cancel, so the join's state goes and the Circle takes over. */
@@ -435,7 +530,7 @@ function onCirclePaired(secrets: CircleSecrets): void {
   pairedSave = saveCircleSecrets(secrets).then(
     () => true,
     (error: unknown) => {
-      circlesHost().persistDebugLog('circles', 'saving a joined Circle failed', { error: error instanceof Error ? error.name : 'unknown' });
+      logFailure('saving a joined Circle failed', error);
       return false;
     }
   );
@@ -481,7 +576,20 @@ function onSharedMessage(message: Extract<NetworkToMain, { type: 'shared-head' |
     const status = message.status >= 200 && message.status <= 599 ? message.status : 502;
     call.served = status >= 200 && status < 300;
     diag('main.shared-head', { id, provider: call.provider, status: message.status, headMs: Date.now() - call.sentAt });
-    call.head(new Response(body, { status, headers: { 'Content-Type': message.contentType } }));
+    // A 204, 205 or 304 can't carry a body; its end still comes as `shared-end`.
+    const empty = status === 204 || status === 205 || status === 304;
+    let response: Response;
+    try {
+      response = new Response(empty ? null : body, { status, headers: { ...message.headers, 'Content-Type': message.contentType } });
+    } catch (error) {
+      // A head the network process should have cleaned: fail this call, never this process.
+      sharedCalls.delete(id);
+      diag('main.shared-cancel', { id, by: 'bad-head', ms: Date.now() - call.sentAt });
+      if (child) post(child, { type: 'shared-cancel', id });
+      call.fail(error instanceof Error ? error : new Error('The provider’s reply couldn’t be read.'));
+      return;
+    }
+    call.head(response);
     return;
   }
   if (message.type === 'shared-chunk') {
@@ -601,7 +709,7 @@ function onSignalReceived(signal: CircleSignal): void {
   signalHandlers.emit(signal.topic, event, (error) => {
     // The topic only: an error from a handler can quote the payload.
     circlesHost().persistDebugLog('circles', 'signal handler failed', { topic: signal.topic });
-    diag('main.signal-handler-failed', { topic: signal.topic, error: errorKind(error) });
+    diag('main.signal-handler-failed', { topic: signal.topic, error: errorName(error) });
   });
 }
 
@@ -627,8 +735,6 @@ export function sendCircleSignal(circleKey: string, topic: string, payload: unkn
   return true;
 }
 
-const MAX_SHARED_MODELS = 32;
-
 function cleanLimit(input: CircleLimit | undefined): CircleLimit {
   const limit: CircleLimit = {};
   for (const field of ['requestsPerDay', 'tokensPerDay', 'concurrent'] as const) {
@@ -649,6 +755,11 @@ function cleanLimits(input: CircleLimits): CircleLimits {
 async function requestOrThrow(body: CirclesRequest): Promise<void> {
   const reply = await request(body);
   if (reply.ok === false) throw errorFromKind(reply.error, reply.kind);
+}
+
+/** `syncSharing` for callers that don't wait on it: a failure goes to the log. */
+function syncSharingLogged(): void {
+  syncSharing().catch((error: unknown) => logFailure('sharing sync failed', error));
 }
 
 /** Bring the network process in line with the stored sharing settings (ADR 0034 §1–2, §4). */
@@ -693,20 +804,19 @@ async function syncSharing(): Promise<void> {
  * when they next start otherwise.
  */
 export async function setCircleSharingSettings(input: CircleSharing): Promise<CirclesResult> {
-  const models = Array.isArray(input.models) ? input.models : [];
-  if (models.length > MAX_SHARED_MODELS) return fail(new Error(`Share at most ${MAX_SHARED_MODELS} models.`));
-  const seen = new Set<string>();
-  const cleaned = [];
-  for (const model of models) {
-    const id = typeof model?.id === 'string' ? model.id.trim() : '';
-    if (!id || id.length > 200 || seen.has(id)) return fail(new Error('Each shared model needs its own id.'));
-    seen.add(id);
-    const contextLength = Number.isInteger(model.contextLength) && model.contextLength! > 0 ? model.contextLength : undefined;
-    cleaned.push({ id, tools: model.tools !== false, ...(contextLength ? { contextLength } : {}) });
+  const models = (Array.isArray(input.models) ? input.models : []).map((model) => ({
+    id: typeof model?.id === 'string' ? model.id.trim() : '',
+    tools: model?.tools !== false,
+    ...(model?.contextLength != null ? { contextLength: model.contextLength } : {}),
+  }));
+  // The same check every peer's apply runs, so an offer saved here is one they accept.
+  const offer = cleanOffer({ models, available: true, away: false });
+  if (!offer) {
+    return fail(new Error(`Those models can’t be shared. Share at most ${MAX_OFFERED_MODELS}, each with its own id and a context length the model really has.`));
   }
   const limits = input.limits ?? state.sharing.limits;
   const sharing: CircleSharing = {
-    models: cleaned,
+    models: offer.models,
     circles: [...new Set((Array.isArray(input.circles) ? input.circles : []).filter((key) => HEX_KEY_PATTERN.test(key)))],
     paused: input.paused === true,
     away: input.away === true,
@@ -717,7 +827,7 @@ export async function setCircleSharingSettings(input: CircleSharing): Promise<Ci
   try {
     await syncSharing();
   } catch (error) {
-    circlesHost().persistDebugLog('circles', 'sharing sync failed', { error: error instanceof Error ? error.message : String(error) });
+    logFailure('sharing sync failed', error);
     return fail(new Error('Saved, but the offer couldn’t be published. It goes out when Circles next connect.'));
   }
   return { success: true, state };
@@ -776,7 +886,7 @@ export function sharedModelFacts(): {
 
 /** The names a transcript shows for a shared model, or null once the Circle or member is gone. */
 export function sharedProviderNames(peer: PeerModelRef): { person: string; circle: string } | null {
-  const circle = state.snapshot.circles.find((candidate) => candidate.key === peer.circleId);
+  const circle = circleByKey(peer.circleId);
   const member = circle?.members.find((candidate) => candidate.identity === peer.providerId);
   return circle && member ? { person: member.name, circle: circle.name } : null;
 }
@@ -785,7 +895,7 @@ export function sharedProviderNames(peer: PeerModelRef): { person: string; circl
 export function startCirclesIfMember(): void {
   if (!hasCircles()) return;
   ensureCirclesStarted().catch((error: unknown) => {
-    circlesHost().persistDebugLog('circles', 'launch start failed', { error: error instanceof Error ? error.message : String(error) });
+    logFailure('launch start failed', error);
   });
 }
 
@@ -828,7 +938,7 @@ function onRecordChanged(change: CircleRecordChange): void {
   recordHandlers.emit(change.app, change, (error) => {
     // The app only: an error from a handler can quote the value.
     circlesHost().persistDebugLog('circles', 'record handler failed', { app: change.app });
-    diag('main.record-handler-failed', { app: change.app, error: errorKind(error) });
+    diag('main.record-handler-failed', { app: change.app, error: errorName(error) });
   });
 }
 
@@ -897,7 +1007,7 @@ export function getCircleRecords(circleKey: string, app: string): Promise<Circle
 
 /** No message content: an error from a handler can quote it. */
 function chatHandlerFailed(error: unknown): void {
-  diag('main.chat-handler-failed', { error: errorKind(error) });
+  diag('main.chat-handler-failed', { error: errorName(error) });
 }
 
 function onChatUpdate(update: CircleChatUpdate): void {
@@ -1003,10 +1113,6 @@ export function reactCircleMessage(circleKey: string, channel: string, ref: Circ
   return run({ op: 'chat-react', key: circleKey, channel, author: ref.author, id: ref.id, emoji, on });
 }
 
-/** Channels are Circle records of this app, valued `{ name }` (ADR 0042 §1). */
-const CHAT_APP = 'chat';
-const MAX_CHANNEL_NAME = 80;
-
 async function channelNameProblem(circleKey: string, name: string, except?: string): Promise<string | null> {
   if (!name) return 'Enter a name.';
   if (name.length > MAX_CHANNEL_NAME) return 'That name is too long.';
@@ -1041,7 +1147,7 @@ export async function renameCircleChannel(circleKey: string, channel: string, na
 
 /** Hide a channel for everyone; its messages stay in the Circle's log. General can't go. */
 export function removeCircleChannel(circleKey: string, channel: string): Promise<CirclesResult> {
-  if (channel === 'general') return Promise.resolve(fail(new Error('General can’t be removed.')));
+  if (channel === GENERAL_CHANNEL_ID) return Promise.resolve(fail(new Error('General can’t be removed.')));
   if (!isRecordName(channel)) return Promise.resolve(fail(new Error('That isn’t a channel.')));
   return deleteCircleRecord(circleKey, CHAT_APP, 'circle', channel);
 }
@@ -1079,7 +1185,7 @@ export function setCircleViewing(next: Viewing | null): void {
 
 /** How many people a Circle has: its members (agents aren't members, ADR 0042 §12). 0 when this device doesn't have it. */
 export function circlePeople(circleKey: string): number {
-  return state.snapshot.circles.find((circle) => circle.key === circleKey)?.members.length ?? 0;
+  return circleByKey(circleKey)?.members.length ?? 0;
 }
 
 /** Hear when a shared folder's view or mirror changed (ADR 0049). Returns a function that stops. */
@@ -1158,7 +1264,7 @@ async function run<T extends object = object>(
 export async function setDisplayName(name: string): Promise<CirclesResult> {
   const trimmed = name.trim();
   if (!trimmed) return fail(new Error('Enter a name.'));
-  if (trimmed.length > 80) return fail(new Error('That name is too long.'));
+  if (!isName(trimmed)) return fail(new Error('That name is too long.'));
   setCirclesDisplayName(trimmed);
   setState({ displayName: trimmed });
   // Only intros made from now carry it; members already in a Circle keep the name they joined with.
@@ -1212,7 +1318,7 @@ async function keepInviteCode(key: string, invite: { id: string; code: string; e
     setState({ inviteCodeIds: getInviteCodeIds() });
     return true;
   } catch (error) {
-    circlesHost().persistDebugLog('circles', 'keeping an invite code failed', { error: error instanceof Error ? error.name : 'unknown' });
+    logFailure('keeping an invite code failed', error);
     return false;
   }
 }
@@ -1228,11 +1334,7 @@ export async function createCircleInvite(
   label = ''
 ): Promise<CirclesResult<{ invite: CircleCreatedInvite }>> {
   const name = label.trim().slice(0, 80);
-  const named = openInvitesNamed(
-    state.snapshot.circles.find((circle) => circle.key === key),
-    state.inviteLabels,
-    name
-  );
+  const named = openInvitesNamed(circleByKey(key), state.inviteLabels, name);
   const result = await run({ op: 'invite', key, expiresAt: Date.now() + expiresInMs }, (reply) => ({
     invite: reply.invite!,
   }));

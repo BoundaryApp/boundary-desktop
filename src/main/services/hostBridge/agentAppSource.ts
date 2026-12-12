@@ -10,7 +10,7 @@ import { redactSecrets } from '../secrets/redact';
 import { currentUpdateSnapshot } from '../updates/ipcHandlers';
 import { readDebugLogTail } from '../../persistDebugLog';
 import { agentAppAccessEnabled, checkInferenceRoute, type RouteCheck, type RouteEntry } from './agentAppAccess';
-import { getHostToolsState } from './hostBridgeService';
+import { getHostToolsState } from './bridgeReadiness';
 import type { AgentAppSource } from './hostTools';
 import { recentProblems } from './recentProblems';
 

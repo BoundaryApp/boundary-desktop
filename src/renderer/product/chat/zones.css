@@ -1,0 +1,199 @@
+/* Boundary zones (boundary zones spec decisions 1, 2, 4 and 7). */
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+.wb-zone-ring {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+}
+
+.wb-zone-ring.is-inside {
+  color: var(--ok);
+}
+
+.wb-zone-ring.is-edge {
+  color: var(--brand);
+}
+
+.wb-zone-ring.is-outside {
+  color: var(--text-muted);
+}
+
+/* The composer's zone line, above the message field. */
+.wb-zone-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  width: 100%;
+  padding: 0 0 var(--space-2);
+  margin-bottom: var(--space-2);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--size-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-zone-line:hover .wb-zone-part,
+.wb-zone-line:focus-visible .wb-zone-part {
+  color: var(--text);
+}
+
+.wb-zone-part {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.wb-zone-part b {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.wb-zone-more {
+  margin-left: auto;
+  color: var(--text-faint);
+}
+
+.wb-zone-pop {
+  width: 440px;
+  max-width: calc(100vw - var(--space-8));
+}
+
+.wb-zone-routes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-zone-routes li {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: var(--space-2-5);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+
+.wb-zone-routes li:first-child {
+  border-top: 0;
+}
+
+.wb-zone-routes .wb-zone-ring {
+  margin-top: var(--space-0-5);
+}
+
+.wb-zone-route-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-weight: var(--weight-strong);
+}
+
+.wb-zone-route-dest {
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+}
+
+.wb-zone-route-why {
+  margin-top: var(--space-0-5);
+  color: var(--text-faint);
+  font-size: var(--size-xs);
+}
+
+.wb-zone-note {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+}
+
+/* A crossing line in the transcript: what a turn sent past the inside, between dashed rules. */
+.wb-crossing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  color: var(--text-faint);
+  font-size: var(--size-xs);
+}
+
+.wb-crossing::before,
+.wb-crossing::after {
+  content: "";
+  flex: 1;
+  border-top: 1px dashed var(--line-strong);
+}
+
+.wb-crossing > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  max-width: 80%;
+}
+
+/* The inspector's What left this chat: one row per destination. */
+.wb-left-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.wb-left-list > li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: var(--space-2-5);
+  align-items: start;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+
+.wb-left-list > li:first-child {
+  border-top: 0;
+}
+
+.wb-left-list .wb-zone-ring {
+  margin-top: var(--space-0-5);
+}
+
+.wb-left-dest {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: var(--size-ui);
+  overflow-wrap: anywhere;
+}
+
+.wb-left-dest > b {
+  font-weight: var(--weight-strong);
+}
+
+.wb-left-dest > span {
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+}
+
+.wb-left-count {
+  text-align: right;
+  font-size: var(--size-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-left-count > small {
+  display: block;
+  color: var(--text-faint);
+  font-size: var(--size-2xs);
+  white-space: nowrap;
+}
+
+.wb-left-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--size-ui);
+}
+}

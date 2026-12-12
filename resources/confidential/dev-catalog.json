@@ -70,10 +70,10 @@
       "id": "near",
       "name": "NEAR AI Cloud",
       "level": "B",
-      "levelReason": "Encrypts on your Mac to the enclave, including tool calls. No reproducible builds are published.",
+      "levelReason": "Encrypts on your Mac to the enclave, including tool calls. Your Mac checks the hardware, but not the model server running in it. NEAR’s machines install that server after start-up, from builds NEAR signs but doesn’t publish as reproducible.",
       "keyUrl": "https://cloud.near.ai",
       "billing": "Prepaid credits",
-      "note": "Beta service.",
+      "note": "Beta service. Uses a separate key from NEAR AI Cloud under Model sources.",
       "runsIn": "Not stated",
       "offers": {
         "qwen": {
@@ -113,6 +113,57 @@
             "inputPerM": 0.08,
             "cachedInputPerM": 0.012,
             "outputPerM": 0.5
+          }
+        }
+      }
+    },
+    {
+      "id": "venice",
+      "name": "Venice",
+      "level": "C",
+      "levelReason": "Your Mac checks the hardware (which Venice says NEAR AI runs) and encrypts your messages to it, but tool definitions, tool results and earlier replies travel in plain text through Venice’s servers, and replies aren’t tied to the hardware, so Venice could read or change them.",
+      "keyUrl": "https://venice.ai/settings/api",
+      "billing": "Prepaid credits or staked DIEM",
+      "note": "Uses a separate key from the Venice cloud provider.",
+      "runsIn": "NEAR AI’s hardware, as Venice reports",
+      "offers": {
+        "qwen": {
+          "providerModelId": "e2ee-qwen3-8-27b",
+          "precision": null,
+          "contextLength": 262144,
+          "inputTypes": [
+            "text"
+          ],
+          "price": {
+            "inputPerM": 0.47,
+            "cachedInputPerM": 0.047,
+            "outputPerM": 3.53
+          }
+        },
+        "dsflash": {
+          "providerModelId": "e2ee-deepseek-v4-1-flash-1017",
+          "precision": null,
+          "contextLength": 1000000,
+          "inputTypes": [
+            "text"
+          ],
+          "price": {
+            "inputPerM": 0.3,
+            "cachedInputPerM": 0.006,
+            "outputPerM": 1.2
+          }
+        },
+        "glmflash": {
+          "providerModelId": "e2ee-glm-5-3-flash",
+          "precision": null,
+          "contextLength": 1000000,
+          "inputTypes": [
+            "text"
+          ],
+          "price": {
+            "inputPerM": 0.16,
+            "cachedInputPerM": 0.038,
+            "outputPerM": 0.54
           }
         }
       }
@@ -186,7 +237,7 @@
       "keyUrl": "https://privatemode.ai",
       "billing": "Billed monthly in euros",
       "runsIn": "EU",
-      "manifestSha256": ["d63eb5cf91cb3079fe25a848573a4d0e9d869f462dab4f71fd02bdb372f8e833"],
+      "manifestSha256": ["28bf838e62995e6296828ef78ae82c4f7aa25a189d177ded1c362d943a815c6c"],
       "offers": {
         "glmflash": {
           "providerModelId": "glm-5.3-flash",

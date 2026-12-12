@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddonId } from '../../../../shared/types/addons';
+import type { AddonScriptOutcome, AddonScriptRun } from '../addonScript';
 import type { TwentyConnectInput } from '../crmScript';
 
 const pending = vi.hoisted(() => ({ list: [] as string[] }));
@@ -22,7 +23,7 @@ vi.mock('../../assistant/resolveAssistantRoot', () => ({
   tryResolveAssistantRoot: () => ({ root: '/stacks/test' }),
 }));
 
-import { runExclusive } from '../addonInstaller';
+import { runExclusive } from '../addonLock';
 import { pendingChanges } from '../pendingRestart';
 import { createTwentyService, type TwentyServiceDeps } from '../twentyService';
 import {
@@ -62,6 +63,7 @@ describe('twenty service', () => {
         calls.push(options);
         return result;
       },
+      remote: () => false,
       ...over,
     });
 
@@ -199,6 +201,107 @@ describe('twenty service', () => {
     expect(pendingChanges()).toEqual(['crm-work: look things up']);
     await service.setAccess('work', 'write');
     expect(pendingChanges()).toEqual(['crm-work: make changes']);
+  });
+
+  describe('connecting a workspace again', () => {
+    const STORED = {
+      ...HOSTED_SETTINGS,
+      access: 'write',
+      workspace_url: 'https://crm.example.com/acme/',
+      workspace_id: 'ws-9',
+      trust: 'untrusted',
+      share: 'rw',
+      bind: { default: 'rw', browser: 'rw', 'api-server': 'ro' },
+    };
+    let addonCalls: AddonScriptRun[];
+    const done: AddonScriptOutcome = { kind: 'done', done: { phase: 'done' }, lines: [] };
+    const runAddon = async (options: AddonScriptRun): Promise<AddonScriptOutcome> => {
+      addonCalls.push(options);
+      return done;
+    };
+    // The line in stack v0.3.18's crm.sh add that hands the workspace to addon.sh connect.
+    const hookStack = () => {
+      fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'scripts', 'crm.sh'), 'printf \'%s}\' "$body" | addon_human crm twenty connect "$slug"\n');
+    };
+
+    beforeEach(() => {
+      addonCalls = [];
+      writeTwentyWorkspace(dir, 'work', STORED, { keyRw: 'old-rw', keyRo: 'old-ro' });
+      fs.writeFileSync(path.join(root, '.env'), 'TWENTY_MCP_ENABLED=1\n');
+    });
+
+    it('keeps the stored id, browser address, trust, share and bind (stack v0.3.18)', async () => {
+      hookStack();
+      const result = await make({ runAddon }).connect(input({ replace: true, keyRw: '', keyRo: 'new-ro' }));
+      expect(result).toEqual({ ok: true, checks: [] });
+      expect(calls).toEqual([]);
+      expect(addonCalls[0].args).toEqual(['connect', 'twenty', '--instance', 'work', '--force', '--json']);
+      expect(addonCalls[0].input).toEqual({
+        url: 'https://crm.example.com',
+        access: 'read',
+        local: false,
+        workspace_url: 'https://crm.example.com/acme/',
+        workspace_id: 'ws-9',
+        trust: 'untrusted',
+        share: 'rw',
+        bind: { default: 'rw', browser: 'rw', 'api-server': 'ro' },
+        key_ro: 'new-ro',
+      });
+      expect('TWENTY_WORKSPACE_URL' in addonCalls[0].env).toBe(false);
+      expect(pendingChanges()).toEqual([]);
+    });
+
+    it('keeps nothing when the address changes, since that is another workspace', async () => {
+      hookStack();
+      await make({ runAddon }).connect(input({ replace: true, url: 'https://other.example.com' }));
+      expect(addonCalls[0].input).toEqual({
+        url: 'https://other.example.com',
+        access: 'read',
+        local: false,
+        workspace_url: 'https://other.example.com/',
+        key_ro: 'ro-key',
+        key_rw: 'rw-key',
+      });
+    });
+
+    it('turns TWENTY_MCP_ENABLED on and owes a reload when it was off, as crm.sh add does', async () => {
+      hookStack();
+      fs.writeFileSync(path.join(root, '.env'), 'TWENTY_MCP_ENABLED=0\n');
+      await make({ runAddon }).connect(input({ replace: true }));
+      expect(fs.readFileSync(path.join(root, '.env'), 'utf8')).toBe('TWENTY_MCP_ENABLED=1\n');
+      expect(pendingChanges()).toEqual(['Connect crm-work (look things up)']);
+    });
+
+    it('returns the check failure and changes nothing else', async () => {
+      hookStack();
+      fs.writeFileSync(path.join(root, '.env'), 'TWENTY_MCP_ENABLED=0\n');
+      const refused = async (options: AddonScriptRun): Promise<AddonScriptOutcome> => {
+        addonCalls.push(options);
+        return { kind: 'error', error: 'login_refused', message: 'Twenty rejects key_rw (HTTP 401)', step: 'check', logTail: [], lines: [] };
+      };
+      expect(await make({ runAddon: refused }).connect(input({ replace: true }))).toMatchObject({
+        ok: false,
+        reason: 'rejected',
+        key: 'RW',
+      });
+      expect(fs.readFileSync(path.join(root, '.env'), 'utf8')).toBe('TWENTY_MCP_ENABLED=0\n');
+      expect(pendingChanges()).toEqual([]);
+    });
+
+    it('a new connect still runs crm.sh add', async () => {
+      hookStack();
+      await make({ runAddon }).connect(input({ slug: 'sales' }));
+      expect(addonCalls).toEqual([]);
+      expect(calls[0].args).toEqual(['add', '--slug', 'sales', '--url', 'https://crm.example.com']);
+    });
+
+    it('before stack v0.3.18 runs crm.sh add --force with the stored browser address', async () => {
+      await make({ runAddon }).connect(input({ replace: true }));
+      expect(addonCalls).toEqual([]);
+      expect(calls[0].args).toEqual(['add', '--slug', 'work', '--url', 'https://crm.example.com', '--force']);
+      expect(calls[0].env.TWENTY_WORKSPACE_URL).toBe('https://crm.example.com/acme/');
+    });
   });
 
   it('connect while an install runs rejects with the busy message', async () => {

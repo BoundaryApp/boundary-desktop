@@ -29,7 +29,7 @@ import {
 } from '@boundary/circles/shared';
 import { CallLogger } from './callLogger';
 import { createWebrtcPeer, type WebrtcPeer } from './webrtcPeer';
-import { fallsBackToDefault } from './deviceFallback';
+import { openMedia } from './deviceFallback';
 
 type Kind = 'audio' | 'video';
 
@@ -48,6 +48,8 @@ export interface Call {
   localStream: MediaStream;
   muted: boolean;
   camera: boolean;
+  /** The microphone and camera picked for this call; null for the system default. */
+  devices: { microphone: string | null; camera: string | null };
   mute(on: boolean): void;
   setCamera(on: boolean): Promise<void>;
   /** Use another microphone or camera; a camera that's off is used once it's turned on. */
@@ -92,21 +94,8 @@ const electronTransport: CallTransport = {
 async function openDevice(kind: Kind, deviceId?: string): Promise<MediaStreamTrack | null> {
   const status = await window.electronAPI.media.requestAccess(kind === 'audio' ? 'microphone' : 'camera').catch(() => 'unknown');
   if (status !== 'granted' && status !== 'unknown') return null;
-  const open = async (constraint: boolean | MediaTrackConstraints) => {
-    const stream = await navigator.mediaDevices.getUserMedia(kind === 'audio' ? { audio: constraint } : { video: constraint });
-    return stream.getTracks()[0] ?? null;
-  };
-  try {
-    return await open(deviceId ? { deviceId: { exact: deviceId } } : true);
-  } catch (error) {
-    // A picked device that was unplugged since: the default one is better than no track.
-    if (!deviceId || !fallsBackToDefault(error)) return null;
-  }
-  try {
-    return await open(true);
-  } catch {
-    return null;
-  }
+  const stream = await openMedia(kind, deviceId);
+  return stream?.getTracks()[0] ?? null;
 }
 
 class ActiveCall implements Call {
@@ -124,7 +113,7 @@ class ActiveCall implements Call {
     readonly me: string,
     private readonly person: string | null,
     tracks: MediaStreamTrack[],
-    private devices: { audio?: string; video?: string },
+    private picked: { audio?: string; video?: string },
     private onLeave: (call: ActiveCall) => void
   ) {
     this.localStream = new MediaStream(tracks);
@@ -152,6 +141,9 @@ class ActiveCall implements Call {
   }
   get camera(): boolean {
     return this.session.camera;
+  }
+  get devices(): Call['devices'] {
+    return { microphone: this.picked.audio ?? null, camera: this.picked.video ?? null };
   }
 
   /** A peer link sending this call's current tracks; closing it forgets it. */
@@ -181,7 +173,7 @@ class ActiveCall implements Call {
   async setCamera(on: boolean): Promise<void> {
     let track = this.localStream.getVideoTracks()[0] ?? null;
     if (on && !track) {
-      track = await openDevice('video', this.devices.video);
+      track = await openDevice('video', this.picked.video);
       if (!track) return;
       // Left while the camera opened: don't leave it running.
       if (this.left) {
@@ -200,7 +192,7 @@ class ActiveCall implements Call {
   }
 
   async setDevice(kind: Kind, deviceId: string): Promise<void> {
-    this.devices[kind] = deviceId;
+    this.picked[kind] = deviceId;
     const old = (kind === 'audio' ? this.localStream.getAudioTracks() : this.localStream.getVideoTracks())[0];
     // A camera that's off opens on the chosen device when it's turned on.
     if (!old) return;
@@ -227,8 +219,8 @@ class ActiveCall implements Call {
     return {
       audio: this.localStream.getAudioTracks().length > 0,
       video: this.localStream.getVideoTracks().length > 0,
-      ...(this.devices.audio ? { microphone: this.devices.audio } : {}),
-      ...(this.devices.video ? { camera: this.devices.video } : {}),
+      ...(this.picked.audio ? { microphone: this.picked.audio } : {}),
+      ...(this.picked.video ? { camera: this.picked.video } : {}),
     };
   }
 

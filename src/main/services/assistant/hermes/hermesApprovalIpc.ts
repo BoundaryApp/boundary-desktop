@@ -1,5 +1,6 @@
 import { listParkedApprovals, respondToParkedApproval } from './hermesApprovals';
 import { getHermesGatewaySession } from './hermesGatewaySession';
+import { distinctIds } from './hermesSessionIds';
 import type {
   HermesChatApprovalEvent,
   HermesChatApprovalAckPayload,
@@ -7,6 +8,7 @@ import type {
   HermesChatRespondResult,
 } from '../../../../shared/types/hermesChat';
 import { errorText } from '../../../../shared/utils/errorText';
+import type { IpcResult } from '../../../../shared/ipc/result';
 
 /**
  * Live approvals answer over the socket that asked; approvals replayed from `approval.pending`
@@ -34,13 +36,13 @@ export async function listPendingApprovals(sessionId?: string): Promise<HermesCh
   } catch {
     /* the gateway is unreachable: list what is parked */
   }
-  const ids = [...new Set([sessionId, storedId, runtimeId].filter((id): id is string => Boolean(id)))];
+  const ids = distinctIds([sessionId, storedId, runtimeId]);
   return listParkedApprovals(ids);
 }
 
 export async function handleHermesChatApprovalReceived(
   payload: HermesChatApprovalAckPayload
-): Promise<{ success: boolean; error?: string }> {
+): Promise<IpcResult> {
   if (!payload.sessionId || !payload.approvalRequestId) {
     return { success: false, error: 'Missing approval identity' };
   }

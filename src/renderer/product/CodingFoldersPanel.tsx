@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
+import { abbreviateHome } from '../../shared/utils/format';
 import type { CodingGrantRow } from '../../shared/types/codingFolders';
-import type { HermesProjectRecord } from '../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../shared/types/hermesProjectTypes';
 import { Sheet } from '../components/ui/sheet';
-import { displayHostPath } from './chat/chatTelemetryFormat';
 import { ProjectGlyph } from './chat/ProjectGlyph';
 import { DeleteFolderSheet } from './chat/DeleteFolderSheet';
 import {
@@ -256,7 +256,7 @@ export const CodingFoldersPanel: React.FC = () => {
             return (
               <li key={grant.resource} className="wb-coding-row">
                 <div className="wb-coding-main">
-                  <span className="wb-coding-path mono">{displayHostPath(grant.resource)}</span>
+                  <span className="wb-coding-path mono">{abbreviateHome(grant.resource)}</span>
                   <span className="wb-coding-from">
                     {project ? <ProjectGlyph project={project} inline size={16} /> : null}
                     <span

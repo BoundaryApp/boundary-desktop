@@ -141,6 +141,54 @@ describe('ModelListingService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('drops models flagged confidential when hideFlagged is set', async () => {
+    const payload = () =>
+      modelsPayload([
+        { id: 'deepseek-v4-1-flash-1017', model_spec: { capabilities: { supportsE2EE: false } } },
+        { id: 'e2ee-deepseek-v4-1-flash-1017', model_spec: { capabilities: { supportsE2EE: true } } },
+      ] as never);
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => payload()));
+
+    const hidden = await listEndpointModels({
+      baseUrl: 'https://api.venice.ai/api/v1',
+      apiKey: 'sk-test',
+      hideFlagged: { path: 'model_spec.capabilities.supportsE2EE' },
+    });
+    expect(hidden.models.map((m) => m.id)).toEqual(['deepseek-v4-1-flash-1017']);
+
+    const all = await listEndpointModels({ baseUrl: 'https://api.venice.ai/api/v1', apiKey: 'sk-test' });
+    expect(all.models.map((m) => m.id)).toEqual(['deepseek-v4-1-flash-1017', 'e2ee-deepseek-v4-1-flash-1017']);
+  });
+
+  it('drops models whose value at the path equals hideFlagged.value, and only an exact string', async () => {
+    // Shaped like NEAR AI Cloud's /v1/models reply read 2026-12-09: `owned_by` is "nearai" for
+    // models in NEAR's TEEs and names the maker or "attested 3p" for the rest.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () =>
+        modelsPayload([
+          { id: 'Qwen/Qwen3.8-27B', owned_by: 'nearai' },
+          { id: 'openai/gpt-5-mini', owned_by: 'openai' },
+          { id: 'deepseek/deepseek-v3.2', owned_by: 'attested 3p' },
+          { id: 'odd/boolean', owned_by: true },
+          { id: 'odd/missing' },
+        ] as never),
+      ),
+    );
+
+    const result = await listEndpointModels({
+      baseUrl: 'https://cloud-api.near.ai/v1',
+      apiKey: 'sk-test',
+      hideFlagged: { path: 'owned_by', value: 'nearai' },
+    });
+    expect(result.models.map((m) => m.id).sort()).toEqual([
+      'deepseek/deepseek-v3.2',
+      'odd/boolean',
+      'odd/missing',
+      'openai/gpt-5-mini',
+    ]);
+  });
+
   it('joins Artificial Analysis scores for OpenRouter endpoints', async () => {
     const fetchMock = vi.fn().mockImplementation(async (url: string) => {
       if (String(url).includes('/benchmarks')) {

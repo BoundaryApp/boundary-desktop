@@ -347,6 +347,43 @@ describe('updates', () => {
       expect(screen.getByText('twenty-server is not running')).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Update Twenty' })).toBeTruthy();
     });
+
+    it('shows a thrown call and leaves Update Twenty usable', async () => {
+      mockApi({ ...base, phase: 'idle', version: null, summary: [], showCard: false });
+      stubStack(vi.fn(async () => Promise.reject(new Error('No handler registered'))));
+      await mount(<UpdatesPanel />);
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Update Twenty' }));
+      });
+      expect(screen.getByText('No handler registered')).toBeTruthy();
+      expect((screen.getByRole('button', { name: 'Update Twenty' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+  });
+
+  it('offers Replace certificate for the local web vault CA entry', async () => {
+    mockApi({ ...base, phase: 'idle', version: null, summary: [], showCard: false });
+    const result = {
+      from: 'v0.3.18',
+      to: 'v0.3.19',
+      at: '2026-11-25T12:00:00.000Z',
+      needsUser: [{ id: 'bitwarden-local-ca', message: 'run docker compose --profile bitwarden-tools run --rm bitwarden-setup tls --rotate', version: 'v0.3.19' }],
+      notices: [] as Array<{ message: string; version: string }>,
+    };
+    const stack = {
+      getUpgradeResult: vi.fn(async () => result),
+      dismissUpgradeResult: vi.fn(async () => undefined),
+      resolveUpgradeNeed: vi.fn(async () => ({ success: false, error: 'The certificate was replaced, but macOS didn’t trust it: cancelled.' })),
+      onReady: vi.fn(() => (): void => undefined),
+    };
+    stubElectronAPI({ assistantStack: stack });
+    await mount(<UpdatesPanel />);
+    expect(screen.queryByText(/bitwarden-setup tls --rotate/)).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Replace certificate' }));
+    });
+    expect(stack.resolveUpgradeNeed).toHaveBeenCalledWith('bitwarden-local-ca');
+    expect(screen.getByText(/macOS didn’t trust it/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Replace certificate' })).toBeTruthy();
   });
 
   it('closes the card when the Updates tab opens', async () => {

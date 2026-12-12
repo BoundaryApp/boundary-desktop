@@ -16,7 +16,7 @@
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { HermesGatewaySession } from '../hermesGatewaySession';
-import { DM_HISTORY_BUDGET } from '../hermesAgents';
+import { DM_HISTORY_BUDGET } from '../hermesSessionIds';
 import { CREDENTIAL_REQUEST_KINDS } from '../hermesCredentialRequests';
 import { parseRecoveryNotice } from '../hermesRecoveryNotice';
 import { refuseLocalStackOlderThanPin } from '../stackPinCheck';
@@ -52,7 +52,6 @@ const CANNED: Record<string, unknown> = {
   'session.create': { session_id: 'rec-session' },
   'session.resume': { session_id: 'rec-session' },
   'projects.for_cwd': { cwd: '/rec' },
-  'tools.list': { toolsets: [{ name: 'rec-toolset', enabled: true }] },
   'tools.configure': { enabled_toolsets: ['rec-toolset'] },
 };
 
@@ -100,7 +99,6 @@ async function recordSessionCalls(): Promise<Call[]> {
     await session.completePath({ word: '/', cwd: '/rec', sessionId: 'rec-session' });
     await session.getContextBreakdown('rec-session');
     await session.getMaxTurns('rec-profile');
-    await session.applyToolsEnabled('rec-session', false);
     await session.submitPrompt('rec-session', 'Contract text', {
       truncate: { rowId: 1, confirmEmpty: true },
       displayKind: 'hidden',
@@ -132,6 +130,8 @@ const PASS_THROUGH_CALLS: Call[] = [
   { method: 'vault.remove', keys: ['profile', 'id'] },
   { method: 'vault.unlock', keys: ['profile', 'name', 'password'] },
   { method: 'vault.lock', keys: ['profile', 'name'] },
+  // connectCapture.ts through requestVault, after a sign-up run's capture is approved.
+  { method: 'vault.take', keys: ['id', 'session_id'] },
   // calendarService.ts through requestMcp.
   { method: 'reload.mcp', keys: ['confirm'] },
   { method: 'mcp.servers.status', keys: [] },
@@ -186,6 +186,8 @@ const SERVER_REQUESTS_HANDLED: Array<{ name: string; fields: string[] }> = [
       'vault.capture_secret': ['session_id', 'origin', 'site', 'name', 'destination', 'last4', 'replaces'],
     }[name],
   })),
+  // parkClarifyRequest (hermesClarifyRequests.ts).
+  { name: 'clarify', fields: ['session_id', 'questions', 'answers'] },
 ];
 
 /**
@@ -381,15 +383,7 @@ describe.skipIf(!probe.ok)(`Hermes gateway over /api/ws${skipNote(probe)}`, () =
     expect(typeof raw.status).toBe('string');
   });
 
-  it('lists toolsets and pending approvals for the session', async () => {
-    const tools = (await client.request('tools.list', { session_id: sessionId })) as {
-      toolsets?: Array<Record<string, unknown>>;
-    };
-    expect(Array.isArray(tools.toolsets)).toBe(true);
-    for (const t of tools.toolsets ?? []) {
-      expect(typeof t.name).toBe('string');
-      expect(typeof t.enabled).toBe('boolean');
-    }
+  it('lists pending approvals for the session', async () => {
     const pending = (await client.request('approval.pending', { session_id: sessionId })) as {
       approvals?: unknown;
     };

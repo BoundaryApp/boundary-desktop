@@ -1,10 +1,6 @@
 import Store from 'electron-store';
 import { randomUUID } from 'node:crypto';
 import type {
-  AgentProfile,
-  ChannelPostRecord,
-  ChannelRecord,
-  ChatInferenceProvider,
   HermesChatBranchInfo,
   HermesChatDelivery,
   HermesFailedChat,
@@ -12,14 +8,19 @@ import type {
   HermesLastOpened,
   HermesNoReply,
   HermesReplyEnding,
+  WritingVoiceMark,
+} from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type { ChannelPostRecord, ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
+import type { SessionProjectMark } from '../../../../shared/types/hermesProjectTypes';
+import type {
+  ChatInferenceProvider,
   PoolServedTurn,
   SessionInferenceMark,
   TurnWindow,
-  WritingVoiceMark,
   SessionInferenceOverride,
-  SessionProjectMark,
-} from '../../../../shared/types/hermesChat';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/inference';
+import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import { BUILTIN_AGENT_FALLBACK } from '../../../../shared/hermesAgentIdentity';
 import { newestFirst } from '../../../../shared/utils/sort';
 import { isVisibleChatProvider } from '../../../../shared/inferenceDisplay';
@@ -29,6 +30,16 @@ import {
   hermesAgentsStoreName,
 } from '../assistantStackIdentity';
 import { readStoreFromMemory } from '../../storeMemoryCache';
+import {
+  addToolCalls,
+  addWords,
+  ledgerEntriesOf,
+  mergeLedgers,
+  type ChatCrossingLedger,
+  type LedgerEntry,
+  type WordsServed,
+} from '../../../../shared/chatCrossingLedger';
+import type { TurnToolCall } from '../../../../shared/boundaryCrossings';
 import { withBuiltinAgentName } from './builtinAgentName';
 
 export interface SessionMeta {
@@ -75,6 +86,13 @@ export interface HermesAgentsStoreShape {
    * turn that was running when it was written, whatever served it.
    */
   sessionTurnWindows?: Record<string, StoredTurnWindow[]>;
+  /**
+   * What left each chat (boundary zones decision 10): destinations, kinds, counts and times only,
+   * never content. Least recently active chats past POOL_SESSION_LIMIT drop first.
+   */
+  sessionCrossings?: Record<string, LedgerEntry[]>;
+  /** When this store began keeping `sessionCrossings`; turns before it weren't counted. */
+  crossingsSince?: string;
   /** Kept writing voice marks by session (ADR 0056 §6). */
   sessionWritingVoiceMarks: Record<string, WritingVoiceMark[]>;
   /** Project moves and DM folder changes, shown in the transcript only (ADR 0024). */
@@ -181,6 +199,14 @@ function ensureBuiltin(): AgentProfile[] {
 /** The stored agents, with the built-in agent under the name its source gives, if any. */
 export function listStoredAgents(): AgentProfile[] {
   return ensureBuiltin().map(withBuiltinAgentName);
+}
+
+/**
+ * The built-in agent's display name for text main builds (approval cards, OS dialogs), as the
+ * renderer shows it (ADR 0023 §8): the stored record under its name source's answer, if any.
+ */
+export function builtinAgentDisplayName(): string {
+  return (listStoredAgents().find((a) => a.slug === BUILTIN_ASSISTANT_SLUG) ?? BUILTIN_ASSISTANT).displayName;
 }
 
 export function getStoredAgent(slug: string): AgentProfile | null {
@@ -558,6 +584,81 @@ export function closeSessionTurnWindow(sessionId: string, startedAt: string, end
   return true;
 }
 
+/** When this store began keeping what left each chat, set the first time it is asked. */
+function crossingsSince(): string {
+  const since = store().get('crossingsSince');
+  if (since) return since;
+  const now = new Date().toISOString();
+  store().set('crossingsSince', now);
+  return now;
+}
+
+/** What left the chat, as the inspector lists it (boundary zones decision 10). */
+/** The id and every id the alias table ties to it: its stored id and the runtime ids of either. */
+function sessionIdsOf(sessionId: string): string[] {
+  const aliases = store().get('sessionAliases') ?? {};
+  const stored = aliases[sessionId] ?? sessionId;
+  const ids = new Set([sessionId, stored]);
+  for (const [runtime, target] of Object.entries(aliases)) if (target === stored) ids.add(runtime);
+  return [...ids];
+}
+
+/**
+ * What left the chat, as the inspector lists it (boundary zones decision 10): the lists under the
+ * id and its runtime or stored ids, merged, since a turn writes under the id it ran with.
+ */
+export function getSessionCrossings(sessionId: string): ChatCrossingLedger {
+  const all = store().get('sessionCrossings') ?? {};
+  const entries = sessionIdsOf(sessionId).reduce<LedgerEntry[]>(
+    (merged, id) => mergeLedgers(merged, ledgerEntriesOf(all[id])),
+    []
+  );
+  return { since: crossingsSince(), entries };
+}
+
+function updateSessionCrossings(sessionId: string, update: (entries: LedgerEntry[]) => LedgerEntry[]): void {
+  crossingsSince();
+  const all = { ...(store().get('sessionCrossings') ?? {}) };
+  const before = ledgerEntriesOf(all[sessionId]);
+  const after = update(before);
+  if (after.length === before.length && after.every((entry, i) => entry === before[i])) return;
+  all[sessionId] = after;
+  store().set('sessionCrossings', keepRecentSessions(all, (entry) => entry.lastAt));
+}
+
+/**
+ * Adds a turn's tool calls to what left the chat. Only each call's kind, zone and destination are
+ * kept: the host of its URL argument, or Boundary's label for the tool's destination.
+ */
+export function recordSessionToolCrossings(sessionId: string, calls: readonly TurnToolCall[], at: Date): void {
+  if (!sessionId || calls.length === 0) return;
+  updateSessionCrossings(sessionId, (entries) => addToolCalls(entries, calls, at.toISOString()));
+}
+
+/** Adds the provider that answered a turn, when it is at the edge or outside. */
+export function recordSessionWordsCrossing(sessionId: string, words: WordsServed, at: Date): void {
+  if (!sessionId || words.zone === 'inside') return;
+  updateSessionCrossings(sessionId, (entries) => addWords(entries, words, at.toISOString()));
+}
+
+/** Removes what left a chat, with the chat. */
+export function deleteSessionCrossings(...sessionIds: string[]): void {
+  const all = { ...(store().get('sessionCrossings') ?? {}) };
+  const ids = sessionIds.flatMap(sessionIdsOf);
+  if (!ids.some((id) => id in all)) return;
+  for (const id of ids) delete all[id];
+  store().set('sessionCrossings', all);
+}
+
+function moveSessionCrossings(fromId: string, toId: string): void {
+  const all = { ...(store().get('sessionCrossings') ?? {}) };
+  const from = ledgerEntriesOf(all[fromId]);
+  if (from.length === 0) return;
+  all[toId] = mergeLedgers(ledgerEntriesOf(all[toId]), from);
+  delete all[fromId];
+  store().set('sessionCrossings', all);
+}
+
 /** Moves one session's list under another id, oldest first, keeping the newest `limit`. */
 type MarksKey = 'sessionWritingVoiceMarks' | 'sessionProjectMarks' | 'sessionInferenceMarks';
 
@@ -698,7 +799,8 @@ export function deleteFailedChat(sessionId: string): void {
   store().set('failedChats', chats);
   const { [key]: _meta, ...meta } = store().get('sessionMeta') ?? {};
   store().set('sessionMeta', meta);
-  // The chat's pool turns and turn windows go too, under either of its ids.
+  // What left the chat, its pool turns and turn windows go too, under either of its ids.
+  deleteSessionCrossings(key, sessionId);
   for (const listKey of ['poolServedTurns', 'sessionTurnWindows'] as const) {
     const lists = { ...((store().get(listKey) as Record<string, unknown[]> | undefined) ?? {}) };
     if (!(key in lists) && !(sessionId in lists)) continue;
@@ -732,6 +834,7 @@ function moveFailedChat(fromId: string, toId: string): void {
  *   `toId` has none of its own (the inference override always wins from `fromId`)
  * - the writing-voice, project and inference transcript marks
  * - pool-served turns and turn windows
+ * - what left the chat (counts merge)
  * Speakers and channel posts stay where they are; they have their own ordering rules.
  */
 export function moveSessionRecords(fromId: string, toId: string): void {
@@ -756,6 +859,7 @@ export function moveSessionRecords(fromId: string, toId: string): void {
   moveSessionList<PoolServedTurn>('poolServedTurns', fromId, toId, (turn) => turn.at);
   moveSessionList<StoredTurnWindow>('sessionTurnWindows', fromId, toId, (w) => w.startedAt);
   mergeMarks('sessionInferenceMarks', fromId, toId);
+  moveSessionCrossings(fromId, toId);
 }
 
 export function listStoredChannels(): ChannelRecord[] {
@@ -984,6 +1088,8 @@ export function resetHermesAgentsStoreForTests(
   store().set('sessionInferenceMarks', {});
   store().delete('poolServedTurns');
   store().delete('sessionTurnWindows');
+  store().delete('sessionCrossings');
+  store().delete('crossingsSince');
   store().set('sessionWritingVoiceMarks', {});
   store().set('sessionProjectMarks', {});
   store().set('replyEndings', {});

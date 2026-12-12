@@ -28,7 +28,7 @@ describe('handleMcpMessage', () => {
 
   it('lists offer_setup only while no calendar is connected', async () => {
     const names = async (offerCalendarSetup: boolean) => {
-      const reply = await handleMcpMessage(msg('tools/list'), vi.fn(), () => listedHostTools({ offerCalendarSetup, agentAppAccess: false }));
+      const reply = await handleMcpMessage(msg('tools/list'), vi.fn(), () => listedHostTools({ offerCalendarSetup, agentAppAccess: false, providerSignup: false, hostRun: false }));
       return (reply.body as { result: { tools: Array<{ name: string }> } }).result.tools.map((t) => t.name);
     };
     expect(await names(true)).toContain('offer_setup');
@@ -36,10 +36,17 @@ describe('handleMcpMessage', () => {
     expect(await names(false)).toContain('desktop_notification');
   });
 
+  it('lists host_run only while its flag is on, marked read-only', () => {
+    const listed = (hostRun: boolean) =>
+      listedHostTools({ offerCalendarSetup: false, agentAppAccess: false, providerSignup: false, hostRun });
+    expect(listed(false).map((t) => t.name)).not.toContain('host_run');
+    expect(listed(true).find((t) => t.name === 'host_run')?.annotations).toEqual({ readOnlyHint: true });
+  });
+
   it('still passes an offer_setup call to main after the listing drops it', async () => {
     const callTool = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'ok' }] }));
     await handleMcpMessage(msg('tools/call', { name: 'offer_setup', arguments: { kind: 'calendar' } }), callTool, () =>
-      listedHostTools({ offerCalendarSetup: false, agentAppAccess: false })
+      listedHostTools({ offerCalendarSetup: false, agentAppAccess: false, providerSignup: false, hostRun: false })
     );
     expect(callTool).toHaveBeenCalledWith('offer_setup', { kind: 'calendar' });
   });

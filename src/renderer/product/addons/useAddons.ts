@@ -6,12 +6,11 @@ import type {
   AddonStepId,
   TwentyAccess,
 } from '../../../shared/types/addons';
-import type { RunningWorkItem } from '../../../shared/types/updates';
-import { useEffect, useRef, useState } from 'react';
+import { installStepIds, removalStepIds } from '../../../shared/types/addons';
 import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
-import { errorText } from '../../components/ui/use-sheet-action';
-import { removalSteps } from './addonCopy';
-import { lineFromIpc } from './addonPageActions';
+import { errorText } from '../../../shared/utils/errorText';
+import { lineFromIpc, useWhenStackReady } from './addonPageActions';
+import type { IpcResult } from '../../../shared/ipc/result';
 
 // The add-on catalog and the installer's snapshot, shared by the Services list, the detail
 // page and the install view. `addons:install` resolves only when the run ends, and a failed
@@ -77,18 +76,16 @@ export function useAnyAddonInstall(): AddonInstallSnapshot | null {
   return useIpcStore(install);
 }
 
-const STEP_IDS: AddonStepId[] = ['check', 'download', 'start', 'answer', 'setup', 'restart'];
-
 /**
- * Starts an install. The installer's first snapshot has every step pending; showing one now
- * keeps the view from flashing empty. A refused call (another run holds the installer) shows
- * as a failed check.
+ * Starts an install. The installer's first snapshot has every step pending; showing the same
+ * steps now keeps the view from flashing empty. A refused call (another run holds the
+ * installer) shows as a failed check.
  */
 export function startAddonInstall(id: AddonId, access?: TwentyAccess, makeRoom = false): void {
   // The installer writes the access choice into `crm-main` before its restart step (0023 R1).
   // `makeRoom` lets it restart the engine at a size that fits first (ADR 0055 §3).
   const options = { ...(access ? { access } : {}), ...(makeRoom ? { makeRoom } : {}) };
-  runInstall(id, STEP_IDS, () =>
+  runInstall(id, installStepIds(id), () =>
     Object.keys(options).length
       ? window.electronAPI.addons.install(id, options)
       : window.electronAPI.addons.install(id)
@@ -100,7 +97,7 @@ export function startAddonInstall(id: AddonId, access?: TwentyAccess, makeRoom =
  * the first time builds its MCP images, so this runs as an install and the page shows its steps.
  */
 export function startActualRemoteInstall(input: ActualConnectInput): void {
-  runInstall('actual', ['check', 'download', 'start', 'connect'], () =>
+  runInstall('actual', installStepIds('actual', { remote: true }), () =>
     window.electronAPI.addons.install('actual', { remote: input })
   );
 }
@@ -111,24 +108,16 @@ export function startActualRemoteInstall(input: ActualConnectInput): void {
  * the steps the email installer reports.
  */
 export function startEmailInstall(account: string): void {
-  runInstall('email', ['check', 'start', 'setup'], () => window.electronAPI.addons.install('email', { email: { account } }));
+  runInstall('email', installStepIds('email'), () => window.electronAPI.addons.install('email', { email: { account } }));
 }
 
 function runInstall(
   id: AddonId,
   steps: AddonStepId[],
-  call: () => Promise<{ success: boolean; error?: string }>
+  call: () => Promise<IpcResult>
 ): void {
   install.set({ id, kind: 'install', steps: steps.map((step) => ({ id: step, status: 'pending' })), done: false });
-  const refused = (message: string) => {
-    const current = install.get();
-    if (current?.id !== id || current.error) return;
-    install.set({
-      ...current,
-      steps: current.steps.map((s) => (s.id === 'check' && s.status === 'pending' ? { ...s, status: 'error' } : s)),
-      error: { step: 'check', message, logTail: [] },
-    });
-  };
+  const refused = (message: string) => failFirstStep(id, 'install', message);
   call().then(
     (result) => {
       if (!result.success) refused(result.error ?? 'The install didn’t start.');
@@ -139,22 +128,29 @@ function runInstall(
 }
 
 /**
+ * Shows a refused install or removal as its first step failed. Does nothing once main's own
+ * snapshot for another add-on or run has replaced ours, or one already carries an error.
+ */
+function failFirstStep(id: AddonId, kind: AddonInstallSnapshot['kind'], message: string): void {
+  const current = install.get();
+  const first = current?.steps[0];
+  if (current?.id !== id || current.kind !== kind || current.error || !first) return;
+  install.set({
+    ...current,
+    steps: current.steps.map((s) => (s === first ? { ...s, status: 'error' } : s)),
+    error: { step: first.id, message, logTail: [] },
+  });
+}
+
+/**
  * Starts a removal, or resumes a failed one. As with an install, the first snapshot is ours so
  * the view isn't empty, and a refused call (local stack, another run holds the installer)
  * shows as a failed first step. A run that fails a step still resolves; the snapshot says so.
  */
 export function startAddonRemoval(id: AddonId, installed: boolean, deleteImages: boolean): void {
-  const ids = removalSteps(installed, deleteImages, id);
+  const ids = removalStepIds(id, { installed, deleteImages });
   install.set({ id, kind: 'remove', steps: ids.map((step) => ({ id: step, status: 'pending' })), done: false });
-  const refused = (message: string) => {
-    const current = install.get();
-    if (current?.id !== id || current.kind !== 'remove' || current.error) return;
-    install.set({
-      ...current,
-      steps: current.steps.map((s, i) => (i === 0 ? { ...s, status: 'error' } : s)),
-      error: { step: ids[0]!, message, logTail: [] },
-    });
-  };
+  const refused = (message: string) => failFirstStep(id, 'remove', message);
   window.electronAPI.addons.remove(id, { deleteImages }).then(
     (result) => {
       if (!result.success) refused(result.error ?? 'The removal didn’t start.');
@@ -222,7 +218,7 @@ function setAction(id: AddonId, next: StoppedAction): void {
 async function runStoppedAction(
   id: AddonId,
   doing: 'starting' | 'marking',
-  call: () => Promise<{ success: boolean; error?: string }>,
+  call: () => Promise<IpcResult>,
   fallback: string
 ): Promise<void> {
   if (stoppedActions.get()[id]?.doing) return;
@@ -256,55 +252,5 @@ export function putOffStoppedAlert(id: AddonId): void {
  * it is, so a list read during start-up would otherwise never show it.
  */
 export function useReloadAddonsWhenReady(phase: string): void {
-  const last = useRef(phase);
-  useEffect(() => {
-    const was = last.current;
-    last.current = phase;
-    if (phase === 'ready' && was !== 'ready') void reloadAddons();
-  }, [phase]);
-}
-
-
-/** How often "Restart when the task finishes" asks whether agent work still runs. */
-const WORK_POLL_MS = 5000;
-
-/** Agent work that a restart would stop, read when `active` turns true. */
-export function useRunningWork(active: boolean): RunningWorkItem[] {
-  const [items, setItems] = useState<RunningWorkItem[]>([]);
-  useEffect(() => {
-    if (!active) return;
-    let alive = true;
-    window.electronAPI.addons
-      .runningWork()
-      .then((next) => {
-        if (alive) setItems(next);
-      })
-      .catch((): void => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [active]);
-  return items;
-}
-
-/** "Restart when the task finishes": while `queued` and `waiting`, asks until no work runs, then calls `fire` once. */
-export function useRestartWhenIdle(queued: boolean, waiting: boolean, fire: () => void): void {
-  const latest = useRef(fire);
-  latest.current = fire;
-  useEffect(() => {
-    if (!queued || !waiting) return;
-    let fired = false;
-    const timer = setInterval(() => {
-      void window.electronAPI.addons
-        .runningWork()
-        .then((work) => {
-          if (fired || work.length) return;
-          fired = true;
-          clearInterval(timer);
-          latest.current();
-        })
-        .catch((): void => undefined);
-    }, WORK_POLL_MS);
-    return () => clearInterval(timer);
-  }, [queued, waiting]);
+  useWhenStackReady(phase, true, reloadAddons);
 }

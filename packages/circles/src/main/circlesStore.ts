@@ -11,8 +11,8 @@ import type {
   CircleSnapshot,
 } from '../shared';
 import type { CircleSecrets } from './networkMessages';
-import type { ServiceGrantsState } from './sharedServices';
-import type { UsedService } from './usedServices';
+import type { ServiceGrantsState, StoredServiceGrantsState } from './sharedServices';
+import type { HandedOutKeys, UsedService } from './usedServices';
 import type { FolderSecrets } from './sharedFolders';
 import { circlesHost } from './circlesHost';
 
@@ -49,6 +49,8 @@ interface CirclesStoreShape {
   serviceGrants?: string;
   /** Encrypted JSON `UsedService[]`: services this user uses from their Circles (ADR 0048 §5). */
   usedServices?: string;
+  /** Encrypted JSON `HandedOutKeys[]`: keys providers handed this user (ADR 0072 §7). */
+  handedOutKeys?: string;
   /** What this user used of each provider's models today. Never goes to a Circle's log. */
   usedUsage?: CircleDayUsage;
   /** The newest message read in each channel, by Circle key and channel. Never goes to a Circle (ADR 0042 §8). */
@@ -203,13 +205,13 @@ export function setServedServiceUsage(usage: CircleDayUsage): void {
  * Members' grants and keys for this user's services. Throws when they're stored but won't
  * decrypt: an empty answer would let a save drop keys that are still live in Twenty.
  */
-export async function loadServiceGrants(): Promise<ServiceGrantsState> {
+export async function loadServiceGrants(): Promise<StoredServiceGrantsState> {
   const stored = store.get('serviceGrants');
   if (!stored) return { grants: [], revoke: [] };
   const json = await circlesHost().tryDecryptFromBase64(stored, (next) => store.set('serviceGrants', next));
   if (!json) throw new Error('The keys for what you share are on this Mac but the keychain won’t open them.');
-  const state = JSON.parse(json) as Partial<ServiceGrantsState>;
-  return { grants: state.grants ?? [], revoke: state.revoke ?? [] };
+  const state = JSON.parse(json) as Partial<StoredServiceGrantsState>;
+  return { grants: state.grants ?? [], revoke: state.revoke ?? [], ...(state.withdrawn ? { withdrawn: state.withdrawn } : {}) };
 }
 
 /** Throws when the keychain can't keep them. */
@@ -235,6 +237,22 @@ export async function loadUsedServices(): Promise<UsedService[]> {
 export async function saveUsedServices(list: UsedService[]): Promise<void> {
   if (!(await circlesHost().isOsEncryptionAvailable())) throw new Error('The keychain isn’t available.');
   store.set('usedServices', await circlesHost().encryptToBase64(JSON.stringify(list)));
+}
+
+/** Keys providers handed this user. Throws when they're stored but won't decrypt. */
+export async function loadHandedOutKeys(): Promise<HandedOutKeys[]> {
+  const stored = store.get('handedOutKeys');
+  if (!stored) return [];
+  const json = await circlesHost().tryDecryptFromBase64(stored, (next) => store.set('handedOutKeys', next));
+  if (!json) throw new Error('The keys people handed you are on this Mac but the keychain won’t open them.');
+  const list = JSON.parse(json) as unknown;
+  return Array.isArray(list) ? (list as HandedOutKeys[]) : [];
+}
+
+/** Throws when the keychain can't keep them. */
+export async function saveHandedOutKeys(list: HandedOutKeys[]): Promise<void> {
+  if (!(await circlesHost().isOsEncryptionAvailable())) throw new Error('The keychain isn’t available.');
+  store.set('handedOutKeys', await circlesHost().encryptToBase64(JSON.stringify(list)));
 }
 
 const NOT_SHARING: CircleSharing = { models: [], circles: [], paused: false, away: false };

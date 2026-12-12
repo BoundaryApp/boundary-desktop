@@ -1,8 +1,9 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installElectronAPI, stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { PanelShortcutField, acceleratorFor, shortcutLabel } from '../PanelShortcutField';
+import { useDesktopAgentSwitch } from '../useDesktopAgentSwitch';
 
 let setShortcut: ReturnType<typeof vi.fn>;
 
@@ -54,6 +55,8 @@ describe('PanelShortcutField (ADR 0058 §11)', () => {
     await act(async () => fireEvent.keyDown(screen.getByRole('button', { name: 'Press a shortcut…' }), { key: 'b', ctrlKey: true, altKey: true }));
     expect(setShortcut).toHaveBeenCalledWith('Control+Alt+B');
     expect(screen.getByText('⌃⌥B')).toBeTruthy();
+    // Settings reads it back from the shared switch the next time it opens.
+    expect(renderHook(() => useDesktopAgentSwitch()).result.current.shortcut).toBe('Control+Alt+B');
   });
 
   it('shows why main refused one, such as ⌘J, and keeps none', async () => {

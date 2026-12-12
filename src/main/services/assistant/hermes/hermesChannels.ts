@@ -3,7 +3,13 @@ import { toUnixSeconds } from '../../../../shared/messageTime';
 import { uniqueSlug } from '../../../../shared/utils/slug';
 import { newestFirst } from '../../../../shared/utils/sort';
 import type {
-  AgentProfile,
+  HermesChatMessage,
+  HermesChatThreadSummary,
+  HermesSetLastOpenedPayload,
+  HermesSetLastOpenedResult,
+} from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type {
   ChannelPostRecord,
   ChannelRecord,
   HermesChannelAddMemberPayload,
@@ -15,19 +21,13 @@ import type {
   HermesChannelRenamePayload,
   HermesChannelRenameResult,
   HermesChannelsListResult,
-  HermesChatMessage,
-  HermesChatThreadSummary,
   HermesMakeChannelFromChatPayload,
   HermesMakeChannelFromChatResult,
-  HermesSetLastOpenedPayload,
-  HermesSetLastOpenedResult,
-} from '../../../../shared/types/hermesChat';
-import {
-  agentSlugFromDisplayName,
-  BUILTIN_ASSISTANT_SLUG,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesChannelTypes';
+import { channelSlugFromTitle } from '../../../../shared/types/hermesChannelTypes';
+import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 
-import { durableSessionId } from './hermesAgents';
+import { distinctIds, storedIdFor } from './hermesSessionIds';
 import { listStoredHermesProjects } from './hermesProjectStore';
 import { getHermesGatewaySession } from './hermesGatewaySession';
 import {
@@ -103,7 +103,7 @@ export function setHermesLastOpened(
     return { success: false, error: 'Invalid last-opened payload.' };
   }
   // A chat may be open under its runtime id; the landing compares against stored ids.
-  const value = { kind, id: kind === 'channel' ? id : durableSessionId(id) };
+  const value = { kind, id: kind === 'channel' ? id : storedIdFor(id) };
   setLastOpened(value);
   return { success: true, lastOpened: value };
 }
@@ -115,7 +115,7 @@ export async function createHermesChannel(
   if (!title) {
     return { success: false, error: 'Channel name is required.' };
   }
-  const baseSlug = agentSlugFromDisplayName(payload.slug?.trim() || title);
+  const baseSlug = channelSlugFromTitle(payload.slug?.trim() || title);
   const slug = uniqueChannelSlug(baseSlug);
   const memberSlugs = normalizeMemberSlugs(payload.memberSlugs);
   const now = new Date().toISOString();
@@ -153,7 +153,7 @@ export async function createHermesChannel(
     updatedAt: now,
   };
   upsertStoredChannel(channel);
-  for (const key of new Set([sessionId, runtimeId])) {
+  for (const key of distinctIds([sessionId, runtimeId])) {
     setSessionChannelId(key, channelId);
     // Channels are not DMs — clear any accidental standing pin for this session.
     setSessionAgentSlug(key, BUILTIN_ASSISTANT_SLUG);
@@ -244,7 +244,7 @@ export async function renameHermesChannel(
     return { success: false, error: 'Channel name is required.' };
   }
   const slug = uniqueChannelSlug(
-    agentSlugFromDisplayName(payload.slug?.trim() || title),
+    channelSlugFromTitle(payload.slug?.trim() || title),
     channel.id
   );
   if (title === channel.title && slug === channel.slug) {
@@ -278,7 +278,7 @@ export function deleteHermesChannel(
   // chats there too rather than under an id the renderer can't show.
   const known = new Set(listStoredHermesProjects().map((p) => p.id));
   const projectId = channel.projectId && known.has(channel.projectId) ? channel.projectId : null;
-  const sessionIds = [...new Set([channel.sessionId, ...listSessionsForChannel(channel.id)])];
+  const sessionIds = distinctIds([channel.sessionId, ...listSessionsForChannel(channel.id)]);
   for (const id of sessionIds) {
     clearSessionChannelId(id);
     setSessionAgentSlug(id, BUILTIN_ASSISTANT_SLUG);
@@ -316,7 +316,7 @@ export function makeChannelFromHermesChat(
     return { success: false, error: 'Only Hermes chats can become channels.' };
   }
 
-  const baseSlug = agentSlugFromDisplayName(payload.slug?.trim() || title);
+  const baseSlug = channelSlugFromTitle(payload.slug?.trim() || title);
   const slug = uniqueChannelSlug(baseSlug);
   const memberSlugs = normalizeMemberSlugs([
     BUILTIN_ASSISTANT_SLUG,

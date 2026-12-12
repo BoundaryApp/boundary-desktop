@@ -21,7 +21,8 @@ import {
 } from '../shared';
 import { localDay, endpointPath  } from '../shared/utils';
 import type { CircleOffer } from './circleOps';
-import { errorName, pipeBody, refuse, type GatewaySink, type MemberGatewayDeps } from './gatewayCommon';
+import { errorName } from './errorKind';
+import { pipeBody, refuse, type GatewaySink, type MemberGatewayDeps } from './gatewayCommon';
 import { UsageTail } from './usageTail';
 
 /** What a consumer asks for. `id` is unique per connection and direction. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { HermesProjectRecord } from '../../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 import type { WritingVoiceRecord } from '../../../../../shared/types/writingVoices';
 import type { HermesAgentsStoreShape } from '../../hermes/hermesAgentStore';
 import type { BoundaryHistoryFile } from '../boundaryHistory';

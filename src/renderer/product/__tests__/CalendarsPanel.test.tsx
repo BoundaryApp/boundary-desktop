@@ -63,7 +63,7 @@ describe('CalendarsPanel', () => {
     let answer!: (value: unknown) => void;
     calendarsApi.list.mockReturnValue(new Promise((resolve) => (answer = resolve)));
     calendarsApi.macStatus.mockResolvedValue({ access: 'granted', calendars: macCalendars });
-    render(<CalendarsPanel onConnectFromChatClosed={vi.fn()} />);
+    render(<CalendarsPanel connectFromChat onConnectFromChatClosed={vi.fn()} />);
     expect((screen.getByRole('radio', { name: /^Calendars on this Mac/ }) as HTMLInputElement).checked).toBe(true);
     await act(async () => answer({ success: true, accounts: [macAccount] }));
     await waitFor(() => expect((screen.getByRole('radio', { name: /^iCloud/ }) as HTMLInputElement).checked).toBe(true));
@@ -183,6 +183,33 @@ describe('CalendarsPanel', () => {
     await waitFor(() =>
       expect(calendarsApi.setAccess).toHaveBeenCalledWith({ slug: 'personal', access: { assistant: 'read', researcher: 'change' } })
     );
+  });
+
+  it('offers scheduled jobs per agent with access when the stack allows it (CR 0036 R3)', async () => {
+    calendarsApi.list.mockResolvedValue({ success: true, accounts: [personal], scheduledJobsAvailable: true });
+    calendarsApi.setAccess.mockResolvedValue({ success: true, account: personal });
+    render(<CalendarsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Change access' }));
+    // Only the agent with access gets the switch, and it starts off.
+    const toggle = screen.getByRole('switch', { name: 'Also in scheduled jobs for Hermes' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByRole('switch', { name: 'Also in scheduled jobs for Researcher' })).toBeNull();
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(calendarsApi.setAccess).toHaveBeenCalledWith({
+        slug: 'personal',
+        access: { assistant: 'read', researcher: 'off' },
+        scheduledJobs: ['assistant'],
+      })
+    );
+  });
+
+  it('leaves scheduled jobs out on a stack that doesn\'t allow them', async () => {
+    calendarsApi.list.mockResolvedValue({ success: true, accounts: [personal] });
+    render(<CalendarsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Change access' }));
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 
   it('shows the cloud notice when an agent with access runs on a cloud model', async () => {
@@ -313,7 +340,7 @@ describe('CalendarsPanel', () => {
 
   it('opened from the chat card, starts on the sheet and goes back to the chat when cancelled', async () => {
     const back = vi.fn();
-    render(<CalendarsPanel onConnectFromChatClosed={back} />);
+    render(<CalendarsPanel connectFromChat onConnectFromChatClosed={back} />);
     expect(await screen.findByText('Where is your calendar?')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(back).toHaveBeenCalledTimes(1);
@@ -321,7 +348,7 @@ describe('CalendarsPanel', () => {
 
   it('a sheet opened from the tab itself stays in Settings when cancelled', async () => {
     const back = vi.fn();
-    render(<CalendarsPanel onConnectFromChatClosed={back} />);
+    render(<CalendarsPanel connectFromChat onConnectFromChatClosed={back} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     fireEvent.click(await screen.findByRole('button', { name: /Connect calendar/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));

@@ -3,10 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddonInstallSnapshot } from '../../../../shared/types/addons';
-import { ACTUAL_ENTRY, BITWARDEN_ENTRY, EMAIL_ENTRY, TWENTY_ENTRY } from '../addonCatalog';
+import { ACTUAL_ENTRY, BITWARDEN_ENTRY, EMAIL_ENTRY, TWENTY_ENTRY, VIKUNJA_ENTRY } from '../addonCatalog';
+import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import { captureIpcHandlers } from '../../__tests__/captureIpcHandlers';
 
 const h = vi.hoisted(() => ({
+  files: null as unknown,
   installer: {
     install: vi.fn(async () => undefined),
     undo: vi.fn(async () => undefined),
@@ -48,6 +50,10 @@ const h = vi.hoisted(() => ({
     refresh: vi.fn(async () => ({ accounts: [] })),
     onChange: vi.fn((_cb: (o: unknown) => void) => (): void => undefined),
   },
+  vikunjaConnect: vi.fn(async (_deps: unknown, _input: unknown) => ({ ok: true }) as unknown),
+  vikunjaDisconnect: vi.fn(async (_deps: unknown, _slug: string) => undefined),
+  actualSetAccess: vi.fn(async (_slug: string, _access: string) => ({ ok: true, mcp: [] }) as unknown),
+  accessChanged: vi.fn(async (_addon: string, _slug: string) => undefined),
   twenty: {
     listWorkspaces: vi.fn(() => [{ slug: 'work' }]),
     connect: vi.fn(async (_input: unknown) => ({ ok: true, checks: [] })),
@@ -56,8 +62,8 @@ const h = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('../addonInstaller', () => ({
-  getAddonInstaller: () => h.installer,
+vi.mock('../addonInstaller', () => ({ getAddonInstaller: () => h.installer }));
+vi.mock('../addonLock', () => ({
   runExclusive: (work: () => Promise<unknown>) => h.exclusive(work),
 }));
 vi.mock('electron', async (importOriginal) => ({
@@ -77,7 +83,7 @@ vi.mock('../../stackHost/activeStack', async () => {
   const { DEFAULT_ASSISTANT_STACK_PORTS } = await import('../../../../shared/assistantStackConstants');
   return {
     getStackEndpoints: () => localStackEndpoints(() => DEFAULT_ASSISTANT_STACK_PORTS),
-    getStackFiles: () => ({}),
+    getStackFiles: () => h.files ?? {},
     stackFilesAt: (stackRoot: string) => localStackFiles({ stackRoot, userContentRoot: () => `${stackRoot}/data` }),
   };
 });
@@ -85,7 +91,17 @@ vi.mock('../stackScripts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../stackScripts')>()),
   runPlainOnStack: (script: string, args: string[], opts: unknown) => h.plain(script, args, opts),
 }));
+vi.mock('../vikunjaInstances', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../vikunjaInstances')>()),
+  connectVikunjaInstance: (deps: unknown, input: unknown) => h.vikunjaConnect(deps, input),
+  disconnectVikunjaInstance: (deps: unknown, slug: string) => h.vikunjaDisconnect(deps, slug),
+}));
 vi.mock('../emailRuntime', () => ({ getEmailService: () => h.email }));
+vi.mock('../actualRuntime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../actualRuntime')>()),
+  getActualService: () => ({ setAccess: h.actualSetAccess }),
+}));
+vi.mock('../accessChanges', () => ({ instanceAccessChanged: h.accessChanged }));
 vi.mock('../twentyService', () => ({ getTwentyService: () => h.twenty }));
 vi.mock('../addonCatalog', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../addonCatalog')>()),
@@ -467,6 +483,17 @@ describe('addon handlers', () => {
     });
   });
 
+  it('drops failAt from install and remove, which only main code may set', async () => {
+    h.available.mockReturnValue([entry]);
+    h.installer.install.mockClear();
+    await call('addons:install', 'twenty', { failAt: 'setup' });
+    expect(h.installer.install).toHaveBeenLastCalledWith('twenty');
+    await call('addons:install', 'twenty', { access: 'read', makeRoom: true, failAt: 'setup' });
+    expect(h.installer.install).toHaveBeenLastCalledWith('twenty', { access: 'read', makeRoom: true });
+    await call('addons:remove', 'twenty', { deleteImages: false, failAt: 'delete-data' });
+    expect(h.installer.remove).toHaveBeenLastCalledWith('twenty', { deleteImages: false });
+  });
+
   it('refuses remove without a deleteImages choice', async () => {
     h.available.mockReturnValue([entry]);
     expect(await call('addons:remove', 'twenty')).toEqual({
@@ -572,6 +599,16 @@ describe('addon handlers', () => {
     expect(h.twenty.setAccess).not.toHaveBeenCalled();
   });
 
+  it('readies a shared budget again after Actual’s access changes, and not after a refused change', async () => {
+    await expect(call('addons:actual-access', 'home', 'read')).resolves.toEqual({ success: true, result: { ok: true, mcp: [] } });
+    expect(h.actualSetAccess).toHaveBeenCalledWith('home', 'read');
+    expect(h.accessChanged).toHaveBeenCalledWith('actual', 'home');
+    h.accessChanged.mockClear();
+    h.actualSetAccess.mockResolvedValueOnce({ ok: false, error: 'command_failed', message: 'budget.sh access failed' });
+    await call('addons:actual-access', 'home', 'write');
+    expect(h.accessChanged).not.toHaveBeenCalled();
+  });
+
   it('opens Twenty at the login link without returning it', async () => {
     const result = await call('addons:twenty-open');
     expect(result).toEqual({ success: true });
@@ -644,6 +681,109 @@ describe('addon handlers', () => {
     expect(await call('addons:vikunja-copy-password')).toEqual({
       success: false,
       error: 'This stack has no saved Todo lists login. Turn Todo lists on first.',
+    });
+  });
+
+  describe('Todo lists list stores', () => {
+    const good = { slug: 'team', url: ' https://todos.example.com ', access: 'write', tokenRo: '', tokenRw: 't', replace: false };
+
+    it('validates a connect before the service sees it, and passes the result through', async () => {
+      h.vikunjaConnect.mockClear();
+      for (const bad of [null, { ...good, slug: 'main' }, { ...good, url: 'https://u:p@x' }, { ...good, tokenRw: '' }, { ...good, access: 'all' }]) {
+        expect(await call('addons:vikunja-connect', bad)).toMatchObject({ success: false });
+      }
+      expect(h.vikunjaConnect).not.toHaveBeenCalled();
+      h.vikunjaConnect.mockResolvedValueOnce({ ok: false, reason: 'exists', message: 'A list store with that name is already connected.', saved: false });
+      expect(await call('addons:vikunja-connect', good)).toEqual({
+        success: true,
+        result: { ok: false, reason: 'exists', message: 'A list store with that name is already connected.', saved: false },
+      });
+      expect(h.vikunjaConnect).toHaveBeenCalledWith(expect.anything(), { ...good, url: 'https://todos.example.com' });
+    });
+
+    it('disconnects a list store, and refuses main or a bad slug', async () => {
+      h.vikunjaDisconnect.mockClear();
+      expect(await call('addons:vikunja-disconnect', 'team')).toEqual({ success: true });
+      expect(h.vikunjaDisconnect).toHaveBeenCalledWith(expect.anything(), 'team');
+      expect(await call('addons:vikunja-disconnect', 'main')).toMatchObject({ success: false });
+      expect(await call('addons:vikunja-disconnect', '../x')).toMatchObject({ success: false });
+      expect(h.vikunjaDisconnect).toHaveBeenCalledTimes(1);
+    });
+
+    it('lists a remote-only Todo lists as not installed, remote only and not stopped', async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vikunja-listing-'));
+      try {
+        fs.mkdirSync(path.join(root, 'scripts'));
+        fs.writeFileSync(path.join(root, 'scripts', 'addon.sh'), '');
+        fs.mkdirSync(path.join(root, 'addons', 'vikunja'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'addons', 'vikunja', 'addon.json'), JSON.stringify({ hooks: { prepare: {} }, instances: {} }));
+        fs.mkdirSync(path.join(root, 'data', 'addons', 'vikunja', 'instances'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'data', 'addons', 'vikunja', 'instances', 'team.json'), JSON.stringify({ url: 'https://todos.example.com' }));
+        fs.writeFileSync(path.join(root, '.env'), 'VIKUNJA_MCP_ENABLED=1\nVIKUNJA_LOCAL_ENABLED=0\n');
+        h.root = { root };
+        h.available.mockResolvedValueOnce([VIKUNJA_ENTRY]);
+        h.readFacts.mockImplementation(readFacts);
+        const [listing] = (await call('addons:list')) as Array<Record<string, unknown>>;
+        expect(listing).toMatchObject({ installed: false, remoteOnly: true, listStores: true, stopped: false });
+      } finally {
+        h.root = { root: '/stack' };
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('sends the renderer each list store’s host and never its URL or path', async () => {
+      h.files = createFakeStackFiles({
+        'stack:addons/vikunja/addon.json': JSON.stringify({ instances: {}, mcp: { instances: { name: 'lists-{slug}' } } }),
+        'stack:.env': 'VIKUNJA_LOCAL_ENABLED=1\n',
+        'userContent:addons/vikunja/instances/main.json': JSON.stringify({ local: true, url: 'http://vikunja:3456/api/v2/mcp' }),
+        'userContent:addons/vikunja/instances/team.json': JSON.stringify({
+          url: 'https://todos.example.com:8443/team/a-private-path/api/v2/mcp',
+          access: 'read',
+        }),
+      });
+      try {
+        const reply = (await call('addons:vikunja-instances')) as Array<Record<string, unknown>>;
+        expect(reply.find((s) => s.slug === 'team')).toEqual({ slug: 'team', local: false, host: 'todos.example.com:8443', access: 'read', entry: 'lists-team' });
+        const text = JSON.stringify(reply);
+        expect(text).not.toContain('a-private-path');
+        expect(text).not.toContain('"url"');
+        expect(text).not.toContain('https://');
+        expect(reply.find((s) => s.slug === 'main')).toMatchObject({ local: true, host: '' });
+      } finally {
+        h.files = null;
+      }
+    });
+
+    it('names a list store todos-<slug> when the manifest doesn’t name its agent entry', async () => {
+      h.files = createFakeStackFiles({
+        'stack:addons/vikunja/addon.json': JSON.stringify({ instances: {} }),
+        'userContent:addons/vikunja/instances/main.json': JSON.stringify({ local: true, url: 'http://vikunja:3456/api/v2/mcp' }),
+      });
+      try {
+        const reply = (await call('addons:vikunja-instances')) as Array<Record<string, unknown>>;
+        expect(reply).toEqual([expect.objectContaining({ slug: 'main', entry: 'todos-main' })]);
+      } finally {
+        h.files = null;
+      }
+    });
+
+    it('gives the connect sheet the agent entry name pattern, todos-{slug} when the manifest names none', async () => {
+      h.files = createFakeStackFiles({
+        'stack:addons/vikunja/addon.json': JSON.stringify({ instances: {}, mcp: { instances: { name: 'lists-{slug}' } } }),
+      });
+      try {
+        expect(await call('addons:vikunja-entry-name')).toBe('lists-{slug}');
+        h.files = createFakeStackFiles({ 'stack:addons/vikunja/addon.json': JSON.stringify({ instances: {} }) });
+        expect(await call('addons:vikunja-entry-name')).toBe('todos-{slug}');
+      } finally {
+        h.files = null;
+      }
+    });
+
+    it('refuses to open a list store name that isn’t one', async () => {
+      h.open.mockClear();
+      expect(await call('addons:vikunja-open', '../etc')).toMatchObject({ success: false });
+      expect(h.open).not.toHaveBeenCalled();
     });
   });
 

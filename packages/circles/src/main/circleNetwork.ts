@@ -26,6 +26,7 @@ import {
 } from './circleChat';
 import {
   REPLIES_FORMAT,
+  isMessageId,
   isReactionEmoji,
   MAX_REACTIONS_PER_MESSAGE,
   REACTIONS_APP,
@@ -36,6 +37,7 @@ import {
   type CircleMessage,
   type CircleMessageRef,
   type CircleReadPosition,
+  type CircleRole,
   type CircleServing,
 } from '../shared';
 import { shortKey, parseServiceOffer, SERVICES_APP  } from '../shared';
@@ -60,7 +62,6 @@ import {
   inviteKey,
   isRecordName,
   isRecordScope,
-  isMessageId,
   isMessageText,
   isRecordValue,
   lostMembership,
@@ -80,7 +81,6 @@ import {
   type CircleOp,
   type CircleRecord,
   type CircleRecordScope,
-  type CircleRole,
 } from './circleOps';
 import { addressClass } from './addressClass';
 import { beeView } from './autobaseApply';
@@ -106,9 +106,16 @@ import { SharedFolders } from './sharedFolders';
 import { SERVICE_LINK, type ServiceLink } from './serviceChannel';
 import { ServiceGateway, type ServiceGrantKeys, type ServiceRequest, type ServiceUpstream } from './serviceGateway';
 import { onSignalOpen, SignalLink } from './signalChannel';
+import { errorName } from './errorKind';
 
 /** How often tunnels are sampled while open. */
 const TUNNEL_SAMPLE_MS = 5_000;
+
+/**
+ * How often known devices that aren't connected are dialled again. Hyperswarm stops dialling an
+ * explicit peer after five failed attempts and a topic peer after four, until a topic refresh.
+ */
+const REDIAL_MS = 30_000;
 
 export interface CircleNetworkOptions {
   storageDir: string;
@@ -118,6 +125,8 @@ export interface CircleNetworkOptions {
   name: string;
   /** DHT bootstrap nodes as `host:port`; Hyperswarm's public ones when omitted. */
   bootstrap?: string[];
+  /** How often to dial known devices that aren't connected, in ms; `REDIAL_MS` when omitted. */
+  redialMs?: number;
   /** How often an admin's device acks, in ms. Autobase debounces it, so confirmation takes longer. */
   ackInterval?: number;
   /** Stands in for a build with a different `CIRCLE_FORMAT`, in tests. */
@@ -298,6 +307,8 @@ export class CircleNetwork {
   private readonly tunnels = new CallTunnels();
   /** Samples tunnels and the process every few seconds while any tunnel is open. */
   private tunnelSampler: NodeJS.Timeout | null = null;
+  /** Dials known devices that aren't connected; see `redial`. */
+  private redialTimer: NodeJS.Timeout | null = null;
   private name: string;
   private closed = false;
 
@@ -317,6 +328,8 @@ export class CircleNetwork {
     dht.on('nat-update', () => this.diag('dht.nat-update', this.dhtState()));
     dht.on('network-change', () => this.diag('dht.network-change', this.dhtState()));
     dht.on('persistent', () => this.diag('dht.persistent', this.dhtState()));
+    this.redialTimer = setInterval(() => this.redial(), options.redialMs ?? REDIAL_MS);
+    this.redialTimer.unref();
     this.gateway = new InferenceGateway({
       diag: (event, data) => this.diag(event, data),
       offerFor: (key) => this.liveCircle(key)?.state.offers.find((offer) => offer.identity === this.identityHex) ?? null,
@@ -392,6 +405,23 @@ export class CircleNetwork {
     };
   }
 
+  /**
+   * Hyperswarm's dial and connection counters, to tell a device that tried to reach a peer and
+   * failed (attempts rising, nothing opened) from one that never found it (no attempts).
+   */
+  private swarmState(): Record<string, number> {
+    const { client, server } = this.swarm.stats.connects;
+    return {
+      attempted: client.attempted,
+      clientOpened: client.opened,
+      clientClosed: client.closed,
+      serverOpened: server.opened,
+      serverClosed: server.closed,
+      explicit: this.swarm.explicitPeers.size,
+      topics: [...this.swarm.topics()].length,
+    };
+  }
+
   /** The circles a device belongs to here, by key prefix. */
   private circlesOf(device: string): string[] {
     return [...this.circles.values()]
@@ -407,6 +437,7 @@ export class CircleNetwork {
     const online = new Set(this.peers.keys());
     return {
       dht: this.dhtState(),
+      swarm: this.swarmState(),
       peers: [...this.peers.entries()].map(([device, peer]) => ({
         device: shortKey(device),
         replicating: peer.replicating,
@@ -478,9 +509,9 @@ export class CircleNetwork {
     onSignalOpen(connection, () => this.attachSignals(device));
     this.tunnels.attach(device, connection);
     connection.on('error', (err: unknown) => {
-      this.log('peer connection error', { error: String(err) });
+      this.log('peer connection error', { error: errorName(err) });
       const code = (err as { code?: string } | null)?.code;
-      this.diag('peer.error', { device: shortKey(device), error: code ?? (err instanceof Error ? err.name : typeof err) });
+      this.diag('peer.error', { device: shortKey(device), error: code ?? errorName(err) });
     });
     connection.once('close', () => {
       const raw = connection.rawStream;
@@ -499,6 +530,7 @@ export class CircleNetwork {
       if (current?.connection === connection) {
         if (current.dropTimer) clearTimeout(current.dropTimer);
         this.peers.delete(device);
+        if (this.knownDevices().has(device)) this.redial();
       }
       this.changed();
     });
@@ -513,6 +545,31 @@ export class CircleNetwork {
       for (const member of circle.state.members) devices.add(member.device);
     }
     return devices;
+  }
+
+  /**
+   * Dial every known device that isn't connected, as the client, and stop dialling devices no
+   * Circle knows any more. Both sides join each Circle topic, but Hyperswarm redials only
+   * connections it opened as the client and gives up on a peer after a few failed attempts, so
+   * after one side restarts neither may dial the other again. Leaving the peer before joining it
+   * lets Hyperswarm drop its old attempt count, unless a dial or retry is still pending.
+   */
+  private redial(): void {
+    if (this.closed) return;
+    const known = this.knownDevices();
+    known.delete(this.device.publicKey.toString('hex'));
+    for (const peer of [...this.swarm.explicitPeers]) {
+      if (!known.has(peer.publicKey.toString('hex'))) this.swarm.leavePeer(peer.publicKey);
+    }
+    let dialling = 0;
+    for (const device of known) {
+      if (this.peers.has(device)) continue;
+      const key = Buffer.from(device, 'hex');
+      this.swarm.leavePeer(key);
+      this.swarm.joinPeer(key);
+      dialling++;
+    }
+    if (dialling > 0) this.diag('peer.redial', { dialling });
   }
 
   /** Replicate with known devices (and anyone while joining); drop devices no Circle knows. */
@@ -578,7 +635,7 @@ export class CircleNetwork {
     setImmediate(() => {
       this.closeCircle(circle)
         .then(() => this.options.onRemoved?.(key))
-        .catch((err: unknown) => this.log('closing a removed Circle failed', { error: String(err) }));
+        .catch((err: unknown) => this.log('closing a removed Circle failed', { error: errorName(err) }));
     });
   }
 
@@ -595,7 +652,10 @@ export class CircleNetwork {
     }
   }
 
-  /** Note who left the member list. A device that joins again comes off it. */
+  /**
+   * Note who left the member list. A device that joins again comes off it, and its connection
+   * forgets the notice it had, so a later removal on that connection is sent too.
+   */
   private trackRemovedDevices(key: string, before: CircleMemberRecord[], after: CircleMemberRecord[]): void {
     const removed = this.removedDevices.get(key) ?? new Set<string>();
     const identities = new Set(after.map((member) => member.identity));
@@ -604,7 +664,11 @@ export class CircleNetwork {
     for (const member of before) {
       if (!identities.has(member.identity)) removed.add(member.device);
     }
-    for (const member of after) changed = removed.delete(member.device) || changed;
+    for (const member of after) {
+      if (!removed.delete(member.device)) continue;
+      this.peers.get(member.device)?.noticed.delete(key);
+      changed = true;
+    }
     if (!changed && removed.size === size) return;
     this.removedDevices.set(key, removed);
     this.saveRemovedDevices();
@@ -868,8 +932,8 @@ export class CircleNetwork {
       this.changed();
     });
     base.on('error', (err: unknown) => {
-      this.log('circle error', { error: String(err) });
-      this.diag('circle.error', { circle: shortKey(circle.secrets.key), error: err instanceof Error ? err.name : typeof err });
+      this.log('circle error', { error: errorName(err) });
+      this.diag('circle.error', { circle: shortKey(circle.secrets.key), error: errorName(err) });
     });
     await this.refreshCircle(circle);
     return circle;
@@ -992,7 +1056,7 @@ export class CircleNetwork {
       records = await this.readRecords(circle);
     } catch (err) {
       // The view closes under a scan when the Circle does.
-      if (!circle.closing && !this.closed) this.log('record scan failed', { error: err instanceof Error ? err.name : typeof err });
+      if (!circle.closing && !this.closed) this.log('record scan failed', { error: errorName(err) });
       return;
     }
     const previous = circle.records;
@@ -1022,7 +1086,7 @@ export class CircleNetwork {
       if (!circle.closing && !this.closed) {
         // The refs were not applied; the next scan takes them again.
         circle.changedReactions.unshift(...refs);
-        this.log('chat scan failed', { error: err instanceof Error ? err.name : typeof err });
+        this.log('chat scan failed', { error: errorName(err) });
       }
       return;
     }
@@ -1431,7 +1495,7 @@ export class CircleNetwork {
     this.dropRemovedDevices(key);
     // A failed purge only leaves encrypted blocks on disk, and main still forgets the key.
     const purged = await this.store.purge(cores, { force: true }).catch((err: unknown): null => {
-      this.log('purging a deleted Circle failed', { error: String(err) });
+      this.log('purging a deleted Circle failed', { error: errorName(err) });
       return null;
     });
     this.diag('circle.deleted', { circle: shortKey(key), cores: cores.length, purged: purged?.length ?? 0 });
@@ -1708,8 +1772,9 @@ export class CircleNetwork {
    * How much of a Circle's view is ordered for good. View blocks at or past `signedLength` are
    * unconfirmed: a majority of the indexers (the admins' devices) haven't acked them yet, so
    * they can still be reordered (docs/circles-autobase-confirmation.md). `indexers` counts the
-   * admins' devices in the view; `indexer` says whether this device is an active indexer yet,
-   * which a newly promoted admin's device becomes only after it acks while online.
+   * active indexers in the view: a newly promoted admin's device joins it only once its first ack
+   * is applied. `indexer` is Autobase's `isIndexer`, which is also true for a while when this
+   * device is only a pending indexer, so it is not a sign that it counts yet.
    */
   confirmation(key: string): { indexers: number; indexer: boolean; length: number; signedLength: number } {
     const circle = this.circle(key);
@@ -1738,6 +1803,7 @@ export class CircleNetwork {
         needsUpdate: circle.needsUpdate,
         format: circle.state.format,
         writable: circle.base.writable,
+        indexers: circle.base.system?.indexers.length ?? 0,
         members: circle.state.members.map((member) => ({
           identity: member.identity,
           name: member.name,
@@ -1779,6 +1845,7 @@ export class CircleNetwork {
     this.serviceGateway.close();
     this.tunnels.closeAll();
     if (this.tunnelSampler) clearInterval(this.tunnelSampler);
+    if (this.redialTimer) clearInterval(this.redialTimer);
     await this.pairing.close();
     await this.swarm.destroy();
     for (const circle of this.circles.values()) await circle.base.close();

@@ -153,6 +153,21 @@ export function dropParkedApproval(rpcRequestId: string): boolean {
   return parked.drop(rpcRequestId);
 }
 
+/**
+ * Forget the parked approvals Hermes cancelled by approval id (its `approval.cancelled` names the
+ * queue's request ids, which replayed approvals are parked under too) and return them.
+ */
+export function dropCancelledApprovals(
+  sessionIds: readonly string[],
+  approvalRequestIds: readonly string[]
+): HermesChatApprovalEvent[] {
+  const gone = parked
+    .list(sessionIds)
+    .filter((event) => approvalRequestIds.includes(event.approvalRequestId));
+  for (const event of gone) parked.drop(event.rpcRequestId);
+  return gone;
+}
+
 /** Forget every parked approval and return them. */
 export function clearParkedApprovals(): HermesChatApprovalEvent[] {
   return parked.clear();

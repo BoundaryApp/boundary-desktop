@@ -13,6 +13,9 @@
  * Privatemode:
  *   BOUNDARY_LIVE_PRIVATEMODE=1 PRIVATEMODE_API_KEY=... bun run test:live
  *
+ * Venice (the confidential key, not the cloud provider's):
+ *   BOUNDARY_LIVE_VENICE=1 VENICE_API_KEY=... bun run test:live
+ *
  * One test per assumption in `FAKE_ADAPTER_ASSUMPTIONS`, against the models the dev catalog maps
  * for the provider. Each prints lines of the form
  * `assumption=<id> provider=<id> result=<pass|fail|value> detail=<metadata>`: statuses, hosts,
@@ -34,12 +37,14 @@ import { attestPrem } from '../prem/premAttestation';
 import { createPrivatemodeAdapter } from '../privatemode/privatemodeAdapter';
 import { pinnedFetch } from '../tinfoil/pinnedFetch';
 import { createTinfoilAdapter } from '../tinfoil/tinfoilAdapter';
+import { createVeniceAdapter } from '../venice/veniceAdapter';
 import { isRecord } from '../../../../../shared/utils/isRecord';
 
 const liveNear = process.env.BOUNDARY_LIVE_NEAR === '1' && Boolean(process.env.NEAR_API_KEY);
 const livePrem = process.env.BOUNDARY_LIVE_PREM === '1' && Boolean(process.env.PREM_API_KEY);
 const liveTinfoil = process.env.BOUNDARY_LIVE_TINFOIL === '1' && Boolean(process.env.TINFOIL_API_KEY);
 const livePrivatemode = process.env.BOUNDARY_LIVE_PRIVATEMODE === '1' && Boolean(process.env.PRIVATEMODE_API_KEY);
+const liveVenice = process.env.BOUNDARY_LIVE_VENICE === '1' && Boolean(process.env.VENICE_API_KEY);
 
 const resourcesDir = path.resolve(__dirname, '../../../../../../resources');
 const CALL_TIMEOUT_MS = 90_000;
@@ -314,7 +319,7 @@ interface BuildContext {
 }
 
 interface ProviderSuite {
-  id: 'near' | 'prem' | 'tinfoil' | 'privatemode';
+  id: 'near' | 'prem' | 'tinfoil' | 'privatemode' | 'venice';
   apiKey: string;
   /** Path segment of the chat endpoint. */
   chatPath: string;
@@ -643,4 +648,18 @@ defineProviderSuite('privatemode', livePrivatemode, () => ({
     `model=${model} clientVersion=${loggedRelease(built)} manifestStatus=${lastStatus(built.records, '/manifest.json')} ` +
     `manifestSha256=${String(built.logs.find((l) => l.message === 'confidential attestation')?.data.manifestSha256 ?? 'none')} ` +
     `attestStatus=${lastStatus(built.records, '/privatemode/v1/attest')} secretStatus=${lastStatus(built.records, '/privatemode/v1/secret')}`,
+}));
+
+defineProviderSuite('venice', liveVenice, () => ({
+  id: 'venice',
+  apiKey: process.env.VENICE_API_KEY ?? '',
+  chatPath: '/api/v1/chat/completions',
+  keyCheckPath: '/api/v1/api_keys/rate_limits',
+  listsContext: true,
+  build: ({ apiKey, models, fetch: fetchImpl, log }) => createVeniceAdapter({ apiKey, models, fetch: fetchImpl, log }),
+  // The adapter's attestation log: the outcome and TCB status of the check it made.
+  attestationDetail: async (model, built) => {
+    const entry = built.logs.find((l) => l.message === 'confidential attestation');
+    return `model=${model} outcome=${String(entry?.data.outcome ?? 'none')} tcbStatus=${String(entry?.data.tcbStatus ?? 'none')} attestationStatus=${lastStatus(built.records, '/api/v1/tee/attestation')}`;
+  },
 }));

@@ -6,6 +6,7 @@ import {
   type ServiceGatewayDeps,
   type ServiceRequest,
 } from '../serviceGateway';
+import type { ServiceForward } from '../../shared';
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -25,9 +26,11 @@ function sink() {
     chunks: [] as Buffer[],
     error: undefined as string | undefined,
     done: new Promise<void>((resolve) => (finish = resolve)),
-    head: (status: number, contentType: string) => {
+    headers: undefined as Record<string, string> | undefined,
+    head: (status: number, contentType: string, headers?: Record<string, string>) => {
       result.status = status;
       result.contentType = contentType;
+      result.headers = headers;
     },
     chunk: (data: Buffer): void => void result.chunks.push(Buffer.from(data)),
     end: (error?: string) => {
@@ -127,7 +130,8 @@ describe('ServiceGateway', () => {
   });
 
   it.each([
-    ['a GET', { method: 'GET' }, 404],
+    ['a GET, which Twenty’s rules don’t name', { method: 'GET', body: undefined }, 405],
+    ['a DELETE', { method: 'DELETE', body: undefined }, 405],
     ['another path', { path: '/rest/people' }, 404],
     ['GraphQL', { path: '/graphql' }, 404],
   ])('refuses %s', async (_name, overrides, status) => {
@@ -145,12 +149,19 @@ describe('ServiceGateway', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('passes on mode=meta, which Hermes registers, and drops any other query', () => {
+  it('keeps the query parameters Twenty’s rules name and drops the rest', () => {
     const { gw, calls } = gateway();
-    gw.handle(DEVICE, request({ path: '/mcp?mode=meta' }), sink());
-    gw.handle(DEVICE, request({ path: '/mcp?mode=meta&token=x' }), sink());
-    gw.handle(DEVICE, request({ path: '/mcp?mode=other' }), sink());
+    gw.handle(DEVICE, request({ id: 1, path: '/mcp?mode=meta' }), sink());
+    gw.handle(DEVICE, request({ id: 2, path: '/mcp?mode=meta&token=x' }), sink());
+    gw.handle(DEVICE, request({ id: 3, path: '/mcp?token=x' }), sink());
     expect(calls.map((call) => call.url)).toEqual([`${MCP_URL}?mode=meta`, `${MCP_URL}?mode=meta`, MCP_URL]);
+  });
+
+  it('uses Twenty’s rules from the upstream the same way as its built-in ones', () => {
+    const twenty: ServiceForward = { methods: ['POST'], path: '', query: ['mode'], headers: { request: [], response: [] } };
+    const { gw, calls } = gateway({ upstream: () => ({ mcpUrl: MCP_URL, forward: twenty }) });
+    gw.handle(DEVICE, request({ path: '/mcp?mode=meta&x=1' }), sink());
+    expect(calls[0]!.url).toBe(`${MCP_URL}?mode=meta`);
   });
 
   it('refuses a device that isn’t a member', async () => {
@@ -319,5 +330,170 @@ describe('ServiceGateway', () => {
     expect(logged).not.toContain('Ada Lovelace');
     expect(logged).not.toContain(READ_KEY);
     expect(logged).not.toContain(WRITE_KEY);
+  });
+
+  describe('with a session-keeping server’s rules (Actual)', () => {
+    const SESSION = 'session-1f0c-secret';
+    const ACTUAL: ServiceForward = {
+      methods: ['POST', 'GET', 'DELETE'],
+      path: '',
+      query: [],
+      headers: { request: ['mcp-session-id'], response: ['mcp-session-id'] },
+    };
+    const ACTUAL_URL = 'http://127.0.0.1:5007/budget/mcp';
+    const actual = (overrides: Partial<ServiceGatewayDeps> = {}) =>
+      gateway({ upstream: () => ({ mcpUrl: ACTUAL_URL, forward: ACTUAL }), ...overrides });
+
+    it('passes the named request header on and the named response header back, and nothing else', async () => {
+      const { gw, calls } = actual();
+      const out = sink();
+      gw.handle(
+        DEVICE,
+        request({ headers: { 'mcp-session-id': SESSION, authorization: 'Bearer stolen', 'x-other': '1' } }),
+        out
+      );
+      expect(calls[0]!.url).toBe(ACTUAL_URL);
+      expect(calls[0]!.init.headers).toEqual({
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${READ_KEY}`,
+        'mcp-session-id': SESSION,
+      });
+      calls[0]!.release(
+        new Response('{}', {
+          status: 200,
+          headers: { 'content-type': 'application/json', 'mcp-session-id': 'new-session', 'set-cookie': 'a=b', 'x-other': '2' },
+        })
+      );
+      await out.done;
+      expect(out.headers).toEqual({ 'mcp-session-id': 'new-session' });
+    });
+
+    it('sends no headers field on the head when the reply has none the rules name', async () => {
+      const { gw, calls } = actual();
+      const out = sink();
+      gw.handle(DEVICE, request(), out);
+      calls[0]!.release(new Response('{}', { status: 200, headers: { 'x-other': '2' } }));
+      await out.done;
+      expect(out.headers).toBeUndefined();
+    });
+
+    it('forwards a GET without a body or Content-Type, and the open stream holds a call slot', async () => {
+      const { gw, calls } = actual();
+      const out = sink();
+      gw.handle(DEVICE, request({ method: 'GET', body: undefined, accept: 'text/event-stream', headers: { 'mcp-session-id': SESSION } }), out);
+      expect(calls[0]!.init.method).toBe('GET');
+      expect(calls[0]!.init.body).toBeUndefined();
+      expect(calls[0]!.init.headers).toEqual({
+        Accept: 'text/event-stream',
+        Authorization: `Bearer ${READ_KEY}`,
+        'mcp-session-id': SESSION,
+      });
+      let push: (text: string) => void = () => undefined;
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          push = (text) => controller.enqueue(new TextEncoder().encode(text));
+        },
+      });
+      calls[0]!.release(new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } }));
+      push(': ping\n\n');
+      await flush();
+      expect(out.text()).toBe(': ping\n\n');
+      expect(gw.stats().running).toBe(1);
+      for (let id = 2; id <= SERVICE_MEMBER_CONCURRENCY; id++) gw.handle(DEVICE, request({ id }), sink());
+      const over = sink();
+      gw.handle(DEVICE, request({ id: 50 }), over);
+      await over.done;
+      expect(over.status).toBe(429);
+    });
+
+    it('forwards a DELETE that ends the session', async () => {
+      const { gw, calls } = actual();
+      const out = sink();
+      gw.handle(DEVICE, request({ method: 'DELETE', body: undefined, headers: { 'mcp-session-id': SESSION } }), out);
+      expect(calls[0]!.init.method).toBe('DELETE');
+      expect(calls[0]!.init.body).toBeUndefined();
+      calls[0]!.release(new Response(null, { status: 200 }));
+      await out.done;
+      expect(out.status).toBe(200);
+    });
+
+    it('refuses a GET or DELETE that carries a body', async () => {
+      const { gw, calls } = actual();
+      for (const method of ['GET', 'DELETE']) {
+        const out = sink();
+        gw.handle(DEVICE, request({ method, body: '{}' }), out);
+        await out.done;
+        expect(out.status).toBe(400);
+      }
+      expect(calls).toHaveLength(0);
+    });
+
+    it('passes an unknown session’s 404 through unchanged', async () => {
+      const { gw, calls } = actual();
+      const out = sink();
+      gw.handle(DEVICE, request({ headers: { 'mcp-session-id': 'gone' } }), out);
+      calls[0]!.release(new Response('Session not found', { status: 404, headers: { 'content-type': 'text/plain' } }));
+      await out.done;
+      expect(out.status).toBe(404);
+      expect(out.text()).toBe('Session not found');
+    });
+
+    it('takes calls on /mcp and appends the rules’ path itself, as the member’s listener sends /mcp', async () => {
+      const { gw, calls } = actual({ upstream: () => ({ mcpUrl: ACTUAL_URL, forward: { ...ACTUAL, path: '/stream' } }) });
+      gw.handle(DEVICE, request({ id: 1, path: '/mcp' }), sink());
+      const wrong = sink();
+      gw.handle(DEVICE, request({ id: 2, path: '/mcp/stream' }), wrong);
+      await wrong.done;
+      expect(wrong.status).toBe(404);
+      expect(calls.map((call) => call.url)).toEqual([`${ACTUAL_URL}/stream`]);
+    });
+
+    it('never lets a rule pass a header the gateway sets itself, even rules it didn’t parse', () => {
+      const loose: ServiceForward = { ...ACTUAL, headers: { request: ['authorization', 'accept', 'mcp-session-id'], response: [] } };
+      const { gw, calls } = actual({ upstream: () => ({ mcpUrl: ACTUAL_URL, forward: loose }) });
+      gw.handle(
+        DEVICE,
+        request({ headers: { authorization: 'Bearer stolen', accept: 'text/html', 'mcp-session-id': SESSION } }),
+        sink()
+      );
+      expect(calls[0]!.init.headers).toEqual({
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${READ_KEY}`,
+        'mcp-session-id': SESSION,
+      });
+    });
+
+    it('sends a write call to the read-write server and a read call to the read-only one', () => {
+      const RW_URL = 'http://127.0.0.1:5008/budget/mcp';
+      const { gw, calls } = actual({ upstream: () => ({ mcpUrl: ACTUAL_URL, writeMcpUrl: RW_URL, forward: ACTUAL }) });
+      gw.handle(DEVICE, request({ id: 1, level: 'read' }), sink());
+      gw.handle(DEVICE, request({ id: 2, level: 'write' }), sink());
+      expect(calls.map((call) => [call.url, (call.init.headers as Record<string, string>).Authorization])).toEqual([
+        [ACTUAL_URL, `Bearer ${READ_KEY}`],
+        [RW_URL, `Bearer ${WRITE_KEY}`],
+      ]);
+    });
+
+    it('refuses a write call while the budget isn’t served read-write', async () => {
+      const { gw, calls } = actual({ upstream: () => ({ mcpUrl: ACTUAL_URL, writeMcpUrl: null, forward: ACTUAL }) });
+      const out = sink();
+      gw.handle(DEVICE, request({ level: 'write' }), out);
+      await out.done;
+      expect(out.status).toBe(403);
+      expect(calls).toHaveLength(0);
+    });
+
+    it('never logs a session id', async () => {
+      const { gw, calls, log, diag } = actual();
+      const out = sink();
+      gw.handle(DEVICE, request({ method: 'GET', body: undefined, headers: { 'mcp-session-id': SESSION } }), out);
+      calls[0]!.release(new Response('', { status: 200, headers: { 'mcp-session-id': SESSION } }));
+      await out.done;
+      await flush();
+      expect(log).toHaveBeenCalledWith('shared service request', expect.objectContaining({ method: 'GET', rpc: null }));
+      expect(JSON.stringify([log.mock.calls, diag.mock.calls])).not.toContain(SESSION);
+    });
   });
 });

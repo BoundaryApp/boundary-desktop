@@ -18,6 +18,8 @@ import type { GatewaySink } from './gatewayCommon';
 export interface LinkResponse {
   status: number;
   contentType: string;
+  /** Reply headers the provider's rules pass back, lower case. Absent from older providers. */
+  headers?: Record<string, string>;
   body: Readable;
 }
 
@@ -43,6 +45,8 @@ interface Head {
   id: number;
   status: number;
   contentType: string;
+  /** Builds before forward rules leave it out and ignore it. */
+  headers?: Record<string, string>;
 }
 
 interface Chunk {
@@ -71,6 +75,49 @@ const chunkEncoding: Encoding<Chunk> = {
 
 export const isId = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 export const isString = (value: unknown): value is string => typeof value === 'string';
+
+const HEADER_NAME_RE = /^[a-z0-9-]{1,64}$/;
+const MAX_HEADERS = 16;
+const MAX_HEADER_VALUE = 4096;
+/**
+ * What Node's `writeHead` and fetch's `Headers` both take as a header value: tab, printable ASCII
+ * and Latin-1. Anything else makes them throw, so it never leaves the link.
+ */
+const HEADER_VALUE_RE = /^[\t\x20-\x7e\x80-\xff]*$/;
+
+/** Whether `value` can go into a header as it is. */
+const isHeaderValue = (value: unknown): value is string => isString(value) && HEADER_VALUE_RE.test(value);
+
+/**
+ * Headers from the other side, kept only as lower-case names with short, single-line string
+ * values. Undefined when none are left. A bad entry is dropped, not the whole message.
+ */
+export function linkHeaders(value: unknown): Record<string, string> | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const kept: Record<string, string> = {};
+  let count = 0;
+  for (const [name, text] of Object.entries(value as Record<string, unknown>)) {
+    if (count >= MAX_HEADERS) break;
+    const key = name.toLowerCase();
+    if (!HEADER_NAME_RE.test(key) || !isHeaderValue(text) || text.length > MAX_HEADER_VALUE) continue;
+    kept[key] = text;
+    count++;
+  }
+  return count > 0 ? kept : undefined;
+}
+
+/** The headers in `source` that `names` (lower case) allow. Undefined when there are none. */
+export function pickHeaders(
+  get: (name: string) => string | null | undefined,
+  names: readonly string[]
+): Record<string, string> | undefined {
+  const picked: Record<string, string> = {};
+  for (const name of names) {
+    const value = get(name);
+    if (isString(value)) picked[name] = value;
+  }
+  return linkHeaders(picked);
+}
 
 interface Pending {
   head: (response: LinkResponse) => void;
@@ -211,9 +258,11 @@ export class GatewayLink<R extends { id: number }> {
       contentType: head.contentType,
       headMs: Date.now() - entry.sentAt,
     });
+    const headers = linkHeaders(head.headers);
     entry.head({
       status: Number.isInteger(head.status) ? head.status : 502,
-      contentType: isString(head.contentType) ? head.contentType : 'application/octet-stream',
+      contentType: isHeaderValue(head.contentType) ? head.contentType : 'application/octet-stream',
+      ...(headers ? { headers } : {}),
       body: entry.body,
     });
   }
@@ -258,7 +307,7 @@ export class GatewayLink<R extends { id: number }> {
     this.served++;
     const { id } = request;
     this.gateway.handle(this.device, request, {
-      head: (status, contentType) => this.send.head.send({ id, status, contentType }),
+      head: (status, contentType, headers) => this.send.head.send(headers ? { id, status, contentType, headers } : { id, status, contentType }),
       chunk: (data) => this.send.chunk.send({ id, data }),
       end: (error) => this.send.end.send(error ? { id, error } : { id }),
     });

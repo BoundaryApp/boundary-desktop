@@ -1,8 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  agentSlugFromDisplayName,
-  type AgentProfile,
-} from '../../../shared/types/hermesChat';
+import React, { useEffect, useState } from 'react';
+import { agentSlugFromDisplayName, type AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { AgentMark } from './ConversationMark';
@@ -11,8 +8,9 @@ import type { AgentWritingVoices } from '../../../shared/types/writingVoices';
 import { WritingVoicePicker } from '../writingVoices/WritingVoicePicker';
 import { useWritingVoiceOptions } from '../writingVoices/useWritingVoiceOptions';
 import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
+import { NameSlugFields, useNameSlug } from './NameSlugFields';
 import { Textarea } from '../../components/ui/textarea';
+import { Field } from '../../components/ui/field';
 
 const NO_VOICES: AgentWritingVoices = { chatRepliesVoiceId: null, draftsVoiceId: null };
 
@@ -28,6 +26,8 @@ interface AgentCreateSheetProps {
     handle?: string;
     role?: string;
     voices?: AgentWritingVoices;
+    /** A soul from a draft card (ADR 0075 §5). Create mode only. */
+    soul?: string;
   } | null;
   onCancel: () => void;
   onCreate: (payload: {
@@ -35,6 +35,8 @@ interface AgentCreateSheetProps {
     handle: string;
     role: string;
     voices: AgentWritingVoices;
+    /** The whole SOUL.md as written; absent when the field was left empty. */
+    soul?: string;
   }) => void;
 }
 
@@ -48,35 +50,28 @@ export const AgentCreateSheet: React.FC<AgentCreateSheetProps> = ({
   onCancel,
   onCreate,
 }) => {
-  const [displayName, setDisplayName] = useState('');
-  const [handle, setHandle] = useState('');
+  const name = useNameSlug(agentSlugFromDisplayName);
+  const { reset } = name;
   const [role, setRole] = useState('');
-  const [handleTouched, setHandleTouched] = useState(false);
+  const [soul, setSoul] = useState('');
   const [voices, setVoices] = useState<AgentWritingVoices>(NO_VOICES);
   const voiceOptions = useWritingVoiceOptions();
 
   useEffect(() => {
     if (!open) {
-      setDisplayName('');
-      setHandle('');
+      reset();
       setRole('');
-      setHandleTouched(false);
+      setSoul('');
       setVoices(NO_VOICES);
       return;
     }
     if (initialValues) {
-      setDisplayName(initialValues.displayName ?? '');
-      setHandle(initialValues.handle ?? '');
+      reset(initialValues.displayName ?? '', initialValues.handle ?? '', Boolean(initialValues.handle));
       setRole(initialValues.role ?? '');
-      setHandleTouched(Boolean(initialValues.handle));
+      setSoul(initialValues.soul ?? '');
       setVoices(initialValues.voices ?? NO_VOICES);
     }
-  }, [open, initialValues]);
-
-  const derivedHandle = useMemo(
-    () => agentSlugFromDisplayName(displayName),
-    [displayName]
-  );
+  }, [open, initialValues, reset]);
 
   if (!open) return null;
   const editing = mode === 'edit';
@@ -102,13 +97,14 @@ export const AgentCreateSheet: React.FC<AgentCreateSheetProps> = ({
           busy={busy}
           onCancel={onCancel}
           confirmLabel={editing ? 'Save' : 'Create agent'}
-          confirmDisabled={!displayName.trim() || !role.trim()}
+          confirmDisabled={!name.title.trim() || !role.trim()}
           onConfirm={() =>
             onCreate({
-              displayName: displayName.trim(),
-              handle: (handle || derivedHandle).trim(),
+              displayName: name.title.trim(),
+              handle: name.slug.trim(),
               role: role.trim(),
               voices,
+              ...(!editing && soul.trim() ? { soul } : {}),
             })
           }
         />
@@ -121,30 +117,7 @@ export const AgentCreateSheet: React.FC<AgentCreateSheetProps> = ({
       ) : (
         <p className="wb-sheet-lede">The role becomes its standing instructions.</p>
       )}
-      <label className="wb-field">
-        <span>Display name</span>
-        <Input
-          value={displayName}
-          onChange={(e) => {
-            setDisplayName(e.target.value);
-            if (!handleTouched) setHandle(agentSlugFromDisplayName(e.target.value));
-          }}
-          disabled={busy}
-          autoFocus
-        />
-      </label>
-      <label className="wb-field">
-        <span>Handle</span>
-        <Input
-          className="font-mono"
-          value={handle || derivedHandle}
-          onChange={(e) => {
-            setHandleTouched(true);
-            setHandle(e.target.value);
-          }}
-          disabled={busy}
-        />
-      </label>
+      <NameSlugFields value={name} busy={busy} nameLabel="Display name" slugLabel="Handle" />
       <label className="wb-field">
         <span>Role</span>
         <Textarea
@@ -154,6 +127,17 @@ export const AgentCreateSheet: React.FC<AgentCreateSheetProps> = ({
           rows={4}
         />
       </label>
+      {editing ? null : (
+        <Field label="Soul" htmlFor="wb-agent-create-soul" hint="Optional. Leave empty to start from the name and role.">
+          <Textarea
+            id="wb-agent-create-soul"
+            value={soul}
+            onChange={(e) => setSoul(e.target.value)}
+            disabled={busy}
+            rows={8}
+          />
+        </Field>
+      )}
       <fieldset className="wb-voice-group" disabled={busy}>
         <legend>Writing voice</legend>
         <WritingVoicePicker

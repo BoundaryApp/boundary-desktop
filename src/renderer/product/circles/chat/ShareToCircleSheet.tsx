@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { MAX_MESSAGE_TEXT_BYTES, type CircleChannel, type CircleSnapshot } from '@boundary/circles/shared';
+import {
+  GENERAL_CHANNEL_ID,
+  generalChannel,
+  MAX_MESSAGE_TEXT_BYTES,
+  type CircleChannel,
+  type CircleSnapshot,
+} from '@boundary/circles/shared';
 import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
 import { NativeSelect } from '../../../components/ui/native-select';
 import { Textarea } from '../../../components/ui/textarea';
@@ -58,7 +64,7 @@ export const ShareToCircleSheet: React.FC<{
 }> = ({ draft, circles, channels, onClose, onShared }) => {
   const writable = useMemo(() => circles.filter((circle) => circle.writable && !circle.needsUpdate), [circles]);
   const [circleKey, setCircleKey] = useState('');
-  const [channel, setChannel] = useState('general');
+  const [channel, setChannel] = useState(GENERAL_CHANNEL_ID);
   const [text, setText] = useState('');
   const { busy, error, run, setError } = useAction();
 
@@ -68,13 +74,13 @@ export const ShareToCircleSheet: React.FC<{
     const last = readLast();
     const start = writable.find((circle) => circle.key === last?.key) ?? writable[0];
     setCircleKey(start?.key ?? '');
-    setChannel(start && last?.key === start.key ? last.channel : 'general');
+    setChannel(start && last?.key === start.key ? last.channel : GENERAL_CHANNEL_ID);
     setText(draft.text);
     setError(null);
   }, [draft, writable]);
 
   const circle = writable.find((item) => item.key === circleKey) ?? null;
-  const channelList = channels[circleKey]?.length ? channels[circleKey] : [{ id: 'general', name: 'General', unread: 0 }];
+  const channelList = channels[circleKey]?.length ? channels[circleKey] : [generalChannel()];
   const chosen = channelList.find((item) => item.id === channel) ?? channelList[0];
   const bytes = bytesOf(text);
   const tooLong = bytes > MAX_MESSAGE_TEXT_BYTES;
@@ -119,7 +125,7 @@ export const ShareToCircleSheet: React.FC<{
                 value={circleKey}
                 onChange={(event) => {
                   setCircleKey(event.target.value);
-                  setChannel('general');
+                  setChannel(GENERAL_CHANNEL_ID);
                 }}
               >
                 {writable.map((item) => (

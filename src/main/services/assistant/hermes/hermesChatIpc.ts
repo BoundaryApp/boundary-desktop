@@ -1,9 +1,14 @@
+import type { SkillWriteResolvePayload } from '../../../../shared/skillWrites';
+import { listStagedSkillWrites, resolveStagedSkillWrite } from './hermesSkillWrites';
 import { handle, handleResult } from '../../../ipc';
 import { listHermesMentions, markHermesMentionsSeen } from './hermesMentionIndex';
+import { getSessionCrossings } from './hermesAgentStore';
 import {
+  chatProfile,
   createHermesChat,
   openAgentDm,
   getHermesChatContextBreakdown,
+  listHermesChatTools,
   branchHermesChat,
   deleteHermesFailedChat,
   getHermesChatHistory,
@@ -32,8 +37,10 @@ import {
   listPendingApprovals,
 } from './hermesApprovalIpc';
 import { listParkedCredentialRequests, respondToCredentialRequest } from './hermesCredentialRequests';
+import { listParkedClarifyRequests, respondToClarifyRequest } from './hermesClarifyRequests';
 import { listRunningTurns } from './hermesRunningTurns';
 import type {
+  HermesChatClarifyRespondPayload,
   HermesChatApprovalAckPayload,
   HermesChatApprovalRespondPayload,
   HermesChatCredentialRespondPayload,
@@ -43,14 +50,19 @@ import type {
   HermesRevealProjectFilePayload,
   HermesSaveReplyPayload,
   HermesChatHistoryPayload,
+  HermesChatToolsPayload,
   HermesChatStartPayload,
-  HermesSessionInferencePayload,
-  HermesSessionInferenceSetPayload,
   HermesCreateHermesChatPayload,
-  HermesMoveToProjectPayload,
-  HermesUndoProjectMovePayload,
   HermesOpenAgentDmPayload,
 } from '../../../../shared/types/hermesChat';
+import type {
+  HermesMoveToProjectPayload,
+  HermesUndoProjectMovePayload,
+} from '../../../../shared/types/hermesProjectTypes';
+import type {
+  HermesSessionInferencePayload,
+  HermesSessionInferenceSetPayload,
+} from '../../../../shared/types/inference';
 
 export function registerHermesChatHandlers(): void {
   handleResult('hermes-chat:list-threads', async () => listHermesChatThreads());
@@ -123,6 +135,12 @@ export function registerHermesChatHandlers(): void {
       getSessionInferenceSnapshot(payload.sessionId)
   );
 
+  handleResult('hermes-chat:get-crossings', async (_event, payload: HermesSessionInferencePayload) => {
+    const sessionId = payload?.sessionId?.trim();
+    if (!sessionId) return { success: false, error: 'Missing session.' };
+    return { success: true, crossings: getSessionCrossings(sessionId) };
+  });
+
   handleResult(
     'hermes-chat:set-session-inference',
     async (_event, payload: HermesSessionInferenceSetPayload) =>
@@ -133,6 +151,10 @@ export function registerHermesChatHandlers(): void {
     'hermes-chat:clear-session-inference',
     async (_event, payload: HermesSessionInferencePayload) =>
       clearSessionInferenceOverride(payload.sessionId)
+  );
+
+  handleResult('hermes-chat:list-tools', async (_event, payload: HermesChatToolsPayload) =>
+    listHermesChatTools(payload.sessionId)
   );
 
   handleResult(
@@ -183,9 +205,25 @@ export function registerHermesChatHandlers(): void {
   // Requests still waiting on an answer, so a remounted thread can show them again.
   handle('hermes-chat:credential-pending', async () => listParkedCredentialRequests());
 
+  // An agent's questions (Hermes `clarify`): the answers, and what still waits, so a remounted
+  // thread shows it again. Answers are the person's words: no logging of them here or downstream.
+  handleResult(
+    'hermes-chat:clarify-respond',
+    async (_event, payload: HermesChatClarifyRespondPayload) => respondToClarifyRequest(payload)
+  );
+  handle('hermes-chat:clarify-pending', async () => listParkedClarifyRequests());
+
   // Approvals still waiting on an answer, keyed by chat, so a reopened window can answer them.
   handle('hermes-chat:approval-pending', async (_event, sessionId?: string) =>
     listPendingApprovals(sessionId)
+  );
+
+  // Skill writes Hermes staged for the owner's review (CR 0055).
+  handle('hermes-chat:skill-write-pending', async (_event, sessionId: string) =>
+    listStagedSkillWrites(sessionId, chatProfile(sessionId))
+  );
+  handle('hermes-chat:skill-write-resolve', async (_event, payload: SkillWriteResolvePayload) =>
+    resolveStagedSkillWrite(payload)
   );
 
   handleResult(

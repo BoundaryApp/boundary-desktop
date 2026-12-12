@@ -117,6 +117,8 @@ function logResolved(message: string, runtime: ContainerRuntime): void {
 }
 
 let cachedRuntime: ContainerRuntime | null = null;
+/** Counts resets, so a client built from an earlier runtime can tell it may be out of date. */
+let generation = 0;
 let inflight: Promise<ContainerRuntime> | null = null;
 let lastResolveError: string | null = null;
 let lastSystemDockerProbe: SystemDockerProbe | null = null;
@@ -481,9 +483,15 @@ export async function getContainerRuntime(
  */
 export function resetContainerRuntimeCache(): void {
   cachedRuntime = null;
+  generation += 1;
   if (!inflight) {
     clearRuntimeProvisionProgress();
   }
+}
+
+/** How many times the runtime cache has been reset; see `dockerClient`. */
+export function runtimeGeneration(): number {
+  return generation;
 }
 
 /**

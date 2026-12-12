@@ -1,3 +1,4 @@
+import { PROJECTS_CONTAINER_ROOT } from './assistantStackConstants';
 import { formatTokenCount } from './utils/format';
 
 /**
@@ -35,22 +36,47 @@ export function extractPathsFromToolArgs(
   return uniquePreserveOrder(out);
 }
 
+/**
+ * Where a project appears in the containers, or did: a project's mount, as a path or a list of
+ * paths. A moved folder project lists its own path, then its old `/opt/projects/<slug>`.
+ */
+export type ProjectMountPaths = string | readonly string[] | null | undefined;
+
+/** A project's current container path, then the one it had before it moved (ADR 0080 §9). */
+export function projectContainerPaths(project: {
+  containerPath: string;
+  legacyContainerPath?: string;
+}): string[] {
+  return [project.containerPath, ...(project.legacyContainerPath ? [project.legacyContainerPath] : [])].filter(
+    Boolean
+  );
+}
+
+function mountBases(bases: ProjectMountPaths): string[] {
+  const list = typeof bases === 'string' ? [bases] : (bases ?? []);
+  return list.filter(Boolean).map((base) => base.replace(/\/+$/, ''));
+}
+
 /** Strip a container mount prefix so the UI can show host-relative names. */
 export function toHostRelativePath(
   path: string,
-  containerPath?: string | null
+  containerPath?: ProjectMountPaths
 ): string {
   const trimmed = path.trim();
   if (!trimmed) return trimmed;
-  if (containerPath) {
-    const base = containerPath.replace(/\/+$/, '');
+  for (const base of mountBases(containerPath)) {
     if (trimmed === base) return '.';
     if (trimmed.startsWith(`${base}/`)) {
       return trimmed.slice(base.length + 1);
     }
   }
-  const opt = trimmed.match(/^\/opt\/projects\/[^/]+\/(.+)$/);
-  if (opt?.[1]) return opt[1];
+  // `/opt/projects/<slug>/<rest>` reads as `<rest>`.
+  const prefix = `${PROJECTS_CONTAINER_ROOT}/`;
+  if (trimmed.startsWith(prefix)) {
+    const rest = trimmed.slice(prefix.length);
+    const slash = rest.indexOf('/');
+    if (slash > 0 && slash < rest.length - 1) return rest.slice(slash + 1);
+  }
   return trimmed;
 }
 
@@ -72,15 +98,16 @@ export function writtenPathsOf(
  */
 export function projectRelativePath(
   path: string,
-  containerPath?: string | null
+  containerPath?: ProjectMountPaths
 ): string | null {
-  if (!containerPath) return null;
-  const base = containerPath.replace(/\/+$/, '');
   const trimmed = path.trim();
-  if (!trimmed.startsWith(`${base}/`)) return null;
-  const rel = trimmed.slice(base.length + 1);
-  if (!rel || rel.split('/').some((part) => part === '..')) return null;
-  return rel;
+  for (const base of mountBases(containerPath)) {
+    if (!trimmed.startsWith(`${base}/`)) continue;
+    const rel = trimmed.slice(base.length + 1);
+    if (!rel || rel.split('/').some((part) => part === '..')) return null;
+    return rel;
+  }
+  return null;
 }
 
 export function uniquePreserveOrder(items: string[]): string[] {
@@ -99,7 +126,13 @@ export function formatToolCardMeta(opts: {
   status: 'running' | 'generating' | 'done';
   turn?: number;
   maxTurns?: number;
+  /** Boundary's own words for the call, in place of the verb and tool name. */
+  label?: string;
 }): string {
+  if (opts.label) {
+    if (opts.turn != null && opts.maxTurns != null) return `${opts.label} · turn ${opts.turn} of ${opts.maxTurns}`;
+    return opts.turn != null ? `${opts.label} · turn ${opts.turn}` : opts.label;
+  }
   const verb =
     opts.status === 'done'
       ? 'Ran'

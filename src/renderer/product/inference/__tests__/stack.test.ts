@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { InferenceChainEntry, InferenceStack, InferenceStackEntry } from '../../../../shared/types/inferenceChain';
 import { emptyInferenceProvidersStatus } from '../../../../shared/types/onboarding';
-import { dryRun, entryState, levelRefuses, moveEntry, removeEntry, skipReason, stackChange, storedStack } from '../stack';
+import type { CirclesState } from '../../../../../packages/circles/src/shared/types';
+import type { ChainContext } from '../entries';
+import {
+  dryRun,
+  entryState,
+  levelRefuses,
+  moveEntry,
+  privateCutIndex,
+  removeEntry,
+  skipReason,
+  stackChange,
+  storedStack,
+} from '../stack';
 
 const PEER = { circleId: 'c'.repeat(64), providerId: 'a'.repeat(64) };
 const local: InferenceChainEntry = { slot: 'local' };
@@ -108,5 +120,23 @@ describe('levelRefuses', () => {
     expect(levelRefuses(list, { privacyLocked: true })).toBe('This project is private, so the first model must be Local.');
     expect(levelRefuses(list, { privacyLocked: false })).toBeNull();
     expect(levelRefuses([{ slot: 'peer' }], { privacyLocked: false })).toMatch(/A shared model can follow/);
+  });
+});
+
+describe('privateCutIndex (ADR 0033 §4)', () => {
+  const ctx = (providers: CirclesState['providers'] = {}): ChainContext => ({
+    slots: {},
+    circles: { status: 'running', displayName: 'Ada', snapshot: null, providers, sharing: { models: [], circles: [], paused: false, away: false } } as unknown as CirclesState,
+  });
+
+  it('cuts at the first entry that isn’t private', () => {
+    expect(privateCutIndex([local, cloud, local], ctx())).toBe(1);
+    expect(privateCutIndex([cloud, local], ctx())).toBe(0);
+  });
+
+  it('counts a shared model whose provider is marked private, and is -1 when nothing is cut', () => {
+    expect(privateCutIndex([local, maya], ctx({ [PEER.providerId]: { private: true, trusted: true } }))).toBe(-1);
+    expect(privateCutIndex([local, maya], ctx())).toBe(1);
+    expect(privateCutIndex([], ctx())).toBe(-1);
   });
 });

@@ -19,6 +19,7 @@ import type {
   AssistantStackServiceProgress,
 } from '../../../shared/types/assistantStack';
 import { Button } from '../../components/ui/button';
+import { useCopyText } from '../../components/ui/ownerDocument';
 import { useDismiss, useEscapeToClose } from '../../components/ui/use-dismiss';
 import { Stepper, type StepperStep } from '../../components/ui/stepper';
 import { useRovingRadio } from '../../components/ui/use-roving-radio';
@@ -339,19 +340,18 @@ function useDownloadLine(
 
 /** The error exactly as the stack reported it, for troubleshooting or a bug report. */
 const RawError: React.FC<{ text: string }> = ({ text }) => {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const copyText = useCopyText();
   const copy = useCallback(() => {
-    void navigator.clipboard
-      ?.writeText(text)
-      .then(() => setCopied(true))
-      .catch(() => setCopied(false));
-  }, [text]);
+    void copyText(text).then(setCopied);
+  }, [copyText, text]);
   return (
     <div className="su-raw">
       <pre>{text}</pre>
       <Button type="button" variant="secondary" size="sm" onClick={copy}>
         {copied ? 'Copied' : 'Copy details'}
       </Button>
+      {copied === false ? <p className="text-xs text-danger">Couldn’t copy the details.</p> : null}
     </div>
   );
 };

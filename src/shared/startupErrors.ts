@@ -59,6 +59,25 @@ function addressPoolsBody(message: string): string {
   return `Docker gives each Compose project its own network, and a stopped project keeps its network, so Docker has no addresses left for a new one. ${remove} Or add address pools under default-address-pools in Docker Desktop’s Settings, Docker Engine. Then try again.`;
 }
 
+/** Heads a container's log tail appended to an error. */
+export function containerLogsHeading(service: string): string {
+  return `--- ${service} logs, last lines ---`;
+}
+
+/** Appended log tails, from the first heading on. Their text can name any cause. */
+const CONTAINER_LOG_SECTIONS = /\n\n--- [\w.-]+ logs, last lines ---\n[\s\S]*$/;
+
+/** The first container a timed-out start was still waiting on (composeTimeoutMessage). */
+const STILL_WAITING_ON = /Still waiting on: (.+?) \((?=boundary-)/;
+
+function slowStartBody(message: string): string {
+  const waiting = STILL_WAITING_ON.exec(message)?.[1];
+  if (waiting) {
+    return `${waiting} didn’t report ready before the time limit, so the start stopped. A busy Mac can cause this. Try again, and if it stops at the same place, the details show its last log lines.`;
+  }
+  return 'The first start downloads and builds every tool, and this one ran past the time limit. Try again: finished downloads are kept, so the next start picks up where this one stopped.';
+}
+
 // First match wins, so specific causes come before the wrappers that carry them
 // (a port clash arrives inside "Compose exited with code 1: …").
 const RULES: Rule[] = [
@@ -144,8 +163,7 @@ const RULES: Rule[] = [
     kind: 'slow-start',
     test: /compose timed out/i,
     title: 'Starting your tools took too long',
-    body:
-      'The first start downloads and builds every tool, and this one ran past the time limit. Try again: finished downloads are kept, so the next start picks up where this one stopped.',
+    body: slowStartBody,
   },
   {
     kind: 'setup',
@@ -162,7 +180,7 @@ const RULES: Rule[] = [
 ];
 
 export function describeStartupError(raw: string | null | undefined): StartupErrorDescription {
-  const message = (raw ?? '').trim();
+  const message = (raw ?? '').trim().replace(CONTAINER_LOG_SECTIONS, '');
   const rule = RULES.find((r) => r.test.test(message));
   if (!rule) {
     return {

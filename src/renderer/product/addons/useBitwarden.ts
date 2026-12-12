@@ -1,6 +1,5 @@
 import type { BitwardenAccount, BitwardenOverview } from '../../../shared/types/addons';
-import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
-import { useWhenStackReady } from './addonPageActions';
+import { createOverviewStore } from './addonPageActions';
 import { ADDON_SLUG_RULE } from './addonCopy';
 
 // Bitwarden's connected accounts and the agent's access requests, shared by the detail page,
@@ -9,44 +8,17 @@ import { ADDON_SLUG_RULE } from './addonCopy';
 // when the stack becomes ready, when the page opens, after each connect, disconnect, unlock and
 // lock, and after a chat turn that asked for a login (spec decisions 27 and 30). Nothing polls.
 
-const overview = createIpcStore<BitwardenOverview | null>({
-  initial: null,
-  start: (store) => {
-    try {
-      window.electronAPI.addons.bitwarden.onChanged((next) => store.set(next));
-    } catch {
-      /* no Bitwarden channel in this window; the overview stays empty */
-    }
-    void reloadBitwarden();
-  },
+const overview = createOverviewStore<BitwardenOverview>({
+  name: 'bitwarden',
+  read: () => window.electronAPI.addons.bitwarden.overview(),
+  refresh: () => window.electronAPI.addons.bitwarden.refresh(),
+  onChanged: (listener) => window.electronAPI.addons.bitwarden.onChanged(listener),
 });
 
-/** The last state main read, without asking the stack again. */
-async function reloadBitwarden(): Promise<void> {
-  try {
-    overview.set(await window.electronAPI.addons.bitwarden.overview());
-  } catch {
-    /* keep the last overview */
-  }
-}
-
 /** Reads every account's state and the pending requests from the stack, then shows them. */
-export async function refreshBitwarden(): Promise<void> {
-  try {
-    overview.set(await window.electronAPI.addons.bitwarden.refresh());
-  } catch {
-    /* keep the last overview */
-  }
-}
+export const refreshBitwarden = overview.refresh;
 
-export function useBitwardenOverview(): BitwardenOverview | null {
-  return useIpcStore(overview);
-}
-
-/** Reads the state each time the stack becomes ready, while this stack has the Bitwarden add-on. */
-export function useRefreshBitwardenWhenReady(phase: string, available: boolean): void {
-  useWhenStackReady(phase, available, refreshBitwarden);
-}
+export const useBitwardenOverview = overview.useOverview;
 
 /** The stack's own Vaultwarden account, or a terminal-added `scope: all` one: shown, never changed. */
 export function isTerminalOnly(a: BitwardenAccount): boolean {
@@ -169,15 +141,6 @@ export function disconnectNote(a: BitwardenAccount): string | null {
   if (a.scope === 'all') return 'Added at the terminal with the whole vault. Remove it at the terminal.';
   if (a.state === 'refused' || a.canDisconnect) return null;
   return 'Added at the terminal. Disconnect works after the next make up records it, or remove it at the terminal.';
-}
-
-/** The server's host for a message. */
-export function hostOf(url: string): string {
-  try {
-    return new URL(url).host || url;
-  } catch {
-    return url;
-  }
 }
 
 /**

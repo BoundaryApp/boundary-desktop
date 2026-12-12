@@ -7,7 +7,7 @@ import type { Readable } from 'node:stream';
 import crypto from 'hypercore-crypto';
 import createTestnet from 'hyperdht/testnet.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SERVICES_APP, type ServiceOfferRecord } from '../../shared/serviceOffers';
+import { SERVICES_APP, type ServiceForward, type ServiceOfferRecord } from '../../shared/serviceOffers';
 import { CircleNetwork } from '../circleNetwork';
 import type { CircleRecordChange } from '../networkMessages';
 import type { ServiceRequest } from '../serviceGateway';
@@ -38,6 +38,7 @@ const OFFER: ServiceOfferRecord = { kind: 'twenty', name: 'Workshop CRM', levels
 let testnet: Awaited<ReturnType<typeof createTestnet>>;
 let dir: string;
 let mcp: FakeMcp;
+let sessions: FakeSessionMcp;
 const nets: CircleNetwork[] = [];
 
 async function person(name: string): Promise<Person> {
@@ -97,6 +98,46 @@ async function fakeMcp(): Promise<FakeMcp> {
   };
 }
 
+interface FakeSessionMcp {
+  url: string;
+  seen: Array<{ method: string; session: string | undefined; auth: string | undefined }>;
+  close(): Promise<void>;
+}
+
+/**
+ * Stands in for a server that keeps MCP sessions, as Actual's does: `POST` answers with an
+ * `Mcp-Session-Id`, `GET` opens an event stream that stays open, and `DELETE` ends the session.
+ */
+async function fakeSessionMcp(): Promise<FakeSessionMcp> {
+  const seen: FakeSessionMcp['seen'] = [];
+  const server = http.createServer((req, res) => {
+    const session = typeof req.headers['mcp-session-id'] === 'string' ? req.headers['mcp-session-id'] : undefined;
+    seen.push({ method: req.method ?? '', session, auth: req.headers.authorization });
+    req.resume();
+    req.on('end', () => {
+      if (req.method === 'POST') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Mcp-Session-Id': 'session-1', 'X-Other': 'kept-home' });
+        res.end('{"jsonrpc":"2.0","id":1,"result":{}}');
+      } else if (req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.write(': open\n\n');
+      } else {
+        res.writeHead(200).end();
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/budget/mcp`,
+    seen,
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}
+
 async function readAll(body: Readable): Promise<string> {
   let text = '';
   for await (const chunk of body) text += (chunk as Buffer).toString('utf8');
@@ -107,11 +148,13 @@ beforeAll(async () => {
   testnet = await createTestnet(4);
   dir = await mkdtemp(path.join(tmpdir(), 'boundary-circles-services-'));
   mcp = await fakeMcp();
+  sessions = await fakeSessionMcp();
 });
 
 afterAll(async () => {
   for (const net of nets) await net.close();
   await mcp.close();
+  await sessions.close();
   await testnet.destroy();
   await rm(dir, { recursive: true, force: true });
 });
@@ -195,5 +238,56 @@ describe('a shared service over a local DHT', () => {
     const revoked = await bo.net.requestService(key, ada.identity, call());
     expect(revoked.status).toBe(403);
     await readAll(revoked.body);
+  });
+
+  describe('under a session-keeping server’s forward rules', () => {
+    const BUDGET = 'twenty.budget';
+    const FORWARD: ServiceForward = {
+      methods: ['POST', 'GET', 'DELETE'],
+      path: '',
+      query: [],
+      headers: { request: ['mcp-session-id'], response: ['mcp-session-id'] },
+    };
+
+    it('passes the session id back on POST, holds a GET stream open, and ends the session with DELETE', async () => {
+      await ada.net.setRecord(key, SERVICES_APP, 'member', BUDGET, { ...OFFER, forward: FORWARD });
+      await ada.until(() => ada.records.some((r) => r.app === SERVICES_APP && r.key === BUDGET));
+      ada.net.setServiceSharing({
+        upstreams: { [BUDGET]: { mcpUrl: sessions.url, forward: FORWARD } },
+        grants: [{ circle: key, service: BUDGET, identity: bo.identity, read: 'budget-token' }],
+      });
+
+      const init = await bo.net.requestService(key, ada.identity, call({ service: BUDGET }));
+      expect(init.status).toBe(200);
+      expect(init.headers).toEqual({ 'mcp-session-id': 'session-1' });
+      await readAll(init.body);
+
+      const stop = new AbortController();
+      const stream = await bo.net.requestService(
+        key,
+        ada.identity,
+        call({ service: BUDGET, method: 'GET', body: undefined, accept: 'text/event-stream', headers: { 'mcp-session-id': 'session-1' } }),
+        stop.signal
+      );
+      expect(stream.status).toBe(200);
+      const first = await new Promise<string>((resolve) => stream.body.once('data', (chunk: Buffer) => resolve(chunk.toString('utf8'))));
+      expect(first).toBe(': open\n\n');
+      stream.body.on('error', () => undefined);
+      stop.abort();
+
+      const ended = await bo.net.requestService(
+        key,
+        ada.identity,
+        call({ service: BUDGET, method: 'DELETE', body: undefined, headers: { 'mcp-session-id': 'session-1' } })
+      );
+      expect(ended.status).toBe(200);
+      await readAll(ended.body);
+
+      expect(sessions.seen).toEqual([
+        { method: 'POST', session: undefined, auth: 'Bearer budget-token' },
+        { method: 'GET', session: 'session-1', auth: 'Bearer budget-token' },
+        { method: 'DELETE', session: 'session-1', auth: 'Bearer budget-token' },
+      ]);
+    });
   });
 });

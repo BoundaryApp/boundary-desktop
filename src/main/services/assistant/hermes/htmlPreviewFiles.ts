@@ -5,15 +5,14 @@ import type {
   HermesHtmlPreviewPayload,
   HermesHtmlPreviewResult,
 } from '../../../../shared/types/hermesChat';
-import {
-  PREVIEW_MAX_BYTES,
-  PROJECTS_CONTAINER_ROOT,
-  isPreviewablePath,
-} from '../../../../shared/htmlPreview';
+import { PROJECTS_CONTAINER_ROOT } from '../../../../shared/assistantStackConstants';
+import { PREVIEW_MAX_BYTES, isPreviewablePath } from '../../../../shared/htmlPreview';
 import { isPathUnder } from '../../hostPaths';
 import { resolveAssistantUserContentRoot } from '../assistantPaths';
 import { resolveActiveAssistantRoot } from '../resolveAssistantRoot';
 import { listStoredHermesProjects } from './hermesProjectStore';
+import { projectContainerPaths } from '../../../../shared/hermesToolPaths';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import { stackCapabilityRefusal } from '../../stackHost/capabilities';
 
 /**
@@ -32,18 +31,29 @@ export interface PreviewRoots {
 const TOO_LARGE = 'That page is larger than 2 MB.';
 const OUTSIDE = 'That file is outside the folders Boundary can open.';
 
-function defaultRoots(): PreviewRoots {
+/**
+ * The roots for these projects: each folder project at its container path and, once it has
+ * moved to its own path, at its old `/opt/projects/<slug>` too (ADR 0080 §9).
+ */
+export function defaultPreviewRootsFor(
+  projectsRoot: string,
+  projects: readonly HermesProjectRecord[],
+): PreviewRoots {
   return {
-    projectsRoot: path.join(
-      resolveAssistantUserContentRoot(resolveActiveAssistantRoot()),
-      'projects',
-    ),
-    hostFolders: listStoredHermesProjects().flatMap((project) =>
-      project.kind === 'host-folder' && project.containerPath
-        ? [{ containerPath: project.containerPath, hostPath: project.hostPath }]
+    projectsRoot,
+    hostFolders: projects.flatMap((project) =>
+      project.kind === 'host-folder'
+        ? projectContainerPaths(project).map((containerPath) => ({ containerPath, hostPath: project.hostPath }))
         : [],
     ),
   };
+}
+
+function defaultRoots(): PreviewRoots {
+  return defaultPreviewRootsFor(
+    path.join(resolveAssistantUserContentRoot(resolveActiveAssistantRoot()), 'projects'),
+    listStoredHermesProjects(),
+  );
 }
 
 /**

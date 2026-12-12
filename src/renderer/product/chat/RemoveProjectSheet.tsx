@@ -1,16 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { abbreviateHome } from '../../../shared/utils/format';
 import type {
   HermesProjectRecord,
   HermesProjectRemoveInspect,
   HermesProjectRemoveResult,
-} from '../../../shared/types/hermesChat';
+} from '../../../shared/types/hermesProjectTypes';
 import type { CodingAgentBusy } from '../../../shared/types/codingFolders';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
 import { Callout } from '../../components/ui/alert';
 import { TypedNameField } from './TypedNameField';
-import { displayHostPath } from './chatTelemetryFormat';
-import { contentsLine, formatWhen } from './folderContents';
+import { unsharedCommits } from './folderContents';
+import { FolderFacts, UnsharedCommitsRisk } from './FolderFacts';
 
 /**
  * Remove project… (ADR 0067). A folder project is forgotten and its folder stays; a
@@ -59,7 +60,7 @@ export const RemoveProjectSheet: React.FC<RemoveProjectSheetProps> = ({
   const name = facts?.name || project.name;
   const nameOk = !facts?.requiresTypedName || typed.trim() === name;
   const canRemove = Boolean(facts?.success) && !facts?.refusal && nameOk && !action.busy;
-  const unshared = (facts?.unpushed ?? 0) > 0 && !facts?.onlyStartCommit;
+  const unshared = unsharedCommits(facts);
 
   const remove = async () => {
     if (!canRemove) return;
@@ -115,32 +116,10 @@ export const RemoveProjectSheet: React.FC<RemoveProjectSheetProps> = ({
         <>
           {made ? (
             <>
-              <dl className="wb-inv">
-                <div>
-                  <dt>Folder</dt>
-                  <dd className="mono">{displayHostPath(facts.hostPath)}</dd>
-                </div>
-                <div>
-                  <dt>Contents</dt>
-                  <dd>{contentsLine(facts)}</dd>
-                </div>
-                <div>
-                  <dt>Last changed</dt>
-                  <dd>{formatWhen(facts.lastChanged)}</dd>
-                </div>
-              </dl>
+              <FolderFacts facts={facts} hostPath={facts.hostPath} />
               {unshared ? (
                 <ul className="wb-risk">
-                  <li className="is-bad">
-                    <span aria-hidden="true">!</span>
-                    <span>
-                      <b>
-                        {facts.unpushed}{' '}
-                        {facts.unpushed === 1 ? 'commit exists' : 'commits exist'} only on this
-                        Mac.
-                      </b>
-                    </span>
-                  </li>
+                  <UnsharedCommitsRisk count={facts.unpushed ?? 0} />
                 </ul>
               ) : null}
               <p className="wb-sheet-help">
@@ -150,7 +129,7 @@ export const RemoveProjectSheet: React.FC<RemoveProjectSheetProps> = ({
             </>
           ) : (
             <p className="wb-sheet-help">
-              <span className="mono">{displayHostPath(facts.hostPath)}</span> stays where it is.
+              <span className="mono">{abbreviateHome(facts.hostPath)}</span> stays where it is.
               The agent can no longer read or change it.
             </p>
           )}

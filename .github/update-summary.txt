@@ -1,1 +1,1 @@
-First build with in-app updates.
+Fixes and improvements. See What's new after the update for details.

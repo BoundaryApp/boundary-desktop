@@ -1,7 +1,8 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AgentProfile, ChannelRecord } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import { InspectorToggleProvider, type InspectorToggleState } from '../InspectorToggle';
 import { ThreadHead, type ThreadHeadProps } from '../ThreadHead';
 

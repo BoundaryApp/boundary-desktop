@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { AssistantServicesScreen } from '../../AssistantServicesScreen';
 import { AddonStore, type StorePage } from '../AddonStore';
 import { startAddonInstall } from '../useAddons';
+import { openStorePage, resetStoreRequests } from '../storeNavigation';
 import { replied } from '../../../__tests__/mockReplies';
 import {
   actualListing,
@@ -15,6 +16,7 @@ import {
   n8nListing,
   snapshot,
   stubAddons,
+  vikunjaListing,
 } from './addonFixtures';
 import { buildAssistantUiServiceCards } from '../../../../shared/assistantUiServices';
 import type { AssistantUiServiceCard } from '../../../../shared/types/assistantStack';
@@ -95,6 +97,24 @@ describe('store cards', () => {
     fireEvent.click(screen.getByRole('button', { name: /Work & CRM/ }));
     expect(within(await card('Twenty CRM')).getByText('Installing')).toBeTruthy();
     expect(within(await card('Twenty CRM')).getByRole('status').textContent).toBe('0%');
+  });
+
+  it('asks how to use Todo lists on a stack with list stores', async () => {
+    stubAddons([vikunjaListing(false, false, { listStores: true })]);
+    render(<Store start={{ view: 'category', category: 'work' }} />);
+    fireEvent.click(within(await card('Todo lists')).getByRole('button', { name: 'Get Todo lists' }));
+    const choice = await screen.findByRole('dialog', { name: 'Get Todo lists' });
+    expect(within(choice).getByText(/Agents use a Vikunja you already run/)).toBeTruthy();
+    fireEvent.click(within(choice).getByRole('button', { name: /^Connect one you already use/ }));
+    expect(await screen.findByRole('dialog', { name: 'Connect a list store' })).toBeTruthy();
+  });
+
+  it('opens Todo lists’ page from Get on a stack without list stores', async () => {
+    stubAddons([vikunjaListing(false)]);
+    render(<Store start={{ view: 'category', category: 'work' }} />);
+    fireEvent.click(within(await card('Todo lists')).getByRole('button', { name: 'Get Todo lists' }));
+    expect(await screen.findByRole('heading', { name: 'Todo lists you and your agents share' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Get Todo lists' })).toBeNull();
   });
 
   it('asks how to use Twenty before anything else, with neither way picked', async () => {
@@ -182,6 +202,25 @@ describe('store cards', () => {
     await vi.waitFor(() => expect(addons.twenty.open).toHaveBeenCalled());
   });
 
+  it('drops a failed Open’s line when the page changes or a later Open works', async () => {
+    const addons = stubAddons([listing({}, true)], { workspaces: [localWorkspace()] });
+    addons.twenty.open.mockResolvedValue({ success: false, error: 'Twenty didn’t answer.' });
+    render(<Store start={{ view: 'category', category: 'work' }} />);
+    fireEvent.click(within(await card('Twenty CRM')).getByRole('button', { name: 'Open Twenty CRM' }));
+    expect(await screen.findByText('Twenty didn’t answer.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Discover' }));
+    await screen.findByRole('heading', { name: 'Discover' });
+    expect(screen.queryByText('Twenty didn’t answer.')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Work & CRM/ }));
+    fireEvent.click(within(await card('Twenty CRM')).getByRole('button', { name: 'Open Twenty CRM' }));
+    expect(await screen.findByText('Twenty didn’t answer.')).toBeTruthy();
+    addons.twenty.open.mockResolvedValue({ success: true });
+    fireEvent.click(within(await card('Twenty CRM')).getByRole('button', { name: 'Open Twenty CRM' }));
+    await vi.waitFor(() => expect(screen.queryByText('Twenty didn’t answer.')).toBeNull());
+    expect(addons.twenty.open).toHaveBeenCalledTimes(3);
+  });
+
   it('leaves Enter and Space on the card’s action to the action, and opens the page from the card itself', async () => {
     stubAddons([listing()]);
     render(<Store start={{ view: 'category', category: 'work' }} />);
@@ -259,6 +298,15 @@ describe('restart bar', () => {
     expect(addons.restart).toHaveBeenCalledWith('twenty');
   });
 
+  it('says why when the restart is refused', async () => {
+    const addons = stubAddons([listing()], { current: snapshot('restart', 'waiting') });
+    addons.restart.mockResolvedValueOnce({ success: false, error: 'Another add-on change is running.' });
+    render(<Store />);
+    const bar = await screen.findByRole('status', { name: 'Restart the assistant to finish' });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Restart assistant' }));
+    expect(await within(bar).findByText('Another add-on change is running.')).toBeTruthy();
+  });
+
   it('offers to wait while agent work runs', async () => {
     const work = [{ id: 'task:1', kind: 'coding' as const, title: 'Inbox cleanup', detail: 'Coding task' }];
     stubAddons([listing()], { current: snapshot('restart', 'waiting'), work });
@@ -312,6 +360,58 @@ describe('n8n and LightRAG', () => {
     expect(openUrl).toHaveBeenCalledWith(expect.stringContaining(':7474'));
     expect(screen.getByRole('button', { name: 'Turn off' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Remove and delete data' })).toBeNull();
+  });
+});
+
+describe('data-addon', () => {
+  it('cards, Installed rows and the detail page carry data-addon', async () => {
+    stubAddons([listing({}, true), n8nListing(true)], { workspaces: [localWorkspace()] });
+    const { container, unmount } = render(<Store />);
+    await card('n8n');
+    expect(container.querySelector('[data-part="card"][data-addon="n8n"] [data-part="state"]')?.textContent).toBe('Installed');
+    unmount();
+    const installed = render(<Store start={{ view: 'installed' }} />);
+    await screen.findByRole('list', { name: 'Installed add-ons' });
+    const row = installed.container.querySelector('[data-part="row"][data-addon="n8n"]');
+    expect(row?.getAttribute('data-state')).toBe('on');
+    expect(row?.getAttribute('data-memory')).toBe('1');
+    installed.unmount();
+    const detail = render(<Store start={{ view: 'detail', id: 'n8n' }} />);
+    await screen.findByRole('button', { name: 'Turn off' });
+    expect(detail.container.querySelector('[data-part="detail"][data-addon="n8n"]')).not.toBeNull();
+  });
+
+  it('carries data-addon on a Services tile', async () => {
+    stubAddons([listing({}, true)], { workspaces: [localWorkspace()] });
+    stubElectronAPI({ calendars: { list: async () => ({ success: true, accounts: [] as never[] }), onChanged: () => () => {} } });
+    const { container } = render(<AssistantServicesScreen />);
+    await screen.findByRole('button', { name: 'Twenty CRM' });
+    expect(container.querySelector('[data-part="tile"][data-addon="twenty"]')).not.toBeNull();
+  });
+});
+
+describe('openStorePage', () => {
+  afterEach(() => resetStoreRequests());
+  const calendars = { list: async () => ({ success: true, accounts: [] as never[] }), onChanged: () => () => {} };
+
+  it('opens the store page and null returns to Services home', async () => {
+    stubAddons([listing({}, true)], { workspaces: [localWorkspace()] });
+    stubElectronAPI({ calendars });
+    render(<AssistantServicesScreen />);
+    await screen.findByRole('button', { name: 'Twenty CRM' });
+    act(() => openStorePage({ view: 'installed' }));
+    expect(await screen.findByRole('list', { name: 'Installed add-ons' })).toBeTruthy();
+    act(() => openStorePage(null));
+    expect(await screen.findByRole('button', { name: 'Twenty CRM' })).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Installed add-ons' })).toBeNull();
+  });
+
+  it('shows a page asked for before the screen mounted', async () => {
+    stubAddons([listing({}, true)], { workspaces: [localWorkspace()] });
+    stubElectronAPI({ calendars });
+    openStorePage({ view: 'discover' });
+    render(<AssistantServicesScreen />);
+    expect(await screen.findByRole('navigation', { name: 'Add-on pages' })).toBeTruthy();
   });
 });
 

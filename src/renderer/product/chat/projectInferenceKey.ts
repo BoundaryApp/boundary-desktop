@@ -1,4 +1,4 @@
-import type { HermesProjectRecord } from '../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 
 /**
  * Fingerprint of the active project's pin, for `useSessionInference`: every pin field that

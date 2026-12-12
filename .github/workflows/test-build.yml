@@ -49,6 +49,10 @@ jobs:
 
       - name: Type check
         run: bun run type-check
+        env:
+          # tsc on tsconfig.test.json uses about 2.4 GB. At the runner's default ~2 GB heap it
+          # aborts with "JavaScript heap out of memory", on some runs and not others.
+          NODE_OPTIONS: --max-old-space-size=4096
 
       - name: Python for embedded-program tests
         if: matrix.os != 'windows-latest'
@@ -97,6 +101,12 @@ jobs:
       - name: Stack archive checksum
         if: matrix.os != 'windows-latest'
         run: bun run check:stack-archive
+
+      # Unit tests that only read source files (CSS layers, hand-written controls). They also run
+      # in the unit tests; here they fail in seconds as part of `check:static`.
+      - name: Source scans
+        if: matrix.os != 'windows-latest'
+        run: bun run check:scans
 
       - name: Calendar helper tests (macOS)
         if: matrix.os == 'macos-latest'

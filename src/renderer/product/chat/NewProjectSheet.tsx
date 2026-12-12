@@ -1,10 +1,10 @@
 import React, { useEffect, useId, useState } from 'react';
+import { abbreviateHome } from '../../../shared/utils/format';
 import type { CodingAgentBusy, CodingFolderInspect } from '../../../shared/types/codingFolders';
 import type { ProjectCreateStep, ProjectCreateWhenBusy } from '../../../shared/types/projectCreate';
 import { Callout } from '../../components/ui/alert';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { StepListRow } from '../../components/ui/step-list';
-import { displayHostPath } from './chatTelemetryFormat';
 import { CodingBusyButtons, CodingBusyWarning } from './CodingBusyChoice';
 import { stepDetail, stepLook, stepName, stepRight } from './useProjectCreateSteps';
 import { APP_NAME } from '../../../shared/buildIdentity';
@@ -12,6 +12,8 @@ import { Button } from '../../components/ui/button';
 import { ChoiceRow } from '../../components/ui/choice-row';
 import { Switch } from '../../components/ui/switch';
 import { Input } from '../../components/ui/input';
+import { useCopyText } from '../../components/ui/ownerDocument';
+import { CODING_COPY } from './codingCopy';
 
 /**
  * Confirm a project made from a folder (0005), with the coding switch from ADR 0028 §12:
@@ -44,10 +46,6 @@ export function defaultCodingOn(folder: CodingFolderInspect | null, managed: boo
   return Boolean(managed && folder?.isGit && !folder.refuseMessage);
 }
 
-function copyText(text: string): void {
-  void navigator.clipboard?.writeText(text).catch((): void => undefined);
-}
-
 export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
   folder,
   managed,
@@ -65,6 +63,9 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
   const [coding, setCoding] = useState(false);
   // What the last Create sent, for Try again.
   const [sent, setSent] = useState<NewProjectInput | null>(null);
+  const copyText = useCopyText();
+  const [copyFailed, setCopyFailed] = useState(false);
+  useEffect(() => setCopyFailed(false), [error]);
 
   useEffect(() => {
     if (!folder?.hostPath) return;
@@ -109,7 +110,7 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
               <Button variant="secondary" block type="button" onClick={onCancel}>
                 Cancel
               </Button>
-              <Button variant="secondary" block type="button" onClick={() => copyText(error ?? '')}>
+              <Button variant="secondary" block type="button" onClick={() => void copyText(error ?? '').then((done) => setCopyFailed(!done))}>
                 Copy details
               </Button>
               <Button
@@ -130,7 +131,7 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
       >
         <div className="wb-field">
           <span>Folder</span>
-          <div className="wb-field-static mono">{displayHostPath(folder.hostPath)}</div>
+          <div className="wb-field-static mono">{abbreviateHome(folder.hostPath)}</div>
         </div>
         <ol aria-label="Create steps" className="flex flex-col">
           {steps.map((step) => (
@@ -152,6 +153,7 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
         {failed ? (
           <p className="wb-sheet-help">The project wasn’t saved.</p>
         ) : null}
+        {failed && copyFailed ? <p className="wb-sheet-error">Couldn’t copy the details.</p> : null}
       </Sheet>
     );
   }
@@ -192,7 +194,7 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
             onConfirm={submit}
           >
             {canCode && coding ? (
-              <span className="wb-sheet-note">Restarts the coding agent</span>
+              <span className="wb-sheet-note">{CODING_COPY.restart}</span>
             ) : null}
           </SheetConfirmActions>
         )
@@ -212,7 +214,7 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
       </label>
       <div className="wb-field">
         <span>Folder</span>
-        <div className="wb-field-static mono">{displayHostPath(folder.hostPath)}</div>
+        <div className="wb-field-static mono">{abbreviateHome(folder.hostPath)}</div>
       </div>
       <ChoiceRow
         variant="card"
@@ -235,8 +237,8 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
             : folder.refuseMessage
               ? folder.refuseMessage
               : folder.isGit
-                ? 'On because this is a git repo. It can edit files and run commands without asking. You can turn it off from the Project tab.'
-                : 'Off because this isn’t a git repo, so changes couldn’t be rolled back. It can edit files and run commands without asking.'
+                ? `On because this is a git repo. ${CODING_COPY.summary} You can turn it off from the Project tab.`
+                : `Off because this isn’t a git repo, so changes couldn’t be rolled back. ${CODING_COPY.summary}`
         }
       />
       {codingBusy?.busy && canCode && coding ? (

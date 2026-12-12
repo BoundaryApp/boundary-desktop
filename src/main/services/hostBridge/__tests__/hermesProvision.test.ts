@@ -4,16 +4,16 @@ import path from 'node:path';
 import { localStackFiles } from '../../stackHost/localStackHost';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  hermesProfileEnvPath,
   hostBridgeCdpUrl,
   profileGetsBoundaryBrowser,
   hostBridgeHermesConfigSets,
   isBoundaryCdpUrl,
   toolCatalogFingerprint,
-  removeEnvValuesFromProfiles,
-  writeEnvValuesToProfiles,
   writeHostBridgeTokensToProfiles,
 } from '../hermesProvision';
+import { hermesDataPath, hermesProfileEnvRel } from '../../assistant/hermes/hermesProfilePaths';
+
+const hermesProfileEnvPath = (dataRoot: string, profile: string) => hermesDataPath(dataRoot, hermesProfileEnvRel(profile));
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -82,38 +82,5 @@ describe('browser.cdp_url', () => {
     for (const profile of ['', 'browser', 'orchestrator', 'researcher']) {
       expect(profileGetsBoundaryBrowser(profile)).toBe(true);
     }
-  });
-});
-
-describe('writeEnvValuesToProfiles', () => {
-  it('writes into existing profiles only, and reports no change the second time', async () => {
-    const stackRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-env-'));
-    dirs.push(stackRoot);
-    const dataRoot = path.join(stackRoot, 'data');
-    const files = localStackFiles({ stackRoot, userContentRoot: () => dataRoot });
-    fs.mkdirSync(path.join(dataRoot, 'hermes', 'profiles', 'hob'), { recursive: true });
-    fs.writeFileSync(hermesProfileEnvPath(dataRoot, 'hob'), 'BOUNDARY_BRIDGE_TOKEN=m\nTODOS_KEY=old\n');
-
-    const first = await writeEnvValuesToProfiles(files, ['hob', 'gone'], { TODOS_KEY: 'rw' });
-    expect(first).toEqual({ changed: true });
-    expect(fs.readFileSync(hermesProfileEnvPath(dataRoot, 'hob'), 'utf8')).toBe('BOUNDARY_BRIDGE_TOKEN=m\nTODOS_KEY=rw\n');
-    expect(fs.existsSync(path.join(dataRoot, 'hermes', 'profiles', 'gone'))).toBe(false);
-
-    expect(await writeEnvValuesToProfiles(files, ['hob'], { TODOS_KEY: 'rw' })).toEqual({ changed: false });
-    expect(await writeEnvValuesToProfiles(files, ['hob'], {})).toEqual({ changed: false });
-  });
-});
-
-describe('removeEnvValuesFromProfiles', () => {
-  it('drops only the named keys, and reports no change when none are set', async () => {
-    const stackRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-env-drop-'));
-    dirs.push(stackRoot);
-    const dataRoot = path.join(stackRoot, 'data');
-    const files = localStackFiles({ stackRoot, userContentRoot: () => dataRoot });
-    fs.mkdirSync(path.join(dataRoot, 'hermes', 'profiles', 'hob'), { recursive: true });
-    fs.writeFileSync(hermesProfileEnvPath(dataRoot, 'hob'), 'BOUNDARY_BRIDGE_TOKEN=m\nTODOS_KEY=rw\n');
-    expect(await removeEnvValuesFromProfiles(files, ['hob', 'gone'], ['TODOS_KEY'])).toEqual({ changed: true });
-    expect(fs.readFileSync(hermesProfileEnvPath(dataRoot, 'hob'), 'utf8')).toBe('BOUNDARY_BRIDGE_TOKEN=m\n');
-    expect(await removeEnvValuesFromProfiles(files, ['hob'], ['TODOS_KEY'])).toEqual({ changed: false });
   });
 });

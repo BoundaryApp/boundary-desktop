@@ -16,12 +16,23 @@ import { createStartupNotifier } from './startupNotice';
 import { clearStackUpgradeResult, readStackUpgradeResult, removeStackUpgradeNeed } from './provisionSovereignStack';
 import { runExclusive } from '../addons/addonLock';
 import { rekeyLocalTwentyOnStack } from '../addons/twentyCrmInit';
+import { replaceLocalVaultCaOnStack } from '../addons/bitwardenLocalCa';
 import { onCallbackStateChange } from '../stackHost/callbackState';
 import { getStackCapabilities } from '../stackHost/capabilities';
 import { readStackOwnModel } from './stackOwnModel';
-import { TWENTY_CRM_INIT_NEED, type AssistantStackLifecycleSnapshot } from '../../../shared/types/assistantStack';
+import {
+  BITWARDEN_LOCAL_CA_NEED,
+  TWENTY_CRM_INIT_NEED,
+  type AssistantStackLifecycleSnapshot,
+} from '../../../shared/types/assistantStack';
 
 const noticeStartup = createStartupNotifier();
+
+/** Upgrade `needs_user` ids Boundary acts on; a result with `reason` keeps the entry. */
+const UPGRADE_NEED_ACTIONS: Record<string, () => Promise<{ reason: string; message: string } | { ok: true }>> = {
+  [TWENTY_CRM_INIT_NEED]: rekeyLocalTwentyOnStack,
+  [BITWARDEN_LOCAL_CA_NEED]: replaceLocalVaultCaOnStack,
+};
 
 function broadcastLifecycle(snapshot: AssistantStackLifecycleSnapshot): void {
   noticeStartup(snapshot);
@@ -53,11 +64,12 @@ export function registerAssistantStackHandlers(): void {
   handle('assistant-stack:get-upgrade-result', async () => readStackUpgradeResult());
   handle('assistant-stack:dismiss-upgrade-result', async () => clearStackUpgradeResult());
   handle('assistant-stack:reconnect-now', async () => reconnectStackHostNow());
-  // The one needs-you entry Boundary can do itself. It runs under the add-on lock, since it
-  // runs crm.sh and reloads Hermes as add-on changes do.
+  // The needs-you entries Boundary can do itself. They run under the add-on lock, since they
+  // run add-on scripts or restart add-on services as add-on changes do.
   handleResult('assistant-stack:resolve-upgrade-need', async (_event, id) => {
-    if (id !== TWENTY_CRM_INIT_NEED) return { success: false, error: `Boundary can’t do “${id}” for you.` };
-    const outcome = await runExclusive(rekeyLocalTwentyOnStack);
+    const resolve = UPGRADE_NEED_ACTIONS[id];
+    if (!resolve) return { success: false, error: `Boundary can’t do “${id}” for you.` };
+    const outcome = await runExclusive(resolve);
     if ('reason' in outcome) return { success: false, error: outcome.message };
     return { success: true, result: removeStackUpgradeNeed(id) };
   });

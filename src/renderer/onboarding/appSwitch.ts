@@ -2,6 +2,7 @@ import type { InferenceChainEntry } from '../../shared/types/inferenceChain';
 import type { AppSwitchEvent, AppSwitchResult } from '../../shared/types/onboarding';
 import { createIpcStore, useIpcStore } from '../lib/ipcStore';
 import { takeInferenceStatus } from './inferenceStatus';
+import { errorText } from '../../shared/utils/errorText';
 
 // Set while Cancel is on its way to main: a stage already sent mustn't bring the target back.
 let cancelling = false;
@@ -79,6 +80,6 @@ export async function runAppSwitch(
     return { ...done, error: null, deferred: Boolean(result.deferred) };
   } catch (err) {
     endAppSwitch();
-    return { error: err instanceof Error ? err.message : fallbackError, cancelled: false, deferred: false };
+    return { error: errorText(err, fallbackError), cancelled: false, deferred: false };
   }
 }

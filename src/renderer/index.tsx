@@ -9,6 +9,7 @@ import '@fontsource/ibm-plex-mono/latin-400-italic.css'
 import '../index.css'
 import { initTheme } from './theme'
 import { initReplyText } from './replyText'
+import { startRendererCrashReports } from './crashReports'
 
 // Product chrome uses inset macOS traffic lights; CSS reserves room for them.
 if (navigator.userAgent.includes('Macintosh')) {
@@ -17,6 +18,7 @@ if (navigator.userAgent.includes('Macintosh')) {
 
 initTheme()
 initReplyText()
+void startRendererCrashReports(window.electronAPI?.crashReports, () => import('@sentry/electron/renderer'))
 
 void import('./product/mount')
   .then((m) => m.mount())

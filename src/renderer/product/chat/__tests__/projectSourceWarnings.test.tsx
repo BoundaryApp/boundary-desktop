@@ -4,7 +4,7 @@ import type {
   HermesProjectRecord,
   HermesProjectSourcesInspect,
   HermesSourceRow,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesProjectTypes';
 import {
   projectSourceWarnings,
   resetKeptWritableForTests,

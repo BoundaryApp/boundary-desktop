@@ -1,6 +1,6 @@
 import { Notification, type BrowserWindow, type NotificationConstructorOptions } from 'electron';
 import { persistDebugLog, serializeError } from '../persistDebugLog';
-import { showMainWindow } from './windows';
+import { getMainWindow, showMainWindow } from './windows';
 
 /** Held until closed: an unreferenced Notification can be collected before macOS shows it. */
 const liveNotifications = new Set<Notification>();
@@ -36,11 +36,15 @@ export function showWindowNotification(
   const { notification, release } = heldNotification({ title: notice.title, body: notice.body });
   notification.once('click', () => {
     release();
+    // Metadata only, so a click can be traced: whether the window was open or had to be re-created.
+    const window = getMainWindow() ? 'open' : 'created';
     showMainWindow()
       .then((win) => {
+        const loading = win?.webContents.isLoading() ?? false;
+        persistDebugLog('notifications', 'notification clicked', { window, shown: win !== undefined, loading });
         if (!win || !onClick) return;
         // A re-opened window has no page yet to receive what onClick sends.
-        if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => onClick(win));
+        if (loading) win.webContents.once('did-finish-load', () => onClick(win));
         else onClick(win);
       })
       .catch((error: unknown) => {

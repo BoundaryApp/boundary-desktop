@@ -30,6 +30,7 @@ import {
 } from '../hermesGatewaySession';
 import { listParkedApprovals, respondToParkedApproval } from '../hermesApprovals';
 import { listParkedCredentialRequests, respondToCredentialRequest } from '../hermesCredentialRequests';
+import { listParkedClarifyRequests, respondToClarifyRequest } from '../hermesClarifyRequests';
 import { beginRunningTurn, resetRunningTurnsForTests } from '../hermesRunningTurns';
 
 const realWS = globalThis.WebSocket;
@@ -262,7 +263,105 @@ describe('parked requests across a dropped socket (G07-4)', () => {
     expect(listParkedCredentialRequests()).toEqual([]);
   });
 
-  it('answers a vault.create_login card over the socket that asked', async () => {
+  it('tells windows each approval Stop cleared: live ones by request.cancel, replayed ones by approval.cancelled', async () => {
+    const gw = newSession();
+    const cleared: string[] = [];
+    gw.setApprovalNotifier(() => undefined, (id, reason) => cleared.push(`${id}:${reason}`));
+    await run(gw.ensureConnected());
+    const ws = FakeWS.latest;
+    ws.serverRequest('srv-1', 'approval', { session_id: 's1', request_id: 'a1' });
+    FakeWS.results['approval.pending'] = { approvals: [{ request_id: 'a2', session_id: 's1' }] };
+    await run(gw.replayPendingApprovals(['s1']));
+    await tick();
+    expect(listParkedApprovals().map((a) => a.rpcRequestId)).toEqual(['srv-1', 'pending:a2']);
+
+    // What Hermes's session.interrupt sends: the broadcast first, then a withdrawal per open request.
+    ws.serverEvent({
+      type: 'approval.cancelled',
+      payload: { session_id: 's1', stored_session_id: 'stored-1', reason: 'interrupt', request_ids: ['a1', 'a2'] },
+    });
+    ws.serverEvent({ type: 'request.cancel', payload: { id: 'srv-1', method: 'approval', reason: 'interrupted' } });
+    await tick();
+
+    expect(listParkedApprovals()).toEqual([]);
+    expect(cleared.sort()).toEqual(['pending:a2:cancelled', 'srv-1:cancelled']);
+    const res = await run(respondToParkedApproval({ rpcRequestId: 'srv-1', choice: 'once' }));
+    expect(res.errorCode).toBe('not-pending');
+  });
+
+  it('denies the stopped session\'s parked approvals itself when session.interrupt fails', async () => {
+    const gw = newSession();
+    const cleared: string[] = [];
+    gw.setApprovalNotifier(() => undefined, (id, reason) => cleared.push(`${id}:${reason}`));
+    await run(gw.ensureConnected());
+    const ws = FakeWS.latest;
+    ws.serverRequest('srv-1', 'approval', { session_id: 's1', request_id: 'a1' });
+    ws.serverRequest('srv-2', 'approval', { session_id: 's1', request_id: 'a3', choices: ['once'] });
+    ws.serverRequest('srv-9', 'approval', { session_id: 's2', request_id: 'a9' });
+    FakeWS.results['approval.pending'] = { approvals: [{ request_id: 'a2', session_id: 's1' }] };
+    await run(gw.replayPendingApprovals(['s1']));
+    FakeWS.errors['session.interrupt'] = { code: 5000, message: 'interrupt failed' };
+
+    await run(gw.cancelPrompt('s1'));
+
+    // The interrupt goes out first; the denies follow it.
+    expect(ws.methods().indexOf('session.interrupt')).toBeLessThan(ws.methods().indexOf('approval.respond'));
+    expect(ws.answerTo('srv-1')).toMatchObject({ result: { choice: 'deny' } });
+    expect(ws.sent.find((f) => f.method === 'approval.respond')?.params).toEqual({
+      session_id: 's1',
+      request_id: 'a2',
+      choice: 'deny',
+    });
+    expect(cleared.sort()).toEqual(['pending:a2:stop-deny', 'srv-1:stop-deny']);
+    // One that offers no deny, and another session's, stay for the user.
+    expect(ws.answerTo('srv-2')).toBeUndefined();
+    expect(ws.answerTo('srv-9')).toBeUndefined();
+    expect(listParkedApprovals().map((a) => a.rpcRequestId).sort()).toEqual(['srv-2', 'srv-9']);
+  });
+
+  it('denies nothing twice when Hermes withdrew the approval before the deny', async () => {
+    const gw = newSession();
+    const cleared: string[] = [];
+    gw.setApprovalNotifier(() => undefined, (id, reason) => cleared.push(`${id}:${reason}`));
+    await run(gw.ensureConnected());
+    const ws = FakeWS.latest;
+    ws.serverRequest('srv-1', 'approval', { session_id: 's1', request_id: 'a1' });
+    await tick();
+    ws.serverEvent({ type: 'request.cancel', payload: { id: 'srv-1', method: 'approval', reason: 'interrupted' } });
+    await tick();
+
+    await run(gw.cancelPrompt('s1'));
+
+    expect(ws.answerTo('srv-1')).toBeUndefined();
+    expect(cleared).toEqual(['srv-1:request-cancel']);
+  });
+
+  it("leaves another session's approval when approval.cancelled names a different session", async () => {
+    const gw = newSession();
+    const cleared: string[] = [];
+    gw.setApprovalNotifier(() => undefined, (id, reason) => cleared.push(`${id}:${reason}`));
+    await run(gw.ensureConnected());
+    FakeWS.latest.serverRequest('srv-1', 'approval', { session_id: 's2', request_id: 'a1' });
+    await tick();
+    FakeWS.latest.serverEvent({ type: 'approval.cancelled', payload: { session_id: 's1', request_ids: ['a1'] } });
+    await tick();
+    expect(listParkedApprovals()).toHaveLength(1);
+    expect(cleared).toEqual([]);
+  });
+
+  it('tells windows the approvals a dropped socket took with it', async () => {
+    const gw = newSession();
+    const cleared: string[] = [];
+    gw.setApprovalNotifier(() => undefined, (id, reason) => cleared.push(`${id}:${reason}`));
+    await run(gw.ensureConnected());
+    FakeWS.latest.serverRequest('srv-1', 'approval', { session_id: 's1', request_id: 'a1' });
+    await tick();
+    FakeWS.latest.close();
+    await tick();
+    expect(cleared).toEqual(['srv-1:socket']);
+  });
+
+    it('answers a vault.create_login card over the socket that asked', async () => {
     const gw = newSession();
     const notified = vi.fn(() => true);
     gw.setCredentialRequestNotifier(notified);
@@ -367,5 +466,81 @@ describe('session list (CR 0033)', () => {
     const gw = newSession();
     const listed = await run(gw.listSessions());
     expect(listed.map((s) => s.id)).toEqual(['local-ran', 'chat-1', 'chat-2']);
+  });
+});
+
+describe('clarify requests (the agent asks the person)', () => {
+  const batch = {
+    session_id: 's1',
+    questions: [
+      { qid: 'q0', question: 'Which email?', choices: ['me@example.com (Recommended)', 'work@example.com'], multi_select: false },
+      { qid: 'q1', question: 'Anything else?', choices: null, multi_select: false },
+    ],
+  };
+
+  it('parks a clarify request, shows it in every window and answers it over the socket that asked', async () => {
+    const gw = getHermesGatewaySession();
+    await run(gw.ensureConnected());
+    const ws = FakeWS.latest;
+    ws.serverRequest('srq-1', 'clarify', batch);
+    await tick();
+
+    expect(ws.answerTo('srq-1')).toBeUndefined();
+    expect(broadcasts.map((b) => b.channel)).toEqual(['hermes-chat:clarify-request']);
+    expect(listParkedClarifyRequests().map((r) => r.rpcRequestId)).toEqual(['srq-1']);
+
+    const res = await run(
+      respondToClarifyRequest({ rpcRequestId: 'srq-1', answers: { q0: 'me@example.com' } })
+    );
+    expect(res).toEqual({ success: true });
+    expect(ws.answerTo('srq-1')?.result).toEqual({ answers: { q0: 'me@example.com', q1: null } });
+    expect(listParkedClarifyRequests()).toEqual([]);
+  });
+
+  it('skips every question when no window is open to ask', async () => {
+    openWindows.count = 0;
+    const gw = getHermesGatewaySession();
+    await run(gw.ensureConnected());
+    FakeWS.latest.serverRequest('srq-1', 'clarify', batch);
+    await tick();
+    expect(FakeWS.latest.answerTo('srq-1')?.result).toEqual({});
+    expect(listParkedClarifyRequests()).toEqual([]);
+  });
+
+  it('refuses a clarify request with no questions it can show', async () => {
+    const gw = getHermesGatewaySession();
+    await run(gw.ensureConnected());
+    FakeWS.latest.serverRequest('srq-1', 'clarify', { session_id: 's1', questions: [] });
+    await tick();
+    expect(FakeWS.latest.answerTo('srq-1')?.error).toMatchObject({ code: -32602 });
+    expect(broadcasts).toEqual([]);
+  });
+
+  it('drops a request Hermes withdraws, tells the windows, and sends nothing for a late answer', async () => {
+    const gw = getHermesGatewaySession();
+    await run(gw.ensureConnected());
+    const ws = FakeWS.latest;
+    ws.serverRequest('srq-1', 'clarify', batch);
+    await tick();
+    // Hermes gives up after agent.clarify_timeout (90 s by default) and sends request.cancel.
+    ws.serverEvent({ type: 'request.cancel', payload: { id: 'srq-1', method: 'clarify', reason: 'timeout' } });
+    await tick();
+    expect(listParkedClarifyRequests()).toEqual([]);
+    expect(broadcasts.at(-1)).toEqual({ channel: 'hermes-chat:clarify-cleared', payload: { rpcRequestId: 'srq-1' } });
+
+    const sentBefore = ws.sent.length;
+    const res = await run(respondToClarifyRequest({ rpcRequestId: 'srq-1', answers: { q0: 'x' } }));
+    expect(res.errorCode).toBe('not-pending');
+    expect(ws.sent.length).toBe(sentBefore);
+  });
+
+  it('clears requests a dropped socket asked and tells the windows', async () => {
+    const gw = getHermesGatewaySession();
+    await run(gw.ensureConnected());
+    FakeWS.latest.serverRequest('srq-1', 'clarify', batch);
+    await tick();
+    FakeWS.latest.close();
+    expect(listParkedClarifyRequests()).toEqual([]);
+    expect(broadcasts.at(-1)).toEqual({ channel: 'hermes-chat:clarify-cleared', payload: { rpcRequestId: 'srq-1' } });
   });
 });

@@ -34,7 +34,17 @@ import {
   shareFolder,
 } from './sharedFoldersService';
 import { listenForChatSignals, sendRead, sendTyping } from './chatSignals';
-import { listenForServices, servicesView, shareService, stopSharingService, stopUsingService, useService } from './servicesView';
+import {
+  listenForServices,
+  readServicesView,
+  setProviderSettingsForServices,
+  setUsedServiceAccess,
+  setServiceOwnerLogin,
+  shareService,
+  stopSharingService,
+  stopUsingService,
+  useService,
+} from './servicesView';
 import {
   deleteDirectMessage,
   editDirectMessage,
@@ -78,9 +88,9 @@ import {
   setCircleRole,
   setCircleSharingSettings,
   setDisplayName,
-  setProviderSettings,
 } from './circlesService';
 import { circlesHost } from './circlesHost';
+import { errorText } from './errorKind';
 
 export function registerCirclesHandlers(): void {
   circlesHost().handle('circles:get-state', () => getCirclesState());
@@ -89,7 +99,7 @@ export function registerCirclesHandlers(): void {
       await ensureCirclesStarted();
       return { success: true, state: getCirclesState() };
     } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : String(error), state: getCirclesState() };
+      return { success: false, error: errorText(error), state: getCirclesState() };
     }
   });
   circlesHost().handleResult('circles:set-display-name', (_event, input) => setDisplayName(input.name));
@@ -186,11 +196,13 @@ export function registerCirclesHandlers(): void {
   circlesHost().handleResult('circles:chat-remove-channel', (_event, input) => removeCircleChannel(input.key, input.channel));
   listenForChannelChanges();
   circlesHost().handleResult('circles:folders-list', (_event, input) => listSharedFolders(input.key));
-  circlesHost().handleResult('circles:services', () => circlesResult(async () => ({ view: await servicesView() })));
+  circlesHost().handleResult('circles:services', () => circlesResult(async () => ({ view: await readServicesView() })));
   circlesHost().handleResult('circles:service-share', (_event, input) => circlesResult(async () => (await shareService(input), {})));
+  circlesHost().handleResult('circles:service-owner-login', (_event, input) => circlesResult(async () => (await setServiceOwnerLogin(input), {})));
   circlesHost().handleResult('circles:service-stop-sharing', (_event, input) => circlesResult(async () => (await stopSharingService(input.circle, input.service), {})));
   circlesHost().handleResult('circles:service-use', (_event, input) => circlesResult(() => useService(input)));
   circlesHost().handleResult('circles:service-stop-using', (_event, input) => circlesResult(async () => (await stopUsingService(input), {})));
+  circlesHost().handleResult('circles:service-access', (_event, input) => circlesResult(async () => (await setUsedServiceAccess(input), {})));
   circlesHost().handle('circles:folder-check', (_event, input) => checkFolderToShare(input.path));
   circlesHost().handle('circles:folder-default-root', (_event, input) => defaultSharedFolderRoot(input.circle, input.name));
   circlesHost().handleResult('circles:folder-share', (_event, input) => shareFolder(input));
@@ -211,6 +223,6 @@ export function registerCirclesHandlers(): void {
   listenForServices();
   circlesHost().handleResult('circles:set-sharing', (_event, input) => setCircleSharingSettings(input));
   circlesHost().handleResult('circles:set-provider-settings', (_event, input) =>
-    setProviderSettings(input.identity, { private: input.private, trusted: input.trusted })
+    setProviderSettingsForServices(input.identity, { private: input.private, trusted: input.trusted })
   );
 }

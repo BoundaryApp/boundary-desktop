@@ -2,7 +2,9 @@ import type { TwentyAccess, TwentyWorkspace } from '../../../shared/types/addons
 import { ADDON_SLUG } from '../../../shared/utils/slug';
 import type { StackFiles } from '../stackHost/types';
 import { parseEnv, upsertEnvLines } from '../assistant/stackEnv';
-import { isRecord } from '../../../shared/utils/isRecord';
+import { listInstanceSlugs, readInstanceJson } from './addonInstanceStore';
+import { flagOn, readStackFile } from './addonScript';
+import { normalizeTwentyUrl, type TwentyKeptValues } from './crmScript';
 
 const LOCAL_URL = 'http://twenty-server:3000';
 
@@ -18,35 +20,23 @@ const secretFile = (slug: string, name: 'key_ro' | 'key_rw') => `${TWENTY_STORE}
 
 interface InstanceValues {
   url?: unknown;
+  /** Set by `addon.sh connect --endpoint`: a service used from a Circle. */
+  endpoint?: unknown;
   access?: unknown;
   local?: unknown;
   workspace_url?: unknown;
   workspace_id?: unknown;
+  /** Stack-owned (`addon_manifest.STACK_INSTANCE_FIELDS`, stack v0.3.19–v0.3.21). */
+  trust?: unknown;
+  share?: unknown;
+  bind?: unknown;
 }
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
 
-async function slugs(files: StackFiles): Promise<string[]> {
-  let names: string[] | null;
-  try {
-    names = await files.list('userContent', `${TWENTY_STORE}/instances`);
-  } catch {
-    return [];
-  }
-  return (names ?? [])
-    .filter((n) => n.endsWith('.json'))
-    .map((n) => n.slice(0, -5))
-    .filter((slug) => ADDON_SLUG.test(slug));
-}
-
-async function readValues(files: StackFiles, slug: string): Promise<InstanceValues | null> {
-  try {
-    const v = JSON.parse((await files.readText('userContent', instanceFile(slug))) ?? 'null') as unknown;
-    return isRecord(v) ? (v as InstanceValues) : null;
-  } catch {
-    return null;
-  }
-}
+const slugs = (files: StackFiles) => listInstanceSlugs(files, TWENTY_STORE);
+const readValues = async (files: StackFiles, slug: string): Promise<InstanceValues | null> =>
+  readInstanceJson(files, TWENTY_STORE, slug);
 
 /** The store counts a secret as set when its file is non-empty (`addon_store._secret_set`). */
 async function hasSecret(files: StackFiles, slug: string, name: 'key_ro' | 'key_rw'): Promise<boolean> {
@@ -87,25 +77,6 @@ export async function listTwentyWorkspaces(files: StackFiles): Promise<TwentyWor
     .sort((a, b) => Number(b.local) - Number(a.local) || a.slug.localeCompare(b.slug));
 }
 
-/**
- * A workspace's own API keys, for the gateway that shares it with a Circle (ADR 0072 §3). Only
- * main reads them, and only to hand them to the gateway in memory; a key that isn't set is null.
- */
-export async function readTwentyWorkspaceKeys(
-  files: StackFiles,
-  slug: string
-): Promise<{ ro: string | null; rw: string | null }> {
-  const read = async (name: 'key_ro' | 'key_rw'): Promise<string | null> => {
-    if (!ADDON_SLUG.test(slug)) return null;
-    try {
-      return (await files.readText('userContent', secretFile(slug, name)))?.trim() || null;
-    } catch {
-      return null;
-    }
-  };
-  return { ro: await read('key_ro'), rw: await read('key_rw') };
-}
-
 /** The local workspace's id and Twenty address, or null when it has no id. */
 export async function localWorkspaceId(
   files: StackFiles,
@@ -140,55 +111,15 @@ export async function setTwentyWorkspaceAccess(files: StackFiles, slug: string, 
   await writeFile(files, instanceFile(slug), instanceText({ ...values, access }));
 }
 
-/** True when `slug` is a valid instance slug and no workspace uses it. */
-export async function twentySlugFree(files: StackFiles, slug: string): Promise<boolean> {
-  return ADDON_SLUG.test(slug) && !(await files.exists('userContent', instanceFile(slug)));
-}
-
 /**
- * Writes a hosted workspace's instance file and keys in the layout `addon_store.apply_instance`
- * writes (stack v0.3.14): `instances/<slug>.json` with `url`, `access` and `local: false`, and
- * `secrets/<slug>.key_ro` and `.key_rw`, each mode 600 in folders of mode 700. Used for a
- * Circle's shared workspace, whose URL `crm.sh` can't check from this Mac (ADR 0048 §5).
- * Then sets `TWENTY_MCP_ENABLED` to 1, as `crm.sh add` does (`syncTwentyMcpFlag`).
+ * True when a hosted workspace is stored, so the bootstraps would register it only with
+ * `TWENTY_MCP_ENABLED` on. An instance registered by endpoint (a service used from a Circle)
+ * registers whether the flag is on or not, so it doesn't count.
  */
-export async function writeTwentyWorkspace(
-  files: StackFiles,
-  slug: string,
-  values: { url: string; access: TwentyAccess },
-  keys: { ro: string; rw: string }
-): Promise<void> {
-  if (!ADDON_SLUG.test(slug)) throw new Error(`${slug} isn’t a workspace name the stack accepts.`);
-  for (const sub of ['instances', 'secrets']) await files.mkdir('userContent', `${TWENTY_STORE}/${sub}`, { mode: 0o700 });
-  await writeFile(files, secretFile(slug, 'key_ro'), keys.ro);
-  await writeFile(files, secretFile(slug, 'key_rw'), keys.rw);
-  await writeFile(files, instanceFile(slug), instanceText({ url: values.url, access: values.access, local: false }));
-  await syncTwentyMcpFlag(files);
-}
-
-/** Sets a stored workspace's URL, keeping its other settings. */
-export async function setTwentyWorkspaceUrl(files: StackFiles, slug: string, url: string): Promise<void> {
-  const values = ADDON_SLUG.test(slug) ? await readValues(files, slug) : null;
-  if (!values) throw new Error(`crm-${slug} has no workspace in the add-on store.`);
-  await writeFile(files, instanceFile(slug), instanceText({ ...values, url }));
-}
-
-/**
- * Deletes a workspace's instance file and keys, as `addon_store.remove_instance` does, then
- * sets `TWENTY_MCP_ENABLED` for what is left (`syncTwentyMcpFlag`).
- */
-export async function removeTwentyWorkspace(files: StackFiles, slug: string): Promise<void> {
-  if (!ADDON_SLUG.test(slug)) return;
-  await files.remove('userContent', instanceFile(slug));
-  for (const name of ['key_ro', 'key_rw'] as const) await files.remove('userContent', secretFile(slug, name));
-  await syncTwentyMcpFlag(files);
-}
-
-/** True when a hosted workspace is stored, so the bootstraps would register it. */
 export async function hasActiveHostedWorkspaces(files: StackFiles): Promise<boolean> {
   for (const slug of await slugs(files)) {
     const values = await readValues(files, slug);
-    if (values && !isLocal(values)) return true;
+    if (values && !isLocal(values) && typeof values.endpoint !== 'string') return true;
   }
   return false;
 }
@@ -207,4 +138,43 @@ export async function syncTwentyMcpFlag(files: StackFiles): Promise<void> {
   const value = local || (await hasActiveHostedWorkspaces(files)) ? '1' : '0';
   const after = upsertEnvLines(before, { TWENTY_MCP_ENABLED: value });
   if (after !== before) await files.writeText('stack', '.env', after);
+}
+
+/**
+ * What workspace `slug` keeps when it is connected again at `url`: its stored `workspace_url`,
+ * `workspace_id`, `trust`, `share` and `bind`, each only when set. Nothing when the slug isn't
+ * stored, is registered by endpoint, or `url` is another address: that is another workspace, so
+ * its id, sharing and bindings don't carry over.
+ */
+export async function keptOnReconnect(files: StackFiles, slug: string, url: string): Promise<TwentyKeptValues> {
+  const values = ADDON_SLUG.test(slug) ? await readValues(files, slug) : null;
+  if (!values || typeof values.endpoint === 'string') return {};
+  if (normalizeTwentyUrl(text(values.url)) !== normalizeTwentyUrl(url)) return {};
+  const kept: TwentyKeptValues = {};
+  if (text(values.workspace_url)) kept.workspace_url = text(values.workspace_url);
+  if (text(values.workspace_id)) kept.workspace_id = text(values.workspace_id);
+  for (const name of ['trust', 'share', 'bind'] as const) {
+    if (values[name] !== undefined && values[name] !== null) kept[name] = values[name];
+  }
+  return kept;
+}
+
+/**
+ * Whether the stack's `crm.sh add` hands the workspace to `addon.sh connect twenty` (stack
+ * v0.3.18), so the add-on has a connect hook that `addon.sh connect` runs. Before that `crm.sh
+ * add --force` merged into the stored workspace itself.
+ */
+export async function twentyConnectHookAvailable(files: StackFiles): Promise<boolean> {
+  return (await readStackFile(files, 'scripts/crm.sh'))?.includes('addon_human crm twenty connect') ?? false;
+}
+
+/**
+ * Sets `TWENTY_MCP_ENABLED=1` in the stack's `.env` when it is off, as `crm.sh add` does after
+ * connecting, and says whether it did: Hermes then needs a reload to register the workspace.
+ */
+export async function turnOnTwentyMcpFlag(files: StackFiles): Promise<boolean> {
+  const before = await files.readText('stack', '.env');
+  if (before === null || flagOn(parseEnv(before).TWENTY_MCP_ENABLED)) return false;
+  await files.writeText('stack', '.env', upsertEnvLines(before, { TWENTY_MCP_ENABLED: '1' }));
+  return true;
 }

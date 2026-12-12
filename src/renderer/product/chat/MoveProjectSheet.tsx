@@ -1,14 +1,12 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import type {
-  HermesProjectRecord,
-  SessionInferenceOverride,
-} from '../../../shared/types/hermesChat';
+import { abbreviateHome } from '../../../shared/utils/format';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
+import type { SessionInferenceOverride } from '../../../shared/types/inference';
 import { useInferenceStatus } from '../../onboarding/inferenceStatus';
 import { poolTitle, useConfidentialState } from '../inference/useConfidentialState';
 import { Listbox, ListboxOption } from '../../components/ui/listbox';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { useListNavigation } from '../../components/ui/use-list-navigation';
-import { displayHostPath } from './chatTelemetryFormat';
 import { ProjectGlyph } from './ProjectGlyph';
 import { effectiveInference, moveEffects, type MoveEffect } from './projectMove';
 
@@ -183,10 +181,10 @@ export const MoveProjectSheet: React.FC<MoveProjectSheetProps> = ({
         active={on}
         disabled={busy || current}
         onPick={() => setDest(id)}
-        title={project ? `${project.name} · ${displayHostPath(project.hostPath)}` : 'No project'}
+        title={project ? `${project.name} · ${abbreviateHome(project.hostPath)}` : 'No project'}
         icon={<ProjectGlyph project={project} inline />}
         description={
-          project ? <span className="mono">{displayHostPath(project.hostPath)}</span> : 'No folder'
+          project ? <span className="mono">{abbreviateHome(project.hostPath)}</span> : 'No folder'
         }
         hint={current ? <span className="wb-move-current">{target.isDm ? 'Now' : 'Current'}</span> : undefined}
       >

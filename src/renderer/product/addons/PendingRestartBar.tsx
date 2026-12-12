@@ -2,33 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Button } from '../../components/ui/button';
 import { Callout } from '../../components/ui/alert';
 import { Pill } from '../../components/ui/badge';
-import type { RunningWorkItem } from '../../../shared/types/updates';
-import { useRunningWork } from './useAddons';
-import { useAssistantRestart } from '../useAssistantRestart';
+import { RestartChoices, RunningNotice, useAssistantRestart, useRunningWork } from '../assistantRestart';
 import { usePendingChanges } from './useTwenty';
-
-const KIND_NOUN: Record<RunningWorkItem['kind'], string> = { coding: 'coding task', task: 'task', chat: 'chat' };
-
-/** What a restart would stop, in the mock's words. */
-export const RunningNotice: React.FC<{ work: RunningWorkItem[] }> = ({ work }) => {
-  if (work.length === 1) {
-    const item = work[0]!;
-    return (
-      <p className="text-xs text-fg-muted">
-        {`A ${KIND_NOUN[item.kind]} is running in `}
-        <b>{item.title}</b>
-        {'. Restarting now stops it; it can be resumed afterwards.'}
-      </p>
-    );
-  }
-  return (
-    <p className="text-xs text-fg-muted">
-      {`${work.length} things are running: `}
-      <b>{work.map((w) => w.title).join(', ')}</b>
-      {'. Restarting now stops them; they can be resumed afterwards.'}
-    </p>
-  );
-};
 
 /**
  * The changes that wait for an assistant restart, with the restart. A restart stops agent work
@@ -39,7 +14,8 @@ export const PendingRestartBar: React.FC = () => {
   const waiting = changes.length > 0;
   const work = useRunningWork(waiting);
   const [later, setLater] = useState(false);
-  const { restart, queue, queued, restarting, error } = useAssistantRestart({ waiting });
+  const assistant = useAssistantRestart({ waiting });
+  const { restart, restarting, error } = assistant;
 
   // A new or changed list is news again, so the folded note opens back up.
   const key = changes.join('\n');
@@ -84,31 +60,15 @@ export const PendingRestartBar: React.FC = () => {
         {busy && !restarting ? <RunningNotice work={work} /> : null}
         {error ? <Callout variant="destructive">{error}</Callout> : null}
       </div>
-      <div className="flex flex-wrap gap-2">
-        {restarting ? (
+      {restarting ? (
+        <div className="flex flex-wrap gap-2">
           <Pill variant="brand" dot>
             Restarting…
           </Pill>
-        ) : busy ? (
-          <>
-            <Button type="button" size="sm" disabled={queued} onClick={queue}>
-              {queued ? 'Restarts when the task finishes' : 'Restart when the task finishes'}
-            </Button>
-            <Button type="button" size="sm" variant="secondary" onClick={restart}>
-              Restart now
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button type="button" size="sm" onClick={restart}>
-              Restart assistant
-            </Button>
-            <Button type="button" size="sm" variant="secondary" onClick={() => setLater(true)}>
-              Later
-            </Button>
-          </>
-        )}
-      </div>
+        </div>
+      ) : (
+        <RestartChoices restart={assistant} busy={busy} size="sm" onLater={() => setLater(true)} />
+      )}
     </section>
   );
 };

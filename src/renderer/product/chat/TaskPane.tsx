@@ -1,26 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AgentProfile } from '../../../shared/types/hermesChat';
+import { abbreviateHome } from '../../../shared/utils/format';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import {
   KANBAN_COMMENT_AUTHOR,
-  isBoundaryStop,
+  eventStoppedByYou,
   type KanbanTaskDetail,
   type KanbanTaskEvent,
   type KanbanTaskSummary,
 } from '../../../shared/types/hermesKanban';
-import { displayHostPath } from './chatTelemetryFormat';
 import {
   LIVENESS_TONE,
   TASK_STATUS_LABEL,
   assigneeName,
-  formatElapsed,
   latestRun,
   livenessLabel,
   taskLiveness,
   upNextReason,
   useKanbanSnapshot,
   waitReason,
-  useNowSeconds,
 } from './kanbanActivity';
+import { formatElapsed, useNowSeconds } from '../../lib/time';
 import { WorkingDot } from './WorkingDot';
 import { NeedsYouCard, RunMenu, TaskComposer, useTaskAction } from './TaskControls';
 import { Button } from '../../components/ui/button';
@@ -124,7 +123,7 @@ export function buildTimeline(detail: KanbanTaskDetail): TimelineItem[] {
   for (const e of detail.events) {
     if (e.kind === 'commented') continue;
     if (e.kind === 'heartbeat' && !e.note) continue;
-    const stopped = e.kind === 'reclaimed' && isBoundaryStop(e.note);
+    const stopped = eventStoppedByYou(e);
     items.push({
       key: `e${e.id}`,
       at: e.createdAt,
@@ -304,7 +303,7 @@ export const TaskPane: React.FC<TaskPaneProps> = ({
             <span>{who}</span>
             {task.workspacePath ? (
               <span className="wb-task-path" title={task.workspacePath}>
-                {displayHostPath(task.workspacePath)}
+                {abbreviateHome(task.workspacePath)}
               </span>
             ) : task.workspaceKind === 'scratch' ? (
               <span>Scratch workspace</span>

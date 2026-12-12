@@ -23,6 +23,15 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('waitForTurnOutcome', () => {
+  it('ends with a timeout and releases its timers when the signal aborts', async () => {
+    const stop = new AbortController();
+    const outcome = waitForTurnOutcome('rt', { timeoutMs: 60_000, clock, signal: stop.signal });
+    await vi.advanceTimersByTimeAsync(300);
+    stop.abort();
+    await expect(outcome).resolves.toEqual({ outcome: 'timeout', stage: 'not-started' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('resolves noted after the turn is listed, ends, and is noted', async () => {
     const outcome = waitForTurnOutcome('rt', { timeoutMs: 10_000, clock });
     turns.list = [turn(['rt', 'st'])];

@@ -1,12 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
-import type {
-  ChannelRecord,
-  HermesChatThreadSummary,
-  HermesLastOpened,
-} from '../../../shared/types/hermesChat';
+import type { SameChat } from './chatIdentity';
+import type { HermesChatThreadSummary, HermesLastOpened } from '../../../shared/types/hermesChat';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import { newestFirst } from '../../../shared/utils/sort';
 
-export type SameChat = (a: string | null | undefined, b: string | null | undefined) => boolean;
 
 /**
  * Where the screen lands: the last-opened conversation, else the newest Hermes chat, else an

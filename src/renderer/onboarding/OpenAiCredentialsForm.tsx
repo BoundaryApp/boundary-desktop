@@ -10,6 +10,7 @@ import { Label } from '../components/ui/label';
 import { takeInferenceStatus, useInferenceStatus } from './inferenceStatus';
 import { ModelPicker } from './ModelPicker';
 import { APP_NAME } from '../../shared/buildIdentity';
+import { errorText } from '../../shared/utils/errorText';
 
 function validateEndpointUrl(value: string): string | null {
   try {
@@ -83,7 +84,7 @@ export const OpenAiCredentialsForm: React.FC<OpenAiCredentialsFormProps> = ({
       setSelectedModelId(result.models[0]?.id ?? '');
       setModelsLoaded(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load models from this endpoint.');
+      setError(errorText(err, 'Unable to load models from this endpoint.'));
     } finally {
       setLoadingModels(false);
     }
@@ -115,7 +116,7 @@ export const OpenAiCredentialsForm: React.FC<OpenAiCredentialsFormProps> = ({
       }
       await takeInferenceStatus(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save LLM connection.');
+      setError(errorText(err, 'Unable to save LLM connection.'));
     } finally {
       setSaving(false);
     }

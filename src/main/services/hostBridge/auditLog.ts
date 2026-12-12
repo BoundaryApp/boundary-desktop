@@ -16,12 +16,22 @@ export interface AuditEntry {
   /** Arguments as Boundary read them, already trimmed by the caller. */
   args: Record<string, unknown>;
   outcome?: string;
+  /** `host_run`: a read, a change whose originals were kept, or a change refused as lasting. */
+  class?: 'read' | 'change' | 'lasting';
+  /** The change entry a `host_run` change was recorded under. */
+  entryId?: string;
+  /** At most 50 of the paths; `pathCount` is the full count. */
+  paths?: string[];
+  pathCount?: number;
+  /** Set when the predictor couldn't read the command and it ran read-only. */
+  predicted?: 'unreadable';
 }
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_STRING = 300;
 
-function getAuditLogPath(): string {
+/** `userData/host-bridge/audit.jsonl`. */
+export function getAuditLogPath(): string {
   return path.join(app.getPath('userData'), 'host-bridge', 'audit.jsonl');
 }
 

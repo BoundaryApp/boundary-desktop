@@ -88,6 +88,7 @@ export class FolderRuntime {
       mirror: current ? { root: current.root, ...current.mirror.status() } : null,
       conflicts: live.filter((file) => file.conflictOf).map((file) => file.path),
       unconfirmed: await folders.unconfirmed(key),
+      indexers: folders.indexers(key),
     };
   }
 

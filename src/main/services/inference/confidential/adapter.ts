@@ -13,8 +13,12 @@ export type AdapterFailure =
   | { kind: 'bad-key' }
   | { kind: 'unreachable'; detail?: string }
   | { kind: 'attestation-failed'; detail?: string }
-  /** `contextOverflow`: a request error whose body says the request is longer than the model's context. */
-  | { kind: 'server'; status: number; contextOverflow?: true }
+  /**
+   * `contextOverflow`: a request error whose body says the request is longer than the model's
+   * context. `detail`: a fixed label for a request error an adapter recognises, such as NEAR's
+   * `e2ee-replay`.
+   */
+  | { kind: 'server'; status: number; contextOverflow?: true; detail?: string }
   /** The reply had started streaming. Never retried elsewhere. */
   | { kind: 'mid-stream'; detail?: string };
 

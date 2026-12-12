@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AddonFit } from '../../../../shared/addonFit';
 import { ADDON_LOCAL_REMOVE_MESSAGE } from '../../../../shared/types/addons';
 import type { AddonScriptLine, AddonScriptOutcome } from '../addonScript';
+import { addonDone, addonRemoveRefusal } from './addonShOutput';
 import {
   builtinAddonAvailable,
   createBuiltinAddonInstaller,
@@ -25,7 +26,6 @@ import { localStackFiles } from '../../stackHost/localStackHost';
 // (bad_input) while the add-on is enabled.
 
 const fits: AddonFit = { verdict: 'ok', memory: 'ok', disk: 'ok', port: 'ok', freeMiB: 4096, suggestedEngineMiB: null };
-const done = (lines: AddonScriptLine[] = []): AddonScriptOutcome => ({ kind: 'done', done: { phase: 'done' }, lines });
 const step = (name: string, target = ''): AddonScriptLine => ({ phase: 'setup', step: name, target, status: 'running' });
 const FLAG: Record<BuiltinAddonId, string> = { n8n: 'AUTOMATION_ENABLED', lightrag: 'LIGHTRAG_MCP_ENABLED' };
 
@@ -143,17 +143,17 @@ describe.each<BuiltinAddonId>(['n8n', 'lightrag'])('%s installer', (id) => {
       const lines = [step('flags'), ...(id === 'n8n' ? [step('start', 'n8n-import')] : []), step('start'), step('reload')];
       emit(lines);
       setFlag(true);
-      return done(lines);
+      return addonDone(id, 'enable', {}, lines);
     }
     if (args[0] === 'disable') {
       setFlag(false);
-      return done([step('flags'), step('stop'), step('reload')]);
+      return addonDone(id, 'disable', {}, [step('flags'), step('stop'), step('reload')]);
     }
     if (args[0] === 'remove') {
-      if (enabled()) return { kind: 'error', error: 'bad_input', message: `disable ${id} first`, step: null, logTail: [], lines: [] };
+      if (enabled()) return addonRemoveRefusal(id);
       const lines = [step('delete'), step('delete', 'n8n_storage')];
       emit(lines);
-      return done(lines);
+      return addonDone(id, 'remove', {}, lines);
     }
     throw new Error(`unexpected addon.sh ${args.join(' ')}`);
   }

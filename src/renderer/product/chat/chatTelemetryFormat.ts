@@ -1,9 +1,6 @@
-import type {
-  HermesChatUsageSnapshot,
-  HermesRecoveryWait,
-  SessionInferenceMark,
-} from '../../../shared/types/hermesChat';
-import { abbreviateHome, formatTokenCount } from '../../../shared/utils/format';
+import type { HermesChatUsageSnapshot, HermesRecoveryWait } from '../../../shared/types/hermesChat';
+import type { SessionInferenceMark } from '../../../shared/types/inference';
+import { formatTokenCount } from '../../../shared/utils/format';
 
 /** Format context gauge labels per ADR 0004 — never show 0% when max is unknown. */
 export function formatContextGauge(usage?: HermesChatUsageSnapshot | null): {
@@ -152,49 +149,3 @@ export function formatPhaseLine(opts: {
       return '';
   }
 }
-
-/** A host path with the home folder read as `~`, the same way Resources shows it. */
-export function displayHostPath(hostPath: string): string {
-  return abbreviateHome(hostPath);
-}
-
-export function projectGlyph(name: string): string {
-  const ch = name.trim().charAt(0);
-  return ch ? ch.toUpperCase() : 'P';
-}
-
-const GLYPH_COLORS = ['#c4a574', '#6f8fa3', '#8b87f8', '#86c089', '#c4843a'];
-
-export function projectGlyphColor(id: string): string {
-  let hash = 0;
-  for (let i = 0; i < id.length; i += 1) {
-    hash = (hash + id.charCodeAt(i) * (i + 1)) % GLYPH_COLORS.length;
-  }
-  return GLYPH_COLORS[hash] ?? GLYPH_COLORS[0];
-}
-
-/** Agent mini-glyph letter from display name. */
-export function agentGlyph(displayName: string): string {
-  const ch = displayName.trim().charAt(0);
-  return ch ? ch.toUpperCase() : 'A';
-}
-
-const AGENT_GLYPH_COLORS = [
-  '#3a3a44',
-  '#8a7aa8',
-  '#6f8fa3',
-  '#6d9470',
-  '#a17c45',
-  '#b07a5a',
-];
-
-export function agentGlyphColor(slug: string): string {
-  if (slug === 'assistant') return '#3a3a44';
-  let hash = 0;
-  for (let i = 0; i < slug.length; i += 1) {
-    hash = (hash + slug.charCodeAt(i) * (i + 1)) % AGENT_GLYPH_COLORS.length;
-  }
-  const color = AGENT_GLYPH_COLORS[hash] ?? AGENT_GLYPH_COLORS[0];
-  return color === '#3a3a44' ? AGENT_GLYPH_COLORS[1]! : color;
-}
-

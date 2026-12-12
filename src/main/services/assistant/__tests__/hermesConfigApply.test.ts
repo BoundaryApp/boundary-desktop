@@ -9,6 +9,7 @@ import {
   buildHermesConfigApplyInput,
   type DesiredHermesProfile,
   HERMES_CONFIG_APPLY_ARGS,
+  hasHermesWrites,
   hermesEnvRefNames,
   hermesWritesNeedRestart,
   parseHermesEnv,
@@ -50,6 +51,25 @@ describe('planHermesProfileWrites', () => {
     expect(include({ skills: { external_dirs: ['/opt/skills'] } })).toEqual([]);
     expect(include({ skills: { external_dirs: '/odd' } })).toEqual([['skills.external_dirs', ['/opt/skills']]]);
     expect(include(null)).toEqual([['skills.external_dirs', ['/opt/skills']]]);
+  });
+
+  it('adds two values to the same list in one write', () => {
+    const entries = planHermesProfileWrites(
+      {
+        profile: 'scout',
+        set: [],
+        listIncludes: [
+          ['skills.external_dirs', '/opt/skills'],
+          ['skills.external_dirs', '/opt/data/boundary-skills'],
+          ['skills.auto_load', 'boundary-app'],
+        ],
+      },
+      { skills: { external_dirs: ['/Users/me/skills'], auto_load: ['mine'] } }
+    ).entries;
+    expect(entries).toEqual([
+      ['skills.external_dirs', ['/Users/me/skills', '/opt/skills', '/opt/data/boundary-skills']],
+      ['skills.auto_load', ['mine', 'boundary-app']],
+    ]);
   });
 
   it('writes nothing for a bridge entry that already matches, numbers included', () => {
@@ -169,10 +189,28 @@ describe('secret references', () => {
   });
 });
 
+describe('removing entries', () => {
+  it('removes a key only when the profile has it, and a removal alone needs a restart', () => {
+    const current = parsed('mcp_servers:\n  todos:\n    url: http://vikunja:3456/api/v2/mcp\n  searxng:\n    url: http://searxng\n');
+    const writes = planHermesProfileWrites(
+      { profile: 'ana', set: [], removeEntries: ['mcp_servers.todos', 'mcp_servers.todos-gone'] },
+      current
+    );
+    expect(writes.remove).toEqual(['mcp_servers.todos']);
+    expect(hasHermesWrites(writes)).toBe(true);
+    expect(hermesWritesNeedRestart([writes])).toBe(true);
+    const none = planHermesProfileWrites({ profile: 'ana', set: [], removeEntries: ['mcp_servers.todos-gone'] }, current);
+    expect(none.remove).toEqual([]);
+    expect(hasHermesWrites(none)).toBe(false);
+    // An unreadable config removes nothing: Boundary can't tell what's there.
+    expect(planHermesProfileWrites({ profile: 'ana', set: [], removeEntries: ['mcp_servers.todos'] }, null).remove).toEqual([]);
+  });
+});
+
 describe('hermesWritesNeedRestart', () => {
   it('restarts for start-up settings but not for browser.cdp_url', () => {
     const write = (set: Array<[string, string]>, entries: Array<[string, Record<string, unknown>]> = []) => [
-      { profile: '', set, entries },
+      { profile: '', set, entries, remove: [] as string[] },
     ];
     expect(hermesWritesNeedRestart(write([['browser.cdp_url', '']]))).toBe(false);
     expect(hermesWritesNeedRestart(write([['model.default', 'm']]))).toBe(true);
@@ -180,6 +218,10 @@ describe('hermesWritesNeedRestart', () => {
     expect(hermesWritesNeedRestart([])).toBe(false);
     // Read on each request, so a first fallback restarts nothing (ADR 0033 §9).
     expect(hermesWritesNeedRestart(write([], [['providers.boundary-chain', { base_url: 'u' }]]))).toBe(false);
+    // Read when a session's prompt is built (agent/system_prompt.py _auto_load_parts), by file signature.
+    const lists = (key: string) => [{ profile: '', set: [] as Array<[string, string]>, entries: [[key, ['x']]] as Array<[string, unknown]>, remove: [] as string[] }];
+    expect(hermesWritesNeedRestart(lists('skills.auto_load'))).toBe(false);
+    expect(hermesWritesNeedRestart(lists('skills.external_dirs'))).toBe(false);
   });
 });
 
@@ -187,12 +229,12 @@ describe('the one-run apply', () => {
   it('sends the plan on stdin as a Python string literal ahead of the program', () => {
     expect(HERMES_CONFIG_APPLY_ARGS).toEqual(['exec', '-T', 'hermes', 'python3', '-']);
     const input = buildHermesConfigApplyInput([
-      { profile: 'ana', set: [['browser.cdp_url', 'ws://h?token="secret"']], entries: [] },
+      { profile: 'ana', set: [['browser.cdp_url', 'ws://h?token="secret"']], entries: [], remove: [] },
     ]);
     const [first, ...rest] = input.split('\n');
     expect(first.startsWith('PLAN_JSON = "')).toBe(true);
     expect(JSON.parse(JSON.parse(first.slice('PLAN_JSON = '.length)))).toEqual({
-      profiles: [{ profile: 'ana', set: [['browser.cdp_url', 'ws://h?token="secret"']], entries: [] }],
+      profiles: [{ profile: 'ana', set: [['browser.cdp_url', 'ws://h?token="secret"']], entries: [], remove: [] }],
     });
     // The values appear only on that first line.
     expect(rest.join('\n')).not.toContain('secret');

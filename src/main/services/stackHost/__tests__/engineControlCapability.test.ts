@@ -16,7 +16,8 @@ vi.mock('../../../persistDebugLog', () => ({ persistDebugLog: vi.fn(), serialize
 import { resolveContainerRuntime, stopBundledMachineIfStarted } from '../../containerRuntime/resolveContainerRuntime';
 import { makeRoomFor, type MakeRoomDeps } from '../../addons/engineMakeRoom';
 import { readAddonHostFacts, type AddonHostFactsDeps } from '../../addons/addonHostFacts';
-import { getDockerClient, readPodmanMachineReservedBytes } from '../../resources/HostResourceAttribution';
+import { readPodmanMachineReservedBytes } from '../../resources/HostResourceAttribution';
+import { getDockerClient } from '../../containerRuntime/dockerClient';
 import { dockerService } from '../../dockerService';
 
 const refusal = STACK_CAPABILITY_MISSING_TEXT.engineControl;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { builtinAgentName } from '../../shared/hermesAgentIdentity';
-import type { AgentProfile } from '../../shared/types/hermesChat';
+import type { AgentProfile } from '../../shared/types/hermesAgentTypes';
 
 /**
  * The stored agents, loaded on mount and again whenever main says an agent changed (a rename,

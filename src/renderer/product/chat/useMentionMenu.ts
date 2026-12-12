@@ -1,11 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAui, useAuiState } from '@assistant-ui/store';
-import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesCompletePathItem,
-  HermesProjectRecord,
-} from '../../../shared/types/hermesChat';
+import type { HermesCompletePathItem } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 
 export type MentionItem =
   | (HermesCompletePathItem & { kind: 'file' })

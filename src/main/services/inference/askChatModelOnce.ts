@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { ResolvedSessionInference } from '../../../shared/types/hermesChat';
+import type { ResolvedSessionInference } from '../../../shared/types/inference';
 import type { InferenceChainSlot } from '../../../shared/types/inferenceChain';
 import type { InferenceSlotId } from '../../../shared/types/onboarding';
 import { endpointPath } from '../../../shared/utils/endpointUrl';
@@ -8,7 +8,8 @@ import { llmRequestHeaders } from '../onboarding/llmEndpoint';
 import { getSlotLlmConnection, type LlmConnection } from '../onboarding/OpenAiOnboardingStore';
 import { planAppInferenceChain, type ChainPlan } from './inferenceChainService';
 import { ensureInferenceRouter, routeOnce, type InferenceRouterEndpoint } from './inferenceRouterService';
-import { ROUTER_SERVED_HEADER, ROUTER_SESSION_HEADER, type RouterChain } from './router/chainRouter';
+import { ROUTER_SERVED_HEADER, type RouterChain } from './router/chainRouter';
+import { ONCE_SESSION_PREFIX, ROUTER_ERROR_TYPE, ROUTER_SESSION_HEADER } from './router/routerWire';
 
 /**
  * One streamed OpenAI-compatible chat request to the app's default chat model and its fallbacks,
@@ -88,7 +89,7 @@ async function planTarget(deps: OnceDeps, resolved: ResolvedSessionInference): P
   if (plan.kind === 'routed') {
     if (plan.offline) return fail('refused', plan.offline);
     const endpoint = await deps.router.ensure();
-    const sessionKey = `once-${randomBytes(8).toString('hex')}`;
+    const sessionKey = `${ONCE_SESSION_PREFIX}${randomBytes(8).toString('hex')}`;
     return {
       url: `http://127.0.0.1:${endpoint.port}/v1/chat/completions`,
       headers: {
@@ -121,7 +122,7 @@ async function statusProblem(response: Response): Promise<string> {
   const fallback = `The model answered with an error (HTTP ${response.status}).`;
   try {
     const body = (await response.json()) as { error?: { message?: unknown; type?: unknown } };
-    if (body.error?.type === 'boundary_router_error' && typeof body.error.message === 'string') {
+    if (body.error?.type === ROUTER_ERROR_TYPE && typeof body.error.message === 'string') {
       return body.error.message;
     }
   } catch {

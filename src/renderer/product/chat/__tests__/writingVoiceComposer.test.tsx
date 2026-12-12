@@ -5,7 +5,8 @@ import { AssistantRuntimeProvider, useLocalRuntime } from '@assistant-ui/react';
 import { useAuiState } from '@assistant-ui/store';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { flushMenu, openMenu } from '../../../__tests__/openMenu';
-import type { AgentProfile, HermesSessionWritingVoice } from '../../../../shared/types/hermesChat';
+import type { HermesSessionWritingVoice } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type { WritingVoiceView } from '../../../../shared/types/writingVoices';
 
 vi.mock('streamdown', () => ({ Streamdown: ({ children }: { children: string }) => <div>{children}</div> }));

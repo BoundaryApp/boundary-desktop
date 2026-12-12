@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
+import { RestartChoices, useAssistantRestart, useRunningWork, type AssistantRestart } from '../assistantRestart';
 import { Button } from '../../components/ui/button';
 import { Callout } from '../../components/ui/alert';
 import { Progress } from '../../components/ui/progress';
 import { StepListRow, type StepLook } from '../../components/ui/step-list';
+import { useCopyText } from '../../components/ui/ownerDocument';
 import { cn } from '../../lib/utils';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
 import type {
@@ -36,8 +38,6 @@ import {
   startAddonRemoval,
   useAddonInstall,
   useAddonListing,
-  useRestartWhenIdle,
-  useRunningWork,
 } from './useAddons';
 
 function stepLook(step: AddonStep): StepLook {
@@ -104,6 +104,8 @@ const FailureActions: React.FC<{
   children?: React.ReactNode;
 }> = ({ error, busy = false, onTryAgain, children }) => {
   const details = [error.message, ...error.logTail].join('\n');
+  const copyText = useCopyText();
+  const [copyFailed, setCopyFailed] = useState(false);
   return (
     <>
       {error.logTail.length ? (
@@ -119,12 +121,13 @@ const FailureActions: React.FC<{
           type="button"
           size="sm"
           variant="secondary"
-          onClick={() => void navigator.clipboard?.writeText(details).catch((): void => undefined)}
+          onClick={() => void copyText(details).then((done) => setCopyFailed(!done))}
         >
           Copy details
         </Button>
         {children}
       </div>
+      {copyFailed ? <p className="text-xs text-danger">Couldn’t copy the details.</p> : null}
     </>
   );
 };
@@ -214,14 +217,10 @@ const RemovalFailure: React.FC<{ entry: AddonCatalogEntry; install: AddonInstall
 const RestartCard: React.FC<{
   entry: AddonCatalogEntry;
   removal: boolean;
-  queued: boolean;
-  onQueue(): void;
+  restart: AssistantRestart;
   onLater(): void;
-}> = ({ entry, removal, queued, onQueue, onLater }) => {
+}> = ({ entry, removal, restart, onLater }) => {
   const work = useRunningWork(true);
-  const restart = (): void => {
-    void window.electronAPI.addons.restart(entry.id);
-  };
   const names = work.map((w) => w.title).join(', ');
   return (
     <section
@@ -239,30 +238,13 @@ const RestartCard: React.FC<{
           {`Running now: ${names}. Restarting now stops ${work.length === 1 ? 'it' : 'them'}.`}
         </Callout>
       ) : null}
-      <div className="flex flex-wrap gap-2">
-        {work.length ? (
-          <>
-            <Button type="button" disabled={queued} onClick={onQueue}>
-              {queued ? 'Restarts when the task finishes' : 'Restart when the task finishes'}
-            </Button>
-            <Button type="button" variant="secondary" onClick={restart}>
-              Restart now
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button type="button" onClick={restart}>
-              Restart assistant
-            </Button>
-            <Button type="button" variant="secondary" onClick={onLater}>
-              Later
-            </Button>
-          </>
-        )}
-      </div>
-      {queued ? (
-        <p className="text-xs text-fg-faint">The restart waits only while this screen is open.</p>
-      ) : null}
+      <RestartChoices
+        restart={restart}
+        busy={work.length > 0}
+        onLater={onLater}
+        queuedNote="The restart waits only while this screen is open."
+      />
+      {restart.error ? <p className="text-xs text-danger">{restart.error}</p> : null}
     </section>
   );
 };
@@ -411,12 +393,9 @@ const Done: React.FC<{ listing: AddonListing; onManage(): void }> = ({ listing, 
 export const AddonInstallProgress: React.FC<{ id: AddonId; onDone(): void }> = ({ id, onDone }) => {
   const listing = useAddonListing(id);
   const install = useAddonInstall(id);
-  const [queued, setQueued] = useState(false);
   const waiting = waitingForRestart(install);
-
-  useRestartWhenIdle(queued, waiting, () => {
-    void window.electronAPI.addons.restart(id);
-  });
+  const restart = useAssistantRestart({ waiting, action: () => window.electronAPI.addons.restart(id) });
+  const { queued } = restart;
 
   if (!listing) return null;
   const { entry } = listing;
@@ -495,7 +474,7 @@ export const AddonInstallProgress: React.FC<{ id: AddonId; onDone(): void }> = (
       ) : cancelled ? (
         <Cancelled listing={listing} install={install} onManage={onDone} />
       ) : waiting ? (
-        <RestartCard entry={entry} removal={removal} queued={queued} onQueue={() => setQueued(true)} onLater={onDone} />
+        <RestartCard entry={entry} removal={removal} restart={restart} onLater={onDone} />
       ) : install.done ? (
         removal ? (
           <RemovalDone entry={entry} install={install} onManage={onDone} />

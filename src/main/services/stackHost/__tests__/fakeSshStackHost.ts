@@ -26,7 +26,7 @@ export function createFakeSshStackHost(options: FakeStackHostOptions = {}, label
   let handOver!: (forwards: PortForwards) => void;
   const dropped = new Promise<PortForwards>((resolve) => (handOver = resolve));
   let closing = false;
-  const status: StackStatus = { version: 'pin', project: 'assistant', engine: true, services: [] };
+  const status: StackStatus = { version: 'pin', project: 'assistant', engine: true, engineKind: 'unknown', services: [] };
   return {
     ...fake,
     kind: 'ssh',

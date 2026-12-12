@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { SameChat } from './chatIdentity';
 import type {
   HermesChatContextBreakdown,
   HermesChatPhase,
@@ -7,13 +8,12 @@ import type {
   HermesChatUsageSnapshot,
   HermesHistoryWindow,
 } from '../../../shared/types/hermesChat';
-import { formatTurnStatsLine } from '../../../shared/hermesToolPaths';
+import { formatTurnStatsLine, type ProjectMountPaths } from '../../../shared/hermesToolPaths';
 import { isOwnedRunningTurn, useRunningTurns } from './runningTurns';
 import { clearSetupOffer, recordSetupOffer, setupOfferKind } from './setupOffers';
 import { withContextFiles, withToolEvent, type ToolCardState } from './ToolCards';
 import { useOnChatSwitch } from './useOnChatSwitch';
 
-type SameChat = (a: string, b: string) => boolean;
 
 /** The chat's context breakdown, or null when it can't be read (a failure draws nothing). */
 async function loadBreakdown(sessionId: string): Promise<HermesChatContextBreakdown | null> {
@@ -57,8 +57,8 @@ export function useLiveTurn({
   hasMessages,
 }: {
   sessionId: string | null;
-  sameChat?: SameChat;
-  containerPath: string | null | undefined;
+  sameChat: SameChat;
+  containerPath: ProjectMountPaths;
   isDm: boolean;
   hasMessages: boolean;
 }): LiveTurn {
@@ -83,13 +83,12 @@ export function useLiveTurn({
     if (acceptedTurnsRef.current.has(event.requestId) || event.requestId === activeRequestId) {
       return true;
     }
-    const same = sameChat ?? ((a: string, b: string) => a === b);
     const turn = runningTurns.find((t) => t.requestId === event.requestId);
     const mine = !sessionId
       ? isOwnedRunningTurn(event.requestId)
       : Boolean(
-          (event.sessionId && same(event.sessionId, sessionId)) ||
-            turn?.sessionIds.some((id) => same(id, sessionId))
+          (event.sessionId && sameChat(event.sessionId, sessionId)) ||
+            turn?.sessionIds.some((id) => sameChat(id, sessionId))
         );
     if (mine) acceptedTurnsRef.current.add(event.requestId);
     return mine;

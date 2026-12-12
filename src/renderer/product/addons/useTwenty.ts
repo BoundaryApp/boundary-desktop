@@ -1,7 +1,8 @@
 import type { TwentyWorkspace } from '../../../shared/types/addons';
 import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
-import { errorText } from '../../components/ui/use-sheet-action';
-import { callIpc } from './addonPageActions';
+import { errorText } from '../../../shared/utils/errorText';
+import { callIpc, lineFromIpc } from './addonPageActions';
+import type { IpcResult } from '../../../shared/ipc/result';
 
 // Twenty's workspace files and the changes that wait for an assistant restart, shared by the
 // detail page and the catalog card. The files never carry a key: main reports only whether
@@ -21,6 +22,16 @@ export async function reloadTwenty(): Promise<void> {
     // Keep the last list; the page says the read failed.
     readError.set(errorText(error));
   }
+}
+
+/**
+ * Changes a workspace's access (on its file, or through Circles for a shared one), then reads
+ * the workspace files again. Resolves to the line to show when it failed, else null.
+ */
+export async function changeTwentyAccess(work: () => Promise<IpcResult>): Promise<string | null> {
+  const problem = await lineFromIpc(work, 'The change didn’t save.');
+  void reloadTwenty();
+  return problem;
 }
 
 const readError = createIpcStore<string | null>({ initial: null });

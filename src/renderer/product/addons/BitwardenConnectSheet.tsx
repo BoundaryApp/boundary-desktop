@@ -10,8 +10,9 @@ import {
   isBitwardenFolder,
   isBitwardenSlug,
 } from '../../../shared/bitwardenSlug';
-import { isActualFailure, type BitwardenConnectInput, type BitwardenServer, type BitwardenUnlock } from '../../../shared/types/addons';
-import { UNLOCK_LABEL, connectErrorText, hostOf } from './useBitwarden';
+import { isAddonScriptFailure, type BitwardenConnectInput, type BitwardenServer, type BitwardenUnlock } from '../../../shared/types/addons';
+import { hostOf } from '../../../shared/utils/endpointUrl';
+import { UNLOCK_LABEL, connectErrorText } from './useBitwarden';
 import { ChoiceGroup } from '../../components/ui/choice-group';
 import { ChoiceRow } from '../../components/ui/choice-row';
 import { Radio } from '../../components/ui/radio';
@@ -117,7 +118,7 @@ const ConnectForm: React.FC<{
         setFailure({ body: reply.error ?? 'Boundary’s add-on service didn’t answer.' });
         return;
       }
-      if (isActualFailure(reply.result)) {
+      if (isAddonScriptFailure(reply.result)) {
         const { error } = reply.result;
         if (error === 'exists') setTaken(true);
         const retryAfter = 'retryAfter' in reply.result ? reply.result.retryAfter : null;

@@ -62,7 +62,15 @@ describe('CallLogger', () => {
         protocol: 'udp',
         localNetwork: 'wifi',
       },
-      { kind: 'candidates', s: '0123abcd', peer: 'ff2e6bbf', localClasses: 'v4-private,v6-link-local', pairs: 1, pairsSucceeded: 1 },
+      {
+        kind: 'candidates',
+        s: '0123abcd',
+        peer: 'ff2e6bbf',
+        localClasses: 'v4-private,v6-link-local',
+        localHosts: 'wifi/v4-private:1,unknown/v6-link-local:1',
+        pairs: 1,
+        pairsSucceeded: 1,
+      },
     ]);
   });
 
@@ -125,6 +133,21 @@ describe('CallLogger', () => {
     expect(logged[0]).toMatchObject({ kind: 'connect', localClass: 'v4-private', remoteClass: 'v4-public', localVpn: 'yes' });
   });
 
+  it('logs each adapter’s host candidates and whether two adapters share an IPv4 prefix', async () => {
+    const report: Stats = [
+      ...stats(),
+      { id: 'le', type: 'local-candidate', candidateType: 'host', address: '192.168.1.20', protocol: 'udp', networkAdapterType: 'ethernet' },
+      { id: 'lw', type: 'local-candidate', candidateType: 'host', address: '192.168.1.21', protocol: 'udp', networkAdapterType: 'wifi' },
+    ];
+    await logger.connected({ identity: MAYA, role: 'offer', ms: 500 }, new Source(report));
+    expect(logged[1]).toMatchObject({
+      kind: 'candidates',
+      localHosts: 'ethernet/v4-private:1,wifi/v4-private:1,unknown/v6-link-local:1',
+      sharedV4Prefix: 'yes',
+    });
+    expect(JSON.stringify(logged)).not.toMatch(/192\.168/);
+  });
+
   it('logs a sample for each window while connected', async () => {
     const link = new Source(stats({ received: 0, bytes: 0 }));
     await logger.connected({ identity: MAYA, role: 'offer', ms: 500 }, link);
@@ -149,9 +172,12 @@ describe('CallLogger', () => {
       kind: 'path-switch',
       s: '0123abcd',
       peer: 'ff2e6bbf',
+      localType: 'host',
+      remoteType: 'host',
       localClass: 'v4-private',
       remoteClass: 'loopback',
       protocol: 'udp',
+      localNetwork: 'wifi',
       pair: logged[3].pair,
     });
     logger.ended({ identity: MAYA, seconds: 5 }, link);

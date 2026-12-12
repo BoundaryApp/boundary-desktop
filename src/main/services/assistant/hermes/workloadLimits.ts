@@ -1,5 +1,6 @@
 import Store from 'electron-store';
-import type { RepliesAtOnce, ResolvedSessionInference } from '../../../../shared/types/hermesChat';
+import type { RepliesAtOnce } from '../../../../shared/types/hermesChat';
+import type { ResolvedSessionInference } from '../../../../shared/types/inference';
 import { modelServerJsonGetter } from '../hermesProfileLimits';
 import { getSlotLlmConnection } from '../../onboarding/OpenAiOnboardingStore';
 
@@ -84,7 +85,7 @@ async function reportedParallel(llm: LocalServerConnection, fetchImpl?: typeof f
   return value;
 }
 
-function getRepliesAtOnceOverride(server: string): number | undefined {
+export function getRepliesAtOnceOverride(server: string): number | undefined {
   return positiveInt(limitsStore().get('repliesAtOnce')[server]);
 }
 

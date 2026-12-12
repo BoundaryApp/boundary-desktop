@@ -1,3 +1,5 @@
+import type { IpcOutcome } from '../ipc/result';
+
 /** Moving chat history between installs (ADR 0070). The renderer sees counts and paths only. */
 
 /** One Hermes profile's share of an export, from `sessions.sh export`'s `profile` line. */
@@ -101,9 +103,7 @@ export interface ChatHistoryStatus {
 }
 
 /** Starting an export or import. `started` is false when the folder dialog was closed without a choice. */
-export type ChatHistoryStart =
-  | { success: true; started: boolean }
-  | { success: false; error: string };
+export type ChatHistoryStart = IpcOutcome<{ started: boolean }>;
 
 /** The choices made in the review: the profiles whose agents to create first. */
 export interface ChatHistoryImportChoices {

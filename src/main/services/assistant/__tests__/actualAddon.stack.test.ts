@@ -7,19 +7,21 @@
  *
  * It changes the stack's add-on store, so it runs only with BOUNDARY_STACK_WRITES=1, against a
  * stack where `addon.sh enable actual` ran with the `local` setting (ACTUAL_MCP_ENABLED and
- * ACTUAL_LOCAL_ENABLED at 1 in its `.env`, and a stored server password).
+ * ACTUAL_LOCAL_ENABLED at 1 in its `.env`, and a stored server password). Its scripts run with the
+ * project and compose files of the running Hermes container (stackScriptEnv); against a
+ * Boundary-managed stack, whose compose environment only the app can build, it skips.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { isActualFailure } from '../../../../shared/types/addons';
+import { isAddonScriptFailure } from '../../../../shared/types/addons';
 import { actualAvailable, createActualService, readActualFlags, readActualRows, type ActualService } from '../../addons/actualAddon';
-import { runAddonScript } from '../../addons/addonScript';
+import { runAddonScript, runAddonScriptPlain } from '../../addons/addonScript';
 import { localStackFiles } from '../../stackHost/localStackHost';
 import { HermesGatewaySession } from '../hermes/hermesGatewaySession';
 import type { JsonRpcGatewayClient } from '../hermes/vendor';
 import { resolveAssistantUserContentRoot } from '../assistantPaths';
-import { probeStack, skipNote } from './stackHarness';
+import { probeStack, skipNote, stackScriptEnv } from './stackHarness';
 import { localRunScript } from '../../stackHost/localScript';
 
 const probe = await probeStack();
@@ -30,15 +32,20 @@ const root = probe.ok ? probe.target.root : '';
 const dataRoot = root ? resolveAssistantUserContentRoot(root) : '';
 const files = localStackFiles({ stackRoot: root, userContentRoot: () => dataRoot });
 const writes = process.env.BOUNDARY_STACK_WRITES === '1';
+const scriptEnv = probe.ok ? stackScriptEnv(probe.target) : null;
+const env: NodeJS.ProcessEnv = scriptEnv?.ok ? scriptEnv.env : {};
 const ready =
   probe.ok &&
+  scriptEnv?.ok === true &&
   (await actualAvailable(files)) &&
   (await readActualFlags(files)).enabled &&
   (await readActualFlags(files)).local &&
   fs.existsSync(path.join(dataRoot, 'addons', 'actual', 'secrets', 'server_password'));
 const why = !writes
   ? ' (skipped: set BOUNDARY_STACK_WRITES=1; it connects and disconnects a budget)'
-  : !ready
+  : scriptEnv?.ok === false
+    ? ` (skipped: ${scriptEnv.reason})`
+    : !ready
     ? ' (skipped: Actual isn’t enabled with this Mac’s server in the stack under test)'
     : '';
 
@@ -51,7 +58,8 @@ describe.skipIf(!probe.ok)(`Actual Budget connected budgets${skipNote(probe)}`, 
     service = createActualService({
       paths: () => ({ root, dataRoot }),
       files,
-      run: (script, args, options = {}) => runAddonScript({ runScript: localRunScript(root), env: process.env, script, args, ...options }),
+      run: (script, args, options = {}) => runAddonScript({ runScript: localRunScript(root), env, script, args, ...options }),
+      runPlain: (script, args, options = {}) => runAddonScriptPlain({ runScript: localRunScript(root), env, script, args, ...options }),
       exclusive: (work) => work(),
       log: () => undefined,
     });
@@ -67,7 +75,7 @@ describe.skipIf(!probe.ok)(`Actual Budget connected budgets${skipNote(probe)}`, 
     { timeout: 600_000 },
     async () => {
       const listed = await service.serverBudgets({ server: 'local' });
-      if (isActualFailure(listed)) throw new Error(`budgets: ${listed.error}: ${listed.message}`);
+      if (isAddonScriptFailure(listed)) throw new Error(`budgets: ${listed.error}: ${listed.message}`);
       expect(listed.budgets.length).toBeGreaterThan(0);
 
       const connected = await service.connect({
@@ -77,7 +85,7 @@ describe.skipIf(!probe.ok)(`Actual Budget connected budgets${skipNote(probe)}`, 
         access: 'read',
         replace: true,
       });
-      if (isActualFailure(connected)) throw new Error(`connect: ${connected.error}: ${connected.message}`);
+      if (isAddonScriptFailure(connected)) throw new Error(`connect: ${connected.error}: ${connected.message}`);
       expect(connected.mcp).toEqual([`budget-${SLUG}`]);
 
       const status = await service.refreshStatus();
@@ -92,7 +100,7 @@ describe.skipIf(!probe.ok)(`Actual Budget connected budgets${skipNote(probe)}`, 
       expect(names).not.toContain(`budget-${SLUG}-ro`);
 
       const access = await service.setAccess(SLUG, 'write');
-      if (isActualFailure(access)) throw new Error(`access: ${access.error}: ${access.message}`);
+      if (isAddonScriptFailure(access)) throw new Error(`access: ${access.error}: ${access.message}`);
       expect(access.mcp).toEqual([`budget-${SLUG}`]);
       expect((await readActualRows(files)).find((b) => b.slug === SLUG)?.access).toBe('write');
 

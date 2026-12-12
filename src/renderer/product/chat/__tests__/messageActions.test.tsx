@@ -5,8 +5,8 @@ import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import type {
   HermesChatBreakdownResult,
   HermesChatCredentialRequestEvent,
-  HermesProjectRecord,
 } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import {
   AssistantRuntimeProvider,
   useLocalRuntime,

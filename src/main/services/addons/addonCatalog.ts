@@ -20,6 +20,7 @@ export const TWENTY_ENTRY: AddonCatalogEntry = {
   port: { envKey: 'TWENTY_PORT', default: 3000 },
   restartsHermes: true,
   account: { username: 'owner@crm.localhost' },
+  share: { noun: 'workspace', nouns: 'Workspaces', ownerFields: ['email', 'password'] },
 };
 
 /**
@@ -43,6 +44,7 @@ export const ACTUAL_ENTRY: AddonCatalogEntry = {
   port: { envKey: 'ACTUAL_PORT', default: 5006 },
   restartsHermes: false,
   account: null,
+  share: { noun: 'budget', nouns: 'Budgets', listenersSetting: 'host_ports' },
 };
 
 /**
@@ -96,7 +98,9 @@ export const EMAIL_ENTRY: AddonCatalogEntry = {
  * Todo lists (Vikunja 2.8, CR 0032): `vikunja` and `vikunja-proxy` under the `todo` profile, with
  * its data in the shared Postgres that Boundary already runs (`db`). Compose gives neither a memory
  * reservation, so the figures are estimates: Vikunja's Go server idle with one person's lists, and
- * the proxy's few MiB. The download is both images; Postgres is already on this Mac.
+ * the proxy's few MiB. The download is both images; Postgres is already on this Mac. With list
+ * stores (CR 0051 R1) the add-on can be on with only remote Vikunjas, and these figures and the
+ * `todo` profile then apply only while this Mac's server (`VIKUNJA_LOCAL_ENABLED`) is on.
  */
 export const VIKUNJA_ENTRY: AddonCatalogEntry = {
   id: 'vikunja',
@@ -112,6 +116,7 @@ export const VIKUNJA_ENTRY: AddonCatalogEntry = {
   port: { envKey: 'VIKUNJA_PORT', default: 3456 },
   restartsHermes: false,
   account: null,
+  share: { noun: 'list', nouns: 'Lists', ownerFields: ['username', 'password'] },
 };
 
 /**
@@ -188,4 +193,10 @@ export async function availableAddons(files: StackFiles): Promise<AddonCatalogEn
   if (n8n) entries.push({ ...N8N_ENTRY });
   if (lightrag) entries.push({ ...LIGHTRAG_ENTRY });
   return entries;
+}
+
+/** Add-on `id`'s catalog entry, whether or not this stack can run it; null for one the catalog doesn't list. */
+export function catalogEntryOf(id: string): AddonCatalogEntry | null {
+  const entries = [TWENTY_ENTRY, ACTUAL_ENTRY, BITWARDEN_ENTRY, EMAIL_ENTRY, VIKUNJA_ENTRY, N8N_ENTRY, LIGHTRAG_ENTRY];
+  return entries.find((entry) => entry.id === id) ?? null;
 }

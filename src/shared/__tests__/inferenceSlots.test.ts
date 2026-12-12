@@ -3,7 +3,7 @@ import { isCatalogSlot, isStoredSlotId, storedSlotIds } from '../inferenceSlots'
 
 describe('inference slot ids', () => {
   it('lists the stored slots in fallback order, catalog slots before infrastructure', () => {
-    expect(storedSlotIds()).toEqual(['local', 'openrouter', 'provider:huggingface', 'infrastructure']);
+    expect(storedSlotIds()).toEqual(['local', 'openrouter', 'provider:huggingface', 'provider:venice', 'provider:near', 'infrastructure']);
   });
 
   it('accepts every stored slot id', () => {

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Check, Lock, Plus } from 'lucide-react';
-import type { AgentProfile } from '../../shared/types/hermesChat';
-import { BUILTIN_ASSISTANT_SLUG } from '../../shared/types/hermesChat';
+import type { AgentProfile } from '../../shared/types/hermesAgentTypes';
+import { BUILTIN_ASSISTANT_SLUG } from '../../shared/types/hermesAgentTypes';
 import { builtinAgent, builtinAgentName } from '../../shared/hermesAgentIdentity';
 import { useToast } from './settingsPanelHooks';
 import { useBuiltinAgentName, useStoredAgents } from './useBuiltinAgentName';
@@ -37,6 +37,7 @@ import { ChoiceGroup } from '../components/ui/choice-group';
 import { ChoiceRow } from '../components/ui/choice-row';
 import { Radio } from '../components/ui/radio';
 import { Segmented } from '../components/ui/segmented';
+import { Switch } from '../components/ui/switch';
 import { Field } from '../components/ui/field';
 import { InlineConfirm } from '../components/ui/inline-confirm';
 import { PasswordField } from '../components/ui/password-field';
@@ -159,15 +160,17 @@ type SheetState =
 
 export const CalendarsPanel: React.FC<{
   cloudProvider?: string | null;
-  /** Set when the chat's Connect calendar opened Settings: the sheet starts open and this runs if it's closed. */
+  /** The chat's Connect calendar opened Settings: the connect sheet starts open. */
+  connectFromChat?: boolean;
+  /** Runs if that sheet is closed (the Settings sheet closes with it). */
   onConnectFromChatClosed?: () => void;
-}> = ({ cloudProvider, onConnectFromChatClosed }) => {
+}> = ({ cloudProvider, connectFromChat = false, onConnectFromChatClosed }) => {
   const agents = useStoredAgents();
-  const { accounts: loaded, error: loadError, reload: refresh, replace } = useCalendarAccountList();
+  const { accounts: loaded, error: loadError, scheduledJobsAvailable, reload: refresh, replace } = useCalendarAccountList();
   const accounts = loaded ?? [];
   const loading = loaded === null && !loadError;
   const [sheet, setSheet] = useState<SheetState | null>(() =>
-    onConnectFromChatClosed ? { mode: 'connect', fromChat: true } : null
+    connectFromChat ? { mode: 'connect', fromChat: true } : null
   );
   const [toast, setToast] = useToast();
   /** A connect or access change in flight: the slug and its last step. */
@@ -279,6 +282,7 @@ export const CalendarsPanel: React.FC<{
           agents={knownAgents}
           takenSlugs={accounts.map((a) => a.slug)}
           cloudProvider={cloudProvider ?? null}
+          scheduledJobsAvailable={scheduledJobsAvailable}
           working={working?.step ?? null}
           onCancel={() => {
             setSheet(null);
@@ -439,7 +443,12 @@ function AccountCard({
           <dd>
             {withAccess.length
               ? withAccess
-                  .map((a) => `${a.displayName}: ${account.access[a.slug] === 'change' ? 'read and change' : 'read'}`)
+                  .map(
+                    (a) =>
+                      `${a.displayName}: ${account.access[a.slug] === 'change' ? 'read and change' : 'read'}${
+                        account.scheduledJobs?.includes(a.slug) ? ', also in scheduled jobs' : ''
+                      }`
+                  )
                   .join(' · ')
               : 'No agent can use it yet'}
           </dd>
@@ -555,6 +564,7 @@ function ConnectSheet({
   agents,
   takenSlugs,
   cloudProvider,
+  scheduledJobsAvailable,
   working,
   onCancel,
   onDone,
@@ -563,11 +573,14 @@ function ConnectSheet({
   agents: AgentProfile[];
   takenSlugs: string[];
   cloudProvider: string | null;
+  scheduledJobsAvailable: boolean;
   working: CalendarProgressStep | null;
   onCancel: () => void;
   onDone: (account: CalendarAccountView | undefined, message: string, note?: string) => void;
 }) {
   const editing = state.mode === 'access' ? state.account : null;
+  // Changing a CalDAV calendar's access can also let it into scheduled jobs (CR 0036 R3).
+  const offerScheduled = scheduledJobsAvailable && editing !== null && editing.provider !== 'mac';
   const replacing = state.mode === 'password' ? state.account : null;
   const agentName = builtinAgentName(agents);
   const [step, setStep] = useState<1 | 2 | 3>(editing ? 3 : replacing ? 2 : 1);
@@ -598,6 +611,7 @@ function ConnectSheet({
       : // Hermes starts on Read and change, every other agent on Off (spec decision 5).
         Object.fromEntries(agents.map((a) => [a.slug, a.builtIn ? 'change' : 'off']))
   );
+  const [scheduled, setScheduled] = useState<string[]>(() => editing?.scheduledJobs ?? []);
   const save = useSheetAction();
   const { busy, error, setError } = save;
 
@@ -698,7 +712,11 @@ function ConnectSheet({
         return;
       }
       if (editing) {
-        const result = await window.electronAPI.calendars.setAccess({ slug: editing.slug, access });
+        const result = await window.electronAPI.calendars.setAccess({
+          slug: editing.slug,
+          access,
+          ...(offerScheduled ? { scheduledJobs: scheduled.filter((slug) => (access[slug] ?? 'off') !== 'off') } : {}),
+        });
         if (!result.success) {
           setError(result.error ?? 'Couldn’t change access.');
           return;
@@ -1008,9 +1026,28 @@ function ConnectSheet({
                   disabled={busy}
                   onChange={(level) => setAccess((prev) => ({ ...prev, [a.slug]: level }))}
                 />
+                {offerScheduled && (access[a.slug] ?? 'off') !== 'off' ? (
+                  <label className="wb-cal-scheduled">
+                    <Switch
+                      label={`Also in scheduled jobs for ${a.displayName}`}
+                      checked={scheduled.includes(a.slug)}
+                      disabled={busy}
+                      onChange={(on) =>
+                        setScheduled((prev) => (on ? [...prev, a.slug] : prev.filter((slug) => slug !== a.slug)))
+                      }
+                    />
+                    Also in scheduled jobs
+                  </label>
+                ) : null}
               </li>
             ))}
           </ul>
+          {offerScheduled && anyAccess ? (
+            <p className="wb-settings-hint">
+              Scheduled jobs run while you’re away. An agent with this on can read {shownName} in
+              them, but can’t change it there, because nobody is there to approve the change.
+            </p>
+          ) : null}
           {cloudProvider && anyAccess ? (
             <Callout variant="warn" layout="row" size="sm" className="wb-inference-callout" role={undefined}>
               <p>

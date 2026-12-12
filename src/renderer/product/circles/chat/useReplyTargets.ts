@@ -24,14 +24,18 @@ export function useReplyTargets(
   const found = fetched.scope === scope ? fetched.found : null;
 
   const loaded = useMemo(() => new Map(messages.map((message) => [refKey(message), message])), [messages]);
-  // Reply targets that aren't loaded, as a stable string so the effects below run only when the set changes.
-  const unloaded = useMemo(() => {
-    const keys = new Set<string>();
+  // Reply targets that aren't loaded, by key. The effects below follow `unloaded`, the keys as a
+  // stable string, so they run only when the set changes; they read the refs through a ref.
+  const unloadedRefs = useMemo(() => {
+    const refs = new Map<string, CircleMessageRef>();
     for (const message of messages) {
-      if (message.reply && !loaded.has(refKey(message.reply))) keys.add(refKey(message.reply));
+      if (message.reply && !loaded.has(refKey(message.reply))) refs.set(refKey(message.reply), message.reply);
     }
-    return [...keys].sort().join(',');
+    return refs;
   }, [messages, loaded]);
+  const unloaded = [...unloadedRefs.keys()].sort().join(',');
+  const unloadedRefsRef = useRef(unloadedRefs);
+  unloadedRefsRef.current = unloadedRefs;
 
   useEffect(() => {
     if (!unloaded) return;
@@ -52,9 +56,9 @@ export function useReplyTargets(
     if (asked.current.scope !== scope) answered.current = new Map();
     if (asked.current.scope !== scope || asked.current.round !== round) asked.current = { scope, round, keys: new Set() };
     for (const key of unloaded.split(',')) {
-      if (asked.current.keys.has(key)) continue;
+      const target = unloadedRefsRef.current.get(key);
+      if (!target || asked.current.keys.has(key)) continue;
       asked.current.keys.add(key);
-      const [author, id] = key.split('/');
       // A failed lookup reads as not found; the next chat event asks again. An answer from a round
       // older than one already written for this key is dropped, so it can't undo a newer answer.
       const write = (message: CircleMessage | null): void => {
@@ -66,7 +70,7 @@ export function useReplyTargets(
           return { scope, found: next };
         });
       };
-      void window.electronAPI.circles.chatMessage({ key: circleKey, channel, author, id }).then(
+      void window.electronAPI.circles.chatMessage({ key: circleKey, channel, author: target.author, id: target.id }).then(
         (result) => write(result.success === false ? null : result.message),
         () => write(null)
       );

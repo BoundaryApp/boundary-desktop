@@ -1,4 +1,18 @@
-import type { ComposeProgressEvent } from './assistantStackLifecycle';
+export type ComposeProgressEventStatus = 'Working' | 'Done' | 'Error' | string;
+
+/** One event from `compose --progress=json`. */
+export interface ComposeProgressEvent {
+  id?: string;
+  parent_id?: string;
+  status?: ComposeProgressEventStatus;
+  text?: string;
+  details?: string;
+  current?: number;
+  total?: number;
+  percent?: number;
+  /** Some Compose builds use `Resource` / nested shapes — keep loose. */
+  [key: string]: unknown;
+}
 
 /**
  * Byte totals for image layers pulled during `compose up` (ADR 0029). Compose

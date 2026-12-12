@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { InspectorToggle } from '../InspectorToggle';
 
 /**
@@ -10,7 +10,35 @@ export const HermesChatRuntimeProvider = ({ children }: { children: React.ReactN
   <>{children}</>
 );
 
+/** What the stand-in thread reports as each chat's changed files; `[]` unless a test sets it. */
+let mockChatFiles: Record<string, string[]> = {};
+/** Without `sessionId`, every chat reports `relPaths`. */
+export function setMockChatFiles(relPaths: string[], sessionId = '*'): void {
+  mockChatFiles = sessionId === '*' ? { '*': relPaths } : { ...mockChatFiles, [sessionId]: relPaths };
+}
+
+/** Reports the chat's files as the real thread does, once per chat and project. */
+function ReportChatFiles({
+  sessionId,
+  projectId,
+  onChatFilesChange,
+}: {
+  sessionId: string | null;
+  projectId: string | null;
+  onChatFilesChange?: (files: { sessionId: string | null; projectId: string; relPaths: string[] } | null) => void;
+}): null {
+  useEffect(() => {
+    const relPaths = mockChatFiles[sessionId ?? ''] ?? mockChatFiles['*'] ?? [];
+    onChatFilesChange?.(projectId ? { sessionId, projectId, relPaths } : null);
+    return () => onChatFilesChange?.(null);
+  }, [sessionId, projectId, onChatFilesChange]);
+  return null;
+}
+
 export const WorkbenchThread = ({
+  sessionId = null,
+  activeProject = null,
+  onChatFilesChange,
   threadTitle,
   kind,
   initialDraft,
@@ -25,7 +53,14 @@ export const WorkbenchThread = ({
   toolsEnabled,
   onToolsEnabledChange,
   onCheckReply,
+  onOpenProjectFile,
+  composerInsert,
 }: {
+  sessionId?: string | null;
+  activeProject?: { id: string } | null;
+  onChatFilesChange?: (files: { sessionId: string | null; projectId: string; relPaths: string[] } | null) => void;
+  onOpenProjectFile?: (relativePath: string) => void;
+  composerInsert?: { relPath: string; seq: number } | null;
   onCheckReply?: (check: { messageId: string; markdown: string; source: string }) => void;
   toolsEnabled?: boolean;
   onToolsEnabledChange?: (enabled: boolean) => void;
@@ -42,6 +77,7 @@ export const WorkbenchThread = ({
   onDeleteChat?: () => void;
 }) => (
   <div>
+    <ReportChatFiles sessionId={sessionId} projectId={activeProject?.id ?? null} onChatFilesChange={onChatFilesChange} />
     <InspectorToggle />
     thread:{threadTitle}
     {kind === 'side' ? ' side' : ''}
@@ -50,6 +86,16 @@ export const WorkbenchThread = ({
     {draftKey != null ? <p data-testid="draft-key">{draftKey}</p> : null}
     {initialQuote ? <p>quote:{initialQuote}</p> : null}
     {focusText ? <p>focus:{focusText}</p> : null}
+    {onOpenProjectFile ? (
+      <button type="button" onClick={() => onOpenProjectFile('letters/acme.md')}>
+        Files line: letters/acme.md
+      </button>
+    ) : null}
+    {composerInsert ? (
+      <p>
+        insert:{composerInsert.relPath}#{composerInsert.seq}
+      </p>
+    ) : null}
     <button
       type="button"
       role="switch"

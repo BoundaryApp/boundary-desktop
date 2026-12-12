@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { dialog, shell } from 'electron';
+import { shell } from 'electron';
 import type {
   HermesProjectSourcesInspect,
   HermesProjectSourcesResult,
   HermesSourceSpec,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesProjectTypes';
 import { resolveAssistantUserContentRoot } from '../assistantPaths';
 import { getStackFiles } from '../../stackHost/activeStack';
 import { getProjectEnv } from '../AssistantStackService';
@@ -23,7 +23,7 @@ import {
   upsertHermesContextOverrideBinds,
 } from './hermesContextRoots';
 import { syncOverlayAndRecreate } from './hermesProjects';
-import { dialogStartFolder, rememberDialogPick } from '../../dialogFolders';
+import { pickPaths } from '../../openDialog';
 import {
   buildNextStep,
   catalogIsFresh,
@@ -43,6 +43,7 @@ import {
 import { samePath } from '../../hostPaths';
 import { hasStackCapability, stackCapabilityRefusal } from '../../stackHost/capabilities';
 import { errorText } from '../../../../shared/utils/errorText';
+import type { IpcResult } from '../../../../shared/ipc/result';
 
 async function readMountRoots(): Promise<MountRoots> {
   const env = await readStackEnv(getStackFiles(), 'stack', '.env');
@@ -63,7 +64,7 @@ async function remountContextRoots(options?: {
   drop?: readonly string[];
   mountLabel?: string;
   undo?: () => void;
-}): Promise<{ success: boolean; error?: string }> {
+}): Promise<IpcResult> {
   const files = getStackFiles();
   let previous: string[] | null = null;
   return syncOverlayAndRecreate({
@@ -191,17 +192,13 @@ export async function addHermesProjectSourceFolder(
   if (!project) return { success: false, error: projectError };
   let picked = chosenPath;
   if (!picked) {
-    const dialogResult = await dialog.showOpenDialog({
+    const dialogResult = await pickPaths(null, {
       properties: ['openDirectory', 'createDirectory'],
       title: 'Attach a source',
       message: 'Choose a folder on this Mac — file context, not a second project',
-      defaultPath: dialogStartFolder(),
     });
-    if (dialogResult.canceled || dialogResult.filePaths.length === 0) {
-      return { success: false, canceled: true };
-    }
-    rememberDialogPick(dialogResult.filePaths[0]);
-    picked = dialogResult.filePaths[0];
+    if (!dialogResult) return { success: false, canceled: true };
+    picked = dialogResult[0];
   }
   const hostPath = path.resolve(picked);
   if (!fs.existsSync(hostPath) || !fs.statSync(hostPath).isDirectory()) {
@@ -315,7 +312,7 @@ export async function removeHermesProjectSource(
 export async function revealHermesProjectSource(
   projectId: string,
   sourceId?: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<IpcResult> {
   const { project, error: projectError } = hostFolderProject(projectId);
   if (!project) return { success: false, error: projectError };
   if (!sourceId || sourceId === 'project') {

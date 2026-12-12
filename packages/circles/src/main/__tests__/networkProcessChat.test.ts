@@ -68,13 +68,18 @@ describe('Circle chat in the network process', () => {
     const reply = await request({ op: 'chat-post', key, channel: 'general', text: 'Hello' });
     const { id } = reply.chat as { id: string };
     expect(reply).toMatchObject({ ok: true, chat: { id: expect.stringMatching(/^[0-9a-f]{32}$/) } });
-    const update = await postedType('chat-update');
+    // The other tests here post to #general too, in any order, so find this post among theirs.
+    const update = await postedWhere(`chat-update adding ${id}`, (m) => {
+      const added = (m.update as { added?: { id: string }[] } | undefined)?.added;
+      return m.type === 'chat-update' && Boolean(added?.some((message) => message.id === id));
+    });
     expect(update.update).toMatchObject({ channel: 'general', added: [{ id, text: 'Hello', mine: true, name: 'Ada' }] });
 
-    const read = await request({ op: 'chat-messages', key, channel: 'general', limit: 10 });
-    expect(read).toMatchObject({ ok: true, chat: { messages: [{ id, text: 'Hello' }], more: false } });
+    const read = await request({ op: 'chat-messages', key, channel: 'general', limit: 50 });
+    expect(read).toMatchObject({ ok: true, chat: { messages: expect.arrayContaining([expect.objectContaining({ id, text: 'Hello' })]), more: false } });
+    const inGeneral = (read.chat as { messages: unknown[] }).messages.length;
     const channels = await request({ op: 'chat-channels', key, reads: {} });
-    expect(channels).toMatchObject({ ok: true, chat: { channels: [{ id: 'general', name: 'General', unread: 1 }] } });
+    expect(channels).toMatchObject({ ok: true, chat: { channels: [{ id: 'general', name: 'General', unread: inGeneral }] } });
     const edited = await request({ op: 'chat-edit', key, channel: 'general', id, text: 'Hi' });
     expect(edited).toEqual({ type: 'circles-reply', id: expect.any(Number), ok: true });
   });

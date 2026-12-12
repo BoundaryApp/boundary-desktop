@@ -222,6 +222,12 @@ export function ringSoundState(input: unknown): (typeof SOUND_STATES)[number] | 
   return SOUND_STATES.find((state) => state === input) ?? null;
 }
 
+function clearRingsFrom(page: WebContents): void {
+  if (ringPage !== page) return;
+  ringAlerts().setRings([]);
+  ringPage = null;
+}
+
 /** The page sends the calls ringing for this user each time they change. */
 export function registerRingAlertHandlers(): void {
   handle('calls:ring-sound-state', (event, input: unknown) => {
@@ -237,11 +243,7 @@ export function registerRingAlertHandlers(): void {
     if (!page || page !== getMainWindow()?.webContents) return;
     ringPage = page;
     // A page that closes, crashes or loads another page can't take its rings back itself.
-    onPageGone(page, () => {
-      if (ringPage !== page) return;
-      ringAlerts().setRings([]);
-      ringPage = null;
-    });
+    onPageGone(page, clearRingsFrom);
     ringAlerts().setRings(rings);
   });
 }

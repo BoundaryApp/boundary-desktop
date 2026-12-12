@@ -8,6 +8,8 @@ export const REPLIES_FORMAT = 3;
 /** A message id: 16 to 32 lowercase hex characters. */
 export const MESSAGE_ID_PATTERN = /^[0-9a-f]{16,32}$/;
 
+export const isMessageId = (id: unknown): id is string => typeof id === 'string' && MESSAGE_ID_PATTERN.test(id);
+
 /**
  * A `reply` as sent, checked for shape: a plain object with exactly `author` (an identity) and
  * `id` (a message id). The message it names may not exist. Null when malformed.
@@ -18,7 +20,7 @@ export function cleanReply(value: unknown): CircleMessageRef | null {
   if (keys.length !== 2 || !keys.includes('author') || !keys.includes('id')) return null;
   const { author, id } = value;
   if (typeof author !== 'string' || !HEX_KEY_PATTERN.test(author)) return null;
-  if (typeof id !== 'string' || !MESSAGE_ID_PATTERN.test(id)) return null;
+  if (!isMessageId(id)) return null;
   return { author, id };
 }
 

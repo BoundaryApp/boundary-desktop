@@ -221,4 +221,21 @@ describe.skipIf(!hasPython3)(`settings program on python3 (${hasPython3 ? 'run' 
       browser: { cdp_url: 'ws://elsewhere.example.com:9222/devtools/browser/x' },
     });
   });
+
+  it('removes managed entries before writing, and a missing key is no error', async () => {
+    makeProfile('ana', { mcp_servers: { todos: { url: 'http://vikunja:3456/api/v2/mcp' }, searxng: { url: 'http://searxng-mcp:8000/mcp' } } });
+    const writes = await plan([{ profile: 'ana', set: [], removeEntries: ['mcp_servers.todos', 'mcp_servers.todos-gone'] }]);
+    const run = apply([{ ...writes[0], remove: ['mcp_servers.todos', 'mcp_servers.todos-gone'] }]);
+    expect(run.status).toBe(0);
+    expect(run.results).toEqual([{ profile: 'ana', written: 1 }]);
+    expect(await config('ana')).toEqual({ mcp_servers: { searxng: { url: 'http://searxng-mcp:8000/mcp' } } });
+  });
+
+  it('writes nothing for removals alone when the profile has no config.yaml', async () => {
+    makeProfile('ana');
+    const run = apply([{ profile: 'ana', set: [], entries: [], remove: ['mcp_servers.todos'] }]);
+    expect(run.status).toBe(0);
+    expect(run.results).toEqual([{ profile: 'ana', written: 0 }]);
+    expect(fs.existsSync(path.join(home('ana'), 'config.yaml'))).toBe(false);
+  });
 });

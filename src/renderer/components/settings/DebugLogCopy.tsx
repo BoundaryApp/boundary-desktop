@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { CheckCircle, ChevronRight, Copy } from 'lucide-react';
 import { Button } from '../ui/button';
+import { useCopyText } from '../ui/ownerDocument';
 import { cn } from '../../lib/utils';
+import { errorText } from '../../../shared/utils/errorText';
 
 type DebugLogCopyProps = {
   path?: string | null;
@@ -11,31 +13,32 @@ type DebugLogCopyProps = {
 export const DebugLogCopy: React.FC<DebugLogCopyProps> = ({ path, className }) => {
   const [copied, setCopied] = useState<'log' | 'path' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const copyText = useCopyText();
 
   const handleCopyLog = async () => {
     setError(null);
     try {
       const { path: logPath, contents } = await window.electronAPI.capability.getDebugLog();
-      await navigator.clipboard.writeText(
-        `Log path: ${logPath}\n\n${contents}`
-      );
+      if (!(await copyText(`Log path: ${logPath}\n\n${contents}`))) {
+        setError('Couldn’t copy the debug log.');
+        return;
+      }
       setCopied('log');
       window.setTimeout(() => setCopied(null), 2000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not copy debug log');
+      setError(errorText(err, 'Could not copy debug log'));
     }
   };
 
   const handleCopyPath = async () => {
     if (!path) return;
     setError(null);
-    try {
-      await navigator.clipboard.writeText(path);
-      setCopied('path');
-      window.setTimeout(() => setCopied(null), 2000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not copy path');
+    if (!(await copyText(path))) {
+      setError('Couldn’t copy the path.');
+      return;
     }
+    setCopied('path');
+    window.setTimeout(() => setCopied(null), 2000);
   };
 
   return (

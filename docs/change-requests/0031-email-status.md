@@ -1,7 +1,7 @@
 # 0031 · Email add-on status per account, and named errors from the mailbox listing
 
 **Serves:** Email in Boundary ([add-ons spec](../addons-ux-study/spec.md), phase 9).
-**Status:** R1–R2 delivered (unreleased)
+**Status:** R1–R2 released in v0.3.19 · wired in Boundary
 
 ## Background
 

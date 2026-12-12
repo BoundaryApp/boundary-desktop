@@ -7,6 +7,7 @@ import type { CdpClientRole } from './cdpPolicy';
 import { handleMcpMessage, isReply, parseJsonRpc, type CallTool, type ListTools, type ToolCallResult } from './mcpProtocol';
 import type { HostToolDefinition } from './toolCatalog';
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { errorText } from '../../../shared/utils/errorText';
 
 /**
  * The bridge's two loopback listeners (ADR 0027 §1–2). Plain Node, so tests drive it with real
@@ -154,7 +155,7 @@ export async function startBridgeServers(options: BridgeServerOptions): Promise<
 
   const mcp = http.createServer((req, res) => {
     serveMcp(req, res).catch((err: unknown) => {
-      log('mcp request failed', { error: err instanceof Error ? err.message : String(err) });
+      log('mcp request failed', { error: errorText(err) });
       if (!res.headersSent) sendJson(res, 500, { error: 'Internal error' });
     });
   });
@@ -236,7 +237,7 @@ export async function startBridgeServers(options: BridgeServerOptions): Promise<
       const issue = parsed.method === 'initialize' && reply.status === 200 && sessionId;
       sendJson(res, reply.status, reply.body, issue ? { 'mcp-session-id': sessionId } : {});
     } catch (err) {
-      log('mcp request failed', { error: err instanceof Error ? err.message : String(err) });
+      log('mcp request failed', { error: errorText(err) });
       if (!res.headersSent) sendJson(res, 500, { error: 'Internal error' });
     }
   };
@@ -275,7 +276,7 @@ export async function startBridgeServers(options: BridgeServerOptions): Promise<
       return;
     }
     relay.handleUpgrade(req, socket, head, guard.role).catch((err: unknown) => {
-      const reason = err instanceof Error ? err.message : String(err);
+      const reason = errorText(err);
       log('browser upgrade failed', { client: guard.role, reason });
       if (!socket.destroyed) rejectUpgrade(socket, 503, reason);
     });

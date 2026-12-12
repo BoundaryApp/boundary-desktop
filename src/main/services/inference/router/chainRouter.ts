@@ -17,6 +17,7 @@ import {
 } from '../chain/chainAttempts';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import { shortChainKey } from '../../../../shared/inferenceChainKey';
+import { ROUTER_ERROR_TYPE, ROUTER_SESSION_HEADER } from './routerWire';
 import { endpointPath } from '../../../../shared/utils/endpointUrl';
 
 /**
@@ -28,8 +29,6 @@ import { endpointPath } from '../../../../shared/utils/endpointUrl';
  * with the token llm-proxy sends as its upstream key.
  */
 
-/** The header Hermes sends with its session affinity key (`providers.<name>.session_affinity_header`). */
-export const ROUTER_SESSION_HEADER = 'x-boundary-session';
 /** The entry that served, as `chainEntryKey`; feeds the chat's provenance line (ADR 0033 §3). */
 export const ROUTER_SERVED_HEADER = 'x-boundary-served';
 
@@ -128,7 +127,7 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
 }
 
 function sendError(res: http.ServerResponse, status: number, message: string): void {
-  sendJson(res, status, { error: { message, type: 'boundary_router_error' } });
+  sendJson(res, status, { error: { message, type: ROUTER_ERROR_TYPE } });
 }
 
 

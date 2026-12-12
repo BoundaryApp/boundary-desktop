@@ -452,11 +452,7 @@
   color: var(--brand);
 }
 
-.wb-conf-level.is-c {
-  border-color: var(--warn-line);
-  background: var(--warn-dim);
-  color: var(--warn);
-}
+/* Level C keeps the neutral base: outside isn't an error (boundary zones spec decision 2). */
 
 .wb-conf-note {
   color: var(--text-faint);

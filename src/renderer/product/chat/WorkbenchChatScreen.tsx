@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { type HermesConversationKind, BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesChat';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type HermesConversationKind } from '../../../shared/types/hermesChat';
+import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { newestFirst } from '../../../shared/utils/sort';
 import { HermesChatRuntimeProvider } from './HermesChatRuntimeProvider';
@@ -8,6 +9,7 @@ import { AddFolderSheet } from './AddFolderSheet';
 import { NewProjectSheet } from './NewProjectSheet';
 import { useCodingFolders } from './codingFoldersStore';
 import { AgentCreateSheet, AgentRosterSheet } from './AgentSheets';
+import { SoulSheet } from './SoulSheet';
 import { RightInspector } from './RightInspector';
 import {
   AddToChannelSheet,
@@ -37,7 +39,7 @@ import {
   type CircleShareTarget,
 } from '../circles';
 import { clearProjectOpenRequest, useProjectOpenRequest } from './projectOpenRequest';
-import { useChatOpenRequests, useChatSendRequests } from './chatOpenRequests';
+import { resolveOpenRequest, useChatOpenRequests, useChatSendRequests } from './chatOpenRequests';
 import { EmptyProjectSheet } from './EmptyProjectSheet';
 import { MoveProjectSheet } from './MoveProjectSheet';
 import { ProjectPane } from './ProjectPane';
@@ -57,6 +59,9 @@ import { useProjectSources } from './useProjectSources';
 import { useProjectSourceWarnings } from './projectSourceWarnings';
 import { useInspectorPanel } from './useInspectorPanel';
 import { InspectorToggle, InspectorToggleProvider, type InspectorToggleState } from './InspectorToggle';
+import { useStackCapability } from '../stackCapabilities';
+import type { ProjectPreviewRequest } from './ProjectSourcesRail';
+import type { ChatFiles } from './chatFiles';
 
 const MOVE_RUNNING_REASON = 'A reply is running. Stop it or wait for it to finish, then move.';
 
@@ -121,6 +126,25 @@ export const WorkbenchChatScreen: React.FC = () => {
   );
 
   const agentSheets = useAgentSheets({ lists, openDm: nav.openDm });
+  const soulChanged = agentSheets.soul.changed;
+  // A soul-draft card's Apply (ADR 0075 §6): saved only when the soul still has the card's hash.
+  const applySoulDraft = useCallback(
+    async (payload: { slug: string; soul: string; baseHash: string }): Promise<'applied' | 'conflict' | 'failed'> => {
+      const result = await window.electronAPI.agents.saveSoul({
+        slug: payload.slug,
+        text: payload.soul,
+        baseHash: payload.baseHash,
+      });
+      if (!result.success) return 'failed';
+      if (result.conflict) return 'conflict';
+      soulChanged();
+      return 'applied';
+    },
+    [soulChanged]
+  );
+  const soulAgent = agentSheets.soul.target
+    ? (agents.find((a) => a.slug === agentSheets.soul.target?.slug) ?? null)
+    : null;
   const rooms = useRoomSheets({
     ids,
     lists,
@@ -207,6 +231,52 @@ export const WorkbenchChatScreen: React.FC = () => {
     },
     [inspector, writingCheck]
   );
+
+  // ADR 0078 §6–7: Add to chat puts a reference in this chat's composer, and a Files line name
+  // opens the file's preview in the Project tab.
+  const composerShown =
+    centerMode === 'conversation' && !(activeKind === 'dm' && dmTab === 'channels' && activeAgent);
+  const [composerInsert, setComposerInsert] = useState<{ relPath: string; seq: number } | null>(null);
+  const addFileToChat = useCallback((relPath: string) => {
+    setComposerInsert((previous) => ({ relPath, seq: (previous?.seq ?? 0) + 1 }));
+  }, []);
+  const [previewRequest, setPreviewRequest] = useState<ProjectPreviewRequest | null>(null);
+  // Keeps counting after the rail clears a request, so the next one never repeats a seen seq.
+  const previewSeqRef = useRef(0);
+  const hostFolders = useStackCapability('hostFolders');
+  const hubSourceId =
+    activeProject && sources.inspect?.projectId === activeProject.id
+      ? (sources.inspect.sources.find((row) => row.isHub)?.id ?? null)
+      : null;
+  const openInspectorAt = inspector.openAt;
+  const openProjectFile = useMemo(() => {
+    if (!hostFolders || !activeProject || !hubSourceId) return undefined;
+    return (relPath: string) => {
+      previewSeqRef.current += 1;
+      setPreviewRequest({
+        projectId: activeProject.id,
+        sourceId: hubSourceId,
+        relPath,
+        changed: true,
+        seq: previewSeqRef.current,
+      });
+      openInspectorAt('project');
+    };
+  }, [hostFolders, activeProject, hubSourceId, openInspectorAt]);
+
+  // Recent's From this chat (§3): the thread lifts the chat's changed files out of the runtime.
+  const [chatFiles, setChatFiles] = useState<ChatFiles | null>(null);
+  const inspectorChatFiles =
+    chatFiles &&
+    activeProject &&
+    chatFiles.projectId === activeProject.id &&
+    (chatFiles.sessionId === activeThreadId ||
+      (chatFiles.sessionId !== null && activeThreadId !== null && sameChat(chatFiles.sessionId, activeThreadId)))
+      ? chatFiles.relPaths
+      : undefined;
+  // ⌘P (§5): opens the inspector on Project and focuses its name search.
+  const [searchFocus, setSearchFocus] = useState<number | null>(null);
+  const searchSeqRef = useRef(0);
 
   const runningTurns = useRunningTurns();
   const activeRunning = Boolean(
@@ -396,6 +466,14 @@ export const WorkbenchChatScreen: React.FC = () => {
       inspectorToggle?.toggle();
       return;
     }
+    if (command === 'find-file') {
+      // The board has no inspector; a request left waiting would grab focus on a later open.
+      if (!inspectorAvailable) return;
+      searchSeqRef.current += 1;
+      setSearchFocus(searchSeqRef.current);
+      openInspectorAt('project');
+      return;
+    }
     if (command === 'new-chat') {
       void newHermesChat();
       return;
@@ -433,7 +511,7 @@ export const WorkbenchChatScreen: React.FC = () => {
   }, [projectOpen, projects, showProject]);
 
   // The desktop panel's ⤢ opens its chat here (ADR 0058 §10).
-  useChatOpenRequests((chatId) => void openThread(chatId));
+  useChatOpenRequests((chatId) => void openThread(resolveOpenRequest(chatId, activeThreadId, sameChat)));
   useChatSendRequests({ newChat: (projectId, text) => nav.startChatHere(text, projectId), sendIn: nav.sendInChat });
 
   const mentionsPaneActions = {
@@ -644,6 +722,7 @@ export const WorkbenchChatScreen: React.FC = () => {
                   : undefined
               }
               startedAt={activeThread?.createdAt ?? null}
+              source={activeThread?.source ?? null}
               onNewChat={() => void newHermesChat()}
               onOpenAgentDm={() => void openDm(activeAgentSlug)}
               onOpenTask={openTask}
@@ -666,11 +745,16 @@ export const WorkbenchChatScreen: React.FC = () => {
               onNewProject={projects.newProject.pick}
               onCreateAgentFromDraft={agentSheets.createFromDraft}
               onEditAgentDraft={agentSheets.editDraft}
+              onApplySoulDraft={applySoulDraft}
+              onReviewSoulDraft={agentSheets.soul.open}
               onShareToCircle={circles.length ? setShareDraft : undefined}
               onCheckReply={requestCheck}
               onCheckProjectFile={(projectId, relativePath) =>
                 void checkFile(projectId, relativePath)
               }
+              onOpenProjectFile={openProjectFile}
+              composerInsert={composerInsert}
+              onChatFilesChange={setChatFiles}
             />
           </HermesChatRuntimeProvider>
         )}
@@ -691,6 +775,7 @@ export const WorkbenchChatScreen: React.FC = () => {
           activeAgent={activeAgent}
           agents={agents}
           threadId={activeThreadId}
+          chatStartedAt={activeThread?.createdAt ?? null}
           projectTab={{
             project: activeProject,
             inspect: sources.inspect,
@@ -708,10 +793,17 @@ export const WorkbenchChatScreen: React.FC = () => {
             onCheckFile: activeProject
               ? () => void writingCheck.pickFile(activeProject.id)
               : undefined,
+            onAddToChat: composerShown ? addFileToChat : undefined,
+            previewRequest,
+            onPreviewRequestSeen: () => setPreviewRequest(null),
+            chatFiles: centerMode === 'conversation' ? inspectorChatFiles : undefined,
+            searchFocusRequest: searchFocus,
+            onSearchFocusSeen: () => setSearchFocus(null),
           }}
-          onMakeChannel={rooms.make.show}
           onAddToChannel={rooms.showAddTo}
           onEditAgent={agentSheets.startEdit}
+          onEditSoul={(agent) => agentSheets.soul.open(agent.slug)}
+          soulSeq={agentSheets.soul.seq}
           onAddMember={(channelId, slug) => void rooms.changeMember('add', channelId, slug)}
           onRemoveMember={(channelId, slug) => void rooms.changeMember('remove', channelId, slug)}
           writingCheck={writingCheck.check}
@@ -762,6 +854,15 @@ export const WorkbenchChatScreen: React.FC = () => {
         onCancel={agentSheets.create.cancel}
         onCreate={agentSheets.create.submit}
       />
+      {soulAgent ? (
+        <SoulSheet
+          key={soulAgent.slug}
+          agent={soulAgent}
+          initialText={agentSheets.soul.target?.initialText}
+          onClose={agentSheets.soul.close}
+          onSaved={agentSheets.soul.saved}
+        />
+      ) : null}
       <ChannelCreateSheet
         open={rooms.create.open}
         busy={rooms.create.busy}

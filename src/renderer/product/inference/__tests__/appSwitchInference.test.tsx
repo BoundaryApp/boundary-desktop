@@ -164,6 +164,9 @@ describe('changing the first model in Inference', () => {
   it('works the same for a shared model', async () => {
     const { push, cancelAppSwitch } = mount();
     fireEvent.click(await moveUp(/Move Bo's qwen3-8b up/));
+    // The first move saves the fallbacks, and the move buttons stay disabled until it has. Under
+    // load a second click sent straight away landed on a disabled button and did nothing.
+    await screen.findByText('Saved. It applies to your next message.');
     fireEvent.click(await moveUp(/Move Bo's qwen3-8b up/));
     expect(firstModel()).toMatch(/Bo's qwen3-8b/);
     expect(within(stack()).getAllByRole('listitem')[0].querySelector('[role="progressbar"]')).toBeTruthy();

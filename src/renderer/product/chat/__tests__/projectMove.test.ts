@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import type { InferenceProvidersStatus } from '../../../../shared/types/onboarding';
 import {
   effectiveInference,

@@ -5,6 +5,7 @@ import {
   catalogEntryForSlot,
   catalogProblems,
   catalogSlotId,
+  confidentialMarker,
   type CatalogEntry,
 } from '../providerCatalog';
 
@@ -23,6 +24,41 @@ describe('providerCatalog', () => {
     const entry = catalogEntry('huggingface');
     expect(entry?.connection.baseUrl).toMatch(/^https:\/\//);
     expect(entry?.verified).toBeUndefined();
+  });
+
+  it('has a Venice entry that hides its E2EE models', () => {
+    const entry = catalogEntry('venice');
+    expect(entry?.connection.baseUrl).toBe('https://api.venice.ai/api/v1');
+    expect(entry?.connection.confidentialFlag).toBe('model_spec.capabilities.supportsE2EE');
+    expect(entry?.verified).toBeUndefined();
+  });
+
+  it('rejects a confidentialFlag that is not a dot path', () => {
+    for (const confidentialFlag of ['', 'a..b', '.a', 'a.']) {
+      expect(catalogProblems([variant({ connection: { ...base.connection, confidentialFlag } })])).toEqual(
+        expect.arrayContaining([expect.stringContaining('confidentialFlag')]),
+      );
+    }
+  });
+
+  it('has a NEAR AI Cloud entry that hides the models NEAR runs in its TEEs', () => {
+    const entry = catalogEntry('near');
+    expect(entry?.connection.baseUrl).toBe('https://cloud-api.near.ai/v1');
+    expect(entry?.connection.confidentialFlag).toBe('owned_by');
+    expect(entry?.connection.confidentialValue).toBe('nearai');
+    expect(entry?.verified).toBeUndefined();
+  });
+
+  it('rejects a confidentialValue without a confidentialFlag', () => {
+    const bad = variant({ connection: { ...base.connection, confidentialValue: 'nearai' } });
+    expect(catalogProblems([bad]).join('\n')).toContain('confidentialValue needs a confidentialFlag');
+  });
+
+  it('gives the hide rule for an entry', () => {
+    expect(confidentialMarker(catalogEntry('venice'))).toEqual({ path: 'model_spec.capabilities.supportsE2EE' });
+    expect(confidentialMarker(catalogEntry('near'))).toEqual({ path: 'owned_by', value: 'nearai' });
+    expect(confidentialMarker(catalogEntry('huggingface'))).toBeUndefined();
+    expect(confidentialMarker(undefined)).toBeUndefined();
   });
 
   it('reports a duplicate id', () => {

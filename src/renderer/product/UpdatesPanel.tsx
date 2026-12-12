@@ -11,6 +11,7 @@ import { Switch } from '../components/ui/switch';
 import { Input } from '../components/ui/input';
 import type { LocalStackUpgradeResult } from '../../shared/types/assistantStack';
 import { LocalUpgradeCallout } from './stackLocationCallouts';
+import { CrashReportsSection } from './CrashReportsSection';
 
 type HeroTone = UpdateDescription['tone'];
 
@@ -221,6 +222,7 @@ export const UpdatesPanel: React.FC = () => {
           />
         </SettingsRow>
       </SettingsSection>
+      <CrashReportsSection />
       {sheet}
     </>
   );

@@ -1,4 +1,5 @@
 import type { StackCommands } from '../stackHost/types';
+import { runAddonScript } from './addonScript';
 import type { TwentyConnectInput, TwentyConnectResult } from '../../../shared/types/addons';
 
 export type { TwentyConnectInput, TwentyConnectResult };
@@ -103,6 +104,11 @@ export async function connectTwentyWorkspace(
   // key_rw and key_ro; no "accepts it" line is printed, so `checks` stays empty. Earlier
   // stacks printed the message alone, naming TWENTY_KEY_RW and _RO.
   const { message, errorCode } = splitErrorCode(rawMessage);
+  return connectFailure(message, errorCode, checks);
+}
+
+/** A failed connect's result from the stack's message and, from stack v0.3.18, its error name. */
+function connectFailure(message: string, errorCode: string | null, checks: string[]): TwentyConnectOutcome {
   const fail = (
     reason: Extract<TwentyConnectResult, { ok: false }>['reason'],
     extra: { key?: 'RW' | 'RO'; status?: number } = {}
@@ -158,6 +164,69 @@ export async function connectTwentyWorkspace(
     return fail('invalid');
   }
   return fail('failed');
+}
+
+/** The local Twenty's address in the stack's compose network, as `crm.sh` compares it. */
+const LOCAL_URL = 'http://twenty-server:3000';
+
+/**
+ * A workspace's stored values that `crm.sh add --force` would drop: its browser address and id,
+ * and the stack-owned `trust`, `share` and `bind` (stack v0.3.19–v0.3.21). Each is passed on as
+ * stored, for the stack to check.
+ */
+export interface TwentyKeptValues {
+  workspace_url?: string;
+  workspace_id?: string;
+  trust?: unknown;
+  share?: unknown;
+  bind?: unknown;
+}
+
+/**
+ * Connects an existing workspace again with new keys, keeping `kept`. `crm.sh add --force` can't:
+ * it sends only the URL, access, `local`, `workspace_url` and keys, and `addon.sh connect --force`
+ * stores what it is sent and nothing else (`apply_instance` with replace, stack v0.3.21). So this
+ * sends the same JSON as `crm.sh add` plus `kept` straight to `addon.sh connect twenty --instance
+ * <slug> --force --json` (stack v0.3.18), which runs the same key check (`crm.sh connect`, the
+ * connect hook), stores the workspace and reloads Hermes. Keys travel on stdin and are redacted
+ * from every line kept. A key left empty is dropped, as with `crm.sh add --force`.
+ */
+export async function reconnectTwentyWorkspace(
+  runScript: StackCommands['runScript'],
+  env: NodeJS.ProcessEnv,
+  input: TwentyConnectInput,
+  kept: TwentyKeptValues,
+  run: typeof runAddonScript = runAddonScript
+): Promise<TwentyConnectOutcome> {
+  const url = normalizeTwentyUrl(input.url);
+  const values: Record<string, unknown> = {
+    url,
+    access: input.access,
+    local: url === LOCAL_URL,
+    workspace_url: `${url}/`,
+    ...kept,
+  };
+  if (input.keyRo) values.key_ro = input.keyRo;
+  if (input.keyRw) values.key_rw = input.keyRw;
+  const outcome = await run({
+    runScript,
+    script: 'addon.sh',
+    args: ['connect', 'twenty', '--instance', input.slug, '--force', '--json'],
+    env,
+    input: values,
+    secretKeys: ['key_ro', 'key_rw'],
+    timeoutMs: CONNECT_TIMEOUT_MS,
+  });
+  if (outcome.kind === 'done') return { ok: true, checks: [], reloadOwed: false };
+  if (outcome.kind === 'error') return connectFailure(outcome.message || outcome.error, outcome.error, []);
+  const keys = [input.keyRw, input.keyRo];
+  const last = outcome.logTail.at(-1);
+  return connectFailure(last ? hideKeys(last, keys) : `addon.sh connect exited with code ${outcome.code}`, null, []);
+}
+
+/** A Twenty address as `crm.sh` stores it (`jl_norm_url`): no trailing `/` or `/mcp`. */
+export function normalizeTwentyUrl(url: string): string {
+  return url.replace(/\/+$/, '').replace(/\/mcp$/, '').replace(/\/+$/, '');
 }
 
 /**

@@ -5,7 +5,7 @@ import {
   builtinAgentName,
   clashesWithBuiltinAgent,
 } from '../hermesAgentIdentity';
-import type { AgentProfile } from '../types/hermesChat';
+import type { AgentProfile } from '../types/hermesAgentTypes';
 
 const atlas: AgentProfile = { ...BUILTIN_AGENT_FALLBACK, displayName: 'Atlas', handle: 'Atlas' };
 const ana: AgentProfile = {

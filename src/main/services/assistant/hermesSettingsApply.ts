@@ -36,8 +36,9 @@ import {
 } from './hermesProfileLimits';
 import { BOUNDARY_PLATFORM_HINT, BOUNDARY_PLATFORM_HINT_KEY } from './hermesPlatformHint';
 import { listStoredAgents } from './hermes/hermesAgentStore';
-import { agentEnvValues, defaultMcpServerEntries, mcpEnvRefs } from './hermesAgentMcpServers';
+import { agentMcpEnvPlan, defaultMcpServerEntries, staleAgentMcpEntries } from './hermesAgentMcpServers';
 import { readHermesProfileConfig, type DesiredHermesProfile } from './hermesConfigApply';
+import { runOwedCronFence } from './hermesCronFence';
 import { getMacCalendarAccount } from './calendar/calendarStore';
 import { MAC_CALENDAR_SERVER, macCalendarUrlSets } from './calendar/calendarModel';
 import { rewriteLlmUrlForContainer } from './rewriteLlmUrlForContainer';
@@ -57,12 +58,9 @@ import {
 } from '../inference/inferenceRouterService';
 import { persistDebugLog } from '../../persistDebugLog';
 import { notifyHermesReplaced } from './hermesLifecycle';
-import {
-  ensureHostBridgeStarted,
-  refreshCredentialClientFiles,
-  hostBridgeWakeAccepted,
-  type HostBridgeEndpoints,
-} from '../hostBridge/hostBridgeService';
+import { ensureHostBridgeStarted, type HostBridgeEndpoints } from '../hostBridge/hostBridgeService';
+import { hostBridgeWakeAccepted } from '../hostBridge/bridgeReadiness';
+import { refreshCredentialClientFiles } from '../hostBridge/credentialClientFiles';
 import {
   ensureHostBridgeToken,
   getHostBridgeBrowserSettings,
@@ -75,11 +73,13 @@ import {
   hostBridgeCdpUrl,
   profileGetsBoundaryBrowser,
   hostBridgeHermesConfigSets,
+  writeHostBridgeTokensToProfiles,
+} from '../hostBridge/hermesProvision';
+import {
   hermesProfileEnvRel,
   removeEnvValuesFromProfiles,
   writeEnvValuesToProfiles,
-  writeHostBridgeTokensToProfiles,
-} from '../hostBridge/hermesProvision';
+} from './hermes/hermesProfilePaths';
 import { errorText, errorName } from '../../../shared/utils/errorText';
 import {
   emitProgress,
@@ -100,6 +100,9 @@ import {
   restartHermesService,
 } from './stackStop';
 import { HermesApplyQueue, type ApplyRun } from './hermesApplyQueue';
+import type { IpcResult } from '../../../shared/ipc/result';
+import { APP_RULES_SKILL_DIR, APP_RULES_SKILL_NAME, syncAppRulesSkillOrWarn } from './hermes/appRulesSkill';
+import { migrateAgentSouls } from './hermes/agentSoul';
 
 /**
  * The stack this session talks to, as a write target. Compose is looked up when the write runs,
@@ -140,19 +143,44 @@ async function provisionHostBridgeTokens(
   }
 }
 
+/** Each agent's parsed `config.yaml`, as `readHermesProfileConfig` gives it. */
+export type AgentConfigs = Readonly<Record<string, Record<string, unknown> | null | undefined>>;
+
+async function readAgentConfigs(files: StackFiles, agents: readonly string[]): Promise<AgentConfigs> {
+  const out: Record<string, Record<string, unknown> | null | undefined> = {};
+  for (const agent of agents) out[agent] = await readHermesProfileConfig(files, agent);
+  return out;
+}
+
 /**
  * Copy into each agent's `.env` the default profile's values for the `${VAR}`s that the MCP
- * entries agents get from it reference (`todos` sends `Bearer ${TODOS_KEY}`), since Hermes
- * resolves them from the agent's own `.env`. Names only reach the log. Never throws.
+ * entries agents get from it reference (`todos-main` sends `Bearer ${TODOS_MAIN_KEY}`), since
+ * Hermes resolves them from the agent's own `.env`, and drop the names only its stale entries used
+ * (`TODOS_KEY` after the move to list stores). `agentConfigs` are the agents' configs before the
+ * stale entries were removed; read now when not given. Names only reach the log. Never throws.
  */
-async function copyAgentMcpEnv(files: StackFiles, agents: readonly string[]): Promise<{ changed: boolean }> {
+export async function copyAgentMcpEnv(
+  files: StackFiles,
+  agents: readonly string[],
+  agentConfigs?: AgentConfigs
+): Promise<{ changed: boolean }> {
   if (agents.length === 0) return { changed: false };
   try {
-    const names = mcpEnvRefs(defaultMcpServerEntries(await readHermesProfileConfig(files, '')));
-    const values = agentEnvValues(await readStackEnv(files, 'data', hermesProfileEnvRel('')), names);
-    const result = await writeEnvValuesToProfiles(files, agents, values);
-    persistDebugLog('assistant-stack', 'agent MCP env', { names: Object.keys(values), changed: result.changed });
-    return result;
+    const defaultConfig = await readHermesProfileConfig(files, '');
+    const defaultEnv = await readStackEnv(files, 'data', hermesProfileEnvRel(''));
+    const configs = agentConfigs ?? (await readAgentConfigs(files, agents));
+    let changed = false;
+    const names = new Set<string>();
+    const dropped = new Set<string>();
+    for (const agent of agents) {
+      const plan = agentMcpEnvPlan(defaultConfig, defaultEnv, configs[agent]);
+      Object.keys(plan.values).forEach((n) => names.add(n));
+      plan.drop.forEach((n) => dropped.add(n));
+      if ((await writeEnvValuesToProfiles(files, [agent], plan.values)).changed) changed = true;
+      if ((await removeEnvValuesFromProfiles(files, [agent], plan.drop)).changed) changed = true;
+    }
+    persistDebugLog('assistant-stack', 'agent MCP env', { names: [...names], dropped: [...dropped], changed });
+    return { changed };
   } catch (error) {
     persistDebugLog('assistant-stack', 'agent MCP env not written', {
       error: errorName(error),
@@ -229,6 +257,8 @@ export function desiredHermesConfig(input: {
   routed?: boolean;
   routerEntryProfiles?: ReadonlySet<string>;
   macCalendarProfiles?: ReadonlySet<string>;
+  /** The agents' configs, to find the copied entries the default profile no longer has. */
+  agentConfigs?: AgentConfigs;
 }): DesiredHermesProfile[] {
   const mcpEntries = defaultMcpServerEntries(input.defaultConfig);
   return input.profiles.map((profile) => {
@@ -258,12 +288,17 @@ export function desiredHermesConfig(input: {
     }
     if (agent || profile === '') {
       set.push([BOUNDARY_PLATFORM_HINT_KEY, BOUNDARY_PLATFORM_HINT]);
+      // Hermes stages each skill_manage call until the owner presses Save on the chat's card
+      // (CR 0055). Checked with _validate_config_key. Not on `browser` or `api-server`, whose
+      // chats have no card to approve from.
+      set.push(['skills.write_approval', 'true']);
     }
     if (input.bridge) {
       set.push(...hostBridgeHermesConfigSets(input.bridge.mcpPort));
       if (input.macCalendarProfiles?.has(profile)) set.push(...macCalendarUrlSets(input.bridge.mcpPort));
     }
     const entries = agent ? [...mcpEntries] : [];
+    const removeEntries = agent ? staleAgentMcpEntries(input.agentConfigs?.[profile], input.defaultConfig) : [];
     if (input.modelId && (input.routed || input.routerEntryProfiles?.has(profile))) {
       entries.push([
         HERMES_ROUTER_PROVIDER_KEY,
@@ -279,16 +314,26 @@ export function desiredHermesConfig(input: {
       set,
       setIfUnset,
       entries,
+      ...(removeEntries.length ? { removeEntries } : {}),
       // The stack's bootstrap gives the default profile its skills folder; Boundary's own agent
-      // profiles need it for write-in-voice (ADR 0056 §9). Checked with _validate_config_key.
-      ...(agent ? { listIncludes: [['skills.external_dirs', '/opt/skills']] as Array<[string, string]> } : {}),
+      // profiles need it for write-in-voice (ADR 0056 §9). The default profile and the agents pin
+      // the app's rules skill (ADR 0075). Both keys checked with _validate_config_key.
+      ...(agent || profile === ''
+        ? {
+            listIncludes: [
+              ...(agent ? ([['skills.external_dirs', '/opt/skills']] as Array<[string, string]>) : []),
+              ['skills.external_dirs', APP_RULES_SKILL_DIR],
+              ['skills.auto_load', APP_RULES_SKILL_NAME],
+            ] as Array<[string, string]>,
+          }
+        : {}),
       ...(browserCdpUrl !== undefined ? { browserCdpUrl } : {}),
     };
   });
 }
 
 /** After the user changes Boundary's browser settings: apply them to a running Hermes. */
-export async function applyHostBridgeBrowserToHermes(): Promise<{ success: boolean; error?: string }> {
+export async function applyHostBridgeBrowserToHermes(): Promise<IpcResult> {
   try {
     if (!(await isAssistantStackReady())) {
       return { success: true }; // The next start provisions it.
@@ -477,8 +522,10 @@ async function applyLlmConnectionOnce(
       contextLength,
       routed: Boolean(routed),
     });
-
     stepDone('settings');
+    // A new agent profile got `boundary` and the default profile's servers (CR 0036).
+    await runOwedCronFence();
+    stepDone('cronFence');
     // The last point before the restart, which can't be stopped once it starts.
     if (signal?.aborted) {
       hermesSettingsUnread ||= written.restart;
@@ -596,8 +643,13 @@ async function writeSettingsForModel(options: {
   const profiles = allHermesProfiles();
   const provisioned = await provisionHostBridgeTokens(files, profiles);
   const { bridge } = provisioned;
-  const agentEnv = await copyAgentMcpEnv(files, agentProfileNames());
+  const agentConfigs = await readAgentConfigs(files, agentProfileNames());
+  const agentEnv = await copyAgentMcpEnv(files, agentProfileNames(), agentConfigs);
   const envChanged = provisioned.envChanged || agentEnv.changed;
+  // Before the config names it. A failed write is logged and the apply goes on (Hermes skips a
+  // missing auto_load skill).
+  await syncAppRulesSkillOrWarn(files);
+  await migrateAgentSouls(files, agentProfileNames());
   // The developer's own stack keeps its model settings (local-stack mode); its agents'
   // profiles are Boundary's, so they still get the limits and MCP servers.
   const routerEntryProfiles = new Set<string>();
@@ -616,6 +668,7 @@ async function writeSettingsForModel(options: {
       routed: options.routed,
       routerEntryProfiles,
       macCalendarProfiles: macCalendarProfiles(),
+      agentConfigs,
     }),
     { required: options.local ? [] : HERMES_CONFIG_PROFILES }
   );
@@ -769,6 +822,7 @@ export async function setUpNewHermesProfile(profile: string): Promise<void> {
   const last = getLastAppliedLlm();
   const files = getStackFiles();
   const { bridge } = await provisionHostBridgeTokens(files, [profile]);
+  await syncAppRulesSkillOrWarn(files);
   await writeHermesConfig(
     hermesTargetAt(files),
     desiredHermesConfig({
@@ -784,11 +838,13 @@ export async function setUpNewHermesProfile(profile: string): Promise<void> {
   );
   // A profile Hermes hasn't loaded yet, so it reads the new `.env` when it first serves it.
   await copyAgentMcpEnv(files, [profile]);
+  await runOwedCronFence();
 }
 
 /**
- * After an add-on changed the default profile's MCP servers (Todo lists turned on): give every
- * agent the chosen entries and the `.env` values they reference. Returns whether a file changed;
+ * After an add-on changed the default profile's MCP servers (Todo lists turned on, a list store
+ * connected or disconnected): give every agent the chosen entries and the `.env` values they
+ * reference, and remove the copied entries the default profile no longer has. Returns whether a file changed;
  * Hermes reads both when it restarts (the add-on's restart bar). Does nothing while the stack isn't ready.
  */
 export async function syncAgentMcpServers(): Promise<{ changed: boolean }> {
@@ -796,6 +852,8 @@ export async function syncAgentMcpServers(): Promise<{ changed: boolean }> {
   const agents = agentProfileNames();
   if (agents.length === 0) return { changed: false };
   const files = getStackFiles();
+  // Read before the write removes stale entries, so their `.env` names can go too.
+  const agentConfigs = await readAgentConfigs(files, agents);
   const written = await writeHermesConfig(
     hermesTargetAt(files),
     desiredHermesConfig({
@@ -804,22 +862,35 @@ export async function syncAgentMcpServers(): Promise<{ changed: boolean }> {
       limits: null,
       defaultConfig: await readHermesProfileConfig(files, ''),
       bridge: null,
+      agentConfigs,
     }),
     { required: [] }
   );
-  const env = await copyAgentMcpEnv(files, agents);
+  const env = await copyAgentMcpEnv(files, agents, agentConfigs);
+  await runOwedCronFence();
   return { changed: written.restart || env.changed };
 }
 
 /**
  * After an add-on stopped serving the agents (Todo lists turned off or removed): drop `names` from
  * every agent's `.env`, so Hermes refuses the copied entry at once rather than calling a stopped
- * server, and no token for deleted data stays behind. Returns whether a file changed.
+ * server, and no token for deleted data stays behind. `alsoFor` adds names from an agent's own
+ * `config.yaml`, such as the `${VAR}`s its copied entries use; nothing else is matched by pattern,
+ * so a name the agent set for itself stays. Returns whether a file changed.
  */
-export async function dropAgentMcpEnv(names: readonly string[]): Promise<{ changed: boolean }> {
+export async function dropAgentMcpEnv(
+  names: readonly string[],
+  alsoFor?: (agentConfig: Record<string, unknown> | null | undefined) => string[]
+): Promise<{ changed: boolean }> {
   const { root } = tryResolveAssistantRoot();
   if (!root) return { changed: false };
-  return removeEnvValuesFromProfiles(getStackFiles(), agentProfileNames(), names);
+  const files = getStackFiles();
+  let changed = false;
+  for (const agent of agentProfileNames()) {
+    const own = alsoFor ? alsoFor(await readHermesProfileConfig(files, agent)) : [];
+    if ((await removeEnvValuesFromProfiles(files, [agent], [...new Set([...names, ...own])])).changed) changed = true;
+  }
+  return { changed };
 }
 
 export const settingsTestHooks = {

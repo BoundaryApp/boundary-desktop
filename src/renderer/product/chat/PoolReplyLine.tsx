@@ -1,7 +1,7 @@
 import React, { createContext, useContext } from 'react';
 import { useAuiState } from '@assistant-ui/store';
 import type { TrustLevel } from '../../../shared/types/confidential';
-import type { PoolServedTurn, TurnWindow } from '../../../shared/types/hermesChat';
+import type { PoolServedTurn, TurnWindow } from '../../../shared/types/inference';
 import { LevelBadge } from '../inference/LevelBadge';
 import { storedMessageTimeMs } from './messageMeta';
 import { parseMessageTimes, type PlacedMarks, type TranscriptMark } from './TranscriptMarks';

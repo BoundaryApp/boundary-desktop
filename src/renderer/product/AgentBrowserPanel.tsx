@@ -9,7 +9,7 @@ import { Switch } from '../components/ui/switch';
 import { Textarea } from '../components/ui/textarea';
 import { useBuiltinAgentName } from './useBuiltinAgentName';
 import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
-import { errorText } from '../lib/errorText';
+import { errorText } from '../../shared/utils/errorText';
 import { Callout, LoadingBlock } from '../components/ui/alert';
 
 /** Settings → Agent browser: Boundary's Chrome for Hermes (ADR 0027 §4, §6). */

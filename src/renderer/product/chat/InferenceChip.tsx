@@ -11,37 +11,19 @@ import type {
   PoolServedTurn,
   ResolvedSessionInference,
   SessionInferenceMark,
-} from '../../../shared/types/hermesChat';
+} from '../../../shared/types/inference';
 import { isConfidentialEntry, type InferenceChainEntry } from '../../../shared/types/inferenceChain';
 import { useInferenceStatus } from '../../onboarding/inferenceStatus';
 import { CLOUD_INFERENCE_SHORT } from '../cloudInferenceCopy';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
 import { useCirclesState } from '../circles';
-import { describeChainEntry, entryIsPrivate, entryKey, poolModelName, type ChainContext } from '../inference/entries';
+import { describeChainEntry, entryKey, poolModelName, type ChainContext } from '../inference/entries';
 import { CONFIDENTIAL_COPY } from '../inference/confidentialCopy';
 import { LevelBadge } from '../inference/LevelBadge';
 import { LevelStackSheet } from '../inference/LevelStackSheet';
+import { privateCutIndex, resolvedStack } from '../inference/stack';
 import { poolContext, poolTitle, useConfidentialState, usePoolPrivacy } from '../inference/useConfidentialState';
-
-/** The stack a chat resolves to, first to last: the supplying level's, never merged (ADR 0033 §1). */
-function resolvedStack(resolved: ResolvedSessionInference | null): InferenceChainEntry[] {
-  if (!resolved?.configured) return [];
-  const first: InferenceChainEntry = {
-    slot: resolved.slot,
-    modelId: resolved.modelId,
-    ...(resolved.peer ? { peer: resolved.peer } : {}),
-  };
-  const seen = new Set([entryKey(first)]);
-  return [
-    first,
-    ...(resolved.fallbacks ?? []).filter((entry) => {
-      const key = entryKey(entry);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    }),
-  ];
-}
+import { StackOrder } from './StackOrder';
 
 const STACK_SOURCE: Record<ResolvedSessionInference['provenance'], string> = {
   'chat-override': 'This chat’s own stack',
@@ -145,7 +127,7 @@ export const InferenceChip: React.FC<InferenceChipProps> = ({
   // Each entry as the menu lists it. A private project's request stops at the first entry that
   // isn't private (ADR 0033 §4); the rest stay listed so the user sees why they aren't used.
   const ctx: ChainContext = { slots: status?.slots ?? {}, circles, pools: poolContext(confidential, undefined, poolPrivacy) };
-  const cut = privacyLocked ? stack.findIndex((entry) => !entryIsPrivate(entry, ctx)) : -1;
+  const cut = privacyLocked ? privateCutIndex(stack, ctx) : -1;
   const rows = stack.map((entry, index) => {
     const view = describeChainEntry(entry, ctx, index === 0 ? 'first' : 'fallback');
     const label = index === 0 ? primaryTitle : view.label;
@@ -231,19 +213,7 @@ export const InferenceChip: React.FC<InferenceChipProps> = ({
             This chat tries, in order
           </div>
           {rows.length ? (
-            <ol className="wb-inf-order" aria-labelledby="inference-chip-order">
-              {rows.map((row, index) => (
-                <li key={row.key} className={`wb-inf-opt${index === 0 ? ' is-on' : ''}`}>
-                  <span className="wb-inf-order-num" aria-hidden="true">
-                    {index + 1}
-                  </span>
-                  <span>
-                    {row.label}
-                    <small>{row.detail}</small>
-                  </span>
-                </li>
-              ))}
-            </ol>
+            <StackOrder rows={rows} labelledBy="inference-chip-order" />
           ) : (
             <p className="wb-inf-opt">
               No model

@@ -2,13 +2,13 @@
  * A Hermes history through the confidential adapters' request reduction. Hermes builds the tool
  * calls with `_assistant_tool_call_dict` and sanitizes the history with the chat completions
  * transport, as it does before a request to Boundary's router; Boundary's `plainRequest` and
- * NEAR's `encryptRequest` then run on what Hermes would send. The history is synthetic, with
+ * NEAR's `innerRequest` and v4 envelope then run on what Hermes would send. The history is synthetic, with
  * marker strings in every field that must not reach a provider in plain text. Nothing is sent
  * to a provider, and nothing in the stack is written.
  */
 import { describe, expect, it } from 'vitest';
 import { plainRequest } from '../../inference/confidential/adapterKit';
-import { encryptRequest, newClientKeys } from '../../inference/confidential/near/nearCrypto';
+import { encryptRequestV4, innerRequest, newClientKeys } from '../../inference/confidential/near/nearCrypto';
 import { probeStack, pythonJsonInHermes, skipNote, type StackTarget } from './stackHarness';
 
 const probe = await probeStack();
@@ -80,11 +80,15 @@ describe.skipIf(!probe.ok)(`A Hermes history through the confidential adapters${
     }
     expect(Object.keys(plain.messages[2]).sort()).toEqual(['content', 'role', 'tool_calls']);
 
-    const near = encryptRequest({ model, messages }, newClientKeys().publicKeyHex);
-    const wire = JSON.stringify(near);
+    // Sealed whole, so nothing reaches the wire plain; inside the seal, reasoning, signatures and Hermes ids are dropped.
+    const { envelope } = encryptRequestV4({ model, messages }, newClientKeys().publicKeyHex, newClientKeys(), { nowMs: Date.now() });
+    const wire = JSON.stringify(envelope);
     for (const marker of ['SYSMARK', 'USERMARK', 'REASONMARK', 'SIGMARK', 'ARGMARK', 'RESULTMARK', 'IDMARK', 'read_file', 'terminal']) {
       expect(wire, marker).not.toContain(marker);
     }
+    const near = innerRequest({ model, messages });
+    const inner = JSON.stringify(near);
+    for (const marker of ['REASONMARK', 'SIGMARK', 'IDMARK']) expect(inner, marker).not.toContain(marker);
     const [, , assistant, first, second] = (near as { messages: Message[] }).messages;
     expect(assistant.tool_calls?.map((c) => c.id)).toEqual(['call_1', 'call_2']);
     expect([first.tool_call_id, second.tool_call_id]).toEqual(['call_1', 'call_2']);

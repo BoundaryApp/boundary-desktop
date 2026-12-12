@@ -1,5 +1,5 @@
 import Store from 'electron-store';
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import { readStoreFromMemory } from '../../storeMemoryCache';
 
 interface HermesProjectsStoreShape {

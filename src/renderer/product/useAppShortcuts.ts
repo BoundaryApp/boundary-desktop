@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
+import { createAppEvent } from '../lib/appEvent';
 import { useOwnerWindow } from '../components/ui/ownerDocument';
 import { APP_COMMANDS, type AppCommand } from '../../shared/appCommands';
 
-const COMMAND_EVENT = 'boundary:command';
+const commandEvent = createAppEvent<AppCommand>('boundary:command');
 
 export const isMacPlatform = (): boolean =>
   typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent);
@@ -34,21 +35,15 @@ export function matchShortcut(event: KeyboardEvent, isMac = isMacPlatform()): Ap
   return KEY_TO_COMMAND[event.key.toLowerCase()] ?? null;
 }
 
-export function dispatchAppCommand(command: AppCommand): void {
-  window.dispatchEvent(new CustomEvent<AppCommand>(COMMAND_EVENT, { detail: command }));
+export const dispatchAppCommand = commandEvent.send;
+
+/** Moves the window to its Chat screen, as ⌘1 does. Starts and sends nothing. */
+export function openChatScreen(): void {
+  dispatchAppCommand('go-chat');
 }
 
 /** Subscribe to app commands from keys or the menu bar. */
-export function useAppCommand(handler: (command: AppCommand) => void): void {
-  const handlerRef = useRef(handler);
-  handlerRef.current = handler;
-  useEffect(() => {
-    const listener = (event: Event) =>
-      handlerRef.current((event as CustomEvent<AppCommand>).detail);
-    window.addEventListener(COMMAND_EVENT, listener);
-    return () => window.removeEventListener(COMMAND_EVENT, listener);
-  }, []);
-}
+export const useAppCommand = commandEvent.useListener;
 
 /**
  * Turns shortcut keys pressed in the window this is drawn in into app commands. The ready shell

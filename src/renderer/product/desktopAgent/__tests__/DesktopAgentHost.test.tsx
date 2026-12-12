@@ -3,7 +3,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { Window as HappyWindow } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DESKTOP_BUTTON_WINDOW, DESKTOP_PANEL_WINDOW } from '../../../../shared/types/desktopAgent';
-import { installElectronAPI, stubElectronAPI } from '../../../__tests__/electronApiFake';
+import { installElectronAPI } from '../../../__tests__/electronApiFake';
 import { useOwnerDocument } from '../../../components/ui/ownerDocument';
 import { DesktopAgentHost } from '../DesktopAgentHost';
 import { adoptStyles } from '../childDocument';
@@ -13,16 +13,6 @@ import { resetDesktopPanelForTests, setDesktopPanelOpen, toggleDesktopPanel } fr
 /** What window.open returned, by name, as separate windows and realms like Chromium's. */
 let opened: Record<string, HappyWindow>;
 let openSpy: ReturnType<typeof vi.spyOn>;
-
-function stubSwitch(on: boolean) {
-  stubElectronAPI({
-    desktopAgent: {
-      get: vi.fn().mockResolvedValue({ available: true, on, hidden: false }),
-      onChanged: vi.fn((): (() => void) => () => undefined),
-      onHiddenChanged: vi.fn((): (() => void) => () => undefined),
-    },
-  });
-}
 
 /** Shows which document it was drawn in. */
 function WhereAmI({ label }: { label: string }) {
@@ -56,7 +46,6 @@ const shown = (name: string, label: string) =>
 
 describe('DesktopAgentHost (ADR 0058, How it is built)', () => {
   it('opens the button window blank and draws the button in it', async () => {
-    stubSwitch(true);
     host();
     await settle();
     expect(openSpy).toHaveBeenCalledWith('about:blank', DESKTOP_BUTTON_WINDOW, '');
@@ -64,15 +53,19 @@ describe('DesktopAgentHost (ADR 0058, How it is built)', () => {
     expect(opened[DESKTOP_PANEL_WINDOW]).toBeUndefined();
   });
 
-  it('opens nothing while the switch is off', async () => {
-    stubSwitch(false);
+  it('leaves the panel closed for next time when unmounted with it open', async () => {
+    const { unmount } = host();
+    await settle();
+    act(() => setDesktopPanelOpen(true));
+    await settle();
+    unmount();
     host();
     await settle();
-    expect(openSpy).not.toHaveBeenCalled();
+    expect(openSpy).toHaveBeenCalledTimes(3);
+    expect(openSpy).toHaveBeenLastCalledWith('about:blank', DESKTOP_BUTTON_WINDOW, '');
   });
 
   it('opens the panel on toggle and closes it on the next', async () => {
-    stubSwitch(true);
     host();
     await settle();
     act(() => toggleDesktopPanel());
@@ -86,7 +79,6 @@ describe('DesktopAgentHost (ADR 0058, How it is built)', () => {
   });
 
   it('reopens the button when its window goes away by itself', async () => {
-    stubSwitch(true);
     host();
     await settle();
     const first = opened[DESKTOP_BUTTON_WINDOW];
@@ -99,7 +91,6 @@ describe('DesktopAgentHost (ADR 0058, How it is built)', () => {
   });
 
   it('marks the panel closed when its window goes away by itself', async () => {
-    stubSwitch(true);
     host();
     await settle();
     act(() => setDesktopPanelOpen(true));
@@ -117,7 +108,6 @@ describe('DesktopAgentHost (ADR 0058, How it is built)', () => {
   });
 
   it('opens and closes the panel on ⌘J, whatever screen the app shows (§11)', async () => {
-    stubSwitch(true);
     host();
     await settle();
     act(() => dispatchAppCommand('toggle-agent'));
@@ -130,7 +120,6 @@ describe('DesktopAgentHost (ADR 0058, How it is built)', () => {
   });
 
   it('turns ⌘J pressed in the panel into the toggle, and leaves the app’s other keys alone', async () => {
-    stubSwitch(true);
     host();
     await settle();
     act(() => setDesktopPanelOpen(true));
@@ -149,7 +138,6 @@ describe('DesktopAgentHost (ADR 0058, How it is built)', () => {
   });
 
   it('closes both windows when unmounted', async () => {
-    stubSwitch(true);
     const { unmount } = host();
     await settle();
     const close = vi.spyOn(opened[DESKTOP_BUTTON_WINDOW], 'close');

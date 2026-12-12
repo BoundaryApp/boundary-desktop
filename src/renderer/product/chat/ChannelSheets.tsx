@@ -1,17 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  agentSlugFromDisplayName,
-  BUILTIN_ASSISTANT_SLUG,
-  type AgentProfile,
-  type ChannelRecord,
-} from '../../../shared/types/hermesChat';
+import React, { useEffect, useState } from 'react';
+import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import { channelSlugFromTitle, type ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { Chip } from '../../components/ui/chip';
 import { ChipGroup } from '../../components/ui/chip-group';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { InfoTip } from '../../components/ui/info-tip';
 import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
+import { NameSlugFields, useNameSlug } from './NameSlugFields';
 
 interface ChannelCreateSheetProps {
   open: boolean;
@@ -34,22 +30,17 @@ export const ChannelCreateSheet: React.FC<ChannelCreateSheetProps> = ({
   onCancel,
   onCreate,
 }) => {
-  const [title, setTitle] = useState('');
-  const [slug, setSlug] = useState('');
-  const [slugTouched, setSlugTouched] = useState(false);
+  const name = useNameSlug(channelSlugFromTitle);
+  const { reset } = name;
   // Hermes starts in every new room so there is always someone to @ (ADR 0023 §9).
   const [memberSlugs, setMemberSlugs] = useState<string[]>([BUILTIN_ASSISTANT_SLUG]);
 
   useEffect(() => {
     if (!open) {
-      setTitle('');
-      setSlug('');
-      setSlugTouched(false);
+      reset();
       setMemberSlugs([BUILTIN_ASSISTANT_SLUG]);
     }
-  }, [open]);
-
-  const derivedSlug = useMemo(() => agentSlugFromDisplayName(title), [title]);
+  }, [open, reset]);
 
   if (!open) return null;
 
@@ -79,11 +70,11 @@ export const ChannelCreateSheet: React.FC<ChannelCreateSheetProps> = ({
           busy={busy}
           onCancel={onCancel}
           confirmLabel="Create channel"
-          confirmDisabled={!title.trim()}
+          confirmDisabled={!name.title.trim()}
           onConfirm={() =>
             onCreate({
-              title: title.trim(),
-              slug: (slug || derivedSlug).trim(),
+              title: name.title.trim(),
+              slug: name.slug.trim(),
               memberSlugs,
             })
           }
@@ -93,31 +84,7 @@ export const ChannelCreateSheet: React.FC<ChannelCreateSheetProps> = ({
       <p className="wb-sheet-lede">
         {builtinAgentName(agents)} starts as a member; uncheck it for a room nobody answers in.
       </p>
-      <label className="wb-field">
-        <span>Name</span>
-        <Input
-          value={title}
-          onChange={(e) => {
-            setTitle(e.target.value);
-            if (!slugTouched) setSlug(agentSlugFromDisplayName(e.target.value));
-          }}
-          disabled={busy}
-          autoFocus
-          placeholder="launch-prep"
-        />
-      </label>
-      <label className="wb-field">
-        <span>Slug</span>
-        <Input
-          className="font-mono"
-          value={slug || derivedSlug}
-          onChange={(e) => {
-            setSlugTouched(true);
-            setSlug(e.target.value);
-          }}
-          disabled={busy}
-        />
-      </label>
+      <NameSlugFields value={name} busy={busy} namePlaceholder="launch-prep" />
       <div className="wb-field">
         <span>Initial members</span>
         <ChipGroup type="multiple" aria-label="Initial members" className="wb-member-picks">
@@ -155,18 +122,12 @@ export const MakeChannelSheet: React.FC<MakeChannelSheetProps> = ({
   onCancel,
   onCreate,
 }) => {
-  const [title, setTitle] = useState('');
-  const [slug, setSlug] = useState('');
-  const [slugTouched, setSlugTouched] = useState(false);
-  const derivedSlug = useMemo(() => agentSlugFromDisplayName(title), [title]);
+  const name = useNameSlug(channelSlugFromTitle);
+  const { reset } = name;
 
   useEffect(() => {
-    if (!open) {
-      setTitle('');
-      setSlug('');
-      setSlugTouched(false);
-    }
-  }, [open]);
+    if (!open) reset();
+  }, [open, reset]);
 
   if (!open) return null;
 
@@ -183,11 +144,11 @@ export const MakeChannelSheet: React.FC<MakeChannelSheetProps> = ({
           busy={busy}
           onCancel={onCancel}
           confirmLabel="Make channel"
-          confirmDisabled={!title.trim()}
+          confirmDisabled={!name.title.trim()}
           onConfirm={() =>
             onCreate({
-              title: title.trim(),
-              slug: (slug || derivedSlug).trim(),
+              title: name.title.trim(),
+              slug: name.slug.trim(),
             })
           }
         />
@@ -196,30 +157,7 @@ export const MakeChannelSheet: React.FC<MakeChannelSheetProps> = ({
       <p className="wb-sheet-lede">
         This chat becomes the room's transcript, and {builtinName} joins as a member.
       </p>
-      <label className="wb-field">
-        <span>Name</span>
-        <Input
-          value={title}
-          onChange={(e) => {
-            setTitle(e.target.value);
-            if (!slugTouched) setSlug(agentSlugFromDisplayName(e.target.value));
-          }}
-          disabled={busy}
-          autoFocus
-        />
-      </label>
-      <label className="wb-field">
-        <span>Slug</span>
-        <Input
-          className="font-mono"
-          value={slug || derivedSlug}
-          onChange={(e) => {
-            setSlugTouched(true);
-            setSlug(e.target.value);
-          }}
-          disabled={busy}
-        />
-      </label>
+      <NameSlugFields value={name} busy={busy} />
     </Sheet>
   );
 };
@@ -310,23 +248,17 @@ export const ChannelRenameSheet: React.FC<ChannelRenameSheetProps> = ({
   onCancel,
   onRename,
 }) => {
-  const [title, setTitle] = useState('');
-  const [slug, setSlug] = useState('');
-  const [slugTouched, setSlugTouched] = useState(false);
-  const derivedSlug = useMemo(() => agentSlugFromDisplayName(title), [title]);
+  const name = useNameSlug(channelSlugFromTitle);
+  const { reset } = name;
 
   useEffect(() => {
     if (!open || !channel) {
-      setTitle('');
-      setSlug('');
-      setSlugTouched(false);
+      reset();
       return;
     }
-    setTitle(channel.title);
-    setSlug(channel.slug);
     // A room whose slug was made from its name keeps following the name.
-    setSlugTouched(channel.slug !== agentSlugFromDisplayName(channel.title));
-  }, [open, channel]);
+    reset(channel.title, channel.slug, channel.slug !== channelSlugFromTitle(channel.title));
+  }, [open, channel, reset]);
 
   if (!open || !channel) return null;
 
@@ -343,36 +275,13 @@ export const ChannelRenameSheet: React.FC<ChannelRenameSheetProps> = ({
           busy={busy}
           onCancel={onCancel}
           confirmLabel="Rename"
-          confirmDisabled={!title.trim()}
-          onConfirm={() => onRename({ title: title.trim(), slug: (slug || derivedSlug).trim() })}
+          confirmDisabled={!name.title.trim()}
+          onConfirm={() => onRename({ title: name.title.trim(), slug: name.slug.trim() })}
         />
       }
     >
       <p className="wb-sheet-lede">Members and the transcript stay as they are.</p>
-      <label className="wb-field">
-        <span>Name</span>
-        <Input
-          value={title}
-          onChange={(e) => {
-            setTitle(e.target.value);
-            if (!slugTouched) setSlug(agentSlugFromDisplayName(e.target.value));
-          }}
-          disabled={busy}
-          autoFocus
-        />
-      </label>
-      <label className="wb-field">
-        <span>Slug</span>
-        <Input
-          className="font-mono"
-          value={slug || derivedSlug}
-          onChange={(e) => {
-            setSlugTouched(true);
-            setSlug(e.target.value);
-          }}
-          disabled={busy}
-        />
-      </label>
+      <NameSlugFields value={name} busy={busy} />
     </Sheet>
   );
 };

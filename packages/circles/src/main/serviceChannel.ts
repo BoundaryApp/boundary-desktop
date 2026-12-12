@@ -3,7 +3,7 @@
  * service another member shares, such as their Twenty. A protocol of its own beside `inference`,
  * so peers on builds without it turn the channel down and nothing else changes for them.
  */
-import { isId, isString, type GatewayLink, type LinkSpec } from './gatewayLink';
+import { isId, isString, linkHeaders, type GatewayLink, type LinkSpec } from './gatewayLink';
 import type { ServiceRequest } from './serviceGateway';
 
 export type ServiceLink = GatewayLink<ServiceRequest>;
@@ -18,6 +18,8 @@ export const SERVICE_LINK: LinkSpec<ServiceRequest> = {
     if (!isString(request.method) || !isString(request.path)) return null;
     if (request.accept !== undefined && !isString(request.accept)) return null;
     if (request.body !== undefined && !isString(request.body)) return null;
+    // Older consumers send none; bad entries are dropped. The gateway keeps only those its rules name.
+    const headers = linkHeaders(request.headers);
     return {
       id: request.id,
       circle: request.circle,
@@ -27,6 +29,7 @@ export const SERVICE_LINK: LinkSpec<ServiceRequest> = {
       path: request.path,
       ...(request.accept !== undefined ? { accept: request.accept } : {}),
       ...(request.body !== undefined ? { body: request.body } : {}),
+      ...(headers ? { headers } : {}),
     };
   },
   events: { link: 'service-link', call: 'service-call' },
@@ -37,5 +40,7 @@ export const SERVICE_LINK: LinkSpec<ServiceRequest> = {
     method: request.method,
     path: request.path,
     bodyBytes: Buffer.byteLength(request.body ?? ''),
+    // Names only: a session id is a credential for that session.
+    headers: Object.keys(request.headers ?? {}),
   }),
 };

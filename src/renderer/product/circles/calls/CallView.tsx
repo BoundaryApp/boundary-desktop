@@ -20,8 +20,9 @@ export const CallView: React.FC<{ call: Call; names: Record<string, string>; onB
   const elapsed = useElapsed(call.connectedAt) ?? '0:00';
   const titleId = useId();
   const [devices, setDevices] = useState(false);
-  const [microphone, setMicrophone] = useState<string | null>(null);
-  const [camera, setCamera] = useState<string | null>(null);
+  // The devices the call was joined on, so the sheet doesn't show the default for a picked one.
+  const [microphone, setMicrophone] = useState<string | null>(() => call.devices.microphone);
+  const [camera, setCamera] = useState<string | null>(() => call.devices.camera);
   const title = call.with ? (names[call.with] ?? 'Someone') : 'Call';
   const people = call.participants.length + 1;
   const waiting = call.dial === 'calling' && call.with ? { identity: call.with, name: title } : undefined;

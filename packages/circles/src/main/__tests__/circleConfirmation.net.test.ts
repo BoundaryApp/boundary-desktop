@@ -121,7 +121,10 @@ describe('confirmation with three admins', () => {
     // Promotion lists Bo and Cy as indexers at once, but each device only becomes an active
     // indexer after it acks. Stopping them before that leaves Ada as the only active one.
     for (const admin of [ada, bo, cy]) await admin.until(() => admin.net.confirmation(key).indexer);
-    await ada.until(() => ada.net.confirmation(key).indexers === 3 && confirmed(ada));
+    // The snapshot main reads carries the active count, sent on the change that raises it.
+    const mine = (p: Person) => p.net.snapshot().circles.find((circle) => circle.key === key);
+    await ada.until(() => mine(ada)?.indexers === 3 && confirmed(ada));
+    expect(ada.net.confirmation(key).indexers).toBe(3);
     await dee.until(() => confirmed(dee));
   });
 

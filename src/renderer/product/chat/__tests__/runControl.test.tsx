@@ -2,7 +2,8 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FakeBridge, FakeHermesChat } from '../../../__tests__/fakeBridge';
-import type { AgentProfile, HermesRunningTurn } from '../../../../shared/types/hermesChat';
+import type { HermesRunningTurn } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import { HostedChatRuntime, installChatBridge, threadProps } from './threadHarness';
 
 const ipcCalls = await vi.hoisted(() => import('./ipcCalls'));

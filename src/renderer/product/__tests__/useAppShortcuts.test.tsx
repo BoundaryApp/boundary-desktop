@@ -6,6 +6,7 @@ import { formatShortcut } from '../../../shared/appCommands';
 import {
   dispatchAppCommand,
   matchShortcut,
+  openChatScreen,
   useAppCommand,
   useAppShortcuts,
 } from '../useAppShortcuts';
@@ -42,6 +43,7 @@ describe('matchShortcut', () => {
       ',': 'go-settings',
       '[': 'prev-thread',
       ']': 'next-thread',
+      p: 'find-file',
     });
     expect(matchShortcut(key({ key: 'N', metaKey: true }), true)).toBe('new-chat');
   });
@@ -82,5 +84,16 @@ describe('app command hooks', () => {
     fireEvent.keyDown(window, { key: '3', ctrlKey: true });
     dispatchAppCommand('prev-thread');
     expect(received).toEqual(['go-inference', 'prev-thread']);
+  });
+
+  it('openChatScreen sends the command ⌘1 sends', () => {
+    const received: AppCommand[] = [];
+    const Probe = (): null => {
+      useAppCommand((command) => received.push(command));
+      return null;
+    };
+    render(<Probe />);
+    openChatScreen();
+    expect(received).toEqual(['go-chat']);
   });
 });

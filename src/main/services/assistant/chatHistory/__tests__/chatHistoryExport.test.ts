@@ -9,7 +9,13 @@ import type { RunScriptOptions } from '../../../stackHost/types';
 import type { HermesAgentsStoreShape } from '../../hermes/hermesAgentStore';
 import type { WritingVoiceRecord } from '../../../../../shared/types/writingVoices';
 import type { BoundaryHistoryFile } from '../boundaryHistory';
-import { createChatHistoryMover, exportFolderName, VOICE_FOLDER_MISSING, type ChatHistoryDeps } from '../chatHistoryExport';
+import {
+  createChatHistoryMover,
+  exportFolderName,
+  VOICE_FOLDER_MISSING,
+  type ChatHistoryDeps,
+  type ChatHistoryMover,
+} from '../chatHistoryExport';
 import { restoreVoiceFolder } from '../voiceFolders';
 
 // The mover against a fake `sessions.sh` that writes what the real export writes (one
@@ -66,6 +72,12 @@ const exportScript: Script = async (dest, options) => {
   options.onStdout(JSON.stringify({ phase: 'done', action: 'export', dest, sessions: 2, messages: 5 }));
   return 0;
 };
+
+/** The path Import and Import again take: review the folder, then import it. */
+async function importFolder(m: ChatHistoryMover, folder: string, createAgents: string[] = []): Promise<boolean> {
+  if (!(await m.review(folder))) return false;
+  return m.importReviewed(createAgents);
+}
 
 function mover(script: Script, overrides: Partial<ChatHistoryDeps> = {}) {
   const files = createFakeStackFiles({ 'data:hermes/SOUL.md': '# Marlow\n', 'data:hermes/profiles/coder/SOUL.md': '# Coder\n' });
@@ -235,7 +247,7 @@ describe('chat history import', () => {
       seenFrom = from;
       return importScript(from, options);
     });
-    expect(await m.importFrom(folder)).toBe(true);
+    expect(await importFolder(m, folder)).toBe(true);
     expect(seenFrom).toBe(folder);
     const zero = { imported: 0, skipped: 0, renamed: 0, refused: 0, tooLarge: 0, invalid: 0, failed: 0 };
     expect(states.at(-1)).toEqual({
@@ -259,9 +271,9 @@ describe('chat history import', () => {
 
   it('logs counts and session ids, never the folder', async () => {
     const folder = exportFolder();
-    await mover(importScript).importFrom(folder);
-    expect(logs.map(([message]) => message)).toEqual(['import started', 'import profile', 'import profile', 'import done']);
-    expect(logs[1][1]).toMatchObject({ profile: 'default', imported: 2, renamed: 1, failed: 1, failedIds: ['s-4'] });
+    await importFolder(mover(importScript), folder);
+    expect(logs.map(([message]) => message)).toEqual(['import review', 'import started', 'import profile', 'import profile', 'import done']);
+    expect(logs[2][1]).toMatchObject({ profile: 'default', imported: 2, renamed: 1, failed: 1, failedIds: ['s-4'] });
     expect(JSON.stringify(logs)).not.toContain(parent);
   });
 
@@ -272,8 +284,8 @@ describe('chat history import', () => {
       return 0;
     });
     const folder = exportFolder({ format: 'something-else/1', profiles: [] });
-    await m.importFrom(folder);
-    await m.importFrom(parent);
+    await importFolder(m, folder);
+    await importFolder(m, parent);
     expect(ran).toBe(false);
     expect(states.at(-1)).toEqual({ phase: 'failed', error: expect.stringMatching(/isn’t a chat history export/) });
     expect(refreshes).toBe(0);
@@ -281,22 +293,22 @@ describe('chat history import', () => {
 
   it('flags an older stack whose lines lack the id lists', async () => {
     const folder = exportFolder();
-    await mover(async (_from, options) => {
+    await importFolder(mover(async (_from, options) => {
       options.onStdout(
         '{"phase":"profile","profile":"default","sessions":2,"imported":0,"skipped":0,"detached":0,"refused":0,"too_large":0,"invalid":0,"failed":2,"refused_ids":[],"too_large_ids":[],"invalid_ids":[],"failed_ids":["a","b"]}'
       );
       options.onStdout('{"phase":"done","action":"import","imported":0,"failed":2,"profile_missing":[]}');
       return 1;
-    }).importFrom(folder);
+    }), folder);
     expect(states.at(-1)).toMatchObject({ phase: 'imported', olderStack: true });
   });
 
   it('names hermes_not_running', async () => {
     const folder = exportFolder();
-    await mover(async (_from, options) => {
+    await importFolder(mover(async (_from, options) => {
       options.onStdout('{"phase":"error","error":"hermes_not_running","step":"profiles","message":"m","logTail":[]}');
       return 1;
-    }).importFrom(folder);
+    }), folder);
     expect(states.at(-1)).toEqual({ phase: 'failed', error: expect.stringMatching(/agent isn’t running/) });
   });
 
@@ -310,10 +322,10 @@ describe('chat history import', () => {
       await new Promise<void>((resolve) => options.signal?.addEventListener('abort', () => resolve()));
       return SCRIPT_CANCELLED;
     });
-    const first = m.importFrom(folder);
+    const first = importFolder(m, folder);
     await running;
     expect(await m.exportTo(parent)).toBe(false);
-    expect(await m.importFrom(folder)).toBe(false);
+    expect(await m.review(folder)).toBe(false);
     expect(m.cancel()).toBe(true);
     expect(states.at(-1)).toMatchObject({ phase: 'importing', cancelling: true });
     await first;
@@ -324,7 +336,7 @@ describe('chat history import', () => {
 
   it('refuses on a stack host that can’t move history', async () => {
     const folder = exportFolder();
-    expect(await mover(importScript, { unavailable: () => 'remote' }).importFrom(folder)).toBe(false);
+    expect(await importFolder(mover(importScript, { unavailable: () => 'remote' }), folder)).toBe(false);
     expect(states).toEqual([]);
   });
 });
@@ -440,7 +452,7 @@ describe('chat history import review and reapply (ADR 0070 §5, §6, §8)', () =
     await m.review(folder);
     await m.importReviewed(['writer']);
     const after = structuredClone(store);
-    await m.importFrom(folder);
+    await importFolder(m, folder);
     expect(store).toEqual(after);
     expect(states.at(-1)).toMatchObject({ phase: 'imported', agentsCreated: [], reapplied: { sessions: 0, rooms: 0, writingVoices: 0 } });
   });
@@ -512,7 +524,7 @@ describe('writing voice folders in an export', () => {
 
     const files = createFakeStackFiles();
     const added: WritingVoiceRecord[] = [];
-    await mover(importScript, { files: () => files, addWritingVoice: (v) => added.push(v) }).importFrom(folder);
+    await importFolder(mover(importScript, { files: () => files, addWritingVoice: (v) => added.push(v) }), folder);
 
     expect([...files.files.keys()].sort()).toEqual(['userContent:voice/v-1/guide.md', 'userContent:voice/v-1/samples/a.md']);
     expect(added).toEqual([

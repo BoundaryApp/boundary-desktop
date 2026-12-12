@@ -14,15 +14,14 @@ import {
   MAX_MESSAGE_TEXT_BYTES,
   MENTIONS_FORMAT,
   cleanReply,
-  MESSAGE_ID_PATTERN,
+  isMessageId,
   REPLIES_FORMAT,
   type CircleMessageRef,
+  type CircleRole,
   type SharedModelOffer,
 } from '../shared';
 import { type ApplyHost, type ApplyNode, applyEach } from './autobaseApply';
-import { HEX_KEY_PATTERN, HEX_SIGNATURE_PATTERN } from '../shared';
-
-export type CircleRole = 'admin' | 'member';
+import { HEX_KEY_PATTERN, HEX_SIGNATURE_PATTERN, isName } from '../shared';
 
 /** The highest format this build can apply. New Circles start at it. */
 export const CIRCLE_FORMAT = 2;
@@ -239,8 +238,8 @@ export interface CircleApplyDeps {
   onRemoveMember?(identity: string, byThemselves: boolean): void;
 }
 
-const MAX_NAME = 80;
-const MAX_OFFERED_MODELS = 32;
+/** The most models one offer can hold. */
+export const MAX_OFFERED_MODELS = 32;
 const MAX_MODEL_ID = 200;
 const MAX_CONTEXT = 100_000_000;
 /** The longest record value, as JSON text. */
@@ -275,9 +274,7 @@ function isIntro(value: unknown): value is CircleMemberIntro {
     HEX_KEY_PATTERN.test(intro.writer) &&
     HEX_KEY_PATTERN.test(intro.device) &&
     HEX_SIGNATURE_PATTERN.test(intro.signature) &&
-    typeof intro.name === 'string' &&
-    intro.name.trim().length > 0 &&
-    intro.name.length <= MAX_NAME
+    isName(intro.name)
   );
 }
 
@@ -296,7 +293,7 @@ export function introIsValid(value: unknown, deps: Pick<CircleApplyDeps, 'verify
 }
 
 /** A well-formed offer, cut to its known fields; null when it isn't one. */
-function cleanOffer(value: unknown): CircleOffer | null {
+export function cleanOffer(value: unknown): CircleOffer | null {
   const offer = value as CircleOffer;
   if (typeof offer !== 'object' || offer === null || !Array.isArray(offer.models)) return null;
   if (offer.models.length > MAX_OFFERED_MODELS) return null;
@@ -319,7 +316,6 @@ function cleanOffer(value: unknown): CircleOffer | null {
   return { models, available: offer.available, away: offer.away };
 }
 
-export const isMessageId = (id: unknown): id is string => typeof id === 'string' && MESSAGE_ID_PATTERN.test(id);
 
 /** Whether `text` fits; it may be empty only when the message marks a call. */
 export function isMessageText(text: unknown, call: boolean): text is string {
@@ -342,7 +338,7 @@ function cleanMessageParts(op: {
   }
   if (op.agent !== undefined) {
     const { slug, name } = (op.agent ?? {}) as CircleMessageAgent;
-    if (!isRecordName(slug) || typeof name !== 'string' || !name.trim() || name.length > MAX_NAME) return null;
+    if (!isRecordName(slug) || !isName(name)) return null;
     parts.agent = { slug, name: name.trim() };
   }
   if (op.call !== undefined) {
@@ -449,7 +445,7 @@ async function applyOne(
 
   if (op.type === 'create') {
     if (circle) return 'the Circle already exists';
-    if (typeof op.name !== 'string' || !op.name.trim() || op.name.length > MAX_NAME) return 'bad name';
+    if (!isName(op.name)) return 'bad name';
     if (!isFormat(op.format)) return 'bad format';
     // The creator's device is the bootstrap writer and already an indexer.
     if (!introIsValid(op.member, deps) || op.member.writer !== from) return 'bad creator intro';

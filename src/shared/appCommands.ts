@@ -12,7 +12,8 @@ export type AppCommand =
   | 'prev-thread'
   | 'next-thread'
   | 'report-bug'
-  | 'toggle-inspector';
+  | 'toggle-inspector'
+  | 'find-file';
 
 export interface AppCommandDefinition {
   id: AppCommand;
@@ -35,6 +36,8 @@ export const APP_COMMANDS: AppCommandDefinition[] = [
   { id: 'report-bug', label: 'Report a Bug…', accelerator: 'CmdOrCtrl+Shift+B' },
   // ⌥⌘I is Toggle Developer Tools in the View menu (ADR 0069 §1).
   { id: 'toggle-inspector', label: 'Toggle Details', accelerator: 'CmdOrCtrl+Alt+0' },
+  // ADR 0078 §5: the Project tab's name search. Boundary has no Print, so ⌘P is free.
+  { id: 'find-file', label: 'Find a File…', accelerator: 'CmdOrCtrl+P' },
 ];
 
 /** Human label for a command's shortcut, e.g. "⌘N", "⇧⌘B" or "⌥⌘0" on macOS, "Ctrl+Shift+B" elsewhere. */

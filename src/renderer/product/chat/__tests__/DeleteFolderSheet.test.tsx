@@ -79,6 +79,8 @@ describe('DeleteFolderSheet', () => {
     inspectFolderForDelete.mockResolvedValue(facts());
     const { onDeleted } = renderSheet();
     expect(await screen.findByText(/2 commits exist only on this Mac/)).toBeTruthy();
+    expect(screen.getByText(/They aren’t on any remote, so the Trash is the only copy/)).toBeTruthy();
+    expect(screen.getByText(/^Granted from a chat/)).toBeTruthy();
     expect(screen.getByText(/3 files have uncommitted changes/)).toBeTruthy();
     expect(screen.getByText(/Boundary didn’t create this folder/)).toBeTruthy();
     expect(screen.getByText(/of which 31 MB is node_modules/)).toBeTruthy();

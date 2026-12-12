@@ -1,7 +1,8 @@
-import type { ActualScriptFailure } from '../../../shared/types/addons';
+import type { AddonScriptFailure } from '../../../shared/types/addons';
 import { SCRIPT_CANCELLED, SCRIPT_NOT_STARTED, SCRIPT_TIMED_OUT } from '../stackHost/localScript';
 import type { StackCommands, StackFiles } from '../stackHost/types';
 import { isRecord } from '../../../shared/utils/isRecord';
+import { redactSecrets } from '../secrets/redact';
 
 // Runs the stack's JSON-line scripts, `scripts/addon.sh`, `budget.sh`, `vault.sh` and `sessions.sh`, in JSON mode and
 // reads their JSON lines (CR 0026 round 4, CR 0020's addon.sh reply). Every line keys on `phase`;
@@ -10,7 +11,7 @@ import { isRecord } from '../../../shared/utils/isRecord';
 //
 // Every add-on installer runs its scripts through this module.
 
-export type AddonScript = 'addon.sh' | 'crm.sh' | 'budget.sh' | 'vault.sh' | 'web-browser-secrets.sh' | 'env.sh' | 'sessions.sh';
+export type AddonScript = 'addon.sh' | 'crm.sh' | 'budget.sh' | 'vault.sh' | 'todo.sh' | 'web-browser-secrets.sh' | 'env.sh' | 'sessions.sh';
 
 /** A `pull`, `setup`, `budget` or other non-final line. */
 export type AddonScriptLine = { phase: string } & Record<string, unknown>;
@@ -41,6 +42,11 @@ export interface AddonScriptRun {
   env: NodeJS.ProcessEnv;
   /** One JSON object written to stdin, then stdin closes. Without it stdin is closed at once. */
   input?: Record<string, unknown>;
+  /**
+   * The keys of `input` whose values are secret. Without it every string value of 4 characters
+   * or more is redacted, which also hides words such as an access level.
+   */
+  secretKeys?: readonly string[];
   /** Each non-final line as it arrives. */
   onLine?: (line: AddonScriptLine) => void;
   timeoutMs?: number;
@@ -51,18 +57,24 @@ const DEFAULT_TIMEOUT_MS = 600_000;
 const LOG_TAIL_LINES = 20;
 export const ADDON_SCRIPT_TIMED_OUT = SCRIPT_TIMED_OUT;
 
-/** The string values of `input`, which never appear in a kept line. */
-function secretsOf(input: Record<string, unknown> | undefined): string[] {
+/**
+ * The string values of `input` (only those under `keys`, when given), which never appear in a
+ * kept line. Without `keys`, values under 4 characters are left out, since every value is only a
+ * guess at a secret; a value under a named key counts at any length. Longest first, so a shorter
+ * value inside a longer one can't split it before it is replaced.
+ */
+function secretsOf(input: Record<string, unknown> | undefined, keys?: readonly string[]): string[] {
   if (!input) return [];
   const out: string[] = [];
-  for (const v of Object.values(input)) {
-    if (typeof v !== 'string' || v.length < 4) continue;
+  const values = keys ? keys.map((key) => input[key]) : Object.values(input);
+  for (const v of values) {
+    if (typeof v !== 'string' || !v || (!keys && v.length < 4)) continue;
     out.push(v);
     // A script that echoes its stdin JSON prints the escaped form.
     const escaped = JSON.stringify(v).slice(1, -1);
     if (escaped !== v) out.push(escaped);
   }
-  return out;
+  return out.sort((a, b) => b.length - a.length);
 }
 
 /**
@@ -84,21 +96,11 @@ function startScript(
     signal: run.signal,
     onStdout,
     onStderr: (line) => {
-      stderr.push(redact(line, secrets));
+      stderr.push(redactSecrets(line, secrets));
       if (stderr.length > LOG_TAIL_LINES) stderr = stderr.slice(-LOG_TAIL_LINES);
     },
   });
   return { exit, stderrTail: () => stderr };
-}
-
-/**
- * Replaces each secret in `text` with `[redacted]`. The scripts never print one (CR 0026 R1),
- * so this guards Boundary's logs and renderer against a script that does.
- */
-export function redact(text: string, secrets: string[]): string {
-  let out = text;
-  for (const secret of secrets) if (secret) out = out.split(secret).join('[redacted]');
-  return out;
 }
 
 function parseLine(line: string): AddonScriptLine | null {
@@ -122,11 +124,11 @@ const text = (value: unknown): string => (typeof value === 'string' ? value : ''
  * script; argv carries no credential. Values from `input` are redacted in every kept line.
  */
 export function runAddonScript(run: AddonScriptRun): Promise<AddonScriptOutcome> {
-  const secrets = secretsOf(run.input);
+  const secrets = secretsOf(run.input, run.secretKeys);
   const lines: AddonScriptLine[] = [];
   let final: AddonScriptLine | null = null;
   const onStdout = (raw: string) => {
-    const parsed = parseLine(redact(raw, secrets));
+    const parsed = parseLine(redactSecrets(raw, secrets));
     if (!parsed || final) return;
     if (parsed.phase === 'done' || parsed.phase === 'error') {
       final = parsed;
@@ -201,11 +203,12 @@ export interface ScriptJsonOutcome {
 /**
  * Runs `bash scripts/<script> <args>` in the stack folder and collects every JSON object line on stdout,
  * for the `vault.sh` commands whose output is the broker's reply rather than event lines
- * (CR 0028 R2, R4, R5). Stdin is closed at once; these commands take no input.
+ * (CR 0028 R2, R4, R5) and `crm.sh key` (CR 0025). `input`, when given, goes on stdin and its values
+ * are redacted from the kept stderr lines; stdout objects are returned as printed.
  */
-export function runScriptJson(run: Omit<AddonScriptRun, 'input' | 'onLine'>): Promise<ScriptJsonOutcome> {
+export function runScriptJson(run: Omit<AddonScriptRun, 'onLine'>): Promise<ScriptJsonOutcome> {
   const objects: Record<string, unknown>[] = [];
-  const { exit, stderrTail } = startScript({ ...run, input: undefined }, [], (raw) => {
+  const { exit, stderrTail } = startScript(run, secretsOf(run.input, run.secretKeys), (raw) => {
     const trimmed = raw.trim();
     if (!trimmed.startsWith('{')) return;
     try {
@@ -233,14 +236,14 @@ export interface PlainOutcome {
  * `configure` prints nothing and `run` prints one indented JSON array. The caller parses stdout.
  */
 export function runAddonScriptPlain(run: Omit<AddonScriptRun, 'onLine'>): Promise<PlainOutcome> {
-  const secrets = secretsOf(run.input);
+  const secrets = secretsOf(run.input, run.secretKeys);
   const out: string[] = [];
   const { exit, stderrTail } = startScript(run, secrets, (line) => out.push(line));
-  return exit.then((code) => ({ code, stdout: redact(out.join('\n'), secrets), stderrTail: stderrTail() }));
+  return exit.then((code) => ({ code, stdout: redactSecrets(out.join('\n'), secrets), stderrTail: stderrTail() }));
 }
 
 /** A run that didn't end with `done`, as the named failure callers return to the renderer. */
-export function scriptFailure(outcome: AddonScriptOutcome): ActualScriptFailure {
+export function scriptFailure(outcome: AddonScriptOutcome): AddonScriptFailure {
   return outcome.kind === 'error'
     ? { ok: false, error: outcome.error, message: outcome.message }
     : { ok: false, error: 'command_failed', message: outcomeText(outcome) };
@@ -258,6 +261,9 @@ export async function readStackFile(files: StackFiles, relPath: string): Promise
 /** Whether a dotenv value turns a flag on. */
 export const flagOn = (value: string | undefined): boolean => /^(1|true|yes|on)$/i.test((value ?? '').trim());
 
+/** `addon.sh enable` pulls an add-on's images on a first Get, so it gets the download's limit. */
+export const ADDON_ENABLE_TIMEOUT_MS = 1_800_000;
+
 /** `addon.sh enable <id> --json`, logging its outcome (the error's name only). */
 export async function enableAddon(
   deps: {
@@ -265,9 +271,9 @@ export async function enableAddon(
     log(message: string, data: Record<string, unknown>): void;
   },
   id: string,
-  options: { onLine?: (l: AddonScriptLine) => void; timeoutMs: number }
+  options: { onLine?: (l: AddonScriptLine) => void; timeoutMs?: number } = {}
 ): Promise<AddonScriptOutcome> {
-  const outcome = await deps.run('addon.sh', ['enable', id, '--json'], options);
+  const outcome = await deps.run('addon.sh', ['enable', id, '--json'], { timeoutMs: ADDON_ENABLE_TIMEOUT_MS, ...options });
   deps.log('enable', { outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });
   return outcome;
 }

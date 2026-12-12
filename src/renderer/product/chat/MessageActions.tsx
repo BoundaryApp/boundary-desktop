@@ -5,6 +5,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { projectContainerPaths } from '../../../shared/hermesToolPaths';
 import {
   ActionBarPrimitive,
   BranchPickerPrimitive,
@@ -14,7 +15,8 @@ import { useAui, useAuiState } from '@assistant-ui/store';
 import { Button } from '../../components/ui/button';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui/menu';
 import { isElement, useCopyText, useOwnerDocument } from '../../components/ui/ownerDocument';
-import type { HermesChatMessage, HermesProjectRecord } from '../../../shared/types/hermesChat';
+import type { HermesChatMessage } from '../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { projectPathsOf } from './projectPaths';
 import {
   formatDayAndTime,
@@ -24,7 +26,8 @@ import {
   localDayKey,
 } from '../../../shared/messageTime';
 import { markdownToPlainText } from '../../../shared/markdownText';
-import { isPreviewablePath, previewablePathsOf, PROJECTS_CONTAINER_ROOT } from '../../../shared/htmlPreview';
+import { PROJECTS_CONTAINER_ROOT } from '../../../shared/assistantStackConstants';
+import { isPreviewablePath, previewablePathsOf } from '../../../shared/htmlPreview';
 import { isCheckableFile } from '../../../shared/types/writingCheck';
 import { messageTimeMs, needsDayDivider } from './messageMeta';
 import { messageCustom } from './messageCustom';
@@ -441,6 +444,8 @@ export interface ProjectFiles {
   onNotice: (text: string) => void;
   /** Sends a project file to the inspector's Check tab; absent hides Check. */
   onCheckFile?: (projectId: string, relativePath: string) => void;
+  /** Opens a project file's preview in the Project tab (ADR 0078 §7); absent leaves names as text. */
+  onOpenFile?: (relativePath: string) => void;
   /** Opens an agent-written page in the preview sheet; absent hides Preview. */
   onPreview?: (containerPath: string) => void;
 }
@@ -506,7 +511,9 @@ export const FileActions: React.FC<{
 const FILES_SHOWN = 4;
 
 /** The "Wrote" strip: rows of a label and actions, four shown and the rest behind "+N more". */
-const WroteList: React.FC<{ rows: { key: string; actions: React.ReactNode }[] }> = ({ rows }) => {
+const WroteList: React.FC<{
+  rows: { key: string; actions: React.ReactNode; onOpen?: () => void }[];
+}> = ({ rows }) => {
   const [expanded, setExpanded] = useState(false);
   const shown = expanded ? rows : rows.slice(0, FILES_SHOWN);
   return (
@@ -515,9 +522,20 @@ const WroteList: React.FC<{ rows: { key: string; actions: React.ReactNode }[] }>
       <ul>
         {shown.map((row) => (
           <li key={row.key} className="wb-file">
-            <span className="mono" title={row.key}>
-              {row.key}
-            </span>
+            {row.onOpen ? (
+              <button
+                type="button"
+                className="wb-file-name mono"
+                title={`Preview ${row.key}`}
+                onClick={row.onOpen}
+              >
+                {row.key}
+              </button>
+            ) : (
+              <span className="mono" title={row.key}>
+                {row.key}
+              </span>
+            )}
             {row.actions}
           </li>
         ))}
@@ -547,12 +565,14 @@ export const ReplyFiles: React.FC = () => {
   if (!context || running || !raw) return null;
   const paths = raw.split('\n');
   if (project) {
-    const files = projectPathsOf(paths, project.containerPath);
+    const files = projectPathsOf(paths, projectContainerPaths(project));
     if (files.length === 0) return null;
+    const onOpenFile = context.onOpenFile;
     return (
       <WroteList
         rows={files.map((file) => ({
           key: file,
+          onOpen: onOpenFile ? () => onOpenFile(file) : undefined,
           actions: (
             <FileActions
               project={project}

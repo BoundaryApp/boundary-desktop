@@ -3,7 +3,6 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import Docker from 'dockerode';
 import { app } from 'electron';
 import { BOUNDARY_ASSISTANT_PROJECT_NAME } from '../../../shared/assistantStackConstants';
 import type {
@@ -13,10 +12,9 @@ import type {
 } from '../../../shared/types/hostResources';
 import {
   BOUNDARY_MACHINE_NAME,
-  dockerodeOptionsFromApiEndpoint,
-  getContainerRuntime,
   resolveBundledRuntimePaths,
 } from '../containerRuntime';
+import { getDockerClient } from '../containerRuntime/dockerClient';
 import { formatBytes } from '../../../shared/utils/format';
 import { resolveAssistantDataRoot } from '../assistant/assistantPaths';
 import { isPathUnder } from '../hostPaths';
@@ -315,22 +313,8 @@ export async function sampleHostResources(
   });
 }
 
-let dockerClient: Docker | null = null;
 let diskCache: { at: number; app: number; stack: number; llm: number } | null = null;
 let diskRefresh: Promise<{ app: number; stack: number; llm: number } | null> | null = null;
-
-export async function getDockerClient(): Promise<Docker | null> {
-  // The engine isn't on this machine, so its containers aren't part of this machine's figures.
-  if (!hasStackCapability('engineControl')) return null;
-  if (dockerClient) return dockerClient;
-  try {
-    const runtime = await getContainerRuntime();
-    dockerClient = new Docker(dockerodeOptionsFromApiEndpoint(runtime.apiEndpoint));
-    return dockerClient;
-  } catch {
-    return null;
-  }
-}
 
 /** The fields of a one-shot Docker container stats response this module reads. */
 interface DockerContainerStats {

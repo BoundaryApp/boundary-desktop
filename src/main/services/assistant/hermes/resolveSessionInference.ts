@@ -1,5 +1,5 @@
 import { inferenceSlotLabel } from '../../../../shared/inferenceDisplay';
-import type { ProjectInferencePin, ResolvedSessionInference } from '../../../../shared/types/hermesChat';
+import type { ProjectInferencePin, ResolvedSessionInference } from '../../../../shared/types/inference';
 import type { InferenceChainEntry } from '../../../../shared/types/inferenceChain';
 import type { InferenceSlotId } from '../../../../shared/types/onboarding';
 import { poolConnection, sharedEntryLabel, sharedModelConnection } from '../../inference/inferenceChainService';

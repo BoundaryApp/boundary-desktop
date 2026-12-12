@@ -10,12 +10,13 @@ import { LiveHermesSessions } from './hermesSessions';
 import type { ToolCallResult } from './mcpProtocol';
 import { listedHostTools, type HostToolDefinition } from './toolCatalog';
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { errorText } from '../../../shared/utils/errorText';
 
 const port = process.parentPort;
 let servers: BridgeServers | null = null;
 let relay: BrowserRelay | null = null;
 let nextCallId = 1;
-let listing: HostToolListing = { offerCalendarSetup: false, agentAppAccess: false };
+let listing: HostToolListing = { offerCalendarSetup: false, agentAppAccess: false, providerSignup: false, hostRun: false };
 let hermesSessions: LiveHermesSessions | null = null;
 let sweepTimer: NodeJS.Timeout | null = null;
 const pendingCalls = new Map<number, (result: ToolCallResult) => void>();
@@ -133,7 +134,7 @@ port.on('message', (event: { data: MainToBridge }) => {
           post({ type: 'ready', mcpPort: started.mcpPort, browserPort: started.browserPort });
         })
         .catch((err: unknown) => {
-          post({ type: 'start-failed', error: err instanceof Error ? err.message : String(err) });
+          post({ type: 'start-failed', error: errorText(err) });
         });
       return;
     case 'tool-result': {
@@ -165,10 +166,13 @@ port.on('message', (event: { data: MainToBridge }) => {
       (relay ? relay.open() : Promise.reject(new Error('The bridge is not running.')))
         .then(() => post({ type: 'browser-open-result', id }))
         .catch((err: unknown) =>
-          post({ type: 'browser-open-result', id, error: err instanceof Error ? err.message : String(err) })
+          post({ type: 'browser-open-result', id, error: errorText(err) })
         );
       return;
     }
+    case 'browser-allow-relaunch':
+      relay?.allowRelaunch();
+      return;
     case 'browser-status': {
       const status = relay?.status() ?? { running: false, clients: 0 };
       post({ type: 'browser-status-result', id: message.id, ...status });

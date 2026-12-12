@@ -1,5 +1,5 @@
 import type { AddonStepId, BitwardenOverview } from '../../../shared/types/addons';
-import { isActualFailure } from '../../../shared/types/addons';
+import { isAddonScriptFailure, removalStepIds } from '../../../shared/types/addons';
 import { BITWARDEN_ENTRY } from './addonCatalog';
 import { StepFailed } from './addonRunState';
 import { readBitwardenEnabled, type BitwardenService } from './bitwardenAddon';
@@ -35,7 +35,7 @@ export function createBitwardenInstaller(deps: BitwardenInstallerDeps): Bitwarde
       setStep('disconnect', { status: 'running' });
       for (const account of ours) {
         const result = await service.disconnectUnlocked(account.slug!);
-        if (isActualFailure(result) && result.error !== 'not_found') {
+        if (isAddonScriptFailure(result) && result.error !== 'not_found') {
           throw new StepFailed('disconnect', `Couldn’t disconnect ${account.slug}: ${result.error}: ${result.message}`, []);
         }
       }
@@ -72,7 +72,7 @@ export function createBitwardenInstaller(deps: BitwardenInstallerDeps): Bitwarde
         const overview = await service.refresh();
         const accounts = overview.accounts.some((a) => a.slug && a.canDisconnect);
         return {
-          steps: [...(accounts ? (['disconnect'] as const) : []), 'stop', 'delete-data'],
+          steps: removalStepIds('bitwarden', { disconnect: accounts }),
           work: () => runRemoval(overview),
         };
       }),

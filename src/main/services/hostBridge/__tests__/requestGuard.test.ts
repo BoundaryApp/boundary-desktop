@@ -59,13 +59,13 @@ describe('helpers', () => {
 });
 
 describe('query token', () => {
-  it('is read from ?token= and accepted only when the caller passes the URL', () => {
+  it('is read from ?token=', () => {
     expect(queryToken('/devtools/browser/boundary?token=abc%2Bd')).toBe('abc+d');
     expect(queryToken('/devtools/browser/boundary')).toBeUndefined();
+  });
+
+  it('is not accepted by checkBridgeRequest, which reads the bearer header only', () => {
     const headers = { host: `host.docker.internal:${PORT}` };
-    const url = `/devtools/browser/boundary?token=${TOKEN}`;
-    expect(checkBridgeRequest(headers, { port: PORT, token: TOKEN, url })).toBeNull();
-    // The MCP listener never passes the URL, so a query token does nothing there.
     expect(checkBridgeRequest(headers, { port: PORT, token: TOKEN })?.status).toBe(401);
   });
 });

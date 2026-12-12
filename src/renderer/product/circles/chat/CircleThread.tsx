@@ -19,12 +19,14 @@ import {
   type CircleSnapshot,
   messageRowSelector,
   refKey,
+  sameRef,
 } from '@boundary/circles/shared';
 import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
+import { useSheetAction } from '../../../components/ui/use-sheet-action';
 import { useOwnerDocument } from '../../../components/ui/ownerDocument';
 import { Avatar } from '../CircleControls';
 import type { CircleChatView, MentionPick } from '../useCircleChat';
-import { CopyAction, DayDivider, EditIcon, Icon } from '../../chat/MessageActions';
+import { CopyAction, DayDivider, EditIcon } from '../../chat/MessageActions';
 import { MentionMenu } from '../../chat/MentionMenu';
 import { RunButton } from '../../chat/RunButton';
 import { takeMessageFocus, useMessageFocusVersion } from '../circlesNavigation';
@@ -34,7 +36,7 @@ import { peopleLine } from './peopleLine';
 import { MoreEmojiSheet, ReactButton, ReactionPills } from './Reactions';
 import { ReplyQuote, ReplyStrip } from './ReplyQuote';
 import { useCircleMentions } from './useCircleMentions';
-import { Bubble, DeleteIcon, DeleteSheet, EditBox, ThreadLog, useComposerDraft, useReadWhileFocused, composerKey, rememberedStore, useRemembered, useTextRuntime } from './threadParts';
+import { Bubble, DeleteIcon, DeleteSheet, EditBox, HIGHLIGHT_MS, NO_IMAGES, ReplyIcon, ThreadLog, isGrouped, timeLabel, whenRow, useComposerDraft, useReadWhileFocused, composerKey, rememberedStore, useRemembered, useTextRuntime } from './threadParts';
 import { useReplyTargets } from './useReplyTargets';
 import { CIRCLE_LINK_SAFETY } from './LinkConfirmSheet';
 import { Button } from '../../../components/ui/button';
@@ -43,36 +45,11 @@ import { Checkbox } from '../../../components/ui/checkbox';
 import { NativeSelect } from '../../../components/ui/native-select';
 import { Textarea } from '../../../components/ui/textarea';
 import { useListNavigation } from '../../../components/ui/use-list-navigation';
+import { errorText } from '../../../../shared/utils/errorText';
 
-/** Messages from one person this close together share a who-line. */
-const GROUP_MS = 5 * 60_000;
-/** A message never loads anything from the network when it renders (Circle chats spec decision 11). */
-const NO_IMAGES = ['img'];
 
 const UNCONFIRMED_TIP = 'Waiting for admins to confirm. Its place in the chat can still change.';
 
-/** How long a message a quote went to stays highlighted (ADR 0053 §7). */
-const HIGHLIGHT_MS = 2000;
-
-/**
- * Calls `found` with the element matching `selector` once it exists: now, or when it is added.
- * The runtime renders rows a beat after the messages arrive. Returns a function that stops waiting.
- */
-function whenRow(doc: Document, selector: string, found: (row: Element) => void): () => void {
-  const now = doc.querySelector(selector);
-  if (now) {
-    found(now);
-    return () => undefined;
-  }
-  const observer = new MutationObserver(() => {
-    const row = doc.querySelector(selector);
-    if (!row) return;
-    observer.disconnect();
-    found(row);
-  });
-  observer.observe(doc.body, { childList: true, subtree: true });
-  return () => observer.disconnect();
-}
 
 /** "Maya is typing…", "Maya and Sam are typing…", "Several people are typing…". */
 function typingLine(names: string[]): string | null {
@@ -91,7 +68,7 @@ const SeenBy: React.FC<{ circle: CircleSnapshot; chat: CircleChatView }> = ({ ci
   if (!newest) return null;
   const seen = circle.members.filter((member) => {
     const ref = chat.seenBy[member.identity];
-    return !member.isMe && member.identity !== newest.author && ref?.author === newest.author && ref.id === newest.id;
+    return !member.isMe && member.identity !== newest.author && ref != null && sameRef(ref, newest);
   });
   if (seen.length === 0) return null;
   const names = seen.map((member) => member.name).join(', ');
@@ -154,10 +131,6 @@ function toThreadMessage(message: CircleMessage): ThreadMessageLike {
     createdAt: new Date(message.at),
     metadata: { custom: { circle: message } },
   };
-}
-
-function timeLabel(at: number): string {
-  return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 function callLine(message: CircleMessage): string {
@@ -281,12 +254,6 @@ const Body: React.FC<{ message: CircleMessage }> = ({ message }) => {
 /** The message each composer draft replies to, by draft key. */
 const replyDrafts = rememberedStore<CircleMessage>();
 
-const ReplyIcon = () => (
-  <Icon>
-    <path d="M6.5 4L3 7.5 6.5 11M3 7.5h6.5A3.5 3.5 0 0 1 13 11v1" />
-  </Icon>
-);
-
 /**
  * The hover toolbar: icon buttons on the message's top right corner, over the message's own
  * edge, so showing it never covers the next message or reflows the log. It is always mounted and
@@ -384,13 +351,7 @@ const MessageRow: React.FC = () => {
   const previous = useAuiState((s) => circleOf(s.thread.messages[s.message.index - 1]));
   const pick = usePick(message);
   if (!message) return null;
-  const sameDay = previous && new Date(previous.at).toDateString() === new Date(message.at).toDateString();
-  const grouped =
-    previous &&
-    sameDay &&
-    previous.author === message.author &&
-    Boolean(previous.agent) === Boolean(message.agent) &&
-    message.at - previous.at < GROUP_MS;
+  const grouped = isGrouped(previous, message);
   const left = !message.agent && !circle.members.some((member) => member.identity === message.author);
   const pending =
     (message.confirmed ? '' : ' is-pending') +
@@ -645,12 +606,10 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
   const doc = useOwnerDocument();
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const [confirmingRemove, setConfirmingRemove] = useState(false);
-  const [removeBusy, setRemoveBusy] = useState(false);
-  const [removeError, setRemoveError] = useState<string | null>(null);
+  const { busy: removeBusy, error: removeError, setError: setRemoveError, run: runRemove } = useSheetAction();
   const [editing, setEditing] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<CircleMessage | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const { busy: deleteBusy, error: deleteError, setError: setDeleteError, run: runDelete } = useSheetAction();
   const [reactError, setReactError] = useState<string | null>(null);
   const [picking, setPicking] = useState<CircleMessage | null>(null);
   const reactSeq = useRef(0);
@@ -757,7 +716,7 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
     }
     const ref = pendingFocus.current?.ref;
     if (!ref) return;
-    if (!chat.messages.some((item) => item.author === ref.author && item.id === ref.id)) {
+    if (!chat.messages.some((item) => sameRef(item, ref))) {
       pendingFocus.current = null;
       return;
     }
@@ -792,7 +751,7 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
           if (reactSeq.current === mine) setReactError(error);
         };
         chat.react({ author: message.author, id: message.id }, emoji, on).then(settle, (cause: unknown) =>
-          settle(cause instanceof Error && cause.message ? cause.message : 'Couldn’t update that reaction.')
+          settle(errorText(cause, 'Couldn’t update that reaction.'))
         );
       },
       onMoreEmoji: setPicking,
@@ -830,9 +789,9 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
 
   const confirmDelete = async () => {
     if (!deleting) return;
-    setDeleteBusy(true);
-    const failed = await chat.remove({ author: deleting.author, id: deleting.id });
-    setDeleteBusy(false);
+    const message = deleting;
+    const failed = await runDelete(() => chat.remove({ author: message.author, id: message.id }));
+    if (failed === undefined) return;
     if (failed) setDeleteError(failed);
     else setDeleting(null);
   };
@@ -840,14 +799,15 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
   // One at a time, so a failure names how many went through. Failed ones stay picked to retry.
   const confirmRemove = async () => {
     const targets = pickedMessages;
-    setRemoveBusy(true);
-    setRemoveError(null);
-    const failed: { key: string; error: string }[] = [];
-    for (const message of targets) {
-      const error = await chat.remove({ author: message.author, id: message.id });
-      if (error) failed.push({ key: refKey(message), error });
-    }
-    setRemoveBusy(false);
+    const failed = await runRemove(async () => {
+      const left: { key: string; error: string }[] = [];
+      for (const message of targets) {
+        const error = await chat.remove({ author: message.author, id: message.id });
+        if (error) left.push({ key: refKey(message), error });
+      }
+      return left;
+    });
+    if (failed === undefined) return;
     if (failed.length === 0) {
       setConfirmingRemove(false);
       onStopSelecting?.();
@@ -863,6 +823,9 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
         <ThreadPrimitive.Root
           className={`wb-circle-thread${compact ? ' is-compact' : ''}${selecting ? ' is-selecting' : ''} relative flex h-full min-h-0 flex-col`}
           aria-label="Circle channel"
+          // Which Circle and channel this is, for test runs' reads of the thread on screen.
+          data-circle={circle.key}
+          data-channel={channel.id}
         >
           <div className="wb-thread-head">
             <div className="wb-thread-id">
@@ -974,7 +937,7 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
               const target = picking;
               setPicking(null);
               if (!isReactionEmoji(emoji)) return;
-              const current = chat.messages.find((m) => m.author === target.author && m.id === target.id) ?? target;
+              const current = chat.messages.find((m) => sameRef(m, target)) ?? target;
               context.onReact(target, emoji, !current.reactions.some((r) => r.emoji === emoji && r.mine));
             }}
           />

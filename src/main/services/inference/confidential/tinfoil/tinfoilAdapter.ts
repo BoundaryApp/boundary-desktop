@@ -12,17 +12,12 @@
  * fixed detail; their text may quote a URL or body.
  */
 import type { AdapterChatResult, AdapterFailure, ConfidentialAdapter, ListedOffer } from '../adapter';
-import { failureKeepsVerification, fetchModelList, knownEntries, oneTokenKeyCheck, parseJson, plainChatOf, plainChunk, postChat, rateLimited, receiveReply, replyResponse, serverFailure, sharedMethods, singleFlight } from '../adapterKit';
+import { failureKeepsVerification, fetchModelList, knownEntries, listedOfferOf, oneTokenKeyCheck, parseJson, plainChatOf, plainChunk, postChat, rateLimited, receiveReply, replyResponse, serverFailure, sharedMethods, KEY_LIFETIME_MS, REPLY_LIMIT, attestationCache, type Attested } from '../adapterKit';
 import { pinnedFetch as livePinnedFetch, PinMismatchError, type PinnedFetch } from './pinnedFetch';
 import { attestTinfoil, loadTinfoilVerifier, type TinfoilVerifierLike } from './tinfoilAttestation';
 import { isRecord } from '../../../../../shared/utils/isRecord';
 
 const BASE_URL = 'https://inference.tinfoil.sh';
-/** A verification is used for at most this long, then the router is attested again. */
-const KEY_LIFETIME_MS = 30 * 60 * 1000;
-/** `verifyAttestation` takes a verification this recent as checked. */
-const RECENT_CHECK_MS = 60 * 1000;
-const REPLY_LIMIT = 16 * 1024 * 1024;
 
 interface RouterKey {
   fingerprint: string;
@@ -31,8 +26,6 @@ interface RouterKey {
   usableUntil: number;
   pinned: PinnedFetch;
 }
-
-type KeyResult = { ok: true; key: RouterKey } | { ok: false; failure: AdapterFailure };
 
 export interface TinfoilAdapterOptions {
   apiKey: string;
@@ -74,13 +67,13 @@ function listedOffer(entry: Record<string, unknown>): ListedOffer {
   const pricing = isRecord(entry.pricing) ? entry.pricing : {};
   const input = usdPerMillion(pricing.inputTokenPricePer1M);
   const output = usdPerMillion(pricing.outputTokenPricePer1M);
-  const context = entry.context_window;
-  return {
-    providerModelId: entry.id as string,
-    contextLength: typeof context === 'number' && Number.isFinite(context) && context > 0 ? context : null,
+  return listedOfferOf(entry, {
+    context: entry.context_window,
     precision: null,
-    price: input === null || output === null ? null : { inputPerM: input, cachedInputPerM: usdPerMillion(pricing.cachedInputTokenPricePer1M), outputPerM: output },
-  };
+    input,
+    cachedInput: usdPerMillion(pricing.cachedInputTokenPricePer1M),
+    output,
+  });
 }
 
 export function createTinfoilAdapter(opts: TinfoilAdapterOptions): ConfidentialAdapter {
@@ -89,28 +82,8 @@ export function createTinfoilAdapter(opts: TinfoilAdapterOptions): ConfidentialA
   const verifier = opts.verifier ?? loadTinfoilVerifier;
   const now = opts.now ?? Date.now;
   const log = opts.log ?? ((): void => undefined);
-  /** The verified router key. Tinfoil's router serves every model, so one check covers them all. */
-  let routerKey: RouterKey | null = null;
-  /** The number of the attestation whose result `routerKey` holds; 0 before the first. */
-  let keySeq = 0;
-  /** Attestations started, numbered from 1, so an older one's result never replaces a newer one's. */
-  let started = 0;
-  let closed = false;
-
-  /** Replaces the cached key, closing the pooled connections of the one it replaces. */
-  function setKey(next: RouterKey | null): void {
-    if (routerKey && routerKey !== next) routerKey.pinned.close();
-    routerKey = next;
-  }
-
-  /**
-   * Attests the router and installs its key, unless a later attestation's result is already
-   * cached. A failure drops the cached key unless a later attestation installed it, or the check
-   * was aborted (every caller left, which says nothing about the router). The key stays usable
-   * while the check runs, so chats that still have it keep sending.
-   */
-  async function attestNow(model: string, signal: AbortSignal): Promise<KeyResult> {
-    const seq = (started += 1);
+  /** Attests the router and builds its key; `routerKey` decides whether to keep it. */
+  async function attestNow(model: string, signal: AbortSignal): Promise<Attested<RouterKey>> {
     const result = await attestTinfoil({ fetch: fetchImpl, verifier, signal, now: now() });
     if (result.ok === false) {
       const failure = result.failure;
@@ -120,43 +93,18 @@ export function createTinfoilAdapter(opts: TinfoilAdapterOptions): ConfidentialA
         outcome: failure.kind === 'attestation-failed' ? `failed:${failure.detail}` : failure.kind,
         tcbStatus: null,
       });
-      if (!signal.aborted && seq > keySeq) setKey(null);
       return { ok: false, failure };
     }
     const verifiedAt = now();
     const usableUntil = Math.min(verifiedAt + KEY_LIFETIME_MS, result.freshUntil ?? Infinity);
     const key: RouterKey = { fingerprint: result.fingerprint, verifiedAt, usableUntil, pinned: makePinned(result.fingerprint) };
     log('confidential attestation', { provider: 'tinfoil', model, outcome: 'verified', tcbStatus: null, release: result.release });
-    // A closed adapter pools nothing: the key serves the chats that waited for it, then nothing.
-    if (closed) key.pinned.close();
-    else if (seq > keySeq) {
-      setKey(key);
-      keySeq = seq;
-    } else {
-      key.pinned.close();
-      if (routerKey && now() < routerKey.usableUntil) return { ok: true, key: routerKey };
-    }
-    return { ok: true, key };
+    return { ok: true, value: key };
   }
 
-  /** Attests the router, joining a check already running. `model` is for the log only. */
-  const attest = singleFlight(attestNow, (): KeyResult => ({ ok: false, failure: { kind: 'unreachable', detail: 'aborted' } }));
-
-  async function keyFor(model: string, signal: AbortSignal): Promise<KeyResult> {
-    if (routerKey && now() < routerKey.usableUntil) return { ok: true, key: routerKey };
-    return attest(model, signal);
-  }
-
-  /** `verifyAttestation`'s check: a verification from the last minute stands, so adding a provider doesn't attest again right after `checkKey`. */
-  async function attestUnlessRecent(model: string, signal: AbortSignal): Promise<KeyResult> {
-    if (routerKey && now() - routerKey.verifiedAt < RECENT_CHECK_MS && now() < routerKey.usableUntil) return { ok: true, key: routerKey };
-    return attest(model, signal);
-  }
-
-  /** Drops `used` if it is still the cached key; a newer key from another chat's check stays. */
-  function drop(used: RouterKey): void {
-    if (routerKey === used) setKey(null);
-  }
+  /** The verified router key. Tinfoil's router serves every model, so one check covers them all. */
+  const routerKey = attestationCache({ attest: attestNow, now, release: (key: RouterKey): void => key.pinned.close() });
+  const drop = routerKey.drop;
 
   /**
    * A failed chat drops the router key it used, in case the router (and its TLS key) changed: a
@@ -190,9 +138,9 @@ export function createTinfoilAdapter(opts: TinfoilAdapterOptions): ConfidentialA
     if (parsed.ok === false) return parsed;
     const { request } = parsed;
 
-    const key = await keyFor(parsed.model, signal);
+    const key = await routerKey.get(parsed.model, signal);
     if (key.ok === false) return { ok: false, failure: key.failure };
-    const used = key.key;
+    const used = key.value;
     const pin = watchPin(used);
 
     let sent = await postChat(
@@ -229,11 +177,8 @@ export function createTinfoilAdapter(opts: TinfoilAdapterOptions): ConfidentialA
       return knownEntries(data, opts.models).map(listedOffer);
     },
 
-    ...sharedMethods(opts.models, attestUnlessRecent, chat),
+    ...sharedMethods(opts.models, routerKey.getUnlessRecent, chat),
 
-    close() {
-      closed = true;
-      setKey(null);
-    },
+    close: routerKey.close,
   };
 }

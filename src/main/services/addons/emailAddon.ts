@@ -1,5 +1,5 @@
 import type {
-  ActualScriptFailure,
+  AddonScriptResult,
   EmailAccount,
   EmailAccountInput,
   EmailMailbox,
@@ -12,6 +12,7 @@ import { isEmailSlug, plainAllowed } from '../../../shared/emailAccount';
 import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
 import { accountState, parseIndexerLog, type AccountChange, type IndexerLog } from './emailIndexLog';
+import { emailStatusError, parseEmailStatus, type EmailStatus } from './emailStatus';
 import {
   enableAddon,
   findListEntry,
@@ -24,7 +25,6 @@ import {
 } from './addonScript';
 import { stackFilesAt } from '../stackHost/activeStack';
 import { isRecord } from '../../../shared/utils/isRecord';
-import { ADDON_ENABLE_TIMEOUT_MS } from './addonInstaller';
 
 // The IMAP email add-on (stack v0.3.13). The stack keeps everything: `addon.sh configure email`
 // stores settings and accounts, `addon.sh run email mailboxes` lists a mailbox, and the
@@ -36,20 +36,54 @@ import { ADDON_ENABLE_TIMEOUT_MS } from './addonInstaller';
 const MAILBOXES_TIMEOUT_MS = 900_000;
 const CONFIGURE_TIMEOUT_MS = 120_000;
 const LIST_TIMEOUT_MS = 60_000;
+/** `run email status` starts a one-off email-indexer container; the image is already built while Email is on. */
+const STATUS_TIMEOUT_MS = 120_000;
 
 const BUSY_MESSAGE = 'Another add-on change is running. Try again in a moment.';
 
+type EmailManifest = { instances?: { name?: unknown }; commands?: { mailboxes?: unknown; status?: unknown } };
+
+async function readEmailManifest(files: StackFiles): Promise<EmailManifest | null> {
+  const manifest = await readStackFile(files, 'addons/email/addon.json');
+  if (manifest === null || (await readStackFile(files, 'scripts/addon.sh')) === null) return null;
+  try {
+    return JSON.parse(manifest) as EmailManifest;
+  } catch {
+    return null;
+  }
+}
+
 /** The stack tree offers email: `addon.sh`, and a manifest with accounts as instances and a mailboxes command. */
 export async function emailAvailable(files: StackFiles): Promise<boolean> {
-  const manifest = await readStackFile(files, 'addons/email/addon.json');
-  if (manifest === null || (await readStackFile(files, 'scripts/addon.sh')) === null) return false;
-  let m: { instances?: { name?: unknown }; commands?: { mailboxes?: unknown } };
+  const m = await readEmailManifest(files);
+  return m !== null && m.instances?.name === 'accounts' && Boolean(m.commands?.mailboxes);
+}
+
+/** The manifest has the `status` command (stack v0.3.19); older trees fall back to the indexer log alone. */
+export async function emailStatusAvailable(files: StackFiles): Promise<boolean> {
+  return Boolean((await readEmailManifest(files))?.commands?.status);
+}
+
+/**
+ * `run email mailboxes` failure names (stack v0.3.19, CR 0031 R2), printed as
+ * `{"error", "message"}` on stdout with exit 4. A name not listed here is shown as a listing
+ * failure, as the stack asks for unknown names.
+ */
+const MAILBOX_ERRORS = new Set(['login_refused', 'password_missing', 'server_unreachable', 'server_error', 'bad_config']);
+
+/** The named error a failed listing printed on stdout, or null for an older stack that prints none. */
+function namedListingError(stdout: string): { error: string; message: string } | null {
+  let obj: unknown;
   try {
-    m = JSON.parse(manifest);
+    obj = JSON.parse(stdout.trim());
   } catch {
-    return false;
+    return null;
   }
-  return m.instances?.name === 'accounts' && Boolean(m.commands?.mailboxes);
+  if (!isRecord(obj) || typeof obj.error !== 'string') return null;
+  return {
+    error: MAILBOX_ERRORS.has(obj.error) ? obj.error : 'listing_failed',
+    message: typeof obj.message === 'string' ? obj.message : '',
+  };
 }
 
 /** Email's flags in the stack's `.env`, which `addon.sh` writes. */
@@ -123,18 +157,16 @@ export interface EmailServiceDeps {
   log(message: string, data: Record<string, unknown>): void;
 }
 
-type Ok = { ok: true } | ActualScriptFailure;
-
 export interface EmailService {
   overview(): Promise<EmailOverview>;
   refresh(): Promise<EmailOverview>;
-  saveAccount(input: EmailAccountInput): Promise<Ok>;
+  saveAccount(input: EmailAccountInput): Promise<AddonScriptResult>;
   listMailboxes(slug: string): Promise<EmailMailboxesResult>;
-  setMailboxes(slug: string, mailboxes: string[]): Promise<Ok>;
+  setMailboxes(slug: string, mailboxes: string[]): Promise<AddonScriptResult>;
   /** Cancel after a refused login: removes the account only if no mailboxes were ever saved. */
   removeNewAccount(slug: string): Promise<void>;
-  removeAccount(slug: string): Promise<Ok>;
-  setSettings(input: EmailSettingsInput): Promise<Ok>;
+  removeAccount(slug: string): Promise<AddonScriptResult>;
+  setSettings(input: EmailSettingsInput): Promise<AddonScriptResult>;
   /** `addon.sh enable email --json`, under the caller's lock. */
   enable(options?: { onLine?: (l: AddonScriptLine) => void }): Promise<AddonScriptOutcome>;
   onChange(cb: (o: EmailOverview) => void): () => void;
@@ -202,6 +234,8 @@ const errorLine = (outcome: PlainOutcome): string | null => {
 export function createEmailService(deps: EmailServiceDeps): EmailService {
   let stored: StoredEmail = { since: null, attachments: false, accounts: [] };
   let indexer: IndexerLog = EMPTY_LOG;
+  /** The last `run email status` that parsed, or null on a stack without the command or while Email is off. */
+  let status: EmailStatus | null = null;
   let readError: string | null = null;
   /** Boundary's last change to each account, by slug. Memory only: a restart of Boundary forgets it. */
   const changes = new Map<string, AccountChange>();
@@ -213,10 +247,14 @@ export function createEmailService(deps: EmailServiceDeps): EmailService {
     const flags = await readEmailFlags(files());
     const available = await emailAvailable(files());
     const accounts = stored.accounts.map((a): EmailAccount => {
-      const health = accountState(a.slug, a.host, changes.get(a.slug) ?? null, indexer);
+      const health = accountState(a.slug, a.host, changes.get(a.slug) ?? null, indexer, status);
       return { ...a, ...health };
     });
-    const pass = indexer.lastPass;
+    const pass = status
+      ? status.lastIndexed === null
+        ? null
+        : { at: status.lastIndexed, inScope: status.messages }
+      : indexer.lastPass;
     // Owed: an account Boundary changed is still waiting for a pass that started after the change.
     const passOwed = flags.enabled && accounts.some((a) => changes.has(a.slug) && a.state === 'waiting');
     return {
@@ -252,16 +290,30 @@ export function createEmailService(deps: EmailServiceDeps): EmailService {
     return parsed;
   };
 
+  /** `run email status`; on a failure, the last one read stays, and the log alone covers what it can't. */
+  const readStatus = async (): Promise<EmailStatus | null> => {
+    const outcome = await deps.plain(['run', 'email', 'status'], { timeoutMs: STATUS_TIMEOUT_MS });
+    const parsed = outcome.code === 0 ? parseEmailStatus(outcome.stdout) : null;
+    if (parsed === null) {
+      deps.log('status', { code: outcome.code, error: emailStatusError(outcome.stdout) ?? 'unparsed' });
+      return status;
+    }
+    return parsed;
+  };
+
   const refresh = async (): Promise<EmailOverview> => {
     const parsed = await readStored();
     if (parsed) stored = parsed;
     // A failed read keeps what was known; only a successful one replaces it.
     if (parsed) {
       if ((await readEmailFlags(files())).enabled) {
+        // The log first: status read after it is at least as new as the passes the log shows.
         const text = await deps.indexerLog().catch((): null => null);
         if (text !== null) indexer = parseIndexerLog(text);
+        status = (await emailStatusAvailable(files())) ? await readStatus() : null;
       } else {
         indexer = EMPTY_LOG;
+        status = null;
       }
     }
     const o = await overview();
@@ -271,6 +323,7 @@ export function createEmailService(deps: EmailServiceDeps): EmailService {
       enabled: o.enabled,
       passOwed: o.passOwed,
       indexed: o.accounts.filter((a) => a.state === 'indexed').length,
+      source: status ? 'status' : 'log',
     });
     await emit();
     return o;
@@ -281,7 +334,7 @@ export function createEmailService(deps: EmailServiceDeps): EmailService {
     what: string,
     args: string[],
     input?: Record<string, unknown>
-  ): Promise<Ok> => {
+  ): Promise<AddonScriptResult> => {
     const outcome = await deps.plain(['configure', 'email', ...args], { input, timeoutMs: CONFIGURE_TIMEOUT_MS });
     deps.log(what, { code: outcome.code });
     if (outcome.code === 0) return { ok: true };
@@ -333,7 +386,7 @@ export function createEmailService(deps: EmailServiceDeps): EmailService {
   };
 
   const enableUnlocked = async (options: { onLine?: (l: AddonScriptLine) => void } = {}): Promise<AddonScriptOutcome> => {
-    return enableAddon(deps, 'email', { timeoutMs: ADDON_ENABLE_TIMEOUT_MS, onLine: options.onLine });
+    return enableAddon(deps, 'email', { onLine: options.onLine });
   };
 
   return {
@@ -391,6 +444,12 @@ export function createEmailService(deps: EmailServiceDeps): EmailService {
         deps.log('mailboxes', { code: 0, count: mailboxes.length, parsed: true });
         return { ok: true, mailboxes };
       }
+      const named = namedListingError(outcome.stdout);
+      if (named) {
+        deps.log('mailboxes', { code: outcome.code, error: named.error });
+        return { ok: false, error: named.error, message: named.message || `addon.sh run exited with code ${outcome.code}` };
+      }
+      // Older stacks print no name: match the `mail-index:` line's wording.
       const line = outcome.stderrTail.filter((l) => /^(mail-index|email-addon):/.test(l.trim())).at(-1);
       const message =
         (line ? line.trim().replace(/^(mail-index|email-addon):\s*/, '') : '') ||

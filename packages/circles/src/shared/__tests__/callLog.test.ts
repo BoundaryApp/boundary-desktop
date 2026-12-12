@@ -79,9 +79,16 @@ describe('cleanCallLog', () => {
     const word = (list: readonly string[]) => list.reduce((a, b) => (b.length > a.length ? b : a));
     const inputs = [
       { kind: 'connect', role: 'answer', path: 'direct', localType: 'prflx', remoteType: 'srflx', localClass: 'v4-link-local', remoteClass: 'v6-link-local', protocol: 'udp', localNetwork: 'bluetooth', localVpn: 'yes', ms: big, rttMs: big },
-      { kind: 'candidates', localClasses: ADDRESS_CLASSES.join(','), pairs: big, pairsSucceeded: big },
+      {
+        kind: 'candidates',
+        localClasses: ADDRESS_CLASSES.join(','),
+        localHosts: Array.from({ length: 5 }, () => 'bluetooth/v4-link-local:9').join(','),
+        sharedV4Prefix: 'yes',
+        pairs: big,
+        pairsSucceeded: big,
+      },
       { kind: 'sample', limitation: 'bandwidth', pair: '0a1b2c3d', ...Object.fromEntries(['seconds', 'lossInPct', 'packetsLost', 'kbpsIn', 'freezes', 'nacksSent', 'plisSent', 'fpsIn', 'kbpsOut', 'targetKbps', 'retransmitted', 'remoteLossPct', 'remoteRttMs'].map((k) => [k, window])) },
-      { kind: 'path-switch', localClass: 'v4-link-local', remoteClass: 'v6-link-local', protocol: 'udp', pair: '0a1b2c3d' },
+      { kind: 'path-switch', localType: 'prflx', remoteType: 'prflx', localClass: 'v4-link-local', remoteClass: 'v6-link-local', protocol: 'udp', localNetwork: 'bluetooth', pair: '0a1b2c3d' },
       { kind: 'end', path: 'direct', ...Object.fromEntries(['seconds', 'pathSwitches', 'lossInPct', 'rttMs', 'kbpsIn', 'kbpsOut', 'freezes'].map((k) => [k, big])) },
     ];
     expect(word(ADDRESS_CLASSES)).toBe('v4-link-local');
@@ -143,6 +150,29 @@ describe('cleanCallLog', () => {
       ev: 'call.path-switch',
       fields: { s: '0123abcd', peer: 'ff2e6bbf', localClass: 'v4-private', remoteClass: 'v4-private', protocol: 'udp', pair: '0a1b2c3d' },
     });
+  });
+
+  it('keeps a path switch’s candidate types and adapter', () => {
+    expect(
+      cleanCallLog({ kind: 'path-switch', s: '0123abcd', peer: 'ff2e6bbf', localType: 'host', remoteType: 'prflx', localNetwork: 'ethernet', localVpn: 'no' })
+    ).toEqual({
+      ev: 'call.path-switch',
+      fields: { s: '0123abcd', peer: 'ff2e6bbf', localType: 'host', remoteType: 'prflx', localNetwork: 'ethernet' },
+    });
+  });
+
+  it('keeps a candidates line’s host list only when every part is a known adapter and class', () => {
+    const line = (localHosts: string, sharedV4Prefix?: unknown) =>
+      cleanCallLog({ kind: 'candidates', s: '0123abcd', peer: 'ff2e6bbf', localHosts, sharedV4Prefix })?.fields;
+    expect(line('ethernet/v4-private:1,wifi/v4-private:1', 'yes')).toEqual({
+      s: '0123abcd',
+      peer: 'ff2e6bbf',
+      localHosts: 'ethernet/v4-private:1,wifi/v4-private:1',
+      sharedV4Prefix: 'yes',
+    });
+    for (const bad of ['en0/v4-private:1', 'wifi/192.168.1.2:1', 'wifi/v4-private', 'wifi/v4-private:10', 'wifi/v4-private:0', Array(6).fill('wifi/v4-private:1').join(',')]) {
+      expect(line(bad, true), bad).toEqual({ s: '0123abcd', peer: 'ff2e6bbf' });
+    }
   });
 
   it('drops addresses, interface names, raw ids and unknown words', () => {

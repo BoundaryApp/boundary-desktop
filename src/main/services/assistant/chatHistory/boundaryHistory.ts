@@ -1,15 +1,16 @@
 import type {
-  AgentProfile,
-  ChannelPostRecord,
-  ChannelRecord,
   HermesNoReply,
-  HermesProjectRecord,
   HermesReplyEnding,
-  SessionInferenceMark,
-  SessionProjectMark,
   WritingVoiceMark,
 } from '../../../../shared/types/hermesChat';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type { ChannelPostRecord, ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
+import type {
+  HermesProjectRecord,
+  SessionProjectMark,
+} from '../../../../shared/types/hermesProjectTypes';
+import type { SessionInferenceMark } from '../../../../shared/types/inference';
+import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import type { WritingVoiceRecord } from '../../../../shared/types/writingVoices';
 import type { HermesAgentsStoreShape, SessionMeta, SpeakerEntry } from '../hermes/hermesAgentStore';
 

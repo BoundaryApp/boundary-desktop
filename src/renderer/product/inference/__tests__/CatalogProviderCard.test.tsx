@@ -1,12 +1,17 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { resetIpcStoresForTests } from '../../../lib/ipcStore';
 import { MANUAL_LLM_CAPABILITIES } from '../../../../shared/llmConnectionDefaults';
 import { PROVIDER_CATALOG } from '../../../../shared/providerCatalog';
+import type { SignupRunRecord } from '../../../../shared/providerSignupRuns';
+import { setRunningTurnsForTests } from '../../chat/runningTurns';
 import type { InferenceProvidersStatus, LlmSlotStatus } from '../../../../shared/types/onboarding';
 import { CatalogProviderCard } from '../CatalogProviderCard';
+
+const chatSend = vi.hoisted(() => ({ requestChatSend: vi.fn(), requestChatOpen: vi.fn() }));
+vi.mock('../../chat/chatOpenRequests', () => chatSend);
 
 const entry = PROVIDER_CATALOG[0];
 const slot = `provider:${entry.id}` as const;
@@ -199,5 +204,211 @@ describe('CatalogProviderCard', () => {
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toBe('Unable to disconnect.')
     );
+  });
+
+  describe('Have the agent sign me up', () => {
+    const flags = (on: boolean): { get: Mock; onChanged: Mock } => ({
+      get: vi.fn().mockResolvedValue({
+        flags: [{ name: 'BOUNDARY_PROVIDER_SIGNUP', on, fromEnv: false, restart: false, label: '', description: '' }],
+        restartNeeded: false,
+      }),
+      onChanged: vi.fn((): (() => void) => () => undefined),
+    });
+    const start = vi.fn();
+    const PROFILE = { email: 'pat@example.com', username: 'pat-example', fullName: 'Pat Example' };
+    const fillProfile = () => {
+      fireEvent.change(screen.getByLabelText('Email address'), { target: { value: PROFILE.email } });
+      fireEvent.change(screen.getByLabelText('Username'), { target: { value: PROFILE.username } });
+      fireEvent.change(screen.getByLabelText('Full name'), { target: { value: PROFILE.fullName } });
+    };
+
+    beforeEach(() => {
+      chatSend.requestChatSend.mockReset();
+      chatSend.requestChatSend.mockResolvedValue({ ok: true });
+      start.mockReset();
+    });
+
+    it('has no start button while the flag is off', async () => {
+      stubElectronAPI({ featureFlags: flags(false), providerSignup: { start } });
+      render(<CatalogProviderCard entry={entry} />);
+      await waitFor(() => expect(window.electronAPI.featureFlags.get).toHaveBeenCalled());
+      expect(screen.queryByRole('button', { name: 'Have the agent sign me up' })).toBeNull();
+    });
+
+    it('starts a run and sends its prompt in the new thread when the flag is on', async () => {
+      start.mockResolvedValue({ success: true, threadId: 'thread-1', prompt: 'Sign me up.' });
+      stubElectronAPI({ featureFlags: flags(true), providerSignup: { start } });
+      render(<CatalogProviderCard entry={entry} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Have the agent sign me up' }));
+      expect(start).not.toHaveBeenCalled();
+      expect(screen.getByText(`Sign up for ${entry.displayName}`)).toBeTruthy();
+      fillProfile();
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      await waitFor(() =>
+        expect(chatSend.requestChatSend).toHaveBeenCalledWith({ chatId: 'thread-1', text: 'Sign me up.' })
+      );
+      expect(start).toHaveBeenCalledWith({ catalogId: entry.id, profile: PROFILE });
+      await waitFor(() => expect(screen.queryByText(`Sign up for ${entry.displayName}`)).toBeNull());
+    });
+
+    it('shows the start button for a connected provider too', async () => {
+      stubElectronAPI({ featureFlags: flags(true), providerSignup: { start } });
+      render(<CatalogProviderCard entry={entry} status={connected()} />);
+      expect(await screen.findByRole('button', { name: 'Have the agent sign me up' })).toBeTruthy();
+    });
+
+    it('shows a start error and sends nothing', async () => {
+      start.mockResolvedValue({ success: false, error: 'No agent is available.' });
+      stubElectronAPI({ featureFlags: flags(true), providerSignup: { start } });
+      render(<CatalogProviderCard entry={entry} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Have the agent sign me up' }));
+      fillProfile();
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      expect((await screen.findByText('No agent is available.')).closest('[role="alert"]')).toBeTruthy();
+      expect(screen.getByText(`Sign up for ${entry.displayName}`)).toBeTruthy();
+      expect(chatSend.requestChatSend).not.toHaveBeenCalled();
+    });
+
+    it('shows the error when the send is refused', async () => {
+      start.mockResolvedValue({ success: true, threadId: 'thread-1', prompt: 'Sign me up.' });
+      chatSend.requestChatSend.mockResolvedValue({ error: 'Another message is being sent.' });
+      stubElectronAPI({ featureFlags: flags(true), providerSignup: { start } });
+      render(<CatalogProviderCard entry={entry} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Have the agent sign me up' }));
+      fillProfile();
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      expect(
+        await screen.findByText(
+          "The chat was created but the request wasn't sent. Open the chat and send it again, or try once more."
+        )
+      ).toBeTruthy();
+
+      chatSend.requestChatSend.mockResolvedValue({ ok: true });
+      fireEvent.click(screen.getByRole('button', { name: 'Have the agent sign me up' }));
+      await waitFor(() => expect(chatSend.requestChatSend).toHaveBeenCalledTimes(2));
+      expect(chatSend.requestChatSend).toHaveBeenLastCalledWith({ chatId: 'thread-1', text: 'Sign me up.' });
+      expect(start).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(screen.queryByText(/The chat was created/)).toBeNull());
+
+      // Sent: the next click starts a new run.
+      start.mockResolvedValue({ success: true, threadId: 'thread-2', prompt: 'Again.' });
+      fireEvent.click(screen.getByRole('button', { name: 'Have the agent sign me up' }));
+      fillProfile();
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    });
+
+    describe('run state', () => {
+      const run = (patch: Partial<SignupRunRecord> = {}): SignupRunRecord => ({
+        catalogId: entry.id,
+        sessionId: 'chat-1',
+        startedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+        ...patch,
+      });
+      const waiting = (reason: string): SignupRunRecord =>
+        run({
+          lastReport: {
+            step: 'verification',
+            status: 'waiting',
+            reason,
+            next: 'Send the code.',
+            at: new Date().toISOString(),
+          },
+        });
+
+      beforeEach(() => setRunningTurnsForTests([]));
+
+      it('shows a waiting run with its next step and opens the chat', async () => {
+        stubElectronAPI({
+          featureFlags: flags(true),
+          providerSignup: { start },
+        });
+        render(<CatalogProviderCard entry={entry} run={waiting('It needs a code.')} />);
+        expect(screen.getByText('The agent needs you in the sign-up chat: It needs a code.')).toBeTruthy();
+        expect(screen.getByText('Send the code.')).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: 'Open the chat' }));
+        expect(chatSend.requestChatOpen).toHaveBeenCalledWith('chat-1');
+      });
+
+      it('shows running while a turn runs in the run chat', () => {
+        setRunningTurnsForTests([{ requestId: 'r', sessionIds: ['other', 'chat-1'] } as never]);
+        render(<CatalogProviderCard entry={entry} run={waiting('It needs a code.')} />);
+        expect(screen.getByText('The agent is signing you up: Email verification.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Open the chat' })).toBeNull();
+      });
+
+      it('shows a stopped run without a report and offers the chat', () => {
+        render(<CatalogProviderCard entry={entry} run={run()} />);
+        expect(
+          screen.getByText('The sign-up stopped without saying why. Open the chat to see what happened.')
+        ).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Open the chat' })).toBeTruthy();
+      });
+
+      it('shows no stopped line or Open the chat when the slot is already configured', () => {
+        render(<CatalogProviderCard entry={entry} run={run()} status={{ configured: true } as never} />);
+        expect(screen.queryByText(/The sign-up stopped/)).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Open the chat' })).toBeNull();
+      });
+
+      it('shows a running line when the slot is configured', () => {
+        setRunningTurnsForTests([{ requestId: 'r', sessionIds: ['chat-1'] } as never]);
+        render(<CatalogProviderCard entry={entry} run={run()} status={{ configured: true } as never} />);
+        expect(screen.getByText('The agent is starting the sign-up.')).toBeTruthy();
+      });
+
+      it('shows a connected run, with no Not tried yet line and no Open the chat', () => {
+        render(<CatalogProviderCard entry={entry} run={run({ connectedAt: new Date().toISOString() })} />);
+        expect(screen.getByText("The agent's sign-up connected this key.")).toBeTruthy();
+        expect(screen.queryByText('Not tried yet.')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Open the chat' })).toBeNull();
+      });
+
+      it('renders markup in a reason as literal text', () => {
+        const reason = 'Open <a href="x">y</a> now';
+        const { container } = render(<CatalogProviderCard entry={entry} run={waiting(reason)} />);
+        expect(screen.getByText(`The agent needs you in the sign-up chat: ${reason}`)).toBeTruthy();
+        expect(container.querySelector('a')).toBeNull();
+      });
+
+      it('shows run lines but no start button while the flag is off', async () => {
+        stubElectronAPI({
+          featureFlags: flags(false),
+          providerSignup: { start },
+        });
+        render(<CatalogProviderCard entry={entry} run={waiting('It needs a code.')} />);
+        await waitFor(() => expect(window.electronAPI.featureFlags.get).toHaveBeenCalled());
+        expect(screen.getByText('The agent needs you in the sign-up chat: It needs a code.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Have the agent sign me up' })).toBeNull();
+      });
+
+      it('flips a run with no report from starting to stopped when the 2-minute window ends', () => {
+        vi.useFakeTimers();
+        try {
+          render(<CatalogProviderCard entry={entry} run={run({ startedAt: new Date().toISOString() })} />);
+          expect(screen.getByText('The agent is starting the sign-up.')).toBeTruthy();
+          act(() => {
+            vi.advanceTimersByTime(2 * 60_000 + 1);
+          });
+          expect(
+            screen.getByText('The sign-up stopped without saying why. Open the chat to see what happened.')
+          ).toBeTruthy();
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+
+    it('stays off when the bridge throws or has no change listener', async () => {
+      const get = vi.fn(() => {
+        throw new Error('no bridge');
+      });
+      stubElectronAPI({ featureFlags: { get, onChanged: undefined }, providerSignup: { start } });
+      render(<CatalogProviderCard entry={entry} />);
+      expect(screen.queryByRole('button', { name: 'Have the agent sign me up' })).toBeNull();
+      stubElectronAPI({ featureFlags: { get, onChanged: vi.fn((): (() => void) => () => undefined) } });
+      render(<CatalogProviderCard entry={entry} />);
+      expect(screen.queryByRole('button', { name: 'Have the agent sign me up' })).toBeNull();
+    });
   });
 });

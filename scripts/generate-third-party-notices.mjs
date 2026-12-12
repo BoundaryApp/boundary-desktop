@@ -5,7 +5,8 @@
 //   bun run notices
 //
 // Packages limited to one OS or CPU (prebuilt binaries such as esbuild's) are left out so the
-// output is the same on every machine. Packages without a licence file are listed with the
+// output is the same on every machine. Workspace packages (packages/* and any vendored workspace) are
+// Boundary's own code and are left out too, but their dependencies are listed. Packages without a licence file are listed with the
 // licence named in their package.json.
 //
 // A package that ships no licence file can get one from resources/licenses/package-licenses/,
@@ -20,10 +21,10 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 
 // @premai/reticle@0.6.2 ships no licence file or `license` field. Its source repository,
 // github.com/prem-research/reticle, is MIT (LICENSE at the 0.6.2 version bump, commit cc426a8).
-// privatemode-ai@1.64.0 declares MIT but ships no licence file. The MIT text is from its source
-// repository, github.com/edgelesssys/privatemode-public (commit 3c98e0a). Its privatemode.wasm also
-// contains the Contrast SDK v1.26.2 (version from the module's Go build info), whose BUSL-1.1 text
-// with its Additional Use Grant is from github.com/edgelesssys/contrast at v1.26.2.
+// privatemode-ai@1.66.0 declares MIT but ships no licence file. The MIT text is from its source
+// repository, github.com/edgelesssys/privatemode-public (v1.66.0, commit ca992e8). Its privatemode.wasm also
+// contains the Contrast SDK v1.27.0 (version from the module's Go build info), whose BUSL-1.1 text
+// with its Additional Use Grant is from github.com/edgelesssys/contrast at v1.27.0.
 const LICENSE_FILES = {
   '@premai/reticle': { license: 'MIT', file: 'premai-reticle.txt' },
   'privatemode-ai': { license: 'MIT AND BUSL-1.1', file: 'privatemode-ai.txt' }
@@ -60,6 +61,8 @@ function walk(name, fromDir) {
   const id = `${json.name}@${json.version}`;
   if (packages.has(id)) return;
   const dir = path.dirname(file);
+  // A workspace package is linked from node_modules to its folder in this repository.
+  const workspace = !path.relative(root, dir).split(path.sep).includes('node_modules');
   const platformOnly = Boolean(json.os || json.cpu);
   const extra = LICENSE_FILES[json.name];
   const entry = extra
@@ -69,7 +72,7 @@ function walk(name, fromDir) {
         text: fs.readFileSync(path.join(root, 'resources/licenses/package-licenses', extra.file), 'utf8').trim()
       }
     : { id, license: licenseName(json), text: licenseText(dir) };
-  packages.set(id, platformOnly ? null : entry);
+  packages.set(id, platformOnly || workspace ? null : entry);
   for (const dep of Object.keys({ ...json.dependencies, ...json.optionalDependencies })) walk(dep, dir);
 }
 for (const dep of Object.keys(pkg.dependencies ?? {})) walk(dep, root);

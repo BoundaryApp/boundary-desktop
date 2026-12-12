@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import type { CallbackState } from '../../../shared/stackCapabilities';
 import type { ReverseForwards } from './sshReverseForwards';
+import type { StackStatus } from './sshStackHost';
 import type { StackCommands } from './types';
 
 /**
@@ -52,6 +53,8 @@ except Exception as error:
 /** What the probe uses of a stack host. */
 export interface CallbackProbeHost {
   commands: Pick<StackCommands, 'composeStreaming'>;
+  /** The host's last status; its engine goes in a `containers_cannot_reach` answer. */
+  status(): Pick<StackStatus, 'engineKind'>;
 }
 
 export interface CallbackProbeOptions {
@@ -137,9 +140,10 @@ export async function probeCallbacks(
     }
     // The nonce arriving is the proof, whatever the exec's exit (a slow link can pass its limit after).
     if (listener.heard()) return { state: 'on' };
-    if (result.code === 0) return { state: 'off', reason: 'containers_cannot_reach' };
+    const cannotReach: CallbackState = { state: 'off', reason: 'containers_cannot_reach', engineKind: host.status().engineKind };
+    if (result.code === 0) return cannotReach;
     if (result.code === SCRIPT_CANNOT_CONNECT || result.code === SCRIPT_BAD_ANSWER || result.code === TIMED_OUT) {
-      return { state: 'off', reason: 'containers_cannot_reach' };
+      return cannotReach;
     }
     // Compose's `service "hermes" is not running` (exit 1), a restarting container, or an exec
     // that didn't start: the probe runs again when Hermes is healthy or after a reconnect.

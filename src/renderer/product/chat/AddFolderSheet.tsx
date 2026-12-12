@@ -1,17 +1,19 @@
 import React, { useEffect, useId, useState } from 'react';
+import { abbreviateHome } from '../../../shared/utils/format';
 import type { CodingFolderInspect } from '../../../shared/types/codingFolders';
 import { Sheet } from '../../components/ui/sheet';
-import { displayHostPath } from './chatTelemetryFormat';
 import { NewFolderForm, type FolderAccess, type NewFolderInput } from './NewFolderForm';
 import type { CodingChangeMode } from './codingFoldersStore';
 import { useCodingGrant } from './useCodingGrant';
 import { CodingBusyButtons, CodingBusyWarning } from './CodingBusyChoice';
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { useBuiltinAgentName } from '../useBuiltinAgentName';
 import { Button } from '../../components/ui/button';
 import { ChoiceGroup } from '../../components/ui/choice-group';
 import { ChoiceRow } from '../../components/ui/choice-row';
 import { Radio } from '../../components/ui/radio';
 import { StackCapabilityNote, useStackCapability } from '../stackCapabilities';
+import { CODING_COPY, codingHermesAsksLine } from './codingCopy';
 
 /**
  * Add a folder to a project (ADR 0028, mock flow 1): pick it, choose Code in it or Use as
@@ -48,6 +50,7 @@ export const AddFolderSheet: React.FC<AddFolderSheetProps> = ({
   onCreateFolder,
 }) => {
   const accessName = useId();
+  const agentName = useBuiltinAgentName();
   const [step, setStep] = useState<Step>('pick');
   const [folder, setFolder] = useState<CodingFolderInspect | null>(null);
   const [access, setAccess] = useState<FolderAccess>('reference');
@@ -110,7 +113,7 @@ export const AddFolderSheet: React.FC<AddFolderSheetProps> = ({
 
   const hostPath = folder?.hostPath ?? '';
   const name = folder?.name ?? '';
-  const shown = displayHostPath(hostPath);
+  const shown = abbreviateHome(hostPath);
 
   return (
     <Sheet
@@ -139,7 +142,7 @@ export const AddFolderSheet: React.FC<AddFolderSheetProps> = ({
         <>
           <h2 id="wb-add-folder-title">Choose a folder on this Mac</h2>
           <p className="wb-sheet-lede">
-            Pick a repo the coding agent should work in, or a folder of notes Hermes should read.
+            Pick a repo the coding agent should work in, or a folder of notes {agentName} should read.
             You choose what agents can do with it next. Starting something new? Create an
             empty folder, ready for a repo.
           </p>
@@ -214,7 +217,7 @@ export const AddFolderSheet: React.FC<AddFolderSheetProps> = ({
                       : 'For repos. This isn’t a git repo, so the coding agent’s changes can’t be rolled back with git.')}
                   <ul>
                     <li>The coding agent edits files and runs commands</li>
-                    <li>Hermes can read and edit</li>
+                    <li>{agentName} can read and edit</li>
                   </ul>
                 </>
               }
@@ -234,7 +237,7 @@ export const AddFolderSheet: React.FC<AddFolderSheetProps> = ({
                 <>
                   For notes and research. Nothing writes to it.
                   <ul>
-                    <li>Hermes reads it and lists it in the project index</li>
+                    <li>{agentName} reads it and lists it in the project index</li>
                   </ul>
                 </>
               }
@@ -275,24 +278,23 @@ export const AddFolderSheet: React.FC<AddFolderSheetProps> = ({
         <>
           <h2 id="wb-add-folder-title">Give the coding agent access to {name}?</h2>
           <div className="wb-grant">
-            <h3>It will be able to</h3>
+            <h3>What it can do</h3>
             <ul>
               <li>
-                Edit, create and delete files in <span className="mono">{shown}</span>
+                {CODING_COPY.editsIn} <span className="mono">{shown}</span>
               </li>
-              <li>Run commands there, such as npm install, tests and git</li>
-              <li>Do both without asking first. Hermes still asks before risky steps.</li>
-              <li>Secrets in top-level .env files stay hidden from it.</li>
+              <li>{CODING_COPY.commands}</li>
+              <li>
+                {CODING_COPY.withoutAsking} {codingHermesAsksLine(agentName)}
+              </li>
+              <li>{CODING_COPY.envHidden}</li>
             </ul>
           </div>
           <div className="wb-grant is-quiet">
             <h3>Where it’s reachable</h3>
             <ul>
               <li>{projectName} lists it under Folders.</li>
-              <li>
-                One coding agent serves every project, so chats in other projects can reach it
-                too.
-              </li>
+              <li>{CODING_COPY.everyProject}</li>
             </ul>
           </div>
           {agent?.busy ? <CodingBusyWarning agent={agent} verb="add" look="sheet" /> : null}
@@ -317,7 +319,7 @@ export const AddFolderSheet: React.FC<AddFolderSheetProps> = ({
                 {agent ? 'Give coding access' : 'Checking…'}
               </Button>
             )}
-            <span className="wb-sheet-note">Restarts the coding agent, about 10 seconds</span>
+            <span className="wb-sheet-note">{CODING_COPY.restart}</span>
           </div>
         </>
       ) : null}

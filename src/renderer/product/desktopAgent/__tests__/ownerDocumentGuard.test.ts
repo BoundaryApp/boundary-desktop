@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -64,4 +64,34 @@ describe('UI the desktop panel draws', () => {
       expect(tags.filter((tag) => !/\bportal=/.test(tag))).toEqual([]);
     }
   );
+});
+
+/** Every non-test source file under `dir`, relative to `src/`. */
+function sourceFiles(dir: string): string[] {
+  const src = resolve(__dirname, '../../../..');
+  const walk = (at: string): string[] =>
+    readdirSync(at, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(at, entry.name);
+      if (entry.isDirectory()) return entry.name === '__tests__' ? [] : walk(path);
+      return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [relative(src, path)] : [];
+    });
+  return walk(resolve(src, dir));
+}
+
+// Any UI can end up in the panel, and a direct write had three different failure styles.
+describe('clipboard writes in UI code', () => {
+  it('go through useCopyText', () => {
+    const src = resolve(__dirname, '../../../..');
+    const files = [...sourceFiles('renderer'), ...sourceFiles('experiments').filter((file) => file.includes('/renderer/'))];
+    const offending = files
+      .filter((file) => file !== join('renderer', 'components', 'ui', 'ownerDocument.tsx'))
+      .flatMap((file) =>
+        readFileSync(resolve(src, file), 'utf8')
+          .split('\n')
+          .map((text, index) => ({ text, line: index + 1 }))
+          .filter(({ text }) => /\bnavigator\.clipboard\b/.test(text) && !text.trim().startsWith('*') && !text.trim().startsWith('//'))
+          .map(({ line, text }) => `${file}:${line} ${text.trim()}`)
+      );
+    expect(offending).toEqual([]);
+  });
 });

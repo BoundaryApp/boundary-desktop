@@ -1,4 +1,5 @@
 import { HERMES_BRIDGE_SERVER_KEY } from './hermesProvision';
+import { errorText } from '../../../shared/utils/errorText';
 
 /**
  * Ask Hermes to reconnect to a server the bridge hosts now (the stack's
@@ -32,6 +33,6 @@ export async function wakeHermesBridgeServer(options: {
     if (response.status === 404) return { outcome: 'unsupported' };
     return { outcome: 'failed', detail: `HTTP ${response.status}` };
   } catch (error) {
-    return { outcome: 'failed', detail: error instanceof Error ? error.message : String(error) };
+    return { outcome: 'failed', detail: errorText(error) };
   }
 }

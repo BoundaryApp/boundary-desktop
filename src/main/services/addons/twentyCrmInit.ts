@@ -6,6 +6,7 @@ import { stackFilesAt } from '../stackHost/activeStack';
 import type { StackCommands } from '../stackHost/types';
 import { runAddonScript, type AddonScriptOutcome } from './addonScript';
 import { listTwentyWorkspaces } from './twentyWorkspaces';
+import type { IpcResult } from '../../../shared/ipc/result';
 
 /**
  * The stack's v0.3.18 upgrade hook reports `needs_user` `twenty-crm-init` after Twenty moves to
@@ -40,7 +41,7 @@ export interface TwentyRekeyDeps {
   scriptEnv(): Promise<NodeJS.ProcessEnv>;
   runScript: StackCommands['runScript'];
   run?: typeof runAddonScript;
-  reloadHermes(): Promise<{ success: boolean; error?: string }>;
+  reloadHermes(): Promise<IpcResult>;
   /** Metadata only: no key or password reaches it. */
   log(message: string, details: Record<string, unknown>): void;
 }

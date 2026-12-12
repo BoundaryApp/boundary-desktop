@@ -197,6 +197,7 @@ describe('addon removal', () => {
     const step = installer.snapshot()?.steps.find((s) => s.id === 'delete-images');
     expect(step?.status).toBe('done');
     expect(step?.detail).toContain('postgres:16');
+    expect(step?.kept).toEqual(['postgres:16']);
     expect(installer.snapshot()?.error).toBeUndefined();
   });
 

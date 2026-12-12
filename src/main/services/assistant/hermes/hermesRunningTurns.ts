@@ -2,6 +2,7 @@ import { broadcast } from '../../windows';
 import { meetsLevel, type TrustLevel } from '../../../../shared/types/confidential';
 import type { HermesRunningTurn } from '../../../../shared/types/hermesChat';
 import { getHermesGatewaySession } from './hermesGatewaySession';
+import { distinctIds } from './hermesSessionIds';
 
 // The one registry of chat turns, by request id. A turn is held here from the moment its send
 // reaches main, with the controller that stops it, and listed once it begins (its chat is
@@ -32,6 +33,18 @@ const stopWatching = new Map<string, () => void>();
  * chain it was sent with, so this is its floor even if the project allows a lower one since.
  */
 const sentPoolFloors = new Map<string, TrustLevel>();
+const stoppedListeners = new Set<(requestId: string) => void>();
+
+/** Called with a turn's request id each time one is stopped. Returns the unsubscribe. */
+export function onTurnStopped(listener: (requestId: string) => void): () => void {
+  stoppedListeners.add(listener);
+  return () => stoppedListeners.delete(listener);
+}
+
+function stopTurn(requestId: string, turn: ChatTurn, reason?: unknown): void {
+  turn.controller.abort(reason);
+  for (const listener of [...stoppedListeners]) listener(requestId);
+}
 
 /**
  * Note the floor a send for `sessionId` was planned at. While a turn of that session runs, its
@@ -51,10 +64,6 @@ function broadcastRunning(): void {
   broadcast('hermes-chat:running', listRunningTurns());
 }
 
-function distinctIds(sessionIds: ReadonlyArray<string | null | undefined>): string[] {
-  return [...new Set(sessionIds.filter((id): id is string => Boolean(id)))];
-}
-
 /**
  * Hold a turn from the moment its send reaches main. A send under an id already held replaces
  * that turn, which is stopped. Not listed until `beginRunningTurn`.
@@ -62,7 +71,7 @@ function distinctIds(sessionIds: ReadonlyArray<string | null | undefined>): stri
 export function openTurn(requestId: string, sessionIds: ReadonlyArray<string | null | undefined>): ChatTurn {
   const existing = turns.get(requestId);
   if (existing) {
-    existing.controller.abort();
+    stopTurn(requestId, existing);
     endRunningTurn(requestId, existing);
   }
   const controller = new AbortController();
@@ -103,7 +112,7 @@ export function abortTurn(match: { requestId?: string; sessionId?: string }, rea
     if (turn.signal.aborted) continue;
     const named = requestId === match.requestId || Boolean(match.sessionId && turn.sessionIds.includes(match.sessionId));
     if (!named) continue;
-    turn.controller.abort(reason);
+    stopTurn(requestId, turn, reason);
     stopped += 1;
   }
   return stopped;
@@ -171,6 +180,11 @@ export function runningTurnToolNames(): string[] {
     const name = lastTools.get(requestId);
     return name ? [name] : [];
   });
+}
+
+/** Listed turns by request id, and whether each was stopped (it stays listed while it winds down). */
+export function runningTurnStates(): Array<{ requestId: string; stopped: boolean }> {
+  return [...turns].flatMap(([requestId, turn]) => (turn.listed ? [{ requestId, stopped: turn.signal.aborted }] : []));
 }
 
 export function listRunningTurns(): HermesRunningTurn[] {

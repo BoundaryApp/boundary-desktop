@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { abbreviateHome } from '../../../shared/utils/format';
+import { useBuiltinAgentName } from '../useBuiltinAgentName';
 import type {
   CodingNewFolderCheck,
   CodingNewFolderDefaults,
 } from '../../../shared/types/codingFolders';
-import { displayHostPath } from './chatTelemetryFormat';
 import type { CodingChangeMode } from './codingFoldersStore';
 import { useCodingGrant } from './useCodingGrant';
 import { CodingBusyButtons, CodingBusyWarning } from './CodingBusyChoice';
@@ -14,6 +15,7 @@ import { ChoiceRow } from '../../components/ui/choice-row';
 import { Checkbox } from '../../components/ui/checkbox';
 import { Input } from '../../components/ui/input';
 import { Segmented } from '../../components/ui/segmented';
+import { CODING_COPY } from './codingCopy';
 
 /**
  * New folder… in the add sheet (ADR 0028 §8, mock flow 1 "New folder" and "Name taken"):
@@ -44,7 +46,7 @@ interface NewFolderFormProps {
 const CHECK_DEBOUNCE_MS = 200;
 
 export function existingFolderSummary(check: CodingNewFolderCheck): string {
-  const where = displayHostPath(check.hostPath ?? '');
+  const where = abbreviateHome(check.hostPath ?? '');
   if (!check.isDirectory) return `${where} already exists, and it isn’t a folder.`;
   const items =
     check.entries === 0
@@ -62,6 +64,7 @@ export const NewFolderForm: React.FC<NewFolderFormProps> = ({
   onCreate,
 }) => {
   const [defaults, setDefaults] = useState<CodingNewFolderDefaults | null>(null);
+  const agentName = useBuiltinAgentName();
   const [name, setName] = useState('');
   const [parent, setParent] = useState('');
   const [initGit, setInitGit] = useState(true);
@@ -158,7 +161,7 @@ export const NewFolderForm: React.FC<NewFolderFormProps> = ({
       <div className="wb-field">
         <span>Location</span>
         <div className="wb-field-row">
-          <div className="wb-field-static mono">{parent ? displayHostPath(parent) : '…'}</div>
+          <div className="wb-field-static mono">{parent ? abbreviateHome(parent) : '…'}</div>
           <Button
             variant="secondary"
             size="sm"
@@ -173,7 +176,7 @@ export const NewFolderForm: React.FC<NewFolderFormProps> = ({
       {parentError ? <p className="wb-sheet-error">{parentError}</p> : null}
       {ready ? (
         <div className="wb-will-create">
-          Will create <span className="mono">{displayHostPath(target)}</span>
+          Will create <span className="mono">{abbreviateHome(target)}</span>
           <span className="wb-src-pill code">new</span>
         </div>
       ) : null}
@@ -232,13 +235,13 @@ export const NewFolderForm: React.FC<NewFolderFormProps> = ({
       {access === 'code' ? (
         <div className="wb-grant">
           <ul>
-            <li>The coding agent can edit files and run commands here without asking.</li>
-            <li>Secrets in top-level .env files stay hidden from it.</li>
-            <li>Like any coding folder, chats in your other projects can reach it too.</li>
+            <li>{CODING_COPY.summary}</li>
+            <li>{CODING_COPY.envHidden}</li>
+            <li>{CODING_COPY.everyProject}</li>
           </ul>
         </div>
       ) : (
-        <p className="wb-sheet-help">Hermes can read it and list it in the project index.</p>
+        <p className="wb-sheet-help">{agentName} can read it and list it in the project index.</p>
       )}
       {agent?.busy ? <CodingBusyWarning agent={agent} verb="add" look="sheet" /> : null}
       {error ? <p className="wb-sheet-error">{error}</p> : null}
@@ -264,7 +267,7 @@ export const NewFolderForm: React.FC<NewFolderFormProps> = ({
           </Button>
         )}
         {access === 'code' ? (
-          <span className="wb-sheet-note">Restarts the coding agent</span>
+          <span className="wb-sheet-note">{CODING_COPY.restart}</span>
         ) : null}
       </div>
     </>

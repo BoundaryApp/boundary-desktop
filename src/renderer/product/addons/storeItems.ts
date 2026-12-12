@@ -148,7 +148,9 @@ function connections(
   email: EmailOverview | null
 ): { remote: boolean; offData: boolean } {
   // Todo lists' lists stay in the shared database while it's off, and n8n's workflows in its volume.
-  if (listing.entry.id === 'vikunja' || listing.entry.id === 'n8n') return { remote: false, offData: Boolean(listing.dataLeft) };
+  // Todo lists used only through list stores on other servers reads as connected.
+  if (listing.entry.id === 'vikunja') return { remote: Boolean(listing.remoteOnly), offData: Boolean(listing.dataLeft) };
+  if (listing.entry.id === 'n8n') return { remote: false, offData: Boolean(listing.dataLeft) };
   // LightRAG's index and graph stay too, but `remove` can't delete them, so off is plain off.
   if (listing.entry.id === 'lightrag') return { remote: false, offData: false };
   // Email's accounts and index stay here while it's off.

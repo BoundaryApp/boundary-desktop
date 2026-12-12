@@ -9,7 +9,7 @@ import type {
 import type {
   HermesProjectRecord,
   HermesProjectSourcesInspect,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesProjectTypes';
 
 const inspectSources = vi.fn();
 const addSourceFolder = vi.fn();

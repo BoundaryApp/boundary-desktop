@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import type { ProjectEnv } from '../projectEnv';
 import { resolveAssistantStackHome } from '../assistantPaths';
 import { listStoredHermesProjects } from '../hermes/hermesProjectStore';

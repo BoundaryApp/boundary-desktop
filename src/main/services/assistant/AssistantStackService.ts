@@ -97,8 +97,7 @@ export const __test = {
   },
 };
 
-// Re-exported so the app entry can start the debug-only stack link spike, and quit can stop the
-// link process, without a new import edge from the core into stackHost.
-export { startStackLinkSpike } from '../stackHost/link/stackLinkSpike';
+// Re-exported so quit can stop the link process without a new import edge from the core into
+// stackHost.
 export { stopStackLink } from '../stackHost/link/stackLinkClient';
 export { reconnectStackHostNow } from '../stackHost/activeStack';

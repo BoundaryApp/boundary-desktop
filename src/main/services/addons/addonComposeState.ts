@@ -7,11 +7,13 @@ import type { StackFiles } from '../stackHost/types';
 import { actualAvailable, readActualFlags } from './actualAddon';
 import { bitwardenOffered, readBitwardenEnabled } from './bitwardenAddon';
 import { emailAvailable, readEmailFlags } from './emailAddon';
-import { readVikunjaEnabled, vikunjaAvailable } from './vikunjaAddon';
+import { readVikunjaEnabled, readVikunjaLocalEnabled, vikunjaAvailable } from './vikunjaAddon';
 import { BUILTIN_ADDON_IDS, builtinAddonAvailable, readBuiltinEnabled } from './builtinAddons';
 import { BITWARDEN_ENTRY, LIGHTRAG_ENTRY, N8N_ENTRY, TWENTY_ENTRY, VIKUNJA_ENTRY } from './addonCatalog';
 import { hasActiveHostedWorkspaces } from './twentyWorkspaces';
 import { moveFlagsToEnv, type EnvMoveRecord } from './envFlagMove';
+import { hasCalDavAccounts } from '../assistant/calendar/calendarStore';
+import { CALENDAR_COMPOSE_PROFILE } from '../assistant/calendar/calendarModel';
 
 /** Entry per add-on id whose compose profile follows its installed state. */
 const ENTRIES: Partial<Record<AddonId, AddonCatalogEntry>> = {
@@ -27,7 +29,7 @@ const ENTRIES: Partial<Record<AddonId, AddonCatalogEntry>> = {
  * one). None while no root resolves. Twenty comes from Boundary's store; Actual and Bitwarden from
  * the stack's `.env`, which `addon.sh` writes (spec decision 14): Actual is installed while this
  * Mac's server is on, Bitwarden while `BITWARDEN_ENABLED` is 1, email while `EMAIL_ENABLED` is 1, Todo lists while
- * `VIKUNJA_MCP_ENABLED` is 1, n8n while `AUTOMATION_ENABLED` is 1 and LightRAG while
+ * `VIKUNJA_MCP_ENABLED` is 1 and, on a stack with list stores, `VIKUNJA_LOCAL_ENABLED` too, n8n while `AUTOMATION_ENABLED` is 1 and LightRAG while
  * `LIGHTRAG_MCP_ENABLED` is 1.
  */
 export async function installedAddonsHere(): Promise<AddonId[]> {
@@ -43,7 +45,9 @@ export async function installedAddonsAt(root: string, files: StackFiles = stackF
   if ((await actualAvailable(files)) && (await readActualFlags(files)).local) ids.push('actual');
   if ((await bitwardenOffered(files)) && (await readBitwardenEnabled(files))) ids.push('bitwarden');
   if ((await emailAvailable(files)) && (await readEmailFlags(files)).enabled) ids.push('email');
-  if ((await vikunjaAvailable(files)) && (await readVikunjaEnabled(files))) ids.push('vikunja');
+  // With list stores Todo lists can be on with this Mac's server off; it's installed here only
+  // while that server runs (`VIKUNJA_LOCAL_ENABLED`, the `todo` profile).
+  if ((await vikunjaAvailable(files)) && (await readVikunjaEnabled(files)) && (await readVikunjaLocalEnabled(files))) ids.push('vikunja');
   for (const id of BUILTIN_ADDON_IDS) {
     if ((await builtinAddonAvailable(files, id)) && (await readBuiltinEnabled(files, id))) ids.push(id);
   }
@@ -58,10 +62,11 @@ export function setAddonInstalledHere(id: AddonId, installed: boolean): void {
 }
 
 /**
- * Compose profiles of the installed add-ons. Actual's follow its two flags in the stack's
+ * Compose profiles of the installed add-ons. Actual's follow its three flags in the stack's
  * `.env`: `budget` (the MCP containers) while connected budgets get tools, `budget-local` while
- * this Mac's server runs. Bitwarden's `bitwarden` (the broker) follows `BITWARDEN_ENABLED`, Todo lists' `todo` follows
- * `VIKUNJA_MCP_ENABLED` and LightRAG's `rag` follows `LIGHTRAG_MCP_ENABLED`, and n8n's `automation`
+ * this Mac's server runs, and `budget-share` (the token-checked loopback listeners) while
+ * `ACTUAL_HOST_PORTS_ENABLED` is 1 (stack v0.3.20). Bitwarden's `bitwarden` (the broker) follows `BITWARDEN_ENABLED`, Todo lists' `todo` follows
+ * `VIKUNJA_MCP_ENABLED` (and `VIKUNJA_LOCAL_ENABLED` on a stack with list stores) and LightRAG's `rag` follows `LIGHTRAG_MCP_ENABLED`, and n8n's `automation`
  * follows `AUTOMATION_ENABLED`.
  * Boundary's COMPOSE_PROFILES replaces the one `addon.sh` syncs into
  * `.env`, so the managed stack needs them here.
@@ -78,6 +83,7 @@ export async function addonComposeProfiles(): Promise<string[]> {
     const flags = await readActualFlags(files);
     if (flags.enabled) profiles.push('budget');
     if (flags.local) profiles.push('budget-local');
+    if (flags.hostPorts) profiles.push('budget-share');
   }
   if (await emailAvailable(files)) {
     const flags = await readEmailFlags(files);
@@ -131,9 +137,22 @@ export function moveTwentyFlagsToEnv(
 }
 
 /**
- * `--profile` args for every compose call Boundary makes. The calendar profile reaches the stack
- * through COMPOSE_PROFILES only, not through these args.
+ * Every Compose profile Boundary runs the stack with: its own, `calendar` while a CalDAV calendar
+ * is connected so caldav-mcp starts and stops with the rest of the stack (the Mac account doesn't
+ * use caldav-mcp, docs/calendar-ux-study/spec.md), then the installed add-ons' `addonProfiles`.
+ * Both COMPOSE_PROFILES and the `--profile` args come from this list: Compose reads
+ * COMPOSE_PROFILES only when a call passes no `--profile` flag, so the two must name the same
+ * profiles.
  */
+export function boundaryComposeProfileList(addonProfiles: readonly string[]): string[] {
+  return [
+    ...BOUNDARY_ASSISTANT_COMPOSE_PROFILES,
+    ...(hasCalDavAccounts() ? [CALENDAR_COMPOSE_PROFILE] : []),
+    ...addonProfiles,
+  ];
+}
+
+/** `--profile` args for every compose call Boundary makes, from `boundaryComposeProfileList`. */
 export async function boundaryComposeProfileArgs(): Promise<string[]> {
-  return buildComposeProfileArgs([...BOUNDARY_ASSISTANT_COMPOSE_PROFILES, ...(await addonComposeProfiles())]);
+  return buildComposeProfileArgs(boundaryComposeProfileList(await addonComposeProfiles()));
 }

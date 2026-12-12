@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AddonId, AddonInstallSnapshot, AddonListing } from '../../../shared/types/addons';
 import { addonPill, engineDown, inProgress } from './addonCopy';
-import { errorText } from '../../components/ui/use-sheet-action';
+import { errorText } from '../../../shared/utils/errorText';
+import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
 import { forgetAddonInstall, reloadAddons } from './useAddons';
+import type { IpcResult } from '../../../shared/ipc/result';
 
 // What the add-on pages share: an IPC call that answers with a line to show, one action at a
 // time with a busy flag and an error or note, and reading the add-on's state again when the page
@@ -12,7 +14,7 @@ import { forgetAddonInstall, reloadAddons } from './useAddons';
  * Runs an IPC call. Resolves to its result when it worked, else to the line to show: the call's
  * `error`, `fallback` when it gave none, or what it threw.
  */
-export async function callIpc<T extends { success: boolean; error?: string }>(
+export async function callIpc<T extends IpcResult>(
   work: () => Promise<T>,
   fallback: string
 ): Promise<T | string> {
@@ -26,7 +28,7 @@ export async function callIpc<T extends { success: boolean; error?: string }>(
 
 /** Runs an IPC call whose result needs no reading. Resolves to the line to show, or null when it worked. */
 export async function lineFromIpc(
-  work: () => Promise<{ success: boolean; error?: string }>,
+  work: () => Promise<IpcResult>,
   fallback: string
 ): Promise<string | null> {
   const result = await callIpc(work, fallback);
@@ -80,6 +82,57 @@ export function useRefreshOnOpen(
     }
     lastDone.current = done;
   }, [done, install, refresh, ended]);
+}
+
+export interface OverviewStore<T> {
+  /** The last overview main gave, or null before the first read. */
+  useOverview: () => T | null;
+  /** Reads main's last overview again, without asking the stack. */
+  reload: () => Promise<void>;
+  /** Asks the stack again, then shows what main read. */
+  refresh: () => Promise<void>;
+}
+
+/**
+ * One add-on's overview, shared by its detail page, store card and Services rail dot. It loads
+ * with `read` on first use and follows `onChanged` when main broadcasts. A failed read or refresh
+ * keeps the last overview and logs a warning with `name`.
+ */
+export function createOverviewStore<T>({
+  name,
+  read,
+  refresh,
+  onChanged,
+}: {
+  name: string;
+  read: () => Promise<T>;
+  refresh: () => Promise<T>;
+  onChanged?: (listener: (next: T) => void) => unknown;
+}): OverviewStore<T> {
+  const fetchInto = async (work: () => Promise<T>, what: string): Promise<void> => {
+    try {
+      store.set(await work());
+    } catch (error) {
+      console.warn(`[addons] ${name} ${what} failed`, errorText(error));
+    }
+  };
+  const reload = () => fetchInto(read, 'overview');
+  const store = createIpcStore<T | null>({
+    initial: null,
+    start: (s) => {
+      try {
+        onChanged?.((next) => s.set(next));
+      } catch {
+        /* no channel for this add-on in this window; the overview stays empty */
+      }
+      void reload();
+    },
+  });
+  return {
+    useOverview: () => useIpcStore(store),
+    reload,
+    refresh: () => fetchInto(refresh, 'refresh'),
+  };
 }
 
 /** Runs `run` each time the stack becomes ready, while this stack has the add-on. */

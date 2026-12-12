@@ -5,10 +5,13 @@ import path from 'node:path';
 import type Docker from 'dockerode';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../containerRuntime', () => ({
-  dockerodeOptionsFromApiEndpoint: vi.fn(),
-  getContainerRuntime: vi.fn(),
-  runCompose: vi.fn(),
+const shared = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock('../containerRuntime/dockerClient', () => ({ dockerClient: vi.fn(async () => shared.client) }));
+
+const persistDebugLog = vi.hoisted(() => vi.fn());
+vi.mock('../../persistDebugLog', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../persistDebugLog')>()),
+  persistDebugLog,
 }));
 
 type Internals = {
@@ -19,6 +22,7 @@ type Internals = {
 
 async function connectedService(client: Record<string, unknown>) {
   vi.resetModules();
+  shared.client = client;
   const { dockerService } = await import('../dockerService');
   // An already-connected client, so ensureReady starts no event stream or interval.
   Object.assign(dockerService as unknown as Internals, { docker: client, isConnected: true });
@@ -41,6 +45,46 @@ function composeContainer(workingDir: string, labels: Record<string, string> = {
 }
 
 describe('dockerService compose configs', () => {
+  it('connects to the new client after the engine changes, and drops the old one', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'compose-switch-'));
+    await writeFile(path.join(dir, 'compose.yaml'), 'services: {}\n');
+    const oldList = vi.fn(async () => [composeContainer(dir)]);
+    const service = await connectedService({ listContainers: oldList });
+    expect(await service.getComposeConfigs()).toHaveLength(1);
+
+    const stream = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+    const next = {
+      ping: vi.fn(async () => 'OK'),
+      getEvents: vi.fn(async () => stream),
+      listContainers: vi.fn(async () => []),
+    };
+    shared.client = next;
+    expect(await service.getComposeConfigs()).toEqual([]);
+    expect(next.ping).toHaveBeenCalledTimes(1);
+    expect(oldList).toHaveBeenCalledTimes(1);
+    // Same client again: no second ping.
+    await service.getComposeConfigs();
+    expect(next.ping).toHaveBeenCalledTimes(1);
+    service.destroy();
+  });
+
+  it('writes a failed refresh to the debug log', async () => {
+    persistDebugLog.mockClear();
+    const service = await connectedService({
+      listContainers: vi.fn(async () => {
+        throw Object.assign(new Error('connect ENOENT /var/run/docker.sock'), { code: 'ENOENT' });
+      }),
+    });
+
+    expect(await service.getComposeConfigs()).toEqual([]);
+    expect(persistDebugLog).toHaveBeenCalledWith(
+      'docker',
+      'compose configs refresh failed',
+      expect.objectContaining({ name: 'Error', code: 'ENOENT' })
+    );
+  });
+
+
   it('keeps a project whose directory holds only compose.yaml', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'compose-yaml-'));
     await writeFile(path.join(dir, 'compose.yaml'), 'services: {}\n');

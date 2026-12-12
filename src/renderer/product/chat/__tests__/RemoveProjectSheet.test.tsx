@@ -6,7 +6,7 @@ import type {
   HermesProjectRecord,
   HermesProjectRemoveResult,
   HermesProjectRemoveInspect,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesProjectTypes';
 
 const inspectRemove = vi.fn();
 const removeProject = vi.fn();
@@ -111,6 +111,19 @@ describe('RemoveProjectSheet (ADR 0067)', () => {
 
     await waitFor(() => expect(onRemoved).toHaveBeenCalled());
     expect(removeProject).toHaveBeenCalledWith({ projectId: 'p2', confirmName: '' });
+  });
+
+  it('warns about commits that exist only on this Mac', async () => {
+    inspectRemove.mockResolvedValue(inspectFor(madeProject, { isGit: true, unpushed: 1 }));
+    renderSheet(madeProject);
+    expect(await screen.findByText('1 commit exists only on this Mac.')).toBeTruthy();
+  });
+
+  it('says nothing about commits when the repo holds only its empty first commit', async () => {
+    inspectRemove.mockResolvedValue(inspectFor(madeProject, { isGit: true, unpushed: 1, onlyStartCommit: true }));
+    renderSheet(madeProject);
+    await screen.findByText(/moves the folder to the Trash/);
+    expect(screen.queryByText(/only on this Mac/)).toBeNull();
   });
 
   it('asks for the typed name before Move to Trash is enabled', async () => {

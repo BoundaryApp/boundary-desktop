@@ -7,6 +7,7 @@ import {
 } from '@boundary/circles/shared';
 import { Field } from '../../../components/ui/field';
 import { Sheet } from '../../../components/ui/sheet';
+import { useCopyText } from '../../../components/ui/ownerDocument';
 import { LONG_MS, LOAD_STREAMS, type CallCheck } from '../callCheck';
 import { CallStage } from '../calls/CallStage';
 import { getCallService } from '../calls/callService';
@@ -120,7 +121,8 @@ export const CallCheckSheet: React.FC<{
   const [loadMode, setLoadMode] = useState<CallCheckMode>('stun');
   const [running, setRunning] = useState<string | null>(null);
   const [results, setResults] = useState<CallCheckResult[]>(() => [...check.results]);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const copyText = useCopyText();
   const [label, setLabel] = useState('');
   const [exported, setExported] = useState<string | null>(null);
   useEffect(() => check.onResult(() => setResults([...check.results])), [check]);
@@ -145,6 +147,7 @@ export const CallCheckSheet: React.FC<{
       titleId="circle-call-check"
       title="Call check"
       className="wb-sheet-table"
+      error={copied === false ? 'Couldn’t copy the results.' : null}
       actions={
         <>
           <Button
@@ -152,10 +155,7 @@ export const CallCheckSheet: React.FC<{
             block
             type="button"
             disabled={results.length === 0}
-            onClick={() => {
-              void navigator.clipboard.writeText(JSON.stringify(results, null, 2));
-              setCopied(true);
-            }}
+            onClick={() => void copyText(JSON.stringify(results, null, 2)).then(setCopied)}
           >
             {copied ? 'Copied' : 'Copy results'}
           </Button>

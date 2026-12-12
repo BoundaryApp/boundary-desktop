@@ -5,10 +5,13 @@ import {
   type CircleMessage,
   type CircleMessageRef,
   type CirclesResult,
+  refKey,
   sameRef,
+  withOlder,
   TYPING_SHOWN_MS,
 } from '@boundary/circles/shared';
 import { usePerCircle } from './usePerCircle';
+import { onNotifyPrefs } from './circleNotifyPrefsEvents';
 
 /** A person chosen from the @ menu. */
 export interface MentionPick {
@@ -28,21 +31,6 @@ const PAGE = 50;
 const MAX_TAIL = 200;
 /** "Maya is typing…" goes this long after her last typing signal (Circle chats spec decision 12). */
 const READ_EVENT = 'boundary:circle-read';
-/** Fired with `{ circleKey }` after this device's notification preferences for a Circle are saved. */
-const NOTIFY_PREFS_EVENT = 'boundary:circle-notify-prefs';
-
-/** Tells open views that a Circle's notification preferences changed, so its mention marks are read again. */
-export function announceNotifyPrefs(circleKey: string): void {
-  window.dispatchEvent(new CustomEvent(NOTIFY_PREFS_EVENT, { detail: { circleKey } }));
-}
-
-/** Calls `listener` with the Circle key each time `announceNotifyPrefs` runs; returns a remover. */
-export function onNotifyPrefs(listener: (circleKey: string) => void): () => void {
-  const handle = (event: Event): void => listener((event as CustomEvent<{ circleKey: string }>).detail.circleKey);
-  window.addEventListener(NOTIFY_PREFS_EVENT, handle);
-  return () => window.removeEventListener(NOTIFY_PREFS_EVENT, handle);
-}
-
 const api = () => window.electronAPI.circles;
 
 function errorOf(result: CirclesResult<object>): string | null {
@@ -228,7 +216,7 @@ export function useCircleChat(circleKey: string, channel: string): CircleChatVie
       setError(result.error);
       return;
     }
-    setMessages((loaded) => [...result.messages.filter((m) => !loaded.some((l) => sameRef(l, m))), ...loaded]);
+    setMessages((loaded) => withOlder(loaded, result.messages));
     setMore(result.more);
   }, [circleKey, channel]);
 
@@ -253,7 +241,7 @@ export function useCircleChat(circleKey: string, channel: string): CircleChatVie
   );
   const markRead = useCallback(
     (message: CircleMessage) => {
-      const key = `${message.author}/${message.id}|${seenRef.current}`;
+      const key = `${refKey(message)}|${seenRef.current}`;
       if (readRef.current === key) return;
       readRef.current = key;
       void api()

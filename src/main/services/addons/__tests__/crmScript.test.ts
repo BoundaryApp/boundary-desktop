@@ -3,8 +3,10 @@ import type { StackCommands } from '../../stackHost/types';
 import {
   connectTwentyWorkspace,
   disconnectTwentyWorkspace,
+  reconnectTwentyWorkspace,
   type TwentyConnectInput,
 } from '../crmScript';
+import type { AddonScriptOutcome, AddonScriptRun } from '../addonScript';
 
 const runScript: StackCommands['runScript'] = async () => 0;
 const KEY_RW = 'rw-secret-key-123';
@@ -167,6 +169,81 @@ describe('connectTwentyWorkspace', () => {
     expect(text).not.toContain(KEY_RW);
     expect(text).not.toContain(KEY_RO);
     expect(text).toContain('[key]');
+  });
+});
+
+describe('reconnectTwentyWorkspace', () => {
+  function fakeAddon(outcome: AddonScriptOutcome) {
+    const calls: AddonScriptRun[] = [];
+    const run = async (options: AddonScriptRun) => {
+      calls.push(options);
+      return outcome;
+    };
+    return { run, calls };
+  }
+  const done: AddonScriptOutcome = { kind: 'done', done: { phase: 'done' }, lines: [] };
+  const KEPT = {
+    workspace_url: 'https://crm.example.com/acme/',
+    workspace_id: 'ws-9',
+    trust: 'untrusted',
+    share: 'rw',
+    bind: { default: 'rw', browser: 'rw', 'api-server': 'ro' },
+  };
+
+  it('sends the keys and the kept values on stdin to addon.sh connect --force, never in argv', async () => {
+    const { run, calls } = fakeAddon(done);
+    const r = await reconnectTwentyWorkspace(runScript, { PATH: '/p' }, input({ url: 'https://crm.example.com/mcp/', replace: true }), KEPT, run);
+    expect(r).toEqual({ ok: true, checks: [], reloadOwed: false });
+    expect(calls[0]).toMatchObject({
+      runScript,
+      script: 'addon.sh',
+      args: ['connect', 'twenty', '--instance', 'work', '--force', '--json'],
+      env: { PATH: '/p' },
+      secretKeys: ['key_ro', 'key_rw'],
+    });
+    expect(calls[0].input).toEqual({
+      url: 'https://crm.example.com',
+      access: 'write',
+      local: false,
+      ...KEPT,
+      key_ro: KEY_RO,
+      key_rw: KEY_RW,
+    });
+    expect(calls[0].args.join(' ')).not.toContain(KEY_RW);
+  });
+
+  it('sends crm.sh add’s workspace_url and leaves out an empty key when nothing is kept', async () => {
+    const { run, calls } = fakeAddon(done);
+    await reconnectTwentyWorkspace(runScript, {}, input({ keyRw: '', access: 'read', replace: true }), {}, run);
+    expect(calls[0].input).toEqual({
+      url: 'https://crm.example.com',
+      access: 'read',
+      local: false,
+      workspace_url: 'https://crm.example.com/',
+      key_ro: KEY_RO,
+    });
+  });
+
+  it.each([
+    ['login_refused', 'Twenty rejects key_ro (HTTP 401)', { reason: 'rejected', key: 'RO', status: 401 }],
+    ['no_catalog', 'https://x/mcp?mode=meta lists 4 tools but not execute_tool; Hermes reaches records through those', { reason: 'no-catalog' }],
+    ['server_unreachable', 'no answer from https://crm.example.com/mcp; check the URL', { reason: 'no-answer' }],
+    ['bad_input', 'bind: profile nope is unknown', { reason: 'invalid' }],
+  ])('maps the %s error line', async (error, message, expected) => {
+    const { run } = fakeAddon({ kind: 'error', error, message, step: 'check', logTail: [], lines: [] });
+    expect(await reconnectTwentyWorkspace(runScript, {}, input(), {}, run)).toMatchObject({
+      ok: false,
+      message,
+      checks: [],
+      reloadOwed: false,
+      ...expected,
+    });
+  });
+
+  it('fails with the last stderr line, keys hidden, when addon.sh ends without a done or error line', async () => {
+    const { run } = fakeAddon({ kind: 'exited', code: 1, logTail: [`boom ${KEY_RW}`], lines: [] });
+    const r = await reconnectTwentyWorkspace(runScript, {}, input(), {}, run);
+    expect(r).toMatchObject({ ok: false, reason: 'failed', message: 'boom [key]' });
   });
 });
 

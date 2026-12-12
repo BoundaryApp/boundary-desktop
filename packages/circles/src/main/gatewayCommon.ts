@@ -6,7 +6,8 @@ import type { CircleDayUsage } from '../shared';
 
 /** Where a request's answer goes: one head, any number of chunks, then one end. */
 export interface GatewaySink {
-  head(status: number, contentType: string): void;
+  /** `headers` are reply headers the service's forward rules pass back, lower case. */
+  head(status: number, contentType: string, headers?: Record<string, string>): void;
   chunk(data: Buffer): void;
   /** `error` when the reply stopped after its head. */
   end(error?: string): void;
@@ -26,17 +27,6 @@ export interface MemberGatewayDeps {
 
 /** Reply bytes go out in pieces no larger than this, so one big read can't hog the stream. */
 export const GATEWAY_CHUNK_BYTES = 64 * 1024;
-
-/**
- * An error's class and code, never its message, which for fetch can echo a URL. The code is the
- * error's own (Node and Holepunch errors) or else its cause's (fetch).
- */
-export function errorName(err: unknown): string {
-  if (!(err instanceof Error)) return typeof err;
-  const { code, cause } = err as Error & { code?: unknown; cause?: { code?: unknown } };
-  const found = typeof code === 'string' ? code : typeof cause?.code === 'string' ? cause.code : undefined;
-  return [err.name, found].filter(Boolean).join(':');
-}
 
 /**
  * Rebuilds an error sent from another process as its message and `errorName`, so a log line in

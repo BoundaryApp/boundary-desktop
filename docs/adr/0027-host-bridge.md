@@ -130,8 +130,8 @@ What we know, from research and from local tests on 2026-10-07 (Docker Desktop 4
     - `bridgeProcess.ts` is the utilityProcess entry, bundled to `.vite/build/hostBridge.js` by `vite.hostBridge.config.ts`.
     - `bridgeServer.ts` holds both listeners; `requestGuard.ts` does the token, `Origin` and `Host` checks.
     - `mcpProtocol.ts` and `toolCatalog.ts` are the MCP server.
-    - `hostBridgeService.ts` runs the process from main; `hostTools.ts` handles policy, approval, the action and the audit entry.
-    - Supporting modules: `approvals.ts`, `hostBridgeStore.ts` (tokens, ports, grants), `auditLog.ts` (`userData/host-bridge/audit.jsonl`), and `hermesProvision.ts`.
+    - `hostBridgeService.ts` runs the process from main; `hostTools.ts` handles policy, approval, the action and the audit entry, with `hostToolDeps.ts` supplying grants, dialogs and files.
+    - Supporting modules: `approvals.ts`, `hostBridgeStore.ts` (tokens, ports, grants), `auditLog.ts` (`userData/host-bridge/audit.jsonl`), `bridgeReadiness.ts` (whether Hermes has the tools yet), `credentialClientFiles.ts` (ADR 0065) and `hermesProvision.ts`. The calendar side registers how `/calendar` answers with `registerCalendarRoute`.
   - `applyLlmConnectionToHermes` in `AssistantStackService.ts` provisions Hermes before its restart.
   - Approval card: `HostBridgeApproval.tsx` and `useHostBridgeApprovals.ts`, in `WorkbenchThread`'s interrupt slot.
   - Browser (route A), all in `src/main/services/hostBridge/`:

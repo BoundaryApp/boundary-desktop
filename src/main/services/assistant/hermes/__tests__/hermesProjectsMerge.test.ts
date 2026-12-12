@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { HermesProjectRecord } from '../../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 import {
   hostPathForLibrarySlug,
   isLibraryContainerPath,
@@ -378,5 +378,78 @@ describe('hermesProjectsMerge', () => {
       hermesProjectId: 'p_notes',
       updatedAt: '2026-02-01T00:00:00.000Z',
     });
+  });
+});
+
+describe('folder projects at their own path (ADR 0080)', () => {
+  const own = (partial: Partial<HermesProjectRecord> = {}) =>
+    stored({
+      id: 'site-id',
+      name: 'Site',
+      slug: 'site',
+      kind: 'host-folder',
+      hostPath: '/Users/me/site',
+      containerPath: '/Users/me/site',
+      hermesProjectId: 'p_aaaaaaaa',
+      ...partial,
+    });
+  const sync = (rows: Array<{ id: string; slug: string; name: string; primaryPath: string | null }>, list: HermesProjectRecord[]) =>
+    syncProjectsFromGateway({
+      stored: list,
+      previousActiveId: null,
+      gateway: { projects: rows, activeId: null },
+      dataRoot: DATA_ROOT,
+      now: NOW,
+    }).projects;
+
+  it('keeps the path of a record its row matches by id', () => {
+    const [merged] = sync([{ id: 'p_aaaaaaaa', slug: 'site', name: 'Site', primaryPath: '/Users/me/site' }], [own()]);
+    expect(merged).toMatchObject({ id: 'site-id', containerPath: '/Users/me/site', hostPath: '/Users/me/site', kind: 'host-folder' });
+  });
+
+  it('keeps a moved record when its row still names the library path', () => {
+    const merged = sync(
+      [{ id: 'p_aaaaaaaa', slug: 'site', name: 'Site', primaryPath: '/opt/projects/site' }],
+      [own({ legacyContainerPath: '/opt/projects/site' })]
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ containerPath: '/Users/me/site', kind: 'host-folder', hermesProjectId: 'p_aaaaaaaa' });
+  });
+
+  it('neither re-points a moved record nor adds an Empty project for its leftover library row', () => {
+    const merged = sync(
+      [{ id: 'fs:/opt/projects/site', slug: 'site', name: 'site', primaryPath: '/opt/projects/site' }],
+      [own({ legacyContainerPath: '/opt/projects/site' })]
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ containerPath: '/Users/me/site', hermesProjectId: 'p_aaaaaaaa' });
+  });
+
+  it('does not match a library row to a record outside the library by slug', () => {
+    const merged = sync(
+      [{ id: 'fs:/opt/projects/site', slug: 'site', name: 'site', primaryPath: '/opt/projects/site' }],
+      [own()]
+    );
+    expect(merged.find((p) => p.id === 'site-id')).toMatchObject({ containerPath: '/Users/me/site', hermesProjectId: 'p_aaaaaaaa' });
+  });
+
+  it('lists a leftover library folder as its own Empty project once no legacy path claims it', () => {
+    // After Change folder clears `legacyContainerPath`, a placeholder with files in it is a
+    // leftover like one Remove leaves (ADR 0067 §2.4): shown, so its files aren't hidden.
+    const merged = sync(
+      [{ id: 'fs:/opt/projects/site', slug: 'site', name: 'site', primaryPath: '/opt/projects/site' }],
+      [own()]
+    );
+    expect(merged).toHaveLength(2);
+    expect(merged.find((p) => p.id === 'site-id')).toMatchObject({ containerPath: '/Users/me/site' });
+    expect(merged.find((p) => p.id !== 'site-id')).toMatchObject({
+      kind: 'empty',
+      containerPath: '/opt/projects/site',
+      hermesProjectId: 'fs:/opt/projects/site',
+    });
+  });
+
+  it('does not add a row outside the library that no record has', () => {
+    expect(sync([{ id: 'p_bbbbbbbb', slug: 'gone', name: 'Gone', primaryPath: '/Users/me/gone' }], [])).toEqual([]);
   });
 });

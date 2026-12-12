@@ -1,7 +1,5 @@
-import {
-  resolveContainerFromProgressId,
-  type ComposeProgressEvent,
-} from '../../../shared/assistantStackLifecycle';
+import type { ComposeProgressEvent } from '../../../shared/startupDownload';
+import { resolveContainerFromProgressId } from './composeEvents';
 import {
   expectedOffsets,
   expectedServiceOffsets,

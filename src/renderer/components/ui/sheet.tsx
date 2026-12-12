@@ -146,7 +146,14 @@ function Sheet({
           tabIndex={-1}
         >
           <header className="wb-settings-sheet-head">
-            {title == null ? null : <h1 id={titleId}>{title}</h1>}
+            {title == null ? null : titleAside ? (
+              <div className="wb-settings-sheet-title">
+                <h1 id={titleId}>{title}</h1>
+                {titleAside}
+              </div>
+            ) : (
+              <h1 id={titleId}>{title}</h1>
+            )}
             <Button
               type="button"
               variant="quiet"

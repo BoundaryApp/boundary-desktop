@@ -74,7 +74,6 @@ export function startCirclesNetworkSpike(): void {
       case 'chat-update':
       case 'folder-changed':
       case 'diag':
-      case 'stack-link-spike-done':
       case 'stack-link-closed':
       case 'stack-link-failed':
       case 'stack-link-opened':

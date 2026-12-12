@@ -10,6 +10,7 @@ import type { ServerRequest } from './vendor/json-rpc-channel';
 import { isStableOpen, reconnectBackoffDelayMs } from './vendor/reconnect-backoff';
 import { BrowserWindow } from 'electron';
 import { broadcast } from '../../windows';
+import { persistDebugLog } from '../../../persistDebugLog';
 import type {
   HermesChatMessage,
   HermesChatThreadSummary,
@@ -17,13 +18,17 @@ import type {
   HermesChatContextBreakdown,
   HermesHistoryWindow,
   HermesChatApprovalEvent,
+  HermesChatClarifyRequestEvent,
   HermesChatCredentialRequestEvent,
 } from '../../../../shared/types/hermesChat';
 import {
   clearParkedApprovals,
+  dropCancelledApprovals,
   dropParkedApproval,
+  listParkedApprovals,
   parkApprovalRequest,
   REPLAYED_APPROVAL_PREFIX,
+  respondToParkedApproval,
 } from './hermesApprovals';
 import { AssistantStackTooOldError, refuseLocalStackOlderThanPin } from './stackPinCheck';
 import { listRunningTurns } from './hermesRunningTurns';
@@ -36,11 +41,19 @@ import {
   parkCredentialRequest,
   respondToCredentialRequest,
 } from './hermesCredentialRequests';
+import {
+  CLARIFY_METHOD,
+  clearParkedClarifyRequests,
+  dropParkedClarifyRequest,
+  parkClarifyRequest,
+  respondToClarifyRequest,
+} from './hermesClarifyRequests';
 import type { ParkedResponder } from './parkedRequests';
 import { toUnixSeconds } from '../../../../shared/messageTime';
 import { uniquePreserveOrder, writtenPathsOf } from '../../../../shared/hermesToolPaths';
 import { filedTaskOf } from '../../../../shared/hermesKanbanFiled';
 import type { KanbanFiledTask } from '../../../../shared/types/hermesKanban';
+import { turnCrossings, type TurnToolCall } from '../../../../shared/boundaryCrossings';
 
 /** Source tag for sessions minted by Boundary's in-app chat. */
 export const BOUNDARY_SESSION_SOURCE = 'boundary';
@@ -49,6 +62,8 @@ type EventHandler = (event: GatewayEvent) => void;
 type ApprovalNotifier = (event: HermesChatApprovalEvent) => void;
 /** Returns false when no renderer could be asked. */
 type CredentialRequestNotifier = (event: HermesChatCredentialRequestEvent) => boolean;
+/** Returns false when no renderer could be asked. */
+type ClarifyRequestNotifier = (event: HermesChatClarifyRequestEvent) => boolean;
 
 /** Keeps runtime → stored session ids across restarts, so a runtime id still resolves later. */
 export interface StoredIdArchive {
@@ -65,6 +80,11 @@ type TranscriptRow = {
   /** Tool rows: the tool name and its full args. */
   name?: string | null;
   args?: Record<string, unknown> | null;
+  /**
+   * `kanban_create` rows that filed a task: `{task_id}` (stack v0.3.19, CR 0005 R3,
+   * `tui_gateway/history_task_ids.py`). No other tool row has it.
+   */
+  result?: { task_id?: unknown } | null;
   /** `hidden` rows are off-screen sends (Continue) that no client renders. */
   display_kind?: string | null;
 };
@@ -73,7 +93,8 @@ type TranscriptRow = {
  * Gateway transcript rows → chat messages, keeping the stored time and durable row id.
  * Tool rows are not messages, but the files their write tools touched are attached to
  * the turn's next assistant reply (the Files line under a reply, spec Phase 4), and so are
- * the kanban tasks it filed (task cards, docs/kanban-activity-ux-study Phase 2).
+ * the kanban tasks it filed (task cards, docs/kanban-activity-ux-study Phase 2). What the turn's
+ * tools sent past the inside goes on the turn's last reply (boundary zones decision 7).
  */
 export function mapTranscriptMessages(messages: TranscriptRow[]): HermesChatMessage[] {
   // Tools a turn ran, counted over the whole turn: an assistant row's own tool calls are
@@ -94,18 +115,27 @@ export function mapTranscriptMessages(messages: TranscriptRow[]): HermesChatMess
   let pendingTasks: KanbanFiledTask[] = [];
   // Tasks filed after a turn's last reply text go on that reply rather than being lost.
   let turnReply: HermesChatMessage | null = null;
+  let turnCalls: TurnToolCall[] = [];
   const settleTasks = () => {
     if (pendingTasks.length > 0 && turnReply) {
       turnReply.tasksFiled = [...(turnReply.tasksFiled ?? []), ...pendingTasks];
     }
     pendingTasks = [];
+    const crossings = turnCrossings(turnCalls);
+    if (crossings.length > 0 && turnReply) turnReply.crossings = crossings;
+    turnCalls = [];
   };
   const mapped = messages
     .map((m, index) => {
       if (m.role === 'tool') {
+        if (m.name) turnCalls.push({ name: m.name, args: m.args });
         pendingFiles.push(...writtenPathsOf(m.name, m.args));
         const filed = filedTaskOf(m.name, m.args);
-        if (filed) pendingTasks.push(filed);
+        if (filed) {
+          const taskId = m.result?.task_id;
+          if (typeof taskId === 'string' && taskId) filed.taskId = taskId;
+          pendingTasks.push(filed);
+        }
         return null;
       }
       if (m.display_kind === 'hidden') return null;
@@ -154,7 +184,8 @@ export type HermesVaultMethod =
   | 'vault.add'
   | 'vault.remove'
   | 'vault.unlock'
-  | 'vault.lock';
+  | 'vault.lock'
+  | 'vault.take';
 
 /** MCP calls Boundary makes for the servers it writes into profiles (calendars). */
 export type HermesMcpMethod = 'reload.mcp' | 'mcp.servers.status' | 'mcp.servers.remove';
@@ -183,10 +214,11 @@ const GATEWAY_DROPPED_MESSAGE =
   'The connection to the assistant stack dropped, so that answer was not sent. Hermes asks again once it reconnects.';
 
 /**
- * A cron fire whose agent never ran. Hermes commits the session before the job's monitor or
- * wake gate, and a gate that skips the run leaves it untitled with no messages (CR 0033).
- * Listed, it shows as an empty "Chat", and typing into it turns it into a chat marked Cron.
- * A row without `message_count` (an older stack) is kept.
+ * A cron fire whose agent never ran. Before stack v0.3.19, Hermes committed the session before
+ * the job's monitor or wake gate, and a gate that skipped the run left it untitled with no
+ * messages (CR 0033). From v0.3.19 such a session is hidden from `session.list`, but rows left
+ * by earlier fires aren't migrated, so this filter stays. A row without `message_count` (an
+ * older stack) is kept.
  */
 function isEmptyCronSession(s: { source?: string; message_count?: number }): boolean {
   return s.source?.trim().toLowerCase() === 'cron' && s.message_count === 0;
@@ -202,6 +234,13 @@ function isEmptyCronSession(s: { source?: string; message_count?: number }): boo
  * listening through `on()` gets the events it missed replayed (`session.events.since`) once
  * the socket is back. Server requests asked on a socket that dropped are cleared with it.
  */
+/**
+ * Why main cleared an approval card: Hermes cancelled the request (`request-cancel`) or the
+ * session's approvals (`cancelled`), the socket dropped (`socket`), or Stop denied it (`stop-deny`).
+ */
+export type ApprovalClearReason = 'request-cancel' | 'cancelled' | 'socket' | 'stop-deny';
+type ApprovalClearedNotifier = (rpcRequestId: string, reason: ApprovalClearReason) => void;
+
 export class HermesGatewaySession {
   private readonly client = new JsonRpcGatewayClient({
     requestIdPrefix: 'b',
@@ -222,7 +261,10 @@ export class HermesGatewaySession {
   private storedIds = new Map<string, string>();
   private storedIdArchive: StoredIdArchive | null = null;
   private approvalNotifier: ApprovalNotifier | null = null;
+  private approvalClearedNotifier: ApprovalClearedNotifier | null = null;
   private credentialRequestNotifier: CredentialRequestNotifier | null = null;
+  private clarifyRequestNotifier: ClarifyRequestNotifier | null = null;
+  private clarifyClearedNotifier: ((rpcRequestId: string) => void) | null = null;
   // This connection's `gateway.capabilities`, asked once per connection ({} when unanswered).
   private capabilities: Promise<Record<string, unknown>> | null = null;
   private readonly openListeners = new Set<() => void>();
@@ -237,8 +279,23 @@ export class HermesGatewaySession {
     this.client.on('request.cancel' as never, (event: GatewayEvent) => {
       const id = (event.payload as { id?: unknown } | undefined)?.id;
       if (typeof id !== 'string') return;
-      dropParkedApproval(id);
+      if (dropParkedApproval(id)) this.approvalClearedNotifier?.(id, 'request-cancel');
       dropParkedCredentialRequest(id);
+      if (dropParkedClarifyRequest(id)) this.clarifyClearedNotifier?.(id);
+    });
+    // Stop (`session.interrupt`) deny-resolves the session's approvals and broadcasts this with
+    // their queue ids, which is the only notice that reaches an approval replayed under `pending:`.
+    this.client.on('approval.cancelled' as never, (event: GatewayEvent) => {
+      const payload = (event.payload ?? {}) as { session_id?: unknown; stored_session_id?: unknown; request_ids?: unknown };
+      const requestIds = Array.isArray(payload.request_ids)
+        ? payload.request_ids.filter((id): id is string => typeof id === 'string')
+        : [];
+      const sessionIds = [payload.session_id, payload.stored_session_id].filter(
+        (id): id is string => typeof id === 'string' && id.length > 0
+      );
+      for (const gone of dropCancelledApprovals(sessionIds, requestIds)) {
+        this.approvalClearedNotifier?.(gone.rpcRequestId, 'cancelled');
+      }
     });
     this.client.onState((clientState) => {
       if (clientState === 'closed') this.onSocketClosed();
@@ -255,12 +312,23 @@ export class HermesGatewaySession {
     return () => this.openListeners.delete(listener);
   }
 
-  setApprovalNotifier(notifier: ApprovalNotifier | null): void {
+  /** `cleared` hears of each approval that left main without an answer from the card, and why. */
+  setApprovalNotifier(notifier: ApprovalNotifier | null, cleared: ApprovalClearedNotifier | null = null): void {
     this.approvalNotifier = notifier;
+    this.approvalClearedNotifier = cleared;
   }
 
   setCredentialRequestNotifier(notifier: CredentialRequestNotifier | null): void {
     this.credentialRequestNotifier = notifier;
+  }
+
+  /** `notifier` returns false when no window can show the questions. */
+  setClarifyRequestNotifier(
+    notifier: ClarifyRequestNotifier | null,
+    cleared: ((rpcRequestId: string) => void) | null = null
+  ): void {
+    this.clarifyRequestNotifier = notifier;
+    this.clarifyClearedNotifier = cleared;
   }
 
   setStoredIdArchive(archive: StoredIdArchive | null): void {
@@ -366,9 +434,14 @@ export class HermesGatewaySession {
 
   /** The open socket dropped: requests it asked are gone with it, and the session redials. */
   private onSocketClosed(): void {
-    for (const event of [...clearParkedApprovals(), ...clearParkedCredentialRequests()]) {
+    for (const event of clearParkedApprovals()) {
       this.replaySessions.add(event.sessionId);
+      // Its card goes; one Hermes still waits on comes back from `approval.pending` on redial.
+      this.approvalClearedNotifier?.(event.rpcRequestId, 'socket');
     }
+    for (const event of clearParkedCredentialRequests()) this.replaySessions.add(event.sessionId);
+    // Hermes sends an unanswered clarify again when the session resumes on the next socket.
+    for (const event of clearParkedClarifyRequests()) this.clarifyClearedNotifier?.(event.rpcRequestId);
     if (this.state !== 'open') return;
     this.state = 'reconnecting';
     if (isStableOpen(this.openedAt)) this.redialAttempt = 0;
@@ -409,6 +482,18 @@ export class HermesGatewaySession {
       }
       if (!this.credentialRequestNotifier?.(credentialEvent)) {
         void respondToCredentialRequest({ rpcRequestId: credentialEvent.rpcRequestId });
+      }
+      return true;
+    }
+    if (request.method === CLARIFY_METHOD) {
+      const clarifyEvent = parkClarifyRequest(request, this.responderFor(request));
+      if (!clarifyEvent) {
+        request.fail(-32602, 'invalid clarify request');
+        return true;
+      }
+      // No window to ask in: skip every question now rather than leave the turn waiting.
+      if (!this.clarifyRequestNotifier?.(clarifyEvent)) {
+        void respondToClarifyRequest({ rpcRequestId: clarifyEvent.rpcRequestId });
       }
       return true;
     }
@@ -644,6 +729,22 @@ export class HermesGatewaySession {
     return names.every((name) => enabled.has(name));
   }
 
+  /**
+   * Runs a slash command in a profile's home with no session (`command.dispatch` binds `profile`
+   * when it gets no `session_id`; null is the launch profile). Used for `/skills
+   * pending|diff|approve|reject` (CR 0055), which act on the profile's `pending/skills/` store.
+   * Sent once: an approve whose reply was lost must not be sent again.
+   */
+  async dispatchProfileCommand(name: string, arg: string, profile: string | null): Promise<{ output: string }> {
+    const client = await this.ensureConnected();
+    const result = (await client.request('command.dispatch', {
+      name,
+      arg,
+      ...(profile?.trim() ? { profile: profile.trim() } : {}),
+    })) as { output?: string | null };
+    return { output: typeof result?.output === 'string' ? result.output : '' };
+  }
+
   /** Vault RPCs (tui_gateway/methods_vault.py). Params may carry a secret: never log them. */
   async requestVault(method: HermesVaultMethod, params: Record<string, unknown>): Promise<unknown> {
     const client = await this.ensureConnected();
@@ -819,10 +920,46 @@ export class HermesGatewaySession {
     }
   }
 
-  /** Delete the project's database row. Files under /opt/projects stay (ADR 0067 §2.5). */
+  /** Delete the project's database row. Its folder and files stay (ADR 0067 §2.5). */
   async deleteProject(id: string): Promise<void> {
     const client = await this.ensureConnected();
     await client.request('projects.delete', { id });
+  }
+
+  /**
+   * Create a project row with one folder as its primary (ADR 0080 §3). Hermes refuses a folder
+   * that is already another row's primary path (`projects_db.create_project`). Returns the id.
+   */
+  async createProject(project: { name: string; slug: string; path: string }): Promise<string> {
+    const client = await this.ensureConnected();
+    const result = (await client.request('projects.create', {
+      name: project.name,
+      slug: project.slug,
+      folders: [project.path],
+      primary_path: project.path,
+      use: false,
+    })) as { project?: { id?: string } | null };
+    const id = result.project?.id;
+    if (!id) throw new Error('projects.create returned no project');
+    return String(id);
+  }
+
+  /** Add a folder to a project's row and make it the primary folder. */
+  async addProjectFolder(id: string, path: string): Promise<void> {
+    const client = await this.ensureConnected();
+    await client.request('projects.add_folder', { id, path, is_primary: true });
+  }
+
+  /** Remove a folder from a project's row. Hermes re-points the primary when it was primary. */
+  async removeProjectFolder(id: string, path: string): Promise<void> {
+    const client = await this.ensureConnected();
+    await client.request('projects.remove_folder', { id, path });
+  }
+
+  /** Rename a project's row; Hermes's `projects.update` leaves the fields it isn't given. */
+  async renameProject(id: string, name: string): Promise<void> {
+    const client = await this.ensureConnected();
+    await client.request('projects.update', { id, name });
   }
 
   async setActiveProject(id: string | null): Promise<void> {
@@ -911,6 +1048,26 @@ export class HermesGatewaySession {
       .filter((item) => item.text);
   }
 
+  /**
+   * The tool names Hermes offers a chat, from `tools.show`: the live session's toolsets when this
+   * connection has one for it, else what the gateway's profile config would build. Nothing is
+   * resumed to ask. MCP tools come as `mcp__<server>__<tool>` (Hermes v0.23.2,
+   * `tui_gateway/methods_tools.py`).
+   */
+  async listChatTools(sessionId: string | null): Promise<string[]> {
+    const client = await this.ensureConnected();
+    const live = sessionId
+      ? (this.runtimeSessionId(sessionId) ?? (this.storedIds.has(sessionId) ? sessionId : null))
+      : null;
+    const result = (await client.request('tools.show', live ? { session_id: live } : {})) as {
+      sections?: Array<{ tools?: Array<{ name?: unknown }> }>;
+    };
+    const names = (result.sections ?? []).flatMap((section) =>
+      (section.tools ?? []).flatMap((tool) => (typeof tool.name === 'string' && tool.name ? [tool.name] : []))
+    );
+    return [...new Set(names)];
+  }
+
   async getContextBreakdown(sessionId: string): Promise<HermesChatContextBreakdown> {
     const client = await this.ensureConnected();
     const result = (await client.request('session.context_breakdown', {
@@ -981,48 +1138,6 @@ export class HermesGatewaySession {
       /* optional */
     }
     return null;
-  }
-
-  /**
-   * When toolsEnabled is false, disable all currently-enabled toolsets for the
-   * session. When true, re-enable previously disabled toolsets if we have them.
-   */
-  async applyToolsEnabled(sessionId: string, toolsEnabled: boolean): Promise<void> {
-    const client = await this.ensureConnected();
-    try {
-      const listed = (await client.request('tools.list', {
-        session_id: sessionId,
-      })) as { toolsets?: Array<{ name?: string; enabled?: boolean }> };
-      const toolsets = listed.toolsets ?? [];
-      if (toolsEnabled) {
-        const disabled = toolsets
-          .filter((t) => t.name && t.enabled === false)
-          .map((t) => String(t.name));
-        const toEnable = disabledToolsetsBySession.get(sessionId) ?? [];
-        const names = toEnable.filter((n) => disabled.includes(n));
-        if (names.length > 0) {
-          await client.request('tools.configure', {
-            action: 'enable',
-            names,
-            session_id: sessionId,
-          });
-          disabledToolsetsBySession.delete(sessionId);
-        }
-        return;
-      }
-      const enabled = toolsets
-        .filter((t) => t.name && t.enabled !== false)
-        .map((t) => String(t.name));
-      if (enabled.length === 0) return;
-      disabledToolsetsBySession.set(sessionId, enabled);
-      await client.request('tools.configure', {
-        action: 'disable',
-        names: enabled,
-        session_id: sessionId,
-      });
-    } catch {
-      /* gateway may not support tools.configure — leave lever as UI-only then */
-    }
   }
 
   /** Subscribe to a gateway event. Works before the first connection and across redials. */
@@ -1106,27 +1221,47 @@ export class HermesGatewaySession {
     return result.status ?? (result.running ? 'working' : 'idle');
   }
 
+  /**
+   * Stop a session's turn. Hermes's `session.interrupt` deny-resolves the session's approvals, but
+   * the interrupt can fail, so every approval of the session still parked here is answered `deny`
+   * as well, right after the interrupt frame goes out, and its card is cleared. Hermes treats the
+   * second deny of one approval as a no-op.
+   */
   async cancelPrompt(sessionId: string): Promise<void> {
     if (!this.isOpen()) return;
-    try {
-      await this.client.request('session.interrupt', { session_id: sessionId });
-    } catch {
-      /* best-effort */
-    }
+    const interrupted = this.client
+      .request('session.interrupt', { session_id: sessionId })
+      .catch((): void => undefined /* best-effort */);
+    await this.denyParkedApprovals(sessionId);
+    await interrupted;
+  }
+
+  private async denyParkedApprovals(sessionId: string): Promise<void> {
+    const ids = [...new Set([sessionId, this.storedSessionId(sessionId)])];
+    const deniable = listParkedApprovals(ids).filter((event) => event.choices.includes('deny'));
+    await Promise.all(
+      deniable.map(async ({ rpcRequestId }) => {
+        const result = await respondToParkedApproval({ rpcRequestId, choice: 'deny' });
+        // A failed answer leaves the card up: approval.cancelled or a socket drop still clears it.
+        if (result.success) this.approvalClearedNotifier?.(rpcRequestId, 'stop-deny');
+      })
+    );
   }
 
   dispose(): void {
     this.state = 'disposed';
     this.cancelRedial();
     this.approvalNotifier = null;
+    this.approvalClearedNotifier = null;
     this.credentialRequestNotifier = null;
+    this.clarifyRequestNotifier = null;
+    this.clarifyClearedNotifier = null;
     this.client.close();
     clearParkedApprovals();
     clearParkedCredentialRequests();
+    clearParkedClarifyRequests();
   }
 }
-
-const disabledToolsetsBySession = new Map<string, string[]>();
 
 let sharedGateway: HermesGatewaySession | null = null;
 
@@ -1139,12 +1274,27 @@ export function getHermesGatewaySession(): HermesGatewaySession {
   if (!sharedGateway) {
     sharedGateway = new HermesGatewaySession();
     sharedGateway.setStoredIdArchive({ get: getStoredSessionAlias, set: setStoredSessionAlias });
-    sharedGateway.setApprovalNotifier((event) => broadcast('hermes-chat:approval', event));
+    sharedGateway.setApprovalNotifier(
+      (event) => broadcast('hermes-chat:approval', event),
+      (rpcRequestId, reason) => {
+        // Ids and the reason only: the test runs' Stop checks count these.
+        persistDebugLog('approval', 'cleared', { rpcRequestId, reason });
+        broadcast('hermes-chat:approval-cleared', { rpcRequestId });
+      }
+    );
     sharedGateway.setCredentialRequestNotifier((event) => {
       if (!BrowserWindow.getAllWindows().some((win) => !win.isDestroyed())) return false;
       broadcast('hermes-chat:credential-request', event);
       return true;
     });
+    sharedGateway.setClarifyRequestNotifier(
+      (event) => {
+        if (!BrowserWindow.getAllWindows().some((win) => !win.isDestroyed())) return false;
+        broadcast('hermes-chat:clarify-request', event);
+        return true;
+      },
+      (rpcRequestId) => broadcast('hermes-chat:clarify-cleared', { rpcRequestId })
+    );
   }
   return sharedGateway;
 }
@@ -1153,7 +1303,6 @@ export function getHermesGatewaySession(): HermesGatewaySession {
 export function resetHermesGatewaySessionForTests(): void {
   sharedGateway?.dispose();
   sharedGateway = null;
-  disabledToolsetsBySession.clear();
 }
 
 const finiteOrNull = (value: unknown): number | null =>

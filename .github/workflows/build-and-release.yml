@@ -133,6 +133,8 @@ jobs:
           BOUNDARY_UPDATE_FEED_URL: ${{ vars.BOUNDARY_UPDATE_FEED_URL }}
           # The release notes this build bundles (ADR 0059).
           BOUNDARY_RELEASE_NOTES_DIR: whats-new
+          # Public crash reports; unset, as in forks, the build can't send any.
+          SENTRY_DSN: ${{ vars.SENTRY_DSN }}
           # Enable Forge osxSign on macOS runners (certs imported above). Omit locally for unsigned builds.
           OSX_SIGN: ${{ matrix.os == 'macos-latest' && 'true' || '' }}
           CSC_NAME: ${{ secrets.CSC_NAME }}

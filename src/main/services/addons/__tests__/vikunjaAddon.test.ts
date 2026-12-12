@@ -9,8 +9,11 @@ import {
   loopbackWebUrl,
   parseVikunjaListing,
   readVikunjaEnabled,
+  readVikunjaInstances,
+  readVikunjaLocalEnabled,
   readVikunjaLogin,
   vikunjaAccount,
+  vikunjaInstancesSupported,
   vikunjaAvailable,
   vikunjaDataLeft,
 } from '../vikunjaAddon';
@@ -193,5 +196,71 @@ describe('the managed Vikunja login', () => {
     const clipboard = fakeSecretClipboard();
     expect(await copyVikunjaPassword({ files: env(''), clipboard })).toBe(false);
     expect(clipboard.writeSecret).not.toHaveBeenCalled();
+  });
+});
+
+// Stack main 13f4732: addons/vikunja/addon.json has an `instances` block, and the store keeps
+// instances/<slug>.json, secrets/<slug>.token_ro, .token_rw and main.account_password.
+describe('the Vikunja instance model', () => {
+  const INSTANCES_MANIFEST = JSON.stringify({ hooks: { prepare: {} }, instances: {} });
+  const OLD_MANIFEST = JSON.stringify({ hooks: { prepare: {}, init: {} }, mcp: { name: 'todos' } });
+  const store = (extra: Record<string, string> = {}) =>
+    createFakeStackFiles({
+      'stack:addons/vikunja/addon.json': INSTANCES_MANIFEST,
+      'userContent:addons/vikunja/instances/main.json': JSON.stringify({ url: 'http://vikunja:3456', local: true, account: 'me' }),
+      'userContent:addons/vikunja/instances/team.json': JSON.stringify({ url: 'https://todos.example.com', access: 'read' }),
+      'userContent:addons/vikunja/instances/Bad.json': JSON.stringify({ url: 'https://bad.example.com' }),
+      'userContent:addons/vikunja/secrets/main.token_ro': 'ro',
+      'userContent:addons/vikunja/secrets/main.token_rw': 'rw',
+      'userContent:addons/vikunja/secrets/team.token_ro': 'ro',
+      'userContent:addons/vikunja/secrets/main.account_password': 'from-file',
+      ...extra,
+    });
+
+  it('is supported when the manifest has an instances block', async () => {
+    expect(await vikunjaInstancesSupported(store())).toBe(true);
+    expect(await vikunjaInstancesSupported(createFakeStackFiles({ 'stack:addons/vikunja/addon.json': OLD_MANIFEST }))).toBe(false);
+    expect(await vikunjaInstancesSupported(createFakeStackFiles({ 'stack:addons/vikunja/addon.json': 'not json' }))).toBe(false);
+    expect(await vikunjaInstancesSupported(createFakeStackFiles({}))).toBe(false);
+  });
+
+  it('reads instances with main first and tokens checked for presence', async () => {
+    expect(await readVikunjaInstances(store())).toEqual([
+      { slug: 'main', local: true, url: 'http://vikunja:3456', access: 'write', hasReadToken: true, hasWriteToken: true },
+      { slug: 'team', local: false, url: 'https://todos.example.com', access: 'read', hasReadToken: true, hasWriteToken: false },
+    ]);
+  });
+
+  it('leaves out a list a Circle shares with this user, stored with its endpoint (ADR 0076)', async () => {
+    const shared = store({ 'userContent:addons/vikunja/instances/ada-team.json': JSON.stringify({ endpoint: 'http://host.docker.internal:41000', access: 'read' }) });
+    expect((await readVikunjaInstances(shared)).map((i) => i.slug)).toEqual(['main', 'team']);
+  });
+
+  it('counts an empty token file as missing', async () => {
+    const [, team] = await readVikunjaInstances(store({ 'userContent:addons/vikunja/secrets/team.token_rw': '' }));
+    expect(team.hasWriteToken).toBe(false);
+  });
+
+  it('has none without the instances folder', async () => {
+    expect(await readVikunjaInstances(createFakeStackFiles({}))).toEqual([]);
+  });
+
+  it('reads this Mac’s server switch from VIKUNJA_LOCAL_ENABLED, or VIKUNJA_MCP_ENABLED on an old stack', async () => {
+    expect(await readVikunjaLocalEnabled(store({ 'stack:.env': 'VIKUNJA_MCP_ENABLED=1\nVIKUNJA_LOCAL_ENABLED=0\n' }))).toBe(false);
+    expect(await readVikunjaLocalEnabled(store({ 'stack:.env': 'VIKUNJA_MCP_ENABLED=0\nVIKUNJA_LOCAL_ENABLED=1\n' }))).toBe(true);
+    const old = createFakeStackFiles({ 'stack:addons/vikunja/addon.json': OLD_MANIFEST, 'stack:.env': 'VIKUNJA_MCP_ENABLED=1\n' });
+    expect(await readVikunjaLocalEnabled(old)).toBe(true);
+  });
+
+  it('reads main’s account from the store, not .env', async () => {
+    const env = 'VIKUNJA_MCP_ENABLED=1\nVIKUNJA_LOCAL_ENABLED=1\nVIKUNJA_USERNAME=old\nVIKUNJA_PASSWORD=old-pw\n';
+    expect(await readVikunjaLogin(store({ 'stack:.env': env }))).toEqual({ username: 'me', password: 'from-file' });
+    expect(await readVikunjaLogin(store({ 'stack:.env': env.replace('LOCAL_ENABLED=1', 'LOCAL_ENABLED=0') }))).toBeNull();
+  });
+
+  it('reads the login from .env while todo.sh migrate hasn’t stored main yet (v0.3.21)', async () => {
+    const env = 'VIKUNJA_MCP_ENABLED=1\nVIKUNJA_LOCAL_ENABLED=1\nVIKUNJA_USERNAME=old\nVIKUNJA_PASSWORD=old-pw\n';
+    const unmigrated = createFakeStackFiles({ 'stack:addons/vikunja/addon.json': INSTANCES_MANIFEST, 'stack:.env': env });
+    expect(await readVikunjaLogin(unmigrated)).toEqual({ username: 'old', password: 'old-pw' });
   });
 });

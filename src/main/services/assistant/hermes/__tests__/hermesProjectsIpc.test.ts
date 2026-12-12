@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StackHostCapabilities } from '../../../../../shared/stackCapabilities';
-import type { HermesProjectRecord } from '../../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 
 const h = vi.hoisted(() => ({
   persistDebugLog: vi.fn(),

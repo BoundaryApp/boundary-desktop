@@ -87,6 +87,22 @@ vi.mock('../../assistant/calendar/macCalendarHelper', () => ({
   getMacCalendarHelper: () => ({ request: helperRequest }),
 }));
 
+/** Where the credential client files go: the Bitwarden add-on's secrets folder, or null with no stack. */
+let credentialFolder: string | null = null;
+vi.mock('../../assistant/resolveAssistantRoot', () => ({
+  tryResolveAssistantRoot: () => ({ root: credentialFolder === null ? null : '/stack' }),
+}));
+vi.mock('../../addons/bitwardenFolders', () => ({ bitwardenSecretsDir: async () => credentialFolder }));
+
+/** The bridge service with the modules it was split into, wired as registration wires them in the app. */
+async function loadService() {
+  const service = await import('../hostBridgeService');
+  const readiness = await import('../bridgeReadiness');
+  const credentials = await import('../credentialClientFiles');
+  (await import('../../assistant/calendar/calendarBridgeRoute')).registerCalendarBridgeRoute();
+  return { ...service, ...readiness, ...credentials };
+}
+
 const provisionHermes = vi.fn(async (): Promise<{ success: boolean; error?: string }> => ({ success: true }));
 
 /** The tokens a fake child was started with. */
@@ -114,11 +130,12 @@ beforeEach(() => {
   debugLog.mockClear();
   helperRequest.mockClear();
   nextBrowserPort = 2;
+  credentialFolder = null;
 });
 
 describe('host bridge lifecycle', () => {
   it('starts once and shares the startup', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     const [a, b] = await Promise.all([service.ensureHostBridgeStarted(), service.ensureHostBridgeStarted()]);
     expect(a).toBe(b);
     expect(fork).toHaveBeenCalledTimes(1);
@@ -126,7 +143,7 @@ describe('host bridge lifecycle', () => {
   });
 
   it('never starts again once Boundary is quitting', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     await service.stopHostBridge();
     await expect(service.ensureHostBridgeStarted()).rejects.toThrow(/quitting/);
@@ -136,7 +153,7 @@ describe('host bridge lifecycle', () => {
   it('keeps restarting a bridge that crashes after healthy runs', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
-      const service = await import('../hostBridgeService');
+      const service = await loadService();
       await service.ensureHostBridgeStarted();
       for (let crash = 1; crash <= 4; crash++) {
         await vi.advanceTimersByTimeAsync(61_000);
@@ -154,7 +171,7 @@ describe('host bridge lifecycle', () => {
   });
 
   it('fails a pending request at once when the bridge exits', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     const state = service.getBoundaryBrowserState();
     lastChild?.emit('exit', 1);
@@ -167,7 +184,7 @@ describe('host bridge lifecycle', () => {
   });
 
   it('answers a status poll without starting the bridge', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     const state = await service.getBoundaryBrowserState();
     expect(state.running).toBe(false);
     expect(fork).not.toHaveBeenCalled();
@@ -175,7 +192,7 @@ describe('host bridge lifecycle', () => {
 
   it('says connected once as many Hermes clients as last time have listed the tools', async () => {
     storedClients = 2;
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     expect(service.getHostToolsState()).toBe('off');
     await service.ensureHostBridgeStarted();
     expect(service.getHostToolsState()).toBe('waiting');
@@ -196,7 +213,7 @@ describe('host bridge lifecycle', () => {
     storedClients = 4;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
-      const service = await import('../hostBridgeService');
+      const service = await loadService();
       // The fake child answers on setImmediate, which stays real.
       await service.ensureHostBridgeStarted();
       // Hermes may still be starting: no settle until a first client shows up.
@@ -219,7 +236,7 @@ describe('host bridge lifecycle', () => {
     storedClients = 1;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
-      const service = await import('../hostBridgeService');
+      const service = await loadService();
       await service.ensureHostBridgeStarted();
       expect(lastChild?.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'start', sessionIdleMs: 35_000 }));
       lastChild?.emit('message', { type: 'hermes-clients', count: 1 });
@@ -239,7 +256,7 @@ describe('host bridge lifecycle', () => {
   it('settles 30 s after the stack accepts a wake, instead of waiting out the parked retry', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
-      const service = await import('../hostBridgeService');
+      const service = await loadService();
       await service.ensureHostBridgeStarted();
       lastChild?.emit('message', { type: 'hermes-clients', count: 4 });
       service.hostBridgeWakeAccepted();
@@ -257,7 +274,7 @@ describe('host bridge lifecycle', () => {
 
 describe('Stop agent', () => {
   it('ends the bridge, answers calls in flight, and keeps it from starting', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     const child = lastChild;
     expect(await service.stopHostBridgeAgent(provisionHermes)).toEqual({ stopped: true });
@@ -271,7 +288,7 @@ describe('Stop agent', () => {
 
   it('stays stopped on the next launch until access is turned back on', async () => {
     agentStopped = true;
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await expect(service.ensureHostBridgeStarted()).rejects.toThrow(/stopped/);
     expect(fork).not.toHaveBeenCalled();
     expect(service.getHostBridgeAgentState()).toEqual({ stopped: true });
@@ -285,7 +302,7 @@ describe('Stop agent', () => {
 
   it('leaves stopped when access is turned back on, even if the bridge then fails to start', async () => {
     agentStopped = true;
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     expect(service.getHostToolsState()).toBe('stopped');
     fork.mockImplementationOnce(() => {
       throw new Error('no utility process');
@@ -297,7 +314,7 @@ describe('Stop agent', () => {
   });
 
   it('refuses a tool call that reaches main after the stop', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     agentStopped = true;
     lastChild?.emit('message', { type: 'tool-call', id: 7, name: 'clipboard_read', args: {} });
@@ -312,7 +329,7 @@ describe('Stop agent', () => {
 
 describe('token rotation', () => {
   it('rotates both tokens on Stop agent and gives Hermes the new ones while access is off', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     const store = await import('../hostBridgeStore');
     await service.ensureHostBridgeStarted();
     const old = startTokens(lastChild);
@@ -323,7 +340,7 @@ describe('token rotation', () => {
   });
 
   it('turns access back on with a fresh bridge on the new tokens, then provisions and wakes Hermes', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     const old = startTokens(lastChild);
     await service.stopHostBridgeAgent(provisionHermes);
@@ -341,7 +358,7 @@ describe('token rotation', () => {
   it('says so when access is back on but Hermes did not get the tokens', async () => {
     agentStopped = true;
     provisionHermes.mockResolvedValueOnce({ success: false, error: 'No configured LLM connection to apply.' });
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     expect(await service.resumeHostBridgeAgent(provisionHermes)).toEqual({
       stopped: false,
       hermesError: 'No configured LLM connection to apply.',
@@ -350,7 +367,7 @@ describe('token rotation', () => {
   });
 
   it('replaces the running bridge with one on new tokens, then re-provisions Hermes', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     const oldChild = lastChild;
     const old = startTokens(oldChild);
@@ -373,7 +390,7 @@ describe('token rotation', () => {
 
   it('reports a Hermes that did not take the new tokens', async () => {
     provisionHermes.mockResolvedValueOnce({ success: false, error: 'Assistant stack is not ready.' });
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     expect(await service.rotateHostBridgeAgentTokens(provisionHermes)).toEqual({
       success: false,
@@ -383,7 +400,7 @@ describe('token rotation', () => {
   });
 
   it('reports a bridge that did not start on the new tokens, and leaves Hermes alone', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     fork.mockImplementationOnce(() => {
       const child = new FakeChild();
@@ -401,7 +418,7 @@ describe('token rotation', () => {
 
   it('while access is stopped, rotates and re-provisions Hermes without starting a bridge', async () => {
     agentStopped = true;
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     expect(await service.rotateHostBridgeAgentTokens(provisionHermes)).toEqual({ success: true });
     expect(fork).not.toHaveBeenCalled();
     expect(provisionHermes).toHaveBeenCalledTimes(1);
@@ -426,7 +443,7 @@ describe('calendar route', () => {
     lastChild?.postMessage.mock.calls.map(([message]) => message as { type: string }).filter((m) => m.type === type) ?? [];
 
   it('sends calendar tokens to a running bridge and to the next one it starts', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     service.setCalendarTokens({ 'token-a': 'hermes' });
     await service.ensureHostBridgeStarted();
     expect(postedOf('calendar-tokens')).toEqual([{ type: 'calendar-tokens', tokens: { 'token-a': 'hermes' } }]);
@@ -436,7 +453,7 @@ describe('calendar route', () => {
   });
 
   it('answers calendar listings and calls from the Mac account as it is now', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     calendarAccounts = [macAccount({ hermes: 'read' })];
 
@@ -462,7 +479,7 @@ describe('calendar route', () => {
   });
 
   it('answers an empty tool list at once when the account can’t be read', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     calendarStoreFails = true;
     lastChild?.emit('message', { type: 'calendar-tool-list', id: 5, agent: 'hermes' });
@@ -473,7 +490,7 @@ describe('calendar route', () => {
   });
 
   it('logs a tool name only when it is a calendar tool', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     calendarAccounts = [macAccount({ hermes: 'read' })];
     const odd = 'x'.repeat(5_000);
@@ -489,7 +506,7 @@ describe('calendar route', () => {
   });
 
   it('refuses a calendar call that reaches main after Stop agent', async () => {
-    const service = await import('../hostBridgeService');
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     calendarAccounts = [macAccount({ hermes: 'read' })];
     agentStopped = true;
@@ -525,8 +542,8 @@ describe('credential client files (ADR 0065)', () => {
     }>;
 
   async function startWithFolder(folder: string | null = secrets) {
-    const service = await import('../hostBridgeService');
-    service.setCredentialClientFolder(async () => folder);
+    credentialFolder = folder;
+    const service = await loadService();
     await service.ensureHostBridgeStarted();
     // Writes are chained: a refresh resolves once every earlier one has landed.
     await service.refreshCredentialClientFiles();

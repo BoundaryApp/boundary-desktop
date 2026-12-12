@@ -1,5 +1,6 @@
 import React from 'react';
-import type { AgentProfile, ChannelRecord } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import { AgentMark } from './ConversationMark';
 import { Button } from '../../components/ui/button';
 

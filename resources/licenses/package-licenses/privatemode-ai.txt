@@ -23,7 +23,7 @@ SOFTWARE.
 -----------------------------------------------------------------------------
 
 privatemode-ai is published under the MIT licence above. Its privatemode.wasm
-also contains github.com/edgelesssys/contrast/sdk v1.26.2 (Contrast), licensed
+also contains github.com/edgelesssys/contrast/sdk v1.27.0 (Contrast), licensed
 under the Business Source License 1.1 below. Its Additional Use Grant permits
 production use of that package as part of applications that use the SDK.
 Boundary uses it that way: the module checks Privatemode's attestation before

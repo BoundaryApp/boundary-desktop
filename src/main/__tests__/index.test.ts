@@ -126,6 +126,7 @@ vi.mock('../services/assistant/hermes/hermesAgentsIpc', () => ({ registerAgentHa
 vi.mock('../services/assistant/hermes/hermesChannelsIpc', () => ({ registerChannelHandlers: vi.fn() }));
 vi.mock('../services/assistant/hermes/hermesProjectsIpc', () => ({ registerProjectHandlers: vi.fn() }));
 vi.mock('../services/assistant/coding/codingIpc', () => ({ registerCodingFolderHandlers: vi.fn() }));
+vi.mock('../services/providerSignup/signupIpc', () => ({ registerSignupHandlers: vi.fn() }));
 vi.mock('../services/assistant/hermes/hermesBoard', () => ({ installBoardWebviewGuards: vi.fn() }));
 vi.mock('../services/assistant/hermes/hermesVaultIpc', () => ({ registerHermesVaultHandlers: vi.fn() }));
 vi.mock('../services/assistant/calendar/calendarIpc', () => ({ registerCalendarHandlers: vi.fn() }));
@@ -134,14 +135,15 @@ vi.mock('../services/hostBridge/ipcHandlers', () => ({ registerHostBridgeHandler
 vi.mock('../services/hostBridge/hostBridgeService', () => ({
   ensureHostBridgeStarted: vi.fn(async () => undefined),
   stopHostBridge: h.services.stopHostBridge,
+}));
+vi.mock('../services/hostBridge/credentialClientFiles', () => ({
   currentCredentialClientTokens: vi.fn(async () => []),
-  setCredentialClientFolder: vi.fn(),
+  refreshCredentialClientFiles: vi.fn(async () => undefined),
 }));
 vi.mock('../services/assistant/AssistantStackService', () => ({
   announceAssistantStackStopping: vi.fn(),
   ensureAssistantStackOnLaunch: vi.fn(async () => undefined),
   stopAssistantStack: h.services.stopAssistantStack,
-  startStackLinkSpike: vi.fn(),
   stopStackLink: vi.fn(async () => undefined),
 }));
 vi.mock('../services/onboarding/LocalLlmWatcher', () => ({ startLocalLlmWatcher: vi.fn() }));
@@ -149,6 +151,7 @@ vi.mock('../experiments', () => ({
   registerExperiments: vi.fn(),
   startExperimentsBeforeWindow: vi.fn(async () => undefined),
   stopExperiments: h.services.stopExperiments,
+  experimentQuitWarnings: vi.fn(() => []),
 }));
 vi.mock('../singleInstance', () => ({ claimSingleInstance: () => true }));
 vi.mock('../services/desktopAgent/desktopAgentWindows', async (importOriginal) => {
@@ -391,13 +394,18 @@ describe('quitting', () => {
   });
 
   it('lets the window close instead of hiding it while quitting with the desktop button on', async () => {
+    // Fake timers, and the quit finishes here: a quit left running on real timers stops the stack
+    // during the next test.
+    vi.useFakeTimers();
     config().set('desktopAgentButton', true);
     await loadMain();
-    const win = await ready();
+    const win = await readyWithFakeTimers();
     h.state.appHandlers['before-quit']({ preventDefault: vi.fn() });
     expect(h.services.closeDesktopAgentWindows).toHaveBeenCalled();
     closeEvent(win);
     expect(win.hide).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(h.electron.app.exit).toHaveBeenCalledWith(0);
   });
 
   it('restart to install keeps the window while the stack stops, then lets it close for Squirrel', async () => {

@@ -12,6 +12,36 @@ export const FEATURE_FLAGS = [
     /** The check runs when the SSH connection opens. */
     restart: true,
   },
+  {
+    name: 'BOUNDARY_INFRA_OVERVIEW',
+    label: 'Infrastructure overview',
+    description:
+      'Lists servers and services on your connected cloud accounts, with their health and this month’s spend.',
+    /** Its handlers and scheduled syncs start with the app. */
+    restart: true,
+  },
+  {
+    name: 'BOUNDARY_PROVIDER_SIGNUP',
+    label: 'Agent sign-up for model providers',
+    description:
+      'Adds Have the agent sign me up to catalog providers on the Inference screen. The agent creates the account and hands the key to Boundary.',
+    restart: false,
+  },
+  {
+    name: 'BOUNDARY_CONFIDENTIAL_POOL',
+    label: 'Confidential providers',
+    description:
+      'Adds Confidential providers to Inference → Model sources: NEAR AI, Prem, Tinfoil, Privatemode and Venice, with your own key at each, pooled by model and routed to the cheapest one that meets your minimum level. Chutes and Phala are test stand-ins that never contact those providers.',
+    /** The router and the pool's store are set up when the app starts. */
+    restart: true,
+  },
+  {
+    name: 'BOUNDARY_HOST_RUN',
+    label: 'Agent commands on this computer',
+    description:
+      'Adds Commands on this Mac to Settings → Computer access, where you can let the agent run commands without asking. When a command changes files, the originals are kept for 7 days so you can undo it; changes that can’t be undone aren’t made. Network access and private folders such as mail and keychains stay blocked.',
+    restart: false,
+  },
 ] as const satisfies readonly FeatureFlagInfo[];
 
 export interface FeatureFlagInfo {

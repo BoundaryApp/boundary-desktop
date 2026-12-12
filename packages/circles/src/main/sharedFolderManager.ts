@@ -23,11 +23,12 @@ import type { CircleSnapshot,
   SharedFolderListing,
   SharedFolderProblem as FolderProblem } from '../shared';
 import type { LocalSharedFolder } from './circlesStore';
-import type { FolderDeviceIntro, FolderRole } from './folderOps';
+import { isCount, isFolderIntro, type FolderDeviceIntro, type FolderRole } from './folderOps';
 import type { FolderSummary } from './folderRuntime';
 import type { CircleRecordChange, FolderReply, FolderRequest } from './networkMessages';
-import { HEX_KEY_PATTERN, HEX_SIGNATURE_PATTERN } from '../shared';
+import { HEX_KEY_PATTERN, isName, MAX_NAME_LENGTH } from '../shared';
 import { circlesHost } from './circlesHost';
+import { errorName } from './errorKind';
 
 export const FOLDER_OFFERS_APP = 'folders';
 export const FOLDER_JOINS_APP = 'folder-joins';
@@ -70,18 +71,14 @@ export interface SharedFolderDeps {
   now?: () => number;
 }
 
-const MAX_NAME = 80;
-
 function parseFolderOffer(value: unknown): FolderOffer | null {
   const offer = value as FolderOffer;
   if (typeof offer !== 'object' || offer === null) return null;
-  if (typeof offer.name !== 'string' || !offer.name.trim() || offer.name.length > MAX_NAME) return null;
+  if (!isName(offer.name)) return null;
   if (typeof offer.key !== 'string' || !HEX_KEY_PATTERN.test(offer.key)) return null;
   if (typeof offer.encryptionKey !== 'string' || !HEX_KEY_PATTERN.test(offer.encryptionKey)) return null;
   return { name: offer.name.trim(), key: offer.key, encryptionKey: offer.encryptionKey };
 }
-
-const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
 /** The facts an offer carries, when all of them are there and make sense. */
 function offerFacts(value: unknown): SharedFolderListing['offered'] {
@@ -91,19 +88,9 @@ function offerFacts(value: unknown): SharedFolderListing['offered'] {
   return { role: offer.role, files: offer.files, bytes: offer.bytes };
 }
 
-function parseIntro(value: unknown): FolderDeviceIntro | null {
-  const intro = value as FolderDeviceIntro;
-  if (typeof intro !== 'object' || intro === null) return null;
-  const keys = [intro.identity, intro.device, intro.writer, intro.blobs];
-  if (!keys.every((key) => typeof key === 'string' && HEX_KEY_PATTERN.test(key))) return null;
-  if (typeof intro.signature !== 'string' || !HEX_SIGNATURE_PATTERN.test(intro.signature)) return null;
-  if (typeof intro.name !== 'string' || !intro.name.trim() || intro.name.length > MAX_NAME) return null;
-  return intro;
-}
-
 /** A name as one folder level: no slashes or colons, and not empty. */
 function asFolderName(name: string): string {
-  return name.replace(/[/:\\]/g, ' ').replace(/^\.+/, '').trim().slice(0, MAX_NAME) || 'Shared folder';
+  return name.replace(/[/:\\]/g, ' ').replace(/^\.+/, '').trim().slice(0, MAX_NAME_LENGTH) || 'Shared folder';
 }
 
 /** Sync tools whose folders a shared folder must not sit inside, by where macOS keeps them. */
@@ -129,8 +116,19 @@ export class SharedFolderManager {
   private ended = new Map<string, LocalSharedFolder>();
   /** Join requests seen, by folder key and identity. */
   private readonly joins = new Map<string, Map<string, FolderDeviceIntro>>();
-  /** Folders being reconciled, so overlapping changes don't append the same operation twice. */
-  private readonly busy = new Set<string>();
+  /**
+   * Reconciles running, by folder key, so overlapping changes don't append the same operation
+   * twice. Each includes the one rerun asked for while it ran.
+   */
+  private readonly running = new Map<string, Promise<void>>();
+  /** Folders asked to reconcile while one was running: it runs once more when it ends. */
+  private readonly again = new Set<string>();
+  /**
+   * Settles once the latest `start` has opened and mirrored this Mac's folders in the network
+   * process. After a Circles restart, main's folder list still holds every folder, but the new
+   * network process knows none of them until `start` opens them.
+   */
+  private opened: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: SharedFolderDeps) {}
 
@@ -166,6 +164,13 @@ export class SharedFolderManager {
 
   /** Open every folder this Mac has added and start mirroring it. Call when Circles are ready. */
   async start(): Promise<void> {
+    // Set before the first await, so a reconcile asked for once Circles are ready waits for it.
+    const opening = this.open();
+    this.opened = opening.catch((): void => undefined);
+    await opening;
+  }
+
+  private async open(): Promise<void> {
     const stored = await this.deps.load();
     this.local = new Map(stored.filter((folder) => !folder.ended).map((folder) => [folder.secrets.key, folder]));
     this.ended = new Map(stored.filter((folder) => folder.ended).map((folder) => [folder.secrets.key, folder]));
@@ -356,19 +361,44 @@ export class SharedFolderManager {
     if (!change.identity) return;
     const byFolder = this.joins.get(change.key) ?? new Map<string, FolderDeviceIntro>();
     this.joins.set(change.key, byFolder);
-    const intro = change.deleted ? null : parseIntro(change.value);
+    // Apply's own check. Main has no signature verify, so a badly signed request still reaches
+    // reconcile, and the add-writer op it leads to is skipped by apply.
+    const intro = !change.deleted && isFolderIntro(change.value) ? change.value : null;
     // A request only counts from the person it names.
     if (intro && intro.identity === change.identity) byFolder.set(change.identity, intro);
     else byFolder.delete(change.identity);
     void this.reconcile(change.key);
   }
 
-  /** A folder's view changed, or a Circle's members did: act on it if this device manages it. */
-  async reconcile(key: string): Promise<void> {
-    const local = this.local.get(key);
-    if (!local || this.busy.has(key)) return;
-    this.busy.add(key);
+  /**
+   * A folder's view changed, or a Circle's members did: act on it if this device manages it. A
+   * call while one runs makes it run once more, and resolves when that has.
+   */
+  reconcile(key: string): Promise<void> {
+    if (!this.local.has(key)) return Promise.resolve();
+    const current = this.running.get(key);
+    if (current) {
+      this.again.add(key);
+      return current;
+    }
+    const run = (async () => {
+      do {
+        this.again.delete(key);
+        await this.reconcileOnce(key);
+      } while (this.again.has(key));
+    })().finally(() => this.running.delete(key));
+    this.running.set(key, run);
+    return run;
+  }
+
+  private async reconcileOnce(key: string): Promise<void> {
+    // The request a failure came from, since an error's name alone (often just `Error`) can't say.
+    let step = 'open';
     try {
+      await this.opened;
+      const local = this.local.get(key);
+      if (!local) return;
+      step = 'folder-summary';
       const { summary } = await this.deps.request({ op: 'folder-summary', key });
       if (!summary || summary.role !== 'manager') return;
       const members = new Set(this.deps.circles().find((c) => c.key === local.circle)?.members.map((m) => m.identity) ?? []);
@@ -377,6 +407,7 @@ export class SharedFolderManager {
       // People who left the Circle leave the folder (§12).
       for (const person of summary.people) {
         if (person.identity !== me && !members.has(person.identity)) {
+          step = 'folder-remove-person';
           await this.deps.request({ op: 'folder-remove-person', key, identity: person.identity });
         }
       }
@@ -387,12 +418,11 @@ export class SharedFolderManager {
       for (const [identity, intro] of this.joins.get(key) ?? []) {
         if (!members.has(identity) || writers.has(intro.writer)) continue;
         if ((roles.get(identity) ?? defaultRole) === 'reader') continue;
+        step = 'folder-add-writer';
         await this.deps.request({ op: 'folder-add-writer', key, intro });
       }
     } catch (error) {
-      this.deps.log('shared folder reconcile failed', { folder: key.slice(0, 12), error: errorName(error) });
-    } finally {
-      this.busy.delete(key);
+      this.deps.log('shared folder reconcile failed', { folder: key.slice(0, 12), step, error: errorName(error) });
     }
   }
 
@@ -452,4 +482,3 @@ export class SharedFolderManager {
 
 const randomNamespace = (): string => randomBytes(16).toString('hex');
 
-const errorName = (error: unknown): string => (error instanceof Error ? error.name : typeof error);

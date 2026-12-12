@@ -31,6 +31,7 @@ const account = (extra: Partial<EmailAccount> = {}): EmailAccount => ({
   state: 'login_refused',
   detail: null,
   indexedAt: null,
+  messages: null,
   ...extra,
 });
 

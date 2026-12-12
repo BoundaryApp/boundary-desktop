@@ -15,6 +15,8 @@ import type {
   StackLocationState,
 } from '../../../shared/types/stackLocation';
 import { persistDebugLog } from '../../persistDebugLog';
+import { pollUntil } from '../../pollUntil';
+import { httpGetOk } from '../assistant/stackCompose';
 import { defaultSelectionDeps } from './activeStack';
 import { connectSshStackLocation, type SshStackSelection } from './stackHostSelection';
 import { readStackHostLocation, stackLocationFixedByEnv } from './stackHostLocation';
@@ -33,15 +35,6 @@ export interface StackLocationCheckDeps {
   version: string;
   healthWaitMs?: number;
   healthIntervalMs?: number;
-}
-
-async function httpGetOk(url: string): Promise<boolean> {
-  try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(5_000) });
-    return response.ok;
-  } catch {
-    return false;
-  }
 }
 
 function storedLocation(): StackHostLocation | null {
@@ -107,14 +100,13 @@ function locationFrom(draft: SshLocationDraft, fingerprint: string | undefined):
   };
 }
 
-/** Polls `url` until it answers or `waitMs` passes. */
-async function healthAnswers(deps: StackLocationCheckDeps, url: string): Promise<boolean> {
-  const deadline = Date.now() + (deps.healthWaitMs ?? HEALTH_WAIT_MS);
-  for (;;) {
-    if (await deps.healthOk(url)) return true;
-    if (Date.now() >= deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, deps.healthIntervalMs ?? HEALTH_INTERVAL_MS));
-  }
+/** Polls `url` until it answers or `healthWaitMs` passes. */
+function healthAnswers(deps: StackLocationCheckDeps, url: string): Promise<boolean> {
+  return pollUntil({
+    check: () => deps.healthOk(url),
+    timeoutMs: deps.healthWaitMs ?? HEALTH_WAIT_MS,
+    intervalMs: deps.healthIntervalMs ?? HEALTH_INTERVAL_MS,
+  });
 }
 
 /**

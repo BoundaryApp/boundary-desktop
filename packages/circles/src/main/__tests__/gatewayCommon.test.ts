@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { errorFromKind, errorName } from '../gatewayCommon';
+import { errorFromKind } from '../gatewayCommon';
+import { errorName, errorText } from '../errorKind';
 
 describe('errorName', () => {
   it('names the class, then the error’s own code, else its cause’s', () => {
@@ -24,5 +25,20 @@ describe('errorFromKind', () => {
   it('is a plain Error without a kind', () => {
     expect(errorName(errorFromKind('m'))).toBe('Error');
     expect(errorName(errorFromKind('m', ''))).toBe('Error');
+  });
+});
+
+describe('errorText', () => {
+  it("is an Error's message, or the value as a string", () => {
+    expect(errorText(new TypeError('fetch failed'))).toBe('fetch failed');
+    expect(errorText('plain text')).toBe('plain text');
+    expect(errorText(42)).toBe('42');
+  });
+
+  it('gives the fallback for a non-Error or an empty message', () => {
+    expect(errorText(new Error('bad input'), 'Try again.')).toBe('bad input');
+    expect(errorText(new Error(''), 'Try again.')).toBe('Try again.');
+    expect(errorText({ code: 1 }, 'Try again.')).toBe('Try again.');
+    expect(errorText(undefined, 'Try again.')).toBe('Try again.');
   });
 });

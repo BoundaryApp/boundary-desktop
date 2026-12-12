@@ -29,3 +29,11 @@ export function contentsLine(facts: FolderContentsFacts): string {
       : '';
   return `${files} · ${size}${deps}`;
 }
+
+/**
+ * True when the folder's repo has commits that exist only on this Mac. A repo whose only commit
+ * is the empty one it was created with has nothing to lose.
+ */
+export function unsharedCommits(facts: { unpushed?: number; onlyStartCommit?: boolean } | null | undefined): boolean {
+  return (facts?.unpushed ?? 0) > 0 && !facts?.onlyStartCommit;
+}

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddonScript, AddonScriptLine, AddonScriptOutcome, ScriptJsonOutcome } from '../addonScript';
+import { addonDone, addonRemoveRefusal, scriptDone, scriptError } from './addonShOutput';
 import { localStackFiles } from '../../stackHost/localStackHost';
 import type { StackFiles } from '../../stackHost/types';
 
@@ -44,6 +45,13 @@ import type { StackFiles } from '../../stackHost/types';
 // From stack 0.3.16 (main 770e34a, scripts/vault.sh cmd_status): status --json ends with one more
 // line, `{"signer":"<state>"}` (`ready`, `busy`, `sandbox_unavailable`, or `down` while the broker
 // isn't running or doesn't answer). `signer` set on the fake turns that line on.
+//
+// From stack 0.3.21 (tag 3690a8a, scripts/vault.sh cmd_status/cmd_sync/cmd_requests,
+// scripts/lib/json-lines.sh): every --json reply is one done line. status prints
+// `{"phase":"done","accounts":[rows],"signer":"<state>"}` (signer `down` while the broker is down);
+// requests and sync put the broker's reply members on the done line. A broker that isn't running
+// is the error line `{"phase":"error","error":"broker_down","step":null,"message","logTail":[]}`,
+// exit 4 (jl_exit_code). `jsonLines` set on the fake turns that protocol on.
 
 export interface FakeAccount {
   mode: 'cloud' | 'selfhosted' | 'local';
@@ -79,6 +87,8 @@ export interface BitwardenFakeStack {
   syncRecent: boolean;
   /** Stack 0.3.16's signer state while the broker answers; null for an older stack (no line). */
   signer: 'ready' | 'busy' | 'sandbox_unavailable' | null;
+  /** Stack 0.3.21's host script protocol: one done line per reply, named error lines, exit 4. */
+  jsonLines: boolean;
   run(script: AddonScript, args: string[], options?: { input?: Record<string, unknown>; onLine?: (line: AddonScriptLine) => void }): Promise<AddonScriptOutcome>;
   runJson(script: AddonScript, args: string[]): Promise<ScriptJsonOutcome>;
   /** `docker compose up -d --no-deps bitwarden-broker`: starts the broker, which locks manual accounts. */
@@ -96,20 +106,6 @@ export interface BitwardenFakeStack {
 const STORE_SLUG = /^[a-z][a-z0-9-]{0,30}$/;
 const SLUG = /^[a-z0-9-]+$/;
 
-const done = (fields: Record<string, unknown> = {}, lines: AddonScriptLine[] = []): AddonScriptOutcome => ({
-  kind: 'done',
-  done: { phase: 'done', ...fields },
-  lines,
-});
-const error = (name: string, message: string, extra: { retryAfter?: number; step?: string } = {}): AddonScriptOutcome => ({
-  kind: 'error',
-  error: name,
-  message,
-  step: extra.step ?? null,
-  logTail: [],
-  lines: [],
-  ...(extra.retryAfter ? { retryAfter: extra.retryAfter } : {}),
-});
 const json = (code: number, objects: Record<string, unknown>[] = [], logTail: string[] = []): ScriptJsonOutcome => ({ code, objects, logTail });
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -142,30 +138,30 @@ export function createBitwardenFakeStack(): BitwardenFakeStack {
   const lockedSentence = (locked: string[]) => (locked.length ? ` The broker restart locked ${locked.join(', ')}; unlock them again.` : '');
 
   function connect(slug: string, input: Record<string, unknown> = {}, force = false): AddonScriptOutcome {
-    if (!STORE_SLUG.test(slug)) return error('bad_input', `--instance ${slug} is not a valid name`);
-    if (storeHas(slug) && !force) return error('exists', `bitwarden instance ${slug} exists`);
+    if (!STORE_SLUG.test(slug)) return scriptError('bad_input', `--instance ${slug} is not a valid name`);
+    if (storeHas(slug) && !force) return scriptError('exists', `bitwarden instance ${slug} exists`);
     // --force on a stored slug runs the hook with --replace; on an unknown slug it is a plain connect.
     const replacing = storeHas(slug);
     // vault.sh add --json
-    if (slug === 'local') return error('bad_input', 'the slug local belongs to make vault-init', { step: 'check' });
+    if (slug === 'local') return scriptError('bad_input', 'the slug local belongs to make vault-init', { step: 'check' });
     const mode = str(input.mode);
     const url = str(input.url);
     const region = str(input.region);
     const scope = str(input.scope) || 'folder:Agent';
     const unlock = str(input.unlock) || 'manual';
-    if (mode === 'cloud' && (url || !['', 'us', 'eu'].includes(region))) return error('bad_input', 'cloud takes a region, not a url', { step: 'check' });
+    if (mode === 'cloud' && (url || !['', 'us', 'eu'].includes(region))) return scriptError('bad_input', 'cloud takes a region, not a url', { step: 'check' });
     if (mode === 'selfhosted' && (region || !/^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?(\/[^\s?#]*)?$/.test(url))) {
-      return error('bad_input', 'selfhosted needs an https url', { step: 'check' });
+      return scriptError('bad_input', 'selfhosted needs an https url', { step: 'check' });
     }
-    if (mode !== 'cloud' && mode !== 'selfhosted') return error('bad_input', 'mode must be cloud or selfhosted', { step: 'check' });
+    if (mode !== 'cloud' && mode !== 'selfhosted') return scriptError('bad_input', 'mode must be cloud or selfhosted', { step: 'check' });
     if (scope === 'all' || !/^(folder:\S(.*\S)?|collection:[A-Za-z0-9][A-Za-z0-9-]{0,63})$/.test(scope)) {
-      return error('bad_input', 'scope must be folder:NAME or collection:ID', { step: 'check' });
+      return scriptError('bad_input', 'scope must be folder:NAME or collection:ID', { step: 'check' });
     }
-    if (unlock !== 'manual' && unlock !== 'stored') return error('bad_input', 'unlock must be stored or manual', { step: 'check' });
-    if (stack.accounts.has(slug) && !replacing) return error('exists', `${slug} already has an account file`, { step: 'check' });
-    if (!/^\S+$/.test(str(input.client_id)) || !str(input.client_secret)) return error('bad_input', 'client_id and client_secret are required', { step: 'check' });
-    if (unlock === 'stored' && !str(input.master_password)) return error('bad_input', 'stored unlock needs master_password', { step: 'check' });
-    if (!answers()) return error('broker_down', 'the Bitwarden broker is not running', { step: 'check' });
+    if (unlock !== 'manual' && unlock !== 'stored') return scriptError('bad_input', 'unlock must be stored or manual', { step: 'check' });
+    if (stack.accounts.has(slug) && !replacing) return scriptError('exists', `${slug} already has an account file`, { step: 'check' });
+    if (!/^\S+$/.test(str(input.client_id)) || !str(input.client_secret)) return scriptError('bad_input', 'client_id and client_secret are required', { step: 'check' });
+    if (unlock === 'stored' && !str(input.master_password)) return scriptError('bad_input', 'stored unlock needs master_password', { step: 'check' });
+    if (!answers()) return scriptError('broker_down', 'the Bitwarden broker is not running', { step: 'check' });
     const locked = restartBroker(slug);
     // The restart also locks the account being replaced, whether or not the new key signs in.
     const old = replacing ? stack.accounts.get(slug) : undefined;
@@ -174,7 +170,7 @@ export function createBitwardenFakeStack(): BitwardenFakeStack {
     stack.signIn = null;
     if (outcome) {
       const kept = replacing ? 'the previous account is back in place' : 'nothing was kept';
-      return error(outcome.error, `the broker reports ${slug} as ${outcome.error}; ${kept}`, { step: 'check', retryAfter: outcome.retryAfter });
+      return scriptError(outcome.error, `the broker reports ${slug} as ${outcome.error}; ${kept}`, { step: 'check', retryAfter: outcome.retryAfter });
     }
     stack.accounts.set(slug, {
       mode: mode as FakeAccount['mode'],
@@ -188,30 +184,26 @@ export function createBitwardenFakeStack(): BitwardenFakeStack {
     // `register`: the non-secret settings only.
     fs.writeFileSync(path.join(instances, `${slug}.json`), JSON.stringify({ mode, region, url, scope, unlock }));
     const message = (unlock === 'stored' ? `${slug} is signed in and unlocked.` : `${slug} is signed in and stays locked until you unlock it.`) + lockedSentence(locked);
-    return done({ id: 'bitwarden', action: 'connect', restart: [], mcp: [], account: slug, message, ...(replacing ? { replaced: true } : {}) });
+    return addonDone('bitwarden', 'connect', { account: slug, message, ...(replacing ? { replaced: true as const } : {}) });
   }
 
   function disconnect(slug: string): AddonScriptOutcome {
-    if (!STORE_SLUG.test(slug)) return error('bad_input', `--instance ${slug} is not a valid name`);
-    if (!storeHas(slug)) return error('not_found', `no bitwarden instance ${slug}`);
+    if (!STORE_SLUG.test(slug)) return scriptError('bad_input', `--instance ${slug} is not a valid name`);
+    if (!storeHas(slug)) return scriptError('not_found', `no bitwarden instance ${slug}`);
     const had = stack.accounts.delete(slug);
     const locked = stack.brokerUp ? restartBroker(slug) : [];
     fs.rmSync(path.join(instances, `${slug}.json`), { force: true });
     const prefix = had ? '' : `${slug} had no account file. `;
-    return done({
-      id: 'bitwarden',
-      action: 'disconnect',
-      restart: [],
-      mcp: [],
+    return addonDone('bitwarden', 'disconnect', {
       message: `${prefix}The API key still exists in Bitwarden; revoke it there (Settings > Security > Keys) if you are done with it.${lockedSentence(locked)}`,
     });
   }
 
   function manual(slug: string): FakeAccount | AddonScriptOutcome {
-    if (!SLUG.test(slug)) return error('bad_slug', `--slug ${slug} is not valid`);
+    if (!SLUG.test(slug)) return scriptError('bad_slug', `--slug ${slug} is not valid`);
     const account = stack.accounts.get(slug);
-    if (!account) return error('not_found', `no account ${slug}`);
-    if (account.unlock !== 'manual') return error('bad_input', `${slug} uses stored unlock; the broker unlocks it by itself`);
+    if (!account) return scriptError('not_found', `no account ${slug}`);
+    if (account.unlock !== 'manual') return scriptError('bad_input', `${slug} uses stored unlock; the broker unlocks it by itself`);
     return account;
   }
 
@@ -229,6 +221,7 @@ export function createBitwardenFakeStack(): BitwardenFakeStack {
     syncBusy: false,
     syncRecent: false,
     signer: null,
+    jsonLines: false,
 
     async run(script, args, options = {}) {
       stack.calls.push({ script, args, ...(options.input ? { input: options.input } : {}) });
@@ -244,15 +237,15 @@ export function createBitwardenFakeStack(): BitwardenFakeStack {
             ];
             lines.forEach((l) => options.onLine?.(l));
             stack.setEnabled(true);
-            return done({ id: 'bitwarden', action: 'enable', restart: [], mcp: [] }, lines);
+            return addonDone('bitwarden', 'enable', {}, lines);
           }
           case 'disable':
             stack.setEnabled(false);
-            return done({ id: 'bitwarden', action: 'disable', restart: [], mcp: [] });
+            return addonDone('bitwarden', 'disable');
           case 'remove':
-            if (stack.enabled()) return error('bad_input', 'turn bitwarden off before removing it');
+            if (stack.enabled()) return addonRemoveRefusal('bitwarden');
             fs.rmSync(path.join(dataRoot, 'addons', 'bitwarden'), { recursive: true, force: true });
-            return done({ id: 'bitwarden', action: 'remove', restart: [], mcp: [] });
+            return addonDone('bitwarden', 'remove');
           case 'connect':
             return connect(slug, options.input, args.includes('--force'));
           case 'disconnect':
@@ -264,15 +257,15 @@ export function createBitwardenFakeStack(): BitwardenFakeStack {
         if ('kind' in account) return account;
         if (command === 'unlock') {
           const password = str(options.input?.master_password);
-          if (!password) return error('bad_input', 'master_password is empty');
-          if (!answers()) return error('broker_down', 'the Bitwarden broker is not running');
-          if (password !== account.masterPassword) return error('login_refused', 'the master password was refused');
+          if (!password) return scriptError('bad_input', 'master_password is empty');
+          if (!answers()) return scriptError('broker_down', 'the Bitwarden broker is not running');
+          if (password !== account.masterPassword) return scriptError('login_refused', 'the master password was refused');
           account.state = 'unlocked';
-          return done();
+          return scriptDone();
         }
-        if (!answers()) return error('broker_down', 'the Bitwarden broker is not running');
+        if (!answers()) return scriptError('broker_down', 'the Bitwarden broker is not running');
         account.state = 'locked';
-        return done();
+        return scriptDone();
       }
       return { kind: 'exited', code: 1, logTail: [`fake: no ${script} ${args.join(' ')}`], lines: [] };
     },
@@ -280,7 +273,11 @@ export function createBitwardenFakeStack(): BitwardenFakeStack {
     async runJson(script, args) {
       stack.calls.push({ script, args });
       const [command] = args;
-      const down = () => json(1, [], ['[vault] ERROR: the Bitwarden broker is not running']);
+      const down = () =>
+        stack.jsonLines
+          ? json(4, [{ phase: 'error', error: 'broker_down', step: null, message: 'the Bitwarden broker is not running', logTail: [] }])
+          : json(1, [], ['[vault] ERROR: the Bitwarden broker is not running']);
+      const reply = (members: Record<string, unknown>) => json(0, [stack.jsonLines ? { phase: 'done', ...members } : members]);
       if (command === 'status') {
         const lines: Record<string, unknown>[] = [...stack.accounts.keys()].sort().map((slug) => {
           const a = stack.accounts.get(slug)!;
@@ -293,21 +290,22 @@ export function createBitwardenFakeStack(): BitwardenFakeStack {
         for (const { file, error } of stack.refused) {
           lines.push({ file, slug: error === 'bad_slug' ? null : file.replace(/\.json$/, ''), state: 'refused', error });
         }
+        if (stack.jsonLines) return reply({ accounts: lines, signer: answers() ? (stack.signer ?? 'ready') : 'down' });
         if (stack.signer) lines.push({ signer: answers() ? stack.signer : 'down' });
         return json(0, lines);
       }
       if (command === 'requests') {
         if (!answers()) return down();
-        return json(0, [{ pending: stack.pending.map((p) => ({ ...p, status: 'pending', done_at: null as number | null })), recent: [] }]);
+        return reply({ pending: stack.pending.map((p) => ({ ...p, status: 'pending', done_at: null as number | null })), recent: [] });
       }
       if (command === 'sync') {
         if (!answers()) return down();
-        if (stack.syncBusy) return json(0, [{ synced: false, reason: 'busy' }]);
-        if (stack.syncRecent) return json(0, [{ synced: lastSynced, reason: 'recent' }]);
+        if (stack.syncBusy) return reply({ synced: false, reason: 'busy' });
+        if (stack.syncRecent) return reply({ synced: lastSynced, reason: 'recent' });
         lastSynced = [...stack.accounts.entries()].filter(([, a]) => a.state === 'unlocked').map(([slug]) => slug);
         stack.pending = stack.pending.filter((p) => !(stack.granted.has(p.site) && lastSynced.includes(p.account)));
         stack.syncRecent = true;
-        return json(0, [{ synced: lastSynced }]);
+        return reply({ synced: lastSynced });
       }
       return json(1, [], [`fake: no ${script} ${args.join(' ')}`]);
     },

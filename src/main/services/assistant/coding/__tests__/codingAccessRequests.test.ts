@@ -12,6 +12,7 @@ import { resetCodingRemountQueueForTests } from '../codingGrants';
 import { addCodingGrantRecord, resetCodingGrantStoreForTests } from '../codingGrantStore';
 import {
   resetHermesProjectsStoreForTests,
+  listStoredHermesProjects,
   upsertStoredHermesProject,
 } from '../../hermes/hermesProjectStore';
 import { fakeCodingDeps, makeFolder, resetCodingDepsForTests } from './codingDeps';
@@ -173,6 +174,14 @@ describe('project folders and aliases (change request 0003 R2)', () => {
     expect(hostPathForAlias('/opt/projects/portfolio')).toBe(hub);
     expect(hostPathForAlias('/opt/projects/portfolio/web')).toBe(path.join(hub, 'web'));
     expect(hostPathForAlias('/opt/projects/other')).toBe('/opt/projects/other');
+  });
+
+  it('maps a moved project’s old /opt/projects path back to its folder (ADR 0080 §9)', () => {
+    const hub = addProject();
+    const [stored] = listStoredHermesProjects();
+    upsertStoredHermesProject({ ...stored, containerPath: hub, legacyContainerPath: '/opt/projects/portfolio' });
+    expect(hostPathForAlias('/opt/projects/portfolio/web')).toBe(path.join(hub, 'web'));
+    expect(hostPathForAlias(path.join(hub, 'web'))).toBe(path.join(hub, 'web'));
   });
 
   it('offers a project’s own folder as that project’s coding switch', () => {

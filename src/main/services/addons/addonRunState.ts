@@ -1,6 +1,7 @@
 import type { AddonId, AddonInstallSnapshot, AddonStep, AddonStepId } from '../../../shared/types/addons';
 import { canCancelAddonRun, cancelledSnapshot } from '../../../shared/types/addons';
 import { outcomeText, type AddonScriptOutcome } from './addonScript';
+import { errorText } from '../../../shared/utils/errorText';
 
 // The snapshot every add-on installer reports to the progress view: steps that start, finish and
 // fail, a failure that names its step and log, cancelling, and listeners. Twenty's installer
@@ -15,6 +16,23 @@ export class StepFailed extends Error {
   ) {
     super(message);
   }
+}
+
+const LOG_TAIL_LINES = 20;
+
+/** A compose rejection's output as lines, falling back to the error message. */
+export function errorLines(error: unknown): string[] {
+  const e = error as { stdout?: unknown; stderr?: unknown; message?: unknown };
+  const text = [e?.stderr, e?.stdout].filter((v) => typeof v === 'string' && v).join('\n');
+  const lines = (text || String(e?.message ?? error)).split(/\r?\n/).filter((l) => l.trim());
+  return lines.slice(-LOG_TAIL_LINES);
+}
+
+/** Only the stderr lines of a compose rejection, or `fallback` when it has none. */
+export function stderrLines(error: unknown, fallback: string): string[] {
+  const stderr = (error as { stderr?: unknown } | null)?.stderr;
+  const lines = typeof stderr === 'string' ? stderr.split(/\r?\n/).filter((l) => l.trim()) : [];
+  return lines.length ? lines.slice(-LOG_TAIL_LINES) : [fallback];
 }
 
 /** Thrown inside a run once the user has cancelled it. */
@@ -117,7 +135,7 @@ export function createAddonRunState(id: AddonId): AddonRunState {
       const failed =
         error instanceof StepFailed
           ? error
-          : new StepFailed(running ?? current.steps[0]!.id, error instanceof Error ? error.message : String(error), []);
+          : new StepFailed(running ?? current.steps[0]!.id, errorText(error), []);
       current = {
         ...current,
         steps: current.steps.map((s) =>

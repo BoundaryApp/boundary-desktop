@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { accountState, parseIndexerLog } from '../emailIndexLog';
+import type { EmailStatus } from '../emailStatus';
+
+const EMPTY = parseIndexerLog('');
 
 const pass = (at: string, extra: Record<string, unknown> = {}): string =>
   `${at} ${JSON.stringify({
@@ -102,12 +105,14 @@ describe('accountState', () => {
       state: 'waiting',
       detail: null,
       indexedAt: null,
+      messages: null,
     });
     const log = parseIndexerLog(pass('2026-11-11T14:00:00Z'));
     expect(accountState('work', host, null, log)).toEqual({
       state: 'indexed',
       detail: null,
       indexedAt: '2026-11-11T14:00:00Z',
+      messages: null,
     });
   });
 
@@ -134,6 +139,7 @@ describe('accountState', () => {
       state: 'left_out',
       detail: 'no mailboxes chosen yet',
       indexedAt: null,
+      messages: null,
     });
   });
 });
@@ -155,6 +161,7 @@ describe('accountState after a change', () => {
       state: 'waiting',
       detail: null,
       indexedAt: null,
+      messages: null,
     });
   });
 
@@ -177,6 +184,7 @@ describe('accountState after a change', () => {
       state: 'indexed',
       detail: null,
       indexedAt: '2026-11-11T14:03:00Z',
+      messages: null,
     });
   });
 
@@ -188,5 +196,57 @@ describe('accountState after a change', () => {
       [pass('2026-11-11T14:02:05Z', { failed: { work: 4 } }), '2026-11-11T14:17:05Z {"error":"1"}', pass('2026-11-11T14:32:05Z')].join('\n'),
     );
     expect(accountState('work', host, change, second)).toMatchObject({ state: 'indexed', indexedAt: '2026-11-11T14:32:05Z' });
+  });
+});
+
+describe('accountState with run email status', () => {
+  const host = 'imap.example.com';
+  const status = (over: Partial<EmailStatus> = {}): EmailStatus => ({
+    lastIndexed: '2026-11-11T14:00:00Z',
+    messages: 12,
+    accounts: { work: { messages: 9, failed: null }, home: { messages: 3, failed: null } },
+    skipped: {},
+    ...over,
+  });
+
+  it('takes counts, codes and skip reasons from status, not the log', () => {
+    const log = parseIndexerLog(pass('2026-11-11T13:00:00Z', { failed: { work: 4 } }));
+    expect(accountState('work', host, null, log, status())).toEqual({
+      state: 'indexed',
+      detail: null,
+      indexedAt: '2026-11-11T14:00:00Z',
+      messages: 9,
+    });
+    const failed = status({ accounts: { work: { messages: 9, failed: 4 }, home: { messages: 0, failed: 5 } } });
+    expect(accountState('work', host, null, EMPTY, failed).state).toBe('login_refused');
+    expect(accountState('home', host, null, EMPTY, failed)).toMatchObject({ state: 'unreachable', detail: host });
+    expect(accountState('work', host, null, EMPTY, status({ skipped: { work: 'no mailboxes chosen yet' } }))).toMatchObject({
+      state: 'left_out',
+      detail: 'no mailboxes chosen yet',
+    });
+  });
+
+  it('is waiting before the first pass and for an account status doesn’t list', () => {
+    expect(accountState('work', host, null, EMPTY, status({ lastIndexed: null })).state).toBe('waiting');
+    expect(accountState('other', host, null, EMPTY, status()).state).toBe('waiting');
+  });
+
+  it('a refused first pass shows with last_indexed null', () => {
+    const s = status({ lastIndexed: null, messages: 0, accounts: { work: { messages: 0, failed: 4 } } });
+    expect(accountState('work', host, null, EMPTY, s).state).toBe('login_refused');
+  });
+
+  it('after a change, waits for a pass line from a pass that started after it, even if every account failed', () => {
+    const change = { at: '2026-11-11T14:02:00Z', startedAfter: '' };
+    const failed = status({ lastIndexed: '2026-11-11T13:00:00Z', accounts: { work: { messages: 0, failed: 4 } } });
+    expect(accountState('work', host, change, parseIndexerLog(pass('2026-11-11T14:00:00Z')), failed).state).toBe('waiting');
+    const after = parseIndexerLog('2026-11-11T14:03:00Z {"in_scope": 0, "failed": {"work": 4}, "error": "4"}');
+    expect(accountState('work', host, change, after, failed).state).toBe('login_refused');
+  });
+
+  it('a skip reason applies at once after a change, since status renders the current settings', () => {
+    const change = { at: '2026-11-11T14:02:00Z', startedAfter: null as string | null };
+    const s = status({ skipped: { work: 'no mailboxes chosen yet' } });
+    expect(accountState('work', host, change, EMPTY, s).state).toBe('left_out');
   });
 });

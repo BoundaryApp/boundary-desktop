@@ -60,14 +60,12 @@ beforeEach(() => {
 });
 
 describe('desktop agent IPC (ADR 0058)', () => {
-  it('answers the page: drag, drop, corner, hide and show the window', async () => {
+  it('answers the page: drag, drop, hide and show the window', async () => {
     const button = await registerWithButton();
     await h.handlers['desktop-agent:drag']({}, { x: 500, y: 400 });
     expect(button.setBounds).toHaveBeenLastCalledWith({ x: 470, y: 370, width: 60, height: 60 });
     const spot = await h.handlers['desktop-agent:drop']({}, { x: 1000, y: 1390 });
     expect(spot).toMatchObject({ displayId: fakeDisplay.id, edge: 'bottom' });
-    await h.handlers['desktop-agent:corner']({}, 'Top left');
-    expect(config.get('desktopAgentSpot')).toEqual({ displayId: fakeDisplay.id, edge: 'top', along: 0 });
     await h.handlers['desktop-agent:set-hidden']({}, true);
     expect(button.hide).toHaveBeenCalled();
     expect(await h.handlers['desktop-agent:get']({})).toMatchObject({ hidden: true });
@@ -91,11 +89,10 @@ describe('desktop agent IPC (ADR 0058)', () => {
     expect(config.get('desktopAgentHidden')).toBe(true);
   });
 
-  it('refuses malformed drag and corner input', async () => {
+  it('refuses malformed drag and drop input', async () => {
     await registerWithButton();
-    await h.handlers['desktop-agent:corner']({}, 'Middle');
-    expect(config.get('desktopAgentSpot')).toBeUndefined();
     expect(await h.handlers['desktop-agent:drop']({}, { x: 'a' })).toBeNull();
     expect(await h.handlers['desktop-agent:drag']({}, null)).toBeUndefined();
+    expect(config.get('desktopAgentSpot')).toBeUndefined();
   });
 });

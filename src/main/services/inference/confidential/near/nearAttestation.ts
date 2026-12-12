@@ -220,6 +220,48 @@ async function verifyNrasReply(
 }
 
 /**
+ * A TDX quote through Intel's DCAP verification, accepted only with TCB status UpToDate or
+ * OutOfDate and outside debug mode. A quote Intel rejects fails as `quote`; the other failures
+ * carry the quote's TCB status, for the log. Throws when the service can't be reached or the
+ * signal aborts.
+ */
+export async function checkedQuote(
+  quoteHex: string,
+  deps: NearVerifierDeps,
+  signal: AbortSignal,
+): Promise<{ ok: true; quote: NearQuoteResult } | { ok: false; detail: 'quote' } | { ok: false; detail: 'tcb-status' | 'debug'; tcbStatus: string }> {
+  let quote: NearQuoteResult;
+  try {
+    quote = await deps.verifyQuote(quoteHex, signal);
+  } catch (err) {
+    if (err instanceof QuoteRejected) return { ok: false, detail: 'quote' };
+    throw err;
+  }
+  if (!ACCEPTED_TCB.has(quote.status)) return { ok: false, detail: 'tcb-status', tcbStatus: quote.status };
+  if (quote.debug) return { ok: false, detail: 'debug', tcbStatus: quote.status };
+  return { ok: true, quote };
+}
+
+/**
+ * The GPU evidence's check: its nonce must be ours before NRAS is asked, and NRAS's verdict must
+ * pass for our nonce. The failure's detail, or null when it passes. Throws when NRAS or NVIDIA's
+ * keys can't be reached or the signal aborts.
+ */
+export async function checkGpu(
+  gpuPayload: unknown,
+  nonceHex: string,
+  deps: NearVerifierDeps,
+  signal: AbortSignal,
+): Promise<'gpu-nonce' | 'gpu-verdict' | null> {
+  const gpuNonce = isRecord(gpuPayload) ? gpuPayload.nonce : undefined;
+  if (typeof gpuNonce !== 'string' || gpuNonce.toLowerCase() !== nonceHex.toLowerCase()) return 'gpu-nonce';
+  const gpu = await deps.verifyGpu(gpuPayload, signal);
+  if (gpu.verdict !== true) return 'gpu-verdict';
+  if (gpu.nonce.toLowerCase() !== nonceHex.toLowerCase()) return 'gpu-nonce';
+  return null;
+}
+
+/**
  * Verifies one entry of a report's `model_attestations` against `nonceHex`, the 32-byte nonce
  * the report was requested with. Returns the model's Ed25519 key only when every check passes.
  */
@@ -234,16 +276,10 @@ export async function verifyModelAttestation(
   if (!evidence || !KEY_HEX.test(nonceHex)) return { ok: false, detail: 'bad-shape' };
   if (evidence.signingAlgo !== 'ed25519') return { ok: false, detail: 'algo' };
 
-  let quote: NearQuoteResult;
-  try {
-    quote = await deps.verifyQuote(evidence.quoteHex, signal);
-  } catch (err) {
-    if (err instanceof QuoteRejected) return { ok: false, detail: 'quote' };
-    throw err;
-  }
+  const checked = await checkedQuote(evidence.quoteHex, deps, signal);
+  if (checked.ok === false) return checked;
+  const quote = checked.quote;
   const failed = (detail: NearAttestationDetail): NearAttestationResult => ({ ok: false, detail, tcbStatus: quote.status });
-  if (!ACCEPTED_TCB.has(quote.status)) return failed('tcb-status');
-  if (quote.debug) return failed('debug');
 
   const modelKey = hexToBytes(evidence.modelKeyHex);
   const nonce = hexToBytes(nonceHex);
@@ -258,13 +294,8 @@ export async function verifyModelAttestation(
   if (!bytesEqual(quote.mrConfigId, expectedMrConfig)) return failed('mrconfig');
   if (!replaysToRtmr3(evidence.eventLog, quote.rtmr3, composeHash)) return failed('rtmr3');
 
-  const gpuNonce = isRecord(evidence.gpuPayload) ? evidence.gpuPayload.nonce : undefined;
-  if (typeof gpuNonce !== 'string' || gpuNonce.toLowerCase() !== nonceHex.toLowerCase()) {
-    return failed('gpu-nonce');
-  }
-  const gpu = await deps.verifyGpu(evidence.gpuPayload, signal);
-  if (gpu.verdict !== true) return failed('gpu-verdict');
-  if (gpu.nonce.toLowerCase() !== nonceHex.toLowerCase()) return failed('gpu-nonce');
+  const gpuFailure = await checkGpu(evidence.gpuPayload, nonceHex, deps, signal);
+  if (gpuFailure !== null) return failed(gpuFailure);
 
   return {
     ok: true,
@@ -392,7 +423,8 @@ function dstackEventDigest(entry: EventLogEntry): Uint8Array {
   return sha384(concatBytes(eventType, colon, utf8ToBytes(entry.event), colon, entry.payload));
 }
 
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+/** Whether two byte arrays are equal, compared in constant time for equal lengths. */
+export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i += 1) diff |= a[i] ^ b[i];

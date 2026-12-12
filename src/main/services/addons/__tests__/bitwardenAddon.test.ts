@@ -564,6 +564,73 @@ describe('sync', () => {
   });
 });
 
+describe('stack 0.3.21 json lines', () => {
+  beforeEach(() => {
+    stack.jsonLines = true;
+  });
+
+  it('reads the accounts and signer from the one done line, refused rows included', async () => {
+    stack.setEnabled(true);
+    stack.signer = 'busy';
+    stack.addTerminalAccount('old', {});
+    stack.refused.push({ file: 'Bad Name.json', error: 'bad_slug' });
+    const listed = await service.refresh();
+    expect(listed.accounts.map((a) => [a.slug, a.state, a.error])).toEqual([
+      ['old', 'locked', null],
+      [null, 'refused', 'bad_slug'],
+    ]);
+    expect(logs.find((l) => l.message === 'status')?.data).toMatchObject({ accounts: 2, signer: 'busy' });
+  });
+
+  it('reads broker_down from the error line, which exits 4, for requests and sync', async () => {
+    stack.setEnabled(true);
+    stack.addTerminalAccount('home', {});
+    stack.brokerUp = false;
+    const down = await service.refresh({ repair: false });
+    expect(down.accounts.map((a) => [a.state, a.error])).toEqual([['offline', 'broker_down']]);
+    expect(down.requestsError).toBe('broker_down');
+    expect(await service.sync()).toEqual({ ok: false, error: 'broker_down', message: 'the Bitwarden broker is not running' });
+  });
+
+  it('reads requests and sync replies from the done line', async () => {
+    stack.setEnabled(true);
+    await service.connect(home({ unlock: 'stored', masterPassword: MASTER }));
+    stack.pending.push({ request_id: 'a1b2', account: 'home', site: 'example.com', reason: '', created: 1 });
+    expect((await service.refresh()).requests.map((r) => r.requestId)).toEqual(['a1b2']);
+    stack.granted.add('example.com');
+    expect(await service.sync()).toEqual({ ok: true, synced: ['home'], recent: false });
+    expect((await service.overview()).requests).toEqual([]);
+    stack.syncRecent = false;
+    stack.syncBusy = true;
+    expect(await service.sync()).toMatchObject({ ok: false, error: 'busy' });
+  });
+
+  it('repairs when a status read fails with a broker_down error line', async () => {
+    stack.setEnabled(true);
+    let failing = true;
+    let starts = 0;
+    const real = stack.runJson.bind(stack);
+    service = createBitwardenService({
+      files: stack.files,
+      run: (script, args, options) => stack.run(script, args, options),
+      runJson: async (script, args) =>
+        failing && args[0] === 'status'
+          ? { code: 4, objects: [{ phase: 'error', error: 'broker_down', step: null, message: 'not running', logTail: [] }], logTail: [] }
+          : real(script, args),
+      exclusive: (work) => work(),
+      ensureFolders: async () => undefined,
+      log: (message, data) => logs.push({ message, data }),
+      startBroker: async () => {
+        starts += 1;
+        failing = false;
+      },
+    });
+    const overview = await service.refresh();
+    expect(starts).toBe(1);
+    expect(overview.statusError).toBeNull();
+  });
+});
+
 describe('parsing', () => {
   it('reads an unknown state as unknown, and a rate limit’s wait', () => {
     expect(accountFromStatus({ slug: 'a', state: 'weird' }, new Set()).state).toBe('unknown');

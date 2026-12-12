@@ -15,12 +15,15 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  │    │              └── 0033 Inference chains and a host-side router (amends 0016 §4)
  │    │                   ├── 0035 Turn admission and a model gate in the router (proposed, would amend 0033 §5–6)
  │    │                   ├── 0047 Confidential providers in pools, routed by expected cost (proposed, would amend 0033 §2, §4–7)
+ │    │                   │    └── 0081 Boundary zones: who could read each route out of a chat
  │    │                   └── 0074 A slot for each catalog provider (proposed, would amend 0015 §1, 0033 §1, §4)
  │    ├── 0003 Workbench chrome (A + B affordances + light theme)
  │    │    ├── 0013 Project sources inspector (H + I)
-    │    │    └── 0028 Coding folders (L)
+ │    │    │    ├── 0028 Coding folders (L)
+ │    │    │    └── 0080 Folder projects appear to the agent at their own path (amends 0013, 0028 §3, 0067)
  │    │    ├── 0014 Tabbed inspector (J)
- │    │    │    └── 0069 Inspector starts closed (proposed, amends 0014)
+ │    │    │    ├── 0069 Inspector starts closed (proposed, amends 0014)
+ │    │    │    └── 0078 Files in the Project tab, no Session tab (amends 0013 §3, 0014 §1–2, §4, 0069 §6)
  │    │    ├── 0020 Centered transcript column
  │    │    │    ├── 0021 Right-aligned user turns and message hover rows
  │    │    │    └── 0030 Hermes's board is a view of Tasks
@@ -42,6 +45,7 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  │    ├── 0008 Multi-agent channels, membership, and mention-wake
  │    │    ├── 0009 Channel default is post
  │    │    └── 0010 Durable attribution and room lifecycle
+ │    │         └── 0075 Agent souls belong to the person; the app's rules move to a pinned skill (amends 0008 §7, 0010 §4, §6)
  │    ├── 0023 Chat types: Hermes home, one-thread DMs, side chats, Mentions (supersedes 0007 §1–3)
  │    ├── 0024 Chats belong to projects (amends 0003, 0017 §3, 0023)
  │    │    ├── 0025 WebUI chats are filed by their workspace (amends 0024 §9)
@@ -53,7 +57,9 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  ├── 0027 A host bridge gives Hermes the host's browser and capabilities
  │    ├── 0040 Developer-only agent access to app state
  │    ├── 0045 The Mac's calendars reach agents through the host bridge (proposed)
- │    └── 0065 The browser relay has a second client for the credential backend (proposed, amends 0027)
+ │    ├── 0065 The browser relay has a second client for the credential backend (proposed, amends 0027)
+ │    └── 0077 The agent can act anywhere on the host; Boundary sets friction by consequence (amends 0027 §7)
+ │         └── 0079 `host_run` on Windows: a low-integrity, write-restricted token (amends 0077 §5–7 on Windows; not built)
  ├── 0031 Checks on the stack contract and on drift
  │    ├── 0062 The stack runs on a stack host, local or reached over SSH (proposed)
  │    │    └── 0073 Folders on a remote stack: file tools for sources, a synced copy for coding (proposed)
@@ -67,6 +73,7 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
       ├── 0038 Changing Circle operations after release
       ├── 0048 Sharing a service with a Circle (proposed)
       │     └── 0072 Sharing a connected instance with a Circle (proposed, would amend 0048 §5, §10, §12)
+      │           └── 0076 Any add-on with a share block can be shared with a Circle (proposed, would amend 0072 §6, §8)
       ├── 0049 Shared folders: a folder replicated to every member of a Circle (proposed)
       └── 0042 Circle chats: channels in the Circle's log at format 2, each Circle a place in the chat (proposed)
           ├── 0043 Circles live in the chat, models live in Inference (proposed)
@@ -156,6 +163,13 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
 | [0072](0072-sharing-connected-instances.md) | Proposed · would amend 0048 §5, §10, §12 | Sharing a connected instance with a Circle |
 | [0073](0073-folders-on-a-remote-stack.md) | Proposed | Folders on a remote stack: file tools for sources, a synced copy for coding |
 | [0074](0074-a-slot-for-each-catalog-provider.md) | Proposed · would amend 0015 §1, 0033 §1, §4 | A slot for each catalog provider |
+| [0075](0075-agent-souls-and-the-app-rules-skill.md) | Accepted · amends 0008 §7, 0010 §4, §6 | Agent souls belong to the person; the app's rules move to a pinned skill |
+| [0076](0076-any-shareable-add-on.md) | Proposed · would amend 0072 §6, §8 | Any add-on with a share block can be shared with a Circle |
+| [0077](0077-host-access-by-consequence.md) | Accepted · amends 0027 §7 | The agent can act anywhere on the host; Boundary sets friction by consequence |
+| [0078](0078-files-in-the-project-tab.md) | Accepted · amends 0013 §3, 0014 §1–2, §4, 0069 §6 | Files in the Project tab, and no Session tab |
+| [0079](0079-host-run-on-windows.md) | Accepted · amends 0077 §5–7 on Windows | `host_run` on Windows: a low-integrity, write-restricted token |
+| [0080](0080-folder-projects-at-their-own-path.md) | Accepted · amends 0013, 0028 §3, 0067 | Folder projects appear to the agent at their own path |
+| [0081](0081-boundary-zones.md) | Accepted | Boundary zones: who could read each route out of a chat |
 
 ## Host bridge research
 
@@ -184,6 +198,7 @@ These mocks are the visual record of the chat ADRs.
 | [10-inspector.html](../chat-ux-study/10-inspector.html) | Living chrome spec for 0014 (tabs, quieter copy, contrast) |
 | [phase-2.md](../chat-ux-study/phase-2.md) | Phase 2 remount shipped; leftover forbidden list |
 | [01-closed-by-default.html](../inspector-ux-study/01-closed-by-default.html) | Click-through for 0069 (closed by default, toggle, warnings, narrow overlay) |
+| [01-files-in-project-tab.html](../project-tab-ux-study/01-files-in-project-tab.html) | Click-through for 0078 (Recent, one-level browser, search, in-panel preview, no Session tab) |
 
 ## Resources reference mocks
 

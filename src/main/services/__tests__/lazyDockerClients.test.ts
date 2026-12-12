@@ -9,10 +9,9 @@ describe('lazy dockerode clients', () => {
   it('does not construct Docker when dockerService is imported', async () => {
     const DockerMock = vi.fn();
     vi.doMock('dockerode', () => ({ default: DockerMock }));
-    vi.doMock('../containerRuntime', () => ({
+    vi.doMock('../containerRuntime/resolveContainerRuntime', () => ({
       getContainerRuntime: vi.fn(),
-      dockerodeOptionsFromApiEndpoint: vi.fn(),
-      runCompose: vi.fn(),
+      runtimeGeneration: () => 0,
     }));
 
     await import('../dockerService');
@@ -33,7 +32,8 @@ describe('lazy dockerode clients', () => {
       };
     });
     vi.doMock('dockerode', () => ({ default: DockerMock }));
-    vi.doMock('../containerRuntime', () => ({
+    vi.doMock('../containerRuntime/resolveContainerRuntime', () => ({
+      runtimeGeneration: () => 0,
       getContainerRuntime: vi.fn().mockResolvedValue({
         kind: 'docker',
         origin: 'system',
@@ -43,10 +43,6 @@ describe('lazy dockerode clients', () => {
         apiEndpoint: 'unix:///var/run/docker.sock',
         version: { cli: '27', compose: '2' },
       }),
-      dockerodeOptionsFromApiEndpoint: vi.fn().mockReturnValue({
-        socketPath: '/var/run/docker.sock',
-      }),
-      runCompose: vi.fn(),
     }));
 
     const { dockerService } = await import('../dockerService');

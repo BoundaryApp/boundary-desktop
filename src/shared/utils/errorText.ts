@@ -1,6 +1,11 @@
-/** The message of a thrown value, for showing to the user or logging where content is allowed. */
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+/**
+ * The message of a thrown value, for showing to the user or logging where content is allowed.
+ * With `fallback`, a value that isn't an Error, or an Error with an empty message, gives the
+ * fallback instead of `String(error)`.
+ */
+export function errorText(error: unknown, fallback?: string): string {
+  if (fallback === undefined) return error instanceof Error ? error.message : String(error);
+  return error instanceof Error && error.message ? error.message : fallback;
 }
 
 /**

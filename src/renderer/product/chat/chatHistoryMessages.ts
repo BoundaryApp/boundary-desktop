@@ -33,6 +33,7 @@ export function toThreadMessage(m: HermesChatMessage, index: number): ThreadMess
         rowId: m.rowId ?? null,
         ...(m.files && m.files.length > 0 ? { files: m.files } : {}),
         ...(m.tasksFiled && m.tasksFiled.length > 0 ? { tasksFiled: m.tasksFiled } : {}),
+        ...(m.crossings && m.crossings.length > 0 ? { crossings: m.crossings } : {}),
         ...(m.toolCount != null ? { toolCount: m.toolCount } : {}),
         ...(m.ending ? { ending: m.ending } : {}),
         ...(m.writingVoiceName ? { writingVoiceName: m.writingVoiceName } : {}),

@@ -14,6 +14,7 @@ import {
   createHermesChatModelAdapter,
   DIVERGED_MESSAGE,
   type InferenceSendHandlers,
+  startFailureOutcome,
 } from '../hermesChatModelAdapter';
 import { ServerPath } from '../serverPath';
 import { isOwnedRunningTurn } from '../runningTurns';
@@ -714,6 +715,39 @@ describe('createHermesChatModelAdapter server path', () => {
     // Three distinct tools ran in this turn (the other request's call does not count).
     expect(updates.at(-1)?.metadata?.custom?.toolCount).toBe(3);
   });
+
+  it('records what the turn sent outside, with the host from tool.start when tool.complete has no args', async () => {
+    const tools: Array<(e: HermesChatToolEvent) => void> = [];
+    onChatTool.mockImplementation((cb) => {
+      tools.push(cb);
+      return () => undefined;
+    });
+    onChatEnd.mockImplementation((cb) => {
+      queueMicrotask(() => {
+        const send = (event: Omit<HermesChatToolEvent, 'requestId'>, requestId = 'req-cross') =>
+          tools.forEach((t) => t({ requestId, ...event }));
+        send({ toolId: 'g1', name: 'web_search', status: 'generating' });
+        send({ toolId: 't1', name: 'mcp__searxng__web_url_read', status: 'running', args: { url: 'https://example.com/a' } });
+        send({ toolId: 't1', name: 'mcp__searxng__web_url_read', status: 'done' });
+        send({ toolId: 't2', name: 'read_file', status: 'done', args: { path: 'a.md' } });
+        send({ toolId: 't3', name: 'web_search', status: 'done', args: { query: 'other' } }, 'req-other');
+        cb({ requestId: 'req-cross' });
+      });
+      return () => undefined;
+    });
+    useRequestId('req-cross');
+    startChat.mockResolvedValueOnce({ success: true, requestId: 'req-cross', sessionId: 's1' });
+    const adapter = createHermesChatModelAdapter(() => 's1');
+    const updates: Array<{ metadata?: { custom?: Record<string, unknown> } }> = [];
+    for await (const update of run(adapter, [user('u1', 'read it')], 'a1') as AsyncGenerator<
+      (typeof updates)[number]
+    >) {
+      updates.push(update);
+    }
+    expect(updates.at(-1)?.metadata?.custom?.crossings).toEqual([
+      { kind: 'page-read', zone: 'outside', count: 1, hosts: ['example.com'] },
+    ]);
+  });
 });
 
 describe('createHermesChatModelAdapter Continue (run control)', () => {
@@ -880,5 +914,238 @@ describe('filed task cards from live tool results (new-C-1)', () => {
       result: '{"ok": true, "task_id": "t_9"}',
     });
     expect(filed).toEqual([{ title: 'T', assignee: null, taskId: 't_9' }]);
+  });
+});
+
+describe('createHermesChatModelAdapter start failures and stream ends', () => {
+  const hi = [{ id: 'u1', role: 'user', content: [{ type: 'text', text: 'Hi' }] } as never];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  /** Listeners that record their unsubscribes and let the test fire events. */
+  function listeners() {
+    const cbs: {
+      chunk?: (e: { requestId: string; delta: string }) => void;
+      end?: (e: { requestId: string; noReply?: unknown; endedAt?: number }) => void;
+      error?: (e: { requestId: string; error: string }) => void;
+    } = {};
+    const unsubs = { chunk: vi.fn(), end: vi.fn(), error: vi.fn() };
+    onChatChunk.mockImplementation((cb) => {
+      cbs.chunk = cb;
+      return unsubs.chunk;
+    });
+    onChatEnd.mockImplementation((cb) => {
+      cbs.end = cb as never;
+      return unsubs.end;
+    });
+    onChatError.mockImplementation((cb) => {
+      cbs.error = cb;
+      return unsubs.error;
+    });
+    return { cbs, unsubs };
+  }
+
+  async function collect(gen: AsyncGenerator<ChatModelRunResult, void>) {
+    const yields: ChatModelRunResult[] = [];
+    let thrown: unknown = null;
+    try {
+      for await (const y of gen) yields.push(y);
+    } catch (err) {
+      thrown = err;
+    }
+    return { yields, thrown };
+  }
+
+  it('rethrows a startChat that throws, after it stops listening and settles the path', async () => {
+    const { unsubs } = listeners();
+    useRequestId('req-throw');
+    startChat.mockRejectedValue(new Error('ipc gone'));
+    const path = new ServerPath();
+    const adapter = createHermesChatModelAdapter(() => 's1', { getServerPath: () => path });
+    const { yields, thrown } = await collect(
+      runTurn(adapter, { messages: hi, abortSignal: new AbortController().signal, unstable_assistantMessageId: 'a1' })
+    );
+    expect(yields).toEqual([]);
+    expect((thrown as Error).message).toBe('ipc gone');
+    expect(unsubs.chunk).toHaveBeenCalled();
+    expect(unsubs.end).toHaveBeenCalled();
+    expect(isOwnedRunningTurn('req-throw')).toBe(false);
+    expect(path.messageIds()).toEqual(['u1', 'a1']);
+  });
+
+  it("throws main's error for a start failure it has no note for, and still resolves the session", async () => {
+    listeners();
+    useRequestId('req-generic');
+    startChat.mockResolvedValue({
+      success: false,
+      requestId: 'req-generic',
+      sessionId: 'kept',
+      storedSessionId: 'stored',
+      errorCode: 'rewind-unsupported',
+      error: 'cannot rewind',
+    });
+    const path = new ServerPath();
+    const onResolved = vi.fn();
+    const adapter = createHermesChatModelAdapter(() => null, {
+      getServerPath: () => path,
+      onSessionResolved: onResolved,
+    });
+    const { yields, thrown } = await collect(
+      runTurn(adapter, { messages: hi, abortSignal: new AbortController().signal })
+    );
+    expect(yields).toEqual([]);
+    expect((thrown as Error).message).toBe('cannot rewind');
+    expect(onResolved).toHaveBeenCalledWith('kept', 'stored');
+    expect(path.canRewind()).toBe(false);
+    expect(isOwnedRunningTurn('req-generic')).toBe(false);
+  });
+
+  it('throws a generic message when a failed start gives no error', async () => {
+    listeners();
+    useRequestId('req-bare');
+    startChat.mockResolvedValue({ success: false, requestId: 'req-bare' });
+    const { thrown } = await collect(
+      runTurn(createHermesChatModelAdapter(() => 's1'), { messages: hi, abortSignal: new AbortController().signal })
+    );
+    expect((thrown as Error).message).toBe('Failed to start chat');
+  });
+
+  it('names the provider in the note when a provider is unreachable', async () => {
+    listeners();
+    useRequestId('req-provider');
+    startChat.mockResolvedValue({
+      success: false,
+      requestId: 'req-provider',
+      errorCode: 'provider-unreachable',
+      error: 'down',
+      provider: 'openrouter',
+    });
+    const { yields, thrown } = await collect(
+      runTurn(createHermesChatModelAdapter(() => 's1'), { messages: hi, abortSignal: new AbortController().signal })
+    );
+    expect(thrown).toBeNull();
+    expect(yields).toEqual([
+      {
+        content: [{ type: 'text', text: '' }],
+        metadata: { custom: { noReply: { reason: 'unreachable', error: 'down', provider: 'openrouter' } } },
+      },
+    ]);
+  });
+
+  it('streams text, then throws the error event and settles the streamed text', async () => {
+    const { cbs, unsubs } = listeners();
+    useRequestId('req-err');
+    startChat.mockResolvedValue({ success: true, requestId: 'req-err', sessionId: 's1' });
+    const path = new ServerPath();
+    const adapter = createHermesChatModelAdapter(() => 's1', { getServerPath: () => path });
+    const pending = collect(
+      runTurn(adapter, { messages: hi, abortSignal: new AbortController().signal, unstable_assistantMessageId: 'a1' })
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    cbs.chunk?.({ requestId: 'req-other', delta: 'not mine' });
+    cbs.chunk?.({ requestId: 'req-err', delta: 'Half' });
+    await Promise.resolve();
+    cbs.error?.({ requestId: 'req-err', error: 'model crashed' });
+    const { yields, thrown } = await pending;
+    expect(yields).toEqual([{ content: [{ type: 'text', text: 'Half' }], metadata: { custom: {} } }]);
+    expect((thrown as Error).message).toBe('model crashed');
+    expect(unsubs.error).toHaveBeenCalled();
+    expect(path.messageIds()).toEqual(['u1', 'a1']);
+  });
+
+  it('puts a quiet turn’s no-reply on the final reply, and drops it when text arrived', async () => {
+    async function endWith(delta: string | null) {
+      const { cbs } = listeners();
+      useRequestId('req-quiet');
+      startChat.mockResolvedValue({ success: true, requestId: 'req-quiet', sessionId: 's1' });
+      const pending = collect(
+        runTurn(createHermesChatModelAdapter(() => 's1'), { messages: hi, abortSignal: new AbortController().signal })
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      if (delta !== null) cbs.chunk?.({ requestId: 'req-quiet', delta });
+      await Promise.resolve();
+      cbs.end?.({ requestId: 'req-quiet', noReply: { reason: 'timeout' }, endedAt: 42 });
+      return (await pending).yields.at(-1);
+    }
+    expect(await endWith(null)).toEqual({
+      content: [{ type: 'text', text: '' }],
+      metadata: { custom: { toolCount: 0, noReply: { reason: 'timeout' } } },
+    });
+    expect(await endWith('  ')).toEqual({
+      content: [{ type: 'text', text: '  ' }],
+      metadata: { custom: { toolCount: 0, noReply: { reason: 'timeout' } } },
+    });
+    expect(await endWith('Hi there')).toEqual({
+      content: [{ type: 'text', text: 'Hi there' }],
+      metadata: { custom: { toolCount: 0, turnEndedAt: 42 } },
+    });
+  });
+
+  it('cancels the turn when Stop lands while startChat is in flight', async () => {
+    const { unsubs } = listeners();
+    useRequestId('req-early-stop');
+    const abort = new AbortController();
+    startChat.mockImplementation(async () => {
+      abort.abort();
+      return { success: true, requestId: 'req-early-stop', sessionId: 's1' };
+    });
+    cancelChat.mockResolvedValue({ success: true });
+    const { yields, thrown } = await collect(
+      runTurn(createHermesChatModelAdapter(() => 's1'), { messages: hi, abortSignal: abort.signal })
+    );
+    expect(thrown).toBeNull();
+    expect(yields).toEqual([]);
+    expect(cancelChat).toHaveBeenCalledWith({ requestId: 'req-early-stop', reason: 'stopped', via: 'stop' });
+    expect(unsubs.chunk).toHaveBeenCalled();
+  });
+});
+
+describe('startFailureOutcome', () => {
+  const note = (error: string, provider?: string) => ({
+    content: [{ type: 'text', text: '' }],
+    metadata: { custom: { noReply: { reason: 'unreachable', error, ...(provider ? { provider } : {}) } } },
+  });
+
+  it('tells the chat about an unreachable local model, with a note only when shared is out too', () => {
+    expect(startFailureOutcome({ success: false, requestId: 'r', errorCode: 'local-unreachable', error: 'off' })).toEqual({
+      effect: 'local-unreachable',
+      note: null,
+      error: null,
+    });
+    expect(
+      startFailureOutcome({ success: false, requestId: 'r', errorCode: 'local-unreachable', sharedUnavailable: true, error: 'off' })
+    ).toEqual({ effect: 'local-unreachable', note: note('off'), error: null });
+  });
+
+  it('notes an unreachable provider or a model that would not apply', () => {
+    expect(
+      startFailureOutcome({ success: false, requestId: 'r', errorCode: 'provider-unreachable', error: 'down', provider: 'openrouter' })
+    ).toEqual({ effect: null, note: note('down', 'openrouter'), error: null });
+    expect(startFailureOutcome({ success: false, requestId: 'r', errorCode: 'apply-failed', error: 'offline' })).toEqual({
+      effect: null,
+      note: note('offline'),
+      error: null,
+    });
+  });
+
+  it('hands a privacy refusal to the chat with no note', () => {
+    expect(startFailureOutcome({ success: false, requestId: 'r', errorCode: 'private-refused', error: 'private' })).toEqual({
+      effect: 'private-refused',
+      note: null,
+      error: null,
+    });
+  });
+
+  it("throws main's error for anything else, or a generic one", () => {
+    expect(startFailureOutcome({ success: false, requestId: 'r', errorCode: 'rewind-stale', error: 'stale' })).toEqual({
+      effect: null,
+      note: null,
+      error: 'stale',
+    });
+    expect(startFailureOutcome({ success: false, requestId: 'r' })).toEqual({ effect: null, note: null, error: 'Failed to start chat' });
   });
 });

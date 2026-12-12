@@ -20,6 +20,7 @@ vi.mock('../../assistant/AssistantStackService', () => ({
 }));
 
 import { createDefaultAddonInstallerDeps } from '../addonInstaller';
+import { addonDoneLine } from './addonShOutput';
 
 describe('the installer’s default addonScript', () => {
   beforeEach(() => {
@@ -28,7 +29,7 @@ describe('the installer’s default addonScript', () => {
   });
 
   it('runs scripts/addon.sh with the stack’s script environment plus the given env, and the input on stdin', async () => {
-    stack.stdout = ['{"phase":"setup","step":"flags","status":"running"}', '{"phase":"done","addon":"twenty"}'];
+    stack.stdout = ['{"phase":"setup","step":"flags","status":"running"}', addonDoneLine('twenty', 'enable')];
     const lines: unknown[] = [];
     const controller = new AbortController();
     const outcome = await createDefaultAddonInstallerDeps().addonScript(['enable', 'twenty', '--json'], {

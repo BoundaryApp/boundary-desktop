@@ -22,6 +22,7 @@ The visual source is [click-through.html](click-through.html). What the stack an
 | 5 App-specific password walkthrough | Built 8 Nov 2026; in-app check pending | 1 |
 | 6 Calendars on this Mac: connect and read | Built 8 Nov 2026; in-app check pending | 4 |
 | 7 Calendars on this Mac: changes and revoked access | Built 8 Nov 2026; in-app check pending | 6, 2 |
+| 8 Calendars in scheduled jobs | Built 4 Dec 2026; in-app check pending | 1, stack `v0.3.20` |
 
 ## The problem
 
@@ -236,6 +237,23 @@ No UI, no real calendars. Build a throwaway helper, sign it as the release does,
 - [ ] 7.1 Asking Hermes to add an event to a ticked calendar raises one approval, and declining leaves the calendar unchanged.
 - [ ] 7.2 A Read agent's write is refused at the bridge even with its `tools.include` widened by hand.
 - [ ] 7.3 Turning off Boundary's calendar access in System Settings turns the card red the next time the app regains focus.
+
+## Calendars in scheduled jobs
+
+From stack `v0.3.19` the cron fence keeps every entry at caldav-mcp's address out of scheduled jobs that don't name it, so a person who asks in chat for "every morning, list today's meetings" gets a job that can't see the calendar. Stack `v0.3.20` adds `cron_fence` on an `mcp_servers` entry ([change request 0036](../change-requests/0036-cron-fence-client-servers.md), R2 and R3): `fenced` keeps an entry out, and `allowed` lets one in at the address of an add-on that opts in, which the CalDAV add-on does.
+
+### Decisions
+
+17. **Off by default, per agent, per calendar.** Change access on a CalDAV calendar shows **Also in scheduled jobs** under each agent that has access. Calendars are personal data and scheduled jobs run unattended, so nothing reaches them until the person turns it on. Turning an agent's access off turns this off too.
+18. **Scheduled jobs read only.** The switch doesn't change the agent's level. A change from a scheduled job still asks for approval, and nobody is there to give it, so it is refused (non-goals). The sheet says so.
+19. **Calendars on this Mac stay out of scheduled jobs.** `calendar-mac` is always `fenced`; the grant is for chats, which the person watches, and the calendars answer only while the app runs.
+20. **Boundary writes the mark on every entry.** CalDAV entries carry `fenced` or `allowed`, and a change to it reruns the fence for that agent. The switch shows only on a stack whose CalDAV add-on opts in; an older stack ignores the mark.
+
+### Phase 8 · Calendars in scheduled jobs
+
+- [x] 8.1 `calendar-mac` entries carry `cron_fence: fenced`, including ones written before this phase.
+- [x] 8.2 **Also in scheduled jobs** on a CalDAV calendar's access sheet writes `allowed` on that agent's entry and reruns the fence; off writes `fenced`.
+- [ ] 8.3 In the app, a scheduled job on an agent with the switch on reads the calendar, and one on an agent with it off can't.
 
 ## Open questions
 

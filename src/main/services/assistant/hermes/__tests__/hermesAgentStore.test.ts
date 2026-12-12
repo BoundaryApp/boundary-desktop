@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   appendPoolServedTurn,
+  builtinAgentDisplayName,
   appendSessionInferenceMark,
   appendSessionTurnWindow,
   closeSessionTurnWindow,
   deleteFailedChat,
+  deleteSessionCrossings,
+  getSessionCrossings,
+  recordSessionToolCrossings,
+  recordSessionWordsCrossing,
   listPoolServedTurns,
   listSessionTurnWindows,
   moveSessionRecords,
@@ -37,7 +42,7 @@ import {
   setSessionWritingVoice,
 } from '../hermesAgentStore';
 import { setBuiltinAgentNameSource } from '../builtinAgentName';
-import type { PoolServedTurn } from '../../../../../shared/types/hermesChat';
+import type { PoolServedTurn } from '../../../../../shared/types/inference';
 
 describe('hermesAgentStore session inference', () => {
   beforeEach(() => {
@@ -208,6 +213,73 @@ describe('hermesAgentStore pool turns', () => {
   });
 });
 
+describe('hermesAgentStore what left a chat (boundary zones decision 10)', () => {
+  beforeEach(() => {
+    resetHermesAgentsStoreForTests();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const at = (n: number) => new Date(Date.UTC(2026, 11, 9, 10, n));
+
+  it('keeps destinations, kinds, counts and times, and sets the list’s start once', () => {
+    vi.useFakeTimers({ now: at(0) });
+    expect(getSessionCrossings('s1')).toEqual({ since: at(0).toISOString(), entries: [] });
+    vi.setSystemTime(at(5));
+    recordSessionToolCrossings('s1', [{ name: 'web_search', args: { query: 'flat in Lisbon' } }], at(1));
+    recordSessionWordsCrossing('s1', { destination: 'OpenRouter', zone: 'outside', fellBack: false }, at(2));
+    recordSessionWordsCrossing('s1', { destination: 'This Mac', zone: 'inside', fellBack: false }, at(3));
+    const kept = getSessionCrossings('s1');
+    expect(kept.since).toBe(at(0).toISOString());
+    expect(kept.entries).toEqual([
+      { destination: 'Web search services', kind: 'web-search', zone: 'outside', count: 1, lastAt: at(1).toISOString() },
+      { destination: 'OpenRouter', kind: 'words', zone: 'outside', count: 1, lastAt: at(2).toISOString() },
+    ]);
+    expect(JSON.stringify(kept)).not.toContain('Lisbon');
+    expect(getSessionCrossings('s2').entries).toEqual([]);
+  });
+
+  it('merges into the stored id when the session id changes', () => {
+    recordSessionToolCrossings('moved-to', [{ name: 'web_search' }], at(1));
+    recordSessionToolCrossings('moved-from', [{ name: 'web_search' }, { name: 'notes_sync' }], at(2));
+    moveSessionRecords('moved-from', 'moved-to');
+    expect(getSessionCrossings('moved-from').entries).toEqual([]);
+    expect(getSessionCrossings('moved-to').entries).toEqual([
+      { destination: 'Web search services', kind: 'web-search', zone: 'outside', count: 2, lastAt: at(2).toISOString() },
+      { destination: 'Unknown (notes_sync)', kind: 'unknown', zone: 'outside', count: 1, lastAt: at(2).toISOString() },
+    ]);
+  });
+
+  it('reads one chat’s list across its runtime and stored ids', () => {
+    setStoredSessionAlias('runtime-1', 'stored-ab');
+    setStoredSessionAlias('runtime-2', 'stored-ab');
+    recordSessionToolCrossings('runtime-1', [{ name: 'web_search' }], at(1));
+    recordSessionToolCrossings('runtime-2', [{ name: 'web_search' }], at(2));
+    recordSessionToolCrossings('stored-ab', [{ name: 'notes_sync' }], at(3));
+    for (const id of ['stored-ab', 'runtime-1', 'runtime-2']) {
+      const kept = getSessionCrossings(id).entries.map((e) => [e.destination, e.count]);
+      expect(kept).toHaveLength(2);
+      expect(kept).toEqual(expect.arrayContaining([['Web search services', 2], ['Unknown (notes_sync)', 1]]));
+    }
+    deleteSessionCrossings('stored-ab');
+    expect(getSessionCrossings('runtime-1').entries).toEqual([]);
+  });
+
+  it('goes with a deleted chat, under either id, and leaves other chats', () => {
+    setStoredSessionAlias('runtime', 'stored');
+    recordSessionToolCrossings('stored', [{ name: 'web_search' }], at(1));
+    recordSessionToolCrossings('runtime', [{ name: 'web_search' }], at(1));
+    recordSessionToolCrossings('other', [{ name: 'web_search' }], at(1));
+    deleteFailedChat('runtime');
+    expect(getSessionCrossings('stored').entries).toEqual([]);
+    expect(getSessionCrossings('runtime').entries).toEqual([]);
+    expect(getSessionCrossings('other').entries).toHaveLength(1);
+    deleteSessionCrossings('other');
+    expect(getSessionCrossings('other').entries).toEqual([]);
+  });
+});
+
 describe('hermesAgentStore built-in agent (ADR 0023)', () => {
   it('names the built-in Hermes on a fresh store', () => {
     resetHermesAgentsStoreForTests();
@@ -225,6 +297,7 @@ describe('hermesAgentStore built-in agent name source', () => {
     setBuiltinAgentNameSource(() => ' Marlow ');
     expect(getStoredAgent('assistant')).toMatchObject({ displayName: 'Marlow', handle: 'Marlow' });
     expect(listStoredAgents()[0]).toMatchObject({ slug: 'assistant', displayName: 'Marlow' });
+    expect(builtinAgentDisplayName()).toBe('Marlow');
   });
 
   it('keeps the stored name when the source is blank or throws', () => {

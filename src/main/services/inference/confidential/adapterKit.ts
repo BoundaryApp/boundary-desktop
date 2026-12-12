@@ -3,8 +3,10 @@
  * sending a chat and wrapping its stream, and the methods that differ only in how a model is
  * attested and a chat sent.
  */
-import type { AdapterChatResult, AdapterFailure, AttestationResult, ConfidentialAdapter } from './adapter';
-import { transformSse, type SseEvent } from './sseTransform';
+import { bytesToHex, randomBytes } from '@noble/hashes/utils.js';
+import type { Precision } from '../../../../shared/types/confidential';
+import type { AdapterChatResult, AdapterFailure, AttestationResult, ConfidentialAdapter, ListedOffer } from './adapter';
+import { transformSse, type SseEvent, type SseOptions } from './sseTransform';
 import { isRecord } from '../../../../shared/utils/isRecord';
 
 const TOOL_NAME = 'get_current_time';
@@ -138,7 +140,7 @@ function primitiveFlags(value: unknown): Record<string, boolean | number> | unde
  * since dropping them would change the reply without saying so. Tinfoil and Privatemode get the
  * same list, so every provider sees the same request.
  */
-export function plainTopLevel(body: Record<string, unknown>): Record<string, unknown> {
+function plainTopLevel(body: Record<string, unknown>): Record<string, unknown> {
   if (typeof body.model !== 'string') throw new UnsupportedContent();
   if (isPresent(body.stop)) throw new UnsupportedContent();
   const out: Record<string, unknown> = { model: body.model };
@@ -242,17 +244,26 @@ function plainTool(tool: unknown): Record<string, unknown> {
 }
 
 /**
+ * A chat request reduced by `plainRequest` (`plain`) and its top level by `plainTopLevel` (`out`,
+ * which callers fill with messages, tools and `tool_choice`). Throws `UnsupportedContent` for
+ * top-level `functions` or `prediction`, and for `tools` that isn't a list.
+ */
+export function reducedRequest(body: Record<string, unknown>): { plain: Record<string, unknown>; out: Record<string, unknown> } {
+  if (isPresent(body.functions) || isPresent(body.prediction)) throw new UnsupportedContent();
+  if (isPresent(body.tools) && !Array.isArray(body.tools)) throw new UnsupportedContent();
+  const plain = plainRequest(body);
+  return { plain, out: plainTopLevel(plain) };
+}
+
+/**
  * A chat request for a provider reached over a channel that ends in the attested enclave
  * (Tinfoil's pinned TLS, Privatemode's sealed body), cut to the same fields NEAR gets: messages
  * through `plainRequest`, the top level through `plainTopLevel`, tools as name, description and
  * parameters, and `tool_choice` as a listed mode or a function name. Nothing is sealed field by
- * field. Throws `UnsupportedContent` where NEAR's `encryptRequest` does.
+ * field. Throws `UnsupportedContent` where NEAR's `innerRequest` does.
  */
 export function plainChatRequest(body: Record<string, unknown>): Record<string, unknown> {
-  if (isPresent(body.functions) || isPresent(body.prediction)) throw new UnsupportedContent();
-  if (isPresent(body.tools) && !Array.isArray(body.tools)) throw new UnsupportedContent();
-  const plain = plainRequest(body);
-  const out = plainTopLevel(plain);
+  const { plain, out } = reducedRequest(body);
   if (Array.isArray(plain.messages)) out.messages = plain.messages;
   if (Array.isArray(plain.tools)) out.tools = plain.tools.map(plainTool);
   if (typeof plain.tool_choice === 'string' && TOOL_CHOICE_MODES.has(plain.tool_choice)) out.tool_choice = plain.tool_choice;
@@ -302,7 +313,7 @@ export function settleOrAbort<T>(
  * attestation itself runs with a signal that aborts once every caller has left, and the next call
  * starts a new one.
  */
-export function singleFlight<A, T>(run: (arg: A, signal: AbortSignal) => Promise<T>, aborted: () => T): (arg: A, signal: AbortSignal) => Promise<T> {
+function singleFlight<A, T>(run: (arg: A, signal: AbortSignal) => Promise<T>, aborted: () => T): (arg: A, signal: AbortSignal) => Promise<T> {
   let current: { promise: Promise<T>; controller: AbortController; waiting: number } | null = null;
   return async (arg, signal) => {
     if (signal.aborted) return aborted();
@@ -328,6 +339,103 @@ export function singleFlight<A, T>(run: (arg: A, signal: AbortSignal) => Promise
       if (current === entry) current = null;
     }
     return aborted();
+  };
+}
+
+/** A verification an adapter caches: when it was made and when it stops being used. */
+export interface CachedVerification {
+  verifiedAt: number;
+  usableUntil: number;
+}
+
+export type Attested<T> = { ok: true; value: T } | { ok: false; failure: AdapterFailure };
+
+/**
+ * One cached verification for an adapter whose enclave serves every model, so one check covers
+ * them all. `attest` makes a check and builds the value (what to verify and how long it lives);
+ * this keeps the result and the ordering rules:
+ *
+ * - Checks run one at a time (`singleFlight`). Each is numbered when it starts, so an older
+ *   check's result never replaces a newer one's. An older success returns the cached value while
+ *   it is usable, else its own.
+ * - A failure drops the cached value unless a later check installed it, or the check was aborted
+ *   (every caller left, which says nothing about the enclave). The value stays usable while a
+ *   check runs, so chats that still have it keep sending.
+ * - After `close`, a success serves the callers that waited for it and is not kept.
+ *
+ * `release` runs on each value the cache lets go of or never keeps: one replaced or dropped, an
+ * older check's, or one made after `close`.
+ */
+export function attestationCache<T extends CachedVerification>(opts: {
+  attest: (model: string, signal: AbortSignal) => Promise<Attested<T>>;
+  now: () => number;
+  release?: (value: T) => void;
+}): {
+  /** The cached value while usable, else a check (joining one already running). `model` is for the log only. */
+  get: (model: string, signal: AbortSignal) => Promise<Attested<T>>;
+  /** `verifyAttestation`'s check: a value verified in the last minute stands, so adding a provider doesn't attest again right after `checkKey`. */
+  getUnlessRecent: (model: string, signal: AbortSignal) => Promise<Attested<T>>;
+  /** Drops `used` if it is still the cached value; a newer one from another chat's check stays. */
+  drop: (used: T) => void;
+  close: () => void;
+} {
+  const { now } = opts;
+  const release = opts.release ?? ((): void => undefined);
+  let cached: T | null = null;
+  /** The number of the check whose result `cached` holds; 0 before the first. */
+  let cachedSeq = 0;
+  /** Checks started, numbered from 1. */
+  let started = 0;
+  let closed = false;
+
+  function set(next: T | null): void {
+    if (cached && cached !== next) release(cached);
+    cached = next;
+  }
+
+  function usable(): T | null {
+    return cached && now() < cached.usableUntil ? cached : null;
+  }
+
+  async function attestNow(model: string, signal: AbortSignal): Promise<Attested<T>> {
+    const seq = (started += 1);
+    const result = await opts.attest(model, signal);
+    if (result.ok === false) {
+      if (!signal.aborted && seq > cachedSeq) set(null);
+      return result;
+    }
+    const value = result.value;
+    if (closed) release(value);
+    else if (seq > cachedSeq) {
+      set(value);
+      cachedSeq = seq;
+    } else {
+      release(value);
+      const current = usable();
+      if (current) return { ok: true, value: current };
+    }
+    return result;
+  }
+
+  const attest = singleFlight(attestNow, (): Attested<T> => ({ ok: false, failure: { kind: 'unreachable', detail: 'aborted' } }));
+
+  return {
+    async get(model, signal) {
+      const current = usable();
+      return current ? { ok: true, value: current } : attest(model, signal);
+    },
+    async getUnlessRecent(model, signal) {
+      const current = usable();
+      if (current && now() - current.verifiedAt < RECENT_CHECK_MS) return { ok: true, value: current };
+      return attest(model, signal);
+    },
+    drop(used) {
+      if (cached === used) set(null);
+    },
+    close() {
+      closed = true;
+      set(null);
+    },
   };
 }
 
@@ -365,6 +473,17 @@ export function mapAccountError(status: number, body: string, headers: Headers):
   if (status === 429) return rateLimited(headers);
   return serverFailure(status, body);
 }
+
+/** A verified key or session is used for this long, then the provider is attested again. */
+export const KEY_LIFETIME_MS = 30 * 60 * 1000;
+/** `verifyAttestation` takes a verification this recent as checked. */
+const RECENT_CHECK_MS = 60 * 1000;
+/** The most of a reply an adapter reads. */
+export const REPLY_LIMIT = 16 * 1024 * 1024;
+/** The most of a failed response's body an adapter reads. */
+export const ERROR_BODY_LIMIT = 64 * 1024;
+/** The most of a model list an adapter reads. */
+export const MODELS_LIMIT = 8 * 1024 * 1024;
 
 const ACCOUNT_FAILURES = new Set<AdapterFailure['kind']>(['bad-key', 'no-balance', 'rate-limited']);
 const REQUEST_ERRORS = new Set([400, 413, 422]);
@@ -483,7 +602,6 @@ export async function readBounded(res: Response, limit: number, signal: AbortSig
   return bytes === null ? null : new TextDecoder().decode(bytes);
 }
 
-const ERROR_BODY_LIMIT = 64 * 1024;
 
 /**
  * Posts a chat. A thrown fetch is `unreachable` (`aborted` when the signal fired), and a non-2xx
@@ -512,13 +630,15 @@ export async function postChat(
 /**
  * The plain stream Hermes reads. `drop` clears what the adapter cached for the model; it runs
  * when the stream ends in the error event, or here when the reply has no body. `failed` settles
- * at that same point, so the pool sender can count the break against the provider.
+ * at that same point, so the pool sender can count the break against the provider. `options`
+ * goes to `transformSse`.
  */
 export function streamReply(
   res: Response,
   mapEvent: (event: SseEvent) => string | null | 'fail',
   signal: AbortSignal,
-  drop: () => void
+  drop: () => void,
+  options: SseOptions = {}
 ): AdapterChatResult {
   if (!res.body) {
     drop();
@@ -528,10 +648,16 @@ export function streamReply(
   const failed = new Promise<AdapterFailure>((resolve) => {
     broke = resolve;
   });
-  const stream = transformSse(res.body, mapEvent, signal, () => {
-    drop();
-    broke({ kind: 'mid-stream', detail: 'stream' });
-  });
+  const stream = transformSse(
+    res.body,
+    mapEvent,
+    signal,
+    () => {
+      drop();
+      broke({ kind: 'mid-stream', detail: 'stream' });
+    },
+    options
+  );
   return {
     ok: true,
     response: new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
@@ -565,11 +691,12 @@ export async function receiveReply(
     limit: number;
     drop: () => void;
     fail: (failure: AdapterFailure) => AdapterChatResult;
+    sse?: SseOptions;
   }
 ): Promise<{ done: AdapterChatResult } | { reply: Record<string, unknown> }> {
   if (sent.ok === false) return { done: opts.fail(sent.failure) };
   // A stream that ends in the error event is a failed chat, so it drops what the adapter cached.
-  if (opts.stream) return { done: streamReply(sent.res, opts.mapEvent, opts.signal, opts.drop) };
+  if (opts.stream) return { done: streamReply(sent.res, opts.mapEvent, opts.signal, opts.drop, opts.sse) };
   const read = await readReplyObject(sent.res, opts.limit, opts.signal);
   if (read.ok === false) return { done: opts.fail(read.failure) };
   return { reply: read.reply };
@@ -637,7 +764,6 @@ export function oneTokenKeyCheck(models: string[], chat: ConfidentialAdapter['ch
   };
 }
 
-const MODELS_LIMIT = 8 * 1024 * 1024;
 
 /**
  * A provider's `{ data: [...] }` model list. Throws "<name>’s model list couldn’t be reached." when
@@ -700,5 +826,178 @@ export function sharedMethods(
       return replyHasToolCall(await chat(toolProbeRequest(model), signal));
     },
     chat,
+  };
+}
+
+/**
+ * A model list entry as an offer. `context` counts only as a positive finite number, and the
+ * price only when both `input` and `output` are known.
+ */
+export function listedOfferOf(
+  entry: Record<string, unknown>,
+  fields: { context: unknown; precision: Precision | null; input: number | null; cachedInput: number | null; output: number | null }
+): ListedOffer {
+  const { context, input, output } = fields;
+  return {
+    providerModelId: entry.id as string,
+    contextLength: typeof context === 'number' && Number.isFinite(context) && context > 0 ? context : null,
+    precision: fields.precision,
+    price: input === null || output === null ? null : { inputPerM: input, cachedInputPerM: fields.cachedInput, outputPerM: output },
+  };
+}
+
+/** The most of a provider's attestation evidence an adapter reads. */
+const EVIDENCE_LIMIT = 8 * 1024 * 1024;
+
+/** A model key's evidence after an adapter's checks. A failure after the quote verified carries its TCB status. */
+export type ModelKeyCheck = { ok: true; keyHex: string; tcbStatus: string | null } | { ok: false; detail: string; tcbStatus: string | null };
+
+export type ModelKeyResult = { ok: true; keyHex: string } | { ok: false; failure: AdapterFailure };
+
+/**
+ * Verified keys by provider model id, for an adapter that seals each chat to a key its model's
+ * enclave attested, and the chat handling that decides when a key is dropped.
+ *
+ * An attestation fetches fresh evidence with a new 32-byte nonce through `fetchEvidence` and
+ * checks it with `verify`. A thrown fetch is `unreachable` with detail `attestation report`
+ * (`aborted` when the signal fired), and so is a 5xx or a 429, since the report couldn't be had;
+ * a thrown `verify` is `unreachable` with detail `attestation service`. Every outcome is logged
+ * as `confidential attestation` with the provider, model, outcome and TCB status.
+ */
+export function modelKeyCache(opts: {
+  provider: string;
+  now: () => number;
+  log: (message: string, data: Record<string, unknown>) => void;
+  /** Requests the evidence for `model` bound to `nonce`. May throw. */
+  fetchEvidence: (model: string, nonce: string, signal: AbortSignal) => Promise<Response>;
+  /** Checks the parsed evidence. Throws when Intel's or NVIDIA's service can't be reached or the signal aborts. */
+  verify: (evidence: unknown, model: string, nonce: string, signal: AbortSignal) => Promise<ModelKeyCheck>;
+}): {
+  /** The model's key while it is under 30 minutes old, else a fresh attestation. */
+  keyFor: (model: string, signal: AbortSignal) => Promise<ModelKeyResult>;
+  /**
+   * `verifyAttestation`'s check: a key verified in the last minute stands, so adding a provider
+   * doesn't attest again right after `checkKey`'s chat did. Anything older is checked anew.
+   */
+  getUnlessRecent: (model: string, signal: AbortSignal) => Promise<ModelKeyResult>;
+  /**
+   * A failed chat drops the model's key, in case the provider's node (and its key) changed. A
+   * failure `failureKeepsVerification` puts down to the account or the request keeps it, and so
+   * does an abort, which is the caller leaving.
+   */
+  failChat: (model: string, failure: AdapterFailure, signal: AbortSignal) => AdapterChatResult;
+  /** A request that couldn't be sealed: a 400 for content Boundary won't send, else the key failed (`model-key`). */
+  failSeal: (model: string, err: unknown, signal: AbortSignal) => AdapterChatResult;
+  /**
+   * The rest of a chat once `postChat` ran: a refusal with a detail is logged, a stream is wrapped
+   * (a break drops the key unless `streamAborted` says the model aborted it with a verified frame),
+   * and a non-streamed reply goes through `open`. A reply that won't open, or has no `choices`
+   * list, fails as `mid-stream` and drops the key.
+   */
+  settleChat: (
+    model: string,
+    sent: { ok: true; res: Response } | { ok: false; failure: AdapterFailure },
+    chat: {
+      stream: boolean;
+      mapEvent: (event: SseEvent) => string | null | 'fail';
+      signal: AbortSignal;
+      open: (reply: Record<string, unknown>) => Record<string, unknown>;
+      streamAborted?: () => boolean;
+      sse?: SseOptions;
+    }
+  ) => Promise<AdapterChatResult>;
+} {
+  const { provider, now, log } = opts;
+  const keys = new Map<string, { keyHex: string; verifiedAt: number }>();
+
+  const logAttestation = (model: string, outcome: string, tcbStatus: string | null): void => {
+    log('confidential attestation', { provider, model, outcome, tcbStatus });
+  };
+
+  /** Fetches and verifies fresh evidence for `model`, caching its key on success and dropping it otherwise. */
+  async function attest(model: string, signal: AbortSignal): Promise<ModelKeyResult> {
+    keys.delete(model);
+    const failed = (failure: AdapterFailure, tcbStatus: string | null = null): ModelKeyResult => {
+      logAttestation(model, failure.kind === 'attestation-failed' ? `failed:${failure.detail}` : failure.kind, tcbStatus);
+      return { ok: false, failure };
+    };
+    const nonce = bytesToHex(randomBytes(32));
+    let res: Response;
+    try {
+      res = await opts.fetchEvidence(model, nonce, signal);
+    } catch {
+      return failed({ kind: 'unreachable', detail: signal.aborted ? 'aborted' : 'attestation report' });
+    }
+    // A 5xx or a rate limit means the report couldn't be had, not that the evidence failed.
+    if (res.status >= 500 || res.status === 429) {
+      discard(res);
+      return failed({ kind: 'unreachable', detail: 'attestation report' });
+    }
+    const evidence = parseJson(await readBounded(res, EVIDENCE_LIMIT, signal));
+    if (signal.aborted) return failed({ kind: 'unreachable', detail: 'aborted' });
+
+    let checked: ModelKeyCheck;
+    try {
+      checked = await opts.verify(evidence, model, nonce, signal);
+    } catch {
+      return failed({ kind: 'unreachable', detail: signal.aborted ? 'aborted' : 'attestation service' });
+    }
+    if (checked.ok === false) return failed({ kind: 'attestation-failed', detail: checked.detail }, checked.tcbStatus);
+
+    keys.set(model, { keyHex: checked.keyHex, verifiedAt: now() });
+    logAttestation(model, 'verified', checked.tcbStatus);
+    return { ok: true, keyHex: checked.keyHex };
+  }
+
+  function within(lifetime: number): (model: string, signal: AbortSignal) => Promise<ModelKeyResult> {
+    return async (model, signal) => {
+      const cached = keys.get(model);
+      if (cached && now() - cached.verifiedAt < lifetime) return { ok: true, keyHex: cached.keyHex };
+      return attest(model, signal);
+    };
+  }
+
+  function failChat(model: string, failure: AdapterFailure, signal: AbortSignal): AdapterChatResult {
+    if (!failureKeepsVerification(failure) && !signal.aborted) keys.delete(model);
+    return { ok: false, failure };
+  }
+
+  return {
+    keyFor: within(KEY_LIFETIME_MS),
+    getUnlessRecent: within(RECENT_CHECK_MS),
+    failChat,
+    failSeal(model, err, signal) {
+      if (err instanceof UnsupportedContent) return { ok: false, failure: { kind: 'server', status: 400 } };
+      return failChat(model, { kind: 'attestation-failed', detail: 'model-key' }, signal);
+    },
+    async settleChat(model, sent, chat) {
+      const { signal } = chat;
+      if (sent.ok === false && sent.failure.kind === 'server' && sent.failure.detail) {
+        log('confidential chat', { provider, model, outcome: 'refused', status: sent.failure.status, detail: sent.failure.detail });
+      }
+      const streamAborted = chat.streamAborted ?? ((): boolean => false);
+      const received = await receiveReply(sent, {
+        stream: chat.stream,
+        mapEvent: chat.mapEvent,
+        signal,
+        limit: REPLY_LIMIT,
+        drop: (): void => {
+          const aborted = streamAborted();
+          log('confidential chat', { provider, model, outcome: aborted ? 'stream-aborted' : 'stream-failed' });
+          if (!aborted) keys.delete(model);
+        },
+        fail: (failure) => failChat(model, failure, signal),
+        sse: chat.sse,
+      });
+      if ('done' in received) return received.done;
+      let reply: Record<string, unknown>;
+      try {
+        reply = chat.open(received.reply);
+      } catch {
+        return failChat(model, { kind: 'mid-stream', detail: 'undecryptable reply' }, signal);
+      }
+      if (!Array.isArray(reply.choices)) return failChat(model, { kind: 'mid-stream', detail: 'unreadable reply' }, signal);
+      return { ok: true, response: Response.json(reply) };
+    },
   };
 }

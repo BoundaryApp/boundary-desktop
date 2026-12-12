@@ -14,7 +14,7 @@ export function tunnelCandidate(port: number, sdpMid: string | null): RTCIceCand
 
 export type StatsList = Array<Record<string, unknown> & { id: string; type: string }>;
 
-export function statsList(report: RTCStatsReport | StatsList): StatsList {
+function statsList(report: RTCStatsReport | StatsList): StatsList {
   return Array.isArray(report) ? report : ([...report.values()] as StatsList);
 }
 
@@ -69,6 +69,21 @@ export function selectedPairId(report: RTCStatsReport | StatsList): string | nul
 }
 
 /**
+ * How much a counter grew between two reports, summed over the entries of `type` (and `kind`) in
+ * `after`. Each entry counts against its own earlier reading by id: one new in the window counts
+ * from 0, and one whose counter went backwards (a stream replaced mid-window) counts as 0, so a
+ * replaced stream can't show as negative.
+ */
+function deltaOf(before: StatsList, after: StatsList): (type: string, field: string, kind?: string) => number {
+  const earlier = new Map(before.map((entry) => [entry.id, entry]));
+  const count = (entry: StatsList[number] | undefined, field: string) => (typeof entry?.[field] === 'number' ? (entry[field] as number) : 0);
+  return (type, field, kind) =>
+    after
+      .filter((entry) => entry.type === type && (kind === undefined || entry.kind === kind))
+      .reduce((sum, entry) => sum + Math.max(0, count(entry, field) - count(earlier.get(entry.id), field)), 0);
+}
+
+/**
  * What kind of address a candidate has. The class is logged; the address never is. The list
  * lives in the call log's allowlist, so the two can't drift.
  */
@@ -120,6 +135,54 @@ export interface PathShape {
   pairsSucceeded: number;
   /** Every local candidate's class, sorted and without repeats. */
   localClasses: AddressClass[];
+  /**
+   * This Mac's host candidates as `network/class:count`, IPv4 first, at most five and counts up
+   * to 9, so a Mac on Wi-Fi and a cable shows both adapters even when they have the same class.
+   */
+  localHosts: string[];
+  /**
+   * Whether two host candidates on different adapters share the first three octets of an IPv4
+   * address (likely the same subnet). Undefined unless IPv4 host candidates sit on two adapters.
+   */
+  sharedV4Prefix?: boolean;
+}
+
+/** The call log keeps at most this many host entries (`MAX_LOCAL_HOSTS` in its cleaner). */
+const MAX_LOCAL_HOSTS = 5;
+
+/** A local candidate's adapter as Chromium reports it (non-standard fields), else undefined. */
+function networkOf(candidate: StatsList[number]): string | undefined {
+  const network = typeof candidate.networkAdapterType === 'string' ? candidate.networkAdapterType : candidate.networkType;
+  return typeof network === 'string' ? network : undefined;
+}
+
+/** The host candidates by adapter and class, and whether two adapters share an IPv4 prefix. */
+function readLocalHosts(stats: StatsList): Pick<PathShape, 'localHosts' | 'sharedV4Prefix'> {
+  const hosts = stats.filter((entry) => entry.type === 'local-candidate' && entry.candidateType === 'host');
+  const counts = new Map<string, number>();
+  const prefixes = new Map<string, Set<string>>();
+  const v4Networks = new Set<string>();
+  for (const host of hosts) {
+    const network = networkOf(host) ?? 'unknown';
+    const addressClass = classifyAddress(host.address);
+    const key = `${network}/${addressClass}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+    const v4 = typeof host.address === 'string' ? IPV4.exec(host.address) : null;
+    if (v4) {
+      const prefix = v4.slice(1, 4).join('.');
+      v4Networks.add(network);
+      prefixes.set(prefix, (prefixes.get(prefix) ?? new Set()).add(network));
+    }
+  }
+  const v4First = (key: string) => (key.includes('/v4-') ? 0 : 1);
+  const out: Pick<PathShape, 'localHosts' | 'sharedV4Prefix'> = {
+    localHosts: [...counts.keys()]
+      .sort((a, b) => v4First(a) - v4First(b) || a.localeCompare(b))
+      .slice(0, MAX_LOCAL_HOSTS)
+      .map((key) => `${key}:${Math.min(9, counts.get(key) ?? 0)}`),
+  };
+  if (v4Networks.size > 1) out.sharedV4Prefix = [...prefixes.values()].some((networks) => networks.size > 1);
+  return out;
 }
 
 export function readPathShape(report: RTCStatsReport | StatsList): PathShape {
@@ -132,6 +195,7 @@ export function readPathShape(report: RTCStatsReport | StatsList): PathShape {
     localClasses: [
       ...new Set(stats.filter((entry) => entry.type === 'local-candidate').map((entry) => classifyAddress(entry.address))),
     ].sort(),
+    ...readLocalHosts(stats),
   };
   const pair = selectedPair(stats, byId);
   const local = pair ? byId.get(String(pair.localCandidateId)) : undefined;
@@ -139,8 +203,8 @@ export function readPathShape(report: RTCStatsReport | StatsList): PathShape {
   if (local) {
     shape.localClass = classifyAddress(local.address);
     if (local.protocol === 'udp' || local.protocol === 'tcp') shape.protocol = local.protocol;
-    const network = typeof local.networkAdapterType === 'string' ? local.networkAdapterType : local.networkType;
-    if (typeof network === 'string') shape.localNetwork = network;
+    const network = networkOf(local);
+    if (network !== undefined) shape.localNetwork = network;
     if (typeof local.vpn === 'boolean') shape.localVpn = local.vpn;
   }
   if (remote) {
@@ -166,17 +230,12 @@ export function readMediaStats(
   after: RTCStatsReport | StatsList,
   seconds: number
 ): CallCheckMedia {
-  const a = statsList(before);
   const b = statsList(after);
-  const total = (report: StatsList, type: string, field: string, kind?: string) =>
-    report
-      .filter((entry) => entry.type === type && (kind === undefined || entry.kind === kind))
-      .reduce((sum, entry) => sum + Number(entry[field] ?? 0), 0);
-  const delta = (type: string, field: string, kind?: string) => total(b, type, field, kind) - total(a, type, field, kind);
+  const delta = deltaOf(statsList(before), b);
   const out: CallCheckMedia = {};
   const received = delta('inbound-rtp', 'packetsReceived');
   const lost = delta('inbound-rtp', 'packetsLost');
-  if (received + lost > 0) out.lossInPct = (Math.max(0, lost) / (received + lost)) * 100;
+  if (received + lost > 0) out.lossInPct = (lost / (received + lost)) * 100;
   const audio = b.find((entry) => entry.type === 'inbound-rtp' && entry.kind === 'audio');
   if (typeof audio?.jitter === 'number') out.jitterMs = audio.jitter * 1000;
   if (seconds > 0) {
@@ -226,16 +285,8 @@ export interface CallSample {
 const LIMITATIONS = ['none', 'bandwidth', 'cpu'] as const;
 
 export function readSample(before: RTCStatsReport | StatsList, after: RTCStatsReport | StatsList, seconds: number): CallSample {
-  const a = statsList(before);
   const b = statsList(after);
-  const earlier = new Map(a.map((entry) => [entry.id, entry]));
-  const count = (entry: StatsList[number] | undefined, field: string) => (typeof entry?.[field] === 'number' ? (entry[field] as number) : 0);
-  // Each stream against its own earlier reading: a stream new in the window counts from 0, and one
-  // whose counters went backwards counts as 0, so a replaced stream can't look like loss.
-  const delta = (type: string, field: string, kind?: string) =>
-    b
-      .filter((entry) => entry.type === type && (kind === undefined || entry.kind === kind))
-      .reduce((sum, entry) => sum + Math.max(0, count(entry, field) - count(earlier.get(entry.id), field)), 0);
+  const delta = deltaOf(statsList(before), b);
   const rate = (bytes: number) => (seconds > 0 ? (bytes * 8) / 1000 / seconds : 0);
 
   const received = delta('inbound-rtp', 'packetsReceived');
@@ -274,4 +325,47 @@ export function readSample(before: RTCStatsReport | StatsList, after: RTCStatsRe
   const pairId = selectedPairId(b);
   if (pairId) out.pair = pairTag(pairId);
   return out;
+}
+
+/** Frames a second sent and received over a window, and why sending was held back. */
+export function readLoadStats(
+  before: RTCStatsReport | StatsList,
+  after: RTCStatsReport | StatsList,
+  seconds: number
+): Partial<CallCheckResult> {
+  const b = statsList(after);
+  const delta = deltaOf(statsList(before), b);
+  const outbound = b.find((entry) => entry.type === 'outbound-rtp' && entry.kind === 'video');
+  const reason = String(outbound?.qualityLimitationReason ?? 'none');
+  return {
+    sentFps: delta('outbound-rtp', 'framesEncoded', 'video') / seconds,
+    receivedFps: delta('inbound-rtp', 'framesDecoded', 'video') / seconds,
+    limitedBy: (['none', 'cpu', 'bandwidth'].includes(reason) ? reason : 'other') as CallCheckResult['limitedBy'],
+  };
+}
+
+/**
+ * What ICE had to work with and what it tried: candidates on each side by type, pairs by
+ * outcome, and its connectivity checks. Zero checks answered means no packet came back on any path.
+ */
+export function readIceStats(report: RTCStatsReport | StatsList): Partial<CallCheckResult> {
+  const stats = statsList(report);
+  const count = (type: string, candidateType: string) =>
+    stats.filter((entry) => entry.type === type && entry.candidateType === candidateType).length;
+  const pairs = stats.filter((entry) => entry.type === 'candidate-pair');
+  const sum = (field: string) => pairs.reduce((total, pair) => total + Number(pair[field] ?? 0), 0);
+  return {
+    localHost: count('local-candidate', 'host'),
+    localSrflx: count('local-candidate', 'srflx'),
+    localRelay: count('local-candidate', 'relay'),
+    remoteHost: count('remote-candidate', 'host'),
+    remoteSrflx: count('remote-candidate', 'srflx'),
+    remotePrflx: count('remote-candidate', 'prflx'),
+    pairs: pairs.length,
+    pairsSucceeded: pairs.filter((pair) => pair.state === 'succeeded').length,
+    pairsFailed: pairs.filter((pair) => pair.state === 'failed').length,
+    checksSent: sum('requestsSent'),
+    checksAnswered: sum('responsesReceived'),
+    checksReceived: sum('requestsReceived'),
+  };
 }

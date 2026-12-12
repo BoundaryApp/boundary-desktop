@@ -68,3 +68,131 @@ export interface HostBridgeGrant {
  * stopped computer access (Stop agent), which lasts until they turn it back on.
  */
 export type HostToolsState = 'off' | 'waiting' | 'connected' | 'stopped';
+
+/**
+ * How far the agent reaches on this computer through `host_run` (ADR 0077 §4). Full access is
+ * phase 4; until then the setting holds only these two.
+ */
+export type HostAccessLevel = 'off' | 'standard';
+
+/** One kind of folder `host_run` can't read, as Settings → Computer access lists it. */
+export interface HostAccessHiddenGroup {
+  label: string;
+  /** Home-relative paths start with `~/`. */
+  paths: string[];
+}
+
+export interface HostAccessView {
+  /** The feature flag is on and this is a Mac, so the level can be set. */
+  available: boolean;
+  level: HostAccessLevel;
+  /** Set when the level is Standard but `host_run` can't run now, saying why. */
+  unavailableReason: string | null;
+  hidden: HostAccessHiddenGroup[];
+}
+
+/** What a `host_run` call does to one path (host access phase 2). */
+export type WriteOp = 'modify' | 'create' | 'delete' | 'delete-tree' | 'create-dir';
+
+/** One item inside a folder a call left behind, with a path relative to the folder. */
+export interface HostFolderItem {
+  path: string;
+  kind: 'file' | 'folder' | 'link';
+  size: number | null;
+  /** SHA-256 of a file's contents; null for other kinds and for files over 64 MB. */
+  hash: string | null;
+  /** Set only for a file with no hash, which is compared by size and mtime. */
+  mtimeMs: number | null;
+  /** A link's target. */
+  target: string | null;
+}
+
+/** One path a call changed, with what the call left there, read from disk when the call ended. */
+export interface HostChangeFile {
+  path: string;
+  op: WriteOp;
+  /**
+   * What the call left at the path: nothing, a file, a folder or a link. Undo asks if it differs.
+   * `unknown` when Boundary couldn't read it (no permission, or it went while being read); it never
+   * matches, so Undo always asks.
+   */
+  afterKind: 'absent' | 'file' | 'folder' | 'link' | 'unknown';
+  /** SHA-256 of the contents after the call; null unless a file of at most 64 MB. */
+  afterHash: string | null;
+  afterSize: number | null;
+  afterMtimeMs: number | null;
+  /** A folder's permission bits, kept only for a `modify` of a folder (`chmod`, `touch`). */
+  afterMode?: number | null;
+  /** A link's target. */
+  afterTarget: string | null;
+  /** What a folder held; null when it isn't one or held more than 20,000 items (Undo then asks). */
+  afterListing: HostFolderItem[] | null;
+}
+
+/** One call that changed files, kept for 7 days so Undo can put the originals back. */
+export interface HostChangeEntry {
+  id: string;
+  /** ISO time Boundary began the call, when it kept the originals. */
+  at: string;
+  command: string;
+  cwd: string;
+  tool: 'host_run' | 'write_file';
+  /** The chat's stored session id; null when the call couldn't be tied to one. */
+  sessionId: string | null;
+  turnKey: string | null;
+  files: HostChangeFile[];
+  undoneAt: string | null;
+}
+
+/** The changes of one chat turn, for the Undo line under it. */
+export interface HostTurnChanges {
+  sessionId: string;
+  turnKey: string;
+  /**
+   * ISO time of the turn's latest change (the newest entry's `at`). Not the turn's end: the Undo
+   * line goes where the chat says the turn ended.
+   */
+  endedAt: string;
+  /** Distinct paths changed across the turn's calls, not counting folders the turn created. */
+  fileCount: number;
+  /** Set once every call of the turn is undone. */
+  undoneAt: string | null;
+  /** Distinct paths put back so far, not counting folders; null while nothing is undone. */
+  undoneCount: number | null;
+  /** A call of the turn is still running, so Undo refuses. */
+  running: boolean;
+}
+
+/**
+ * A path Undo left alone. `changed-since`: it differs from what the call left; `missing`: it is
+ * gone; `moved`: its folder is gone, resolves somewhere other than when the call ran, or resolves
+ * into a folder Boundary never writes to. `canForce` false offers only "Keep it", and main refuses
+ * a forced Undo of it too: a `moved` path, and a folder the call created that holds anything now.
+ */
+export interface UndoConflict {
+  path: string;
+  /** What Undo reverses at the path: for `create` and `create-dir`, forcing deletes it. */
+  op: WriteOp;
+  why: 'changed-since' | 'missing' | 'moved';
+  canForce: boolean;
+}
+
+/** `pending` is set when a call of the selection is still running: nothing was undone. */
+export type UndoResult = {
+  restored: string[];
+  conflicts: UndoConflict[];
+  pending?: true;
+};
+
+/**
+ * `host-bridge:changes-list`. With a session id, `entries` and `turns` are that chat's; without,
+ * `entries` holds every entry (newest first) and `turns` is empty.
+ */
+export interface HostChangesListing {
+  entries: HostChangeEntry[];
+  turns: HostTurnChanges[];
+  /** Bytes the restore area holds as copies (clones count nothing), against the 10 GB cap. */
+  copiedBytes: number;
+  /** The restore area's total copy cap in bytes, so the screen shows the cap main enforces. */
+  capBytes: number;
+}

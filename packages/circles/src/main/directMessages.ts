@@ -15,7 +15,7 @@ import {
   MAX_DIRECT_TEXT_BYTES,
   directTextBytes,
   TYPING_SEND_EVERY_MS,
-  MESSAGE_ID_PATTERN,
+  isMessageId,
 } from '../shared';
 import { MAX_SIGNAL_PAYLOAD_BYTES } from './circleSignals';
 import { HEX_KEY_PATTERN, shortKey } from '../shared';
@@ -58,13 +58,11 @@ const TOO_LONG = 'That message is too long to send directly.';
 const MAX_DATE_MS = 8.64e15;
 
 
-const isDirectId = (id: unknown): id is string => typeof id === 'string' && MESSAGE_ID_PATTERN.test(id);
-
 /** Throws unless the arguments from the renderer have the shapes of a Circle key, a person and message ids. */
 function checkInput(circleKey: unknown, peer?: unknown, ...ids: unknown[]): void {
   if (typeof circleKey !== 'string' || !HEX_KEY_PATTERN.test(circleKey)) throw new Error('That isn’t a Circle key.');
   if (peer !== undefined && (typeof peer !== 'string' || !HEX_KEY_PATTERN.test(peer))) throw new Error('That isn’t a person in a Circle.');
-  if (!ids.every(isDirectId)) throw new Error('That isn’t a message id.');
+  if (!ids.every(isMessageId)) throw new Error('That isn’t a message id.');
 }
 
 /** Text this Mac sends: non-empty after trimming and at most `MAX_DIRECT_TEXT_BYTES` once escaped. */
@@ -98,25 +96,25 @@ export function directPayloadOf(topic: string, payload: unknown): DirectPayload 
       return { topic };
     case DIRECT_TOPICS.ack: {
       const ids = p.ids;
-      if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_ACK_IDS || !ids.every(isDirectId)) return null;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_ACK_IDS || !ids.every(isMessageId)) return null;
       return { topic, ids: [...ids] };
     }
     case DIRECT_TOPICS.message: {
-      if (!isDirectId(p.op) || !isDirectId(p.id) || !isReceivedText(p.text)) return null;
+      if (!isMessageId(p.op) || !isMessageId(p.id) || !isReceivedText(p.text)) return null;
       if (!Number.isSafeInteger(p.at) || (p.at as number) < 0 || (p.at as number) > MAX_DATE_MS) return null;
       let reply: CircleMessageRef | null = null;
       if (p.reply !== undefined) {
         const { author, id } = (p.reply ?? {}) as { author?: unknown; id?: unknown };
-        if (typeof author !== 'string' || !HEX_KEY_PATTERN.test(author) || !isDirectId(id)) return null;
+        if (typeof author !== 'string' || !HEX_KEY_PATTERN.test(author) || !isMessageId(id)) return null;
         reply = { author, id };
       }
       return { topic, op: p.op, id: p.id, text: p.text, at: p.at as number, reply };
     }
     case DIRECT_TOPICS.edit:
-      if (!isDirectId(p.op) || !isDirectId(p.id) || !isReceivedText(p.text)) return null;
+      if (!isMessageId(p.op) || !isMessageId(p.id) || !isReceivedText(p.text)) return null;
       return { topic, op: p.op, id: p.id, text: p.text };
     case DIRECT_TOPICS.delete:
-      if (!isDirectId(p.op) || !isDirectId(p.id)) return null;
+      if (!isMessageId(p.op) || !isMessageId(p.id)) return null;
       return { topic, op: p.op, id: p.id };
     default:
       return null;

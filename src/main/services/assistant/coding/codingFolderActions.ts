@@ -30,6 +30,7 @@ import { codingFolderDeps } from './codingFolderDeps';
 import { codingGrantRefuseMessage, folderFacts, refuseCodingGrantReason } from './codingGrantRules';
 import { findCodingGrant, removeCodingGrantRecord } from './codingGrantStore';
 import { APP_NAME } from '../../../../shared/buildIdentity';
+import { errorText } from '../../../../shared/utils/errorText';
 
 /**
  * Removing and deleting coding folders (ADR 0028 §10, §11). Removing never touches files.
@@ -327,7 +328,7 @@ export async function deleteCodingFolder(
   } catch (error) {
     return failAudited(
       `Coding access was removed, but ${name} couldn’t be moved to the Trash: ${
-        error instanceof Error ? error.message : String(error)
+        errorText(error)
       }`
     );
   }

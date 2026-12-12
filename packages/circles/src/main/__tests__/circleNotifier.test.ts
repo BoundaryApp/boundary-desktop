@@ -6,7 +6,7 @@ import type {
   CircleNotifyPrefs,
   DirectMessage,
 } from '../../shared/types';
-import { createCircleNotifier, plainPreview, type CircleNotice } from '../circleNotifier';
+import { createCircleNotifier, noticeFor, plainPreview, type CircleNotice, type NoticeContext } from '../circleNotifier';
 
 const ME = 'a'.repeat(64);
 const KEY = 'b'.repeat(64);
@@ -96,6 +96,18 @@ describe('circle notifier', () => {
         open: { circleKey: KEY, channel: 'general', ref: { author: m.author, id: m.id } },
       },
     ]);
+  });
+
+  it('logs whether notices show message text', async () => {
+    s.people = 2;
+    s.global = { enabled: true, showText: false };
+    notifier.onMessage(msg());
+    await flush(1500);
+    expect(logs.at(-1)).toMatchObject({ shown: 1, showText: false });
+    s.global = { enabled: true, showText: true };
+    notifier.onMessage(msg());
+    await flush(1500);
+    expect(logs.at(-1)).toMatchObject({ shown: 1, showText: true });
   });
 
   it('shows nothing for the user’s own message', async () => {
@@ -555,6 +567,54 @@ describe('circle notifier', () => {
           open: { circleKey: KEY, channel: `dm:${MAYA}`, ref: { author: MAYA, id: last.id } },
         },
       ]);
+    });
+  });
+});
+
+describe('noticeFor', () => {
+  const ctx = (over: Partial<NoticeContext> = {}): NoticeContext => ({
+    me: ME,
+    circle: { name: 'Friends', channelNames: { general: 'General' } },
+    channelMentions: true,
+    showText: true,
+    fromDm: new Set(),
+    ...over,
+  });
+  const mentions = (members: string[], channel = false): CircleMentions => ({ members, channel });
+
+  it('titles a plain post with the author, channel name and Circle', () => {
+    expect(noticeFor(msg(), ctx())).toMatchObject({ title: 'Maya in #General · Friends', body: 'hello there' });
+  });
+
+  it('falls back to the channel id when it has no display name', () => {
+    expect(noticeFor(msg({ channel: 'abc' }), ctx()).title).toBe('Maya in #abc · Friends');
+  });
+
+  it('titles a reply to me ahead of a mention, naming the agent', () => {
+    const m = msg({ reply: { author: ME, id: 'x' }, mentions: mentions([ME]), agent: { slug: 'marlow', name: 'Marlow' } });
+    expect(noticeFor(m, ctx()).title).toBe('Maya’s Marlow replied to you in #General · Friends');
+  });
+
+  it('tells a mention of me from an @channel mention', () => {
+    expect(noticeFor(msg({ mentions: mentions([ME]) }), ctx()).title).toBe('Maya mentioned you in #General · Friends');
+    expect(noticeFor(msg({ mentions: mentions([], true) }), ctx()).title).toBe('Maya mentioned #General · Friends');
+  });
+
+  it('uses the call body for a call that has not ended, even with text off', () => {
+    const m = msg({ call: { id: 'c1' } });
+    expect(noticeFor(m, ctx({ showText: false })).body).toBe('Maya started a call in #General');
+  });
+
+  it('uses the fallback body when text is off', () => {
+    expect(noticeFor(msg({ mentions: mentions([ME]) }), ctx({ showText: false })).body).toBe('Mentioned you');
+  });
+
+  it('titles a direct message with the person and the Circle', () => {
+    const m = msg({ channel: 'dm:x' });
+    expect(noticeFor(m, ctx({ fromDm: new Set([m]) }))).toMatchObject({
+      title: 'Maya · Direct message in Friends',
+      body: 'hello there',
+      open: { circleKey: KEY, channel: 'dm:x', ref: { author: m.author, id: m.id } },
     });
   });
 });

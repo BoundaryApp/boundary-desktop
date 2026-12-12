@@ -1,18 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { attributes, children, sources } from './jsxScan';
-import { dirname, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { attributes, children, renderer, root, sources, ui } from './jsxScan';
 
 // An icon button written by hand as a `<button>` whose children are only an icon or a glyph,
 // instead of Button with size="icon", "icon-sm" or "icon-xs" (ADR 0061). Only the files in
 // OWN_CONTROL may have any, and no more than their count. assistant-ui's action and version
 // buttons render their own `<button>`, so they aren't tags this scan sees; the last test
 // requires each to wrap a Button with asChild.
-const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, '../../..');
-const renderer = join(root, 'src/renderer');
-const ui = join(renderer, 'components/ui');
 
 /**
  * What a button's children show: the text in its JSX, including text inside elements and inside

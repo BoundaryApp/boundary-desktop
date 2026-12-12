@@ -14,11 +14,12 @@
 | --- | --- | --- |
 | 1 Prototype of every flow | Done | — |
 | 2 Catalog, ranking and eligibility, with a fake adapter | Built; live check pending | 1 |
-| 3 Confidential providers card, pool rung, pool settings | Built behind BOUNDARY_CONFIDENTIAL_POOL; live check pending | 2 |
-| 4 Chat chip, provenance and the private-project stop | Built behind BOUNDARY_CONFIDENTIAL_POOL; live check pending | 3 |
-| 5 Spend log and help page | Built behind BOUNDARY_CONFIDENTIAL_POOL; live check pending | 3 |
-| 6 Prem and NEAR AI adapters against live accounts | Built behind BOUNDARY_CONFIDENTIAL_POOL; live check pending | 2; user's accounts; the six fake-adapter assumptions in ADR 0047 |
-| 7 Tinfoil and Privatemode adapters | Built behind BOUNDARY_CONFIDENTIAL_POOL; Privatemode at level A with its manifest pinned in the catalog; live check pending | 6; user's accounts |
+| 3 Confidential providers card, pool rung, pool settings | Built behind the BOUNDARY_CONFIDENTIAL_POOL feature flag; live check pending | 2 |
+| 4 Chat chip, provenance and the private-project stop | Built behind the BOUNDARY_CONFIDENTIAL_POOL feature flag; live check pending | 3 |
+| 5 Spend log and help page | Built behind the BOUNDARY_CONFIDENTIAL_POOL feature flag; live check pending | 3 |
+| 6 Prem and NEAR AI adapters against live accounts | Built behind the BOUNDARY_CONFIDENTIAL_POOL feature flag; live check pending | 2; user's accounts; the six fake-adapter assumptions in ADR 0047 |
+| 7 Tinfoil and Privatemode adapters | Built behind the BOUNDARY_CONFIDENTIAL_POOL feature flag; Privatemode at level A with its manifest pinned in the catalog; live check pending | 6; user's accounts |
+| Venice adapter (level C) | Built behind the BOUNDARY_CONFIDENTIAL_POOL feature flag; attestation checked against recorded evidence; chat probe and live check pending | 6; user's Venice account |
 
 ## Goal
 

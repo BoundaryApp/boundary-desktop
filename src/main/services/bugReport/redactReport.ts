@@ -87,6 +87,6 @@ export function redactReportText(
   for (const secret of secrets) {
     if (out.includes(secret)) removed.push({ kind: 'key', shown: mask('key', secret) });
   }
-  out = redactSecrets(out, secrets).split('«redacted»').join(LABEL.key);
+  out = redactSecrets(out, secrets, LABEL.key);
   return { text: out, removed };
 }

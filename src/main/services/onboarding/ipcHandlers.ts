@@ -1,9 +1,9 @@
+import { PROVIDER_CATALOG, catalogEntryForSlot, confidentialMarker, type ConfidentialMarker } from '../../../shared/providerCatalog';
 import { handle, handleResult } from '../../ipc';
 import {
   classifyInferenceSlot,
   clearLlmSlot,
   forgetSavedOpenRouterKey,
-  getLlmConnection,
   getOpenAiOnboardingStatus,
   getSlotConnectionMaterial,
   getStoredLlmConnectionMaterial,
@@ -20,7 +20,7 @@ import {
   setAppFallbacks,
   setAppSharedModel,
 } from '../inference/appInferenceChoice';
-import { cancelAppSwitch, currentAppSwitch, switchAppInference } from './appInferenceSwitch';
+import { applyAppDefaultToHermes, cancelAppSwitch, currentAppSwitch, switchAppInference } from './appInferenceSwitch';
 import { describeAppStack } from '../inference/inferenceChainService';
 import { probeSlotHealth } from './probeSlotHealth';
 import {
@@ -65,6 +65,7 @@ import type {
   UpdateLlmModelInput,
   UpdateLlmModelResult,
   ClearLlmSlotInput,
+  InferenceStatusResult,
 } from '../../../shared/types/onboarding';
 import { errorText } from '../../../shared/utils/errorText';
 
@@ -115,10 +116,7 @@ async function adoptLocalLlm(input: AdoptLocalLlmInput): Promise<AdoptLocalLlmRe
     endpointUrl: input.endpointUrl,
     modelId,
   });
-  if (result.success) {
-    await applyHermesIfDefaultSlot('local');
-  }
-  return result;
+  return applyIfDefaultSlot(result, 'local');
 }
 
 function resolveSaveSlot(input: SaveLlmConnectionInput): InferenceSlotId {
@@ -132,31 +130,20 @@ function resolveSaveSlot(input: SaveLlmConnectionInput): InferenceSlotId {
   );
 }
 
-async function applyHermesIfDefaultSlot(writtenSlot?: InferenceSlotId): Promise<void> {
-  const appDefault = getAppDefaultSlot();
-  if (!appDefault) return;
-  if (writtenSlot && writtenSlot !== appDefault) return;
-  if (!(await getLlmConnection())) return;
-  await applyAppInferenceToHermes();
+/** `result` with Hermes moved to the app default when `writtenSlot` is it, or marked deferred. */
+async function applyIfDefaultSlot<T extends InferenceStatusResult>(
+  result: T,
+  writtenSlot: InferenceSlotId
+): Promise<T & { deferred?: true }> {
+  if (!result.success || writtenSlot !== getAppDefaultSlot()) return result;
+  return { ...result, ...(await applyAppDefaultToHermes()) };
 }
 
-async function applyAppInferenceToHermes(): Promise<void> {
-  try {
-    const { applyLlmConnectionToHermes, isAssistantStackReady } = await import(
-      '../assistant/AssistantStackService'
-    );
-    if (await isAssistantStackReady()) {
-      const applied = await applyLlmConnectionToHermes();
-      if (!applied.success) {
-        console.warn('[assistant-stack] Failed to sync LLM into Hermes:', applied.error);
-      }
-    }
-  } catch (error) {
-    console.warn('[assistant-stack] LLM sync skipped:', error);
-  }
-}
-
-async function saveLlmConnectionHandler(
+/**
+ * The save behind the `onboarding:save-llm-connection` IPC: a catalog slot is saved without a test
+ * chat and is made the default only when `makeDefault` asks for it.
+ */
+export async function saveLlmConnectionChecked(
   input: SaveLlmConnectionInput
 ): Promise<SaveLlmConnectionResult> {
   if (!slotAccepted(input.slot, true)) return UNKNOWN_SLOT;
@@ -194,12 +181,7 @@ async function saveLlmConnectionHandler(
     // An unchecked catalog key never becomes the default unless the caller asks for it.
     makeDefault: isCatalogSlot(slot) ? (input.makeDefault ?? false) : input.makeDefault,
   });
-
-  if (result.success) {
-    await applyHermesIfDefaultSlot(slot);
-  }
-
-  return result;
+  return applyIfDefaultSlot(result, slot);
 }
 
 async function updateLlmModelHandler(input: UpdateLlmModelInput): Promise<UpdateLlmModelResult> {
@@ -239,9 +221,19 @@ async function updateLlmModelHandler(input: UpdateLlmModelInput): Promise<Update
       retargetSessionInferenceModel(slot, modelId);
       retargetProjectInferenceModel(slot, modelId);
     }
-    await applyHermesIfDefaultSlot(slot);
   }
-  return result;
+  return applyIfDefaultSlot(result, slot);
+}
+
+/**
+ * The catalog entry's `confidentialMarker` for a slot, or else for the catalog entry whose base URL
+ * is `baseUrl`, so every route to a catalog provider's model list hides its confidential models.
+ */
+function hideFlaggedFor(slot: unknown, baseUrl: string | undefined): ConfidentialMarker | undefined {
+  const entry =
+    catalogEntryForSlot(slot) ??
+    PROVIDER_CATALOG.find((e) => baseUrl !== undefined && e.connection.baseUrl === baseUrl.replace(/\/+$/, ''));
+  return confidentialMarker(entry);
 }
 
 async function listConfiguredEndpointModels(
@@ -260,6 +252,7 @@ async function listConfiguredEndpointModels(
     authScheme: connection.authScheme,
     provider: connection.provider,
     extraHeaders: connection.extraHeaders,
+    hideFlagged: hideFlaggedFor(slot, connection.endpointUrl),
   });
 }
 
@@ -288,19 +281,13 @@ async function clearSlotHandler(input: ClearLlmSlotInput): Promise<SaveLlmConnec
       clearProjectInferenceForProvider(input.slot);
     }
     const nextDefault = getAppDefaultSlot();
-    if (wasDefault && nextDefault) {
-      await applyHermesIfDefaultSlot(nextDefault);
-    }
+    if (wasDefault && nextDefault) return applyIfDefaultSlot(result, nextDefault);
   }
   return result;
 }
 
 async function reconnectSavedKeyHandler(): Promise<SaveLlmConnectionResult> {
-  const result = await reconnectSavedOpenRouterKey();
-  if (result.success) {
-    await applyHermesIfDefaultSlot('openrouter');
-  }
-  return result;
+  return applyIfDefaultSlot(await reconnectSavedOpenRouterKey(), 'openrouter');
 }
 
 async function probeSlotHealthHandler(input: ProbeSlotHealthInput): Promise<ProbeSlotHealthResult> {
@@ -415,9 +402,10 @@ export function registerOnboardingHandlers(): void {
           authScheme: input.authScheme ?? stored.authScheme,
           extraHeaders: input.extraHeaders ?? stored.extraHeaders,
           provider: input.provider ?? stored.provider,
+          hideFlagged: hideFlaggedFor(undefined, input.baseUrl),
         });
       }
-      return listEndpointModels(input);
+      return listEndpointModels({ ...input, hideFlagged: hideFlaggedFor(undefined, input.baseUrl) });
     }
   );
 
@@ -429,7 +417,7 @@ export function registerOnboardingHandlers(): void {
 
   handleResult(
     'onboarding:save-llm-connection',
-    async (_event, input: SaveLlmConnectionInput) => saveLlmConnectionHandler(input)
+    async (_event, input: SaveLlmConnectionInput) => saveLlmConnectionChecked(input)
   );
 
   handleResult(

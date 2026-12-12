@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hermesSessionSourceLabel } from '../hermesChat';
+import { hermesSessionSourceLabel } from '../hermesSessionSource';
 
 describe('hermesSessionSourceLabel', () => {
   it('maps known sources', () => {

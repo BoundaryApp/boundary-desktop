@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef } from 'react';
+import type { SameChat } from './chatIdentity';
 
-type SameChat = (a: string, b: string) => boolean;
 
 /**
  * Whether the open chat's id changing from `from` to `to` was the chat getting its real
@@ -18,7 +18,7 @@ export const ChatAdoptionContext = createContext<IsAdoption | null>(null);
  */
 export function useOnChatSwitch(
   sessionId: string | null,
-  sameChat: SameChat | undefined,
+  sameChat: SameChat,
   onSwitch: () => void
 ): void {
   const isAdoption = useContext(ChatAdoptionContext);
@@ -33,7 +33,7 @@ export function useOnChatSwitch(
     const prev = shownChatRef.current;
     shownChatRef.current = sessionId;
     if (prev !== sessionId) {
-      if (prev && sessionId && sameChatRef.current?.(prev, sessionId)) return;
+      if (prev && sessionId && sameChatRef.current(prev, sessionId)) return;
       if (isAdoptionRef.current?.(prev, sessionId)) return;
     }
     onSwitchRef.current();

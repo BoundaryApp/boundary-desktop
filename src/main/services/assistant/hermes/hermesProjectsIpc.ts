@@ -1,7 +1,11 @@
 import { handle, handleResult } from '../../../ipc';
+import type { HermesCompletePathPayload } from '../../../../shared/types/hermesChat';
 import type {
-  HermesCompletePathPayload,
   HermesProjectChangeFolderPayload,
+  HermesProjectFileOpenPayload,
+  HermesProjectFileReadPayload,
+  HermesProjectFileSearchPayload,
+  HermesProjectFolderPayload,
   HermesProjectCreateEmptyPayload,
   HermesProjectCreateHostPayload,
   HermesProjectPatchPayload,
@@ -11,7 +15,7 @@ import type {
   HermesProjectSourcesInspectPayload,
   HermesProjectSourcesRemovePayload,
   HermesProjectSourcesRevealPayload,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesProjectTypes';
 import {
   changeHermesProjectFolder,
   completeHermesPath,
@@ -23,6 +27,12 @@ import {
   revealHermesProjectInFinder,
   selectHermesProject,
 } from './hermesProjects';
+import {
+  listHermesProjectFolder,
+  openHermesProjectFile,
+  readHermesProjectFile,
+  searchHermesProjectFiles,
+} from './hermesProjectFiles';
 import { inspectHermesProjectForRemove, removeHermesProject } from './hermesProjectRemove';
 import {
   addHermesProjectSourceFolder,
@@ -106,5 +116,21 @@ export function registerProjectHandlers(): void {
     'hermes-projects:sources-refresh',
     async (_event, payload: HermesProjectSourcesInspectPayload) =>
       refreshHermesProjectIndex(payload.projectId)
+  );
+
+  handleResult('hermes-projects:folder-list', async (_event, payload: HermesProjectFolderPayload) =>
+    listHermesProjectFolder(payload)
+  );
+
+  handleResult('hermes-projects:file-open', async (_event, payload: HermesProjectFileOpenPayload) =>
+    openHermesProjectFile(payload)
+  );
+
+  handleResult('hermes-projects:file-read', async (_event, payload: HermesProjectFileReadPayload) =>
+    readHermesProjectFile(payload)
+  );
+
+  handleResult('hermes-projects:file-search', async (_event, payload: HermesProjectFileSearchPayload) =>
+    searchHermesProjectFiles(payload)
   );
 }

@@ -56,6 +56,12 @@ export interface CircleSnapshot {
   writable: boolean;
   /** The Circle's format; mentions are stored from format 3. */
   format: number;
+  /**
+   * How many active indexers (admins' devices) this device's view of the Circle has. A newly
+   * promoted admin's device counts only once its first ack has been applied here, which takes
+   * tens of seconds; until then posts can be confirmed without it. Left out by fakes.
+   */
+  indexers?: number;
 }
 
 export interface CirclesSnapshot {

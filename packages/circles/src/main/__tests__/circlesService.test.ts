@@ -13,7 +13,7 @@ import type {
 } from '../../shared/types';
 import type { CircleRecordChange } from '../networkMessages';
 import type { CirclesSharing } from '../circlesHost';
-import { errorName } from '../gatewayCommon';
+import { errorName } from '../errorKind';
 import { stopUtilityProcess } from '../../../../../src/main/services/stopUtilityProcess';
 import { testCirclesHost } from './testHost';
 
@@ -56,6 +56,12 @@ const noticeClicks = vi.hoisted(() => [] as Array<((win: unknown) => void) | und
 const sentEvents = vi.hoisted(() => [] as unknown[][]);
 const diagnostics = vi.hoisted(() => [] as unknown[]);
 vi.mock('../circlesDiagnostics', () => ({ diag: (...line: unknown[]): void => void diagnostics.push(line), short: (key: string | null) => key?.slice(0, 8) ?? null }));
+
+/** Used services as the real used-services module keeps them, with the stack's registry faked. */
+const usedStore = vi.hoisted(() => ({
+  entries: [] as Array<Record<string, unknown>>,
+  unregistered: [] as string[],
+}));
 
 const NOT_SHARING: CircleSharing = { models: [], circles: [], paused: false, away: false };
 const stored = {
@@ -134,6 +140,10 @@ vi.mock('../circlesStore', () => ({
   setProviderSettings: (identity: string, settings: { private: boolean; trusted: boolean }) => {
     stored.providers = { ...stored.providers, [identity]: settings };
   },
+  loadUsedServices: async (): Promise<Array<Record<string, unknown>>> => usedStore.entries.map((entry) => ({ ...entry })),
+  saveUsedServices: async (list: Array<Record<string, unknown>>): Promise<void> => void (usedStore.entries = list),
+  loadHandedOutKeys: async (): Promise<unknown[]> => [],
+  saveHandedOutKeys: async (): Promise<void> => undefined,
 }));
 
 /** What the app supplies through the configuration point; only the local model matters here. */
@@ -141,9 +151,14 @@ const sharing = (): CirclesSharing =>
   ({
     localModel: async () => ({ endpointUrl: 'http://127.0.0.1:1234/v1' }),
     services: { mintKeys: vi.fn(), revokeKeys: vi.fn(), upstreamFor: vi.fn() },
-    workspaces: vi.fn(),
-    pending: vi.fn(),
-    exclusive: vi.fn(),
+    usedServiceRegistry: () => ({
+      list: async (): Promise<unknown[]> => [],
+      register: async (): Promise<void> => undefined,
+      unregister: async (slug: string): Promise<void> => void usedStore.unregistered.push(slug),
+      setTrust: async (): Promise<void> => undefined,
+      reload: async (): Promise<void> => undefined,
+    }),
+    exclusive: <T>(work: () => Promise<T>) => work(),
     hasHostCallbacks: vi.fn(),
     requireHostCallbacks: vi.fn(),
     folders: { refuseMessage: vi.fn(), facts: vi.fn() },
@@ -193,6 +208,8 @@ beforeEach(() => {
   stored.reads = {};
   stored.saveFails = false;
   stored.saveSecretsFails = false;
+  usedStore.entries = [];
+  usedStore.unregistered = [];
   blocker.running.clear();
   powerSaveBlocker.start.mockClear();
   powerSaveBlocker.stop.mockClear();
@@ -306,7 +323,7 @@ describe('circlesService', () => {
 
       lastChild!.emit('message', { type: 'circles-snapshot', snapshot: { identity: ME, circles: [view(['bo'])] } });
       await flush();
-      expect(stored.serviceGrants).toEqual({ grants: [grantFor('bo', 'k1')], revoke: [] });
+      expect(stored.serviceGrants).toEqual({ grants: [grantFor('bo', 'k1')], revoke: [], withdrawn: [] });
       expect(pushes().at(-1)).toEqual(['bo']);
       expect(JSON.stringify(debugLog)).not.toContain('token-');
     });
@@ -325,13 +342,29 @@ describe('circlesService', () => {
       expect(pushes()).toHaveLength(before);
     });
 
+    it('stops using the services of a Circle this user leaves, and keeps the others', async () => {
+      stored.circles.set('c2', { namespace: 'n2', key: 'c2', encryptionKey: 'e2' });
+      const used = (circle: string, slug: string) => ({ circle, provider: 'bo', service: 'twenty.main', slug, port: 0, tokens: { read: 'r', write: 'w' } });
+      usedStore.entries = [used('c1', 'bo-family'), used('c2', 'bo-work')];
+      const service = await load();
+      await service.ensureCirclesStarted();
+      await flush();
+      expect(usedStore.unregistered).toEqual([]);
+
+      await service.leaveCircle('c1');
+      await flush();
+      expect(usedStore.unregistered).toEqual(['bo-family']);
+      expect(usedStore.entries.map((entry) => entry.slug)).toEqual(['bo-work']);
+      expect(debugLog).toContainEqual({ message: 'shared service circle gone', data: { slug: 'bo-family', circle: 'c1' } });
+    });
+
     it('drops every grant in a Circle this user leaves', async () => {
       const service = await load();
       await service.ensureCirclesStarted();
       await flush();
       await service.leaveCircle('c1');
       await flush();
-      expect(stored.serviceGrants).toEqual({ grants: [], revoke: [] });
+      expect(stored.serviceGrants).toEqual({ grants: [], revoke: [], withdrawn: [] });
       expect(pushes().at(-1)).toEqual([]);
     });
   });
@@ -581,6 +614,20 @@ describe('circlesService', () => {
     expect(debugLog.find((line) => line.message === 'network process stderr')).toBeUndefined();
   });
 
+  it('logs a failed launch start by class only, not its message', async () => {
+    stored.name = 'Ada';
+    stored.circles.set('c1', { namespace: 'n1', key: 'c1' });
+    const service = await load();
+    fork.mockImplementationOnce(() => {
+      throw new TypeError('cannot open /Users/someone/secret');
+    });
+    service.startCirclesIfMember();
+    await flush();
+
+    expect(debugLog).toContainEqual({ message: 'launch start failed', data: { error: 'TypeError' } });
+    expect(JSON.stringify(debugLog)).not.toContain('secret');
+  });
+
   it('keeps a Circle it has left until the network process closes it, and starts at launch only for a member', async () => {
     stored.name = 'Ada';
     let service = await load();
@@ -776,6 +823,37 @@ describe('circlesService', () => {
       reply({ type: 'shared-chunk', id: request.id, data: new TextEncoder().encode('data: [DONE]\n\n') });
       reply({ type: 'shared-end', id: request.id });
       expect(await response.text()).toBe('data: 1\n\ndata: [DONE]\n\n');
+    });
+
+    it('passes a shared service’s reply headers on, and answers a 204 with no body', async () => {
+      const { service, sent, reply } = await running();
+      const lastService = () => sent().filter((message) => message.type === 'service-request').at(-1)!;
+      const call = { service: 'actual.budget', level: 'read' as const, method: 'POST', path: '/mcp', body: '{}' };
+      const pending = service.fetchSharedService(PEER, call);
+      const { id } = lastService();
+      reply({ type: 'shared-head', id, status: 200, contentType: 'application/json', headers: { 'mcp-session-id': 's1' } });
+      const response = await pending;
+      expect(response.headers.get('mcp-session-id')).toBe('s1');
+      expect(response.headers.get('content-type')).toBe('application/json');
+      reply({ type: 'shared-end', id });
+      await response.text();
+
+      const deleting = service.fetchSharedService(PEER, { ...call, method: 'DELETE', body: undefined });
+      const second = lastService().id;
+      reply({ type: 'shared-head', id: second, status: 204, contentType: 'application/json' });
+      const gone = await deleting;
+      expect(gone.status).toBe(204);
+      reply({ type: 'shared-end', id: second });
+      expect(await gone.text()).toBe('');
+    });
+
+    it('fails the call and cancels it, rather than throwing, on a head Response refuses', async () => {
+      const { service, sent, reply } = await running();
+      const pending = service.fetchSharedService(PEER, { service: 'actual.budget', level: 'read', method: 'POST', path: '/mcp', body: '{}' });
+      const { id } = sent().filter((message) => message.type === 'service-request').at(-1)!;
+      expect(() => reply({ type: 'shared-head', id, status: 200, contentType: 'application/json', headers: { 'x-wide': 'caf\u20ac' } })).not.toThrow();
+      await expect(pending).rejects.toThrow();
+      expect(sent().filter((message) => message.type === 'shared-cancel').map((message) => message.id)).toEqual([id]);
     });
 
     it('counts the user’s own use of a provider from the replies it answered', async () => {
@@ -1019,6 +1097,39 @@ describe('circlesService', () => {
         { op: 'withdraw-offer', key: B },
       ]);
       expect(stored.sharing).toEqual({ models: [model], circles: [A], paused: false, away: false });
+    });
+
+    it('trusts a Circle’s members only while it is writable, joined and needs no update', async () => {
+      const C = 'c'.repeat(64);
+      const D = 'd'.repeat(64);
+      const { service } = await sharingService([
+        circle(A),
+        { ...circle(B), needsUpdate: true },
+        { ...circle(C), writable: false },
+        { ...circle(D), myRole: null },
+      ]);
+      await flush();
+      expect(service.settledCircle(A)?.key).toBe(A);
+      expect(service.circleByKey(B)?.key).toBe(B);
+      expect(service.settledCircle(B)).toBeUndefined();
+      expect(service.settledCircle(C)).toBeUndefined();
+      expect(service.settledCircle(D)).toBeUndefined();
+      expect(service.circleByKey('e'.repeat(64))).toBeUndefined();
+    });
+
+    it('refuses a model whose context apply would skip, and publishes nothing', async () => {
+      const { service, requests } = await sharingService([circle(A)]);
+      await flush();
+      const atStart = requests().length;
+      const result = await service.setCircleSharingSettings({
+        models: [{ id: 'huge', contextLength: 100_000_001, tools: true }],
+        circles: [A],
+        paused: false,
+        away: false,
+      });
+      expect(result).toMatchObject({ success: false, error: expect.stringMatching(/can’t be shared/) });
+      expect(requests().slice(atStart)).toEqual([]);
+      expect(stored.sharing).toEqual(NOT_SHARING);
     });
 
     it('leaves an unchanged offer alone, and stops serving when nothing is shared', async () => {

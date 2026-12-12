@@ -29,6 +29,7 @@ import type {
   DirectEvent,
   DirectMessage,
   FolderScan,
+  ServiceOwnerLoginInput,
   ServiceShareInput,
   ShareFolderInput,
   ShareLevel,
@@ -122,8 +123,15 @@ export interface CirclesInvokeChannels {
   'circles:services': () => CirclesResult<{ view: SharedServicesView }>;
   'circles:service-share': (input: ServiceShareInput) => CirclesResult;
   'circles:service-stop-sharing': (input: { circle: string; service?: string }) => CirclesResult;
+  /**
+   * Checks and keeps a hosted workspace owner's sign-in, then moves its grants onto member keys
+   * and retries revokes that waited for it. The sign-in never comes back to the renderer.
+   */
+  'circles:service-owner-login': (input: ServiceOwnerLoginInput) => CirclesResult;
   'circles:service-use': (input: { circle: string; provider: string; service: string; access: ShareLevel }) => CirclesResult<{ slug: string }>;
   'circles:service-stop-using': (input: { circle: string; provider: string; service: string }) => CirclesResult;
+  /** The access a used service registers with. */
+  'circles:service-access': (input: { circle: string; provider: string; service: string; access: ShareLevel }) => CirclesResult;
   /** Why a folder can't be shared as it is, or null; checked before the share sheet's People step. */
   'circles:folder-check': (input: { path: string }) => { problem: SharedFolderProblem | null };
   /** Where a folder added from a Circle lives by default: `~/Circles/<Circle>/<folder>`. */

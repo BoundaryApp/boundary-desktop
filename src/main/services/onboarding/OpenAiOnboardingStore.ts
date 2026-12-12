@@ -18,11 +18,10 @@ import type {
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
 import type { ChainSlots } from '../inference/appInferenceChoice';
 import { encryptToBase64, isOsEncryptionAvailable, tryDecryptFromBase64 } from '../secrets/osEncryption';
-import { isLoopbackHostname } from '../assistant/rewriteLlmUrlForContainer';
 import { secretPreview } from '../secrets/secretPreview';
 import { dummyApiKeyForLocalLlm } from './LocalLlmDiscovery';
 import { notifyConnectionSaved } from './onboardingExtensions';
-import { isOpenRouterUrl, sameEndpoint } from '../../../shared/utils/endpointUrl';
+import { isLoopbackUrl, isOpenRouterUrl, sameEndpoint } from '../../../shared/utils/endpointUrl';
 import { isStoredSlotId, storedSlotIds } from '../../../shared/inferenceSlots';
 import { errorText } from '../../../shared/utils/errorText';
 
@@ -70,14 +69,11 @@ interface OpenAiOnboardingStoreShape {
 
 const store = new Store<OpenAiOnboardingStoreShape>({
   name: 'openai-onboarding',
+  // conf writes the defaults back on every write, so the v1 root keys (read once by the migration)
+  // must not be among them, or clearing them would put them straight back.
   defaults: {
-    schemaVersion: undefined,
     slots: {},
     appDefault: null,
-    endpointUrl: '',
-    encryptedApiKey: '',
-    provider: '',
-    authScheme: 'bearer',
   },
 });
 
@@ -119,14 +115,7 @@ function requireModelId(value: string | undefined): string {
 }
 
 function deleteStoreKey(key: keyof OpenAiOnboardingStoreShape): void {
-  const maybeDelete = (store as Store<OpenAiOnboardingStoreShape> & {
-    delete?: (key: keyof OpenAiOnboardingStoreShape) => void;
-  }).delete;
-  if (typeof maybeDelete === 'function') {
-    maybeDelete.call(store, key);
-    return;
-  }
-  store.set(key, undefined as never);
+  store.delete(key);
 }
 
 /**
@@ -161,15 +150,6 @@ export function isOpenAiConfigEncryptionAvailable(): Promise<boolean> {
   return isOsEncryptionAvailable();
 }
 
-function isLoopbackHost(url: string | undefined): boolean {
-  if (!url) return false;
-  try {
-    return isLoopbackHostname(new URL(url).hostname);
-  } catch {
-    return false;
-  }
-}
-
 export function classifyInferenceSlot(input: {
   provider?: string;
   capabilities?: LlmConnectionCapabilities;
@@ -185,7 +165,7 @@ export function classifyInferenceSlot(input: {
     provider === 'lmstudio' ||
     provider === 'local-manual' ||
     kind === 'local-llm' ||
-    isLoopbackHost(input.endpointUrl)
+    isLoopbackUrl(input.endpointUrl)
   ) {
     return 'local';
   }
@@ -250,19 +230,39 @@ export function storedChainSlots(): ChainSlots {
   };
 }
 
+/**
+ * True when the slot already holds an endpoint and a stored key, read without decrypting it.
+ * Saving to the slot would replace that key, whether or not it still decrypts.
+ */
+export function slotHasStoredKey(slot: InferenceSlotId): boolean {
+  ensureV2Document();
+  const connection = slotConnection(readSlots(), slot);
+  return Boolean(connection?.endpointUrl && connection.encryptedApiKey);
+}
+
+/**
+ * Store a re-encrypted key wherever the old ciphertext is kept: every slot, including one whose
+ * provider id left the catalog, and OpenRouter's saved connection.
+ */
+function replaceStoredCiphertext(from: string, to: string): void {
+  const slots = readSlots() as Record<string, StoredConnection | undefined>;
+  let slotsChanged = false;
+  for (const [slot, connection] of Object.entries(slots)) {
+    if (connection?.encryptedApiKey !== from) continue;
+    slots[slot] = { ...connection, encryptedApiKey: to };
+    slotsChanged = true;
+  }
+  if (slotsChanged) writeSlots(slots as InferenceSlots);
+
+  const saved = store.get('savedOpenRouterConnection');
+  if (saved?.encryptedApiKey === from) {
+    store.set('savedOpenRouterConnection', { ...saved, encryptedApiKey: to });
+  }
+}
+
 async function decryptApiKey(encrypted: string | undefined): Promise<string | null> {
   if (!encrypted) return null;
-  return tryDecryptFromBase64(encrypted, (reEncrypted) => {
-    const slots = readSlots();
-    let changed = false;
-    for (const slot of storedSlotIds()) {
-      const connection = slots[slot];
-      if (connection?.encryptedApiKey !== encrypted) continue;
-      slots[slot] = { ...connection, encryptedApiKey: reEncrypted };
-      changed = true;
-    }
-    if (changed) writeSlots(slots);
-  });
+  return tryDecryptFromBase64(encrypted, (reEncrypted) => replaceStoredCiphertext(encrypted, reEncrypted));
 }
 
 function v1ConnectionFromRoot(): StoredConnection | null {

@@ -29,6 +29,8 @@ export {
   useCirclesOpen,
 } from './circlesNavigation';
 export { useCallCheck } from './useCallCheck';
+// Test runs read a shared folder's state through these.
+export { folderState, personName } from './chat/sharedFolderView';
 export { useCircleChannels, useCircleChat } from './useCircleChat';
 export { useCircleNotificationClicks, useCircleViewing } from './useCircleViewing';
 export { useCirclesState } from './useCircles';

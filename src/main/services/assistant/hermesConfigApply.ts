@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { loadYaml } from '../loadYaml';
-import { hermesProfileConfigRel, hermesProfileEnvRel, isBoundaryCdpUrl } from '../hostBridge/hermesProvision';
+import { isBoundaryCdpUrl } from '../hostBridge/hermesProvision';
+import { hermesProfileConfigRel, hermesProfileEnvRel } from './hermes/hermesProfilePaths';
 import type { StackFiles } from '../stackHost/types';
 
 /**
@@ -29,6 +30,8 @@ export interface DesiredHermesProfile {
   listIncludes?: Array<[string, string]>;
   /** `browser.cdp_url`: Boundary's URL, or '' to clear Boundary's URL. Someone else's is kept. */
   browserCdpUrl?: string;
+  /** Dotted keys to delete, such as an agent's `mcp_servers.todos` the default profile no longer has. */
+  removeEntries?: string[];
 }
 
 /** The writes one profile needs. */
@@ -37,13 +40,16 @@ export interface HermesProfileWrites {
   /** Through Hermes's own `set_config_value`, which `hermes config set` uses. */
   set: Array<[string, string]>;
   entries: Array<[string, unknown]>;
+  /** Dotted keys the profile has that the program deletes, before it writes `entries`. */
+  remove: string[];
 }
 
 /**
  * Keys Hermes reads on every use rather than at start-up, so changing them needs no restart.
- * Hermes reads `cdp_url` on every browser call (ADR 0027 §4).
+ * Hermes reads `cdp_url` on every browser call (ADR 0027 §4), and `skills.write_approval` on
+ * every skill write (`write_approval_enabled` calls `load_config()`, cached by file signature).
  */
-const HERMES_LIVE_KEYS = new Set(['browser.cdp_url']);
+const HERMES_LIVE_KEYS = new Set(['browser.cdp_url', 'skills.write_approval']);
 
 /**
  * Mapping entries Hermes reads on every request. `providers.boundary-chain` only names the session
@@ -51,7 +57,13 @@ const HERMES_LIVE_KEYS = new Set(['browser.cdp_url']);
  * which loads config.yaml by file signature, so adding or dropping a fallback needs no restart
  * (ADR 0033 §9).
  */
-const HERMES_LIVE_ENTRIES = new Set(['providers.boundary-chain']);
+const HERMES_LIVE_ENTRIES = new Set([
+  'providers.boundary-chain',
+  // Read when a session's prompt is first built (agent/system_prompt.py `_auto_load_parts`), through
+  // config caches keyed by the file's signature, so new sessions see a change (ADR 0075).
+  'skills.auto_load',
+  'skills.external_dirs',
+]);
 
 /**
  * A profile's parsed `config.yaml`: `{}` when the folder exists without one, `null` when it
@@ -203,23 +215,36 @@ export function planHermesProfileWrites(
   const entries = (desired.entries ?? []).filter(
     ([key, value]) => current === null || !isDeepStrictEqual(valueAt(current, key), value)
   );
+  // Several values for one list add up to one write of that list.
+  const lists = new Map<string, unknown[]>();
   for (const [key, value] of desired.listIncludes ?? []) {
+    const pending = lists.get(key);
     const existing = current === null ? undefined : valueAt(current, key);
-    const list = Array.isArray(existing) ? existing : [];
-    if (!list.includes(value)) entries.push([key, [...list, value]]);
+    const list = pending ?? (Array.isArray(existing) ? existing : []);
+    if (list.includes(value)) continue;
+    const next = [...list, value];
+    lists.set(key, next);
+    const at = entries.findIndex(([k]) => k === key);
+    if (at >= 0) entries[at] = [key, next];
+    else entries.push([key, next]);
   }
-  return { profile: desired.profile, set, entries };
+  // Only keys the profile has: an unreadable config removes nothing.
+  const remove = (desired.removeEntries ?? []).filter((key) => current !== null && valueAt(current, key) !== undefined);
+  return { profile: desired.profile, set, entries, remove };
 }
 
 export function hasHermesWrites(writes: HermesProfileWrites): boolean {
-  return writes.set.length > 0 || writes.entries.length > 0;
+  return writes.set.length > 0 || writes.entries.length > 0 || writes.remove.length > 0;
 }
 
 /** True when a write changes something Hermes reads only at start-up. */
 export function hermesWritesNeedRestart(writes: readonly HermesProfileWrites[]): boolean {
   return writes.some(
     (w) =>
-      w.entries.some(([key]) => !HERMES_LIVE_ENTRIES.has(key)) || w.set.some(([key]) => !HERMES_LIVE_KEYS.has(key))
+      w.entries.some(([key]) => !HERMES_LIVE_ENTRIES.has(key)) ||
+      w.set.some(([key]) => !HERMES_LIVE_KEYS.has(key)) ||
+      // Hermes reads mcp_servers at start-up (tools/mcp_tool_config.py).
+      w.remove.some((key) => !HERMES_LIVE_ENTRIES.has(key))
   );
 }
 
@@ -259,6 +284,11 @@ root = Path(os.environ.get("HERMES_HOME") or "/opt/data")
 results = []
 
 
+class _NothingToRemove(Exception):
+    # Removals for a profile without config.yaml: nothing to delete, nothing written.
+    pass
+
+
 def fail(result, exc, key):
     # The first failure is reported; later keys are still written.
     if "error" not in result:
@@ -287,14 +317,26 @@ for item in plan["profiles"]:
                             fail(result, exc, key)
             finally:
                 reset_hermes_home_override(token)
-        if item["entries"]:
+        remove = item.get("remove") or []
+        if item["entries"] or remove:
             key = None
             config_path = home / "config.yaml"
             try:
                 with open(config_path) as fh:
                     config = yaml.safe_load(fh) or {}
             except FileNotFoundError:
+                if not item["entries"]:
+                    raise _NothingToRemove()
                 config = {}  # A new profile without one yet; Hermes fills in its defaults.
+            removed = 0
+            for key in remove:
+                node = config
+                parts = key.split(".")
+                for part in parts[:-1]:
+                    node = node.get(part) if isinstance(node, dict) else None
+                if isinstance(node, dict) and parts[-1] in node:
+                    del node[parts[-1]]
+                    removed += 1
             for key, value in item["entries"]:
                 node = config
                 parts = key.split(".")
@@ -305,8 +347,11 @@ for item in plan["profiles"]:
                         node[part] = child
                     node = child
                 node[parts[-1]] = value
-            atomic_yaml_write(str(config_path), config)
-            result["written"] += len(item["entries"])
+            if item["entries"] or removed:
+                atomic_yaml_write(str(config_path), config)
+            result["written"] += len(item["entries"]) + removed
+    except _NothingToRemove:
+        pass
     except (Exception, SystemExit) as exc:
         fail(result, exc, key)
     results.append(result)
@@ -315,7 +360,7 @@ print("${RESULT_PREFIX}" + json.dumps({"profiles": results}))
 
 /** What goes on stdin: the plan as a Python string literal, then the program. */
 export function buildHermesConfigApplyInput(writes: readonly HermesProfileWrites[]): string {
-  const plan = { profiles: writes.map(({ profile, set, entries }) => ({ profile, set, entries })) };
+  const plan = { profiles: writes.map(({ profile, set, entries, remove }) => ({ profile, set, entries, remove })) };
   // A JSON string literal is a valid Python string literal.
   return `PLAN_JSON = ${JSON.stringify(JSON.stringify(plan))}\n${HERMES_CONFIG_APPLY_PROGRAM}`;
 }

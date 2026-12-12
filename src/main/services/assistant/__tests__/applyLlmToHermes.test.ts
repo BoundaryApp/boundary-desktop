@@ -38,6 +38,21 @@ vi.mock('../../stackHost/activeStack', async (importOriginal) => {
   };
 });
 
+/** Arguments of each cron-fence.sh run; the real fence module with a recording runner. */
+const fenceRuns = vi.hoisted((): string[][] => []);
+vi.mock('../hermesCronFence', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../hermesCronFence')>();
+  const access = {
+    files: { exists: async () => true },
+    scriptEnv: async () => ({}),
+    runScript: async (_script: string, args: string[]) => {
+      fenceRuns.push(args);
+      return 0;
+    },
+  };
+  return { ...real, runOwedCronFence: () => real.runOwedCronFence(access) };
+});
+
 vi.mock('../resolveAssistantRoot', () => ({
   tryResolveAssistantRoot: () => ({ root: '/tmp/boundary-project', error: undefined as string | undefined }),
   resolveAssistantRoot: () => '/tmp/boundary-project',
@@ -74,9 +89,9 @@ const storedTokens = { mcp: 'mcp-token-1', browser: 'browser-token-1' };
 const ensureHostBridgeStarted = vi.fn(async () => bridge);
 vi.mock('../../hostBridge/hostBridgeService', () => ({
   ensureHostBridgeStarted: () => ensureHostBridgeStarted(),
-  hostBridgeWakeAccepted: (): void => undefined,
-  refreshCredentialClientFiles: async (): Promise<void> => undefined,
 }));
+vi.mock('../../hostBridge/bridgeReadiness', () => ({ hostBridgeWakeAccepted: (): void => undefined }));
+vi.mock('../../hostBridge/credentialClientFiles', () => ({ refreshCredentialClientFiles: async (): Promise<void> => undefined }));
 vi.mock('../../hostBridge/hostBridgeStore', () => ({
   getHostBridgeBrowserSettings: () => ({ enabled: browserEnabled }),
   isHostBridgeAgentStopped: () => agentStopped,
@@ -236,6 +251,7 @@ async function defaultFetch(url: string): Promise<Response> {
 const fetchMock = vi.fn(defaultFetch);
 
 beforeEach(() => {
+  fenceRuns.length = 0;
   fs.rmSync(path.join(dataRoot, 'hermes'), { recursive: true, force: true });
   writeConfig('', {
     mcp_servers: {
@@ -535,6 +551,16 @@ describe('a new agent profile', () => {
     expect(getPath(config, BOUNDARY_PLATFORM_HINT_KEY)).toBe(BOUNDARY_PLATFORM_HINT);
     expect(getPath(config, 'mcp_servers.boundary.url')).toBe('http://host.docker.internal:4100/mcp');
     expect(fs.readFileSync(envPath('critic'), 'utf8')).toContain('BOUNDARY_BRIDGE_TOKEN=mcp-token-1');
+  });
+
+  it('pins the cron list again, first on every profile, then on the new one (CR 0036)', async () => {
+    await applyLlmConnectionToHermes(connection);
+    writeConfig('critic', {});
+    storedAgents = [...storedAgents, { slug: 'critic', builtIn: false }];
+    await setUpNewHermesProfile('critic');
+    // A second apply adds no server, so it runs no fence.
+    await applyLlmConnectionToHermes(connection);
+    expect(fenceRuns).toEqual([[], ['--profile', 'critic']]);
   });
 });
 

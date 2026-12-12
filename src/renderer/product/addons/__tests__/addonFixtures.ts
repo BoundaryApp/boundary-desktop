@@ -10,6 +10,7 @@ import type {
   AddonStep,
   AddonStepId,
   TwentyWorkspace,
+  VikunjaStoreView,
 } from '../../../../shared/types/addons';
 import type { RunningWorkItem } from '../../../../shared/types/updates';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
@@ -35,6 +36,8 @@ const twenty: AddonCatalogEntry = {
 const actual: AddonCatalogEntry = {
   id: 'actual',
   name: 'Actual Budget',
+  // As addonCatalog.ts marks it shareable (ADR 0076).
+  share: { noun: 'budget', nouns: 'Budgets', listenersSetting: 'host_ports' },
   summary: 'Your budgets, which agents can look up and, if you allow it, change.',
   version: '26.11.0',
   profile: 'budget',
@@ -123,6 +126,8 @@ export function emailListing(installed = false, canRemoveData = true): AddonList
 const vikunja: AddonCatalogEntry = {
   id: 'vikunja',
   name: 'Todo lists',
+  // As addonCatalog.ts marks it shareable (ADR 0076).
+  share: { noun: 'list', nouns: 'Lists', ownerFields: ['username', 'password'] },
   summary: 'Todo lists you and your agents both edit, with a web app on this Mac.',
   version: '2.8.0',
   profile: 'todo',
@@ -136,8 +141,11 @@ const vikunja: AddonCatalogEntry = {
   account: null,
 };
 
-/** Todo lists' listing; `installed` means `VIKUNJA_MCP_ENABLED` is 1, `dataLeft` that its files folder exists. */
-export function vikunjaListing(installed = false, dataLeft = false): AddonListing {
+/**
+ * Todo lists' listing; `installed` means this Mac's server is on, `dataLeft` that its files folder
+ * exists. `extra` sets `listStores` (a stack with list stores) and `remoteOnly`.
+ */
+export function vikunjaListing(installed = false, dataLeft = false, extra: Partial<AddonListing> = {}): AddonListing {
   return {
     entry: vikunja,
     installed,
@@ -147,8 +155,13 @@ export function vikunjaListing(installed = false, dataLeft = false): AddonListin
     dataLeft,
     fit: assessAddonFit(vikunja, roomy),
     facts: roomy,
+    ...extra,
   };
 }
+
+/** List stores as main sends them to the renderer (CR 0051 R1). */
+export const mainStore: VikunjaStoreView = { slug: 'main', local: true, host: '', access: 'write', entry: 'todos-main' };
+export const teamStore: VikunjaStoreView = { slug: 'team', local: false, host: 'todos.example.com', access: 'read', entry: 'todos-team' };
 
 /** The catalog's n8n and LightRAG entries as main sends them (addonCatalog.ts). */
 const n8n: AddonCatalogEntry = {
@@ -248,6 +261,7 @@ export interface TwentyFake {
   workspaces: ReturnType<typeof vi.fn>;
   connect: ReturnType<typeof vi.fn>;
   disconnect: ReturnType<typeof vi.fn>;
+  makeReadKey: ReturnType<typeof vi.fn>;
   setAccess: ReturnType<typeof vi.fn>;
   open: ReturnType<typeof vi.fn>;
   copyPassword: ReturnType<typeof vi.fn>;
@@ -271,7 +285,7 @@ export interface AddonsFake {
     | 'onChanged',
     ReturnType<typeof vi.fn>
   >;
-  vikunja: Record<'open' | 'account' | 'copyPassword', ReturnType<typeof vi.fn>>;
+  vikunja: Record<'open' | 'account' | 'copyPassword' | 'instances' | 'connect' | 'disconnect', ReturnType<typeof vi.fn>>;
   pending: ReturnType<typeof vi.fn>;
   applyPending: ReturnType<typeof vi.fn>;
   /** Sends the pending list as main's `addons:pending-changed` would. */
@@ -302,6 +316,9 @@ export function stubAddons(
     actual?: ActualOverview;
     bitwarden?: BitwardenOverview;
     email?: EmailOverview;
+    vikunjaStores?: VikunjaStoreView[];
+    /** The agent entry name pattern the stack's manifest gives list stores. */
+    vikunjaEntryName?: string;
   } = {}
 ): AddonsFake {
   const listeners = new Set<(s: AddonInstallSnapshot) => void>();
@@ -311,6 +328,7 @@ export function stubAddons(
     workspaces: vi.fn(async () => options.workspaces ?? []),
     connect: vi.fn(async () => ({ success: true, result: { ok: true, checks: [] } })),
     disconnect: vi.fn(ok),
+    makeReadKey: vi.fn(async () => ({ success: true, result: { ok: true } })),
     setAccess: vi.fn(ok),
     open: vi.fn(ok),
     copyPassword: vi.fn(ok),
@@ -382,7 +400,15 @@ export function stubAddons(
     email: emailFake,
     actual,
     bitwarden: bitwardenFake,
-    vikunja: { open: vi.fn(ok), account: vi.fn(async () => ({ username: 'me' })), copyPassword: vi.fn(ok) },
+    vikunja: {
+      open: vi.fn(ok),
+      account: vi.fn(async () => ({ username: 'me' })),
+      copyPassword: vi.fn(ok),
+      instances: vi.fn(async () => options.vikunjaStores ?? []),
+      entryName: vi.fn(async () => options.vikunjaEntryName ?? 'todos-{slug}'),
+      connect: vi.fn(async () => ({ success: true, result: { ok: true } })),
+      disconnect: vi.fn(ok),
+    },
     snapshot: vi.fn(async () => options.current ?? null),
     install: vi.fn(ok),
     undo: vi.fn(ok),

@@ -76,6 +76,27 @@ describe('transformSse', () => {
     expect(onFail).not.toHaveBeenCalled();
   });
 
+  it('with providerDoneFails, fails on the provider’s [DONE] and ends only on a mapped one', async () => {
+    const mapEvent = (e: SseEvent): string => (e.event === 'end' ? '[DONE]' : e.data);
+    const early = source(['data: a\n\ndata: [DONE]\n\n', 'event: end\ndata: {}\n\n']);
+    const onFail = vi.fn();
+    const out = await readAll(transformSse(early.stream, mapEvent, signal(), onFail, { providerDoneFails: true }));
+    expect(out).toBe(`data: a\n\n${ERROR_EVENT}`);
+    expect(onFail).toHaveBeenCalledTimes(1);
+    expect(early.cancelled()).toBe(true);
+
+    const ended = source(['data: a\n\nevent: end\ndata: {}\n\n', 'data: [DONE]\n\n', 'data: after\n\n']);
+    const endedFail = vi.fn();
+    expect(await readAll(transformSse(ended.stream, mapEvent, signal(), endedFail, { providerDoneFails: true }))).toBe('data: a\n\ndata: [DONE]\n\n');
+    expect(endedFail).not.toHaveBeenCalled();
+    expect(ended.cancelled()).toBe(true);
+
+    const cut = source(['data: a\n\n']);
+    const cutFail = vi.fn();
+    expect(await readAll(transformSse(cut.stream, mapEvent, signal(), cutFail, { providerDoneFails: true }))).toBe(`data: a\n\n${ERROR_EVENT}`);
+    expect(cutFail).toHaveBeenCalledTimes(1);
+  });
+
   it('sends nothing after [DONE] and cancels the source', async () => {
     for (const [done, mapEvent] of [
       ['data: [DONE]\n\n', (e: SseEvent): string => e.data],

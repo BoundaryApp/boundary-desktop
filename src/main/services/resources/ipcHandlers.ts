@@ -47,9 +47,7 @@ export function registerResourceHandlers(): void {
     return snapshotInFlight;
   });
 
-  handle('resources:get-compose-inventory', async () => {
-    return readComposeInventory();
-  });
+  handle('resources:get-compose-inventory', readComposeInventory);
 
   handleResult('resources:subscribe-compose-inventory', async (event) => {
     const contents = event.sender;

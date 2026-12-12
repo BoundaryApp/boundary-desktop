@@ -46,7 +46,6 @@ function inspector(check: WritingCheckRequest | null, handlers: Partial<Record<'
       agents={[]}
       threadId="t1"
       projectTab={projectTab}
-      onMakeChannel={() => undefined}
       onAddToChannel={() => undefined}
       writingCheck={check}
       onCloseCheck={handlers.onCloseCheck ?? (() => undefined)}

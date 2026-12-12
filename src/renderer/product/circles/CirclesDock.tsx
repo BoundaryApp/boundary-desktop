@@ -208,6 +208,8 @@ export const CirclesDock: React.FC<CirclesDockProps> = ({
     return (
       <div
         key={circle.key}
+        // Which Circle this row is, for test runs' reads of its count.
+        data-circle={circle.key}
         data-unread={shown ? '' : undefined}
         className={`wb-circles-row-wrap${menuOpen ? ' is-menu-open' : ''}`}
       >

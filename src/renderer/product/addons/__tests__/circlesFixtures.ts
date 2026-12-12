@@ -7,10 +7,12 @@ import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 export const family: SharingCircle = {
   service: 'twenty.main',
   credential: 'member',
+  ownerSignIn: null,
+  handout: false,
   circle: 'c1',
   circleName: 'Family',
   offer: null,
-  members: [{ identity: 'bo', name: 'Bo', level: null, callsToday: 0 }],
+  members: [{ identity: 'bo', name: 'Bo', level: null, callsToday: 0, offline: false }],
 };
 
 /** Bo's Twenty, offered in `c1`; Bo was offline when main built the view. */
@@ -26,6 +28,8 @@ export const bosTwenty: OfferedService = {
   levels: ['read'],
   available: true,
   slug: null,
+  direct: false,
+  trusted: false,
 };
 
 export function circlesState(status: CirclesState['status'], circles: { key: string; members: string[]; online?: boolean }[] = []): CirclesState {
@@ -68,6 +72,35 @@ export function stubStartingCircles(offered: OfferedService[] = []) {
     emit(state: CirclesState) {
       running = state.status === 'running' && state.snapshot.circles.length > 0;
       for (const listener of listeners) listener(state);
+    },
+  };
+}
+
+type ServicesAnswer = { success: true; view: SharedServicesView } | { success: false; error: string };
+
+/**
+ * Circles whose `services` reads wait until the test answers them, one by one in any order;
+ * `changed` sends `circles:services-changed`.
+ */
+export function stubPendingServices() {
+  const pending: Array<(answer: ServicesAnswer) => void> = [];
+  const changedListeners = new Set<() => void>();
+  const circles = {
+    services: vi.fn(() => new Promise<ServicesAnswer>((resolve) => pending.push(resolve))),
+    onServicesChanged: vi.fn((listener: () => void) => {
+      changedListeners.add(listener);
+      return () => changedListeners.delete(listener);
+    }),
+  };
+  stubElectronAPI({ circles });
+  return {
+    circles,
+    /** Answers read `index` (0 is the first) with `view`, or with a failure when `view` is null. */
+    answer(index: number, view: SharedServicesView | null) {
+      pending[index]!(view ? { success: true, view } : { success: false, error: 'Circles is busy.' });
+    },
+    changed() {
+      for (const listener of changedListeners) listener();
     },
   };
 }

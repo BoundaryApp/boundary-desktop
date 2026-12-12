@@ -2,6 +2,7 @@ import type { RunScriptOptions } from '../stackHost/types';
 import { SCRIPT_TIMED_OUT } from '../stackHost/localScript';
 import { parseJsonObjectLine, records, str, strings } from '../stackHost/jsonLine';
 import type { LocalStackUpgradeResult, StackUpgradeMessage } from '../../../shared/types/assistantStack';
+import { errorText } from '../../../shared/utils/errorText';
 
 /**
  * The stack's upgrade hooks (`scripts/upgrade.sh`, from stack v0.3.15) for a pin move on this
@@ -18,6 +19,9 @@ import type { LocalStackUpgradeResult, StackUpgradeMessage } from '../../../shar
  * recorded `projectVersion`. From the history of SOVEREIGN_AGENT_STACK_REF.
  */
 const PINNED_REF_VERSIONS: Readonly<Record<string, string>> = {
+  '3690a8a845230cbd64d184af0a9842663f7fec8e': 'v0.3.21',
+  d7a224a1236c2460e5fedb5cbb912face5179655: 'v0.3.20',
+  '8083b10542bea08f91f222075953e3702b1f9640': 'v0.3.19',
   b7149f467c8f1b983883c37a5018010a1a2c5b1c: 'v0.3.18',
   '3e11babf21f65ccff18d4f3dbaf72a4697a2da8f': 'v0.3.17',
   '1e50da5658ad0d529f0e39fefe51b23a73e02c75': 'v0.3.16',
@@ -234,7 +238,7 @@ export async function runPendingLocalUpgrade(deps: PendingUpgradeDeps): Promise<
       to: to.version,
       ms: Date.now() - startedAt,
       reason: error instanceof StackUpgradeError ? error.reason : 'exception',
-      message: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300),
+      message: errorText(error).slice(0, 300),
       logTail: error instanceof StackUpgradeError ? error.logTail : [],
     });
     throw error;

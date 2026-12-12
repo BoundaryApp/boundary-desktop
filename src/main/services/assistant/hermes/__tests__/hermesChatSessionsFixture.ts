@@ -4,8 +4,8 @@
  * below, so every split runs against the same stand-ins:
  *
  * - the gateway session (`fakeGatewaySession`, its handler set read live while emitting),
- * - the agent store, agents, channels and chat-projects modules, reduced to what the turn code
- *   reads,
+ * - the agents and chat-projects modules, reduced to what the turn code reads, and the real agent
+ *   store and room code over an in-memory store,
  * - inference readiness, the WebUI session list, the sessions-changed broadcast and the debug log.
  *
  * Create the fakes once per file with `vi.hoisted`, as `hermesChatSessionsListing.test.ts` does.
@@ -30,7 +30,6 @@ export function createChatSessionFakes() {
       resumeSession: vi.fn(),
       getSessionHistory: vi.fn(),
       ensureConnected: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({})),
-      applyToolsEnabled: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
       getMaxTurns: vi.fn(async (..._args: unknown[]): Promise<number | null> => null),
       submitPrompt: vi.fn(async (..._args: unknown[]): Promise<{ status: string | null }> => ({ status: 'streaming' })),
       storedSessionId: vi.fn((id: string) => id),
@@ -77,6 +76,8 @@ export function createChatSessionFakes() {
     })),
     setSessionInferenceOverride: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ success: true })),
     broadcastSessionsChanged: vi.fn(),
+    /** Set by `agentStoreMock` to the real store's reset. */
+    resetAgentStore: () => {},
   };
 }
 
@@ -102,6 +103,7 @@ export function resetChatSessionFakes(f: ChatSessionFakes): void {
   resetModuleMocks(f);
   f.state.lastApplied = null;
   f.roomSoulsSent.clear();
+  f.resetAgentStore();
 }
 
 export function assistantStackStoreMock(
@@ -123,61 +125,28 @@ export function webuiSyncMock() {
   return { ensureHermesWebuiSyncToInsights: vi.fn() };
 }
 
-export function agentStoreMock(f: ChatSessionFakes) {
+/**
+ * The real agent store over the in-memory electron-store from electron-mock-setup.ts, with every
+ * function export wrapped in a `vi.fn` that calls the real one, so a test can steer or check any
+ * call and a new store export needs no change here. Only the orchestrator record and room-soul
+ * hashes go to the file's fakes, which the room tests set and read directly.
+ * `resetChatSessionFakes` wipes the store's records between tests.
+ */
+export function agentStoreMock(actual: typeof import('../hermesAgentStore'), f: ChatSessionFakes) {
+  const wrapped = Object.fromEntries(
+    Object.entries(actual).map(([name, value]) => [
+      name,
+      typeof value === 'function' ? vi.fn(value as (...args: unknown[]) => unknown) : value,
+    ])
+  ) as unknown as typeof actual;
+  f.resetAgentStore = () => actual.resetHermesAgentsStoreForTests();
   return {
+    ...wrapped,
     getOrchestratorRecord: () => f.getOrchestratorRecord(),
-    getRoomSoulSent: (room: string, slug: string) => f.roomSoulsSent.get(`${room}/${slug}`) ?? null,
-    setRoomSoulSent: (room: string, slug: string, hash: string) =>
-      f.roomSoulsSent.set(`${room}/${slug}`, hash),
-    getSessionAgentSlug: vi.fn(() => null),
-    setSessionAgentSlug: vi.fn(),
-    getSessionWritingVoice: vi.fn((): string | null => null),
-    moveSessionWritingVoice: vi.fn(),
-    setRoomVoiceSent: vi.fn(),
-    setReplyWritingVoice: vi.fn(),
-    getReplyWritingVoices: vi.fn(() => ({})),
-    getPromptWritingVoice: vi.fn((): string | null => null),
-    setPromptWritingVoice: vi.fn(),
-    getSessionChannelId: vi.fn(() => null),
-    setSessionChannelId: vi.fn(),
-    setStandingDmSessionId: vi.fn(),
-    getStoredSessionAlias: vi.fn(() => null),
-    setStoredSessionAlias: vi.fn(),
-    getStandingDmMap: vi.fn(() => ({ assistant: null })),
-    getStandingDmSessionId: vi.fn(() => null),
-    listStoredAgents: vi.fn(() => []),
-    upsertStoredAgent: vi.fn(),
-    getChannelBySessionId: vi.fn(() => null),
-    getStoredChannel: vi.fn(() => null),
-    getStoredAgent: vi.fn(() => null),
-    listStoredChannels: vi.fn(() => []),
-    upsertStoredChannel: vi.fn(),
-    appendChannelPost: vi.fn((_sessionId: string, input: { content: string; delivery: string }) => ({
-      id: 'post-1',
-      content: input.content,
-      createdAt: '2026-01-01T00:00:00.000Z',
-      delivery: input.delivery,
-    })),
-    appendSessionSpeaker: vi.fn(),
-    consumeUnconsumedPosted: vi.fn(() => []),
-    listChannelPosts: vi.fn(() => []),
-    migrateChannelPosts: vi.fn(),
-    moveSessionRecords: vi.fn(),
-    getSessionProjectId: vi.fn(() => 'proj-1'),
-    copySessionInference: vi.fn(),
-    getSessionBranch: vi.fn(() => null),
-    setSessionBranch: vi.fn(),
-    setChannelPostAssistantCount: vi.fn(),
-    getSessionSpeakers: vi.fn(() => []),
-    getReplyEndings: vi.fn(() => ({})),
-    setReplyEnding: vi.fn(),
-    getNoReplies: vi.fn(() => ({})),
-    setNoReply: vi.fn(),
-    addFailedTurn: vi.fn(),
-    deleteFailedChat: vi.fn(),
-    getFailedChat: vi.fn(() => null),
-    listFailedChats: vi.fn(() => ({})),
-    replaceFailedTurn: vi.fn(() => false),
+    getRoomSoulSent: (room: string, slug: string): string | null => f.roomSoulsSent.get(`${room}/${slug}`) ?? null,
+    setRoomSoulSent: (room: string, slug: string, hash: string): void => {
+      f.roomSoulsSent.set(`${room}/${slug}`, hash);
+    },
   };
 }
 
@@ -196,43 +165,34 @@ export function agentsMock(f: ChatSessionFakes) {
     readAgentSoul: (slug: string) => f.readAgentSoul(slug),
     annotateThreadsWithAgents: (threads: unknown[]) => threads,
     resolveProfileForAgent: (slug: string | null | undefined) => f.resolveProfileForAgent(slug),
-    durableSessionId: (id: string) => f.storedSessionId(id),
+  };
+}
+
+/** The real id sets (chatIdsFor reads the fake gateway's stored ids); the chat kind and budget are faked. */
+export function sessionIdsMock(actual: typeof import('../hermesSessionIds'), f: ChatSessionFakes) {
+  return {
+    ...actual,
+    storedIdFor: (id: string) => f.storedSessionId(id),
     conversationKindFor: (_id: string, slug: string) => (slug === 'assistant' ? 'hermes' : 'side'),
     DM_HISTORY_BUDGET: 8000,
     historyBudgetFor: (id: string) => f.historyBudgetFor(id),
   };
 }
 
-export function channelsMock(
-  actual: typeof import('../hermesChannels'),
-  store: typeof import('../hermesAgentStore')
-) {
+/**
+ * The real room lookup and transcript merge, which read the agent store mocked above, so a room
+ * test sees the order a room shows. Only the calls that move or repair rooms are stubbed.
+ */
+export function channelsMock(actual: typeof import('../hermesChannels')) {
   return {
     buildChannelHeader: actual.buildChannelHeader,
     buildMemberSoulContext: actual.buildMemberSoulContext,
     buildOrchestratorRoomNote: actual.buildOrchestratorRoomNote,
     buildChannelWakePrompt: actual.buildChannelWakePrompt,
-    channelForSession: (id: string | null | undefined) => {
-      if (!id) return null;
-      const linked = store.getSessionChannelId(id);
-      return store.getChannelBySessionId(id) ?? (linked ? store.getStoredChannel(linked) : null);
-    },
+    channelForSession: actual.channelForSession,
+    mergeChannelTranscript: actual.mergeChannelTranscript,
     moveChannelSession: vi.fn((channel: { sessionId: string }, id: string) => ({ ...channel, sessionId: id })),
     reconcileChannelSessions: vi.fn(() => 0),
-    mergeChannelTranscript: (
-      posts: Array<{ content: string; delivery?: string }>,
-      messages: Array<{ role: string }>
-    ) => {
-      if (posts.length === 0) return messages;
-      return [
-        ...posts.map((p) => ({
-          role: 'user',
-          content: p.content,
-          delivery: p.delivery,
-        })),
-        ...messages.filter((m) => m.role !== 'user'),
-      ];
-    },
   };
 }
 
@@ -241,6 +201,7 @@ export function sessionInferenceMock(f: ChatSessionFakes) {
     ensureResolvedInferenceReady: (...args: unknown[]) => f.ensureResolvedInferenceReady(...args),
     setSessionInferenceOverride: (...args: unknown[]) => f.setSessionInferenceOverride(...args),
     noteFallbackServed: vi.fn(async () => undefined),
+    noteWordsCrossing: vi.fn(async () => false),
     noteTurnStarted: vi.fn(),
     noteTurnEnded: vi.fn(),
   };

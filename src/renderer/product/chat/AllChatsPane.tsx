@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import type {
-  AgentProfile,
-  ChannelRecord,
   HermesChatThreadSummary,
   HermesConversationKind,
-  HermesProjectRecord,
 } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { formatRowTime } from '../../../shared/messageTime';
 import { newestFirst } from '../../../shared/utils/sort';

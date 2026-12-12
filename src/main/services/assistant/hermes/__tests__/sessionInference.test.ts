@@ -8,7 +8,7 @@ import {
   saveLocalLlmEndpoint,
 } from '../../../onboarding/OpenAiOnboardingStore';
 import { setAppDefault, setAppFallbacks, setAppSharedModel } from '../../../inference/appInferenceChoice';
-import type { ProjectInferencePin } from '../../../../../shared/types/hermesChat';
+import type { ProjectInferencePin } from '../../../../../shared/types/inference';
 import type { InferenceChainEntry } from '../../../../../shared/types/inferenceChain';
 import { setConversationProjectId } from '../hermesChatProjects';
 import {
@@ -1272,5 +1272,82 @@ describe('setSessionInferenceOverride fallbacks', () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/connect that provider/i);
     expect(result.override).toBeNull();
+  });
+});
+
+describe('noteWordsCrossing (boundary zones decision 10)', () => {
+  const T = 1_000;
+
+  beforeEach(async () => {
+    resetHermesAgentsStoreForTests();
+    clearOpenAiConfig();
+    clearLastAppliedLlm();
+    latestServed = null;
+    servedBySession = {};
+    sharedProviderNames.mockReturnValue({ person: 'Ada', circle: 'Friends' });
+    const { setInferenceChainConfidential } = await import('../../../inference/inferenceChainService');
+    setInferenceChainConfidential({
+      poolSettings: () => DEFAULT_POOL_SETTINGS,
+      poolStatus: async () => ({ serves: true, servesPrivate: true, contextLength: 32_768 }),
+      providerLabel: (id: string) =>
+        id === 'near' ? { name: 'NEAR AI', level: 'B' as const } : id === 'tee' ? { name: 'Tee', level: 'A' as const } : null,
+    });
+  });
+
+  afterEach(async () => {
+    servedBySession = {};
+    latestServed = null;
+    const { setInferenceChainConfidential } = await import('../../../inference/inferenceChainService');
+    setInferenceChainConfidential(null);
+  });
+
+  async function noted(served: Record<string, unknown> | null) {
+    servedBySession = served ? { s1: { requestedAt: T + 1, at: T + 2, fellBack: false, ...served } } : {};
+    const { noteWordsCrossing } = await import('../sessionInference');
+    const { getSessionCrossings } = await import('../hermesAgentStore');
+    const added = await noteWordsCrossing('s1', T);
+    return { added, entries: getSessionCrossings('s1').entries };
+  }
+
+  it('adds a cloud provider as outside, dated at the turn’s start', async () => {
+    expect(await noted({ slot: 'openrouter', modelId: 'anthropic/claude-sonnet-4' })).toEqual({
+      added: true,
+      entries: [{ destination: 'OpenRouter', kind: 'words', zone: 'outside', count: 1, lastAt: new Date(T).toISOString() }],
+    });
+  });
+
+  it('marks a fallback, and names a shared model by who shares it', async () => {
+    const { entries } = await noted({ slot: 'peer', peer: { circleId: 'c1', providerId: 'p1' }, modelId: 'qwen3:14b', fellBack: true });
+    expect(entries).toEqual([expect.objectContaining({ destination: 'Ada', kind: 'words-fallback', zone: 'outside' })]);
+  });
+
+  it('adds a pool provider by its level, and nothing for level A or an unnamed provider', async () => {
+    expect((await noted({ slot: 'confidential', modelId: 'm', pool: { providerId: 'near', moved: null } })).entries).toEqual([
+      expect.objectContaining({ destination: 'NEAR AI', zone: 'edge' }),
+    ]);
+    resetHermesAgentsStoreForTests();
+    expect((await noted({ slot: 'confidential', modelId: 'm', pool: { providerId: 'tee', moved: null } })).added).toBe(false);
+    expect((await noted({ slot: 'confidential', modelId: 'm', pool: { providerId: 'gone', moved: null } })).added).toBe(false);
+  });
+
+  it('adds a local model only when it runs off this Mac', async () => {
+    saveLocalLlmEndpoint({ runtime: 'ollama', endpointUrl: 'http://127.0.0.1:11434/v1/', modelId: 'qwen3:14b' });
+    expect((await noted({ slot: 'local', modelId: 'qwen3:14b' })).added).toBe(false);
+    saveLocalLlmEndpoint({ runtime: 'ollama', endpointUrl: 'http://192.168.1.20:11434/v1/', modelId: 'qwen3:14b' });
+    expect((await noted({ slot: 'local', modelId: 'qwen3:14b' })).entries).toEqual([
+      expect.objectContaining({ destination: 'Another machine', zone: 'outside' }),
+    ]);
+  });
+
+  it('uses the applied model on a direct chain, and never another chat’s router answer', async () => {
+    latestServed = { slot: 'openrouter', modelId: 'x', fellBack: false, requestedAt: T + 1, at: T + 2, sessionKey: 's2' };
+    expect((await noted(null)).added).toBe(false);
+    setLastAppliedLlm({
+      slot: 'openrouter',
+      endpointUrl: 'https://openrouter.ai/api/v1',
+      modelId: 'anthropic/claude-sonnet-4',
+      appliedAt: '2026-12-09T00:00:00.000Z',
+    });
+    expect((await noted(null)).entries).toEqual([expect.objectContaining({ destination: 'OpenRouter' })]);
   });
 });

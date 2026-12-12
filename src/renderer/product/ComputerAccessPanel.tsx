@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { HostBridgeGrant } from '../../shared/types/hostBridge';
 import { InfoTip } from '../components/ui/info-tip';
-import { errorText } from '../components/ui/use-sheet-action';
+import { errorText } from '../../shared/utils/errorText';
 import { APP_NAME } from '../../shared/buildIdentity';
 import { Callout, LoadingBlock } from '../components/ui/alert';
 import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';

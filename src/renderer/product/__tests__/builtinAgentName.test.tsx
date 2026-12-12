@@ -10,7 +10,7 @@ import { calendarsApi, openSignIn, reportProgress, stubCalendars } from './calen
 
 // ADR 0023 §8: Settings panels name the built-in agent from its stored record, not a literal.
 const agents = [
-  { slug: 'assistant', displayName: 'Marlow', handle: 'marlow', role: '', builtIn: true, createdAt: '' },
+  { slug: 'assistant', displayName: 'Marlow', handle: 'hob', role: '', builtIn: true, createdAt: '' },
 ];
 const agentsApi = { list: vi.fn() };
 

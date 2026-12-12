@@ -11,7 +11,7 @@
  * kind and a fixed detail; their text may quote a URL or body.
  */
 import type { AdapterChatResult, AdapterFailure, ConfidentialAdapter, ListedOffer } from '../adapter';
-import { discard, knownEntries, parseJson, plainRequest, postChat, rateLimited, readBounded, receiveReply, serverFailure, settleOrAbort, sharedMethods } from '../adapterKit';
+import { discard, knownEntries, parseJson, plainRequest, postChat, rateLimited, readBounded, receiveReply, serverFailure, settleOrAbort, sharedMethods, KEY_LIFETIME_MS, ERROR_BODY_LIMIT, REPLY_LIMIT, MODELS_LIMIT } from '../adapterKit';
 import type { SseEvent } from '../sseTransform';
 import { loadReticle } from './loadReticle';
 import { attestPrem, type ReticleLike } from './premAttestation';
@@ -27,12 +27,7 @@ const CHAT_URL = `${GATEWAY}/rvenc/chat/completions`;
  * throws the same "An internal error occurred" whether a fetch failed or the evidence did.
  */
 const VERIFIER_PROBES = ['https://trustbase.prem.io/provenance.sigstore.json', `${GATEWAY}/`];
-/** A verified session is used for this long, then the model is attested again. */
-const KEY_LIFETIME_MS = 30 * 60 * 1000;
-const ERROR_BODY_LIMIT = 64 * 1024;
 const PUBLIC_KEY_LIMIT = 64 * 1024;
-const REPLY_LIMIT = 16 * 1024 * 1024;
-const MODELS_LIMIT = 8 * 1024 * 1024;
 
 interface PremSession {
   sessionId: string;

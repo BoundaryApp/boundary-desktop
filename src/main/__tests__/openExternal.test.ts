@@ -3,7 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   openExternal: vi.fn(async (_url: string) => undefined),
   handlers: {} as Record<string, (...args: any[]) => any>,
+  persistDebugLog: vi.fn(),
 }));
+
+vi.mock('../persistDebugLog', () => ({ persistDebugLog: h.persistDebugLog }));
 
 vi.mock('electron', () => ({
   shell: { openExternal: h.openExternal },
@@ -18,7 +21,6 @@ const { openHttpUrlExternally, registerUrlHandlers } = await import('../openExte
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
 describe('openHttpUrlExternally (G13-19)', () => {
@@ -35,12 +37,14 @@ describe('openHttpUrlExternally (G13-19)', () => {
     expect(h.openExternal).not.toHaveBeenCalled();
   });
 
-  it('reports a failed open', async () => {
-    h.openExternal.mockRejectedValueOnce(new Error('no browser'));
-    await expect(openHttpUrlExternally('https://example.com/')).resolves.toEqual({
+  it('reports a failed open, and logs its class without the URL', async () => {
+    h.openExternal.mockRejectedValueOnce(new Error('no browser for https://example.com/?token=t1'));
+    await expect(openHttpUrlExternally('https://example.com/?token=t1')).resolves.toEqual({
       success: false,
-      error: 'no browser',
+      error: 'no browser for https://example.com/?token=t1',
     });
+    expect(h.persistDebugLog).toHaveBeenCalledWith('ipc', 'open url failed', { error: 'Error' });
+    expect(JSON.stringify(h.persistDebugLog.mock.calls)).not.toContain('t1');
   });
 });
 

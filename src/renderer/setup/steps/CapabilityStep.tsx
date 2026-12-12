@@ -8,7 +8,7 @@ import { Button } from '../../components/ui/button';
 import { useSetup } from '../SetupContext';
 import type { SetupStepProps } from '../types';
 import { DebugLogCopy } from '../../components/settings/DebugLogCopy';
-import { errorText } from '../../lib/errorText';
+import { errorText } from '../../../shared/utils/errorText';
 
 export const CapabilityStep: React.FC<SetupStepProps> = ({ title, description }) => {
   const {

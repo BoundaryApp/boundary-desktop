@@ -9,7 +9,6 @@ import {
 import {
   finishedSince,
   TASK_STATUS_LABEL,
-  formatElapsed,
   groupTasks,
   latestRun,
   livenessLabel,
@@ -120,6 +119,17 @@ describe('waitReason', () => {
     expect(waitReason(stopped, detail('worker crashed'))).toBe('blocked');
   });
 
+  it('reads a held stop from the run\'s operator_stop and reason (stack v0.3.19)', () => {
+    const stopped = task({ status: 'blocked', failures: 0 });
+    const held = (reason: string): KanbanTaskDetail => ({
+      ...detail(null),
+      runs: [{ id: 7, outcome: 'blocked', endedAt: NOW - 30, error: null, operatorStop: true, stopReason: reason }],
+    });
+    expect(waitReason(stopped, held('stopped from Boundary'))).toBe('stopped');
+    // The runaway backstop holds the task too, but you didn't stop it.
+    expect(waitReason(stopped, held('Boundary stopped this run after 3 h because the task has no max_runtime_seconds.'))).toBe('blocked');
+  });
+
   it('trusts the newest wait event over the board row for gave-up', () => {
     const blocked = task({ status: 'blocked', failures: 2 });
     const event = (kind: string): KanbanTaskEvent => ({ id: 1, kind, note: null, trigger: null, createdAt: NOW });
@@ -152,12 +162,6 @@ describe('upNextReason', () => {
     expect(upNextReason(task({ status: 'blocked', blockKind: 'dependency' }))).toBe('waiting on another task');
     expect(upNextReason(task({ status: 'todo', blockKind: 'dependency' }))).toBe('waiting on another task');
     expect(upNextReason(task({ status: 'ready' }))).toBe('starts on the next pass');
-  });
-});
-
-describe('formatElapsed', () => {
-  it('stays compact', () => {
-    expect([5, 75, 3600, 3900].map(formatElapsed)).toEqual(['5s', '1m', '1h', '1h 5m']);
   });
 });
 
@@ -211,6 +215,22 @@ describe('task page helpers', () => {
       ['Stopped by you', null],
     ]);
   });
+
+  it('reads your stop from a held blocked event, and leaves a worker\'s own block as Blocked', () => {
+    const items = buildTimeline({
+      task: task({ status: 'blocked' }),
+      body: null,
+      result: null,
+      latestSummary: null,
+      runs: [],
+      events: [
+        { id: 1, kind: 'blocked', note: 'stopped from Boundary', trigger: null, operatorStop: true, createdAt: 1 },
+        { id: 2, kind: 'blocked', note: 'Which version?', trigger: null, createdAt: 2 },
+      ],
+      comments: [],
+    });
+    expect(items.map((i) => i.label)).toEqual(['Blocked', 'Stopped by you']);
+  });
 });
 
 describe('isBoundaryStop', () => {
@@ -253,6 +273,11 @@ describe('taskInProject', () => {
     expect(taskInProject(task({ workspacePath: '/Users/me/Work/app-2' }), project)).toBe(false);
     expect(taskInProject(task({ workspacePath: null }), project)).toBe(false);
     expect(pathInside('/a/b', '/a/b/')).toBe(true);
+  });
+  it('takes a moved project’s tasks filed under its old /opt/projects path (ADR 0080 §9)', () => {
+    const moved = { hostPath: '/Users/me/Work/app', containerPath: '/Users/me/Work/app', legacyContainerPath: '/opt/projects/app' };
+    expect(taskInProject(task({ workspacePath: '/opt/projects/app/sub' }), moved)).toBe(true);
+    expect(taskInProject(task({ workspacePath: '/opt/projects/other' }), moved)).toBe(false);
   });
 });
 

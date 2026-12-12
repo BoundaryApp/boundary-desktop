@@ -1,10 +1,7 @@
-import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesChatThreadSummary,
-  HermesMentionRecord,
-  HermesProjectRecord,
-} from '../../../shared/types/hermesChat';
+import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord, HermesMentionRecord } from '../../../shared/types/hermesChannelTypes';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 
 /**
  * The chat screen's lists as they were when it last rendered. Settings, Services and

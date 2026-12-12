@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ChatHistoryState } from '../../../../shared/types/chatHistory';
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import type { BoundaryHistoryFile } from '../chatHistory/boundaryHistory';
 import type { HermesAgentsStoreShape } from '../hermes/hermesAgentStore';
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
@@ -101,7 +101,10 @@ describe.skipIf(!sessionsStackReady)(
         scriptEnv: { SESSIONS_PY: hermesPython(target).join(' ') },
       });
 
-      expect(await mover.importFrom(folder)).toBe(true);
+      // Import's path: the review, then the import with no agents to create.
+      expect(await mover.review(folder)).toBe(true);
+      expect(states.at(-1)).toMatchObject({ phase: 'review', boundaryFile: 'missing' });
+      expect(await mover.importReviewed([])).toBe(true);
       const zero = { imported: 0, skipped: 0, renamed: 0, refused: 0, tooLarge: 0, invalid: 0, failed: 0 };
       expect(states.at(-1)).toEqual({
         phase: 'imported',
@@ -293,9 +296,10 @@ print(json.dumps(out))
       expect(store.channels.map((c) => [c.id, c.memberSlugs])).toEqual([['r-1', ['coder', 'writer']]]);
       expect(store.channelPosts['s-room']).toHaveLength(1);
 
-      // The same folder again: every session is skipped and nothing in the store changes.
+      // Import again on the same folder: every session is skipped and nothing in the store changes.
       const after = structuredClone(store);
-      await mover.importFrom(withRecords);
+      await mover.review(withRecords);
+      expect(await mover.importReviewed([])).toBe(true);
       expect(store).toEqual(after);
       expect(states.at(-1)).toMatchObject({ phase: 'imported', reapplied: { sessions: 0, rooms: 0 } });
 

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { MediaAccessStatus, MediaDevice } from '../../../../shared/types/media';
 import { Sheet } from '../../../components/ui/sheet';
 import { watchLevel } from './audioLevel';
-import { fallsBackToDefault } from './deviceFallback';
+import { openMedia } from './deviceFallback';
 import type { JoinOptions } from './callService';
 import { DevicePickers } from './DevicePickers';
 import { Button } from '../../../components/ui/button';
@@ -12,25 +12,6 @@ import { Switch } from '../../../components/ui/switch';
 const blocked = (status: MediaAccessStatus) => status === 'denied' || status === 'restricted';
 
 const stopAll = (stream: MediaStream | null) => stream?.getTracks().forEach((track) => track.stop());
-
-/**
- * One device's stream, or null when it can't be opened. A picked device that is gone falls back to
- * the default, by the same rule the call uses.
- */
-async function open(kind: 'audio' | 'video', id: string | null): Promise<MediaStream | null> {
-  const media = (constraint: boolean | MediaTrackConstraints) =>
-    navigator.mediaDevices.getUserMedia(kind === 'audio' ? { audio: constraint } : { video: constraint });
-  try {
-    return await media(id ? { deviceId: { exact: id } } : true);
-  } catch (error) {
-    if (!id || !fallsBackToDefault(error)) return null;
-  }
-  try {
-    return await media(true);
-  } catch {
-    return null;
-  }
-}
 
 const DeniedLine: React.FC<{ device: MediaDevice }> = ({ device }) => (
   <div className="wb-join-denied">
@@ -53,7 +34,7 @@ const Preview: React.FC<{ stream: MediaStream }> = ({ stream }) => {
 
 /**
  * The sheet before a call: asks for the microphone, shows its level, and offers the camera with
- * a preview and the device pickers. It stops its own streams before `onJoin`, so the call opens
+ * a preview and the device pickers. Devices open with the call's own rule (`openMedia`). It stops its own streams before `onJoin`, so the call opens
  * the devices fresh.
  */
 export const JoinCallSheet: React.FC<{
@@ -93,7 +74,7 @@ export const JoinCallSheet: React.FC<{
     if (!ready || micDenied) return;
     let live = true;
     let stopWatching = (): void => undefined;
-    void open('audio', microphone).then((stream) => {
+    void openMedia('audio', microphone).then((stream) => {
       if (!stream) return;
       if (!live) {
         stopAll(stream);
@@ -127,7 +108,7 @@ export const JoinCallSheet: React.FC<{
         return;
       }
       setCamDenied(false);
-      const stream = await open('video', camera);
+      const stream = await openMedia('video', camera);
       if (!stream) {
         if (live) setCameraOn(false);
         return;

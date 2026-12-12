@@ -5,7 +5,6 @@ import { OwnerDocumentProvider } from '../../components/ui/ownerDocument';
 import { adoptStyles, openChildWindow } from './childDocument';
 import { useAppCommand, useShortcutKeys } from '../useAppShortcuts';
 import { setDesktopPanelOpen, toggleDesktopPanel, useDesktopPanelOpen } from './desktopPanel';
-import { useDesktopAgentSwitch } from './useDesktopAgentSwitch';
 
 /**
  * Opens `name` while `wanted`, takes the page's styles into it, and closes it when no longer
@@ -56,24 +55,22 @@ function PanelKeys(): null {
 }
 
 /**
- * The desktop button and panel (ADR 0058): with the switch on, the page opens their windows and
- * draws `button` and `panel` into them. They render under the shell's providers, so they read the
- * same chat runtimes, Circle stores and drafts as the app window.
+ * The desktop button and panel (ADR 0058): the shell mounts this only while the switch is on, and
+ * it opens their windows and draws `button` and `panel` into them, closing both when unmounted.
+ * They render under the shell's providers, so they read the same chat runtimes, Circle stores and
+ * drafts as the app window.
  */
 export const DesktopAgentHost: React.FC<{ button: React.ReactNode; panel: React.ReactNode }> = ({ button, panel }) => {
-  const { available, on } = useDesktopAgentSwitch();
-  const active = available && on;
   const panelOpen = useDesktopPanelOpen();
-  const buttonDoc = useChildWindow(DESKTOP_BUTTON_WINDOW, active, noop);
-  const panelDoc = useChildWindow(DESKTOP_PANEL_WINDOW, active && panelOpen, closePanel);
+  const buttonDoc = useChildWindow(DESKTOP_BUTTON_WINDOW, true, noop);
+  const panelDoc = useChildWindow(DESKTOP_PANEL_WINDOW, panelOpen, closePanel);
 
-  useEffect(() => {
-    if (!active) setDesktopPanelOpen(false);
-  }, [active]);
+  // Turning the switch off unmounts this; the panel starts closed when it comes back.
+  useEffect(() => closePanel, []);
 
   // ⌘J opens and closes the panel from any screen, Chat included (§11).
   useAppCommand((command) => {
-    if (command === 'toggle-agent' && active) toggleDesktopPanel();
+    if (command === 'toggle-agent') toggleDesktopPanel();
   });
 
   return (

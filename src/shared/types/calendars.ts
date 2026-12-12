@@ -34,6 +34,8 @@ export interface CalendarAccountView {
   allowedCalendarIds?: string[];
   /** The Mac account only, when the helper listed them for this result: every calendar on this Mac. */
   macCalendars?: MacCalendarSummary[];
+  /** CalDAV accounts only: agents whose scheduled jobs may use this calendar too. */
+  scheduledJobs?: string[];
 }
 
 export interface CalendarCheck {
@@ -44,6 +46,11 @@ export interface CalendarCheck {
 
 export type CalendarListResult = IpcResult<{
   accounts: CalendarAccountView[];
+  /**
+   * Whether the stack lets a CalDAV calendar into an agent's scheduled jobs: its CalDAV add-on
+   * sets `permissions.cronClientAllow` (stack v0.3.20, CR 0036 R3).
+   */
+  scheduledJobsAvailable?: boolean;
 }>;
 
 export type CalendarPrepareResult = IpcResult;
@@ -69,6 +76,8 @@ export interface CalendarConnectPayload extends CalendarTestPayload {
 export interface CalendarAccessPayload {
   slug: string;
   access: Record<string, CalendarAccess>;
+  /** CalDAV accounts: agents whose scheduled jobs may use it too. Left out keeps the saved list. */
+  scheduledJobs?: string[];
 }
 
 export interface CalendarSlugPayload {

@@ -36,10 +36,8 @@ vi.mock('../InferenceChip', () => ({ InferenceChip: (): null => null }));
 vi.mock('../ProjectPicker', () => ({ ProjectPicker: (): null => null }));
 
 import { WorkbenchThread } from '../WorkbenchThread';
-import type {
-  AgentProfile,
-  HermesChatCredentialRequestEvent,
-} from '../../../../shared/types/hermesChat';
+import type { HermesChatCredentialRequestEvent } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import { flushMenu, openMenu } from '../../../__tests__/openMenu';
 import { localDayKey } from '../../../../shared/messageTime';
 

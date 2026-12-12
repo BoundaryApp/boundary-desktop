@@ -1,13 +1,12 @@
-import { useCallback, useState } from 'react';
-import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesChatThreadSummary,
-} from '../../../shared/types/hermesChat';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import { newestFirst } from '../../../shared/utils/sort';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
 import type { ChatIds } from './useChatIds';
-import { defaultThreadId, type SameChat } from './useOpenChatIds';
+import type { SameChat } from './chatIdentity';
+import { defaultThreadId } from './useOpenChatIds';
 import type { ChatLists } from './useChatLists';
 
 /**
@@ -66,6 +65,12 @@ export function useRoomSheets({
   const [addToOpen, setAddToOpen] = useState(false);
   const [addToAgent, setAddToAgent] = useState<AgentProfile | null>(null);
   const addToSheet = useSheetAction();
+
+  // remove() reads the lists after an await, when its render's copies may be out of date.
+  const latestLists = useRef({ threads, channels });
+  useEffect(() => {
+    latestLists.current = { threads, channels };
+  }, [threads, channels]);
 
   const upsertChannel = useCallback(
     (channel: ChannelRecord) =>
@@ -218,7 +223,6 @@ export function useRoomSheets({
       // The project the rail listed the room under. Main maps a removed project to No project
       // in its lists; an id it returns that the rail can't show would empty the rail.
       const projectId = room.projectId ?? null;
-      const nextChannels = channels.filter((c) => c.id !== room.id);
       const asHermesChat = (t: HermesChatThreadSummary): HermesChatThreadSummary => ({
         ...t,
         kind: 'hermes',
@@ -226,11 +230,14 @@ export function useRoomSheets({
         channelSlug: undefined,
         projectId,
       });
-      const nextThreads = threads.map((t) =>
-        freed.has(t.id) || t.channelId === room.id ? asHermesChat(t) : t
-      );
-      setChannels(nextChannels);
-      setThreads(nextThreads);
+      const dropRoom = (list: ChannelRecord[]) => list.filter((c) => c.id !== room.id);
+      const freeThreads = (list: HermesChatThreadSummary[]) =>
+        list.map((t) => (freed.has(t.id) || t.channelId === room.id ? asHermesChat(t) : t));
+      // Updaters and the lists as of now, not as of the click: a refresh can land during the IPC call.
+      setChannels(dropRoom);
+      setThreads(freeThreads);
+      const nextChannels = dropRoom(latestLists.current.channels);
+      const nextThreads = freeThreads(latestLists.current.threads);
       setDeleting(null);
       void refreshMentions();
       if (activeChannel?.id !== room.id) return;
@@ -257,8 +264,6 @@ export function useRoomSheets({
   }, [
     deleting,
     deleteSheet,
-    channels,
-    threads,
     activeChannel,
     setChannels,
     setThreads,

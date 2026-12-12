@@ -75,3 +75,33 @@ describe('writeHermesConfig with a secret reference', () => {
     expect(logged).not.toContain('real-key');
   });
 });
+
+describe('writeHermesConfig and the cron fence', () => {
+  afterEach(async () => {
+    (await import('../hermesCronFence')).cronFenceTestHooks.reset();
+  });
+
+  function stackWithServers(servers: string) {
+    const { target } = stackWith(null);
+    fs.writeFileSync(path.join(dirs.at(-1)!, 'data', 'hermes', 'config.yaml'), `mcp_servers:\n${servers}`);
+    return target;
+  }
+
+  it('marks a profile that gains an MCP server', async () => {
+    const target = stackWithServers('  todos:\n    url: http://todos/mcp\n');
+    await writeHermesConfig(target, [{ profile: '', set: [['mcp_servers.boundary.url', 'http://b/mcp']] }], {
+      required: [''],
+      quiet: true,
+    });
+    expect((await import('../hermesCronFence')).cronFenceTestHooks.owed()).toEqual(['']);
+  });
+
+  it('leaves the fence alone when only an existing server changes', async () => {
+    const target = stackWithServers('  boundary:\n    url: http://old/mcp\n');
+    await writeHermesConfig(target, [{ profile: '', set: [['mcp_servers.boundary.url', 'http://new/mcp']] }], {
+      required: [''],
+      quiet: true,
+    });
+    expect((await import('../hermesCronFence')).cronFenceTestHooks.owed()).toEqual([]);
+  });
+});

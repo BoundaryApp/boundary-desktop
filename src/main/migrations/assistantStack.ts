@@ -1,8 +1,8 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { DEFAULT_ASSISTANT_STACK_PORTS } from '../../shared/assistantStackConstants';
 import { resolveAssistantDataRoot } from '../services/assistant/assistantPaths';
 import { parseEnv, upsertEnvLines } from '../services/assistant/stackEnv';
+import { hermesDataPath, hermesProfileEnvRel } from '../services/assistant/hermes/hermesProfilePaths';
 
 /**
  * Earlier dual-stack runs set API_SERVER_PORT to the host publish port (e.g. 18643) in the
@@ -11,7 +11,7 @@ import { parseEnv, upsertEnvLines } from '../services/assistant/stackEnv';
  * Boundary always sets to the default, so nothing writes the host port again.
  */
 export function repairApiServerListenPort(dataRoot = resolveAssistantDataRoot()): void {
-  const envPath = path.join(dataRoot, 'hermes', 'profiles', 'api-server', '.env');
+  const envPath = hermesDataPath(dataRoot, hermesProfileEnvRel('api-server'));
   if (!fs.existsSync(envPath)) return;
   const original = fs.readFileSync(envPath, 'utf8');
   const expected = String(DEFAULT_ASSISTANT_STACK_PORTS.apiServer);

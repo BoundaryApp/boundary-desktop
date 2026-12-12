@@ -2,7 +2,8 @@ import React from 'react';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { Sheet } from '../sheet';
-import { errorText, useSheetAction } from '../use-sheet-action';
+import { useSheetAction } from '../use-sheet-action';
+import { errorText } from '../../../../shared/utils/errorText';
 
 describe('Sheet', () => {
   it('closes only the inner sheet on Escape, and keeps both open while the inner one is busy', () => {

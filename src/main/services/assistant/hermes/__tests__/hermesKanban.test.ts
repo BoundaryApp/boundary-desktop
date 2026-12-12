@@ -102,9 +102,44 @@ describe('toTaskDetail', () => {
       runs: [{ id: 4, profile: 'researcher', status: 'done', started_at: 1, ended_at: 3, metadata: { worker_session_id: 'w-1' } }],
     });
     expect(detail?.events.map((e) => e.note)).toEqual(['grouping', 'Which version?', 'All clear', null]);
-    expect(detail?.runs[0]).toEqual({ id: 4, outcome: null, endedAt: 3, error: null });
+    expect(detail?.runs[0]).toEqual({
+      id: 4,
+      outcome: null,
+      endedAt: 3,
+      error: null,
+      operatorStop: false,
+      stopReason: null,
+    });
     expect(detail?.latestSummary).toBe('Done: 312 packages.');
     expect(detail?.comments[0]).toMatchObject({ author: 'you', body: 'Skip dev deps' });
+  });
+});
+
+describe('a held stop (stack v0.3.19, CR 0005 R2)', () => {
+  it('reads operator_stop and the reason from the run metadata and the blocked event', () => {
+    const detail = toTaskDetail({
+      task: task({ status: 'blocked' }),
+      events: [
+        {
+          id: 7,
+          run_id: 12,
+          kind: 'blocked',
+          payload: { operator_stop: true, reason: 'stopped from Boundary', kind: null, source_status: 'ready' },
+          created_at: NOW_S,
+        },
+      ],
+      runs: [
+        {
+          id: 12,
+          outcome: 'blocked',
+          ended_at: NOW_S,
+          error: null,
+          metadata: { operator_stop: true, reason: 'stopped from Boundary', terminated: true, sigkill: false },
+        },
+      ],
+    });
+    expect(detail?.runs[0]).toMatchObject({ outcome: 'blocked', operatorStop: true, stopReason: 'stopped from Boundary' });
+    expect(detail?.events[0]).toMatchObject({ kind: 'blocked', note: 'stopped from Boundary', operatorStop: true });
   });
 });
 
@@ -293,16 +328,46 @@ describe('the feed', () => {
     });
   });
 
-  it('stops a run by terminating it, then blocking the task so it stays stopped', async () => {
+  it('stops a run and holds the task in one terminate call', async () => {
+    serveBoards([task()]);
+    ensureKanbanFeed();
+    await vi.runOnlyPendingTimersAsync();
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      if (url.endsWith('/terminate')) return json({ ok: true, run_id: 12, task_id: 't_1', status: 'blocked' });
+      return init?.method ? json({ ok: true }) : json(board([task({ status: 'blocked' })]));
+    });
+
+    expect(await kanbanTaskAction('t_1', { kind: 'stop', runId: 12 })).toEqual({ success: true });
+    expect(writes()).toEqual([['POST', '/runs/12/terminate', { hold: true, reason: 'stopped from Boundary' }]]);
+  });
+
+  it('blocks the task after the terminate when the stack ignored hold', async () => {
+    // A stack before v0.3.19 answers without status and re-queues the task.
     serveBoards([task()]);
     ensureKanbanFeed();
     await vi.runOnlyPendingTimersAsync();
 
     expect(await kanbanTaskAction('t_1', { kind: 'stop', runId: 12 })).toEqual({ success: true });
     expect(writes()).toEqual([
-      ['POST', '/runs/12/terminate', { reason: 'stopped from Boundary' }],
-      ['PATCH', '/tasks/t_1', { status: 'blocked' }],
+      ['POST', '/runs/12/terminate', { hold: true, reason: 'stopped from Boundary' }],
+      ['PATCH', '/tasks/t_1', { status: 'blocked', block_reason: 'stopped from Boundary' }],
     ]);
+  });
+
+  it('shows the board\'s refusal when the run already ended', async () => {
+    serveBoards([task()]);
+    ensureKanbanFeed();
+    await vi.runOnlyPendingTimersAsync();
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.endsWith('/terminate')) return json({ detail: 'run 12 already ended' }, 409);
+      return json(board([task({ status: 'blocked' })]));
+    });
+
+    expect(await kanbanTaskAction('t_1', { kind: 'stop', runId: 12 })).toEqual({
+      success: false,
+      error: 'run 12 already ended',
+    });
+    expect(writes()).toEqual([['POST', '/runs/12/terminate', { hold: true, reason: 'stopped from Boundary' }]]);
   });
 
   it('retries a running task with a reclaim, and anything else with an unblock', async () => {
@@ -418,6 +483,41 @@ describe('the feed', () => {
     expect(sockets[1].url).toContain('since=55');
   });
 
+  it('backs off further when a socket opens and closes at once', async () => {
+    fetchMock.mockImplementation(async () => json(board([task()], 41)));
+    ensureKanbanFeed();
+    await vi.runOnlyPendingTimersAsync();
+    sockets[0].onopen?.({});
+    sockets[0].onclose?.({});
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(sockets).toHaveLength(2);
+
+    // Opened and dropped again: the next wait is 4 s, not back to 2 s.
+    sockets[1].onopen?.({});
+    sockets[1].onclose?.({});
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(sockets).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(sockets).toHaveLength(3);
+  });
+
+  it('starts the backoff over after a socket that stayed up', async () => {
+    fetchMock.mockImplementation(async () => json(board([task()], 41)));
+    ensureKanbanFeed();
+    await vi.runOnlyPendingTimersAsync();
+    sockets[0].onclose?.({});
+    await vi.advanceTimersByTimeAsync(2_100);
+    sockets[1].onclose?.({});
+    await vi.advanceTimersByTimeAsync(4_100);
+    expect(sockets).toHaveLength(3);
+
+    sockets[2].onopen?.({});
+    await vi.advanceTimersByTimeAsync(6_000);
+    sockets[2].onclose?.({});
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(sockets).toHaveLength(4);
+  });
+
   it('logs in again once when the cookie expires', async () => {
     fetchMock
       .mockResolvedValueOnce(json({ detail: 'Unauthorized' }, 401))
@@ -440,7 +540,7 @@ describe('the feed', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('stops an uncapped run past the backstop, then blocks its task', async () => {
+  it('stops an uncapped run past the backstop and holds its task in one call', async () => {
     const tooLong = NOW_S - UNCAPPED_RUN_LIMIT_S - 60;
     fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
       if (url.endsWith('/board')) return json(board([task({ id: 't_long' })]));
@@ -453,6 +553,7 @@ describe('the feed', () => {
           ],
         });
       }
+      if (url.endsWith('/terminate')) return json({ ok: true, run_id: 4, task_id: 't_long', status: 'blocked' });
       return json({ ok: true, method: init.method });
     });
     ensureKanbanFeed();
@@ -462,11 +563,10 @@ describe('the feed', () => {
       .filter(([, init]) => init.method && init.method !== 'GET')
       .map(([url, init]) => [init.method, url.replace(/^.*\/kanban/, ''), JSON.parse(init.body)]);
     expect(writes).toEqual([
-      ['POST', '/runs/4/terminate', { reason: expect.stringContaining('no max_runtime_seconds') }],
       [
-        'PATCH',
-        '/tasks/t_long',
-        { status: 'blocked', block_reason: expect.stringContaining('Unblock it to try again') },
+        'POST',
+        '/runs/4/terminate',
+        { hold: true, reason: expect.stringContaining('no max_runtime_seconds. Unblock it to try again') },
       ],
     ]);
 

@@ -3,6 +3,8 @@
  * for the transcript hover row and day dividers.
  */
 
+import { localDay } from './utils/localDay';
+
 /** Unix seconds from a number (seconds or ms) or a date string; null when unusable. */
 export function toUnixSeconds(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
@@ -35,10 +37,9 @@ export function formatMessageTimeFull(ms: number, locale?: string): string {
   });
 }
 
-/** Local calendar day key, so two times can be compared for a day divider. */
+/** Local calendar day key (`YYYY-MM-DD`), so two times can be compared for a day divider. */
 export function localDayKey(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  return localDay(new Date(ms));
 }
 
 /** "Today", "Yesterday", "Monday 28 September", or with the year when it is not this year. */

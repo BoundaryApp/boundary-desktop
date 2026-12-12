@@ -1,10 +1,17 @@
 import { useCallback, useState } from 'react';
-import type { AgentProfile } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { AgentWritingVoices } from '../../../shared/types/writingVoices';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
 import type { ChatLists } from './useChatLists';
 
-type AgentFields = { displayName: string; handle: string; role: string; voices?: AgentWritingVoices };
+export type AgentFields = {
+  displayName: string;
+  handle: string;
+  role: string;
+  voices?: AgentWritingVoices;
+  /** The whole SOUL.md for a new agent (ADR 0075 §5); never sent on edit. */
+  soul?: string;
+};
 
 const sameVoices = (a: AgentWritingVoices, b: AgentWritingVoices) =>
   a.chatRepliesVoiceId === b.chatRepliesVoiceId && a.draftsVoiceId === b.draftsVoiceId;
@@ -42,6 +49,10 @@ export function useAgentSheets({
   const [editingAgentSlug, setEditingAgentSlug] = useState<string | null>(null);
   /** The edited agent's voices when the sheet opened, so only a change is saved. */
   const [editingVoices, setEditingVoices] = useState<AgentWritingVoices>(NO_VOICES);
+  /** The agent whose soul sheet is open, with a card's proposal to fill it (ADR 0075 §4, §6). */
+  const [soulTarget, setSoulTarget] = useState<{ slug: string; initialText?: string } | null>(null);
+  /** Bumped when a soul is saved, so views showing its excerpt reload. */
+  const [soulSeq, setSoulSeq] = useState(0);
 
   // Main answers once the agent is stored and its profile is starting; the DM opens here.
   const createAgent = useCallback(
@@ -91,7 +102,7 @@ export function useAgentSheets({
   const updateAgent = useCallback(
     async (slug: string, payload: AgentFields) => {
       await sheet.run(async () => {
-        const { voices, ...fields } = payload;
+        const { voices, soul: _soul, ...fields } = payload;
         const result = await window.electronAPI.agents.update({ slug, ...fields });
         if (!result.success) {
           sheet.setError(result.error ?? 'Could not save the agent.');
@@ -164,6 +175,19 @@ export function useAgentSheets({
     },
     newAgent: () => setCreateOpen(true),
     startEdit,
+    soul: {
+      target: soulTarget,
+      seq: soulSeq,
+      open: (slug: string, initialText?: string) =>
+        setSoulTarget(initialText === undefined ? { slug } : { slug, initialText }),
+      close: () => setSoulTarget(null),
+      saved: () => {
+        setSoulTarget(null);
+        setSoulSeq((n) => n + 1);
+      },
+      /** A soul written another way (a card's Apply). */
+      changed: () => setSoulSeq((n) => n + 1),
+    },
     createFromDraft: (payload: AgentFields): void => void createFromDraft(payload),
     editDraft: (payload: AgentFields) => {
       setCreateInitial(payload);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BUILTIN_ASSISTANT_SLUG, type HermesRunningTurn } from '../../../shared/types/hermesChat';
+import { type HermesRunningTurn } from '../../../shared/types/hermesChat';
+import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
 import { useRunningTurns } from '../chat/runningTurns';
 
 const isBuiltin = (slug: string | null): boolean => slug === null || slug === BUILTIN_ASSISTANT_SLUG;

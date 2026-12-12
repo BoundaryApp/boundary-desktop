@@ -1,4 +1,5 @@
 import type { HermesChatToolEvent } from '../../../shared/types/hermesChat';
+import { identitySameChat, type SameChat } from './chatIdentity';
 import { useCalendarAccounts } from '../useCalendarAccounts';
 import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
 
@@ -16,8 +17,6 @@ export interface SetupOffer {
   kind: SetupKind;
 }
 
-type SameChat = (a: string, b: string) => boolean;
-const sameId: SameChat = (a, b) => a === b;
 
 // Hermes names MCP tools `mcp_<server>_<tool>`.
 const OFFER_TOOL = /(^|[^a-z])offer_setup$/i;
@@ -32,11 +31,11 @@ export function setupOfferKind(event: Pick<HermesChatToolEvent, 'name' | 'status
 const offers = createIpcStore<readonly SetupOffer[]>({ initial: [] });
 
 /** One card per chat: a new one replaces the last. */
-export function recordSetupOffer(offer: SetupOffer, sameChat: SameChat = sameId): void {
+export function recordSetupOffer(offer: SetupOffer, sameChat: SameChat = identitySameChat): void {
   offers.update((all) => [...all.filter((o) => !sameChat(o.chatId, offer.chatId)), offer]);
 }
 
-export function clearSetupOffer(chatId: string, sameChat: SameChat = sameId): void {
+export function clearSetupOffer(chatId: string, sameChat: SameChat = identitySameChat): void {
   const all = offers.get();
   if (all.some((o) => sameChat(o.chatId, chatId))) offers.set(all.filter((o) => !sameChat(o.chatId, chatId)));
 }
@@ -45,7 +44,7 @@ export function clearSetupOffer(chatId: string, sameChat: SameChat = sameId): vo
  * The open chat's card, unless a calendar has been connected since. While the list is unknown the
  * card shows: Boundary listed the tool only because no calendar was connected.
  */
-export function useSetupOffer(chatId: string | null, sameChat: SameChat = sameId): SetupOffer | null {
+export function useSetupOffer(chatId: string | null, sameChat: SameChat = identitySameChat): SetupOffer | null {
   const all = useIpcStore(offers);
   const calendars = useCalendarAccounts();
   if (!chatId || (calendars && calendars.length > 0)) return null;

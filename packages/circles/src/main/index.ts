@@ -3,6 +3,7 @@
  * (`check:imports` enforces it). Add a name only when another area needs it.
  */
 export {
+  addCircleChannel,
   cancelJoin,
   createCircle,
   createCircleInvite,
@@ -17,6 +18,8 @@ export {
   getCirclesState,
   joinCircle,
   leaveCircle,
+  listCircleChannels,
+  markCircleChannelRead,
   onCircleMessage,
   onCircleMessageChange,
   onCircleRecord,
@@ -24,25 +27,74 @@ export {
   onCirclesReady,
   onCirclesSnapshot,
   postCircleMessage,
+  reactCircleMessage,
+  removeCircleChannel,
   removeCircleMember,
+  renameCircleChannel,
   revokeCircleInvite,
   sendCircleSignal,
   setCircleRecord,
+  // Test runs share a model through this.
+  setCircleSharingSettings,
   setCircleRole,
   sharedModelFacts,
   sharedProviderNames,
+  sharedServiceGrants,
+  presentCircleKeys,
   startCirclesIfMember,
   stopCircles,
 } from './circlesService';
-export { circlesKeptByWipe, getProviderSettings } from './circlesStore';
+export { circlesKeptByWipe, getNotifyGlobal, getNotifyPrefs, getProviderSettings, setNotifyGlobal, setNotifyPrefs } from './circlesStore';
+// Test runs drive typing marks through this.
+export { sendTyping } from './chatSignals';
 export { circlesDiagnosticsPath, diag } from './circlesDiagnostics';
 export { MAX_RECORD_VALUE_BYTES } from './circleOps';
+// Test runs drive direct messages through these.
+export {
+  deleteDirectMessage,
+  editDirectMessage,
+  getDirectMessages,
+  hasDirectFile,
+  listDirectConversations,
+  onDirectEvent,
+  sendDirectMessage,
+  sendDirectTyping,
+} from './directService';
+export { DIRECT_TOPICS } from './directMessages';
 export { registerCirclesHandlers } from './ipcHandlers';
 export { startCirclesNetworkSpike, stopCirclesNetworkSpike } from './networkSpike';
 export { getUsedServices, startUsedServices } from './usedServicesRuntime';
-export { localServiceUpstream } from './sharedServices';
+export type { MemberKeys } from './sharedServices';
 export type { ServiceUpstream } from './serviceGateway';
 export { configureCircles, type CirclesSharing } from './circlesHost';
 export type { CircleMessageChange } from './circleNotifier';
 export type { CircleRecordEntry } from './networkMessages';
-export type { WorkspaceStore } from './usedServices';
+export type { RegisteredInstance, ServiceRegistry, ServiceTrust, UsedServiceCheck } from './usedServices';
+// Test runs drive shared services through these.
+export {
+  checkUsedService,
+  disconnectServiceInstance,
+  servicesView,
+  setProviderSettingsForServices,
+  shareService,
+  stopSharingService,
+  stopUsingService,
+  usedServiceInstances,
+  usedServiceKinds,
+  useService,
+} from './servicesView';
+// Test runs drive shared folders through these.
+export {
+  addSharedFolder,
+  checkFolderToShare,
+  defaultSharedFolderRoot,
+  listSharedFolders,
+  removeSharedFolder,
+  resolveSharedFolderConflict,
+  setSharedFolderRole,
+  shareFolder,
+  sharedFolderFiles,
+  sharedFolderHistory,
+  sharedFoldersOnMac,
+} from './sharedFoldersService';
+export { conflictPath } from './folderOps';

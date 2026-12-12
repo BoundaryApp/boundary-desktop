@@ -7,6 +7,7 @@ import {
   type ThreadMessageLike,
 } from '@assistant-ui/react';
 import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
+import { useSheetAction } from '../../../components/ui/use-sheet-action';
 import { useOwnerDocument } from '../../../components/ui/ownerDocument';
 import { Icon } from '../../chat/MessageActions';
 import { Button } from '../../../components/ui/button';
@@ -14,8 +15,64 @@ import { Textarea } from '../../../components/ui/textarea';
 
 /**
  * Pieces a Circle channel and a direct conversation share: the edit box, the delete icon and
- * dialog, the composer's draft and growing box, the runtime, and the earlier-messages button.
+ * dialog, the composer's draft and growing box, the runtime, the earlier-messages button, and the
+ * row pieces: grouping, time label, Reply icon and waiting for a row to render.
  */
+
+/** Messages from one person this close together share a who-line. */
+export const GROUP_MS = 5 * 60_000;
+/** A message never loads anything from the network when it renders (Circle chats spec decision 11). */
+export const NO_IMAGES = ['img'];
+/** How long a message a quote went to stays highlighted (ADR 0053 §7). */
+export const HIGHLIGHT_MS = 2_000;
+
+export function timeLabel(at: number): string {
+  return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+/**
+ * Whether a message shares the who-line of the one before it: same author, same day, within
+ * GROUP_MS, and both from the agent or both from the person.
+ */
+export function isGrouped(
+  previous: { author: string; at: number; agent?: unknown } | null | undefined,
+  message: { author: string; at: number; agent?: unknown },
+): boolean {
+  if (!previous) return false;
+  const sameDay = new Date(previous.at).toDateString() === new Date(message.at).toDateString();
+  return (
+    sameDay &&
+    previous.author === message.author &&
+    Boolean(previous.agent) === Boolean(message.agent) &&
+    message.at - previous.at < GROUP_MS
+  );
+}
+
+export const ReplyIcon = () => (
+  <Icon>
+    <path d="M6.5 4L3 7.5 6.5 11M3 7.5h6.5A3.5 3.5 0 0 1 13 11v1" />
+  </Icon>
+);
+
+/**
+ * Calls `found` with the element matching `selector` once it exists: now, or when it is added.
+ * The runtime renders rows a beat after the messages arrive. Returns a function that stops waiting.
+ */
+export function whenRow(doc: Document, selector: string, found: (row: Element) => void): () => void {
+  const now = doc.querySelector(selector);
+  if (now) {
+    found(now);
+    return () => undefined;
+  }
+  const observer = new MutationObserver(() => {
+    const row = doc.querySelector(selector);
+    if (!row) return;
+    observer.disconnect();
+    found(row);
+  });
+  observer.observe(doc.body, { childList: true, subtree: true });
+  return () => observer.disconnect();
+}
 
 /** The composer grows to this many lines, then scrolls. */
 const COMPOSER_LINES = 5;
@@ -37,8 +94,7 @@ export const EditBox: React.FC<{
   problem?: (text: string) => string | null;
 }> = ({ initial, onSave, onCancel, problem }) => {
   const [text, setText] = useState(initial);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useSheetAction();
   const blocked = problem?.(text) ?? null;
   const save = async () => {
     if (!text.trim() || busy || blocked) return;
@@ -46,9 +102,8 @@ export const EditBox: React.FC<{
       onCancel();
       return;
     }
-    setBusy(true);
-    const failed = await onSave(text);
-    setBusy(false);
+    const failed = await run(() => onSave(text));
+    if (failed === undefined) return;
     if (failed) setError(failed);
     else onCancel();
   };
@@ -61,17 +116,7 @@ export const EditBox: React.FC<{
         rows={2}
         autoFocus
         onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') {
-            // Claimed, so a surface around the thread (the desktop panel) doesn't close too.
-            event.preventDefault();
-            onCancel();
-          }
-          if (event.key === 'Enter' && !event.shiftKey) {
-            event.preventDefault();
-            void save();
-          }
-        }}
+        onKeyDown={(event) => composerKey(event, onCancel, () => void save())}
       />
       {blocked || error ? (
         <p className="wb-circle-error" role="alert">
@@ -250,6 +295,7 @@ export function useReadWhileFocused<T>(newest: T | undefined, markRead: (message
  */
 export function composerKey(event: React.KeyboardEvent<HTMLTextAreaElement>, cancel: (() => void) | null, send: () => void): void {
   if (event.key === 'Escape' && cancel) {
+    // Claimed, so a surface around the thread (the desktop panel) doesn't close too.
     event.preventDefault();
     cancel();
     return;

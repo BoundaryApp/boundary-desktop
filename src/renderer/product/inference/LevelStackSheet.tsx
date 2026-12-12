@@ -11,6 +11,7 @@ import { describeStackHere, levelRefuses, removeEntry } from './stack';
 import { AddModelList, buildRungs, EntryDetails, StackList } from './StackList';
 import { poolContext, usePoolPrivacy, usePoolRankings, useConfidentialState } from './useConfidentialState';
 import { Button } from '../../components/ui/button';
+import { errorText } from '../../../shared/utils/errorText';
 
 export interface LevelStackSheetProps {
   /** Distinguishes this sheet's heading from another open one. */
@@ -84,7 +85,7 @@ export const LevelStackSheet: React.FC<LevelStackSheetProps> = ({
     setNotice(null);
     try {
       const failed = await save(next).catch((err: unknown) =>
-        err instanceof Error ? err.message : 'Unable to save the stack.'
+        errorText(err, 'Unable to save the stack.')
       );
       if (failed) {
         setList(before);

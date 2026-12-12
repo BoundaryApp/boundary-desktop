@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OAUTH_LLM_CAPABILITIES } from '../../shared/llmConnectionDefaults';
 import type { InferenceChainEntry } from '../../shared/types/inferenceChain';
-import type { HermesProjectRecord } from '../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../shared/types/hermesProjectTypes';
 import type { SaveLlmConnectionInput } from '../../shared/types/onboarding';
 import {
   listStoredHermesProjects,

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { CircleMessageRef } from '@boundary/circles/shared';
+import { GENERAL_CHANNEL_ID, type CircleMessageRef } from '@boundary/circles/shared';
 import { dispatchAppCommand } from '../useAppShortcuts';
 import { closeCallView } from './calls/callViewState';
 
@@ -139,7 +139,7 @@ export function openDirect(key: string, peer: string): void {
 
 /** The channel a Circle opens on: the one last open there, else General. */
 export function circleChannel(openState: OpenState, key: string): string {
-  return openState.lastChannel[key] ?? 'general';
+  return openState.lastChannel[key] ?? GENERAL_CHANNEL_ID;
 }
 
 /**

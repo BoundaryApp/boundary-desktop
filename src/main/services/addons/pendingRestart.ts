@@ -1,5 +1,6 @@
 import { getPendingAddonChanges, setPendingAddonChanges } from '../assistant/AssistantStackStore';
 import { tryResolveAssistantRoot } from '../assistant/resolveAssistantRoot';
+import type { IpcResult } from '../../../shared/ipc/result';
 
 type Listener = (list: string[]) => void;
 const listeners = new Set<Listener>();
@@ -49,7 +50,7 @@ export function onPendingChanges(cb: Listener): () => void {
  * reload's error.
  */
 export async function applyPendingChanges(
-  reload: () => Promise<{ success: boolean; error?: string }>
+  reload: () => Promise<IpcResult>
 ): Promise<void> {
   const result = await reload();
   if (!result.success) throw new Error(result.error ?? 'The assistant did not restart.');

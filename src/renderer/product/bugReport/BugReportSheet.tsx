@@ -15,6 +15,7 @@ import { Sheet } from '../../components/ui/sheet';
 import { Stepper } from '../../components/ui/stepper';
 import { Switch } from '../../components/ui/switch';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { useCopyText } from '../../components/ui/ownerDocument';
 import { Textarea } from '../../components/ui/textarea';
 import { Input } from '../../components/ui/input';
 import { SettingsRow } from '../../components/settings/SettingsSection';
@@ -68,6 +69,7 @@ export const BugReportSheet: React.FC<{
 }> = ({ screen, onClose }) => {
   const { context, failed } = useReportContext();
   const action = useSheetAction();
+  const copyText = useCopyText();
   const [step, setStep] = useState<Step>('describe');
   const [what, setWhat] = useState('');
   const [expected, setExpected] = useState('');
@@ -104,11 +106,16 @@ export const BugReportSheet: React.FC<{
     setStep('review');
   };
 
-  const copy = async () => {
-    await navigator.clipboard.writeText(reportAsText(title, body));
-    setCopied(true);
-    setNotice(null);
-  };
+  const copy = () =>
+    action.run(async () => {
+      setNotice(null);
+      if (!(await copyText(reportAsText(title, body)))) {
+        setCopied(false);
+        action.setError('Couldn’t copy the report.');
+        return;
+      }
+      setCopied(true);
+    });
 
   const save = () =>
     action.run(async () => {
@@ -119,7 +126,10 @@ export const BugReportSheet: React.FC<{
 
   const openInGitHub = () =>
     action.run(async () => {
-      if (link.clipboard) await navigator.clipboard.writeText(link.clipboard);
+      if (link.clipboard && !(await copyText(link.clipboard))) {
+        action.setError(link.moved === 'errors' ? 'Couldn’t copy the errors.' : 'Couldn’t copy the report.');
+        return;
+      }
       const result = await window.electronAPI.urls.openUrl(link.url);
       if (!result.success) {
         action.setError(result.error ?? 'Could not open the browser.');

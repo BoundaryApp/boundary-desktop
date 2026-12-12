@@ -9,7 +9,9 @@ import {
   type FakeBridge,
   type FakeHermesChat,
 } from '../../../__tests__/fakeBridge';
-import type { AgentProfile, ChannelRecord, HermesConversationKind } from '../../../../shared/types/hermesChat';
+import type { HermesConversationKind } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 
 /**
  * The paced reveal of a streamed reply in the mounted chat screen: the real runtime and

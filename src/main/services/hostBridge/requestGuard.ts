@@ -67,13 +67,14 @@ function checkCaller(headers: IncomingHttpHeaders, port: number): GuardFailure |
   return null;
 }
 
+/** The Origin and Host checks, then the bearer token. A `?token=` in the URL is not read here. */
 export function checkBridgeRequest(
   headers: IncomingHttpHeaders,
-  { port, token, url }: { port: number; token: string; /** Set to also accept `?token=`. */ url?: string }
+  { port, token }: { port: number; token: string }
 ): GuardFailure | null {
   const caller = checkCaller(headers, port);
   if (caller) return caller;
-  if (!tokenMatches(bearerToken(headers) ?? queryToken(url), token)) return INVALID_TOKEN;
+  if (!tokenMatches(bearerToken(headers), token)) return INVALID_TOKEN;
   return null;
 }
 

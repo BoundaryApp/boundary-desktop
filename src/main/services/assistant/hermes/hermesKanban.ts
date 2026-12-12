@@ -20,7 +20,9 @@ import {
 } from '../../../../shared/types/hermesKanban';
 import { loginToDashboard, mintDashboardWsTicket } from './hermesDashboardAuth';
 import { buildHermesWebSocketUrl } from './vendor';
+import { isStableOpen, reconnectBackoffDelayMs } from './vendor/reconnect-backoff';
 import { boardNotices, eventNotice, type KanbanNotice } from './hermesKanbanNotify';
+import { errorText } from '../../../../shared/utils/errorText';
 
 // The Hermes kanban board, read through the dashboard's kanban plugin
 // (docs/kanban-activity-ux-study/backend-notes.md). Workers run as separate `hermes chat`
@@ -101,6 +103,8 @@ let socket: SocketLike | null = null;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectFailures = 0;
+/** When the current socket opened; a close soon after counts as a failed attempt. */
+let socketOpenedAt: number | null = null;
 let refreshing: Promise<void> | null = null;
 let refreshAgain = false;
 /** The previous board read, for notices; null until the first read. */
@@ -221,6 +225,8 @@ export function toTaskDetail(raw: Json): KanbanTaskDetail | null {
         e.payload && typeof e.payload === 'object' && typeof (e.payload as Json).retryable === 'boolean'
           ? ((e.payload as Json).retryable as boolean)
           : null,
+      operatorStop:
+        Boolean(e.payload) && typeof e.payload === 'object' && (e.payload as Json).operator_stop === true,
       createdAt: num(e.created_at) ?? 0,
     })
   );
@@ -232,12 +238,18 @@ export function toTaskDetail(raw: Json): KanbanTaskDetail | null {
     body: typeof c.body === 'string' ? c.body : '',
     createdAt: num(c.created_at) ?? 0,
   }));
-  const runs: KanbanTaskRun[] = (Array.isArray(raw.runs) ? (raw.runs as Json[]) : []).map((r) => ({
-    id: num(r.id) ?? 0,
-    outcome: str(r.outcome),
-    endedAt: num(r.ended_at),
-    error: str(r.error),
-  }));
+  const runs: KanbanTaskRun[] = (Array.isArray(raw.runs) ? (raw.runs as Json[]) : []).map((r) => {
+    const meta = r.metadata && typeof r.metadata === 'object' ? (r.metadata as Json) : null;
+    const operatorStop = meta?.operator_stop === true;
+    return {
+      id: num(r.id) ?? 0,
+      outcome: str(r.outcome),
+      endedAt: num(r.ended_at),
+      error: str(r.error),
+      operatorStop,
+      stopReason: operatorStop ? str(meta?.reason) : null,
+    };
+  });
   return {
     task,
     body: str(taskRaw.body),
@@ -342,8 +354,22 @@ export function overlongUncappedRuns(active: Json, nowS: number): OverlongRun[] 
 }
 
 /**
- * Terminate each overlong uncapped run, then block its task. Terminating alone re-queues the
- * task with a fresh failure count, so it would only run away again.
+ * Stop a run and leave its task blocked until someone unblocks it: one `terminate` with
+ * `hold: true` (stack v0.3.19, CR 0005 R2), which blocks the task and ends the run in one
+ * transaction, so no dispatcher tick can claim the task in between. The run ends `blocked`
+ * with `operator_stop` and the reason in its metadata. A stack without the overlay ignores
+ * `hold` and re-queues the task (its answer has no `status`), so the block follows as a
+ * second call there.
+ */
+async function stopAndHold(runId: number, taskId: string, reason: string): Promise<void> {
+  const answer = await api(`/runs/${runId}/terminate`, { method: 'POST', body: { hold: true, reason } });
+  if (answer.status === 'blocked') return;
+  await api(taskPath(taskId), { method: 'PATCH', body: { status: 'blocked', block_reason: reason } });
+}
+
+/**
+ * Stop each overlong uncapped run and hold its task. Terminating alone re-queues the task
+ * with a fresh failure count, so it would only run away again.
  */
 async function stopOverlongRuns(nowS: number): Promise<void> {
   if (nowS - lastRuntimeCheckS < RUNTIME_CHECK_INTERVAL_S) return;
@@ -357,17 +383,13 @@ async function stopOverlongRuns(nowS: number): Promise<void> {
       const reason =
         `${APP_NAME} stopped this run after ${hours} h because the task has no ` +
         'max_runtime_seconds. Unblock it to try again.';
-      await api(`/runs/${run.runId}/terminate`, { method: 'POST', body: { reason } });
-      await api(`/tasks/${encodeURIComponent(run.taskId)}`, {
-        method: 'PATCH',
-        body: { status: 'blocked', block_reason: reason },
-      });
+      await stopAndHold(run.runId, run.taskId, reason);
       console.warn(
         `[hermesKanban] stopped run ${run.runId} of ${run.taskId} after ${run.elapsedS}s (no runtime cap)`
       );
     }
   } catch (err) {
-    console.warn('[hermesKanban] runtime check failed:', err instanceof Error ? err.message : err);
+    console.warn('[hermesKanban] runtime check failed:', errorText(err));
   }
 }
 
@@ -380,7 +402,7 @@ function refresh(): Promise<void> {
   refreshing = readBoard()
     .catch((err) => {
       if (err instanceof NotAvailableError) throw err;
-      console.warn('[hermesKanban] board read failed:', err instanceof Error ? err.message : err);
+      console.warn('[hermesKanban] board read failed:', errorText(err));
     })
     .finally(() => {
       refreshing = null;
@@ -404,7 +426,12 @@ function scheduleRefresh(): void {
 function scheduleReconnect(delayMs?: number): void {
   if (reconnectTimer || !started) return;
   const wait =
-    delayMs ?? Math.min(RECONNECT_BASE_MS * 2 ** Math.min(reconnectFailures, 10), RECONNECT_MAX_MS);
+    delayMs ??
+    reconnectBackoffDelayMs(reconnectFailures, {
+      baseDelayMs: RECONNECT_BASE_MS,
+      capMs: RECONNECT_MAX_MS,
+      jitter: false,
+    });
   reconnectFailures += 1;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
@@ -425,7 +452,7 @@ async function openEvents(): Promise<void> {
   const ws = deps.openSocket(url);
   socket = ws;
   ws.onopen = () => {
-    reconnectFailures = 0;
+    socketOpenedAt = Date.now();
   };
   ws.onmessage = (ev) => {
     if (typeof ev.data !== 'string') return;
@@ -448,6 +475,10 @@ async function openEvents(): Promise<void> {
   ws.onclose = () => {
     if (socket !== ws) return;
     socket = null;
+    // Only a socket that stayed up resets the ladder; one that opens and dies at once (an
+    // accept-then-close proxy) is a failed attempt, as for the gateway's redial.
+    if (isStableOpen(socketOpenedAt)) reconnectFailures = 0;
+    socketOpenedAt = null;
     scheduleReconnect();
   };
 }
@@ -462,7 +493,7 @@ async function connect(): Promise<void> {
       scheduleReconnect(UNAVAILABLE_RETRY_MS);
       return;
     }
-    console.warn('[hermesKanban] feed did not connect:', err instanceof Error ? err.message : err);
+    console.warn('[hermesKanban] feed did not connect:', errorText(err));
     scheduleReconnect();
   }
 }
@@ -501,7 +532,7 @@ export async function getKanbanTask(taskId: unknown): Promise<KanbanTaskDetailRe
     const detail = toTaskDetail(await api(`/tasks/${encodeURIComponent(taskId)}`));
     return detail ? { success: true, detail } : { success: false, error: 'Unknown task.' };
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : 'The board did not answer.' };
+    return { success: false, error: errorText(err, 'The board did not answer.') };
   }
 }
 
@@ -528,9 +559,9 @@ function setStatus(taskId: string, status: 'todo' | 'ready' | 'done' | 'blocked'
  *   next step.
  * - Resuming is `PATCH status=ready`, which unblocks a blocked task and reopens a review.
  * - Sorting a triage task is `PATCH status=todo`; the dispatcher promotes it from there.
- * - Stop terminates the run, then blocks the task. Terminating alone is a reclaim: the task
- *   goes back to ready and the dispatcher starts it again. A block sent from the dashboard
- *   is sticky, so it holds until you resume it.
+ * - Stop is `terminate` with `hold: true` (`stopAndHold`): the run ends and the task stays
+ *   blocked until you resume it. Terminating without `hold` is a reclaim, which sends the
+ *   task back to ready and the dispatcher starts it again.
  * - Retry on a running task is `POST /tasks/{id}/reclaim` (a stuck claim, fresh retry
  *   budget); on anything else it is the same unblock as Resume.
  * - Running in scratch is one `PATCH` that sets `workspace_kind` and unblocks (stack v0.3.3,
@@ -574,11 +605,7 @@ export async function kanbanTaskAction(
       case 'stop': {
         if (typeof action.runId !== 'number') return { success: false, error: 'Unknown run.' };
         stoppedRuns.add(action.runId);
-        await api(`/runs/${action.runId}/terminate`, {
-          method: 'POST',
-          body: { reason: KANBAN_STOP_REASON },
-        });
-        await setStatus(taskId, 'blocked');
+        await stopAndHold(action.runId, taskId, KANBAN_STOP_REASON);
         break;
       }
       case 'retry': {
@@ -606,7 +633,7 @@ export async function kanbanTaskAction(
     void refresh().catch((): void => undefined);
     console.warn(
       `[hermesKanban] ${action.kind} on ${taskId} failed:`,
-      err instanceof Error ? err.message : err
+      errorText(err)
     );
     if (err instanceof KanbanHttpError && (err.status === 400 || err.status === 409)) {
       return { success: false, error: err.detail ?? 'The board refused that change.' };
@@ -633,7 +660,7 @@ export async function getKanbanTaskLog(
       content: typeof raw.content === 'string' ? raw.content : '',
     };
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : 'The board did not answer.' };
+    return { success: false, error: errorText(err, 'The board did not answer.') };
   }
 }
 
@@ -657,6 +684,7 @@ export function resetKanbanFeedForTests(next: Partial<KanbanDeps> = {}): void {
   refreshTimer = null;
   reconnectTimer = null;
   reconnectFailures = 0;
+  socketOpenedAt = null;
   refreshing = null;
   refreshAgain = false;
 }

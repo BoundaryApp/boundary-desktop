@@ -2,7 +2,8 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
-import type { AgentProfile, ChannelRecord } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 
 stubElectronAPI({
   agents: { getSoul: vi.fn().mockResolvedValue({ success: true }), revealSoul: vi.fn() },
@@ -91,7 +92,6 @@ describe('Hermes in channels (ADR 0023 §9)', () => {
           onAddFolder: () => undefined,
           onRemoveSource: () => undefined,
         }}
-        onMakeChannel={() => undefined}
         onAddToChannel={() => undefined}
         onAddMember={onAddMember}
         onRemoveMember={onRemoveMember}
@@ -129,7 +129,6 @@ describe('Hermes in channels (ADR 0023 §9)', () => {
           onAddFolder: () => undefined,
           onRemoveSource: () => undefined,
         }}
-        onMakeChannel={() => undefined}
         onAddToChannel={() => undefined}
         onAddMember={() => undefined}
         onRemoveMember={() => undefined}

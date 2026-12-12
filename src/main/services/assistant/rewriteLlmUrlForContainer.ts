@@ -1,13 +1,4 @@
-/**
- * True for host names that point at this machine. `URL.hostname` keeps the brackets on IPv6,
- * so both `::1` and `[::1]` are accepted. A server bound to `0.0.0.0` is reached on the host.
- */
-export function isLoopbackHostname(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return (
-    host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]' || host === '0.0.0.0'
-  );
-}
+import { isLoopbackHostname } from '../../../shared/utils/endpointUrl';
 
 /**
  * Rewrite loopback OpenAI-compatible URLs so Hermes-in-Docker can reach the host.

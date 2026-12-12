@@ -20,12 +20,22 @@ describe('agentAppAccessEnabled', () => {
 
 describe('listedHostTools', () => {
   const names = (agentAppAccess: boolean) =>
-    listedHostTools({ offerCalendarSetup: false, agentAppAccess }).map((tool) => tool.name);
+    listedHostTools({ offerCalendarSetup: false, agentAppAccess, providerSignup: false, hostRun: false }).map((tool) => tool.name);
 
   it('lists the app tools only when access is on', () => {
     expect(names(false)).not.toContain('get_app_status');
     expect(names(false)).not.toContain('get_recent_problems');
     expect(names(true)).toEqual(expect.arrayContaining(['get_app_status', 'get_recent_problems']));
+  });
+});
+
+describe('listedHostTools and report_signup_step', () => {
+  const names = (providerSignup: boolean) =>
+    listedHostTools({ offerCalendarSetup: false, agentAppAccess: false, providerSignup, hostRun: false }).map((tool) => tool.name);
+
+  it('lists the sign-up report tool only while the sign-up flag is on', () => {
+    expect(names(false)).not.toContain('report_signup_step');
+    expect(names(true)).toContain('report_signup_step');
   });
 });
 

@@ -1,7 +1,7 @@
 # 0044 · Shareable add-on instances: a `share` block, each instance's endpoint, registering by endpoint, trust per instance
 
 **Serves:** [ADR 0072](../adr/0072-sharing-connected-instances.md) and the [shared services spec](../shared-services-ux-study/spec.md): a member shares one instance of an add-on (this Mac's Twenty, a hosted Twenty workspace, later an Actual budget) with their Circle, and other members' agents use it.
-**Status:** R1–R4 delivered (unreleased) · answers sent to stack
+**Status:** R1–R4 released in v0.3.19 · `share: "rw"` and `urls` (answers 2 and 3) released in v0.3.20
 
 ## Background
 
@@ -27,6 +27,31 @@ Checked on the stack's `main` after v0.3.17:
 > 1. **Yes, that matches.** A member's **Use in my agent** registers the shared instance and never enables the add-on; turning it off removes the instance. Boundary will run `connect <add-on> --instance <slug> --endpoint <url> --json` for the first and `disconnect` for the second, and will read a member's shared instances from `instances --json`, not from `list --json`'s enabled flag.
 > 2. **Please add `share: "rw"`.** Boundary would rather use the stack's field than bind `rw` on a profile no chat uses: a profile kept only to start a server is state Boundary would have to create, hide and clean up, and a chat could still be pointed at it. With the field, the provider's agent keeps its own level, and the read-write server runs only for sharing. Following ADR 0072 §4, Boundary offers `write` on an Actual budget only while the stack serves it on `actual-mcp-rw`, through `share: "rw"` or its own `write` access.
 > 3. **One URL per level, please.** The gateway picks the credential by the level of the member's request (`read` or `write`) and today looks up one upstream URL per service. For Actual the level also picks the server, and with `share: "rw"` the read-write server runs while the instance's own level is `read`, so a single `url` at the instance's level can't name it. A `urls` object keyed like `share.levels` (`{"ro": "...", "rw": "..."}`, `null` for a level with no published port) would let the gateway look up both. Keep `url` as it is for the instance's own level; for Twenty both entries are the same URL.
+
+> **Stack reply (accepted, in v0.3.20):** both as asked.
+>
+> - **`share: "rw"`** is a stack-owned instance field like `bind`, set with
+>   `addon.sh configure actual --instance <slug> '{"share": "rw"}'` and cleared
+>   with `{"share": null}`. The read-write server then serves that budget at
+>   `/<slug>/mcp`, within about 2 seconds, and no profile's registration
+>   changes: the provider's chats and cron keep their level. It's accepted
+>   only where the level picks the server, which today is Actual; on Twenty
+>   it's `bad_input`. One thing to know: inside the agent's container the
+>   read-write server is reachable without auth, so with a local terminal
+>   backend a profile that has a shell tool could write to that budget with
+>   curl. That was already true of any budget bound `rw`.
+> - **`urls`** is the last key of every `addon.sh instances <add-on> --json`
+>   line: `{"ro": "...", "rw": "..."}`. For Twenty and endpoint instances both
+>   equal `url`, and the rest of the line is unchanged. For Actual each is
+>   that server's loopback listener (0026 round 8 below), and `null` while
+>   host ports are off, or for `rw` while the budget isn't served read-write
+>   (no `rw` in its `bind` and no `share: "rw"`). `url` stays the entry for
+>   the instance's own level: `urls.rw` for a budget bound `rw` on the default
+>   profile, `urls.ro` otherwise. So Actual's `url` is no longer always
+>   `null`.
+> - For Actual, `header` and `scheme` are `Authorization` and `Bearer`, and
+>   `levels` says whether that level's token exists and the budget is served
+>   at that level.
 
 ## R1 · A `share` block in the add-on manifest (Wanted)
 
@@ -73,7 +98,7 @@ An add-on without `share` can't be shared. `addon.sh list --json` includes the b
 
 **Acceptance:** `connect twenty --instance shared-a --endpoint http://host.docker.internal:45123 --json` with nothing listening on that port ends with `done`, and the next bootstrap registers `crm-shared-a` at that address with `mode=meta` and the bearer for the chosen access. The same for `actual` registers an entry at the endpoint with the header R1's block names.
 
-**Boundary fallback:** Boundary writes Twenty's store files itself in `apply_instance`'s layout (ADR 0048 §5), and no other add-on can be used from a Circle. Removed once the pinned tag has R3.
+**Boundary fallback:** Boundary writes Twenty's store files itself in `apply_instance`'s layout (ADR 0048 §5), and no other add-on can be used from a Circle. Removed: from v0.3.19 Boundary registers a used service with `connect --endpoint`, and registers an entry an earlier build wrote again, once, with `--force`.
 
 > **Stack reply (delivered, unreleased):** `addon.sh connect <add-on> --instance <slug> --endpoint <url> [--force] --json` with steps `register` and `reload`, then the usual `done` line. It runs no connect hook and no check, so it ends with `done` when nothing is listening. Differences from the ask:
 >
@@ -93,6 +118,6 @@ An add-on without `share` can't be shared. `addon.sh list --json` includes the b
 
 **Acceptance:** an instance with `trust: untrusted` registers with Hermes's untrusted trust level, and a call to `execute_tool` on it raises an approval. Changing it to `trusted` and reloading removes the approval.
 
-**Boundary fallback:** none. Boundary doesn't offer the Trusted setting for shared services until R4 lands, and shared instances register as the consumer's own do.
+**Boundary fallback:** none. Boundary doesn't offer the Trusted setting for shared services until R4 lands, and shared instances register as the consumer's own do. Built on v0.3.19: a used service registers `untrusted` unless the provider is marked **Trusted**, and a change to that setting runs `configure --instance` with `{"trust": ...}` for each service from that provider.
 
 > **Stack reply (delivered, unreleased):** `trust` is a stack-owned instance field stored beside `bind`, not a setting in the add-on's schema. It is `trusted` or `untrusted`, default `trusted`, so existing instances register as they do now. `connect --endpoint` takes it on stdin, and `configure <add-on> --instance <slug>` with `{"trust": "untrusted"}` changes it on any instance; any other value is `bad_input`. `instances-plan` gains a fifteenth field, `untrusted` or empty, with fields 1 to 14 unchanged; Boundary's `test:stack` check reads that line and must accept the new field. The bootstrap sets `trust: untrusted` on the instance's `mcp_servers` entry and removes the key when the instance goes back to `trusted`, leaving other keys alone. `configure` doesn't reload by itself; run the reload as after any `configure`. Checked on a throwaway stack (Twenty 2.60.3, Hermes v0.23.2) through Hermes's trust gate in the container, not a full agent turn: it asks for approval on `execute_tool` while the instance is untrusted and stops once it is `trusted` and the bootstrap has run again.

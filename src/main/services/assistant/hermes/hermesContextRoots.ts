@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import { resolveAssistantWorkspaceRoot } from '../assistantPaths';
 import { getStackFiles } from '../../stackHost/activeStack';
 import type { StackFiles } from '../../stackHost/types';

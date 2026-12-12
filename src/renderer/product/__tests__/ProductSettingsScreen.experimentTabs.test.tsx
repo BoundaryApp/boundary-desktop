@@ -31,6 +31,16 @@ describe('ProductSettingsScreen experiment tabs', () => {
     expect(screen.queryByRole('button', { name: 'Open Inference' })).toBeNull();
   });
 
+  it('opens on an experiment’s tab when asked to, and on General for an unknown one', async () => {
+    tabs.list = [{ id: 'flags', label: 'Flags', Panel }];
+    const { unmount } = render(<ProductSettingsScreen onBack={() => undefined} request={{ tab: 'experiment:flags' }} />);
+    expect(await screen.findByText('Panel from an experiment')).toBeTruthy();
+    unmount();
+    render(<ProductSettingsScreen onBack={() => undefined} request={{ tab: 'experiment:missing' }} />);
+    expect(screen.queryByText('Panel from an experiment')).toBeNull();
+    expect(screen.getByRole('tab', { name: 'General' }).getAttribute('aria-selected')).toBe('true');
+  });
+
   it('shows no extra tab when no experiment adds one', () => {
     tabs.list = [];
     render(<ProductSettingsScreen onBack={() => undefined} />);

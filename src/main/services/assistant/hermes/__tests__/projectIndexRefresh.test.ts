@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HermesProjectRecord } from '../../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 import { createFakeStackHost, type FakeStackHost } from '../../../stackHost/fakeStackHost';
 
 // The refresh Boundary runs on stack start in place of the stack's project-index-refresh.sh.

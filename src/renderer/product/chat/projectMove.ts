@@ -1,14 +1,14 @@
 import { formatInferenceChipTitle } from '../../../shared/inferenceDisplay';
+import { abbreviateHome } from '../../../shared/utils/format';
 import { isStoredSlotId } from '../../../shared/inferenceSlots';
+import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
 import type {
-  HermesChatThreadSummary,
   HermesProjectRecord,
-  SessionInferenceOverride,
   SessionProjectMark,
-} from '../../../shared/types/hermesChat';
+} from '../../../shared/types/hermesProjectTypes';
+import type { SessionInferenceOverride } from '../../../shared/types/inference';
 import type { InferenceChainSlot } from '../../../shared/types/inferenceChain';
 import type { InferenceProvidersStatus } from '../../../shared/types/onboarding';
-import { displayHostPath } from './chatTelemetryFormat';
 
 // ADR 0024: conversations live in a project, and Move is the one way to change it.
 
@@ -106,7 +106,7 @@ export function moveEffects(input: {
   effects.push({
     kind: 'folder',
     text: to
-      ? `${agentName} works in ${displayHostPath(to.hostPath)} from the next message.`
+      ? `${agentName} works in ${abbreviateHome(to.hostPath)} from the next message.`
       : `${agentName} works without a project folder from the next message. Project files and sources won’t be available.`,
   });
   if (to && input.extraSources != null) {
@@ -121,7 +121,7 @@ export function moveEffects(input: {
   effects.push({
     kind: 'history',
     text: `Earlier messages stay as written.${
-      from ? ` Links to files in ${displayHostPath(from.hostPath)} still open.` : ''
+      from ? ` Links to files in ${abbreviateHome(from.hostPath)} still open.` : ''
     } A line in the transcript marks the ${input.isDm ? 'change' : 'move'}.`,
   });
   const before = inferenceLabel(inferenceBefore, input.poolTitle);
@@ -150,7 +150,7 @@ export function projectMarkText(
   const name = (id: string | null, fallback?: string) =>
     id ? (projects.find((p) => p.id === id)?.name ?? fallback ?? 'a removed project') : 'No project';
   const to = mark.toProjectId ? projects.find((p) => p.id === mark.toProjectId) : null;
-  const path = to ? displayHostPath(to.hostPath) : mark.toPath ? displayHostPath(mark.toPath) : null;
+  const path = to ? abbreviateHome(to.hostPath) : mark.toPath ? abbreviateHome(mark.toPath) : null;
   if (mark.kind === 'folder') {
     return mark.toProjectId
       ? `${agentName} now works in ${name(mark.toProjectId, mark.toName)}${path ? ` · ${path}` : ''}`

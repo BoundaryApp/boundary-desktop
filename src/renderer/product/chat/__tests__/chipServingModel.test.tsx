@@ -3,11 +3,11 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssistantRuntimeProvider, useLocalRuntime, type ThreadRuntime } from '@assistant-ui/react';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
+import type { HermesChatBreakdownResult } from '../../../../shared/types/hermesChat';
 import type {
-  HermesChatBreakdownResult,
   HermesSessionInferenceResult,
   SessionInferenceMark,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/inference';
 
 const noop = (): void => undefined;
 

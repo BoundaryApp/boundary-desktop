@@ -179,6 +179,35 @@ describe('PasswordsLoginsPanel', () => {
     );
   });
 
+  it('shows a thrown unlock and lets the user try again', async () => {
+    vaultApi.listSources.mockResolvedValue({ success: true, sources: [onePassword] });
+    vaultApi.unlockSource.mockRejectedValueOnce(new Error('vault helper exited'));
+    render(<PasswordsLoginsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: /Unlock/ }));
+    fireEvent.change(screen.getByLabelText('1Password master password'), {
+      target: { value: 'master' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+    expect(await screen.findByText('vault helper exited')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(screen.getByLabelText('1Password master password'), {
+      target: { value: 'master' },
+    });
+    expect((screen.getByRole('button', { name: 'Unlock' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('shows a thrown lock and leaves Lock usable', async () => {
+    vaultApi.listSources.mockResolvedValue({
+      success: true,
+      sources: [{ ...onePassword, unlocked: true }],
+    });
+    vaultApi.lockSource.mockRejectedValueOnce(new Error('vault helper exited'));
+    render(<PasswordsLoginsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: /Lock/ }));
+    expect(await screen.findByText('vault helper exited')).toBeTruthy();
+    expect((screen.getByRole('button', { name: /Lock/ }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('shows why the list could not load and lets the user retry', async () => {
     vaultApi.listLogins.mockResolvedValueOnce({
       success: false,

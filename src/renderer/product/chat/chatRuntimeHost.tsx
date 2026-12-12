@@ -8,6 +8,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
+import type { SameChat } from './chatIdentity';
 import {
   AssistantRuntimeProvider,
   useLocalRuntime,
@@ -54,7 +55,7 @@ interface LeaseSpec {
   history: HermesChatMessage[] | undefined;
   /** Runs this view's sends: its session id, tool switch and inference handlers. */
   adapter: ChatModelAdapter;
-  sameChat?: (a: string, b: string) => boolean;
+  sameChat: SameChat;
 }
 
 interface Entry {
@@ -99,8 +100,7 @@ class ChatRuntimeHostStore {
 
   private matches(entry: Entry, spec: LeaseSpec): boolean {
     if (entry.agentSlug !== spec.agentSlug) return false;
-    const same = spec.sameChat ?? ((a: string, b: string) => a === b);
-    return spec.ids.filter(isId).some((id) => [...entry.ids].some((other) => same(id, other)));
+    return spec.ids.filter(isId).some((id) => [...entry.ids].some((other) => spec.sameChat(id, other)));
   }
 
   /** Opens the chat for a view; returns the lease id and the entry it joined or made. */

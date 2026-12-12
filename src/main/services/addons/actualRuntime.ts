@@ -9,8 +9,8 @@ import type { ActualInstallerDeps } from './actualInstaller';
 import { ACTUAL_ENTRY } from './addonCatalog';
 import { checkAddonFit } from './addonFitCheck';
 import { runExclusive } from './addonLock';
-import { composeImages, removeImagesOnRuntime } from './addonRemoval';
-import { runOnStack, stackPaths } from './stackScripts';
+import { removeImagesOnRuntime } from './addonRemoval';
+import { runOnStack, runPlainOnStack, stackPaths } from './stackScripts';
 import { copyThenClear, type SecretClipboard } from './secretClipboard';
 
 // Actual's service and installer on the live stack: scripts run in the stack root with the
@@ -28,6 +28,7 @@ export function getActualService(): ActualService {
     paths: stackPaths,
     files: getStackFiles(),
     run: runOnStack,
+    runPlain: runPlainOnStack,
     exclusive: runExclusive,
     log,
   });
@@ -43,13 +44,13 @@ export function createDefaultActualInstallerDeps(): ActualInstallerDeps {
     files: getStackFiles(),
     checkFit: async () => (await checkAddonFit(ACTUAL_ENTRY)).fit,
     isLocalStack: isLocalAssistantStackMode,
-    images: async () => {
-      const { stdout } = await getAssistantStackAccess().compose(
-        ['--profile', 'budget', '--profile', 'budget-local', 'config', '--format', 'json'],
-        { timeout: 60_000 }
-      );
-      return composeImages(stdout, ACTUAL_ENTRY.services);
-    },
+    composeConfig: async () =>
+      (
+        await getAssistantStackAccess().compose(
+          ['--profile', 'budget', '--profile', 'budget-local', 'config', '--format', 'json'],
+          { timeout: 60_000 }
+        )
+      ).stdout,
     removeImages: removeImagesOnRuntime,
     deleteDir: (dir) => fs.promises.rm(dir, { recursive: true, force: true }),
     exclusive: runExclusive,

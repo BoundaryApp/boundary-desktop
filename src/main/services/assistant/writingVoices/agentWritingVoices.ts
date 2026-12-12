@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
-import type { AgentProfile, HermesSessionWritingVoice } from '../../../../shared/types/hermesChat';
+import type { HermesSessionWritingVoice } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type { AgentWritingVoices, WritingVoiceUser } from '../../../../shared/types/writingVoices';
+import type { IpcOutcome } from '../../../../shared/ipc/result';
 import { CLIENT_CONTEXT_MAX_CHARS } from '../../../../shared/assistantStackConstants';
 import { persistDebugLog } from '../../../persistDebugLog';
 import type { TurnVoiceLog } from '../hermes/hermesTurnLog';
@@ -165,7 +167,7 @@ export async function setChatWritingVoice(
   sessionId: string,
   voiceId: string | null,
   deps: Deps = {}
-): Promise<{ success: true; voice: HermesSessionWritingVoice } | { success: false; error: string }> {
+): Promise<IpcOutcome<{ voice: HermesSessionWritingVoice }>> {
   if (voiceId && !(await readyVoice(voiceId, deps))) {
     return { success: false, error: "Pick a voice that's ready." };
   }
@@ -187,7 +189,7 @@ export async function setAgentWritingVoices(
   slug: string,
   voices: AgentWritingVoices,
   deps: Deps & { notify?: () => void } = {}
-): Promise<{ success: true; agent: AgentProfile } | { success: false; error: string }> {
+): Promise<IpcOutcome<{ agent: AgentProfile }>> {
   const agent = getStoredAgent(slug);
   if (!agent) return { success: false, error: 'No such agent.' };
   for (const id of [voices.chatRepliesVoiceId, voices.draftsVoiceId]) {

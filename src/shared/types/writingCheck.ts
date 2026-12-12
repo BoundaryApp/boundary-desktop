@@ -66,8 +66,11 @@ export type DetectorErrorCode =
   | 'forbidden'
   | 'unavailable';
 
+// The error is a code and message, not a string, and the channel rejects on a throw, so this
+// result keeps `ok` rather than becoming an IpcOutcome.
 export type DetectorCheckResult =
   | { ok: true; score: DetectorScore }
+  // eslint-disable-next-line no-restricted-syntax
   | { ok: false; error: { code: DetectorErrorCode; message: string; retryAfter?: number } };
 
 /** The add-on refuses under 50 words, split on whitespace, before calling the provider. */

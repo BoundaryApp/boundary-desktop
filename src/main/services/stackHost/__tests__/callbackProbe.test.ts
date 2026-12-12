@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import net from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CALLBACK_PROBE_SCRIPT, probeCallbacks, type CallbackProbeHost } from '../callbackProbe';
+import type { StackEngineKind } from '../../../../shared/stackCapabilities';
 import { reverseForwards, type ReverseForwards } from '../sshReverseForwards';
 import { fakeReverseConnection } from './sshTestDoubles';
 
@@ -86,7 +87,11 @@ type Exec = (args: string[], input: string | undefined) => Promise<{ code: numbe
  * through the fake connection's `incoming`, sends the nonce from its arguments and exits 0 on
  * `ok`. `exec` replaces that.
  */
-function fakeHost(conn: ReturnType<typeof fakeReverseConnection>, exec?: Exec): CallbackProbeHost & { calls: string[][] } {
+function fakeHost(
+  conn: ReturnType<typeof fakeReverseConnection>,
+  exec?: Exec,
+  engineKind: StackEngineKind = 'docker-engine'
+): CallbackProbeHost & { calls: string[][] } {
   const calls: string[][] = [];
   const reach: Exec = async (args) => {
     const [port, nonce] = args.slice(-2);
@@ -110,6 +115,7 @@ function fakeHost(conn: ReturnType<typeof fakeReverseConnection>, exec?: Exec): 
         return { stdout: '', stderr, code, cancelled: false };
       },
     },
+    status: () => ({ engineKind }),
   };
 }
 
@@ -149,7 +155,7 @@ describe('probeCallbacks', () => {
       const conn = fakeReverseConnection();
       reverse = reverseForwards(conn);
       const host = fakeHost(conn, async () => ({ code, stderr: 'callback probe: …' }));
-      expect(await probeCallbacks(host, reverse)).toEqual({ state: 'off', reason: 'containers_cannot_reach' });
+      expect(await probeCallbacks(host, reverse)).toEqual({ state: 'off', reason: 'containers_cannot_reach', engineKind: 'docker-engine' });
       expect(conn.bound.size).toBe(0);
       await reverse.close();
     }
@@ -159,7 +165,7 @@ describe('probeCallbacks', () => {
     const conn = fakeReverseConnection();
     reverse = reverseForwards(conn);
     const host = fakeHost(conn, async () => ({ code: 124 }));
-    expect(await probeCallbacks(host, reverse)).toEqual({ state: 'off', reason: 'containers_cannot_reach' });
+    expect(await probeCallbacks(host, reverse)).toEqual({ state: 'off', reason: 'containers_cannot_reach', engineKind: 'docker-engine' });
   });
 
   it('is on when the nonce arrived even though the exec then passed its time limit', async () => {
@@ -177,7 +183,7 @@ describe('probeCallbacks', () => {
     const conn = fakeReverseConnection();
     reverse = reverseForwards(conn);
     const host = fakeHost(conn, async () => ({ code: 0 }));
-    expect(await probeCallbacks(host, reverse)).toEqual({ state: 'off', reason: 'containers_cannot_reach' });
+    expect(await probeCallbacks(host, reverse)).toEqual({ state: 'off', reason: 'containers_cannot_reach', engineKind: 'docker-engine' });
   });
 
   it('is off with remote_forwarding_refused when sshd refuses the forward', async () => {
@@ -204,6 +210,16 @@ describe('probeCallbacks', () => {
     expect(conn.bound.size).toBe(0);
   });
 
+  it("names the host's engine from its last status when containers can't reach the forward", async () => {
+    for (const engineKind of ['docker-desktop', 'podman-rootless', 'unknown'] as const) {
+      const conn = fakeReverseConnection();
+      reverse = reverseForwards(conn);
+      const host = fakeHost(conn, async () => ({ code: 11 }), engineKind);
+      expect(await probeCallbacks(host, reverse)).toEqual({ state: 'off', reason: 'containers_cannot_reach', engineKind });
+      await reverse.close();
+    }
+  });
+
   it('passes the script on stdin and gives the exec its time limit', async () => {
     const conn = fakeReverseConnection();
     reverse = reverseForwards(conn);
@@ -215,6 +231,7 @@ describe('probeCallbacks', () => {
           return { stdout: '', stderr: '', code: 124, cancelled: false };
         },
       },
+      status: () => ({ engineKind: 'unknown' }),
     };
     await probeCallbacks(host, reverse, { timeoutMs: 1234 });
     expect(seen).toEqual({ input: CALLBACK_PROBE_SCRIPT, timeout: 1234 });

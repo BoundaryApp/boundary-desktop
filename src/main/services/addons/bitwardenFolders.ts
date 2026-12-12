@@ -20,6 +20,15 @@ async function hostDataDir(files: StackFiles, root: string, env: NodeJS.ProcessE
   return path.resolve(root, expandHome(raw, env.HOME || os.homedir()));
 }
 
+/** `BITWARDEN_HOST_DATA_DIR` on this computer, resolved as `vault.sh` resolves it. */
+export function bitwardenHostDataDir(
+  root: string,
+  env: NodeJS.ProcessEnv = process.env,
+  files: StackFiles = stackFilesAt(root)
+): Promise<string> {
+  return hostDataDir(files, root, env);
+}
+
 /** `broker-api/api-token` under `BITWARDEN_HOST_DATA_DIR` (stack v0.3.16), and whether it holds a token. */
 export async function bitwardenBrokerToken(
   root: string,

@@ -30,7 +30,7 @@ import {
   type SetupStepDefinition,
   type SetupStepId,
 } from './types';
-import { errorText } from '../lib/errorText';
+import { errorText } from '../../shared/utils/errorText';
 
 interface SetupContextValue {
   loading: boolean;

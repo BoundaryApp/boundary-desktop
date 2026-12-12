@@ -8,6 +8,7 @@ import type {
 import type { KanbanFiledTask } from '../../../shared/types/hermesKanban';
 import type { SpeakerSegment } from './speakerSegments';
 import { isRecord } from '../../../shared/utils/isRecord';
+import { crossingsOf, type ToolCrossing } from '../../../shared/boundaryCrossings';
 
 /**
  * What Boundary keeps on a transcript message's `metadata.custom`. History writes it in
@@ -28,6 +29,8 @@ export interface HermesMessageCustom {
   files?: string[];
   /** Kanban tasks the turn filed. */
   tasksFiled?: KanbanFiledTask[];
+  /** What the turn's tools sent past the inside: the crossing line under the turn's last reply. */
+  crossings?: ToolCrossing[];
   /** Tools run in the turn, when known. */
   toolCount?: number;
   /** How a cut-short reply ended. */
@@ -104,6 +107,8 @@ function readCustom(raw: unknown): HermesMessageCustom {
     if (files.length > 0) out.files = files;
   }
   if (Array.isArray(raw.tasksFiled)) out.tasksFiled = raw.tasksFiled as KanbanFiledTask[];
+  const crossings = crossingsOf(raw.crossings);
+  if (crossings) out.crossings = crossings;
   if (typeof raw.toolCount === 'number') out.toolCount = raw.toolCount;
   if (raw.ending === 'stopped' || raw.ending === 'interrupted') out.ending = raw.ending;
   const noReply = noReplyOf(raw.noReply);

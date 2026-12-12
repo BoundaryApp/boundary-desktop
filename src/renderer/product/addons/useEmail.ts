@@ -1,51 +1,23 @@
 import { missingSettingsMessage } from '../../../shared/emailAccount';
-import type { ActualScriptFailure, EmailAccount, EmailOverview } from '../../../shared/types/addons';
-import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
-import { useWhenStackReady } from './addonPageActions';
+import type { AddonScriptFailure, EmailAccount, EmailOverview } from '../../../shared/types/addons';
+import { createOverviewStore } from './addonPageActions';
 
 // Email's accounts and each account's state from the indexer's last pass, shared by the detail
 // page, the store card and the Services rail dot. Main reads `addon.sh list --json` and the
 // indexer's log, which carry no password, and broadcasts every change (spec decision 37). The
 // page polls while a pass is owed; this store itself does not.
 
-const overview = createIpcStore<EmailOverview | null>({
-  initial: null,
-  start: (store) => {
-    try {
-      window.electronAPI.addons.email.onChanged((next) => store.set(next));
-    } catch {
-      /* no email channel in this window; the overview stays empty */
-    }
-    void reloadEmail();
-  },
+const overview = createOverviewStore<EmailOverview>({
+  name: 'email',
+  read: () => window.electronAPI.addons.email.overview(),
+  refresh: () => window.electronAPI.addons.email.refresh(),
+  onChanged: (listener) => window.electronAPI.addons.email.onChanged(listener),
 });
 
-/** The last state main read, without asking the stack again. */
-async function reloadEmail(): Promise<void> {
-  try {
-    overview.set(await window.electronAPI.addons.email.overview());
-  } catch {
-    /* keep the last overview */
-  }
-}
-
 /** Reads the accounts and the indexer's log from the stack, then shows them. */
-export async function refreshEmail(): Promise<void> {
-  try {
-    overview.set(await window.electronAPI.addons.email.refresh());
-  } catch {
-    /* keep the last overview */
-  }
-}
+export const refreshEmail = overview.refresh;
 
-export function useEmailOverview(): EmailOverview | null {
-  return useIpcStore(overview);
-}
-
-/** Reads the state each time the stack becomes ready, while this stack has the email add-on. */
-export function useRefreshEmailWhenReady(phase: string, available: boolean): void {
-  useWhenStackReady(phase, available, refreshEmail);
-}
+export const useEmailOverview = overview.useOverview;
 
 /** Whether any account's login was refused, for the Services dot, the store card and the Installed list. */
 export function emailAttention(o: EmailOverview | null): boolean {
@@ -65,18 +37,20 @@ export function clockTime(iso: string): string {
 }
 
 /** The row's line for the account's state (decision 37). */
-export function rowMessage(a: Pick<EmailAccount, 'state' | 'host' | 'detail' | 'indexedAt'>): string | null {
+export function rowMessage(a: Pick<EmailAccount, 'state' | 'host' | 'detail' | 'indexedAt' | 'messages'>): string | null {
   switch (a.state) {
     case 'waiting':
       return 'Waiting for the first pass';
     case 'indexed': {
       const at = a.indexedAt ? clockTime(a.indexedAt) : '';
-      return at ? `Indexed at ${at}` : 'Indexed';
+      const line = at ? `Indexed at ${at}` : 'Indexed';
+      if (a.messages === null) return line;
+      return `${line} · ${a.messages.toLocaleString()} ${a.messages === 1 ? 'message' : 'messages'}`;
     }
     case 'login_refused':
       return 'The server didn’t accept the password.';
     case 'unreachable':
-      return `Couldn’t reach ${a.host}.`;
+      return `Couldn’t reach ${a.host}, or it stopped answering.`;
     case 'left_out':
       return a.detail ? `Left out: ${a.detail}` : 'Left out';
   }
@@ -86,12 +60,18 @@ export function rowMessage(a: Pick<EmailAccount, 'state' | 'host' | 'detail' | '
  * What the connect sheet says for each failure (spec, phase 9). `listMailboxes` errors name the
  * host; a configure error that isn't `busy` names the stack's line, since it means a bug.
  */
-export function listingErrorText(f: ActualScriptFailure, host: string): string {
+export function listingErrorText(f: AddonScriptFailure, host: string): string {
   switch (f.error) {
     case 'login_refused':
       return 'The server didn’t accept that address and app password.';
+    case 'password_missing':
+      return 'No password is stored for this account. Enter it again.';
     case 'server_unreachable':
       return `Couldn’t reach ${host}. Check the server and port.`;
+    case 'server_error':
+      return `${host} accepted the login but then refused a command or dropped the connection. Try again.`;
+    case 'bad_config':
+      return f.message ? `The stack refused the account settings: ${f.message}` : 'The stack refused the account settings.';
     case 'listing_failed':
       return `Couldn’t list the mailboxes: ${f.message}`;
     case 'busy':

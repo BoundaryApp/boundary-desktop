@@ -1,16 +1,17 @@
-import net from 'node:net';
 import os from 'node:os';
 import type { AddonHostFacts } from '../../../shared/addonFit';
 import type { AddonCatalogEntry } from '../../../shared/types/addons';
 import { persistDebugLog } from '../../persistDebugLog';
+import { portInUse } from '../../portInUse';
 import { getContainerRuntime } from '../containerRuntime/resolveContainerRuntime';
+import { getDockerClient } from '../containerRuntime/dockerClient';
 import {
-  getDockerClient,
   readPodmanMachineReservedBytes,
   sampleStackContainersMemoryBytes,
 } from '../resources/HostResourceAttribution';
 import { userDataVolumeStats } from '../userDataVolume';
 import { hasStackCapability } from '../stackHost/capabilities';
+import { errorText } from '../../../shared/utils/errorText';
 
 const MIB = 1024 * 1024;
 
@@ -26,22 +27,6 @@ export interface AddonHostFactsDeps {
   runtimeKind(): 'podman' | 'docker';
   /** Memory reserved by what is turned on, by id (ADR 0055 §1). Optional for fakes. */
   reservations?(): Promise<Record<string, number>>;
-}
-
-function listenOnce(port: number, host?: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const server = net.createServer();
-    server.once('error', (error: NodeJS.ErrnoException) => resolve(error.code === 'EADDRINUSE'));
-    const onListening = () => server.close(() => resolve(false));
-    if (host) server.listen(port, host, onListening);
-    else server.listen(port, onListening);
-  });
-}
-
-/** True when something listens on `port` on 127.0.0.1 or on 0.0.0.0 (macOS lets a loopback bind succeed beside a wildcard listener). */
-export async function probePort(port: number): Promise<boolean> {
-  if (await listenOnce(port, '127.0.0.1')) return true;
-  return listenOnce(port, '0.0.0.0');
 }
 
 function createDefaultDeps(): AddonHostFactsDeps {
@@ -65,7 +50,7 @@ function createDefaultDeps(): AddonHostFactsDeps {
       const stats = await userDataVolumeStats();
       return Number(stats.bavail) * Number(stats.bsize);
     },
-    portInUse: probePort,
+    portInUse,
     runtimeKind: () => kind,
     reservations: async () => (await import('./engineReservations')).engineReservationsMiB(),
   };
@@ -76,7 +61,7 @@ async function orZero<T extends number>(what: string, read: () => Promise<T>): P
     return await read();
   } catch (error) {
     persistDebugLog('addons', `${what} failed`, {
-      error: error instanceof Error ? error.message : String(error),
+      error: errorText(error),
     });
     return 0;
   }
@@ -104,7 +89,7 @@ export async function readAddonHostFacts(
     entry.port && !leftover
       ? deps.portInUse(entry.port.default).catch((error: unknown) => {
           persistDebugLog('addons', 'port probe failed', {
-            error: error instanceof Error ? error.message : String(error),
+            error: errorText(error),
           });
           return false;
         })
@@ -129,7 +114,7 @@ async function reservedOtherThan(id: string, deps: AddonHostFactsDeps): Promise<
     return Object.entries(reserved).reduce((sum, [key, mib]) => (key === id ? sum : sum + mib), 0);
   } catch (error) {
     persistDebugLog('addons', 'engine reservations failed', {
-      error: error instanceof Error ? error.message : String(error),
+      error: errorText(error),
     });
     return 0;
   }

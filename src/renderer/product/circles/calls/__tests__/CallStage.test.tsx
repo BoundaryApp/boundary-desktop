@@ -33,6 +33,7 @@ function call(participants: CallParticipant[], overrides: Partial<Call> = {}): C
     connectedAt: null,
     participants,
     localStream: new MediaStream(),
+    devices: { microphone: null, camera: null },
     muted: false,
     camera: false,
     mute: vi.fn(),

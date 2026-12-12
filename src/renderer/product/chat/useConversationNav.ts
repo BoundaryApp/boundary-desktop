@@ -1,12 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type {
-  ChannelRecord,
-  HermesChatThreadSummary,
-  HermesMentionRecord,
-} from '../../../shared/types/hermesChat';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesChat';
+import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
+import type { ChannelRecord, HermesMentionRecord } from '../../../shared/types/hermesChannelTypes';
+import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
 import { newestFirst } from '../../../shared/utils/sort';
-import { errorText } from '../../components/ui/use-sheet-action';
+import { errorText } from '../../../shared/utils/errorText';
 import { conversationTitle as conversationTitleFor } from './conversationKinds';
 import type { BranchRequest } from './MessageActions';
 import type { BranchedFrom } from './WorkbenchThread';
@@ -223,7 +220,6 @@ export function useConversationNav({
     [threads, activeThreadId, sameChat, setThreadError, setThreads, setActiveThreadId]
   );
 
-  /** The project page's composer: a chat that lives here, sent at once when there is text. */
   /** A new chat that sends `text` from its composer, in the rail's project or in `projectId`. */
   const startChatHere = useCallback(
     async (text?: string, projectId?: string | null): Promise<string | null> => {
@@ -236,10 +232,9 @@ export function useConversationNav({
 
   /** Opens a chat and sends `text` from its composer. */
   const sendInChat = useCallback(
-    async (chatId: string, text: string): Promise<boolean> => {
+    async (chatId: string, text: string): Promise<void> => {
       await openThread(chatId);
       setPendingDraft({ sessionId: chatId, text, send: true });
-      return true;
     },
     [openThread]
   );

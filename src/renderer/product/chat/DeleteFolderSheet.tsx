@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { CodingDeleteInspect } from '../../../shared/types/codingFolders';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
-import { displayHostPath } from './chatTelemetryFormat';
-import { contentsLine, formatWhen } from './folderContents';
+import { formatWhen, unsharedCommits } from './folderContents';
+import { FolderFacts, UnsharedCommitsRisk } from './FolderFacts';
 import { runCodingChange } from './codingFoldersStore';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { Callout } from '../../components/ui/alert';
@@ -72,7 +72,7 @@ export const DeleteFolderSheet: React.FC<DeleteFolderSheetProps> = ({
   const busy = Boolean(facts?.busy?.busy);
   const nameOk = !facts?.requiresTypedName || typed.trim() === name;
   const canDelete = Boolean(facts?.success) && !busy && nameOk && !deleting;
-  const unshared = (facts?.unpushed ?? 0) > 0 && !facts?.onlyStartCommit;
+  const unshared = unsharedCommits(facts);
 
   const moveToTrash = async () => {
     if (!canDelete) return;
@@ -122,24 +122,7 @@ export const DeleteFolderSheet: React.FC<DeleteFolderSheetProps> = ({
 
       {facts?.success ? (
         <>
-          <dl className="wb-inv">
-            <div>
-              <dt>Folder</dt>
-              <dd className="mono">{displayHostPath(facts.hostPath ?? hostPath)}</dd>
-            </div>
-            <div>
-              <dt>Contents</dt>
-              <dd>{contentsLine(facts)}</dd>
-            </div>
-            <div>
-              <dt>Last changed</dt>
-              <dd>{formatWhen(facts.lastChanged)}</dd>
-            </div>
-            <div>
-              <dt>Added</dt>
-              <dd>{addedLine(facts, projectName)}</dd>
-            </div>
-          </dl>
+          <FolderFacts facts={facts} hostPath={facts.hostPath ?? hostPath} added={addedLine(facts, projectName)} />
           <ul className="wb-risk">
             {!facts.isGit ? (
               <li className="is-bad">
@@ -151,18 +134,14 @@ export const DeleteFolderSheet: React.FC<DeleteFolderSheetProps> = ({
               </li>
             ) : null}
             {unshared ? (
-              <li className="is-bad">
-                <span aria-hidden="true">!</span>
-                <span>
-                  <b>
-                    {facts.unpushed} {facts.unpushed === 1 ? 'commit exists' : 'commits exist'}{' '}
-                    only on this Mac.
-                  </b>{' '}
-                  {facts.hasRemote
+              <UnsharedCommitsRisk
+                count={facts.unpushed ?? 0}
+                detail={
+                  facts.hasRemote
                     ? 'They aren’t on any remote, so the Trash is the only copy.'
-                    : 'This repo has no remote, so the Trash is the only copy.'}
-                </span>
-              </li>
+                    : 'This repo has no remote, so the Trash is the only copy.'
+                }
+              />
             ) : null}
             {(facts.dirtyCount ?? 0) > 0 ? (
               <li className="is-bad">

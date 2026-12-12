@@ -1,5 +1,11 @@
 import React from 'react';
-import type { CircleChannel, CircleMemberView, CircleSnapshot, CirclesState } from '@boundary/circles/shared';
+import {
+  GENERAL_CHANNEL_ID,
+  type CircleChannel,
+  type CircleMemberView,
+  type CircleSnapshot,
+  type CirclesState,
+} from '@boundary/circles/shared';
 import { Avatar } from '../CircleControls';
 import { isAlone, leaveConfirm, type CircleConfirm } from '../CircleConfirmSheet';
 import { formatExpiry, inviteName, openInvites } from '../InviteSheet';
@@ -10,7 +16,8 @@ import { CircleTile } from '../CirclesDock';
 import { peopleLine } from './peopleLine';
 import { CircleNotifySection } from '../CircleNotifySection';
 import { Button } from '../../../components/ui/button';
-import { useSharedServices } from '../../addons/useSharedServices';
+import { useRereadSharedServices, useSharedServices } from '../../addons/useSharedServices';
+import { useShareWordsByAddon } from '../../addons/SharedServices';
 import { CircleSharedSection, sharedRows, SharedRowList, type SharedRow } from './CircleShared';
 import { OnlineDot } from './onlineDot';
 
@@ -147,7 +154,9 @@ export const CircleTab: React.FC<{
   const now = Date.now();
   const invites = admin ? openInvites(circle, now) : [];
   const alone = isAlone(circle);
+  useRereadSharedServices(circle.key);
   const services = useSharedServices();
+  const shareWords = useShareWordsByAddon();
   return (
     <aside id={id} className="wb-right wb-circle-insp" aria-label={member ? member.name : 'Circle details'}>
       <nav className="wb-insp-tabs" aria-label="Inspector">
@@ -163,7 +172,7 @@ export const CircleTab: React.FC<{
         </Button>
       </nav>
       {member ? (
-        <PersonView circle={circle} member={member} shared={sharedRows(circle, services, circles.providers)} onConfirm={onConfirm} onMessage={onMessage} onCall={onCall} callWith={callWith} />
+        <PersonView circle={circle} member={member} shared={sharedRows(circle, services, circles.providers, shareWords)} onConfirm={onConfirm} onMessage={onMessage} onCall={onCall} callWith={callWith} />
       ) : (
         <div className="wb-insp-pane">
           <div className="wb-circle-insp-ident">
@@ -195,7 +204,7 @@ export const CircleTab: React.FC<{
                     Rename
                   </Button>
                 ) : null}
-                {admin && channel.id !== 'general' ? (
+                {admin && channel.id !== GENERAL_CHANNEL_ID ? (
                   <Button
                     variant="danger"
                     size="sm"
@@ -226,7 +235,7 @@ export const CircleTab: React.FC<{
               Remove messages
             </Button>
           ) : null}
-          <CircleSharedSection circle={circle} view={services} providers={circles.providers} />
+          <CircleSharedSection circle={circle} view={services} providers={circles.providers} words={shareWords} />
           <h3 className="wb-circle-insp-head">People</h3>
           <ul className="wb-circle-insp-list">
             {peopleInOrder(circle).map((item) => (

@@ -30,6 +30,8 @@ export interface BoundaryConfig {
   desktopAgentHidden?: boolean;
   /** The panel's shortcut from any app, as an Electron accelerator. Null or unset means none. */
   desktopAgentShortcut?: string | null;
+  /** The Send crash reports switch. Unset means off. */
+  crashReports?: boolean;
   /** Plaintext secrets kept by older builds. Deleted at launch; nothing reads them. */
   apiKey?: unknown;
   secretToken?: unknown;

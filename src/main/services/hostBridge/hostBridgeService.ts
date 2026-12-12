@@ -1,61 +1,58 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, type BrowserWindow, clipboard, dialog, Notification, shell, utilityProcess, type UtilityProcess } from 'electron';
-import { broadcast, showMainWindow } from '../windows';
+import { app, utilityProcess, type UtilityProcess } from 'electron';
+import { broadcast } from '../windows';
 import { createFileLogger } from '../../../shared/utils/logger';
 import { persistDebugLog } from '../../persistDebugLog';
-import { denyAllHostBridgeApprovals, requestHostBridgeApproval, setHostBridgeApprovalSender } from './approvals';
-import { appendAudit, trimForAudit } from './auditLog';
+import { denyAllHostBridgeApprovals, setHostBridgeApprovalSender } from './approvals';
+import { wireApprovalTurns } from './approvalTurns';
 import type { BridgeToMain, HostToolListing, MainToBridge } from './bridgeMessages';
-import { getMacCalendarAccount, hasCalendarAccounts } from '../assistant/calendar/calendarStore';
-import { callMacCalendarTool, listMacCalendarTools, MAC_CHANGE_TOOLS, MAC_READ_TOOLS } from '../assistant/calendar/macCalendarTools';
-import { getMacCalendarHelper } from '../assistant/calendar/macCalendarHelper';
+import { hasCalendarAccounts } from '../assistant/calendar/calendarStore';
+import { getHermesGatewaySession } from '../assistant/hermes/hermesGatewaySession';
 import type { ToolCallResult } from './mcpProtocol';
-import type { BoundaryBrowserState, HostToolsState } from '../../../shared/types/hostBridge';
+import type { HostToolDefinition } from './toolCatalog';
+import type { BoundaryBrowserState } from '../../../shared/types/hostBridge';
 import type { IpcResult } from '../../../shared/ipc/result';
 import { browserRelayConfigFrom, findGoogleChrome, normalizeBrowserSettings, sitePolicyFrom } from './browserConfig';
 import { DEFAULT_BLOCKED_SITES } from './cdpPolicy';
 import {
-  credentialClientUrl,
-  CredentialTokens,
-  removeCredentialClientFiles,
-  writeCredentialClientFiles,
-} from './credentialClient';
-import { heldNotification } from '../notifications';
-import {
-  addHostBridgeGrant,
   ensureHostBridgeToken,
   getHostBridgeBrowserSettings,
-  getExpectedHermesClients,
   getHostBridgePorts,
-  hasHostBridgeGrant,
   isHostBridgeAgentStopped,
   rotateHostBridgeTokens,
-  setExpectedHermesClients,
   setHostBridgeAgentStopped,
   setHostBridgeBrowserSettings,
   setHostBridgePorts,
   type HostBridgeBrowserSettings,
 } from './hostBridgeStore';
 import { agentAppAccessEnabled } from './agentAppAccess';
-import { executeHostTool, notificationFailureMessage, type AgentAppSource, type HostToolDeps } from './hostTools';
-import { dialogStartFolder, rememberDialogPick } from '../dialogFolders';
+import { executeHostTool } from './hostTools';
+import { hostToolDeps } from './hostToolDeps';
 import { stopUtilityProcess } from '../stopUtilityProcess';
+import { HERMES_SESSION_IDLE_MS } from './hostToolsState';
 import {
-  HERMES_SESSION_IDLE_MS,
-  HOST_TOOLS_SETTLE_MS,
-  HOST_TOOLS_WAKE_SETTLE_MS,
-  hostToolsStateFor,
-  nextExpectedClients,
-} from './hostToolsState';
+  beginBridgeRun,
+  connectedHermesClients,
+  endBridgeRun,
+  idleHostToolsState,
+  noteHermesClients,
+  setHostToolsState,
+} from './bridgeReadiness';
+import { beginCredentialClient, credentialClientReady, endCredentialClient } from './credentialClientFiles';
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { appFeatureFlags, isFeatureFlagOn } from '../../featureFlags';
+import { watchSignupFlag } from './signupFlagWatch';
+import { isHostRunListed, onHostAccessChange } from './hostAccess';
 import { StackCapabilityMissing, hasStackCapability } from '../stackHost/capabilities';
+import { errorText } from '../../../shared/utils/errorText';
 
 /**
  * Runs the host bridge (ADR 0027): forks the utilityProcess that owns the loopback listeners,
  * hands it the tokens and preferred ports, and answers its tool calls. Main stays the authority
- * for grants, approvals and the audit log.
+ * for grants, approvals and the audit log. The tools' dependencies are in hostToolDeps.ts, the
+ * Hermes-client readiness in bridgeReadiness.ts and the credential client's files in
+ * credentialClientFiles.ts.
  */
 
 const log = createFileLogger(import.meta.url);
@@ -83,257 +80,13 @@ let stopping = false;
 /** Set for good once Boundary starts quitting: nothing may start the bridge after that. */
 let quitting = false;
 let restarts = 0;
-let hostToolsState: HostToolsState = 'off';
-/**
- * This launch of the bridge: when it came up, how many Hermes clients to wait for (from the last
- * launch), how many are connected now, and the most that have been at once. The state uses the
- * peak, so a client that re-initializes doesn't send the chat back to "waiting".
- */
-let bridgeRun: {
-  expected: number;
-  clients: number;
-  peak: number;
-  settled: boolean;
-  settleAt: number;
-  settle: NodeJS.Timeout | null;
-} | null = null;
 
 /** Calendar token → agent slug, kept here so a restarted bridge gets it too. */
 let calendarTokens: Record<string, string> = {};
 
-/**
- * The relay's credential client (ADR 0065): its token for this run of the bridge, the port its
- * endpoint names, and where its two files go (the Bitwarden add-on's `secrets` folder, or null
- * with no stack). Writes run one after another, so a removal never lands after a later write.
- */
-let credentialTokens: CredentialTokens | null = null;
-let credentialPort: number | null = null;
-let credentialFolder: () => Promise<string | null> = async () => null;
-let credentialWrites: Promise<void> = Promise.resolve();
-
-/** Set at registration: the folder comes from the stack's settings, which import this module. */
-export function setCredentialClientFolder(resolve: () => Promise<string | null>): void {
-  credentialFolder = resolve;
-}
-
-/**
- * Bring the two files in line with the bridge: its endpoint and current token while it runs,
- * nothing while it doesn't. Nothing is written when the add-on's folder doesn't exist. The log
- * names the outcome and the port, never a value. Never throws.
- */
-function syncCredentialFiles(reason: string): Promise<void> {
-  const token = credentialTokens?.current ?? null;
-  const port = credentialPort;
-  credentialWrites = credentialWrites
-    .then(async () => {
-      const dir = await credentialFolder();
-      if (!dir) return;
-      if (!token || port === null) {
-        await removeCredentialClientFiles(dir);
-        persistDebugLog('host-bridge', 'credential client files removed', { reason });
-        return;
-      }
-      const result = await writeCredentialClientFiles(dir, { url: credentialClientUrl(port), token });
-      persistDebugLog('host-bridge', 'credential client files', { reason, result, port });
-    })
-    .catch((err: unknown) => {
-      const code = (err as NodeJS.ErrnoException | undefined)?.code;
-      persistDebugLog('host-bridge', 'credential client files not written', {
-        reason,
-        error: code ?? (err instanceof Error ? err.name : 'unknown'),
-      });
-    });
-  return credentialWrites;
-}
-
-/** Write the files again, as after the add-on's folders are made or the stack is applied. */
-export function refreshCredentialClientFiles(): Promise<void> {
-  return syncCredentialFiles('refresh');
-}
-
-/** The credential tokens the running bridge accepts, for masking a report. */
-export async function currentCredentialClientTokens(): Promise<string[]> {
-  return credentialTokens?.accepted ?? [];
-}
-
-/** The bridge is gone: its credential token stops being accepted, so its files go too. */
-function endCredentialClient(reason: string): Promise<void> {
-  credentialTokens?.stop();
-  credentialTokens = null;
-  credentialPort = null;
-  return syncCredentialFiles(reason);
-}
-
 /** Replies the bridge owes main, by request id (browser open / status). */
 let nextRequestId = 1;
 const pendingRequests = new Map<number, { resolve: (message: BridgeToMain) => void; reject: (err: Error) => void }>();
-
-const NOTIFICATION_CONFIRM_MS = 5_000;
-
-/**
- * Bring the main window forward, re-opening it if it was closed, so a native dialog isn't
- * hidden behind another app.
- */
-async function dialogParent(): Promise<BrowserWindow | null> {
-  return (await showMainWindow()) ?? null;
-}
-
-/** Set at registration: the source reads services that import this module. */
-let agentAppSource: AgentAppSource = {
-  check: async () => ({ ok: false, reason: "This tool isn't available yet." }),
-  status: async () => ({}),
-  problems: () => [],
-};
-
-export function setAgentAppSource(source: AgentAppSource): void {
-  agentAppSource = source;
-}
-
-const toolDeps: HostToolDeps = {
-  hasGrant: (capability, resource) => hasHostBridgeGrant(capability, resource),
-  addGrant: (capability, resource, expiresAt) => addHostBridgeGrant(capability, resource, expiresAt ?? null),
-  requestApproval: (request) => requestHostBridgeApproval(request),
-  showNotification: (title, body) =>
-    new Promise((resolve, reject) => {
-      if (!Notification.isSupported()) {
-        reject(new Error('Notifications are not supported on this system.'));
-        return;
-      }
-      // Held until closed (or ten minutes): an unreferenced Notification can be collected
-      // before macOS shows it, and the call still looks successful.
-      const { notification, release } = heldNotification({ title, body });
-      const unconfirmed = setTimeout(() => resolve('unconfirmed'), NOTIFICATION_CONFIRM_MS);
-      notification.once('show', () => {
-        clearTimeout(unconfirmed);
-        resolve('shown');
-      });
-      notification.once('failed', (_event, error) => {
-        clearTimeout(unconfirmed);
-        release();
-        // A dev build runs as Electron.app, which is the name System Settings shows.
-        reject(new Error(notificationFailureMessage(error, app.isPackaged ? app.getName() : 'Electron')));
-      });
-      notification.show();
-    }),
-  openExternal: (url) => shell.openExternal(url),
-  readClipboard: () => clipboard.readText(),
-  writeClipboard: (text) => clipboard.writeText(text),
-  pickFiles: async ({ message, multiple, extensions }) => {
-    const options: Electron.OpenDialogOptions = {
-      title: 'Choose files for Hermes',
-      message,
-      buttonLabel: 'Give to Hermes',
-      defaultPath: dialogStartFolder(),
-      properties: multiple ? ['openFile', 'multiSelections'] : ['openFile'],
-      ...(extensions.length ? { filters: [{ name: extensions.join(', '), extensions }] } : {}),
-    };
-    const parent = await dialogParent();
-    const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
-    if (result.canceled) return [];
-    rememberDialogPick(result.filePaths[0]);
-    return result.filePaths;
-  },
-  chooseSavePath: async ({ defaultName }) => {
-    const options: Electron.SaveDialogOptions = {
-      title: 'Save a file from Hermes',
-      message: 'Hermes wants to save this file. Choose where, or cancel.',
-      defaultPath: path.join(app.getPath('downloads'), defaultName),
-      buttonLabel: 'Save',
-    };
-    const parent = await dialogParent();
-    const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
-    if (result.canceled || !result.filePath) return null;
-    rememberDialogPick(result.filePath);
-    return result.filePath;
-  },
-  fileSize: async (filePath) => {
-    try {
-      const stat = await fs.promises.stat(filePath);
-      return stat.isFile() ? stat.size : null;
-    } catch {
-      return null;
-    }
-  },
-  readFile: (filePath) => fs.promises.readFile(filePath),
-  writeFile: (filePath, content) => fs.promises.writeFile(filePath, content, 'utf8'),
-  now: () => Date.now(),
-  calendarConnected: () => hasCalendarAccounts(),
-  agentApp: {
-    check: () => agentAppSource.check(),
-    status: () => agentAppSource.status(),
-    problems: () => agentAppSource.problems(),
-  },
-  audit: (entry) => appendAudit({ ...entry, args: trimForAudit(entry.args) }),
-};
-
-/** What the chat sees while no bridge runs: `stopped` after Stop agent, so it points to the setting. */
-function idleHostToolsState(): HostToolsState {
-  return isHostBridgeAgentStopped() ? 'stopped' : 'off';
-}
-
-function setHostToolsState(next: HostToolsState): void {
-  if (next === hostToolsState) return;
-  hostToolsState = next;
-  persistDebugLog('host-bridge', 'host tools state', { state: next });
-  broadcast('host-bridge:tools-state', next);
-}
-
-function updateHermesClients(): void {
-  if (!bridgeRun) return;
-  const stored = getExpectedHermesClients();
-  const next = nextExpectedClients(stored, bridgeRun.clients, bridgeRun.settled);
-  if (next !== stored) setExpectedHermesClients(next);
-  setHostToolsState(hostToolsStateFor(bridgeRun.peak, bridgeRun.expected, bridgeRun.settled));
-}
-
-function scheduleSettle(delayMs: number): void {
-  if (!bridgeRun) return;
-  const run = bridgeRun;
-  if (run.settle) clearTimeout(run.settle);
-  run.settleAt = Date.now() + delayMs;
-  run.settle = setTimeout(() => {
-    run.settled = true;
-    updateHermesClients();
-  }, delayMs);
-  run.settle.unref?.();
-}
-
-/**
- * The stack accepted a wake for the bridge (ADR 0027), so stop waiting on Hermes's slow parked
- * retry: settle shortly unless already due sooner.
- */
-export function hostBridgeWakeAccepted(): void {
-  if (!bridgeRun || bridgeRun.settled) return;
-  if (!bridgeRun.settle || bridgeRun.settleAt > Date.now() + HOST_TOOLS_WAKE_SETTLE_MS) {
-    scheduleSettle(HOST_TOOLS_WAKE_SETTLE_MS);
-  }
-}
-
-function beginBridgeRun(): void {
-  endBridgeRun();
-  bridgeRun = {
-    expected: getExpectedHermesClients(),
-    clients: 0,
-    peak: 0,
-    settled: false,
-    settleAt: 0,
-    settle: null,
-  };
-  updateHermesClients();
-}
-
-function endBridgeRun(): void {
-  if (bridgeRun?.settle) clearTimeout(bridgeRun.settle);
-  bridgeRun = null;
-}
-
-/** Whether Hermes can use the host tools now; the chat says so while it can't. */
-export function getHostToolsState(): HostToolsState {
-  // A launch with access stopped never starts a bridge, so nothing has set `stopped` yet. Record
-  // it here, so turning access back on is a change the window that read it gets told about.
-  if (hostToolsState === 'off') hostToolsState = idleHostToolsState();
-  return hostToolsState;
-}
 
 function post(target: UtilityProcess, message: MainToBridge): void {
   target.postMessage(message);
@@ -341,35 +94,27 @@ function post(target: UtilityProcess, message: MainToBridge): void {
 
 const STOPPED_RESULT: ToolCallResult = { content: [{ type: 'text', text: AGENT_STOPPED_MESSAGE }], isError: true };
 
-const CALENDAR_TOOL_NAMES: ReadonlySet<string> = new Set([...MAC_READ_TOOLS, ...MAC_CHANGE_TOOLS]);
-
-/** The tool name for a log line. The agent chooses the name, so anything else is `unknown`. */
-function loggedToolName(name: string): string {
-  return CALENDAR_TOOL_NAMES.has(name) ? name : 'unknown';
+/**
+ * How the `/calendar` server answers (ADR 0027), registered by the calendar side so this module
+ * doesn't import it. `call` never rejects.
+ */
+export interface CalendarRoute {
+  call(agent: string, name: string, args: Record<string, unknown>): Promise<ToolCallResult>;
+  list(agent: string): HostToolDefinition[];
 }
 
-async function answerCalendarCall(agent: string, name: string, args: Record<string, unknown>): Promise<ToolCallResult> {
-  const result = await callMacCalendarTool(agent, name, args, {
-    helper: getMacCalendarHelper(),
-    account: getMacCalendarAccount,
-  });
-  persistDebugLog('calendars', 'calendar tool call', { agent, tool: loggedToolName(name), ok: !result.isError });
-  return result;
-}
+let calendarRoute: CalendarRoute = {
+  call: async () => ({ content: [{ type: 'text', text: 'The calendars on this Mac couldn’t answer.' }], isError: true }),
+  list: () => [],
+};
 
-/** The tools an agent sees on `/calendar`. An unreadable account lists none rather than leaving the bridge waiting. */
-function calendarToolsFor(agent: string): ReturnType<typeof listMacCalendarTools> {
-  try {
-    const access = getMacCalendarAccount()?.access;
-    return listMacCalendarTools(access && Object.hasOwn(access, agent) ? access[agent] : 'off');
-  } catch (err) {
-    persistDebugLog('calendars', 'calendar tool list failed', { agent, error: err instanceof Error ? err.name : 'unknown' });
-    return [];
-  }
+export function registerCalendarRoute(route: CalendarRoute): void {
+  calendarRoute = route;
 }
 
 async function launch(): Promise<HostBridgeEndpoints> {
   setHostBridgeApprovalSender(broadcast);
+  wireApprovalTurns();
   const mcpToken = await ensureHostBridgeToken('mcp');
   const browserToken = await ensureHostBridgeToken('browser');
   // Reading the tokens waits on the keychain; Boundary may have started quitting meanwhile.
@@ -378,20 +123,9 @@ async function launch(): Promise<HostBridgeEndpoints> {
 
   const proc = utilityProcess.fork(BRIDGE_ENTRY, [], { serviceName: `${APP_NAME} Host Bridge` });
   child = proc;
-  credentialTokens?.stop();
-  const credentials = new CredentialTokens({
-    onChange: (accepted, current) => {
-      if (child === proc) post(proc, { type: 'credential-tokens', tokens: accepted });
-      // The end of a grace period changes only what the bridge accepts, not the file.
-      if (current !== lastWritten) {
-        lastWritten = current;
-        persistDebugLog('host-bridge', 'credential token rotated', {});
-        void syncCredentialFiles('rotated');
-      }
-    },
+  const credentials = beginCredentialClient((accepted) => {
+    if (child === proc) post(proc, { type: 'credential-tokens', tokens: accepted });
   });
-  let lastWritten = credentials.current;
-  credentialTokens = credentials;
 
   return new Promise<HostBridgeEndpoints>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Host bridge did not start in time.')), START_TIMEOUT_MS);
@@ -404,23 +138,12 @@ async function launch(): Promise<HostBridgeEndpoints> {
           readyAt = Date.now();
           setHostBridgePorts({ mcp: message.mcpPort, browser: message.browserPort });
           persistDebugLog('host-bridge', 'ready', { mcpPort: message.mcpPort, browserPort: message.browserPort });
-          if (credentialTokens === credentials) {
-            credentialPort = message.browserPort;
-            credentials.start();
-            void syncCredentialFiles('bridge ready');
-          }
+          credentialClientReady(credentials, message.browserPort);
           beginBridgeRun();
           resolve({ mcpPort: message.mcpPort, browserPort: message.browserPort, mcpToken, browserToken });
           return;
         case 'hermes-clients':
-          if (child === proc && bridgeRun) {
-            bridgeRun.clients = message.count;
-            bridgeRun.peak = Math.max(bridgeRun.peak, message.count);
-            // The settle fallback runs from the first client: before that Hermes may still be starting.
-            if (message.count > 0 && !bridgeRun.settle && !bridgeRun.settled) scheduleSettle(HOST_TOOLS_SETTLE_MS);
-            persistDebugLog('host-bridge', 'hermes clients', { count: message.count, expected: bridgeRun.expected });
-            updateHermesClients();
-          }
+          if (child === proc) noteHermesClients(message.count);
           return;
         case 'start-failed':
           clearTimeout(timer);
@@ -432,7 +155,7 @@ async function launch(): Promise<HostBridgeEndpoints> {
             post(proc, { type: 'tool-result', id: message.id, result: STOPPED_RESULT });
             return;
           }
-          void executeHostTool(message.name, message.args, toolDeps).then((result) => {
+          void executeHostTool(message.name, message.args, hostToolDeps).then((result) => {
             if (child === proc) post(proc, { type: 'tool-result', id: message.id, result });
           });
           return;
@@ -441,17 +164,12 @@ async function launch(): Promise<HostBridgeEndpoints> {
             post(proc, { type: 'tool-result', id: message.id, result: STOPPED_RESULT });
             return;
           }
-          void answerCalendarCall(message.agent, message.name, message.args)
-            .catch((err: unknown): ToolCallResult => {
-              persistDebugLog('calendars', 'calendar tool call failed', { agent: message.agent, tool: loggedToolName(message.name), error: err instanceof Error ? err.name : 'unknown' });
-              return { content: [{ type: 'text', text: 'The calendars on this Mac couldn’t answer.' }], isError: true };
-            })
-            .then((result) => {
-              if (child === proc) post(proc, { type: 'tool-result', id: message.id, result });
-            });
+          void calendarRoute.call(message.agent, message.name, message.args).then((result) => {
+            if (child === proc) post(proc, { type: 'tool-result', id: message.id, result });
+          });
           return;
         case 'calendar-tool-list':
-          post(proc, { type: 'calendar-tool-list-result', id: message.id, tools: calendarToolsFor(message.agent) });
+          post(proc, { type: 'calendar-tool-list-result', id: message.id, tools: calendarRoute.list(message.agent) });
           return;
         case 'browser-open-result':
         case 'browser-status-result': {
@@ -474,7 +192,7 @@ async function launch(): Promise<HostBridgeEndpoints> {
         child = null;
         ready = null;
         endBridgeRun();
-        if (credentialTokens === credentials) void endCredentialClient('bridge exited');
+        void endCredentialClient('bridge exited', credentials);
         setHostToolsState(idleHostToolsState());
         // Requests went to this process; fail them now rather than at their timeouts.
         for (const request of pendingRequests.values()) request.reject(new Error('The host bridge stopped.'));
@@ -521,7 +239,9 @@ export function setCalendarTokens(tokens: Record<string, string>): void {
 function hostToolListing(): HostToolListing {
   return {
     offerCalendarSetup: !hasCalendarAccounts(),
+    providerSignup: isFeatureFlagOn('BOUNDARY_PROVIDER_SIGNUP'),
     agentAppAccess: agentAppAccessEnabled(process.env, app.isPackaged),
+    hostRun: isHostRunListed(),
   };
 }
 
@@ -533,6 +253,34 @@ export function syncHostToolListing(): void {
   if (child) post(child, { type: 'tool-listing', listing: hostToolListing() });
 }
 
+let signupFlagWatched = false;
+
+/**
+ * Once per process: a change to the sign-up flag, or to the host access level or its feature flag,
+ * updates the listing, and reloads Hermes's tools if it is connected.
+ */
+function ensureSignupFlagWatched(): void {
+  if (signupFlagWatched) return;
+  signupFlagWatched = true;
+  const watched = [
+    { isOn: () => isFeatureFlagOn('BOUNDARY_PROVIDER_SIGNUP'), onChange: (listener: () => void) => appFeatureFlags().onChange(listener), label: 'sign-up tool' },
+    { isOn: isHostRunListed, onChange: onHostAccessChange, label: 'host_run' },
+  ];
+  for (const { isOn, onChange, label } of watched) {
+    watchSignupFlag({
+      isOn,
+      onFlagChange: onChange,
+      syncListing: syncHostToolListing,
+      hermesClients: connectedHermesClients,
+      reload: async () => {
+        await getHermesGatewaySession().requestMcp('reload.mcp', { confirm: true });
+      },
+      label,
+      log: (message, data) => persistDebugLog('host-bridge', message, data),
+    });
+  }
+}
+
 /** Start the bridge once; later calls share the same startup. */
 export function ensureHostBridgeStarted(): Promise<HostBridgeEndpoints> {
   if (quitting) return Promise.reject(new Error(`${APP_NAME} is quitting.`));
@@ -541,10 +289,11 @@ export function ensureHostBridgeStarted(): Promise<HostBridgeEndpoints> {
   if (isHostBridgeAgentStopped()) return Promise.reject(new Error(AGENT_STOPPED_MESSAGE));
   if (!ready) {
     stopping = false;
+    ensureSignupFlagWatched();
     ready = launch();
     ready.catch((err: unknown) => {
       log('host bridge start failed', err);
-      persistDebugLog('host-bridge', 'start failed', { error: err instanceof Error ? err.message : String(err) });
+      persistDebugLog('host-bridge', 'start failed', { error: errorText(err) });
       ready = null;
     });
   }
@@ -626,7 +375,7 @@ export async function resumeHostBridgeAgent(provisionHermes: ProvisionHermes): P
   try {
     await ensureHostBridgeStarted();
   } catch (err) {
-    return { ...getHostBridgeAgentState(), error: err instanceof Error ? err.message : String(err) };
+    return { ...getHostBridgeAgentState(), error: errorText(err) };
   }
   const hermes = await provisionHermes();
   return hermes.success ? getHostBridgeAgentState() : { ...getHostBridgeAgentState(), hermesError: hermes.error };
@@ -645,7 +394,7 @@ export async function rotateHostBridgeAgentTokens(provisionHermes: ProvisionHerm
     try {
       await ensureHostBridgeStarted();
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorText(err);
       return { success: false, error: `The new tokens are saved, but ${APP_NAME}’s tools didn’t start: ${message}` };
     }
   }
@@ -713,6 +462,14 @@ export async function updateBoundaryBrowserSettings(next: HostBridgeBrowserSetti
   setHostBridgeBrowserSettings(settings);
   if (child) post(child, { type: 'browser-config', browser: browserRelayConfigFrom(settings) });
   return settings;
+}
+
+/**
+ * The person sent a chat message, so the agent may start Boundary's Chrome again after the person
+ * quit it. Does nothing while the bridge isn't running.
+ */
+export function allowBoundaryBrowserRelaunch(): void {
+  if (child) post(child, { type: 'browser-allow-relaunch' });
 }
 
 /** Start Boundary's Chrome (if needed) and show a window, so the user can sign in to sites. */

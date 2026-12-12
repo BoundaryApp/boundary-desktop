@@ -39,6 +39,22 @@ describe('describeStartupError', () => {
     expect(described.body).toBe(raw);
   });
 
+  it('names the container a timed-out start was still waiting on', () => {
+    const described = describeStartupError(
+      'Compose timed out after 10 minutes. Still waiting on: SQL tools (read-only) (boundary-sql-mcp-ro, last status "Waiting" at 70 s).'
+    );
+    expect(described.kind).toBe('slow-start');
+    expect(described.body).toMatch(/^SQL tools \(read-only\) didn’t report ready before the time limit/);
+  });
+
+  it('classifies a timeout by its summary, not by the container logs appended to it', () => {
+    const raw = [
+      'Compose timed out after 10 minutes. Still waiting on: Hermes API (boundary-hermes, last status "Waiting" at 70 s).',
+      '--- hermes logs, last lines ---\n[Errno -2] Name or service not known: getaddrinfo failed\nport is already allocated',
+    ].join('\n\n');
+    expect(describeStartupError(raw).kind).toBe('slow-start');
+  });
+
   it('handles a missing message', () => {
     expect(describeStartupError(undefined).kind).toBe('unknown');
   });

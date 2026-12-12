@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import js from '@eslint/js';
@@ -5,6 +6,7 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import importX from 'eslint-plugin-import-x';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
+import noHandBusyState from './scripts/eslint/no-hand-busy-state.mjs';
 
 /** Files tsconfig.json leaves out, so type-aware rules can't run on them. Tests are exempt anyway. */
 const testFiles = [
@@ -36,6 +38,78 @@ const rawIpcAllowed = [
 const rawIpcMessage =
   'Use the typed IPC helpers: handle/handleResult/sendEvent (src/main/ipc.ts), broadcast ' +
   '(src/main/services/windows.ts), or invoker/listen (src/preloadIpc.ts).';
+
+/**
+ * Result shapes written out by hand. Cross-process results use `IpcResult<T>` or
+ * `IpcOutcome<T>` from src/shared/ipc/result.ts, and packages/circles uses its `PlainResult`.
+ * A block that sets its own `no-restricted-syntax` spreads these lists, because a later
+ * block's options replace an earlier block's.
+ */
+// esquery's :has takes one child step, so the key's type is matched as an attribute path.
+const boolKey = (name) =>
+  `:has(> TSPropertySignature[key.name='${name}'][typeAnnotation.typeAnnotation.type='TSBooleanKeyword'])`;
+const falseKey = (name) =>
+  `:has(> TSPropertySignature[key.name='${name}'][typeAnnotation.typeAnnotation.literal.value=false])`;
+const resultShapeSyntax = [
+  {
+    selector: `TSTypeLiteral${boolKey('success')}:has(> TSPropertySignature[key.name='error'][optional=true])`,
+    message:
+      'This is IpcResult<T> (src/shared/ipc/result.ts; PlainResult in packages/circles). Use it.',
+  },
+  {
+    selector: `TSTypeLiteral[members.length=2]${falseKey('success')}:has(> TSPropertySignature[key.name='error'][optional=false])`,
+    message: 'Use IpcOutcome<T> from src/shared/ipc/result.ts for a success/failure union.',
+  },
+];
+const resultShapeFiles = ['src/shared/ipc/result.ts', 'packages/circles/src/shared/channels.ts'];
+
+/**
+ * The message or class of a thrown value written out inline. `errorText` and `errorName` live in
+ * src/shared/utils/errorText.ts; packages/circles can't import src/shared and has its own in
+ * src/main/errorKind.ts. Spread with the result-shape list wherever a block sets its own
+ * `no-restricted-syntax`. A ternary on `e instanceof Error` (alone or before `&&`) that reads
+ * `e.message`, calls a method on it or reads `e.name` is a copy, whatever the other branch is:
+ * errorText's fallback argument covers a sentence there. `(e as Error).message` is one too.
+ */
+const errorTextMessage =
+  'Use errorText(error) from src/shared/utils/errorText.ts (in packages/circles, from src/main/errorKind.ts); pass a fallback sentence as its second argument. For a log that must not carry the message, use errorName(error).';
+const errorNameMessage =
+  'Use errorName(error) from src/shared/utils/errorText.ts (in packages/circles, from src/main/errorKind.ts).';
+/** `e instanceof Error`, alone or as the left side of `&&`, as a ConditionalExpression's test. */
+const errorTests = [
+  "[test.operator='instanceof'][test.right.name='Error']",
+  "[test.type='LogicalExpression'][test.left.operator='instanceof'][test.left.right.name='Error']",
+];
+const errorSyntax = [
+  ...errorTests.flatMap((test) => [
+    // `e instanceof Error ? e.message : <anything>`
+    { selector: `ConditionalExpression${test}[consequent.property.name='message']`, message: errorTextMessage },
+    // `e instanceof Error ? e.message.slice(…) : …`
+    {
+      selector: `ConditionalExpression${test}[consequent.callee.object.property.name='message']`,
+      message: errorTextMessage,
+    },
+    { selector: `ConditionalExpression${test}[consequent.property.name='name']`, message: errorNameMessage },
+  ]),
+  // `(e as Error).message`
+  {
+    selector: "MemberExpression[property.name='message'] > TSAsExpression.object[typeAnnotation.typeName.name='Error']",
+    message: errorTextMessage,
+  },
+];
+const errorHelperFiles = ['src/shared/utils/errorText.ts', 'packages/circles/src/main/errorKind.ts'];
+
+/** src/shared holds the cross-process types, whose results are keyed on `success`, not `ok`. */
+const okShapeSyntax = [
+  {
+    selector: `TSTypeLiteral${boolKey('ok')}:has(> TSPropertySignature[key.name='error'])`,
+    message: 'Cross-process results use success; see IpcResult and IpcOutcome in src/shared/ipc/result.ts.',
+  },
+  {
+    selector: `TSTypeLiteral[members.length=2]${falseKey('ok')}:has(> TSPropertySignature[key.name='error'])`,
+    message: 'Cross-process results use success; see IpcOutcome in src/shared/ipc/result.ts.',
+  },
+];
 
 /**
  * Code that reaches the agent stack goes through the stack host (ADR 0062, remote stack plan
@@ -73,6 +147,8 @@ const stackGuardAllowed = [
   'src/main/services/assistant/calendar/macCalendarHelper.ts',
   'src/main/services/addons/addonInstaller.ts',
   'src/main/services/hostBridge/chromePipe.ts',
+  // Boundary's own Chrome profile: its Preferences are set before each launch.
+  'src/main/services/hostBridge/chromeProfilePrefs.ts',
   // engineControl: probes ports on this machine to size and place the engine; measures nothing
   // without the capability.
   'src/main/services/addons/addonHostFacts.ts',
@@ -82,6 +158,7 @@ const stackGuardAllowed = [
   'src/main/services/assistant/hermes/hermesContextRoots.ts',
   'src/main/services/assistant/hermes/hermesProjects.ts',
   'src/main/services/assistant/hermes/hermesProjectSources.ts',
+  'src/main/services/assistant/hermes/hermesProjectFiles.ts',
   'src/main/services/assistant/hermes/hermesProjectsOverlay.ts',
   // The export folder a person picks on this machine (Export and Import history check hostFolders).
   'src/main/services/assistant/chatHistory/chatHistoryExport.ts',
@@ -104,6 +181,9 @@ const stackGuardAllowed = [
   'src/main/services/addons/twentySignIn.ts',
   'src/main/services/addons/vikunjaAddon.ts',
   'src/main/services/addons/bitwardenFolders.ts',
+  // The local web vault's CA under BITWARDEN_HOST_DATA_DIR, read with this machine's openssl and
+  // trusted in its login keychain with `security` (stack v0.3.19 `bitwarden-local-ca`).
+  'src/main/services/addons/bitwardenLocalCa.ts',
   // The relay's credential client files go in BITWARDEN_HOST_DATA_DIR's secrets folder (ADR 0065).
   'src/main/services/hostBridge/credentialClient.ts',
   // Loopback checks on a URL someone typed; they build no stack URL.
@@ -114,8 +194,22 @@ const stackGuardAllowed = [
   'src/main/services/hostBridge/auditLog.ts',
   'src/main/services/hostBridge/bridgeServer.ts',
   'src/main/services/hostBridge/browserConfig.ts',
-  'src/main/services/hostBridge/hostBridgeService.ts',
+  'src/main/services/hostBridge/hostToolDeps.ts',
   'src/main/services/hostBridge/requestGuard.ts',
+  // host_run runs commands on this machine by design (ADR 0077), with its own scratch folders.
+  'src/main/services/hostBridge/hostRunner.ts',
+  // The restore area keeps originals of files on this machine and clones them with /bin/cp.
+  'src/main/services/hostBridge/restoreArea.ts',
+  // The predictor reads this machine's files to name the paths a command writes.
+  'src/main/services/hostBridge/hostRunPredictFs.ts',
+  // On Linux the sandbox rules are built from this machine's folders, and a launch check runs
+  // python3 to see whether Landlock is there.
+  'src/main/services/hostBridge/hostRunLandlock.ts',
+  'src/main/services/hostBridge/hostRunLinuxProbe.ts',
+  // The change ledger reads what a call left on disk so Undo can tell if it changed since.
+  'src/main/services/hostBridge/hostChanges.ts',
+  'src/main/services/hostBridge/hostChangeServices.ts',
+  'src/main/services/hostBridge/volumes.ts',
 ];
 
 const stackGuardMessage =
@@ -165,6 +259,29 @@ const experimentIgnores = existsSync(experimentAllowances)
   ? (JSON.parse(readFileSync(experimentAllowances, 'utf8')).eslint ?? [])
   : [];
 
+/**
+ * Files git ignores, including local-only folders listed in `.git/info/exclude` that exist in one
+ * checkout and not in others. Without this, `eslint .` lints them in the checkout that has them and
+ * fails there while passing in fresh worktrees. Empty outside a git checkout.
+ */
+function gitIgnored() {
+  let listed;
+  try {
+    listed = execFileSync('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory'], {
+      cwd: import.meta.dirname,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  } catch {
+    return [];
+  }
+  return listed
+    .split('\n')
+    .filter(Boolean)
+    .map((path) => path.replace(/[*?[\]{}()!\\]/g, '\\$&'))
+    .map((path) => (path.endsWith('/') ? `${path}**` : path));
+}
+
 export default defineConfig([
   globalIgnores([
     'out/**',
@@ -172,6 +289,7 @@ export default defineConfig([
     'node_modules/**',
     '.claude/**',
     ...experimentIgnores,
+    ...gitIgnored(),
   ]),
   {
     // Build and check scripts run in Node and aren't covered by any tsconfig, so only the
@@ -246,7 +364,11 @@ export default defineConfig([
   {
     files: ['src/**/*.{ts,tsx}', 'packages/*/src/**/*.{ts,tsx}'],
     ignores: [...testFiles, ...ipcHelperFiles, ...rawIpcAllowed],
-    plugins: { boundary: { rules: { 'no-raw-renderer-send': noRawRendererSend } } },
+    plugins: {
+      boundary: {
+        rules: { 'no-raw-renderer-send': noRawRendererSend, 'no-hand-busy-state': noHandBusyState },
+      },
+    },
     rules: {
       'no-restricted-imports': [
         'error',
@@ -262,6 +384,26 @@ export default defineConfig([
         { object: 'electron', property: 'ipcRenderer', message: rawIpcMessage },
       ],
       'boundary/no-raw-renderer-send': 'error',
+      'boundary/no-hand-busy-state': 'error',
+    },
+  },
+  {
+    files: ['src/**/*.{ts,tsx}', 'packages/*/src/**/*.{ts,tsx}'],
+    ignores: [
+      ...testFiles,
+      ...resultShapeFiles,
+      ...errorHelperFiles,
+      'src/main/services/assistant/hermes/vendor/**',
+    ],
+    rules: {
+      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...errorSyntax],
+    },
+  },
+  {
+    files: ['src/shared/**/*.{ts,tsx}'],
+    ignores: [...testFiles, ...resultShapeFiles, ...errorHelperFiles],
+    rules: {
+      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...okShapeSyntax, ...errorSyntax],
     },
   },
   {
@@ -296,6 +438,8 @@ export default defineConfig([
         'error',
         { selector: 'Literal[value=/127\\.0\\.0\\.1/]', message: stackGuardMessage },
         { selector: 'TemplateElement[value.raw=/127\\.0\\.0\\.1/]', message: stackGuardMessage },
+        ...resultShapeSyntax,
+        ...errorSyntax,
       ],
     },
   },

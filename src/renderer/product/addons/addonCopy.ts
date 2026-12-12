@@ -6,8 +6,10 @@ import type {
   AddonListing,
   AddonStep,
   AddonStepId,
+  ActualAccess,
   TwentyAccess,
   TwentyWorkspace,
+  VikunjaAccess,
 } from '../../../shared/types/addons';
 
 // Words and figures for the Add-ons screens (docs/addons-ux-study/prototype.html). Memory is
@@ -113,6 +115,25 @@ export const ADDON_FACTS: Record<AddonId, AddonFacts> = {
 
 /** What agents may do in a workspace. */
 export const ACCESS_LABEL: Record<TwentyAccess, string> = { read: 'Look things up', write: 'Make changes' };
+
+/** Help under each access setting when Twenty is installed here. */
+export const TWENTY_INSTALL_ACCESS_HELP: Record<TwentyAccess, string> = {
+  read: 'Search people, companies and deals. Agents can still link a note to a record, but can’t create or change people, companies, deals or notes.',
+  write:
+    'Agents create, update and archive records. They can’t delete records for good or change workspace settings.',
+};
+
+/** Help under each access setting when a hosted Twenty workspace is connected. */
+export const TWENTY_CONNECT_ACCESS_HELP: Record<TwentyAccess, string> = {
+  read: 'Uses the read-only key. What it can still change depends on its role in Twenty.',
+  write: 'Uses the read-write key.',
+};
+
+/** Help under each access setting for an Actual budget. */
+export const ACTUAL_ACCESS_HELP: Record<ActualAccess, string> = {
+  read: 'Chats get only the read-only tools for this budget.',
+  write: 'Chats also get the tools that add, change and delete transactions, categories and rules.',
+};
 
 export const OWNER_PASSWORD_COPIED = 'Owner password copied. Boundary clears it from the clipboard in 60 seconds.';
 
@@ -294,37 +315,14 @@ export function overallPercent(s: AddonInstallSnapshot): number {
   return total ? Math.round((done / total) * 100) : 0;
 }
 
-/** The steps of a removal that main hasn't reported yet: what a run from this state would do. */
-export function removalSteps(installed: boolean, deleteImages: boolean, id: AddonId = 'twenty'): AddonStepId[] {
-  // Actual's removal through addon.sh has no restart: the stack reloads Hermes in place.
-  if (id === 'actual') return ['stop', 'delete-data', ...(deleteImages ? (['delete-images'] as const) : [])];
-  // Bitwarden's image is built from the stack's tree, so its removal deletes no images.
-  if (id === 'bitwarden') return ['disconnect', 'stop', 'delete-data'];
-  // Email's removal is `disable`, then `remove email --delete-data`; its image is built locally.
-  if (id === 'email') return ['stop', 'delete-data'];
-  // Todo lists' removal is the same: `disable`, then `remove vikunja --delete-data`.
-  if (id === 'vikunja') return ['stop', 'delete-data'];
-  // n8n's and LightRAG's are the same: `disable`, then `remove <id> --delete-data`.
-  if (id === 'n8n' || id === 'lightrag') return ['stop', 'delete-data'];
-  return [
-    'stop',
-    'remove-containers',
-    'delete-data',
-    'delete-keys',
-    ...(deleteImages ? (['delete-images'] as const) : []),
-    ...(installed ? (['restart'] as const) : []),
-  ];
-}
-
 /** What a finished removal did, from the run's steps. Catalog sizes are approximate, so they say "about". */
 export function freedText(entry: AddonCatalogEntry, s: AddonInstallSnapshot): string {
   const images = s.steps.find((step) => step.id === 'delete-images');
   let disk = '';
   if (images?.status === 'done') {
-    const kept = /^Kept (.+): another container uses (?:it|them)\.$/.exec(images.detail ?? '')?.[1];
-    // A detail this doesn't recognise means the run didn't delete all of them as planned, so no size.
-    disk = kept
-      ? ` Deleted its downloaded images except ${kept}, which another container uses.`
+    // Any other detail means the run didn't delete all of them as planned, so no size.
+    disk = images.kept?.length
+      ? ` Deleted its downloaded images except ${images.kept.join(', ')}, which another container uses.`
       : images.detail
         ? ' Deleted its downloaded images.'
         : ` Deleted its downloaded images (about ${bytesGB(entry.downloadBytes)} GB).`;
@@ -336,9 +334,11 @@ export function freedText(entry: AddonCatalogEntry, s: AddonInstallSnapshot): st
 }
 
 /** Add-ons that can run on this Mac or connect to one the person already runs (store decision 14). */
-export type TwoWayAddon = 'actual' | 'twenty';
+export type TwoWayAddon = 'actual' | 'twenty' | 'vikunja';
 
-export const isTwoWay = (id: AddonId): id is TwoWayAddon => id === 'actual' || id === 'twenty';
+/** Todo lists offers both ways only on a stack with list stores, which its listing says. */
+export const isTwoWay = (id: AddonId, listing?: AddonListing | null): id is TwoWayAddon =>
+  id === 'actual' || id === 'twenty' || (id === 'vikunja' && Boolean(listing?.listStores));
 
 /** What each way does, for the store's choice and the detail page's two cards. */
 export const SETUP_WAYS: Record<TwoWayAddon, { here: string; connect: string; connectFacts: string[]; connectLabel: string }> = {
@@ -355,7 +355,16 @@ export const SETUP_WAYS: Record<TwoWayAddon, { here: string; connect: string; co
     connectFacts: ['No containers', 'No memory', 'Needs an API key'],
     connectLabel: 'Connect a workspace',
   },
+  vikunja: {
+    here: 'Vikunja runs beside your assistant, with its data in the shared database. Agents and the web app sign in for you.',
+    connect: 'Agents use a Vikunja you already run, such as your own server or your team’s. Nothing runs on this Mac.',
+    connectFacts: ['No containers', 'No memory', 'Needs an API token'],
+    connectLabel: 'Connect a list store',
+  },
 };
+
+/** What agents may do in a list store, as the Todo lists page and its connect sheet name it. */
+export const VIKUNJA_ACCESS_LABEL: Record<VikunjaAccess, string> = { read: 'Read only', write: 'Can make changes' };
 
 /** The figures for running an add-on on this Mac. */
 export function hereFacts(entry: AddonCatalogEntry): string[] {

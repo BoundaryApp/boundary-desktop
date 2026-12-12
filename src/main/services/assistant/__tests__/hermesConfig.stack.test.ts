@@ -171,6 +171,8 @@ describe.skipIf(!probe.ok)(`Hermes config.yaml keys and the settings program${sk
     expect(keys).toContain(BOUNDARY_PLATFORM_HINT_KEY);
     // Agent profiles get the stack's skills folder for write-in-voice (ADR 0056 §9).
     expect(keys).toContain('skills.external_dirs');
+    // The skill write gate (CR 0055).
+    expect(keys).toContain('skills.write_approval');
     // The calendar-mac entry's url and its settings for a server the app hosts.
     expect(keys).toEqual(
       expect.arrayContaining(

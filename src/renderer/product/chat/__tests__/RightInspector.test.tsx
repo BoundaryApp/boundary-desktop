@@ -5,7 +5,7 @@ import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import type { WritingVoiceView } from '../../../../shared/types/writingVoices';
 import type { ProjectSourcesRailProps } from '../ProjectSourcesRail';
 import { RightInspector } from '../RightInspector';
-import type { AgentProfile } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 
 const getAgentSoul = vi.fn();
 const setWritingVoices = vi.fn();
@@ -59,7 +59,7 @@ const projectTab: Omit<ProjectSourcesRailProps, 'role'> = {
   onRemoveSource: (): void => undefined,
 };
 
-function renderAgent(agent: AgentProfile) {
+function renderAgent(agent: AgentProfile, onEditSoul?: (agent: AgentProfile) => void) {
   return render(
     <RightInspector
       centerMode="conversation"
@@ -69,8 +69,8 @@ function renderAgent(agent: AgentProfile) {
       agents={[agent]}
       threadId="t-dm"
       projectTab={projectTab}
-      onMakeChannel={() => undefined}
       onAddToChannel={() => undefined}
+      onEditSoul={onEditSoul}
     />
   );
 }
@@ -78,6 +78,32 @@ function renderAgent(agent: AgentProfile) {
 describe('RightInspector', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('gives a chat with the built-in agent Agent, What left and Project tabs, opening on Project (ADR 0078 §1)', () => {
+    getAgentSoul.mockResolvedValue({ success: true, excerpt: '', canOpen: false });
+    const builtin = { ...designer, slug: 'assistant', builtIn: true };
+    render(
+      <RightInspector
+        centerMode="conversation"
+        kind="hermes"
+        activeChannel={null}
+        activeAgent={builtin}
+        agents={[builtin]}
+        threadId="t-hermes"
+        projectTab={projectTab}
+        onAddToChannel={() => undefined}
+      />
+    );
+
+    const tabs = screen.getAllByRole('navigation', { name: 'Inspector' })[0];
+    expect(Array.from(tabs.querySelectorAll('.wb-insp-tab')).map((b) => b.textContent)).toEqual([
+      'Agent',
+      'What left',
+      'Project',
+    ]);
+    expect(screen.getByRole('button', { name: 'Project' }).className).toContain('is-on');
+    expect(screen.queryByRole('button', { name: 'Make channel' })).toBeNull();
   });
 
   it('shows the role once, without a Soul excerpt that repeats it', async () => {
@@ -111,6 +137,19 @@ describe('RightInspector', () => {
     expect(screen.getByText('Soul')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Open SOUL.md' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  });
+
+  it('Edit soul shows for the built-in and created agents (ADR 0075 §4)', async () => {
+    getAgentSoul.mockResolvedValue({ success: true, excerpt: null, canOpen: false });
+    const onEditSoul = vi.fn();
+    const builtin = { ...designer, slug: 'assistant', builtIn: true };
+    const { unmount } = renderAgent(builtin, onEditSoul);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit soul' }));
+    expect(onEditSoul).toHaveBeenLastCalledWith(builtin);
+    unmount();
+    renderAgent(designer, onEditSoul);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit soul' }));
+    expect(onEditSoul).toHaveBeenLastCalledWith(designer);
   });
 
   it('leaves out an excerpt that is the start of a long role', async () => {

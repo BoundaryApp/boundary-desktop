@@ -3,14 +3,22 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   showOpenDialog: vi.fn(),
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
+  resultChannels: new Set<string>(),
   order: [] as string[],
   publicKey: vi.fn(),
 }));
 
 vi.mock('electron', () => ({ dialog: { showOpenDialog: h.showOpenDialog }, BrowserWindow: { getAllWindows: (): unknown[] => [] } }));
-vi.mock('../../../ipc', () => ({
-  handle: (channel: string, handler: (...args: unknown[]) => unknown) => h.handlers.set(channel, handler),
-}));
+vi.mock('../../../ipc', () => {
+  const register = (channel: string, handler: (...args: unknown[]) => unknown) => h.handlers.set(channel, handler);
+  return {
+    handle: register,
+    handleResult: (channel: string, handler: (...args: unknown[]) => unknown) => {
+      h.resultChannels.add(channel);
+      register(channel, handler);
+    },
+  };
+});
 vi.mock('../../windows', () => ({ broadcast: vi.fn() }));
 vi.mock('../AssistantStackService', () => ({
   ensureAssistantStackRunning: vi.fn(),
@@ -48,6 +56,16 @@ describe('stack location IPC', () => {
     h.order.length = 0;
   });
 
+  it('registers the four result channels with handleResult, so a throw resolves to an error', () => {
+    registerStackLocationHandlers();
+    expect([...h.resultChannels].sort()).toEqual([
+      'stack-location:follow-install',
+      'stack-location:link-key',
+      'stack-location:start-install',
+      'stack-location:switch',
+    ]);
+  });
+
   it('clears a finished install before a new check', async () => {
     registerStackLocationHandlers();
     await h.handlers.get('stack-location:check')!({}, { draft: {}, confirmedFingerprint: undefined });
@@ -67,7 +85,7 @@ describe('stack location IPC', () => {
     const key = 'cd'.repeat(32);
     h.publicKey.mockResolvedValue(key);
     expect(await h.handlers.get('stack-location:link-key')!({})).toEqual({
-      ok: true,
+      success: true,
       publicKey: key,
       allowCommand: `~/.local/bin/sovereign-ssh-listener allow ${key} --name 'Boundary on Sam'\\''s Mac'`,
     });
@@ -77,7 +95,7 @@ describe('stack location IPC', () => {
     registerStackLocationHandlers();
     h.publicKey.mockRejectedValue(new StackLinkKeyError('The keychain is not available.'));
     expect(await h.handlers.get('stack-location:link-key')!({})).toEqual({
-      ok: false,
+      success: false,
       error: 'The keychain is not available.',
     });
   });

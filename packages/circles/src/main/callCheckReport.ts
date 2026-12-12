@@ -14,6 +14,7 @@ import { cleanCallCheckResult, type CallCheckResult } from '../shared';
 import { slugify } from '../shared/utils';
 import { circlesDiagnosticsPath, diagnosticsRunId } from './circlesDiagnostics';
 import { circlesHost } from './circlesHost';
+import { errorText } from './errorKind';
 
 export const REPORT_FORMAT = 'boundary-call-check/1';
 const MAX_LABEL = 60;
@@ -155,7 +156,7 @@ export async function exportCallCheckReport(
   try {
     fs.writeFileSync(picked, `${JSON.stringify(report, null, 1)}\n`, 'utf8');
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : String(err) };
+    return { success: false, error: errorText(err) };
   }
   shell.showItemInFolder(picked);
   return { success: true, path: picked };

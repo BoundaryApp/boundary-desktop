@@ -4,13 +4,8 @@ import {
   hasActiveHostedWorkspaces,
   listTwentyWorkspaces,
   localWorkspaceId,
-  readTwentyWorkspaceKeys,
-  removeTwentyWorkspace,
   setTwentyWorkspaceAccess,
-  setTwentyWorkspaceUrl,
   syncTwentyMcpFlag,
-  twentySlugFree,
-  writeTwentyWorkspace,
 } from '../twentyWorkspaces';
 import {
   HOSTED_SETTINGS,
@@ -129,17 +124,6 @@ describe('listTwentyWorkspaces', () => {
   });
 });
 
-describe('readTwentyWorkspaceKeys', () => {
-  it('reads each key that is set, trimmed, and null for one that isn’t', async () => {
-    put('acme', HOSTED_SETTINGS, { keyRo: 'ro-token\n', keyRw: '' });
-    await expect(readTwentyWorkspaceKeys(files, 'acme')).resolves.toEqual({ ro: 'ro-token', rw: null });
-  });
-
-  it('reads nothing for a slug the store wouldn’t accept', async () => {
-    await expect(readTwentyWorkspaceKeys(files, '../acme')).resolves.toEqual({ ro: null, rw: null });
-  });
-});
-
 describe('localWorkspaceId', () => {
   it('returns the stored id and address, defaulting to main', async () => {
     put('main', signedInLocalSettings());
@@ -203,63 +187,6 @@ describe('setTwentyWorkspaceAccess', () => {
   });
 });
 
-describe('writeTwentyWorkspace', () => {
-  it('writes the settings and both keys at mode 600 in folders of mode 700', async () => {
-    await writeTwentyWorkspace(files, 'ada-family', { url: 'http://host.docker.internal:41000', access: 'read' }, { ro: 'r', rw: 'w' });
-    expect(settingsOf('ada-family')).toEqual({ url: 'http://host.docker.internal:41000', access: 'read', local: false });
-    expect(files.files.get(secret('ada-family', 'key_ro'))).toBe('r');
-    expect(files.files.get(secret('ada-family', 'key_rw'))).toBe('w');
-    for (const file of [instance('ada-family'), secret('ada-family', 'key_ro'), secret('ada-family', 'key_rw')]) {
-      expect(files.modes.get(file)).toBe(0o600);
-    }
-    expect(files.modes.get('userContent:addons/twenty/instances')).toBe(0o700);
-    expect(files.modes.get('userContent:addons/twenty/secrets')).toBe(0o700);
-  });
-
-  it('refuses a slug the stack would not accept and writes nothing', async () => {
-    await expect(writeTwentyWorkspace(files, 'Bad', { url: 'u', access: 'read' }, { ro: 'r', rw: 'w' })).rejects.toThrow(
-      'Bad isn’t a workspace name the stack accepts.'
-    );
-    expect(files.files.size).toBe(0);
-  });
-});
-
-describe('twentySlugFree', () => {
-  it('is true for a valid slug no workspace uses', async () => {
-    put('work', HOSTED_SETTINGS);
-    expect(await twentySlugFree(files, 'home')).toBe(true);
-    expect(await twentySlugFree(files, 'work')).toBe(false);
-    expect(await twentySlugFree(files, 'Bad')).toBe(false);
-  });
-});
-
-describe('setTwentyWorkspaceUrl', () => {
-  it('changes the URL and keeps the other settings', async () => {
-    put('work', { ...HOSTED_SETTINGS, access: 'write' });
-    await setTwentyWorkspaceUrl(files, 'work', 'http://host.docker.internal:41001');
-    expect(settingsOf('work')).toEqual({ ...HOSTED_SETTINGS, access: 'write', url: 'http://host.docker.internal:41001' });
-  });
-
-  it('refuses a workspace that is not stored', async () => {
-    await expect(setTwentyWorkspaceUrl(files, 'work', 'u')).rejects.toThrow('crm-work has no workspace in the add-on store.');
-  });
-});
-
-describe('removeTwentyWorkspace', () => {
-  it('deletes the settings and keys of that workspace only', async () => {
-    put('work', HOSTED_SETTINGS, { keyRo: 'r', keyRw: 'w' });
-    put('home', HOSTED_SETTINGS, { keyRw: 'w' });
-    await removeTwentyWorkspace(files, 'work');
-    expect([...files.files.keys()].sort()).toEqual([instance('home'), secret('home', 'key_rw')]);
-  });
-
-  it('ignores a bad slug', async () => {
-    put('work', HOSTED_SETTINGS);
-    await removeTwentyWorkspace(files, '../work');
-    expect(files.files.has(instance('work'))).toBe(true);
-  });
-});
-
 describe('hasActiveHostedWorkspaces', () => {
   it('is true only once a hosted workspace is stored', async () => {
     expect(await hasActiveHostedWorkspaces(files)).toBe(false);
@@ -267,6 +194,11 @@ describe('hasActiveHostedWorkspaces', () => {
     expect(await hasActiveHostedWorkspaces(files)).toBe(false);
     put('sales', HOSTED_SETTINGS);
     expect(await hasActiveHostedWorkspaces(files)).toBe(true);
+  });
+
+  it('doesn’t count a service used from a Circle, which registers by endpoint with the flag off', async () => {
+    files.files.set(instance('ada-family'), JSON.stringify({ endpoint: 'http://host.docker.internal:41000', access: 'read', trust: 'untrusted' }));
+    expect(await hasActiveHostedWorkspaces(files)).toBe(false);
   });
 
   it('counts a hosted workspace whose access is invalid', async () => {
@@ -278,27 +210,27 @@ describe('hasActiveHostedWorkspaces', () => {
 describe('syncTwentyMcpFlag', () => {
   const ENV = 'stack:.env';
 
-  it('turns MCP on in .env when a Circle workspace is written', async () => {
+  it('leaves MCP off in .env when the only other workspace is a service used from a Circle', async () => {
     files.files.set(ENV, 'TWENTY_LOCAL_ENABLED=0\nTWENTY_MCP_ENABLED=0\n');
-    await writeTwentyWorkspace(files, 'ada-family', { url: 'http://host.docker.internal:41000', access: 'read' }, { ro: 'r', rw: 'w' });
-    expect(files.files.get(ENV)).toBe('TWENTY_LOCAL_ENABLED=0\nTWENTY_MCP_ENABLED=1\n');
+    files.files.set(instance('ada-family'), JSON.stringify({ endpoint: 'http://host.docker.internal:41000', access: 'read', trust: 'untrusted' }));
+    await syncTwentyMcpFlag(files);
+    expect(files.files.get(ENV)).toBe('TWENTY_LOCAL_ENABLED=0\nTWENTY_MCP_ENABLED=0\n');
   });
 
   it('turns MCP off when the last hosted workspace goes and this Mac’s Twenty is off', async () => {
     files.files.set(ENV, 'TWENTY_LOCAL_ENABLED=0\nTWENTY_MCP_ENABLED=1\n');
     put('main', LOCAL_SETTINGS);
     put('work', HOSTED_SETTINGS);
-    put('home', HOSTED_SETTINGS);
-    await removeTwentyWorkspace(files, 'work');
+    await syncTwentyMcpFlag(files);
     expect(files.files.get(ENV)).toBe('TWENTY_LOCAL_ENABLED=0\nTWENTY_MCP_ENABLED=1\n');
-    await removeTwentyWorkspace(files, 'home');
+    files.files.delete(instance('work'));
+    await syncTwentyMcpFlag(files);
     expect(files.files.get(ENV)).toBe('TWENTY_LOCAL_ENABLED=0\nTWENTY_MCP_ENABLED=0\n');
   });
 
   it('keeps MCP on while .env has this Mac’s Twenty on', async () => {
     files.files.set(ENV, 'TWENTY_LOCAL_ENABLED=1\nTWENTY_MCP_ENABLED=1\n');
-    put('work', HOSTED_SETTINGS);
-    await removeTwentyWorkspace(files, 'work');
+    await syncTwentyMcpFlag(files);
     expect(files.files.get(ENV)).toBe('TWENTY_LOCAL_ENABLED=1\nTWENTY_MCP_ENABLED=1\n');
   });
 

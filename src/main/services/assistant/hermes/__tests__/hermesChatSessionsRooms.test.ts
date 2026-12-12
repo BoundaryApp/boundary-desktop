@@ -28,11 +28,16 @@ vi.mock('../../AssistantStackStore', async (importOriginal) =>
 vi.mock('../hermesGatewaySession', async () => (await import('./hermesChatSessionsFixture')).gatewaySessionMock(f));
 vi.mock('../../../../persistDebugLog', async () => (await import('./hermesChatSessionsFixture')).persistDebugLogMock(f));
 vi.mock('../hermesWebuiSync', async () => (await import('./hermesChatSessionsFixture')).webuiSyncMock());
-vi.mock('../hermesAgentStore', async () => (await import('./hermesChatSessionsFixture')).agentStoreMock(f));
+vi.mock('../hermesAgentStore', async (importOriginal) =>
+  (await import('./hermesChatSessionsFixture')).agentStoreMock(await importOriginal(), f)
+);
 vi.mock('../hermesChatProjects', async () => (await import('./hermesChatSessionsFixture')).chatProjectsMock());
 vi.mock('../hermesAgents', async () => (await import('./hermesChatSessionsFixture')).agentsMock(f));
+vi.mock('../hermesSessionIds', async (importOriginal) =>
+  (await import('./hermesChatSessionsFixture')).sessionIdsMock(await importOriginal(), f)
+);
 vi.mock('../hermesChannels', async (importOriginal) =>
-  (await import('./hermesChatSessionsFixture')).channelsMock(await importOriginal(), await import('../hermesAgentStore'))
+  (await import('./hermesChatSessionsFixture')).channelsMock(await importOriginal())
 );
 const roomPart = vi.hoisted(() =>
   vi.fn(async (..._args: unknown[]) => ({
@@ -654,6 +659,35 @@ describe('a renderer holding a room’s old id (Session not found fix)', () => {
     const result = await getHermesChatHistory('dead-runtime');
     expect(resumeSession).toHaveBeenCalledWith('stored-general');
     expect(result.messages.map((m) => m.content)).toContain('earlier reply');
+  });
+
+  it('shows each reply after the post that woke it, with plain posts in place', async () => {
+    vi.mocked(store.listChannelPosts).mockImplementation((id: string) =>
+      id === 'stored-general'
+        ? [
+            { id: 'p1', content: '@Hermes first', createdAt: '2026-09-22T00:01:00.000Z', delivery: 'woke', assistantCount: 1 },
+            { id: 'p2', content: 'just a note', createdAt: '2026-09-22T00:02:00.000Z', delivery: 'posted' },
+            { id: 'p3', content: '@Hermes second', createdAt: '2026-09-22T00:03:00.000Z', delivery: 'woke', assistantCount: 1 },
+          ]
+        : []
+    );
+    resumeSession.mockResolvedValue({
+      sessionId: 'runtime-1',
+      messages: [
+        { role: 'user', content: 'wake prompt 1' },
+        { role: 'assistant', content: 'reply one' },
+        { role: 'user', content: 'wake prompt 2' },
+        { role: 'assistant', content: 'reply two' },
+      ],
+    });
+    const result = await getHermesChatHistory('stored-general');
+    expect(result.messages.map((m) => m.content)).toEqual([
+      '@Hermes first',
+      'reply one',
+      'just a note',
+      '@Hermes second',
+      'reply two',
+    ]);
   });
 
   it("retries a send on the room's repaired session instead of starting a new one", async () => {

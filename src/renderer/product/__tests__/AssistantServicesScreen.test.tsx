@@ -7,7 +7,7 @@ import { AssistantServicesScreen } from '../AssistantServicesScreen';
 import { lightragListing, listing, localWorkspace, n8nListing, stubAddons } from '../addons/__tests__/addonFixtures';
 import { buildAssistantUiServiceCards } from '../../../shared/assistantUiServices';
 import { openMenu } from '../../__tests__/openMenu';
-import { openTwenty, resetTwentyRequests } from '../addons/twentyNavigation';
+import { openTwenty, resetAddonPageRequests } from '../addons/addonNavigation';
 
 /** n8n, LightRAG and Neo4j as main sends them in the status. */
 function addonServices(ports: Record<string, number>): AssistantUiServiceCard[] {
@@ -218,7 +218,7 @@ describe('Services: add-ons', () => {
     unmount();
     render(<AssistantServicesScreen />);
     expect(await screen.findByRole('heading', { name: 'Services' })).toBeTruthy();
-    resetTwentyRequests();
+    resetAddonPageRequests();
   });
 
   it('opens Twenty’s page when a link arrives while Services is open', async () => {
@@ -227,7 +227,7 @@ describe('Services: add-ons', () => {
     expect(await screen.findByRole('heading', { name: 'Services' })).toBeTruthy();
     act(() => openTwenty({ share: { service: 'twenty.main', circle: 'c1' } }));
     expect(await screen.findByRole('heading', { name: 'Twenty CRM' })).toBeTruthy();
-    resetTwentyRequests();
+    resetAddonPageRequests();
   });
 });
 

@@ -1,10 +1,11 @@
 import type {
-  AgentProfile,
-  ChannelRecord,
   HermesChatThreadSummary,
   HermesConversationKind,
 } from '../../../shared/types/hermesChat';
-import { BUILTIN_ASSISTANT_SLUG, hermesSessionSourceLabel } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
+import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
+import { hermesSessionSourceLabel } from '../../../shared/types/hermesSessionSource';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { conversationAgent, conversationTitle } from './conversationKinds';
 import { inProject } from './projectMove';

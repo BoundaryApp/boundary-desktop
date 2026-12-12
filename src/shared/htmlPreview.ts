@@ -1,7 +1,5 @@
+import { PROJECTS_CONTAINER_ROOT } from './assistantStackConstants';
 import { uniquePreserveOrder } from './hermesToolPaths';
-
-/** Where `ASSISTANT_DATA_ROOT/projects` is mounted in the hermes containers. */
-export const PROJECTS_CONTAINER_ROOT = '/opt/projects';
 
 /** Largest page the preview sheet loads. */
 export const PREVIEW_MAX_BYTES = 2 * 1024 * 1024;

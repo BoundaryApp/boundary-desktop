@@ -1,7 +1,7 @@
 # 0005 · Kanban task activity: what a worker is doing, an atomic stop, and filed task ids in history
 
 **Serves:** [task activity spec](../kanban-activity-ux-study/spec.md) (Phases 1–3).
-**Status:** R2–R3 delivered (stack overlays on the pinned Hermes, unreleased) · R1 withdrawn
+**Status:** R2–R3 released in v0.3.19 (stack overlays on the pinned Hermes) and wired in Boundary · R1 withdrawn
 
 ## Background
 
@@ -35,7 +35,7 @@ Boundary shows kanban work through the dashboard's kanban plugin (`plugins/kanba
 >
 > The run's outcome is `blocked`, not a new value, because Hermes treats outcomes it doesn't know as superseded runs. The run's `metadata` and the `blocked` event both carry `"operator_stop": true` and the `reason`; that is what tells an operator stop from a worker's own block, a crash or a reclaim. The run's metadata also gets the termination report (`terminated`, `sigkill`) once the worker is stopped. Without `hold`, terminate behaves as before. Correction to the background: a terminated run already ends with outcome `reclaimed`, not `crashed`, so the reason string only told Boundary's stops apart from other operator reclaims. Documented in the stack's `docs/extending.md` under "Stopping a run".
 
-> **Boundary:** not started. Once a stack tag with this is pinned, `kanbanTaskAction` (`stop`) and `stopOverlongRuns` send one terminate with `hold: true`, and "Stopped by you" reads `operator_stop` from the run's metadata.
+> **Boundary:** wired. `kanbanTaskAction` (`stop`) and `stopOverlongRuns` send one terminate with `hold: true` (`stopAndHold`). An answer without `status: "blocked"` comes from a stack without the overlay, and Boundary then sends the block as before. "Stopped by you" reads `operator_stop` and `reason` from the run's metadata and the `blocked` event; the runaway backstop's hold gives a different reason, so it reads as Blocked. Runs stopped before the pin still match on the run error.
 
 ## R3 · The filed task id in session history (Later)
 
@@ -49,7 +49,7 @@ Boundary shows kanban work through the dashboard's kanban plugin (`plugins/kanba
 
 > **Stack reply (delivered, unreleased):** `kanban_create` rows in `session.history`, and in `session.resume` transcripts (same projection), carry `"result": {"task_id": "t_…"}` when the call filed a task. A refused call gets no `result`, and no other tool row gets one. Nothing else from the result is added. Tested with two same-titled `kanban_create` calls in one turn, each row returning its own id. Listed in the stack's `docs/hermes.md`.
 
-> **Boundary:** not started. Once pinned, the card takes the id from the row's `result` and `matchFiledTasks` stays only for histories without it.
+> **Boundary:** wired. `mapTranscriptMessages` takes the id from the row's `result`, so the card matches by id; `matchFiledTasks` still matches histories without it by title and session.
 
 ## Notes
 

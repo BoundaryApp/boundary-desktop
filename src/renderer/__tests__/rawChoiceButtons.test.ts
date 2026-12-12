@@ -1,17 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { attributes, ownAttributes, sources } from './jsxScan';
-import { dirname, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { attributes, ownAttributes, renderer, root, sources, ui } from './jsxScan';
 
 // A choice card, segment or chip written by hand as a `role="radio"` or `aria-pressed` element
 // instead of ChoiceRow with Radio, Segmented or Chip from components/ui (ADR 0066). No file has
 // any except those in EXEMPT, whose counts can only go down, and the illustrated controls in
 // ILLUSTRATED.
-const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, '../../..');
-const renderer = join(root, 'src/renderer');
-const ui = join(renderer, 'components/ui');
 
 const RADIO = /(?:^|\s)role=(?:"radio"|'radio'|\{\s*["']radio["']\s*\})/;
 const PRESSED = /(?:^|\s)aria-pressed(?:=|\s|$)/;

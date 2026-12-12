@@ -12,6 +12,7 @@ import { CircleButton, TextButton } from './CircleControls';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Sheet } from '../../components/ui/sheet';
+import { useCopyText } from '../../components/ui/ownerDocument';
 import { useAction } from './useCircles';
 import { joinNames } from '../../../shared/utils/format';
 
@@ -22,6 +23,8 @@ import { joinNames } from '../../../shared/utils/format';
  */
 
 const api = () => window.electronAPI.circles;
+
+const COPY_FAILED = 'Couldn’t copy the code.';
 
 export function formatExpiry(expires: number, now = Date.now()): string {
   const days = Math.round((expires - now) / (24 * 60 * 60_000));
@@ -89,6 +92,7 @@ function InviteRow({
 }) {
   const [shown, setShown] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const copyText = useCopyText();
   const fetchCode = () => api().inviteCode({ key: circleKey, inviteId: invite.id });
   return (
     <li className="flex flex-col gap-1 text-xs text-fg-muted">
@@ -117,10 +121,9 @@ function InviteRow({
                 onClick={() =>
                   void action.run(async () => {
                     const result = await fetchCode();
-                    if (result.success) {
-                      await navigator.clipboard.writeText(result.code);
-                      setCopied(true);
-                    }
+                    if (!result.success) return result;
+                    if (!(await copyText(result.code))) return { success: false, error: COPY_FAILED };
+                    setCopied(true);
                     return result;
                   })
                 }
@@ -168,6 +171,7 @@ export function InviteSheet({
   const [label, setLabel] = useState('');
   const [code, setCode] = useState<CircleCreatedInvite | null>(null);
   const [copied, setCopied] = useState(false);
+  const copyText = useCopyText();
   const action = useAction();
   const now = Date.now();
   const invites = openInvites(circle, now);
@@ -234,7 +238,12 @@ export function InviteSheet({
                 size="row"
                 variant="primary"
                 aria-label="Copy invite code"
-                onClick={() => void navigator.clipboard.writeText(shownCode.code).then(() => setCopied(true))}
+                onClick={() =>
+                  void copyText(shownCode.code).then((done) => {
+                    setCopied(done);
+                    action.setError(done ? null : COPY_FAILED);
+                  })
+                }
               >
                 <Copy className="size-3.5" aria-hidden />
                 {copied ? 'Copied' : 'Copy'}

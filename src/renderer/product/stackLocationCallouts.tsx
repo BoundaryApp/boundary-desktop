@@ -1,12 +1,19 @@
 import React, { useState } from 'react';
 import type { StackInstallJobState, StackLocationCheck } from '../../shared/types/stackLocation';
-import { TWENTY_CRM_INIT_NEED, type LocalStackUpgradeResult, type StackUpgradeNeed } from '../../shared/types/assistantStack';
+import {
+  BITWARDEN_LOCAL_CA_NEED,
+  TWENTY_CRM_INIT_NEED,
+  type LocalStackUpgradeResult,
+  type StackUpgradeNeed,
+} from '../../shared/types/assistantStack';
 import { APP_NAME } from '../../shared/buildIdentity';
 import { Callout } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { ChoiceRow } from '../components/ui/choice-row';
 import { StepListRow } from '../components/ui/step-list';
+import { useCopyText } from '../components/ui/ownerDocument';
+import { useSheetAction } from '../components/ui/use-sheet-action';
 
 /** `v0.3.17` as the page shows it. */
 export const shownVersion = (version: string) => version.replace(/^v/, '');
@@ -19,14 +26,21 @@ const Mono: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 );
 
 /** A command in a code line with a **Copy** button beside it. */
-export const CopyCommand: React.FC<{ command: string }> = ({ command }) => (
-  <div className="flex items-center gap-2">
-    <code className="min-w-0 flex-1 font-mono text-xs break-all">{command}</code>
-    <Button variant="secondary" type="button" onClick={() => void navigator.clipboard.writeText(command)}>
-      Copy
-    </Button>
-  </div>
-);
+export const CopyCommand: React.FC<{ command: string }> = ({ command }) => {
+  const copyText = useCopyText();
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-2">
+        <code className="min-w-0 flex-1 font-mono text-xs break-all">{command}</code>
+        <Button variant="secondary" type="button" onClick={() => void copyText(command).then((done) => setFailed(!done))}>
+          Copy
+        </Button>
+      </div>
+      {failed ? <p className="text-xs text-danger">Couldn’t copy the command.</p> : null}
+    </div>
+  );
+};
 
 const Actions: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div className="wb-callout-actions flex flex-wrap gap-2">{children}</div>
@@ -358,14 +372,21 @@ const BOUNDARY_NEEDS: Record<string, { text: string; action: string; running: st
     action: 'Update Twenty',
     running: 'Updating Twenty…',
   },
+  [BITWARDEN_LOCAL_CA_NEED]: {
+    text:
+      'Your local web vault moved to https://vaultwarden.localhost, and its certificate doesn’t cover that address. ' +
+      'Replacing it restarts the vault for a moment, then adds the new certificate to your keychain as trusted, which macOS asks your password for. ' +
+      'The certificate covers only the vault’s own addresses.',
+    action: 'Replace certificate',
+    running: 'Replacing certificate…',
+  },
 };
 
 const NeedItem: React.FC<{
   need: StackUpgradeNeed;
   onResolve?: (id: string) => Promise<string | null>;
 }> = ({ need, onResolve }) => {
-  const [running, setRunning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy: running, error, setError, run: runAction } = useSheetAction();
   const known = onResolve ? BOUNDARY_NEEDS[need.id] : undefined;
   if (!known || !onResolve) {
     return (
@@ -375,11 +396,8 @@ const NeedItem: React.FC<{
     );
   }
   const run = () => {
-    setRunning(true);
-    setError(null);
-    void onResolve(need.id).then((failure) => {
-      setRunning(false);
-      setError(failure);
+    void runAction(() => onResolve(need.id)).then((failure) => {
+      if (failure) setError(failure);
     });
   };
   return (

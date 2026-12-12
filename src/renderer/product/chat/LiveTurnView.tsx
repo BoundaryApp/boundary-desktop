@@ -1,5 +1,6 @@
 import React from 'react';
-import type { HermesChatPhase, HermesProjectRecord } from '../../../shared/types/hermesChat';
+import type { HermesChatPhase } from '../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import type { formatTurnStatsLine } from '../../../shared/hermesToolPaths';
 import { SetupOfferCard } from './SetupOfferCard';
 import { clearSetupOffer } from './setupOffers';

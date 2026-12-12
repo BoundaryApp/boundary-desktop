@@ -7,6 +7,7 @@ import type {
 } from '../../../shared/types/codingFolders';
 import { checklistStepFor, folderKey, type CodingPending } from './codingFolderView';
 import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
+import { errorText } from '../../../shared/utils/errorText';
 
 /**
  * Coding-folder state shared by the Project tab and the add sheet (ADR 0028): the grant list,
@@ -80,7 +81,7 @@ function applyResult(result: CodingFoldersResult): void {
   });
 }
 
-export async function refreshCodingFolders(): Promise<void> {
+async function refreshCodingFolders(): Promise<void> {
   try {
     applyResult(await window.electronAPI.codingFolders.list());
   } catch {
@@ -115,7 +116,7 @@ export async function runCodingChange(
       success: false,
       managed: store.get().managed,
       grants: store.get().grants,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorText(error),
     };
   }
   applyResult(result);

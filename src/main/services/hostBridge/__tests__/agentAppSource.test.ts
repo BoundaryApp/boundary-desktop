@@ -35,7 +35,7 @@ vi.mock('../../onboarding/OpenAiOnboardingStore', () => ({
 }));
 vi.mock('../../updates/ipcHandlers', () => ({ currentUpdateSnapshot: (): UpdateSnapshot | null => null }));
 vi.mock('../../../persistDebugLog', () => ({ readDebugLogTail: () => ({ path: '', contents: state.log }) }));
-vi.mock('../hostBridgeService', () => ({ getHostToolsState: () => 'connected' }));
+vi.mock('../bridgeReadiness', () => ({ getHostToolsState: () => 'connected' }));
 
 import { agentAppSource, noteAppScreen } from '../agentAppSource';
 

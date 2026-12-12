@@ -1,10 +1,8 @@
 import React, { useState } from 'react';
-import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesConversationKind,
-  HermesProjectRecord,
-} from '../../../shared/types/hermesChat';
+import type { HermesConversationKind } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { ConversationMark } from './ConversationMark';
 import { DmTabs, type DmTab } from './MentionsPane';

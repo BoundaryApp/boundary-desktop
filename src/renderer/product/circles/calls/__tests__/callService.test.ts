@@ -355,7 +355,9 @@ describe('CallService', () => {
     const old = call.localStream.getAudioTracks()[0];
     call.mute(true);
 
+    expect(call.devices).toEqual({ microphone: 'mic-1', camera: null });
     await call.setDevice('audio', 'mic-2');
+    expect(call.devices).toEqual({ microphone: 'mic-2', camera: null });
     expect(fakes.asked.at(-1)).toEqual({ audio: { deviceId: { exact: 'mic-2' } } });
     const next = fakes.made.at(-1)!;
     expect(call.localStream.getAudioTracks()).toEqual([next]);

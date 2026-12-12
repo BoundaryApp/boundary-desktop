@@ -11,6 +11,7 @@ import type {
 } from '../../../shared/types/inferenceChain';
 import { isVisibleChatProvider } from '../../../shared/inferenceDisplay';
 import type { InferenceProvidersStatus, LlmSlotStatus } from '../../../shared/types/onboarding';
+import type { ResolvedSessionInference } from '../../../shared/types/inference';
 import { entryIsPrivate, entryKey, staleReason, type ChainContext } from './entries';
 
 /**
@@ -132,6 +133,14 @@ export function dryRun(
 }
 
 /**
+ * Where main cuts a private project's stack (applyPrivacyLock, ADR 0033 §4): the index of the
+ * first entry that isn't private, or -1 when every entry is. Entries from the cut on aren't used.
+ */
+export function privateCutIndex(list: readonly InferenceChainEntry[], ctx: ChainContext): number {
+  return list.findIndex((entry) => !entryIsPrivate(entry, ctx));
+}
+
+/**
  * A chat's or project's stack described in the renderer, in the shape main gives the app's
  * (describeAppStack), from the slot status and Circles state the renderer already has. Main has
  * no description for these levels, so context sizes are unknown here. Each entry is stale in
@@ -139,7 +148,7 @@ export function dryRun(
  * project's request stops at the first entry that isn't private (ADR 0033 §4).
  */
 export function describeStackHere(list: InferenceChainEntry[], ctx: ChainContext): InferenceStack {
-  const cut = list.findIndex((entry) => !entryIsPrivate(entry, ctx));
+  const cut = privateCutIndex(list, ctx);
   const entries = list.map((entry, index) => {
     const stale = staleReason(entry, ctx);
     return {
@@ -175,4 +184,24 @@ export function levelRefuses(list: InferenceChainEntry[], options: { privacyLock
   if (first.slot !== 'local' && !isVisibleChatProvider(first.slot)) return 'Start with Local or a cloud provider.';
   if (options.privacyLocked && first.slot !== 'local') return 'This project is private, so the first model must be Local.';
   return null;
+}
+
+/** The stack a chat resolves to, first to last: the supplying level's, never merged (ADR 0033 §1). */
+export function resolvedStack(resolved: ResolvedSessionInference | null): InferenceChainEntry[] {
+  if (!resolved?.configured) return [];
+  const first: InferenceChainEntry = {
+    slot: resolved.slot,
+    modelId: resolved.modelId,
+    ...(resolved.peer ? { peer: resolved.peer } : {}),
+  };
+  const seen = new Set([entryKey(first)]);
+  return [
+    first,
+    ...(resolved.fallbacks ?? []).filter((entry) => {
+      const key = entryKey(entry);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }),
+  ];
 }

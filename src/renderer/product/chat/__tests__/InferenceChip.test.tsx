@@ -9,7 +9,7 @@ import type {
   ResolvedSessionInference,
   SessionInferenceMark,
   TurnWindow,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/inference';
 import type { InferenceChainEntry } from '../../../../shared/types/inferenceChain';
 import { InferenceChip as Chip } from '../InferenceChip';
 import { projectInferenceKey } from '../projectInferenceKey';

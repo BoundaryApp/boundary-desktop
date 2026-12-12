@@ -5,12 +5,9 @@ import { Field } from '../../components/ui/field';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
 import type { TwentyAccess, TwentyConnectInput, TwentyConnectResult } from '../../../shared/types/addons';
-import { ACCESS_LABEL, ADDON_SLUG_RULE } from './addonCopy';
-import { ChangeWayLink, STILL_SHEET } from './addonFormParts';
+import { ADDON_SLUG_RULE, TWENTY_CONNECT_ACCESS_HELP } from './addonCopy';
+import { AccessRadios, connectSheetFrame } from './addonFormParts';
 import { reloadTwenty } from './useTwenty';
-import { ChoiceGroup } from '../../components/ui/choice-group';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Radio } from '../../components/ui/radio';
 import { ADDON_SLUG } from '../../../shared/utils/slug';
 
 // The form for connecting a hosted Twenty workspace (docs/addons-ux-study/phase4.html, the
@@ -19,10 +16,6 @@ import { ADDON_SLUG } from '../../../shared/utils/slug';
 // forgets them, when the sheet closes.
 
 const URL_START = /^https?:\/\/\S+$/;
-const ACCESS_HELP: Record<TwentyAccess, string> = {
-  read: 'Uses the read-only key. What it can still change depends on its role in Twenty.',
-  write: 'Uses the read-write key.',
-};
 const KEY_NAME = { RW: 'read-write', RO: 'read-only' } as const;
 
 type Failed = Extract<TwentyConnectResult, { ok: false }>;
@@ -139,9 +132,7 @@ const ConnectForm: React.FC<{ existing: string[]; replacing?: ReplacingWorkspace
       busy={checking}
       titleId="twenty-connect-title"
       title={replacing ? `Connect crm-${replacing.slug} again` : 'Connect a hosted Twenty workspace'}
-      {...(onChangeWay
-        ? { ...STILL_SHEET, kicker: <ChangeWayLink disabled={checking} onClick={onChangeWay} /> }
-        : { className: 'wb-sheet-wide' })}
+      {...connectSheetFrame(onChangeWay, checking)}
       actions={
         <SheetConfirmActions
           busy={checking}
@@ -244,9 +235,12 @@ const ConnectForm: React.FC<{ existing: string[]; replacing?: ReplacingWorkspace
           }}
         />
       </Field>
-      <ChoiceGroup
-        label="What agents may do"
-        kind="radio"
+      <AccessRadios
+        name="twenty-connect-access"
+        className="mb-3.5"
+        value={access}
+        help={TWENTY_CONNECT_ACCESS_HELP}
+        disabled={checking}
         hint={
           keyNeeded && (rw || ro) ? (
             <span className="text-danger">
@@ -256,26 +250,11 @@ const ConnectForm: React.FC<{ existing: string[]; replacing?: ReplacingWorkspace
             </span>
           ) : undefined
         }
-      >
-        {(['read', 'write'] as const).map((value) => (
-          <ChoiceRow
-            key={value}
-            control={
-              <Radio
-                name="twenty-connect-access"
-                checked={access === value}
-                disabled={checking}
-                onChange={() => {
-                  setAccess(value);
-                  edited();
-                }}
-              />
-            }
-            title={ACCESS_LABEL[value]}
-            description={ACCESS_HELP[value]}
-          />
-        ))}
-      </ChoiceGroup>
+        onChange={(value) => {
+          setAccess(value);
+          edited();
+        }}
+      />
       <p className="mb-3 text-xs text-fg-faint">
         Boundary passes the keys to the agent stack, which checks each one with Twenty before saving. Boundary
         doesn’t keep a copy.

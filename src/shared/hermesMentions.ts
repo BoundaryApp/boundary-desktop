@@ -1,4 +1,4 @@
-import type { AgentProfile } from './types/hermesChat';
+import type { AgentProfile } from './types/hermesAgentTypes';
 import { escapeRegExp } from './utils/escapeRegExp';
 
 type MentionMember = Pick<AgentProfile, 'slug' | 'displayName' | 'handle'>;

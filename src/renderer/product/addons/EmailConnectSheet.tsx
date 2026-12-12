@@ -19,8 +19,8 @@ import {
   type EmailWindowChoice,
 } from '../../../shared/emailAccount';
 import {
-  isActualFailure,
-  type ActualScriptFailure,
+  isAddonScriptFailure,
+  type AddonScriptResult,
   type EmailAccount,
   type EmailAccountInput,
   type EmailMailbox,
@@ -47,6 +47,7 @@ import { ChoiceGroup } from '../../components/ui/choice-group';
 import { ChoiceRow } from '../../components/ui/choice-row';
 import { Checkbox } from '../../components/ui/checkbox';
 import { Radio } from '../../components/ui/radio';
+import type { IpcResult } from '../../../shared/ipc/result';
 
 // Connect an email account (spec decisions 33 to 36): consent before the first account, a
 // provider, the account with its login checked by listing mailboxes, then mailboxes and how far
@@ -76,11 +77,11 @@ const displayName = (name: string) => (name.toUpperCase() === 'INBOX' ? 'Inbox' 
 
 /** An IPC reply's failure as the sheet says it, or null when it worked. */
 function replyFailure(
-  reply: { success: boolean; error?: string; result?: { ok: true } | ActualScriptFailure },
+  reply: IpcResult<{ result?: AddonScriptResult }>,
   host: string
 ): string | null {
   if (!reply.success) return reply.error ?? NO_ANSWER;
-  if (reply.result && isActualFailure(reply.result)) return listingErrorText(reply.result, host);
+  if (reply.result && isAddonScriptFailure(reply.result)) return listingErrorText(reply.result, host);
   return null;
 }
 
@@ -158,7 +159,7 @@ const ConnectForm: React.FC<{ mode: EmailConnectMode; onClose(): void; onStarted
       setFailure(reply.error ?? NO_ANSWER);
       return;
     }
-    if (isActualFailure(reply.result)) {
+    if (isAddonScriptFailure(reply.result)) {
       setFailure(listingErrorText(reply.result, at));
       return;
     }

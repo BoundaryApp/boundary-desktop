@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CodingGrantRow } from '../../../../shared/types/codingFolders';
-import type { HermesProjectRecord, HermesSourceRow } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord, HermesSourceRow } from '../../../../shared/types/hermesProjectTypes';
 import { checklistStepFor, folderRowView, grantFor } from '../codingFolderView';
 
 const project: HermesProjectRecord = {
@@ -50,6 +50,11 @@ describe('folderRowView', () => {
     expect(view.pill).toEqual({ label: 'Hub', tone: 'ok' });
     expect(view.who).toBe('Hermes can edit · coding agent can’t');
     expect(view.canAllowCoding).toBe(true);
+  });
+
+  it('names the built-in agent by the name it is given', () => {
+    expect(folderRowView(hub, project, { ...none, agentName: 'Wren' }).who).toBe('Wren can edit · coding agent can’t');
+    expect(folderRowView(extra('readonly'), project, { ...none, agentName: 'Wren' }).who).toBe('Wren can read');
   });
 
   it('does not offer Allow coding when the stack is not managed, or for an empty project', () => {

@@ -5,7 +5,7 @@ import { Callout } from '../components/ui/alert';
 import { Pill } from '../components/ui/badge';
 import { refreshAssistantStackStatus, useAssistantStackStatus } from './assistantStack';
 import type { AssistantUiServiceCard } from '../../shared/types/assistantStack';
-import type { AddonListing } from '../../shared/types/addons';
+import type { AddonId, AddonListing } from '../../shared/types/addons';
 import { openSettings } from './settingsNavigation';
 import { useCalendarAccounts, useMacStatus } from './useCalendarAccounts';
 import { macCardState } from './calendar/MacCalendarSteps';
@@ -18,9 +18,11 @@ import { Ring, StoreTile } from './addons/StoreTile';
 import { onServicesHome, type StoreItem } from './addons/storeItems';
 import { startStoppedAddon } from './addons/useAddons';
 import { openBuiltinAddon, openServiceUrl, useStoreItems } from './addons/useStoreItems';
-import { takeTwentyPage, twentyPagePending, useTwentyRequest } from './addons/twentyNavigation';
+import { pendingStorePage, takeStorePage, useStoreRequest } from './addons/storeNavigation';
+import { addonPagePending, takeAddonPage, useAddonPageRequest } from './addons/addonNavigation';
 import { ServiceTile, TileGrid, type TileMenuItem, type TileTone } from './services/ServiceTile';
 import { useStackCapability } from './stackCapabilities';
+import { useCopyText } from '../components/ui/ownerDocument';
 
 // The Services screen as a home screen (store spec decision 13): the services that ship with
 // Boundary in one row, everything installed from the store in the next, and the store itself a
@@ -259,6 +261,7 @@ const AddonsRow: React.FC<{ store(page: StorePage): void; show(line: string | nu
                 dim={k === 'installing' || k === 'off-data' || k === 'start'}
                 onClick={actions.click}
                 menu={actions.menu}
+                addon={item.key}
               />
             );
           })}
@@ -284,17 +287,28 @@ const AddonsRow: React.FC<{ store(page: StorePage): void; show(line: string | nu
 
 // ---------- Screen ----------
 
-const TWENTY_PAGE: StorePage = { view: 'detail', id: 'twenty' };
+const addonPage = (id: AddonId): StorePage => ({ view: 'detail', id });
 
 export const AssistantServicesScreen: React.FC = () => {
-  // Twenty's page when a Circle's Shared section asked for it, then on each later request.
-  const [store, setStore] = useState<StorePage | null>(() => (twentyPagePending() ? TWENTY_PAGE : null));
-  const { seq: twentyRequest } = useTwentyRequest();
+  // An add-on's page when a Circle's Shared section asked for it, then on each later request.
+  const [store, setStore] = useState<StorePage | null>(() => {
+    const addon = addonPagePending();
+    return addon ? addonPage(addon) : (pendingStorePage()?.page ?? null);
+  });
+  const { seq: addonRequest } = useAddonPageRequest();
   useEffect(() => {
-    if (takeTwentyPage()) setStore(TWENTY_PAGE);
-  }, [twentyRequest]);
+    const addon = takeAddonPage();
+    if (addon) setStore(addonPage(addon));
+  }, [addonRequest]);
+  // A page asked for from outside the screen, such as by a test run (null is this home).
+  const { seq: storeRequest } = useStoreRequest();
+  useEffect(() => {
+    const asked = takeStorePage();
+    if (asked) setStore(asked.page);
+  }, [storeRequest]);
   const assistantStackStatus = useAssistantStackStatus();
   const [openError, setOpenError] = useState<string | null>(null);
+  const copyText = useCopyText();
 
   // uiServices health isn't pushed; take a fresh snapshot when the screen opens.
   useEffect(() => {
@@ -318,7 +332,7 @@ export const AssistantServicesScreen: React.FC = () => {
   }, []);
 
   const copyAddress = (url: string): void => {
-    void navigator.clipboard?.writeText(url).catch((): void => undefined);
+    void copyText(url).then((done) => setOpenError(done ? null : 'Couldn’t copy the address.'));
   };
 
   if (store) {

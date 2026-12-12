@@ -218,3 +218,6 @@ export interface LocalStackUpgradeResult {
 
 /** The `needs_user` id Boundary can act on: v0.3.18's `crm init --rotate` after Twenty v2.60.3. */
 export const TWENTY_CRM_INIT_NEED = 'twenty-crm-init';
+
+/** The `needs_user` id for v0.3.19's local web vault CA, which must cover `vaultwarden.localhost`. */
+export const BITWARDEN_LOCAL_CA_NEED = 'bitwarden-local-ca';

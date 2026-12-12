@@ -27,6 +27,12 @@ import {
   OAUTH_LLM_CAPABILITIES,
 } from '../../../shared/llmConnectionDefaults';
 
+/** The options the store module opened its store with, taken before any test resets the mock. */
+const onboardingStoreOptions = vi
+  .mocked(Store)
+  .mock.calls.map(([options]) => options)
+  .find((options) => options?.name === 'openai-onboarding');
+
 describe('OpenAiOnboardingStore', () => {
   beforeEach(async () => {
     vi.restoreAllMocks();
@@ -322,6 +328,27 @@ describe('OpenAiOnboardingStore', () => {
     expect((await getLlmConnection())?.modelId).toBe('model-abc');
   });
 
+  it('leaves no v1 root keys behind after migrating, even once defaults are written back', async () => {
+    const encryptedApiKey = (await safeStorage.encryptStringAsync('ollama')).toString('base64');
+    writeV1DocumentForTesting({
+      endpointUrl: 'http://127.0.0.1:11434/v1',
+      encryptedApiKey,
+      modelId: 'qwen3:14b',
+      provider: 'ollama',
+      authScheme: 'bearer',
+    });
+    ensureV2Document();
+
+    // conf fills the store's defaults in on every write; opening the store again with the same
+    // defaults makes the mock do the same.
+    expect(onboardingStoreOptions?.defaults).toBeDefined();
+    const raw = new Store<Record<string, unknown>>(onboardingStoreOptions);
+    for (const key of ['endpointUrl', 'encryptedApiKey', 'modelId', 'provider', 'authScheme']) {
+      expect(raw.has(key)).toBe(false);
+    }
+    expect(raw.get('slots')).toHaveProperty('local');
+  });
+
   it('does not save API keys when OS encryption is unavailable', async () => {
     vi.spyOn(safeStorage, 'isAsyncEncryptionAvailable').mockResolvedValue(false);
 
@@ -415,6 +442,45 @@ describe('catalog provider slots (ADR 0074)', () => {
     const after = rawStore().get('slots')[HF].encryptedApiKey;
     expect(after).not.toBe(before);
     expect(Buffer.from(after, 'base64').toString('utf-8')).toBe('rotated:hf-secret-token');
+  });
+
+  /** Electron asks to re-encrypt until a value has been rotated once; counts the re-encryptions. */
+  const rotateKeysOnce = () => {
+    vi.spyOn(safeStorage, 'decryptStringAsync').mockImplementation(async (buf: Buffer) => {
+      const text = buf.toString('utf-8');
+      const rotated = text.startsWith('rotated:');
+      return { result: rotated ? text.slice('rotated:'.length) : text, shouldReEncrypt: !rotated };
+    });
+    return vi.spyOn(safeStorage, 'encryptStringAsync').mockImplementation(async (value: string) =>
+      Buffer.from(`rotated:${value}`, 'utf-8')
+    );
+  };
+
+  it('stores a re-encrypted saved OpenRouter key, so the next status read leaves it alone', async () => {
+    await saveOpenRouter();
+    await clearLlmSlot('openrouter');
+    const encrypt = rotateKeysOnce();
+
+    expect((await getOpenAiOnboardingStatus()).savedOpenRouterKey).toBeDefined();
+    expect(encrypt).toHaveBeenCalledTimes(1);
+    const stored = rawStore().get('savedOpenRouterConnection').encryptedApiKey;
+    expect(Buffer.from(stored, 'base64').toString('utf-8')).toBe('rotated:sk-or-key');
+
+    await getOpenAiOnboardingStatus();
+    expect(encrypt).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores a re-encrypted key in a slot whose provider left the catalog', async () => {
+    await saveHuggingFace();
+    const raw = rawStore();
+    raw.set('slots', { 'provider:gone': raw.get('slots')[HF] });
+    const encrypt = rotateKeysOnce();
+
+    expect(await storedApiKeys()).toContain('hf-secret-token');
+    expect(await storedApiKeys()).toContain('hf-secret-token');
+    expect(encrypt).toHaveBeenCalledTimes(1);
+    const stored = raw.get('slots')['provider:gone'].encryptedApiKey;
+    expect(Buffer.from(stored, 'base64').toString('utf-8')).toBe('rotated:hf-secret-token');
   });
 
   it('makes the first saved slot the app default unless makeDefault is false', async () => {

@@ -1,5 +1,5 @@
 import type {
-  ActualScriptFailure,
+  AddonScriptResult,
   BitwardenAccount,
   BitwardenAccountState,
   BitwardenConnectInput,
@@ -14,7 +14,7 @@ import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
 import { enableAddon, flagOn, readStackFile, scriptFailure, type AddonScript, type AddonScriptLine, type AddonScriptOutcome, type ScriptJsonOutcome } from './addonScript';
 import { isRecord } from '../../../shared/utils/isRecord';
-import { ADDON_ENABLE_TIMEOUT_MS } from './addonInstaller';
+import { errorName, errorText } from '../../../shared/utils/errorText';
 
 // Bitwarden's connected accounts and the agent's access requests (spec decisions 26–32, CR 0028).
 // The stack keeps everything: `addon.sh connect bitwarden` writes the account file and its
@@ -152,6 +152,20 @@ function isSignerLine(line: Record<string, unknown>): boolean {
   return 'signer' in line && !('state' in line);
 }
 
+/**
+ * The account rows and signer state of a `status --json` reply. Stack 0.3.21 prints one line,
+ * `{"phase":"done","accounts":[...],"signer":"<state>"}`; 0.3.16 to 0.3.20 printed a line per
+ * account and then `{"signer":...}`; older stacks only the account lines.
+ */
+function parseVaultStatus(objects: Record<string, unknown>[]): { rows: Record<string, unknown>[]; signer: string | null } {
+  const done = objects.find((line) => line.phase === 'done' && Array.isArray(line.accounts));
+  if (done) return { rows: (done.accounts as unknown[]).filter(isRecord), signer: str(done.signer) };
+  return {
+    rows: objects.filter((line) => !isSignerLine(line) && line.phase === undefined),
+    signer: str(objects.find(isSignerLine)?.signer),
+  };
+}
+
 /** One `status --json` line as an account row. */
 export function accountFromStatus(line: Record<string, unknown>, stored: Set<string>): BitwardenAccount {
   const slug = str(line.slug);
@@ -190,15 +204,25 @@ export function parseRequests(reply: Record<string, unknown>): BitwardenRequest[
   return requests;
 }
 
-/** A `vault.sh` read that exited with no reply: its last stderr line, or the exit code. */
+/**
+ * The error line a `vault.sh --json` read prints from stack 0.3.21 (`scripts/lib/json-lines.sh`):
+ * `{"phase":"error","error","step","message","logTail"}`. Older stacks print none.
+ */
+const errorLine = (outcome: ScriptJsonOutcome): Record<string, unknown> | undefined =>
+  outcome.objects.find((line) => line.phase === 'error');
+
+/** A `vault.sh` read that exited with no reply: the error line's message, its last stderr line, or the exit code. */
 const readError = (outcome: ScriptJsonOutcome): string =>
-  outcome.logTail.at(-1) ?? `vault.sh exited with code ${outcome.code}`;
+  str(errorLine(outcome)?.message) ?? outcome.logTail.at(-1) ?? `vault.sh exited with code ${outcome.code}`;
 
 /**
- * `sync` and `requests` exit 1 when the broker isn't running or doesn't answer, and 2 when it
- * answers with an error (vault.sh, `broker.cli`).
+ * Why a `vault.sh` read failed. From stack 0.3.21 the error line names it (`broker_down` when the
+ * broker isn't running, `command_failed` when it answers with an error) and every such failure
+ * exits 4. Before that, `sync` and `requests` exited 1 when the broker wasn't running or didn't
+ * answer, and 2 when it answered with an error.
  */
-const readFailureName = (code: number): string => (code === 1 ? 'broker_down' : 'command_failed');
+const readFailureName = (outcome: ScriptJsonOutcome): string =>
+  str(errorLine(outcome)?.error) ?? (outcome.code === 1 ? 'broker_down' : 'command_failed');
 
 type RunOptions = { input?: Record<string, unknown>; timeoutMs?: number; onLine?: (line: AddonScriptLine) => void };
 
@@ -237,11 +261,11 @@ export interface BitwardenService {
   refreshRequests(): Promise<BitwardenOverview>;
   /** Turns the add-on on when it's off, then `addon.sh connect bitwarden`, under the add-on lock. */
   connect(input: BitwardenConnectInput): Promise<BitwardenConnectResult>;
-  disconnect(slug: string): Promise<{ ok: true; message: string } | ActualScriptFailure>;
+  disconnect(slug: string): Promise<AddonScriptResult<{ message: string }>>;
   /** `disconnect` for a caller that already holds the lock. */
-  disconnectUnlocked(slug: string): Promise<{ ok: true; message: string } | ActualScriptFailure>;
-  unlock(slug: string, masterPassword: string): Promise<{ ok: true } | ActualScriptFailure>;
-  lock(slug: string): Promise<{ ok: true } | ActualScriptFailure>;
+  disconnectUnlocked(slug: string): Promise<AddonScriptResult<{ message: string }>>;
+  unlock(slug: string, masterPassword: string): Promise<AddonScriptResult>;
+  lock(slug: string): Promise<AddonScriptResult>;
   /** `vault.sh sync --json`, then `requests --json` so a granted request clears. */
   sync(): Promise<BitwardenSyncResult>;
   /** `addon.sh enable bitwarden --json`, under the caller's lock. */
@@ -256,8 +280,8 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
   let statusError: string | null = null;
   /** The signer state from stack 0.3.16's status line, for the log; null on older stacks. */
   let signer: string | null = null;
-  /** The last status read exited 1, which is how the stack reports a broker that doesn't answer. */
-  let statusFailedExit1 = false;
+  /** The last status read failed because the broker doesn't answer (error line `broker_down`, or exit 1 before 0.3.21). */
+  let statusFailedBrokerDown = false;
   let requestsError: string | null = null;
   const listeners = new Set<(o: BitwardenOverview) => void>();
 
@@ -280,13 +304,14 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
     const outcome = await deps.runJson('vault.sh', ['status', '--json'], { timeoutMs: READ_TIMEOUT_MS });
     if (outcome.code === 0) {
       const stored = await readStoredAccounts(deps.files);
-      accounts = outcome.objects.filter((line) => !isSignerLine(line)).map((line) => accountFromStatus(line, stored));
-      signer = str(outcome.objects.find(isSignerLine)?.signer);
+      const status = parseVaultStatus(outcome.objects);
+      accounts = status.rows.map((line) => accountFromStatus(line, stored));
+      signer = status.signer;
       statusError = null;
-      statusFailedExit1 = false;
+      statusFailedBrokerDown = false;
     } else {
       statusError = readError(outcome);
-      statusFailedExit1 = outcome.code === 1;
+      statusFailedBrokerDown = readFailureName(outcome) === 'broker_down';
     }
     deps.log('status', {
       code: outcome.code,
@@ -301,7 +326,7 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
 
   /** Bitwarden is on and the status read says the broker doesn't answer: the read failed with broker_down, or every account reads broker_down. */
   const brokerDown = (): boolean => {
-    if (statusError !== null) return statusFailedExit1;
+    if (statusError !== null) return statusFailedBrokerDown;
     // A refused file (bad_file, bad_slug) shows whether or not the broker answers, so it says nothing about the broker.
     const read = accounts.filter((a) => a.state !== 'refused');
     return read.length > 0 && read.every((a) => a.error === 'broker_down');
@@ -333,7 +358,7 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
     } else {
       // The requests live in the broker, so none can be shown while it doesn't answer.
       requests = [];
-      requestsError = readFailureName(outcome.code);
+      requestsError = readFailureName(outcome);
     }
     deps.log('requests', { code: outcome.code, pending: requests.length });
   };
@@ -342,20 +367,20 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
     try {
       await deps.ensureFolders();
     } catch (error) {
-      deps.log('enable folders failed', { error: error instanceof Error ? error.name : typeof error });
+      deps.log('enable folders failed', { error: errorName(error) });
       return {
         kind: 'error',
         error: 'command_failed',
-        message: error instanceof Error ? error.message : 'Bitwarden’s folders couldn’t be created.',
+        message: errorText(error, 'Bitwarden’s folders couldn’t be created.'),
         step: 'folders',
         logTail: [],
         lines: [],
       };
     }
-    return enableAddon(deps, 'bitwarden', { timeoutMs: ADDON_ENABLE_TIMEOUT_MS, onLine: options.onLine });
+    return enableAddon(deps, 'bitwarden', { onLine: options.onLine });
   };
 
-  const disconnectUnlocked = async (slug: string): Promise<{ ok: true; message: string } | ActualScriptFailure> => {
+  const disconnectUnlocked = async (slug: string): Promise<AddonScriptResult<{ message: string }>> => {
     const outcome = await deps.run('addon.sh', ['disconnect', 'bitwarden', '--instance', slug, '--json'], {
       timeoutMs: CONNECT_TIMEOUT_MS,
     });
@@ -371,7 +396,7 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
     command: 'unlock' | 'lock',
     slug: string,
     input?: Record<string, unknown>
-  ): Promise<{ ok: true } | ActualScriptFailure> => {
+  ): Promise<AddonScriptResult> => {
     const outcome = await deps.run('vault.sh', [command, '--slug', slug, '--json'], { input, timeoutMs: UNLOCK_TIMEOUT_MS });
     deps.log(command, { outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });
     await readStatus();
@@ -435,7 +460,7 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
       const reply = outcome.code === 0 ? outcome.objects.at(-1) : undefined;
       let result: BitwardenSyncResult;
       if (!reply) {
-        result = { ok: false, error: readFailureName(outcome.code), message: readError(outcome) };
+        result = { ok: false, error: readFailureName(outcome), message: readError(outcome) };
       } else if (reply.synced === false) {
         result = { ok: false, error: reply.reason === 'busy' ? 'busy' : 'command_failed', message: '' };
       } else {

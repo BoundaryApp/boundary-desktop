@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { HermesProjectRecord } from '../../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 import {
   resetHermesProjectsStoreForTests,
   upsertStoredHermesProject,
@@ -50,6 +50,12 @@ describe('codingPathAliases', () => {
         project({ id: 'x', hostPath: '/Users/ada/a=b' }),
         project({ id: 'y', hostPath: "/Users/ada/it's" }),
       ])
+    ).toBe('');
+  });
+
+  it('writes no alias for a project bound at its own path (ADR 0080 §6)', () => {
+    expect(
+      codingPathAliases([project({ hostPath: '/Users/ada/x', containerPath: '/Users/ada/x' })])
     ).toBe('');
   });
 

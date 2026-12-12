@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project tab redesign</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: shipped product, quiet, the app's own chrome.
+   IDEA: the Boundary workbench itself, with the inspector as the subject.
+   PICTURE: the full app window; the redesigned inspector is the working thing.
+   COLOUR and TYPE: Boundary tokens (ADR 0014 contrast), IBM Plex Sans/Serif/Mono.
+   LAYOUT: tour strip on top, window below, short rationale under it. */
+:root{color-scheme:dark;
+--bg:#0d0d0f;--rail:#111113;--panel:#161618;--hover:#1d1d22;--line:#2a2a30;--text:#f5f5f7;--muted:#c4c4cc;--faint:#9e9ea8;
+--accent:#8b87f8;--accent-dim:#26244a;--user:#1c1c22;--ok:#86c089;--warn:#e0b36a;--warn-line:#5a4a2a;--warn-bg:#1c1912;--add:#86c089;--edit:#8bb4f8;
+--shadow:0 12px 40px rgba(0,0,0,.5);
+--ui:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,sans-serif;--prose:"IBM Plex Serif",Georgia,serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+:root[data-theme=light]{color-scheme:light;
+--bg:#f3f1ea;--rail:#fffcf6;--panel:#fffcf6;--hover:#ece8dc;--line:#e3dfd3;--text:#1c1b17;--muted:#5c594f;--faint:#7a766c;
+--accent:#4b47c9;--accent-dim:#e6e4f7;--user:#fffcf6;--ok:#3d6b40;--warn:#8a5a1a;--warn-line:#d4c4a0;--warn-bg:#f3eee4;--add:#3d6b40;--edit:#2f5fa8;--shadow:0 12px 40px rgba(28,27,23,.18)}
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]){color-scheme:light;
+--bg:#f3f1ea;--rail:#fffcf6;--panel:#fffcf6;--hover:#ece8dc;--line:#e3dfd3;--text:#1c1b17;--muted:#5c594f;--faint:#7a766c;
+--accent:#4b47c9;--accent-dim:#e6e4f7;--user:#fffcf6;--ok:#3d6b40;--warn:#8a5a1a;--warn-line:#d4c4a0;--warn-bg:#f3eee4;--add:#3d6b40;--edit:#2f5fa8;--shadow:0 12px 40px rgba(28,27,23,.18)}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:13px/1.45 var(--ui);-webkit-font-smoothing:antialiased;overflow-x:clip}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:4px}
+.mono{font-family:var(--mono);font-size:11.5px}
+[hidden]{display:none!important}
+
+/* Tour strip */
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:14px max(2vw,16px) 10px}
+.bar h1{font-size:15px;font-weight:600;margin:0 8px 0 0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;padding:2px;background:var(--rail)}
+.seg button{padding:5px 10px;border-radius:5px;color:var(--muted);white-space:nowrap}
+.seg button.on{background:var(--hover);color:var(--text)}
+.lbl{color:var(--faint);font-size:12px;margin-right:4px}
+.tour{display:flex;align-items:center;gap:10px;padding:0 max(2vw,16px) 12px;flex-wrap:wrap}
+.steps{display:flex;gap:4px;flex-wrap:wrap}
+.steps button{width:28px;height:28px;border-radius:50%;border:1px solid var(--line);color:var(--muted);font-weight:500}
+.steps button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.cap{flex:1 1 320px;color:var(--muted);min-height:20px}
+.cap b{color:var(--text);font-weight:600}
+
+/* Window */
+.win{margin:0 max(2vw,16px);border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:var(--shadow);display:grid;grid-template-columns:200px minmax(0,1fr) auto;height:min(720px,calc(100vh - 120px));min-height:560px;position:relative}
+.rail{background:var(--rail);border-right:1px solid var(--line);padding:12px 8px;display:flex;flex-direction:column;gap:2px}
+.lights{display:flex;gap:6px;padding:0 6px 14px}.lights i{width:10px;height:10px;border-radius:50%;background:var(--line)}
+.rail .h{color:var(--faint);font-size:11px;padding:10px 8px 4px}
+.rail .r{padding:5px 8px;border-radius:6px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rail .r.on{background:var(--hover);color:var(--text)}
+.center{display:flex;flex-direction:column;min-height:0}
+.chead{display:flex;align-items:center;gap:8px;height:44px;padding:0 14px;border-bottom:1px solid var(--line)}
+.chead .t{font-weight:600}.chead .s{color:var(--faint)}
+.chead .sp{flex:1}
+.ibtn{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;color:var(--muted)}
+.ibtn:hover{background:var(--hover);color:var(--text)}
+.ibtn.on{color:var(--text);background:var(--hover)}
+.ibtn svg{width:16px;height:16px}
+.thread{flex:1;overflow:auto;padding:22px 0}
+.col{max-width:620px;margin:0 auto;padding:0 20px}
+.msg-u{background:var(--user);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin:0 0 18px auto;width:fit-content;max-width:85%}
+.msg-a{font:15px/1.6 var(--prose);margin-bottom:12px}
+.msg-a p{margin:0 0 10px}
+.act{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font:12px var(--ui);color:var(--faint);margin:4px 0 16px}
+.fchip{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:6px;padding:3px 8px;color:var(--text);background:var(--panel)}
+.fchip:hover{border-color:var(--accent)}
+.fchip i{font-style:normal;font-size:10.5px;font-weight:600}
+.fchip i.a{color:var(--add)}.fchip i.e{color:var(--edit)}
+.composer{margin:0 auto 16px;max-width:620px;width:calc(100% - 40px);border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:10px 12px}
+.composer .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.composer .chips:empty{display:none}
+.cchip{display:inline-flex;align-items:center;gap:6px;background:var(--accent-dim);border-radius:6px;padding:2px 4px 2px 8px;font-size:12px}
+.cchip button{width:18px;height:18px;border-radius:4px;color:var(--muted)}
+.composer .ph{color:var(--faint)}
+.composer .row{display:flex;justify-content:space-between;align-items:center;margin-top:10px;color:var(--faint);font-size:12px}
+.pill{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:99px;padding:2px 8px;font-size:11.5px;color:var(--muted)}
+
+/* Inspector */
+.insp{width:340px;border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0;position:relative}
+.tabs{display:flex;align-items:center;gap:2px;height:44px;padding:0 8px;border-bottom:1px solid var(--line)}
+.tab{padding:6px 10px;border-radius:6px;color:var(--muted)}
+.tab.on{color:var(--text);background:var(--hover)}
+.tabs .sp{flex:1}
+.pane{flex:1;overflow:auto;padding:12px 14px 0;display:flex;flex-direction:column;min-height:0}
+.role{display:flex;justify-content:space-between;color:var(--faint);font-size:12px;margin-bottom:10px}
+.link{color:var(--accent)}
+.ident{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.glyph{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#6b8f5f,#3f5a3a);display:grid;place-items:center;color:#fff;font-weight:600;flex:none}
+.ident .nm{font-weight:600;display:block}
+.ident .pth{color:var(--faint);display:block}
+.ident .sp{flex:1}
+.warn{border:1px solid var(--warn-line);background:var(--warn-bg);color:var(--warn);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:12px}
+.warn b{display:block;font-weight:600;margin-bottom:2px}
+.search{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:7px;padding:0 8px;height:30px;background:var(--bg);margin-bottom:8px}
+.search input{flex:1;background:none;border:0;outline:none;height:100%;font-size:12.5px}
+.search kbd{font:10.5px var(--mono);color:var(--faint);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+.search svg{width:13px;height:13px;color:var(--faint);flex:none}
+.sub{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.sub .seg button{padding:3px 10px;font-size:12px}
+.crumb{display:flex;align-items:center;gap:2px;flex-wrap:wrap;font-size:12px;color:var(--faint);margin:2px 0 4px}
+.crumb button{padding:2px 4px;border-radius:4px;color:var(--muted)}
+.crumb button:hover{background:var(--hover)}
+.crumb button.cur{color:var(--text);font-weight:500}
+.gh{color:var(--faint);font-size:11px;margin:10px 0 2px;display:flex;justify-content:space-between}
+.list{display:flex;flex-direction:column}
+.fr{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:8px;padding:0 6px;height:28px;border-radius:6px;text-align:left;width:100%;position:relative}
+.fr:hover,.fr.sel{background:var(--hover)}
+.fr .ic{color:var(--faint);display:grid;place-items:center}
+.fr .ic svg{width:14px;height:14px}
+.fr .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fr .n small{color:var(--faint);font:11px var(--mono);margin-left:6px}
+.fr .m{color:var(--faint);font-size:11px;white-space:nowrap}
+.fr .acts{display:none;gap:2px}
+.fr:hover .acts,.fr:focus-within .acts{display:flex}
+.fr:hover .m,.fr:focus-within .m{display:none}
+.fr .acts span{width:22px;height:22px;border-radius:5px;display:grid;place-items:center;color:var(--muted)}
+.fr .acts span:hover{background:var(--line);color:var(--text)}
+.fr .acts svg{width:13px;height:13px}
+.fr.root{height:auto;padding:6px;align-items:start}
+.fr.root .n{white-space:normal}
+.fr.root .p{display:block;color:var(--faint);font:11px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag{font-size:10.5px;font-weight:600;border-radius:4px;padding:0 5px;line-height:17px}
+.tag.a{color:var(--add);border:1px solid color-mix(in srgb,var(--add) 40%,transparent)}
+.tag.e{color:var(--edit);border:1px solid color-mix(in srgb,var(--edit) 40%,transparent)}
+.tag.r{color:var(--faint);border:1px solid var(--line)}
+.tag.ok{color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 40%,transparent)}
+.tag.w{color:var(--warn);border:1px solid var(--warn-line)}
+.more{color:var(--accent);padding:6px;text-align:left;font-size:12px}
+.quiet{color:var(--faint);font-size:12px;padding:6px}
+.quiet button{color:var(--accent)}
+.empty{color:var(--muted);padding:14px 6px;font-size:12.5px}
+.foot{border-top:1px solid var(--line);margin:auto -14px 0;padding:0 14px;background:var(--panel);position:sticky;bottom:0}
+.foot>button{display:flex;width:100%;align-items:center;gap:8px;height:40px;color:var(--muted)}
+.foot>button .v{margin-left:auto;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foot>button svg{width:12px;height:12px;transition:transform .15s}
+.foot.open>button svg{transform:rotate(90deg)}
+.inf{padding:0 0 12px;font-size:12px;color:var(--muted)}
+.inf ol{margin:0 0 6px;padding-left:18px}.inf li{margin:3px 0}
+.hed{display:flex;justify-content:space-between;color:var(--faint);font-size:11px;margin:12px 0 4px}
+.src{display:flex;justify-content:space-between;gap:8px;padding:8px;border:1px solid var(--line);border-radius:8px;margin-bottom:6px}
+.src .p{display:block;color:var(--faint);font:11px var(--mono)}
+
+/* Preview */
+.pv{position:absolute;inset:44px 0 0;background:var(--panel);display:flex;flex-direction:column;animation:slide .16s ease-out}
+@keyframes slide{from{transform:translateX(16px);opacity:.4}}
+@media (prefers-reduced-motion:reduce){.pv{animation:none}}
+.pvh{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--line)}
+.pvh .t{flex:1;min-width:0}
+.pvh .t b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pvh .t span{display:block;color:var(--faint);font:11px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chg{display:flex;align-items:center;gap:8px;padding:8px 14px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
+.chg .plus{color:var(--add)}.chg .minus{color:#e08a8a}
+.pvb{flex:1;overflow:auto;padding:14px;font:13.5px/1.6 var(--prose)}
+.pvb h3{font:600 15px var(--ui);margin:0 0 8px}
+.pvb p{margin:0 0 10px}
+.pvb ul{margin:0 0 10px;padding-left:18px}
+.pvb .hl{background:color-mix(in srgb,var(--add) 16%,transparent);border-radius:3px}
+.pvb pre{font:11.5px/1.5 var(--mono);white-space:pre-wrap;margin:0;color:var(--muted)}
+.pva{display:flex;gap:6px;padding:10px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
+.btn{height:28px;padding:0 10px;border-radius:6px;border:1px solid var(--line);white-space:nowrap}
+.btn:hover{background:var(--hover)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.toast{position:absolute;left:50%;bottom:86px;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:6px 12px;border-radius:7px;font-size:12px;white-space:nowrap}
+
+/* Notes */
+.notes{max-width:1080px;margin:28px auto 48px;padding:0 max(2vw,16px);display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:20px 32px;font-size:14px;line-height:1.55}
+.notes h2{font-size:15px;margin:0 0 6px}
+.notes p{margin:0 0 8px;color:var(--muted)}
+.notes .sample{grid-column:1/-1;color:var(--faint);font-size:12px}
+
+@media (max-width:980px){.win{grid-template-columns:minmax(0,1fr) auto}.rail{display:none}}
+@media (max-width:720px){.win{grid-template-columns:minmax(0,1fr);height:640px}.insp{position:absolute;inset:0 0 0 auto;width:min(340px,100%);box-shadow:var(--shadow)}}
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1>Project tab redesign</h1>
+  <span><span class="lbl">Version</span><span class="seg" id="vSeg"><button data-v="before">Before</button><button data-v="after" class="on">After</button></span></span>
+  <span><span class="lbl">Chat</span><span class="seg" id="kSeg"><button data-k="hob" class="on">Chat with Marlow</button><button data-k="channel">Channel</button></span></span>
+  <span><span class="lbl">Project</span><span class="seg" id="pSeg"><button data-p="ok" class="on">Ready</button><button data-p="novis">Folder not visible</button><button data-p="none">No project</button></span></span>
+</div>
+<div class="tour">
+  <span class="lbl">Tour</span>
+  <div class="steps" id="steps"></div>
+  <div class="cap" id="cap"></div>
+</div>
+
+<div class="win" id="win">
+  <nav class="rail" aria-label="Chats">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="h">Field notes</div>
+    <div class="r on" id="railChat">Interview synthesis</div>
+    <div class="r">Recruiting screener</div>
+    <div class="r">#research-sync</div>
+    <div class="h">Other projects</div>
+    <div class="r">Kitchen remodel</div>
+    <div class="r">Taxes 2026</div>
+  </nav>
+  <section class="center">
+    <header class="chead">
+      <span class="t" id="chatTitle">Interview synthesis</span><span class="s" id="chatSub">Marlow</span>
+      <span class="sp"></span>
+      <button class="ibtn on" id="toggleInsp" aria-label="Show details" title="Show details (⌥⌘0)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M10 2.5v11"/></svg></button>
+    </header>
+    <div class="thread"><div class="col" id="thread"></div></div>
+    <div class="composer">
+      <div class="chips" id="cchips"></div>
+      <div class="ph">Reply to Marlow…</div>
+      <div class="row"><span class="pill">Field notes</span><span>⏎ to send</span></div>
+    </div>
+  </section>
+  <aside class="insp" id="insp" aria-label="Details"></aside>
+</div>
+
+<section class="notes">
+  <div><h2>Session tab: removed</h2><p>It held one sentence and a Make channel button, and that button is already in the chat title menu. Chats with Marlow now get the same Agent and Project tabs as any other agent chat, so the tab strip means the same thing everywhere.</p></div>
+  <div><h2>Files come back, short by default</h2><p>The Project tab opens on Recent: files this chat added, edited or read, then files you opened lately. That list stays under ten rows. All files is one level at a time, folders first, with noise (.git, node_modules, dotfiles) folded away and long folders cut at 40 rows.</p></div>
+  <div><h2>Folders merge into the browser</h2><p>The project's folders (the main one plus added sources) are the root of All files, with their access tag on each row. The separate Folders list and its Add… stay at that root, so there is one place to see what the agent can reach.</p></div>
+  <div><h2>Less trips to Finder</h2><p>A file opens in a preview inside the panel, with Add to chat, Open in the default app and Show in Finder. File names in the agent's activity line open the same preview. Inference folds into a one-line footer, since it is set once and rarely read.</p></div>
+  <p class="sample">Project, files and chat text are sample content.</p>
+</section>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const I={
+ folder:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 4.5c0-.6.4-1 1-1h3.2l1.3 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/></svg>',
+ file:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/></svg>',
+ img:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.5" y="3" width="11" height="10" rx="1.5"/><circle cx="6" cy="6.5" r="1.2"/><path d="M3 12l3.5-3.5 2.5 2.5 2-2 2.5 2.5"/></svg>',
+ plus:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3v10M3 8h10"/></svg>',
+ ext:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M9 3h4v4M13 3L7 9M11 9.5V13H3V5h3.5"/></svg>',
+ dots:'<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="4" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12" cy="8" r="1.1"/></svg>',
+ back:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 3L5 8l5 5"/></svg>',
+ x:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+ chev:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3l5 5-5 5"/></svg>',
+ search:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>'
+};
+const F=(n,m,extra={})=>({n,m,...extra});
+const D=(n,kids,extra={})=>({n,dir:true,kids,...extra});
+const interviews=[];
+for(let i=214;i>=1;i--){const d=new Date(2026,11,6);d.setDate(d.getDate()-Math.floor((214-i)/3));interviews.push(F(`interview-${String(i).padStart(3,'0')}.md`,d.toLocaleDateString('en-US',{month:'short',day:'numeric'})))}
+const roots=[
+ D('field-notes',[
+  D('drafts',[F('synthesis-v2.md','2 min ago'),F('synthesis-v1.md','Dec 2'),F('exec-summary.md','Nov 28')]),
+  D('interviews',interviews),
+  D('notes',[F('themes.md','2 min ago'),F('open-questions.md','Dec 4'),F('participants.csv','Dec 1')]),
+  D('assets',[F('journey-map.png','Dec 3',{img:true}),F('affinity-board.png','Nov 30',{img:true})]),
+  F('README.md','Nov 12'),F('plan.md','Dec 5')
+ ],{root:true,path:'~/Projects/field-notes',tag:['ok','Can edit'],hidden:4}),
+ D('Reading list',[F('jobs-to-be-done.md','Oct 2'),F('mental-models.md','Sep 18'),F('diary-studies.md','Aug 30')],{root:true,path:'~/Documents/Obsidian/Reading',tag:['r','Read only'],hidden:1})
+];
+const recent={chat:[['drafts/synthesis-v2.md','e','Edited'],['notes/themes.md','a','Added'],['interviews/interview-214.md','r','Read'],['interviews/interview-213.md','r','Read'],['interviews/interview-212.md','r','Read']],you:[['plan.md','Dec 5'],['assets/journey-map.png','Dec 3'],['notes/open-questions.md','Dec 4']]};
+const allFiles=[];
+(function walk(node,pre,root){for(const k of node.kids){const p=pre?pre+'/'+k.n:k.n;if(k.dir)walk(k,p,root);else allFiles.push({p,root,f:k})}})(roots[0],'',0);
+(function(){for(const k of roots[1].kids)allFiles.push({p:k.n,root:1,f:k})})();
+
+const S={v:'after',k:'hob',p:'ok',tab:'project',mode:'recent',path:null,preview:null,q:'',showAll:false,showHidden:false,inf:false,chips:[],open:true,toast:'',step:0};
+
+const TOUR=[
+ ['Session tab is gone','A chat with Marlow shows <b>Agent</b> and <b>Project</b>, like any agent chat. Flip to Before to compare.',{v:'after',k:'hob',p:'ok',tab:'project',mode:'recent',path:null,preview:null,q:''}],
+ ['Recent first','The tab opens on <b>Recent</b>: what this chat touched, then what you opened. Under ten rows, no scrolling.',{mode:'recent',path:null,preview:null,q:''}],
+ ['Folders are the root','<b>All files</b> starts at the project\'s folders, with access tags. Add folder lives here now.',{mode:'all',path:null,preview:null,q:''}],
+ ['One level at a time','Open <b>interviews</b>: 214 files, but the list stops at 40 with a count. Breadcrumbs go back up.',{mode:'all',path:[0,'interviews'],preview:null,q:'',showAll:false}],
+ ['Find by name','Typing searches every folder and shows the top 12 matches. Try "theme" or "synth".',{mode:'all',path:null,preview:null,q:'synth'}],
+ ['Preview in place','A file opens inside the panel. The change line shows what this chat did to it.',{q:'',mode:'recent',path:null,preview:'0:drafts/synthesis-v2.md'}],
+ ['Add to chat','<b>Add to chat</b> puts the file in the composer, so you never drag it in from Finder.',{q:'',preview:'0:drafts/synthesis-v2.md',chips:['synthesis-v2.md']}],
+ ['From the transcript','File names in Marlow\'s activity line open the same preview. Click <b>themes.md</b> in the chat.',{preview:null,mode:'recent',chips:[]}]
+];
+
+function nodeAt(root,parts){let n=roots[root];for(const p of parts){n=n.kids.find(k=>k.n===p&&k.dir);if(!n)return null}return n}
+function findFile(key){const [r,p]=key.split(/:(.*)/s);const parts=p.split('/');const name=parts.pop();const dir=nodeAt(+r,parts);return dir?.kids.find(k=>k.n===name)}
+
+function fileRow(key,label,meta,tag){
+ const f=findFile(key);const ic=f?.img?I.img:I.file;
+ return `<div class="fr${S.preview===key?' sel':''}" role="button" tabindex="0" data-open="${esc(key)}"><span class="ic">${ic}</span><span class="n">${label}</span><span class="m">${tag||esc(meta||'')}</span><span class="acts"><span title="Add to chat" data-add="${esc(key)}">${I.plus}</span><span title="Open in default app" data-ext="1">${I.ext}</span><span title="More: Show in Finder, Copy path, Pin">${I.dots}</span></span></div>`;
+}
+
+function renderAfterProject(){
+ const pane=[];
+ if(S.p==='none'){
+  return `<div class="pane"><div class="role"><span>This chat isn't in a project</span><button class="link">Move…</button></div><p class="empty">Chat works without a folder. Move it to a project to give Marlow files to read and edit, and to see them here.</p></div>`;
+ }
+ pane.push(`<div class="role"><span>This chat lives in</span><button class="link">Move…</button></div>
+ <div class="ident"><span class="glyph">F</span><span><span class="nm">Field notes</span><span class="pth mono">~/Projects/field-notes</span></span><span class="sp"></span><button class="ibtn" title="Change folder, Open in Finder, Check a file…, Remove project…">${I.dots}</button></div>`);
+ if(S.p==='novis')pane.push(`<div class="warn"><b>Reading list isn't visible to Marlow</b>The folder moved or the stack restarted without it. <button class="link">Reconnect</button></div>`);
+ pane.push(`<label class="search">${I.search}<input id="q" placeholder="Find a file in Field notes" value="${esc(S.q)}" autocomplete="off"><kbd>⌘P</kbd></label>`);
+ if(S.q.trim()){
+  const q=S.q.trim().toLowerCase();const hits=allFiles.filter(x=>x.p.toLowerCase().includes(q));
+  pane.push(`<div class="gh"><span>${hits.length} match${hits.length===1?'':'es'}</span>${hits.length>12?'<span>Top 12</span>':''}</div><div class="list">`);
+  for(const h of hits.slice(0,12)){const parts=h.p.split('/');const nm=parts.pop();pane.push(fileRow(`${h.root}:${h.p}`,`${esc(nm)}<small>${esc(parts.join('/')||roots[h.root].n)}</small>`,h.f.m))}
+  if(!hits.length)pane.push(`<p class="empty">No file name contains "${esc(S.q)}". Search looks at names in both folders, not file contents.</p>`);
+  if(hits.length>12)pane.push(`<p class="quiet">Keep typing to narrow it down.</p>`);
+  pane.push('</div>');
+ } else {
+  pane.push(`<div class="sub"><span class="seg" id="mSeg"><button data-m="recent" class="${S.mode==='recent'?'on':''}">Recent</button><button data-m="all" class="${S.mode==='all'?'on':''}">All files</button></span></div>`);
+  if(S.mode==='recent'){
+   pane.push(`<div class="gh"><span>From this chat</span></div><div class="list">`);
+   for(const [p,c,l] of recent.chat){const parts=p.split('/');const nm=parts.pop();pane.push(fileRow(`0:${p}`,`${esc(nm)}<small>${esc(parts.join('/'))}</small>`,'',`<span class="tag ${c}">${l}</span>`))}
+   pane.push(`</div><div class="gh"><span>You opened</span></div><div class="list">`);
+   for(const [p,m] of recent.you){const parts=p.split('/');const nm=parts.pop();pane.push(fileRow(`0:${p}`,`${esc(nm)}<small>${esc(parts.join('/'))}</small>`,m))}
+   pane.push('</div>');
+  } else if(!S.path){
+   pane.push(`<div class="gh"><span>Folders Marlow can reach</span><button class="link" style="font-size:11px">Add folder…</button></div><div class="list">`);
+   roots.forEach((r,i)=>{const nv=S.p==='novis'&&i===1;const tag=nv?['w','Not visible']:r.tag;
+    pane.push(`<button class="fr root" data-dir="${i}:"><span class="ic">${I.folder}</span><span class="n">${esc(i?r.n:'Field notes')}<span class="p">${esc(r.path)}</span></span><span class="tag ${tag[0]}">${tag[1]}</span></button>`)});
+   pane.push('</div>');
+  } else {
+   const [ri,...parts]=S.path;const dir=nodeAt(ri,parts);
+   const crumbs=[`<button data-crumb="root">All</button>`,`<span>/</span><button data-crumb="${ri}:" class="${parts.length?'':'cur'}">${esc(ri?roots[ri].n:'Field notes')}</button>`];
+   parts.forEach((p,i)=>crumbs.push(`<span>/</span><button data-crumb="${ri}:${esc(parts.slice(0,i+1).join('/'))}" class="${i===parts.length-1?'cur':''}">${esc(p)}</button>`));
+   pane.push(`<div class="crumb">${crumbs.join('')}</div><div class="list">`);
+   const kids=[...dir.kids].sort((a,b)=>(b.dir?1:0)-(a.dir?1:0));
+   const cap=S.showAll?kids.length:40;
+   for(const k of kids.slice(0,cap)){
+    if(k.dir)pane.push(`<button class="fr" data-dir="${ri}:${esc([...parts,k.n].join('/'))}"><span class="ic">${I.folder}</span><span class="n">${esc(k.n)}</span><span class="m">${k.kids.length} items</span></button>`);
+    else pane.push(fileRow(`${ri}:${[...parts,k.n].join('/')}`,esc(k.n),k.m));
+   }
+   pane.push('</div>');
+   if(kids.length>cap)pane.push(`<button class="more" id="showAll">Show ${kids.length-cap} more</button>`);
+   if(!parts.length&&roots[ri].hidden)pane.push(S.showHidden?`<p class="quiet">.git, node_modules, .DS_Store, .obsidian shown · <button id="hid">Hide</button></p>`:`<p class="quiet">${roots[ri].hidden} hidden items · <button id="hid">Show</button></p>`);
+  }
+ }
+ pane.push(`<div class="foot${S.inf?' open':''}"><button id="inf">${I.chev}<span>Inference</span><span class="v">Local · Llama 3.1 8B</span></button>${S.inf?`<div class="inf"><ol><li>Local · Llama 3.1 8B</li><li>App default · Claude Sonnet 5.5</li></ol><button class="link">Change for this project…</button></div>`:''}</div>`);
+ return `<div class="pane">${pane.join('')}</div>`;
+}
+
+function renderBeforeProject(){
+ if(S.p==='none')return `<div class="pane"><div class="role"><span>This chat lives in</span><button class="link">Move…</button></div><p class="empty">No project. Chat still works without a folder. Move it to a project to give it files and sources.</p></div>`;
+ return `<div class="pane"><div class="role"><span>This chat lives in</span><button class="link">Move…</button></div>
+ <div class="ident"><span class="glyph">F</span><span><span class="nm">Field notes</span><span class="pth mono">~/Projects/field-notes</span></span><span class="sp"></span><button class="ibtn">${I.dots}</button></div>
+ ${S.p==='novis'?`<div class="warn"><b>Not visible</b>Reading list isn't mounted.</div>`:''}
+ <div class="hed"><span>Inference</span></div><div class="inf"><ol><li>Local · Llama 3.1 8B</li><li>App default · Claude Sonnet 5.5</li></ol></div>
+ <div class="hed"><span>Folders</span><button class="link" style="font-size:11px">Add…</button></div>
+ <div class="src"><span>field-notes<span class="p">This folder</span></span><span class="tag ok">Can edit</span></div>
+ <div class="src"><span>reading-list<span class="p">~/Documents/Obsidian/Reading</span></span><span class="tag ${S.p==='novis'?'w':'r'}">${S.p==='novis'?'Not visible':'Read only'}</span></div>
+ <p class="quiet" style="padding:6px 0">To see what's in a folder, open it in Finder.</p></div>`;
+}
+
+function renderPreview(){
+ const key=S.preview;const [r,p]=key.split(/:(.*)/s);const f=findFile(key);const nm=p.split('/').pop();
+ const rc=recent.chat.find(x=>x[0]===p&&r==='0');
+ let body;
+ if(f?.img)body=`<svg viewBox="0 0 300 180" style="width:100%;border-radius:6px;background:var(--bg)"><g font-family="IBM Plex Sans" font-size="10" fill="currentColor">${['Notice','Search','Compare','Decide','Use'].map((s,i)=>`<rect x="${12+i*57}" y="${60-[0,14,26,8,-10][i]}" width="48" height="26" rx="5" fill="var(--accent-dim)" stroke="var(--accent)"/><text x="${36+i*57}" y="${77-[0,14,26,8,-10][i]}" text-anchor="middle">${s}</text>`).join('')}<path d="M36 120 C90 150 150 90 264 130" fill="none" stroke="var(--edit)" stroke-width="2"/></g></svg><p style="font:12px var(--ui);color:var(--faint)">journey-map.png · 1600 × 960</p>`;
+ else if(nm==='synthesis-v2.md')body=`<h3>Synthesis, week 49</h3><p>Fourteen interviews this week. Three themes came up in more than half of them.</p><ul><li><span class="hl">People compare plans in a spreadsheet before they trust our pricing page.</span></li><li><span class="hl">Setup stalls at the bank-link step; six people gave up there.</span></li><li>Reminders feel useful in week one and noisy by week three.</li></ul><p><span class="hl">Open question: does the spreadsheet habit come from distrust or from needing to share with a partner?</span></p>`;
+ else if(nm==='themes.md')body=`<h3>Themes</h3><ul><li>Comparison before commitment (9 of 14)</li><li>Bank-link drop-off (6 of 14)</li><li>Reminder fatigue (8 of 14)</li><li>Shared decisions with a partner (5 of 14)</li></ul>`;
+ else if(nm.endsWith('.csv'))body=`<pre>id,segment,interviewed\nP-201,new,2026-12-01\nP-202,returning,2026-12-01\nP-203,new,2026-12-02</pre>`;
+ else body=`<h3>${esc(nm.replace(/\.md$/,''))}</h3><p>Participant said the first week felt organised, and that they stopped opening reminders once they had a routine.</p><p>Asked about comparing plans, they described a shared spreadsheet with their partner.</p>`;
+ const chg=rc?(rc[1]==='e'?`<div class="chg"><span class="tag e">Edited</span><span>by Marlow in this chat</span><span class="plus">+38</span><span class="minus">−4</span><button class="link" style="margin-left:auto">Show changes</button></div>`:rc[1]==='a'?`<div class="chg"><span class="tag a">Added</span><span>by Marlow in this chat</span></div>`:`<div class="chg"><span class="tag r">Read</span><span>by Marlow in this chat</span></div>`):'';
+ const ro=r==='1';
+ return `<div class="pv" role="dialog" aria-label="Preview ${esc(nm)}"><div class="pvh"><button class="ibtn" id="pvBack" aria-label="Back to files">${I.back}</button><span class="t"><b>${esc(nm)}</b><span>${esc((r==='1'?'Reading list/':'field-notes/')+p)}</span></span></div>${chg}<div class="pvb">${body}</div><div class="pva"><button class="btn pri" data-add="${esc(key)}">Add to chat</button><button class="btn" data-ext="1">Open${f?.img?' in Preview':' in TextEdit'}</button><button class="btn" data-ext="1">Show in Finder</button>${ro?'':''}</div></div>`;
+}
+
+function render(){
+ for(const b of document.querySelectorAll('#vSeg button'))b.classList.toggle('on',b.dataset.v===S.v);
+ for(const b of document.querySelectorAll('#kSeg button'))b.classList.toggle('on',b.dataset.k===S.k);
+ for(const b of document.querySelectorAll('#pSeg button'))b.classList.toggle('on',b.dataset.p===S.p);
+ $('#steps').innerHTML=TOUR.map((t,i)=>`<button class="${S.step===i?'on':''}" data-step="${i}" title="${esc(t[0])}">${i+1}</button>`).join('');
+ $('#cap').innerHTML=S.v==='before'?'<b>Before:</b> the panel as it ships today. Switch to After to take the tour.':`<b>${TOUR[S.step][0]}.</b> ${TOUR[S.step][1]}`;
+ const ch=S.k==='channel';
+ $('#chatTitle').textContent=ch?'#research-sync':'Interview synthesis';
+ $('#chatSub').textContent=ch?'Marlow, Scout · 3 people':'Marlow';
+ $('#railChat').textContent='Interview synthesis';
+ $('#thread').innerHTML=`<div class="msg-u">Pull the main themes from this week's interviews into a synthesis draft, and keep a running themes list.</div>
+ <div class="act">Read 14 files · <button class="fchip" data-open="0:drafts/synthesis-v2.md"><i class="e">Edited</i>synthesis-v2.md</button><button class="fchip" data-open="0:notes/themes.md"><i class="a">Added</i>themes.md</button></div>
+ <div class="msg-a"><p>Three themes showed up in more than half of the fourteen interviews: people compare plans in a spreadsheet before trusting the pricing page, setup stalls at the bank-link step, and reminders turn noisy by week three.</p><p>I rewrote the draft around those and started a themes list with counts, so the next batch can be tallied against it.</p></div>`;
+ const tabs=S.v==='before'?(ch?['room','project']:['session','project']):(ch?['room','project']:['agent','project']);
+ if(!tabs.includes(S.tab))S.tab='project';
+ const names={room:'Room',agent:'Agent',session:'Session',project:'Project'};
+ let html=`<nav class="tabs">${tabs.map(t=>`<button class="tab${S.tab===t?' on':''}" data-tab="${t}">${names[t]}</button>`).join('')}<span class="sp"></span><button class="ibtn" id="closeInsp" aria-label="Hide details">${I.x}</button></nav>`;
+ if(S.tab==='project')html+=S.v==='before'?renderBeforeProject():renderAfterProject();
+ else if(S.tab==='session')html+=`<div class="pane"><div class="ident"><span><span class="nm">Marlow chat</span><span class="pth">One of many chats with Marlow</span></span></div><div><button class="btn">Make channel</button></div></div>`;
+ else if(S.tab==='agent')html+=`<div class="pane"><div class="ident"><span class="glyph" style="background:linear-gradient(135deg,#8b87f8,#4a46a8)">H</span><span><span class="nm">Marlow</span><span class="pth">Built-in agent · edits project files, asks before risky commands</span></span></div><div class="hed"><span>Soul</span></div><p style="font:13.5px/1.6 var(--prose);color:var(--muted);margin:0 0 10px">Plain-spoken, careful with your files, says what it changed.</p><div><button class="btn">Edit soul…</button></div></div>`;
+ else html+=`<div class="pane"><div class="hed"><span>Members</span></div>${['You','Marlow','Scout','Dana R.'].map(n=>`<div class="fr"><span class="ic">●</span><span class="n">${n}</span><span></span></div>`).join('')}<div class="hed"><span>Project</span></div><button class="pill" data-tab="project">Field notes</button></div>`;
+ if(S.v==='after'&&S.tab==='project'&&S.preview)html+=renderPreview();
+ if(S.toast)html+=`<div class="toast">${esc(S.toast)}</div>`;
+ const insp=$('#insp');insp.hidden=!S.open;insp.innerHTML=html;
+ $('#toggleInsp').classList.toggle('on',S.open);
+ $('#cchips').innerHTML=S.chips.map((c,i)=>`<span class="cchip">${I.file.replace('<svg','<svg width="12" height="12"')}${esc(c)}<button data-rm="${i}" aria-label="Remove">${I.x.replace('<svg','<svg width="10" height="10"')}</button></span>`).join('');
+ const q=$('#q');if(q&&S.focusQ){q.focus();q.setSelectionRange(q.value.length,q.value.length)}
+}
+
+let toastT;
+function toast(t){S.toast=t;render();clearTimeout(toastT);toastT=setTimeout(()=>{S.toast='';render()},1600)}
+function go(i){S.step=i;Object.assign(S,{showAll:false,inf:false,tab:'project',open:true},TOUR[i][2]);S.focusQ=false;render()}
+
+document.addEventListener('click',e=>{
+ const t=e.target.closest('button,[data-open],[data-add],[data-ext],[data-rm]');if(!t)return;
+ const d=t.dataset;S.focusQ=false;
+ if(d.v){S.v=d.v;S.preview=null;S.q='';return render()}
+ if(d.k){S.k=d.k;S.tab='project';return render()}
+ if(d.p){S.p=d.p;return render()}
+ if(d.step!=null)return go(+d.step);
+ if(d.tab){S.tab=d.tab;S.preview=null;return render()}
+ if(d.m){S.mode=d.m;S.path=null;S.showAll=false;return render()}
+ if(d.add){e.stopPropagation();const nm=d.add.split('/').pop();if(!S.chips.includes(nm))S.chips.push(nm);return toast(`Added ${nm} to the message`)}
+ if(d.ext){e.stopPropagation();return toast('Opens outside Boundary')}
+ if(d.rm!=null){S.chips.splice(+d.rm,1);return render()}
+ if(d.open){if(S.v==='before'){S.v='after'}S.open=true;S.tab='project';S.preview=d.open;return render()}
+ if(d.dir!=null){const [r,p]=d.dir.split(/:(.*)/s);S.path=[+r,...(p?p.split('/'):[])];S.showAll=false;S.showHidden=false;return render()}
+ if(d.crumb){if(d.crumb==='root')S.path=null;else{const [r,p]=d.crumb.split(/:(.*)/s);S.path=[+r,...(p?p.split('/'):[])]}S.showAll=false;return render()}
+ if(t.id==='showAll'){S.showAll=true;return render()}
+ if(t.id==='hid'){S.showHidden=!S.showHidden;return render()}
+ if(t.id==='inf'){S.inf=!S.inf;return render()}
+ if(t.id==='pvBack'){S.preview=null;return render()}
+ if(t.id==='closeInsp'){S.open=false;return render()}
+ if(t.id==='toggleInsp'){S.open=!S.open;return render()}
+});
+document.addEventListener('keydown',e=>{
+ const r=e.target.closest?.('[data-open]');
+ if(r&&(e.key==='Enter'||e.key===' ')&&e.target===r){e.preventDefault();r.click()}
+ if(e.key==='Escape'&&S.preview){S.preview=null;render()}
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='p'&&S.v==='after'){e.preventDefault();S.open=true;S.tab='project';S.preview=null;S.focusQ=true;render()}
+});
+document.addEventListener('input',e=>{if(e.target.id==='q'){S.q=e.target.value;S.preview=null;S.focusQ=true;render()}});
+render();
+}
+</script>
+</body>
+</html>

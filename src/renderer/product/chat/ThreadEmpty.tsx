@@ -1,5 +1,5 @@
 import React from 'react';
-import type { HermesProjectRecord } from '../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { APP_NAME } from '../../../shared/buildIdentity';
 
 const PROJECT_STARTERS = [

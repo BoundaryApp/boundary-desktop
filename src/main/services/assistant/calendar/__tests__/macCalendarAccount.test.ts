@@ -34,8 +34,11 @@ vi.mock('electron', () => ({
 
 vi.mock('electron-store', () => ({
   default: class {
+    // Like electron-store, defaults fill only the keys the store has no value for.
     constructor(opts: { defaults: Record<string, unknown> }) {
-      Object.assign(h.storeData, structuredClone(opts.defaults));
+      for (const [key, value] of Object.entries(opts.defaults)) {
+        if (!(key in h.storeData)) h.storeData[key] = structuredClone(value);
+      }
     }
     get(key: string) {
       return structuredClone(h.storeData[key]);
@@ -263,6 +266,7 @@ describe('connectMacCalendars', () => {
       keepalive_interval: 15,
       parked_retry_interval: 15,
       trust: 'untrusted',
+      cron_fence: 'fenced',
       headers: { Authorization: `Bearer \${${MAC_TOKEN_ENV}}` },
       tools: { include: [...MAC_READ_TOOLS] },
     });

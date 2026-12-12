@@ -1,6 +1,7 @@
 import type { EmailAccountState } from '../../../shared/types/addons';
 import { ADDON_SLUG_PATTERN } from '../../../shared/utils/slug';
 import { isRecord } from '../../../shared/utils/isRecord';
+import type { EmailStatus } from './emailStatus';
 
 export interface IndexerLog {
   lastPass: { at: string; inScope: number; failed: Record<string, 4 | 5> } | null;
@@ -34,6 +35,8 @@ export interface EmailAccountHealth {
   state: EmailAccountState;
   detail: string | null;
   indexedAt: string | null;
+  /** The account's messages in the index, known only from `run email status`. */
+  messages: number | null;
 }
 
 // `docker compose logs --timestamps --no-log-prefix`: "<RFC 3339 timestamp> <payload>".
@@ -88,7 +91,7 @@ export function parseIndexerLog(text: string): IndexerLog {
   return log;
 }
 
-const WAITING: EmailAccountHealth = { state: 'waiting', detail: null, indexedAt: null };
+const WAITING: EmailAccountHealth = { state: 'waiting', detail: null, indexedAt: null, messages: null };
 
 /** Whether the pass that ended at `end` started after `change`. */
 function startedAfter(end: string, change: AccountChange, log: IndexerLog): boolean {
@@ -104,17 +107,26 @@ function startedAfter(end: string, change: AccountChange, log: IndexerLog): bool
   });
 }
 
+/**
+ * An account's state. With `status` (the stack's `run email status`), the state, counts and skip
+ * reasons come from it and the log only says whether a pass has started since Boundary's last
+ * change: status has no time for a pass where every account failed, so after a change it can't
+ * tell the old failure from a new one. Without `status`, everything comes from the log.
+ */
 export function accountState(
   slug: string,
   host: string,
   change: AccountChange | null,
   log: IndexerLog,
+  status: EmailStatus | null = null,
 ): EmailAccountHealth {
+  if (status) return statusState(slug, host, change, log, status);
+
   const skip = log.skipped[slug];
   if (skip) {
     // A skip line opens a pass, so one printed before the change is about the old settings.
     if (change !== null && Date.parse(change.at) > Date.parse(skip.at)) return WAITING;
-    return { state: 'left_out', detail: skip.reason, indexedAt: null };
+    return { state: 'left_out', detail: skip.reason, indexedAt: null, messages: null };
   }
 
   const pass = log.lastPass;
@@ -122,7 +134,31 @@ export function accountState(
   if (change !== null && !startedAfter(pass.at, change, log)) return WAITING;
 
   const code = pass.failed[slug];
-  if (code === 4) return { state: 'login_refused', detail: null, indexedAt: null };
-  if (code === 5) return { state: 'unreachable', detail: host, indexedAt: null };
-  return { state: 'indexed', detail: null, indexedAt: pass.at };
+  if (code === 4) return { state: 'login_refused', detail: null, indexedAt: null, messages: null };
+  if (code === 5) return { state: 'unreachable', detail: host, indexedAt: null, messages: null };
+  return { state: 'indexed', detail: null, indexedAt: pass.at, messages: null };
+}
+
+function statusState(
+  slug: string,
+  host: string,
+  change: AccountChange | null,
+  log: IndexerLog,
+  status: EmailStatus,
+): EmailAccountHealth {
+  // The stack renders the current settings for each status run, so a skip reason is never stale.
+  const reason = status.skipped[slug];
+  if (reason !== undefined) return { state: 'left_out', detail: reason, indexedAt: null, messages: null };
+
+  if (change !== null) {
+    const end = log.passEnds.at(-1);
+    if (end === undefined || !startedAfter(end, change, log)) return WAITING;
+  }
+
+  const account = status.accounts[slug];
+  if (!account) return WAITING;
+  if (account.failed === 4) return { state: 'login_refused', detail: null, indexedAt: null, messages: null };
+  if (account.failed === 5) return { state: 'unreachable', detail: host, indexedAt: null, messages: null };
+  if (status.lastIndexed === null) return WAITING;
+  return { state: 'indexed', detail: null, indexedAt: status.lastIndexed, messages: account.messages };
 }

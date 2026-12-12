@@ -33,6 +33,7 @@ const account = (extra: Partial<EmailAccount> = {}): EmailAccount => ({
   state: 'indexed',
   detail: null,
   indexedAt: null,
+  messages: null,
   ...extra,
 });
 
@@ -86,7 +87,7 @@ describe('EmailDetail', () => {
     expect(within(old).getByRole('button', { name: 'Change password' }).className).toContain('wb-btn-solid');
     expect(within(work).getByRole('button', { name: 'Change password' }).className).not.toContain('wb-btn-solid');
 
-    expect(within(await row('club')).getByText('Couldn’t reach imap.example.org.')).toBeTruthy();
+    expect(within(await row('club')).getByText('Couldn’t reach imap.example.org, or it stopped answering.')).toBeTruthy();
     expect(screen.getByText(`${(1204).toLocaleString()} messages in the index; last pass 09:05`)).toBeTruthy();
   });
 

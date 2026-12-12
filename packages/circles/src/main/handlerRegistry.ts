@@ -71,6 +71,3 @@ export function createKeyedRegistry<E>(onKeysChange: () => void): KeyedRegistry<
     keys: () => [...byKey.keys()],
   };
 }
-
-/** An error's class name, for a log line that mustn't carry its message. */
-export const errorKind = (error: unknown): string => (error instanceof Error ? error.name : typeof error);

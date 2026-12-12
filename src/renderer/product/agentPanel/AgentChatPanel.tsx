@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import type { AgentProfile, HermesChatThreadSummary, HermesProjectRecord } from '../../../shared/types/hermesChat';
+import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { HermesChatRuntimeProvider } from '../chat/HermesChatRuntimeProvider';
 import { WorkbenchThread } from '../chat/WorkbenchThread';
@@ -9,6 +11,7 @@ import { defaultThreadId, useOpenChatIds } from '../chat/useOpenChatIds';
 import { agentChats, panelChatNow, setPanelChat, usePanelChat } from './agentPanelChat';
 import { Button } from '../../components/ui/button';
 import { NativeSelect } from '../../components/ui/native-select';
+import { errorText } from '../../../shared/utils/errorText';
 import './agentPanel.css';
 
 const noop = (): void => undefined;
@@ -156,7 +159,7 @@ export const AgentChatPanel: React.FC<{
       addThread(result.thread);
       setPanelChat(result.thread.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
     }
   };
 
@@ -218,6 +221,7 @@ export const AgentChatPanel: React.FC<{
             onClearProject={noop}
             onNewProject={noop}
             startedAt={thread?.createdAt ?? null}
+            source={thread?.source ?? null}
             compact={compact}
           />
         </HermesChatRuntimeProvider>

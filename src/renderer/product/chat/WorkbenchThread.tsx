@@ -1,18 +1,21 @@
 import React, { Profiler, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { identitySameChat, type SameChat } from './chatIdentity';
+import { abbreviateHome } from '../../../shared/utils/format';
 import { ComposerPrimitive, ThreadPrimitive } from '@assistant-ui/react';
 import { useAui, useAuiState } from '@assistant-ui/store';
+import type { HermesConversationKind } from '../../../shared/types/hermesChat';
+import type { AgentDraftProposal, AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import type {
-  AgentDraftProposal,
-  AgentProfile,
-  ChannelRecord,
-  HermesConversationKind,
   HermesProjectRecord,
   SessionProjectMark,
-} from '../../../shared/types/hermesChat';
+} from '../../../shared/types/hermesProjectTypes';
+import { isCronSessionSource } from '../../../shared/types/hermesSessionSource';
 import { useSetupOffer } from './setupOffers';
 import { ProjectPicker } from './ProjectPicker';
 import { useOwnerDocument, useOwnerWindow } from '../../components/ui/ownerDocument';
 import { InferenceChip } from './InferenceChip';
+import { HostAccessChip } from './HostAccessChip';
 import { projectInferenceKey } from './projectInferenceKey';
 import {
   BranchContext,
@@ -29,7 +32,7 @@ import {
   RewindAllowedContext,
 } from './MessageActions';
 import { HtmlPreviewSheet } from './HtmlPreviewSheet';
-import { projectRelativePath } from '../../../shared/hermesToolPaths';
+import { projectContainerPaths, projectRelativePath } from '../../../shared/hermesToolPaths';
 import { FinishedTasksNote, TaskCardsContext } from './TaskCards';
 import { BackgroundTurnNote, TurnNoteContext } from './TurnNotes';
 import { parseMemberMentions } from '../../../shared/hermesMentions';
@@ -38,7 +41,7 @@ import { type DmTab } from './MentionsPane';
 import { DmContextChip, DmFindBar, DmHorizonContext, DmLogHead } from './DmThreadTools';
 import { horizonLabel, horizonPlacement } from './dmHorizon';
 import { withQuote } from '../../../shared/markdownText';
-import { displayHostPath, formatPhaseLine, sharedFallbackMarkText } from './chatTelemetryFormat';
+import { formatPhaseLine, sharedFallbackMarkText } from './chatTelemetryFormat';
 import { ContextMeter } from './ContextMeter';
 import { ThreadEmpty } from './ThreadEmpty';
 import { RunButton } from './RunButton';
@@ -50,7 +53,13 @@ import { projectMarkText } from './projectMove';
 import { ProjectGlyph } from './ProjectGlyph';
 import { onReactRender } from '../../debug/lagProbe';
 import { formatInferenceChipTitle, inferenceMarkLabel } from '../../../shared/inferenceDisplay';
-import { AssistantMessageContext, type AssistantMessageContextValue, MESSAGE_COMPONENTS } from './ThreadMessages';
+import {
+  AssistantMessageContext,
+  type AssistantMessageContextValue,
+  MESSAGE_COMPONENTS,
+  type SoulDraftApply,
+  type SoulDraftApplyResult,
+} from './ThreadMessages';
 import { LiveTurnView } from './LiveTurnView';
 import { HeldTurnLine, type ChatLink } from './HeldTurnLine';
 import {
@@ -59,7 +68,11 @@ import {
   placeTranscriptMarks,
   TranscriptMarksAtEnd,
   TranscriptMarksContext,
+  type TranscriptMark,
 } from './TranscriptMarks';
+import { TurnChangesLine } from './TurnChangesLine';
+import { turnLineTime, useHostChanges } from './useHostChanges';
+import { messageTimeMs } from './messageMeta';
 import { ThreadHead } from './ThreadHead';
 import {
   poolMoveMarks,
@@ -78,6 +91,11 @@ import { useOnChatSwitch } from './useOnChatSwitch';
 import { findRunningTurn, isOwnedRunningTurn, useRunningTurns } from './runningTurns';
 import { useChatInterrupts } from './useChatInterrupts';
 import { useMentionMenu } from './useMentionMenu';
+import { ComposerFileChips } from './ComposerFileChips';
+import { ComposerZoneLine } from './ComposerZoneLine';
+import { CrossingRow } from './CrossingLine';
+import { useFallbackCrossing } from './useWordsZones';
+import { withFileReference } from './fileReferences';
 import { useCommandMenu } from './useCommandMenu';
 import { CommandMenu } from './CommandMenu';
 import { KeptVoiceChip, MessageVoiceChip } from './WritingVoiceChips';
@@ -92,6 +110,7 @@ import { Button } from '../../components/ui/button';
 import { Switch } from '../../components/ui/switch';
 import { Tabs, TabsContent } from '../../components/ui/tabs';
 import type { PatchProjectInference } from './useProjects';
+import { chatFilesOf, type ChatFiles } from './chatFiles';
 
 export interface BranchedFrom {
   parentTitle: string;
@@ -111,7 +130,7 @@ export const STOP_GUARD_MS = 350;
 interface WorkbenchThreadProps {
   sessionId: string | null;
   /** Whether two ids name the same chat (a runtime id and its stored id). */
-  sameChat?: (a: string, b: string) => boolean;
+  sameChat?: SameChat;
   threadTitle: string;
   agent?: AgentProfile | null;
   /** Hermes chat, DM, side chat or channel (ADR 0023). Omitted reads as a DM. */
@@ -147,6 +166,8 @@ interface WorkbenchThreadProps {
   onDeleteChat?: () => void;
   /** When the conversation started, for the header's "started …" / "since …". */
   startedAt?: string | null;
+  /** The gateway session's source; a `cron` session is read-only (CR 0033). */
+  source?: string | null;
   /** Hermes chats: New chat (⌘N) in the header. */
   onNewChat?: () => void;
   /** Side chats: open the agent's one ongoing DM. */
@@ -179,18 +200,26 @@ interface WorkbenchThreadProps {
   onSelectProject: (projectId: string) => void;
   onClearProject: () => void;
   onNewProject: () => void;
-  onCreateAgentFromDraft?: (payload: {
-    displayName: string;
-    handle: string;
-    role: string;
-  }) => void;
+  onCreateAgentFromDraft?: (payload: AgentDraftProposal) => void;
   onEditAgentDraft?: (payload: AgentDraftProposal) => void;
+  /** Writes a soul-draft card's soul (ADR 0075 §6); with onReviewSoulDraft, gates the card. */
+  onApplySoulDraft?: (payload: SoulDraftApply) => Promise<SoulDraftApplyResult>;
+  onReviewSoulDraft?: (slug: string, soul: string) => void;
   /** Share a message to a Circle; absent when the user is in no Circle (ADR 0042 §9). */
   onShareToCircle?: (share: { text: string; role: 'user' | 'assistant'; model?: string }) => void;
   /** Sends a reply to the inspector's Check tab; absent where no inspector shows it. */
   onCheckReply?: (check: { messageId: string; markdown: string; source: string }) => void;
   /** Sends a project file the agent wrote to the inspector's Check tab. */
   onCheckProjectFile?: (projectId: string, relativePath: string) => void;
+  /** A Files line name opens the file's preview in the Project tab (ADR 0078 §7). */
+  onOpenProjectFile?: (relativePath: string) => void;
+  /** A main-folder file to add to the composer (Add to chat, ADR 0078 §6); each `seq` once. */
+  composerInsert?: { relPath: string; seq: number } | null;
+  /**
+   * The files this chat's write tools touched, for the Project tab's Recent view (ADR 0078 §3),
+   * which sits outside the chat runtime. Null when the thread goes or has no project.
+   */
+  onChatFilesChange?: (files: ChatFiles | null) => void;
   /** Saves the chat's project pin (Allow level B) and updates the project list. */
   patchInference?: PatchProjectInference;
   /**
@@ -234,7 +263,7 @@ const DmTabsFrame: React.FC<{
 
 export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   sessionId,
-  sameChat,
+  sameChat = identitySameChat,
   resolveChat,
   threadTitle,
   agent = null,
@@ -257,6 +286,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   onDeleteChannel,
   onDeleteChat,
   startedAt = null,
+  source = null,
   onNewChat,
   onOpenAgentDm,
   onOpenTask,
@@ -277,9 +307,14 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   onNewProject,
   onCreateAgentFromDraft,
   onEditAgentDraft,
+  onApplySoulDraft,
+  onReviewSoulDraft,
   onShareToCircle,
   onCheckReply,
   onCheckProjectFile,
+  onOpenProjectFile,
+  composerInsert = null,
+  onChatFilesChange,
   patchInference,
 }) => {
   // Read when Share is pressed, so the reply carries the model the chip shows then.
@@ -347,7 +382,31 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   }, [isDm, ownerWindow]);
   const threadMessages = useAuiState((s) => s.thread.messages);
   const hasMessages = threadMessages.length > 0;
-  const containerPath = activeProject?.containerPath;
+  // Old transcripts name a moved project's old /opt/projects path (ADR 0080 §9).
+  const currentContainerPath = activeProject?.containerPath;
+  const legacyContainerPath = activeProject?.legacyContainerPath;
+  const containerPath = useMemo(
+    () =>
+      currentContainerPath
+        ? projectContainerPaths({ containerPath: currentContainerPath, legacyContainerPath })
+        : null,
+    [currentContainerPath, legacyContainerPath]
+  );
+  const chatFilesKey = useMemo(
+    () => chatFilesOf(threadMessages, containerPath).join('\n'),
+    [threadMessages, containerPath]
+  );
+  const chatFilesRef = useRef(onChatFilesChange);
+  chatFilesRef.current = onChatFilesChange;
+  const chatProjectId = activeProject?.id ?? null;
+  useEffect(() => {
+    chatFilesRef.current?.(
+      chatProjectId
+        ? { sessionId, projectId: chatProjectId, relPaths: chatFilesKey ? chatFilesKey.split('\n') : [] }
+        : null
+    );
+  }, [sessionId, chatProjectId, chatFilesKey]);
+  useEffect(() => () => chatFilesRef.current?.(null), []);
   const live = useLiveTurn({ sessionId, sameChat, containerPath, isDm, hasMessages });
   const { phase, phaseEvent, usage, livePhase } = live;
   const closeFind = useCallback(() => {
@@ -408,13 +467,14 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
       onNotice: setNotice,
       onCheckFile: onCheckProjectFile,
       onPreview: setPreviewPath,
+      onOpenFile: onOpenProjectFile,
     }),
-    [activeProject, onCheckProjectFile]
+    [activeProject, onCheckProjectFile, onOpenProjectFile]
   );
   // Reveal only for a page inside the bound project's folder, on a host that can see it.
   const hostFolders = useStackCapability('hostFolders');
   const previewRelative = previewPath
-    ? projectRelativePath(previewPath, activeProject?.containerPath)
+    ? projectRelativePath(previewPath, containerPath)
     : null;
   const revealPreview =
     hostFolders && activeProject && previewRelative
@@ -480,6 +540,15 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
       aui.composer.send();
     }
   }, [aui, armSendVoice, draftKey]);
+
+  // Add to chat: each request lands once. One made before this thread mounted belongs to the
+  // chat that was open then.
+  const insertSeqRef = useRef(composerInsert?.seq ?? null);
+  useEffect(() => {
+    if (!composerInsert || composerInsert.seq === insertSeqRef.current) return;
+    insertSeqRef.current = composerInsert.seq;
+    aui.composer.setText(withFileReference(aui.composer.getState().text, composerInsert.relPath));
+  }, [aui, composerInsert]);
 
   // Open in #room: once the transcript is in, bring your message into view and mark it.
   // Matched by text, newest first; if it is not found the log stays at the bottom.
@@ -587,10 +656,12 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
 
   const gate = composerGate(
     composerBlockFor({
+      cron: isCronSessionSource(source),
       connecting,
       restarting: phase === 'restarting',
       credential: Boolean(credentialRequest),
       approval: Boolean(approval),
+      question: Boolean(interrupts.clarifyRequest),
       offline: offlinePrompt,
       private: inference.privateRefused,
     })
@@ -611,11 +682,20 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   );
   // The parent passes fresh callbacks each render; route them through refs so
   // the message context (and every rendered message) stays put.
-  const draftHandlersRef = useRef({ onCreateAgentFromDraft, onEditAgentDraft });
-  draftHandlersRef.current = { onCreateAgentFromDraft, onEditAgentDraft };
+  const draftHandlersRef = useRef({ onCreateAgentFromDraft, onEditAgentDraft, onApplySoulDraft, onReviewSoulDraft });
+  draftHandlersRef.current = { onCreateAgentFromDraft, onEditAgentDraft, onApplySoulDraft, onReviewSoulDraft };
   const onCreateDraft = useCallback(
-    (payload: { displayName: string; handle: string; role: string }) =>
-      draftHandlersRef.current.onCreateAgentFromDraft?.(payload),
+    (payload: AgentDraftProposal) => draftHandlersRef.current.onCreateAgentFromDraft?.(payload),
+    []
+  );
+  const hasSoulHandlers = Boolean(onApplySoulDraft && onReviewSoulDraft);
+  const applySoulDraft = useCallback(
+    async (payload: SoulDraftApply): Promise<SoulDraftApplyResult> =>
+      (await draftHandlersRef.current.onApplySoulDraft?.(payload)) ?? 'failed',
+    []
+  );
+  const reviewSoulDraft = useCallback(
+    (slug: string, soul: string) => draftHandlersRef.current.onReviewSoulDraft?.(slug, soul),
     []
   );
   const onEditDraft = useCallback(
@@ -629,18 +709,32 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
       speakerName,
       agents,
       inRoom: isChannel,
+      conversationAgent: isChannel ? null : agent,
       dismissedDrafts,
       onDismissDraft,
       onCreateDraft,
       onEditDraft,
+      ...(hasSoulHandlers ? { onApplySoulDraft: applySoulDraft, onReviewSoulDraft: reviewSoulDraft } : {}),
     }),
-    [speakerName, agents, isChannel, dismissedDrafts, onDismissDraft, onCreateDraft, onEditDraft]
+    [
+      speakerName,
+      agents,
+      agent,
+      isChannel,
+      dismissedDrafts,
+      onDismissDraft,
+      onCreateDraft,
+      onEditDraft,
+      hasSoulHandlers,
+      applySoulDraft,
+      reviewSoulDraft,
+    ]
   );
 
   const taskCards = useMemo(
     () => ({
       sessionId,
-      sameChat: sameChat ?? ((a: string, b: string) => a === b),
+      sameChat,
       agents,
       onOpenTask,
     }),
@@ -740,13 +834,14 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
     [aui, armSendVoice, handleCommandKeyDown, handleMentionKeyDown, handleRunQueueKeyDown, prepareSend]
   );
 
-  const { respondApproval, respondCredential } = interrupts;
+  const { respondApproval, respondCredential, respondClarify, clarifyRequest } = interrupts;
   const stopRun = useCallback(() => {
     // A double-click on Send must not land its second click as Stop.
     if (Date.now() - runStartedAtRef.current < STOP_GUARD_MS) return;
     pauseQueue();
     if (approval?.choices.includes('deny')) void respondApproval('deny');
     if (credentialRequest) void respondCredential({});
+    if (clarifyRequest) void respondClarify(undefined);
     if (backgroundRequestId) {
       void window.electronAPI.hermesChat.cancelChat({
         requestId: backgroundRequestId,
@@ -756,7 +851,17 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
       aui.thread.cancelRun();
     }
     setAnnouncement('Response stopped');
-  }, [approval, aui, backgroundRequestId, credentialRequest, pauseQueue, respondApproval, respondCredential]);
+  }, [
+    approval,
+    aui,
+    backgroundRequestId,
+    clarifyRequest,
+    credentialRequest,
+    pauseQueue,
+    respondApproval,
+    respondClarify,
+    respondCredential,
+  ]);
 
   const sendFromButton = useCallback(() => {
     if (!prepareSend()) return;
@@ -829,6 +934,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   const contextBudget = isDm ? live.historyWindow?.budget ?? null : null;
 
   const { inferenceMarks, poolTurns, turnWindows } = inference;
+  const fallbackCrossing = useFallbackCrossing(inference.resolved, poolTurns);
   const messageTimes = useAuiState((s) => messageTimesKey(s.thread.messages));
   const replyTimes = useAuiState((s) => replyTimesKey(s.thread.messages));
   const { state: confidential } = useConfidentialState();
@@ -847,29 +953,75 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
     }
     return lines;
   }, [poolOwners, confidential]);
+  // Host changes (host access phase 2): one Undo line per turn, after that turn's last reply.
+  const hostChanges = useHostChanges(sessionId);
+  const turnTimes = useMemo(
+    () =>
+      threadMessages.flatMap((message) => {
+        const ms = messageTimeMs(message);
+        return ms == null ? [] : [{ role: message.role, ms }];
+      }),
+    [threadMessages]
+  );
+  // This screen streams a turn, or the chat has one this screen doesn't stream (another window,
+  // a background turn): no line for the turn in flight.
+  const turnInFlight = running || chatTurn != null;
+  const changeMarks = useMemo<TranscriptMark[]>(
+    () =>
+      hostChanges.turns.flatMap((turn) => {
+        const at = turnLineTime(turn, turnTimes, turnInFlight);
+        if (!at) return [];
+        return [
+          {
+            id: `host-changes-${turn.turnKey}`,
+            at,
+            text: '',
+            className: 'wb-switch-mark wb-changes-mark',
+            node: (
+              <TurnChangesLine turn={turn} onUndo={(force) => hostChanges.undoTurn(turn.turnKey, force)} />
+            ),
+          },
+        ];
+      }),
+    [hostChanges, turnTimes, turnInFlight]
+  );
   const placedMarks = useMemo(
     () =>
       placeTranscriptMarks(
         [
+          ...changeMarks,
           ...projectMarks.map((mark) => ({
             id: mark.id,
             at: mark.at,
             text: projectMarkText(mark, projects, agentName),
             className: 'wb-switch-mark wb-project-mark',
           })),
-          ...inferenceMarks.map((mark) => ({
-            id: mark.id,
-            at: mark.at,
-            text:
-              mark.kind === 'recovered'
-                ? `Back on ${inferenceMarkLabel(mark)}`
-                : mark.provider === 'peer'
-                  ? sharedFallbackMarkText(mark)
-                  : mark.kind === 'fell-back'
-                    ? `Using ${formatInferenceChipTitle(mark.provider, mark.modelId)} from here, a fallback`
-                    : `Switched to ${formatInferenceChipTitle(mark.provider, mark.modelId)}`,
-            className: `wb-switch-mark wb-model-mark${mark.kind === 'fell-back' ? ' is-fallback' : ''}`,
-          })),
+          ...inferenceMarks.map((mark): TranscriptMark => {
+            // A fallback into a lower zone is a crossing, not a warning (study decisions 2 and 7).
+            const crossing = fallbackCrossing(mark);
+            if (crossing) {
+              return {
+                id: mark.id,
+                at: mark.at,
+                text: crossing.text,
+                className: 'wb-crossing-mark',
+                node: <CrossingRow zone={crossing.zone} text={crossing.text} />,
+              };
+            }
+            return {
+              id: mark.id,
+              at: mark.at,
+              text:
+                mark.kind === 'recovered'
+                  ? `Back on ${inferenceMarkLabel(mark)}`
+                  : mark.provider === 'peer'
+                    ? sharedFallbackMarkText(mark)
+                    : mark.kind === 'fell-back'
+                      ? `Using ${formatInferenceChipTitle(mark.provider, mark.modelId)} from here, a fallback`
+                      : `Switched to ${formatInferenceChipTitle(mark.provider, mark.modelId)}`,
+              className: `wb-switch-mark wb-model-mark${mark.kind === 'fell-back' ? ' is-fallback' : ''}`,
+            };
+          }),
           ...chatVoice.marks.map((mark) => ({
             id: mark.id,
             at: mark.at,
@@ -882,7 +1034,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
         ],
         messageTimes
       ),
-    [projectMarks, inferenceMarks, chatVoice.marks, projects, agentName, messageTimes]
+    [changeMarks, projectMarks, inferenceMarks, fallbackCrossing, chatVoice.marks, projects, agentName, messageTimes]
   );
   const transcriptMarks = useMemo(
     () =>
@@ -897,6 +1049,8 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
     <ThreadPrimitive.Root
       className="relative flex h-full min-h-0 flex-col"
       onKeyDown={onPaneKeyDown}
+      // The open chat's id, for test runs to check which chat they act on. Nothing else.
+      data-chat={sessionId ?? undefined}
     >
       <DmTabsFrame
         tabs={!compact && isDm ? dmTabs : null}
@@ -1024,6 +1178,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
         onFollowUp={sendNow}
         onOpenInWindow={compact?.onOpenInWindow}
         openInWindowLabel={compact?.openLabel}
+        askerName={speakerName}
       />
 
       <div
@@ -1120,6 +1275,13 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
               </div>
             ) : null}
             <QueueChips {...runQueue.chips} />
+            <ComposerZoneLine
+              sessionId={sessionId}
+              resolved={inference.resolved}
+              poolTurns={inference.poolTurns}
+              toolsEnabled={toolsEnabled}
+            />
+            <ComposerFileChips />
             <div className="wb-input-box">
               {runQueue.menuIndex !== null ? (
                 <BusySendMenu
@@ -1183,7 +1345,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
                   {activeProject ? (
                     <>
                       <b>{activeProject.name}</b>
-                      <span className="mono">{displayHostPath(activeProject.hostPath)}</span>
+                      <span className="mono">{abbreviateHome(activeProject.hostPath)}</span>
                     </>
                   ) : (
                     'No project'
@@ -1212,6 +1374,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
                 poolTurns={inference.poolTurns}
                 refresh={inference.refresh}
               />
+              <HostAccessChip />
               {chatVoice.voiceId && chatVoice.voiceName ? (
                 <KeptVoiceChip
                   name={chatVoice.voiceName}

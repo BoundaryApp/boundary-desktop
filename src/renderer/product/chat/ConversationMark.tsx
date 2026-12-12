@@ -1,8 +1,9 @@
 import React from 'react';
-import type { AgentProfile, HermesConversationKind } from '../../../shared/types/hermesChat';
+import type { HermesConversationKind } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import { rendererExperiments } from '../../experiments';
 import { AgentFace } from './AgentFaceMark';
-import { agentGlyph, agentGlyphColor } from './chatTelemetryFormat';
+import { agentGlyph, agentGlyphColor } from './glyphs';
 
 /** 14 in section heads, 18 in rows, 24 in headers (ADR 0023). */
 export type ConversationMarkSize = 14 | 18 | 24;

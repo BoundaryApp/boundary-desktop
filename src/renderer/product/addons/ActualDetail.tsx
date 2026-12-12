@@ -4,7 +4,7 @@ import { NativeSelect } from '../../components/ui/native-select';
 import { Callout } from '../../components/ui/alert';
 import { Pill } from '../../components/ui/badge';
 import {
-  isActualFailure,
+  isAddonScriptFailure,
   type ActualAccess,
   type ActualBudget,
   type AddonId,
@@ -21,6 +21,7 @@ import {
   ToolsAndUpdates,
   WhatItRuns,
 } from './AddonDetailParts';
+import { hostOf } from '../../../shared/utils/endpointUrl';
 import { callIpc, useAddonActions, useRefreshOnOpen } from './addonPageActions';
 import { Panel } from './AddonPanel';
 import { StoppedAddonCallout } from './AddonStoppedAlert';
@@ -28,7 +29,6 @@ import {
   budgetName,
   canSignInAgain,
   connectErrorText,
-  hostOf,
   needsAttention,
   openActual,
   refreshActual,
@@ -36,6 +36,8 @@ import {
   useActualOverview,
 } from './useActual';
 import { startAddonInstall, useAddonInstall, useAddonListing } from './useAddons';
+import { AddonFromYourCircles, SharedWithCircles, shareWordsOf, type ShareWords } from './SharedServices';
+import { serviceIdOf } from '@boundary/circles/shared';
 
 // Actual Budget's page (spec decisions 18–24): one row per connected budget under the name agents
 // use, Get for this Mac's server and Connect a budget for one the person already runs. Rows come
@@ -50,7 +52,9 @@ const BudgetRow: React.FC<{
   onDisconnect(): void;
   onAccess(access: ActualAccess): void;
   onMessage(line: string | null): void;
-}> = ({ budget, busy, onSignInAgain, onDisconnect, onAccess, onMessage }) => {
+  /** Set while the stack can share budgets (ADR 0076). */
+  words: ShareWords | null;
+}> = ({ budget, busy, onSignInAgain, onDisconnect, onAccess, onMessage, words }) => {
   const message = stateMessage(budget);
   const attention = needsAttention(budget);
   return (
@@ -104,6 +108,15 @@ const BudgetRow: React.FC<{
           Disconnect
         </Button>
       </div>
+      {words ? (
+        <SharedWithCircles
+          className="flex flex-col items-start gap-1.5 text-xs text-fg-muted"
+          service={serviceIdOf(words.addon, budget.slug)}
+          words={words}
+          workspace={budgetName(budget)}
+          ownAccess={budget.access}
+        />
+      ) : null}
     </li>
   );
 };
@@ -128,6 +141,7 @@ export const ActualDetail: React.FC<{
 
   if (!listing) return null;
   const { entry, fit } = listing;
+  const words = shareWordsOf(entry);
   const budgets = overview?.budgets ?? [];
   const local = budgets.filter((b) => b.local);
   const remote = budgets.filter((b) => !b.local);
@@ -161,7 +175,7 @@ export const ActualDetail: React.FC<{
         'Couldn’t disconnect the budget.',
       );
       if (typeof reply === 'string') return reply;
-      return isActualFailure(reply.result)
+      return isAddonScriptFailure(reply.result)
         ? `Couldn’t disconnect ${budgetName(budget)} (${reply.result.error}).`
         : null;
     });
@@ -173,7 +187,7 @@ export const ActualDetail: React.FC<{
         'Couldn’t change the access.',
       );
       if (typeof reply === 'string') return reply;
-      if (isActualFailure(reply.result)) return connectErrorText(reply.result.error, budget.slug, budget.server);
+      if (isAddonScriptFailure(reply.result)) return connectErrorText(reply.result.error, budget.slug, budget.server);
       setNote(`${budgetName(budget)}: ${ACCESS_LABEL[access]}. Chats you start after this get the change.`);
       return null;
     });
@@ -263,6 +277,7 @@ export const ActualDetail: React.FC<{
                     onDisconnect={() => setDialog({ kind: 'disconnect', budget })}
                     onAccess={(access) => void setAccess(budget, access)}
                     onMessage={setError}
+                    words={words}
                   />
                 ))}
               </ul>
@@ -330,6 +345,7 @@ export const ActualDetail: React.FC<{
             </AddonSwitchPanel>
           ) : null}
           {!serverSetUp && !running ? <FitOrStackDown listing={listing} down={down} /> : null}
+          {words ? <AddonFromYourCircles words={words} /> : null}
         </div>
         <div className="flex flex-col gap-4">
           {serverSetUp || !remote.length ? (

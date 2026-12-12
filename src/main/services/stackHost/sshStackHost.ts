@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { SOVEREIGN_AGENT_STACK_VERSION } from '../../../shared/assistantStackConstants';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { SSH_STACK_CAPABILITIES } from '../../../shared/stackCapabilities';
+import { SSH_STACK_CAPABILITIES, STACK_ENGINE_KINDS, type StackEngineKind } from '../../../shared/stackCapabilities';
 import { isRecord } from '../../../shared/utils/isRecord';
 import type { AssistantStackPortKey } from '../../../shared/types/assistantStack';
 import { parseEnv } from '../assistant/stackEnv';
@@ -52,6 +52,8 @@ export interface StackStatus {
   project: string;
   /** False when the container engine didn't answer; states are then `unknown`. */
   engine: boolean;
+  /** `host.engine_kind` (CR 0047 R2, stack v0.3.20); `unknown` from an older stack. */
+  engineKind: StackEngineKind;
   services: { name: string; state: string; health?: string; ports: StackStatusPort[] }[];
 }
 
@@ -184,6 +186,11 @@ function lastJsonObject(lines: string[]): Record<string, unknown> | null {
   return null;
 }
 
+function readEngineKind(host: unknown): StackEngineKind {
+  const kind = isRecord(host) ? host.engine_kind : undefined;
+  return STACK_ENGINE_KINDS.find((k) => k === kind) ?? 'unknown';
+}
+
 /** Checks `status.sh --json`'s output against the shape `stack_status.py` builds. */
 export function parseStackStatus(lines: string[]): StackStatus | null {
   const raw = lastJsonObject(lines);
@@ -212,6 +219,7 @@ export function parseStackStatus(lines: string[]): StackStatus | null {
     version: raw.version,
     project: typeof raw.project === 'string' ? raw.project : '',
     engine: raw.engine === true,
+    engineKind: readEngineKind(raw.host),
     services,
   };
 }

@@ -36,7 +36,7 @@ function setup(current: StackHostLocation | null, phase: AssistantStackLifecycle
 describe('switchStackLocation', () => {
   it('stops the local stack and engine before storing, then starts and reloads', async () => {
     const { deps, order } = setup({ kind: 'local' });
-    expect(await switchStackLocation(remote, deps)).toEqual({ ok: true });
+    expect(await switchStackLocation(remote, deps)).toEqual({ success: true });
     expect(order).toEqual(['stop stack', 'stop engine', 'store ssh', 'close host', 'start', 'reload']);
     expect(deps.store).toHaveBeenCalledWith(remote);
   });
@@ -45,7 +45,7 @@ describe('switchStackLocation', () => {
     const { deps } = setup({ kind: 'local' });
     deps.stopLocalStack = vi.fn(async () => ({ success: false, error: 'compose stop failed' }));
     expect(await switchStackLocation(remote, deps)).toEqual({
-      ok: false,
+      success: false,
       error: "Couldn't stop the agent stack on this computer: compose stop failed",
     });
     expect(deps.store).not.toHaveBeenCalled();
@@ -57,7 +57,7 @@ describe('switchStackLocation', () => {
     deps.stopEngine = vi.fn(async () => {
       throw new Error('podman machine stop failed');
     });
-    expect(await switchStackLocation(remote, deps)).toMatchObject({ ok: false });
+    expect(await switchStackLocation(remote, deps)).toMatchObject({ success: false });
     expect(deps.store).not.toHaveBeenCalled();
   });
 
@@ -74,7 +74,7 @@ describe('switchStackLocation', () => {
     const { deps } = setup({ kind: 'local' });
     deps.fixedByEnv = () => true;
     expect(await switchStackLocation(remote, deps)).toEqual({
-      ok: false,
+      success: false,
       error: 'BOUNDARY_ASSISTANT_ROOT names the stack folder, so the location can’t change here.',
     });
     expect(deps.stopLocalStack).not.toHaveBeenCalled();
@@ -84,7 +84,7 @@ describe('switchStackLocation', () => {
     const { deps } = setup({ kind: 'local' });
     deps.installRunning = () => true;
     expect(await switchStackLocation(remote, deps)).toEqual({
-      ok: false,
+      success: false,
       error: 'An install is running. Switch when it finishes.',
     });
     expect(deps.stopLocalStack).not.toHaveBeenCalled();
@@ -93,7 +93,7 @@ describe('switchStackLocation', () => {
   it('refuses while the stack is starting', async () => {
     const { deps } = setup({ kind: 'local' }, 'starting');
     expect(await switchStackLocation(remote, deps)).toEqual({
-      ok: false,
+      success: false,
       error: 'The agent stack is starting. Switch when it has finished.',
     });
     expect(deps.stopLocalStack).not.toHaveBeenCalled();
@@ -102,7 +102,7 @@ describe('switchStackLocation', () => {
   it('refuses a target that is not a valid location', async () => {
     const { deps } = setup({ kind: 'local' });
     const target = { ...remote, host: '' } as StackHostLocation;
-    expect(await switchStackLocation(target, deps)).toEqual({ ok: false, error: 'The stored stack location has no host.' });
+    expect(await switchStackLocation(target, deps)).toEqual({ success: false, error: 'The stored stack location has no host.' });
     expect(deps.stopLocalStack).not.toHaveBeenCalled();
   });
 
@@ -110,26 +110,26 @@ describe('switchStackLocation', () => {
     'switches from a %s local stack without stopping it, still stopping an engine it started',
     async (phase) => {
       const { deps, order } = setup({ kind: 'local' }, phase);
-      expect(await switchStackLocation(remote, deps)).toEqual({ ok: true });
+      expect(await switchStackLocation(remote, deps)).toEqual({ success: true });
       expect(order).toEqual(['stop engine', 'store ssh', 'close host', 'start', 'reload']);
     }
   );
 
   it('skips the local stop between two remote hosts', async () => {
     const { deps, order } = setup({ ...remote, host: 'nas.local' });
-    expect(await switchStackLocation(remote, deps)).toEqual({ ok: true });
+    expect(await switchStackLocation(remote, deps)).toEqual({ success: true });
     expect(order).toEqual(['store ssh', 'close host', 'start', 'reload']);
   });
 
   it('treats a stored location that does not parse as remote: nothing local runs', async () => {
     const { deps, order } = setup(null);
-    expect(await switchStackLocation(remote, deps)).toEqual({ ok: true });
+    expect(await switchStackLocation(remote, deps)).toEqual({ success: true });
     expect(order).toEqual(['store ssh', 'close host', 'start', 'reload']);
   });
 
   it('switches back to this computer without stopping anything', async () => {
     const { deps, order } = setup(remote);
-    expect(await switchStackLocation({ kind: 'local' }, deps)).toEqual({ ok: true });
+    expect(await switchStackLocation({ kind: 'local' }, deps)).toEqual({ success: true });
     expect(order).toEqual(['store local', 'close host', 'start', 'reload']);
   });
 
@@ -137,7 +137,7 @@ describe('switchStackLocation', () => {
     const { deps } = setup({ kind: 'local' });
     const { hostKeyFingerprint: _, ...unconfirmed } = remote;
     expect(await switchStackLocation(unconfirmed, deps)).toEqual({
-      ok: false,
+      success: false,
       error: "homeserver.local's host key hasn't been confirmed. Check the connection first.",
     });
     expect(deps.stopLocalStack).not.toHaveBeenCalled();
@@ -148,8 +148,8 @@ describe('switchStackLocation', () => {
     let release!: () => void;
     deps.stopLocalStack = vi.fn(() => new Promise<{ success: boolean }>((r) => (release = () => r({ success: true }))));
     const first = switchStackLocation(remote, deps);
-    expect(await switchStackLocation(remote, deps)).toEqual({ ok: false, error: 'A switch is already under way.' });
+    expect(await switchStackLocation(remote, deps)).toEqual({ success: false, error: 'A switch is already under way.' });
     release();
-    expect(await first).toEqual({ ok: true });
+    expect(await first).toEqual({ success: true });
   });
 });

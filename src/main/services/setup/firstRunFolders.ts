@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { dialog } from 'electron';
 import type {
   ApplyFirstRunFoldersResult,
   FirstRunFolder,
@@ -17,7 +16,7 @@ import {
   stageHostFolderHermesProjects,
 } from '../assistant/hermes/hermesProjects';
 import { displayHostPath } from '../assistant/hermes/hermesProjectsOverlay';
-import { dialogStartFolder, rememberDialogPick } from '../dialogFolders';
+import { pickPaths } from '../openDialog';
 import {
   getSetupProgress,
   recordOptionalStepOutcome,
@@ -41,17 +40,13 @@ export function judgeFirstRunFolder(hostPath: string): FirstRunFolderPick {
 }
 
 export async function pickFirstRunFolders(): Promise<PickFirstRunFoldersResult> {
-  const picked = await dialog.showOpenDialog({
+  const picked = await pickPaths(null, {
     properties: ['openDirectory', 'multiSelections', 'createDirectory'],
     title: 'Choose folders',
     message: 'Choose folders for your assistant to work in',
-    defaultPath: dialogStartFolder(),
   });
-  if (picked.canceled || picked.filePaths.length === 0) {
-    return { canceled: true, folders: [] };
-  }
-  rememberDialogPick(picked.filePaths[0]);
-  return { folders: picked.filePaths.map(judgeFirstRunFolder) };
+  if (!picked) return { canceled: true, folders: [] };
+  return { folders: picked.map(judgeFirstRunFolder) };
 }
 
 function failure(error: string): SaveFirstRunFoldersResult {

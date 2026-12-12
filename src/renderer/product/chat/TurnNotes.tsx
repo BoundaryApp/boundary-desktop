@@ -1,11 +1,12 @@
 import { openInference } from '../inference/inferenceNavigation';
+import type { SameChat } from './chatIdentity';
 import React, { createContext, useContext } from 'react';
 import { useAui, useAuiState } from '@assistant-ui/store';
 import type { HermesNoReply, HermesNoReplyReason } from '../../../shared/types/hermesChat';
 import { useHistoryRefreshing } from './HermesChatRuntimeProvider';
 import { RetryIcon, useCanRewind, useReplyEnding } from './MessageActions';
 import { findRunningTurn, useRunningTurns } from './runningTurns';
-import { formatElapsed, useNowSeconds } from './kanbanActivity';
+import { formatElapsed, useNowSeconds } from '../../lib/time';
 import { WorkingDot } from './WorkingDot';
 import { useMessageCustom } from './messageCustom';
 
@@ -17,7 +18,7 @@ import { useMessageCustom } from './messageCustom';
 /** Which chat the transcript shows, for matching turns running on Hermes. */
 export const TurnNoteContext = createContext<{
   chatId: string | null;
-  sameChat?: (a: string, b: string) => boolean;
+  sameChat?: SameChat;
 }>({ chatId: null });
 
 function useChatRunningTurn() {
@@ -42,9 +43,10 @@ export function noReplyText(reason: HermesNoReplyReason, speakerName: string): s
     case 'halted':
       return `${speakerName} stopped without replying`;
     case 'timeout':
-      // Main gives up after TURN_QUIET_MS (3 minutes) without an event, once Hermes says the
-      // session is idle or stops answering.
-      return 'No reply after 3 minutes';
+      // Main gives up after a quiet window with no event, once Hermes says the session is idle or
+      // stops answering. The window is TURN_QUIET_MS without a gateway heartbeat and 2.5
+      // heartbeats with one, so the line names no duration.
+      return `${speakerName} went quiet before replying`;
     case 'empty':
       return `${speakerName} finished without a reply`;
     case 'unknown':

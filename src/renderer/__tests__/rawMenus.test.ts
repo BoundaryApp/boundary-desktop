@@ -1,16 +1,11 @@
 import { readFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { attributes, ownAttributes, sources } from './jsxScan';
+import { attributes, ownAttributes, renderer, root, sources, ui } from './jsxScan';
 
 // A menu or list popup written by hand with role="menu", "menuitem", "menuitemcheckbox",
 // "menuitemradio", "listbox" or "option", instead of Menu or Listbox from components/ui
 // (ADR 0068). None are allowed.
-const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, '../../..');
-const renderer = join(root, 'src/renderer');
-const ui = join(renderer, 'components/ui');
 
 const ROLES = '(?:menu|menuitem|menuitemcheckbox|menuitemradio|listbox|option)';
 const MENU_ROLE = new RegExp(`(?:^|\\s)role=(?:"${ROLES}"|'${ROLES}'|\\{\\s*["']${ROLES}["']\\s*\\})`);

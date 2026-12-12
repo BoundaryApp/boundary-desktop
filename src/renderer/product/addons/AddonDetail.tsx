@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui/button';
 import { Callout } from '../../components/ui/alert';
-import type { AddonId, AddonListing, TwentyAccess } from '../../../shared/types/addons';
+import type { AddonId, AddonListing, TwentyAccess, TwentyWorkspace } from '../../../shared/types/addons';
 import { addonPill, engineDown, inProgress, LEFTOVER_TITLE } from './addonCopy';
 import { ActualDetail } from './ActualDetail';
 import { BitwardenDetail } from './BitwardenDetail';
@@ -23,11 +23,14 @@ import { Panel } from './AddonPanel';
 import { StoppedAddonCallout } from './AddonStoppedAlert';
 import { PendingRestartBar } from './PendingRestartBar';
 import { TwentyConnectSheet } from './TwentyConnectSheet';
+import { TwentyReadKeySheet } from './TwentyReadKeySheet';
 import { TwentyMoveSteps } from './TwentyMoveSteps';
 import { TwentySetupPaths } from './TwentySetupPaths';
 import { TwentyFromYourCircles, TwentyWorkspaces } from './TwentyWorkspaces';
-import { clearTwentyRequest } from './twentyNavigation';
-import { startAddonInstall, useAddonInstall, useAddonListing, useRestartWhenIdle } from './useAddons';
+import { useRereadSharedServices } from './useSharedServices';
+import { clearAddonPageRequest } from './addonNavigation';
+import { startAddonInstall, useAddonInstall, useAddonListing } from './useAddons';
+import { useRestartWhenIdle } from '../assistantRestart';
 import {
   agentName,
   hostedOf,
@@ -74,7 +77,17 @@ interface DetailProps {
 }
 
 /** The add-on's page: Actual's budgets, Bitwarden's or Email's accounts, Todo lists, n8n, LightRAG, or Twenty's workspaces. */
-export const AddonDetail: React.FC<DetailProps> = (props) =>
+export const AddonDetail: React.FC<DetailProps> = (props) => {
+  // What a link from a Circle asked for and no row took is dropped on leaving the page.
+  useEffect(() => clearAddonPageRequest, []);
+  return (
+    <div data-addon={props.id} data-part="detail" className="contents">
+      <AddonDetailPage {...props} />
+    </div>
+  );
+};
+
+const AddonDetailPage: React.FC<DetailProps> = (props) =>
   props.id === 'actual' ? (
     <ActualDetail {...props} />
   ) : props.id === 'bitwarden' ? (
@@ -98,10 +111,10 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
   const [dialog, setDialog] = useState<Dialog>(null);
   const { busy, error, act } = useAddonActions(id, reloadTwenty, () => setDialog(null));
   const [connecting, setConnecting] = useState(false);
-  // What a link from a Circle asked for and no row took is dropped on leaving the page.
-  useEffect(() => clearTwentyRequest, []);
+  useRereadSharedServices();
   // A hosted workspace being connected again to add a key (ADR 0072 §4).
   const [replacing, setReplacing] = useState<{ slug: string; url: string; access: TwentyAccess } | null>(null);
+  const [makingKey, setMakingKey] = useState<TwentyWorkspace | null>(null);
   const [runHere, setRunHere] = useState(false);
   // An install that makes room, waiting for agent work to finish (ADR 0055 §3).
   const [queued, setQueued] = useState<{ access?: TwentyAccess } | null>(null);
@@ -221,6 +234,7 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
                   setReplacing({ slug: workspace.slug, url: workspace.url, access: workspace.access });
                   setConnecting(true);
                 }}
+                onMakeKey={(workspace) => setMakingKey(workspace)}
               />
               {listing.installed && hosted.length && !moveHidden ? (
                 <TwentyMoveSteps
@@ -300,6 +314,17 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
         </RemoveDataSheet>
       ) : null}
 
+      {makingKey ? (
+        <TwentyReadKeySheet
+          slug={makingKey.slug}
+          onClose={() => setMakingKey(null)}
+          onPaste={() => {
+            setReplacing({ slug: makingKey.slug, url: makingKey.url, access: makingKey.access });
+            setMakingKey(null);
+            setConnecting(true);
+          }}
+        />
+      ) : null}
       <TwentyConnectSheet
         open={connecting}
         existing={(workspaces ?? []).map((w) => w.slug)}

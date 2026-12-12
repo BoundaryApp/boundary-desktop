@@ -1,16 +1,21 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { sha256, sha384 } from '@noble/hashes/sha2.js';
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNearAdapter, mapNearError } from '../nearAdapter';
 import type { NearVerifierDeps } from '../nearAttestation';
-import { decryptField, encryptField, newClientKeys, type NearClientKeys } from '../nearCrypto';
+import { newClientKeys } from '../nearCrypto';
+import { newModelKeys, openRequest, ReplySealer, type ModelKeys, type OpenedRequest } from './nearResponder';
 
 /**
  * The adapter against a fake NEAR. Reports are built per request so the quote's report data
  * holds the model key and the nonce the adapter sent; the fake verifier reads that report data
  * back out of `intel_quote` and accepts the GPU evidence. Everything else in
  * `verifyModelAttestation` (key and nonce binding, MRCONFIGID, RTMR3 replay, GPU nonce) runs
- * for real.
+ * for real. Chats go to a stand-in for NEAR's E2EE v4 proxy (`nearResponder`): it checks the
+ * headers, the envelope's keys and the timestamp, opens the request with the model's secret key
+ * and seals replies to it, as the proxy does.
  */
 
 const BASE = 'https://cloud-api.near.ai/v1';
@@ -65,20 +70,29 @@ function fakeVerifier(overrides: Partial<NearVerifierDeps> = {}): NearVerifierDe
 
 interface ChatCall {
   headers: Record<string, string>;
+  /** The outer envelope as sent. */
   body: Record<string, unknown>;
+  /** The request as the model sees it. */
+  opened: OpenedRequest;
+  /** Seals replies to this request. */
+  sealer: ReplySealer;
   signal: AbortSignal | undefined;
 }
+
+/** The 400 NEAR's proxy sends for an envelope it won't open; its message is fixed. */
+const badEnvelope = (message = 'Invalid encrypted request'): Response =>
+  Response.json({ error: { message, type: 'invalid_request_error' } }, { status: 400 });
 
 type ChatHandler = (call: ChatCall) => Response | Promise<Response>;
 
 /** A fake NEAR. `modelKey` is the enclave's key; `report` can replace the report for a model. */
 function fakeNear(opts: {
-  modelKey?: NearClientKeys;
+  modelKey?: ModelKeys;
   chat?: ChatHandler;
   report?: (model: string, nonce: string, keyHex: string) => unknown;
   models?: unknown;
 }) {
-  const modelKey = opts.modelKey ?? newClientKeys();
+  const modelKey = opts.modelKey ?? newModelKeys();
   const chats: ChatCall[] = [];
   const reports: { model: string; nonce: string }[] = [];
   const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -95,11 +109,23 @@ function fakeNear(opts: {
     }
     if (url.href === `${BASE}/models`) return Response.json(opts.models ?? { data: [] });
     if (url.href === `${BASE}/chat/completions` && init?.method === 'POST') {
-      const call = {
-        headers: Object.fromEntries(new Headers(init.headers).entries()),
-        body: JSON.parse(init.body as string) as Record<string, unknown>,
-        signal: init.signal ?? undefined,
-      };
+      const headers = Object.fromEntries(new Headers(init.headers).entries());
+      const body = JSON.parse(init.body as string) as Record<string, unknown>;
+      if (headers['x-encryption-version'] !== '4' || headers['x-signing-algo'] !== 'ed25519') return badEnvelope();
+      if (Object.keys(body).sort().join() !== 'encrypted_request,model,stream') return badEnvelope();
+      let opened: OpenedRequest;
+      try {
+        opened = openRequest(body.encrypted_request as string, modelKey, {
+          clientPubHex: headers['x-client-pub-key'],
+          model: body.model as string,
+          stream: body.stream as boolean,
+        });
+      } catch {
+        return badEnvelope();
+      }
+      if (opened.inner.model !== body.model || (opened.inner.stream === true) !== body.stream) return badEnvelope();
+      if (Math.abs(opened.unixSecs - Date.now() / 1000) > 300) return badEnvelope('Encrypted request timestamp outside allowed freshness window');
+      const call = { headers, body, opened, sealer: new ReplySealer(opened), signal: init.signal ?? undefined };
       chats.push(call);
       return (opts.chat ?? okChat)(call);
     }
@@ -108,23 +134,32 @@ function fakeNear(opts: {
   return { fetch: fetchImpl as unknown as typeof fetch, fetchMock: fetchImpl, modelKey, chats, reports };
 }
 
-/** The client key a chat call asked replies to be encrypted to. */
+/** The client key a chat call put in its header and AAD. */
 function clientKey(call: ChatCall): string {
   return call.headers['x-client-pub-key'];
 }
 
 function okChat(call: ChatCall): Response {
-  return Response.json({
-    id: 'c1',
-    object: 'chat.completion',
-    choices: [{ index: 0, message: { role: 'assistant', content: encryptField('ok', clientKey(call)) }, finish_reason: 'stop' }],
-    usage: { prompt_tokens: 5, completion_tokens: 1 },
-  });
+  return Response.json(
+    call.sealer.response({
+      id: 'c1',
+      object: 'chat.completion',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 5, completion_tokens: 1 },
+    })
+  );
 }
 
 function sse(events: string[]): Response {
   return new Response(events.map((e) => `data: ${e}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
 }
+
+const chunk = (delta: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  id: 's1',
+  object: 'chat.completion.chunk',
+  choices: [{ index: 0, delta, finish_reason: null }],
+  ...extra,
+});
 
 const signal = (): AbortSignal => new AbortController().signal;
 const chatBody = (extra: Record<string, unknown> = {}): string =>
@@ -150,15 +185,16 @@ describe('listModels', () => {
         data: [
           {
             id: MODEL,
+            owned_by: 'nearai',
             context_length: 131072,
             quantization: 'fp8',
             pricing: { prompt: '0.00000004', completion: '0.00000016', input_cache_read: '0.00000001' },
           },
-          { id: OTHER_MODEL, context_length: 32768, quantization: 'bf16', pricing: { prompt: '0.0000003', completion: '0.0000012' } },
-          { id: 'a/fp4', quantization: 'fp4', pricing: { prompt: '0.000001', completion: '0.000002' } },
-          { id: 'a/nvfp4', quantization: 'nvfp4' },
-          { id: 'a/none' },
-          { id: CLOSED_MODEL, context_length: 200000, pricing: { prompt: '0.000001', completion: '0.000005' } },
+          { id: OTHER_MODEL, owned_by: 'nearai', context_length: 32768, quantization: 'bf16', pricing: { prompt: '0.0000003', completion: '0.0000012' } },
+          { id: 'a/fp4', owned_by: 'nearai', quantization: 'fp4', pricing: { prompt: '0.000001', completion: '0.000002' } },
+          { id: 'a/nvfp4', owned_by: 'nearai', quantization: 'nvfp4' },
+          { id: 'a/none', owned_by: 'nearai' },
+          { id: CLOSED_MODEL, owned_by: 'nearai', context_length: 200000, pricing: { prompt: '0.000001', completion: '0.000005' } },
         ],
       },
     });
@@ -171,6 +207,18 @@ describe('listModels', () => {
       { providerModelId: 'a/nvfp4', contextLength: null, precision: 'fp4', price: null },
       { providerModelId: 'a/none', contextLength: null, precision: null, price: null },
     ]);
+  });
+
+  it('lists only models NEAR runs in its own TEEs', async () => {
+    // A trimmed copy of NEAR's public /v1/models, fetched without a key on 2026-12-05.
+    const listed = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures', 'models.json'), 'utf8')) as { data: Array<{ id: string; owned_by: string }> };
+    const owners = new Set(listed.data.map((entry) => entry.owned_by));
+    expect(owners).toEqual(new Set(['nearai', 'attested 3p', 'deepseek', 'anthropic']));
+    const near = fakeNear({ models: listed });
+    const adapter = adapterFor(near, { models: listed.data.map((entry) => entry.id) });
+    const offers = await adapter.listModels(signal());
+    expect(offers.map((offer) => offer.providerModelId)).toEqual(['z-ai/glm-5.3-flash', 'Qwen/Qwen3.8-27B', 'deepseek-ai/DeepSeek-V4.1-Flash-1017']);
+    expect(offers[0]).toEqual({ providerModelId: 'z-ai/glm-5.3-flash', contextLength: 1048576, precision: 'fp8', price: { inputPerM: 0.08, cachedInputPerM: 0.012, outputPerM: 0.5 } });
   });
 
   it('throws a fixed message when the list can’t be read', async () => {
@@ -196,6 +244,19 @@ describe('mapNearError', () => {
     expect(mapNearError(400, vllm, none)).toEqual({ kind: 'server', status: 400, contextOverflow: true });
     expect(mapNearError(400, '{"error":{"code":"context_length_exceeded"}}', none)).toEqual({ kind: 'server', status: 400, contextOverflow: true });
     expect(mapNearError(500, vllm, none)).toEqual({ kind: 'server', status: 500 });
+
+    // NEAR's E2EE refusals, from inference-proxy's messages.
+    const replay = '{"error":{"message":"Request rejected","type":"invalid_request_error","code":"e2ee_replay"}}';
+    expect(mapNearError(400, replay, none)).toEqual({ kind: 'server', status: 400, detail: 'e2ee-replay' });
+    expect(mapNearError(400, '{"error":{"message":"Invalid X-Encryption-Version: 9. Must be 1, 2, 3 or 4"}}', none)).toEqual({ kind: 'server', status: 400, detail: 'e2ee-version' });
+    expect(mapNearError(400, '{"error":{"message":"E2EE version 3 is below minimum supported version 4; upgrade to E2EE v4 or higher"}}', none)).toEqual({
+      kind: 'server',
+      status: 400,
+      detail: 'e2ee-version',
+    });
+    expect(mapNearError(400, '{"error":{"message":"Encrypted request timestamp outside allowed freshness window"}}', none)).toEqual({ kind: 'server', status: 400, detail: 'e2ee-clock' });
+    expect(mapNearError(500, replay, none)).toEqual({ kind: 'server', status: 500 });
+    expect(mapNearError(400, '{"error":{"message":"Invalid tool schema"}}', none)).toEqual({ kind: 'server', status: 400 });
 
     const thrown = fakeNear({
       chat: () => {
@@ -231,13 +292,15 @@ describe('chat', () => {
     expect(near.chats).toHaveLength(1);
     const call = near.chats[0];
     expect(call.headers['x-model-pub-key']).toBe(near.modelKey.publicKeyHex);
-    expect(call.headers['x-encrypt-all-fields']).toBe('true');
-    expect(call.headers['x-encryption-version']).toBe('2');
+    expect(call.headers['x-encryption-version']).toBe('4');
+    expect(call.headers['x-signing-algo']).toBe('ed25519');
+    expect(call.headers).not.toHaveProperty('x-encrypt-all-fields');
     expect(call.headers['x-no-aliasing']).toBe('true');
     expect(call.headers.authorization).toBe(`Bearer ${API_KEY}`);
-    const message = (call.body.messages as { content: string }[])[0];
-    expect(message.content).not.toContain('Hello');
-    expect(decryptField(message.content, near.modelKey)).toBe('Hello there');
+    expect(call.body).toEqual({ model: MODEL, stream: false, encrypted_request: expect.any(String) });
+    expect(JSON.stringify(call.body)).not.toContain('Hello');
+    expect(call.opened.inner).toEqual({ model: MODEL, stream: false, messages: [{ role: 'user', content: 'Hello there' }] });
+    expect(call.opened.unixSecs).toBe(Date.parse('2026-11-13T12:00:00Z') / 1000);
     if (result.ok === true) expect(await result.response.json()).toMatchObject({ choices: [{ message: { content: 'ok' } }] });
   });
 
@@ -300,8 +363,8 @@ describe('chat', () => {
     expect(near.reports).toHaveLength(2);
   });
 
-  it('keeps the key after a chat refused for the account, and drops it after any other failure', async () => {
-    for (const [status, reports] of [[402, 1], [401, 1], [429, 1], [400, 2], [503, 2]] as const) {
+  it('keeps the key after a chat refused for the account or the request, and drops it after any other failure', async () => {
+    for (const [status, reports] of [[402, 1], [401, 1], [429, 1], [400, 1], [413, 1], [422, 1], [500, 2], [503, 2]] as const) {
       const near = fakeNear({ chat: () => new Response('{"error":{}}', { status }) });
       const adapter = adapterFor(near);
       await adapter.chat(chatBody(), signal());
@@ -330,9 +393,9 @@ describe('chat', () => {
 
   it('drops the cached key after a failed chat', async () => {
     let fail = true;
-    const near = fakeNear({ chat: (call) => (fail ? new Response('{"error":{}}', { status: 400 }) : okChat(call)) });
+    const near = fakeNear({ chat: (call) => (fail ? new Response('{"error":{}}', { status: 502 }) : okChat(call)) });
     const adapter = adapterFor(near);
-    expect(await adapter.chat(chatBody(), signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
+    expect(await adapter.chat(chatBody(), signal())).toEqual({ ok: false, failure: { kind: 'server', status: 502 } });
     fail = false;
     expect((await adapter.chat(chatBody(), signal())).ok).toBe(true);
     expect(near.reports).toHaveLength(2);
@@ -459,52 +522,55 @@ describe('chat', () => {
     ];
     expect((await adapterFor(near).chat(chatBody({ messages }), signal())).ok).toBe(true);
     expect(JSON.stringify(near.chats[0].body)).not.toContain('REASONINGMARKER');
+    expect(JSON.stringify(near.chats[0].opened.inner)).not.toContain('REASONINGMARKER');
   });
 
   it('strips logprobs before sending', async () => {
     const near = fakeNear({});
     await adapterFor(near).chat(chatBody({ logprobs: true, top_logprobs: 5, temperature: 0.2 }), signal());
-    expect(near.chats[0].body).not.toHaveProperty('logprobs');
-    expect(near.chats[0].body).not.toHaveProperty('top_logprobs');
-    expect(near.chats[0].body.temperature).toBe(0.2);
+    expect(near.chats[0].opened.inner).not.toHaveProperty('logprobs');
+    expect(near.chats[0].opened.inner).not.toHaveProperty('top_logprobs');
+    expect(near.chats[0].opened.inner.temperature).toBe(0.2);
   });
 
-  it('decrypts a streamed reply into plain OpenAI chunks', async () => {
+  it('opens a sealed stream into plain OpenAI chunks and ends at the sealed end frame', async () => {
     const near = fakeNear({
-      chat: (call) => {
-        const to = clientKey(call);
-        const chunk = (delta: Record<string, unknown>, extra: Record<string, unknown> = {}): string =>
-          JSON.stringify({ id: 's1', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: null }], ...extra });
-        return sse([
-          chunk({ role: 'assistant', content: encryptField('Hel', to) }),
-          chunk({ content: encryptField('lo', to), reasoning_content: encryptField('thinking', to) }),
-          chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: encryptField('f', to), arguments: encryptField('{}', to) } }] }),
-          JSON.stringify({ id: 's1', object: 'chat.completion.chunk', choices: [], usage: { prompt_tokens: 7, completion_tokens: 2 } }),
+      chat: (call) =>
+        sse([
+          call.sealer.event(chunk({ role: 'assistant', content: 'Hel' })),
+          call.sealer.event(chunk({ content: 'lo', reasoning_content: 'thinking' })),
+          call.sealer.event(chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'f', arguments: '{}' } }] })),
+          call.sealer.event({ id: 's1', object: 'chat.completion.chunk', choices: [], usage: { prompt_tokens: 7, completion_tokens: 2 } }),
+          call.sealer.end(),
           '[DONE]',
-        ]);
-      },
+        ]),
     });
     const result = await adapterFor(near).chat(chatBody({ stream: true }), signal());
     expect(result.ok).toBe(true);
     if (result.ok === false) return;
+    expect(near.chats[0].body.stream).toBe(true);
+    expect(near.chats[0].opened.inner.stream).toBe(true);
     expect(result.response.headers.get('content-type')).toBe('text/event-stream');
     const text = await result.response.text();
     const events = text.split('\n\n').filter(Boolean);
     expect(events.at(-1)).toBe('data: [DONE]');
+    expect(events).toHaveLength(5);
     const chunks = events.slice(0, -1).map((e) => JSON.parse(e.slice('data: '.length)));
     expect(chunks[0].choices[0].delta).toEqual({ role: 'assistant', content: 'Hel' });
     expect(chunks[1].choices[0].delta).toEqual({ content: 'lo', reasoning_content: 'thinking' });
     expect(chunks[2].choices[0].delta.tool_calls[0].function).toEqual({ name: 'f', arguments: '{}' });
     expect(chunks[3].usage).toEqual({ prompt_tokens: 7, completion_tokens: 2 });
+    expect(await Promise.race([result.failed, Promise.resolve('pending')])).toBe('pending');
   });
 
-  it('fails the stream when a delta doesn’t decrypt', async () => {
+  it('fails the stream on a plain chunk and drops the key', async () => {
     const near = fakeNear({
       chat: (call) =>
         sse([
-          JSON.stringify({ choices: [{ index: 0, delta: { content: encryptField('fine', clientKey(call)) } }] }),
-          JSON.stringify({ choices: [{ index: 0, delta: { content: 'plain text leak' } }] }),
-          JSON.stringify({ choices: [{ index: 0, delta: { content: encryptField('after', clientKey(call)) } }] }),
+          call.sealer.event(chunk({ content: 'fine' })),
+          JSON.stringify(chunk({ content: 'plain text leak' })),
+          call.sealer.event(chunk({ content: 'after' })),
+          call.sealer.end(),
           '[DONE]',
         ]),
     });
@@ -512,10 +578,11 @@ describe('chat', () => {
     const result = await adapter.chat(chatBody({ stream: true }), signal());
     if (result.ok === false) throw new Error('expected a stream');
     const text = await result.response.text();
+    expect(text).toContain('fine');
     expect(text).not.toContain('plain text leak');
     expect(text).not.toContain('after');
     expect(text.endsWith(ERROR_EVENT)).toBe(true);
-    // The failed stream dropped the key.
+    expect(await result.failed).toEqual({ kind: 'mid-stream', detail: 'stream' });
     await adapter.chat(chatBody(), signal());
     expect(near.reports).toHaveLength(2);
   });
@@ -526,7 +593,7 @@ describe('chat', () => {
       chat: (call) => {
         if (streamed) return okChat(call);
         streamed = true;
-        const first = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: encryptField('a', clientKey(call)) } }] })}\n\n`;
+        const first = `data: ${call.sealer.event(chunk({ content: 'a' }))}\n\n`;
         let sent = false;
         const body = new ReadableStream<Uint8Array>(
           {
@@ -549,19 +616,46 @@ describe('chat', () => {
     expect(near.reports).toHaveLength(2);
   });
 
-  it('fails a stream that ends without [DONE] or isn’t SSE, and drops the key', async () => {
-    for (const reply of [
-      (call: ChatCall): Response => sse([JSON.stringify({ choices: [{ index: 0, delta: { content: encryptField('a', clientKey(call)) } }] })]),
-      (): Response => new Response('{"choices":[]}', { headers: { 'content-type': 'application/json' } }),
-    ]) {
+  it('fails a stream without a valid sealed end, and drops the key', async () => {
+    const cases: Array<[string, (call: ChatCall) => Response]> = [
+      ['cut off', (call) => sse([call.sealer.event(chunk({ content: 'a' }))])],
+      ['[DONE] without the end frame', (call) => sse([call.sealer.event(chunk({ content: 'a' })), '[DONE]'])],
+      ['[DONE] before the end frame', (call) => sse([call.sealer.event(chunk({ content: 'a' })), '[DONE]', call.sealer.end()])],
+      ['an end with the wrong count', (call) => sse([call.sealer.event(chunk({ content: 'a' })), call.sealer.end(2), '[DONE]'])],
+      ['a plain error event', (call) => new Response(`data: ${call.sealer.event(chunk({ content: 'a' }))}\n\nevent: error\ndata: {"error":{"message":"x"}}\n\n`)],
+      ['a sequence gap', (call) => {
+        const first = call.sealer.event(chunk({ content: 'a' }));
+        call.sealer.seq += 1;
+        return sse([first, call.sealer.event(chunk({ content: 'b' })), call.sealer.end(), '[DONE]']);
+      }],
+      ['a body that isn’t SSE', () => new Response('{"choices":[]}', { headers: { 'content-type': 'application/json' } })],
+    ];
+    for (const [name, reply] of cases) {
       const near = fakeNear({ chat: reply });
       const adapter = adapterFor(near);
       const result = await adapter.chat(chatBody({ stream: true }), signal());
       if (result.ok === false) throw new Error('expected a stream');
-      expect((await result.response.text()).endsWith(ERROR_EVENT)).toBe(true);
+      const text = await result.response.text();
+      expect(text.endsWith(ERROR_EVENT), name).toBe(true);
+      expect(text, name).not.toContain('[DONE]');
       await adapter.chat(chatBody(), signal());
-      expect(near.reports).toHaveLength(2);
+      expect(near.reports, name).toHaveLength(2);
     }
+  });
+
+  it('fails a stream the model aborted with a sealed frame, and keeps the key', async () => {
+    const log = vi.fn();
+    const near = fakeNear({ chat: (call) => (call.opened.stream ? sse([call.sealer.event(chunk({ content: 'a' })), call.sealer.abort(), '[DONE]']) : okChat(call)) });
+    const adapter = adapterFor(near, { log });
+    const result = await adapter.chat(chatBody({ stream: true }), signal());
+    if (result.ok === false) throw new Error('expected a stream');
+    const text = await result.response.text();
+    expect(text.endsWith(ERROR_EVENT)).toBe(true);
+    expect(text).not.toContain('Upstream request failed');
+    expect(await result.failed).toEqual({ kind: 'mid-stream', detail: 'stream' });
+    expect(log).toHaveBeenCalledWith('confidential chat', { provider: 'near', model: MODEL, outcome: 'stream-aborted' });
+    expect((await adapter.chat(chatBody(), signal())).ok).toBe(true);
+    expect(near.reports).toHaveLength(1);
   });
 
   it('fails a non-streamed reply without choices and drops the key', async () => {
@@ -570,7 +664,7 @@ describe('chat', () => {
       chat: (call) => {
         if (!first) return okChat(call);
         first = false;
-        return Response.json({ id: 'c1', object: 'chat.completion' });
+        return Response.json(call.sealer.response({ id: 'c1', object: 'chat.completion' }));
       },
     });
     const adapter = adapterFor(near);
@@ -582,24 +676,19 @@ describe('chat', () => {
     expect(near.reports).toHaveLength(2);
   });
 
-  it('decrypts a non-streamed reply', async () => {
+  it('opens a sealed non-streamed reply and ignores the plain metadata beside it', async () => {
     const near = fakeNear({
       chat: (call) =>
-        Response.json({
-          id: 'c1',
-          choices: [
+        Response.json(
+          call.sealer.response(
             {
-              index: 0,
-              message: {
-                role: 'assistant',
-                content: encryptField('Answer', clientKey(call)),
-                reasoning_content: encryptField('why', clientKey(call)),
-              },
-              finish_reason: 'stop',
+              id: 'c1',
+              choices: [{ index: 0, message: { role: 'assistant', content: 'Answer', reasoning_content: 'why' }, finish_reason: 'stop' }],
+              usage: { prompt_tokens: 3, completion_tokens: 1 },
             },
-          ],
-          usage: { prompt_tokens: 3, completion_tokens: 1 },
-        }),
+            { usage: { prompt_tokens: 999, completion_tokens: 999 } }
+          )
+        ),
     });
     const result = await adapterFor(near).chat(chatBody(), signal());
     if (result.ok === false) throw new Error('expected a reply');
@@ -611,14 +700,58 @@ describe('chat', () => {
     });
   });
 
-  it('fails a non-streamed reply that doesn’t decrypt', async () => {
+  it('fails a non-streamed reply that isn’t sealed to this request, and drops the key', async () => {
+    const replies: Array<(call: ChatCall) => Response> = [
+      () => Response.json({ choices: [{ index: 0, message: { role: 'assistant', content: 'plain' } }] }),
+      () => Response.json({ id: 'c1', object: 'chat.completion' }),
+      (call) => Response.json({ ...call.sealer.response({ id: 'c1', choices: [] }), choices: [{ index: 0, message: { content: 'plain' } }] }),
+      (call) => Response.json(new ReplySealer({ ...call.opened, requestNonce: new Uint8Array(16) }).response({ id: 'c1', choices: [] })),
+      (call) => Response.json(call.sealer.response({ id: 'c1', choices: [] }, { id: 'c2' })),
+    ];
+    for (const reply of replies) {
+      let first = true;
+      const near = fakeNear({
+        chat: (call) => {
+          if (!first) return okChat(call);
+          first = false;
+          return reply(call);
+        },
+      });
+      const adapter = adapterFor(near);
+      expect(await adapter.chat(chatBody(), signal())).toEqual({ ok: false, failure: { kind: 'mid-stream', detail: 'undecryptable reply' } });
+      await adapter.chat(chatBody(), signal());
+      expect(near.reports).toHaveLength(2);
+    }
+  });
+
+  it('sends every chat under version 4 and never retries a refused one under another', async () => {
     const near = fakeNear({
-      chat: () => Response.json({ choices: [{ index: 0, message: { role: 'assistant', content: 'plain' } }] }),
+      chat: (call) =>
+        call.opened.inner.max_tokens === 1
+          ? okChat(call)
+          : Response.json({ error: { message: 'E2EE version 4 is below minimum supported version 5; upgrade to E2EE v5 or higher', type: 'invalid_request_error' } }, { status: 400 }),
     });
-    expect(await adapterFor(near).chat(chatBody(), signal())).toEqual({
-      ok: false,
-      failure: { kind: 'mid-stream', detail: 'undecryptable reply' },
-    });
+    const adapter = adapterFor(near);
+    await adapter.checkKey(signal());
+    await adapter.testToolCall(signal());
+    expect(await adapter.chat(chatBody(), signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400, detail: 'e2ee-version' } });
+    expect(await adapter.chat(chatBody({ stream: true }), signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400, detail: 'e2ee-version' } });
+    expect(near.chats).toHaveLength(4);
+    for (const call of near.chats) {
+      expect(call.headers['x-encryption-version']).toBe('4');
+      expect(Object.keys(call.body).sort()).toEqual(['encrypted_request', 'model', 'stream']);
+    }
+    // A refused version is about the request, so the key stays.
+    expect(near.reports).toHaveLength(1);
+  });
+
+  it('dates each request with the adapter’s clock and names a refusal for clock skew', async () => {
+    const log = vi.fn();
+    const near = fakeNear({});
+    const skewed = adapterFor(near, { now: () => Date.now() + 10 * 60 * 1000, log });
+    expect(await skewed.chat(chatBody(), signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400, detail: 'e2ee-clock' } });
+    expect(log).toHaveBeenCalledWith('confidential chat', { provider: 'near', model: MODEL, outcome: 'refused', status: 400, detail: 'e2ee-clock' });
+    expect(near.chats).toHaveLength(0);
   });
 
   it('aborts attestation and the upstream body on signal', async () => {
@@ -645,7 +778,7 @@ describe('chat', () => {
     // Stream: the upstream body is cancelled when the signal aborts after the head.
     let cancelled = false;
     const upstream = (call: ChatCall): Response => {
-      const first = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: encryptField('a', clientKey(call)) } }] })}\n\n`;
+      const first = `data: ${call.sealer.event(chunk({ content: 'a' }))}\n\n`;
       let sent = false;
       const body = new ReadableStream<Uint8Array>(
         {
@@ -681,7 +814,7 @@ describe('other methods', () => {
     const near = fakeNear({});
     expect(await adapterFor(near).checkKey(signal())).toEqual({ ok: true });
     expect(near.chats[0].body.model).toBe(MODEL);
-    expect(near.chats[0].body.max_tokens).toBe(1);
+    expect(near.chats[0].opened.inner.max_tokens).toBe(1);
     expect(near.chats[0].headers['x-model-pub-key']).toBe(near.modelKey.publicKeyHex);
   });
 
@@ -708,21 +841,19 @@ describe('other methods', () => {
   it('testToolCall reports a decrypted tool call', async () => {
     const near = fakeNear({
       chat: (call) => {
-        const tool = (call.body.tools as { function: { name: string } }[])[0];
-        const name = decryptField(tool.function.name, near.modelKey);
-        return Response.json({
-          choices: [
-            {
-              index: 0,
-              message: {
-                role: 'assistant',
-                content: null,
-                tool_calls: [{ id: 'call_1', type: 'function', function: { name: encryptField(name, clientKey(call)), arguments: encryptField('{}', clientKey(call)) } }],
+        const tool = (call.opened.inner.tools as { function: { name: string } }[])[0];
+        return Response.json(
+          call.sealer.response({
+            id: 'c1',
+            choices: [
+              {
+                index: 0,
+                message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: tool.function.name, arguments: '{}' } }] },
+                finish_reason: 'tool_calls',
               },
-              finish_reason: 'tool_calls',
-            },
-          ],
-        });
+            ],
+          })
+        );
       },
     });
     expect(await adapterFor(near).testToolCall(signal())).toBe(true);
@@ -740,7 +871,7 @@ describe('other methods', () => {
   it('never logs the key', async () => {
     const log = vi.fn();
     const near = fakeNear({
-      models: { data: [{ id: MODEL, pricing: { prompt: '0.000001', completion: '0.000001' } }] },
+      models: { data: [{ id: MODEL, owned_by: 'nearai', pricing: { prompt: '0.000001', completion: '0.000001' } }] },
     });
     const adapter = adapterFor(near, { log });
     await adapter.checkKey(signal());
@@ -753,9 +884,17 @@ describe('other methods', () => {
     const failing = adapterFor(fakeNear({ chat: () => new Response('sk-SECRETMARKER', { status: 500 }) }), { log });
     await failing.chat(chatBody(), signal());
 
+    const streaming = adapterFor(fakeNear({ chat: (call) => sse([call.sealer.event(chunk({ content: 'REPLYMARKER' }))]) }), { log });
+    const cut = await streaming.chat(chatBody({ stream: true, messages: [{ role: 'user', content: 'PROMPTMARKER' }] }), signal());
+    if (cut.ok === true) await cut.response.text();
+    const replayed = adapterFor(fakeNear({ chat: () => new Response('{"error":{"message":"SECRETMARKER","code":"e2ee_replay"}}', { status: 400 }) }), { log });
+    await replayed.chat(chatBody(), signal());
+
     expect(log).toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith('confidential chat', { provider: 'near', model: MODEL, outcome: 'stream-failed' });
+    expect(log).toHaveBeenCalledWith('confidential chat', { provider: 'near', model: MODEL, outcome: 'refused', status: 400, detail: 'e2ee-replay' });
     for (const args of log.mock.calls) {
-      expect(JSON.stringify(args)).not.toContain('SECRETMARKER');
+      expect(JSON.stringify(args)).not.toMatch(/SECRETMARKER|REPLYMARKER|PROMPTMARKER|Hello/);
     }
     expect(log).toHaveBeenCalledWith('confidential attestation', {
       provider: 'near',

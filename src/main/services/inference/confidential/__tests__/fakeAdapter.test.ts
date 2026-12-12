@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_POOL_SETTINGS, type ConfidentialCatalog } from '../../../../../shared/types/confidential';
 import { failureMovesOn, type AdapterFailure } from '../adapter';
+import { echoRecords, resetEchoForTests } from '../devEcho';
 import { FAKE_ADAPTER_ASSUMPTIONS, createFakeAdapter, type FakeAdapterScript } from '../fakeAdapter';
 import { rankPool } from '../pool';
 import { observedTurn } from '../prices';
@@ -32,6 +33,21 @@ describe('failureMovesOn', () => {
     for (const failure of moves) expect(failureMovesOn(failure)).toBe(true);
     expect(failureMovesOn({ kind: 'server', status: 400 })).toBe(false);
     expect(failureMovesOn({ kind: 'mid-stream' })).toBe(false);
+  });
+});
+
+describe('createFakeAdapter echo reply', () => {
+  it('records the request tags and answers with reply tags on the script clock', async () => {
+    resetEchoForTests();
+    const timers: (() => void)[] = [];
+    const clock = { setTimeout: (handler: () => void): unknown => timers.push(handler), clearTimeout: (): void => undefined };
+    const fake = createFakeAdapter('fake', script({ chatReply: 'echo', clock }));
+    const body = JSON.stringify({ stream: true, messages: [{ role: 'user', content: '[[rc:p1]]' }] });
+    const result = await fake.chat(body, signal);
+    if (result.ok === false) throw new Error('expected ok');
+    expect(await result.response.text()).toContain('[[rc:p1-r3]]');
+    expect(echoRecords()).toHaveLength(1);
+    expect(timers).toHaveLength(0);
   });
 });
 

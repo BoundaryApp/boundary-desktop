@@ -16,6 +16,7 @@ import type {
 import {
   circlesResult,
   getCirclesState,
+  settledCircle,
   onCircleLeaving,
   onCircleRemoved,
   onCircleSignal,
@@ -32,10 +33,13 @@ import { circlesHost } from './circlesHost';
 
 const handlers = createRegistry<DirectEvent>();
 
-/** The Circle's other members, or null while it isn't open and caught up on this device. */
+/**
+ * The Circle's other members, or null while its member list can't be trusted on this device:
+ * the same rule shared-service grants use, so a Circle that needs an update pauses DMs too.
+ */
 function people(circleKey: string): DirectPerson[] | null {
-  const circle = getCirclesState().snapshot.circles.find((candidate) => candidate.key === circleKey);
-  if (!circle || circle.myRole === null || !circle.writable) return null;
+  const circle = settledCircle(circleKey);
+  if (!circle) return null;
   return circle.members.filter((member) => !member.isMe).map(({ identity, name, online }) => ({ identity, name, online }));
 }
 
@@ -134,4 +138,9 @@ export function sendDirectTyping(circleKey: string, peer: string): void {
 /** Every DM event: arrivals, changes, unsent deletes, typing and ended conversations. */
 export function onDirectEvent(handler: (event: DirectEvent) => void): () => void {
   return handlers.add(handler);
+}
+
+/** Whether this Mac still holds a DM file for the Circle. Read-only; test runs check leaving with it. */
+export async function hasDirectFile(circleKey: string): Promise<boolean> {
+  return (await store().keys()).includes(circleKey);
 }

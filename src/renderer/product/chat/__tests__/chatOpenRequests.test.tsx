@@ -48,7 +48,7 @@ describe('chat open requests (ADR 0058 §10)', () => {
 describe('chat send requests', () => {
   const handlers = () => ({
     newChat: vi.fn(async (_projectId: string | null, _text: string): Promise<string | null> => 'c-1'),
-    sendIn: vi.fn(async (_chatId: string, _text: string): Promise<boolean> => true),
+    sendIn: vi.fn(async (_chatId: string, _text: string): Promise<void> => undefined),
   });
 
   it('starts a new chat in the asked project and resolves with its id', async () => {

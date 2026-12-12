@@ -6,6 +6,7 @@ import { BOUNDARY_ASSISTANT_OVERLAY_FILENAME } from '../../../shared/assistantSt
 import { expandHome } from '../../expandHome';
 import { persistDebugLog } from '../../persistDebugLog';
 import { readEnvFile } from './stackEnv';
+import { hermesDataPath, hermesProfileConfigRel, profileDirRel } from './hermes/hermesProfilePaths';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { errorText } from '../../../shared/utils/errorText';
 
@@ -118,7 +119,7 @@ export function resolveProvisionMarkerPath(): string {
 
 /**
  * Add-on folders the core Hermes bootstraps bind-mount from `ASSISTANT_DATA_ROOT` (stack
- * v0.3.13; `addons/caldav` from v0.3.15), whether or not the add-on is on. A missing bind source
+ * v0.3.13; `addons/caldav` from v0.3.15; `addons/vikunja` from v0.3.21), whether or not the add-on is on. A missing bind source
  * fails `up` on Podman, and the stack creates them only from `scripts/addon-dirs.sh` and the
  * add-ons' `ensure` commands, which Boundary doesn't run. Mode 0700, as `addon-dirs.sh` makes
  * them, since `secrets/` holds API keys and passwords.
@@ -130,6 +131,8 @@ const ADDON_MOUNT_SOURCES = [
   'addons/actual/secrets',
   'addons/caldav/instances',
   'addons/caldav/secrets',
+  'addons/vikunja/instances',
+  'addons/vikunja/secrets',
   'addons/email/config',
   'addons/email/instances',
   'addons/email/secrets',
@@ -267,8 +270,8 @@ export async function removeIncompleteHermesProfiles(
 ): Promise<string[]> {
   const removed: string[] = [];
   for (const profile of HERMES_GATEWAY_PROFILES) {
-    const profileDir = path.join(dataRoot, 'hermes', 'profiles', profile);
-    const profileConfig = path.join(profileDir, 'config.yaml');
+    const profileDir = hermesDataPath(dataRoot, profileDirRel(profile));
+    const profileConfig = hermesDataPath(dataRoot, hermesProfileConfigRel(profile));
     if (fs.existsSync(profileDir) && !fs.existsSync(profileConfig)) {
       try {
         await rmWithRetry(profileDir, options.retryDelayMs ?? 250);
@@ -286,5 +289,5 @@ export async function removeIncompleteHermesProfiles(
 }
 
 export function hermesConfigExists(dataRoot: string): boolean {
-  return fs.existsSync(path.join(dataRoot, 'hermes', 'config.yaml'));
+  return fs.existsSync(hermesDataPath(dataRoot, hermesProfileConfigRel('')));
 }

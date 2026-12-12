@@ -1,3 +1,5 @@
+import type { IpcOutcome } from '../ipc/result';
+
 /** Writing voices (ADR 0056): a voice calibrated from samples of someone's writing. */
 
 /** A sample the person added: a file on this Mac, or text pasted into the create sheet. */
@@ -62,9 +64,7 @@ export interface WritingVoiceCreatePayload {
   sources: WritingVoiceSource[];
 }
 
-export type WritingVoiceCreateResult =
-  | { success: true; voice: WritingVoiceRecord }
-  | { success: false; error: string };
+export type WritingVoiceCreateResult = IpcOutcome<{ voice: WritingVoiceRecord }>;
 
 /** A voice as Settings shows it: the record plus what main reads from its folder. */
 export interface WritingVoiceView extends WritingVoiceRecord {
@@ -75,19 +75,13 @@ export interface WritingVoiceView extends WritingVoiceRecord {
   step: WritingVoiceStep | null;
 }
 
-export type WritingVoiceListResult =
-  | { success: true; voices: WritingVoiceView[] }
-  | { success: false; error: string };
+export type WritingVoiceListResult = IpcOutcome<{ voices: WritingVoiceView[] }>;
 
-export type WritingVoiceViewResult =
-  | { success: true; voice: WritingVoiceView }
-  | { success: false; error: string };
+export type WritingVoiceViewResult = IpcOutcome<{ voice: WritingVoiceView }>;
 
-export type WritingVoiceSamplesResult =
-  | { success: true; files: Array<{ name: string; words: number }> }
-  | { success: false; error: string };
+export type WritingVoiceSamplesResult = IpcOutcome<{ files: Array<{ name: string; words: number }> }>;
 
-export type WritingVoiceActionResult = { success: true } | { success: false; error: string };
+export type WritingVoiceActionResult = IpcOutcome;
 
 export type WritingVoicePickResult = { canceled: true } | { canceled: false; paths: string[] };
 
@@ -118,6 +112,8 @@ export interface WritingVoiceUser {
   uses: Array<'chat-replies' | 'drafts'>;
 }
 
-export type WritingVoiceUsersResult =
-  | { success: true; agents: WritingVoiceUser[]; /** Chats that keep the voice. */ chats: number }
-  | { success: false; error: string };
+export type WritingVoiceUsersResult = IpcOutcome<{
+  agents: WritingVoiceUser[];
+  /** Chats that keep the voice. */
+  chats: number;
+}>;

@@ -1,7 +1,7 @@
 import React from 'react';
-import type { HermesProjectRecord } from '../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { inferenceSlotLabel } from '../../../shared/inferenceDisplay';
-import { projectGlyph, projectGlyphColor } from './chatTelemetryFormat';
+import { projectGlyph, projectGlyphColor } from './glyphs';
 
 interface ProjectGlyphProps {
   /** null draws the No project glyph. */

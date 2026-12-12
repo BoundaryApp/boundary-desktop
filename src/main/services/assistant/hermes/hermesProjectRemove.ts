@@ -5,7 +5,7 @@ import type {
   HermesProjectRemoveInspect,
   HermesProjectRemovePayload,
   HermesProjectRemoveResult,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesProjectTypes';
 import { getStackFiles } from '../../stackHost/activeStack';
 import { getProjectEnv } from '../AssistantStackService';
 import { hasStackCapability } from '../../stackHost/capabilities';
@@ -19,6 +19,7 @@ import {
   persistContextExtraRoots,
 } from './hermesContextRoots';
 import { getHermesGatewaySession } from './hermesGatewaySession';
+import { removeProjectMountPoint } from './hermesProjectsOverlay';
 import { listResult, projectTurnRunning, syncOverlayAndRecreate } from './hermesProjects';
 import {
   getActiveHermesProjectId,
@@ -81,7 +82,10 @@ function fail(error: string, extra: Partial<HermesProjectRemoveResult> = {}): He
 
 /**
  * Clear the gateway's active project when it was this one, then delete its database row.
- * Neither failure fails the removal: the stack leaves out a row whose folder is gone (§2.5).
+ * Neither failure fails the removal. A library row whose folder is gone drops out of
+ * `projects.list` (§2.5); a folder project's row outside the library outlives its folder
+ * (ADR 0080), so `projects.delete` is what removes it, and a row left by a failed delete is
+ * one no record matches, which the list merge leaves out.
  */
 async function forgetOnGateway(project: HermesProjectRecord, wasActive: boolean): Promise<void> {
   let gateway: ReturnType<typeof getHermesGatewaySession>;
@@ -106,40 +110,6 @@ async function forgetOnGateway(project: HermesProjectRecord, wasActive: boolean)
     } catch (error) {
       warn('projects.delete failed:', error);
     }
-  }
-}
-
-/** The placeholder `projects/<slug>` a folder project's bind used, or null for an odd slug. */
-function placeholderPath(project: HermesProjectRecord): string | null {
-  const slug = project.containerPath.replace(/^\/opt\/projects\//, '');
-  if (!slug || slug.includes('/') || slug === '..' || slug === '.') return null;
-  return `projects/${slug}`;
-}
-
-/** Files Finder and macOS write into any folder the user opens; they don't make it hold anything. */
-function isFinderFile(name: string): boolean {
-  return name === '.DS_Store' || name === '.localized' || name.startsWith('._');
-}
-
-/**
- * Delete the empty mount point; leave one that has anything in it (§2.4). A placeholder left
- * behind is listed by the stack and comes back as a Boundary-made project, so Finder's own
- * files don't count.
- */
-async function removePlaceholder(project: HermesProjectRecord): Promise<void> {
-  const rel = placeholderPath(project);
-  if (!rel) return;
-  const files = getStackFiles();
-  try {
-    const entries = await files.list('userContent', rel);
-    if (entries === null) return;
-    if (entries.some((name) => !isFinderFile(name))) {
-      warn(`placeholder not empty, left ${path.basename(rel)}`);
-      return;
-    }
-    await files.remove('userContent', rel);
-  } catch (error) {
-    warn(`placeholder ${path.basename(rel)} not removed:`, error);
   }
 }
 
@@ -195,7 +165,10 @@ async function removeFolderProject(
   }
   if (!mount.success) return fail(mount.error ?? 'Hermes didn’t restart.');
 
-  await removePlaceholder(project);
+  await removeProjectMountPoint(project.containerPath, getStackFiles(), 'remove: ');
+  if (project.legacyContainerPath) {
+    await removeProjectMountPoint(project.legacyContainerPath, getStackFiles(), 'remove: ');
+  }
   await forgetOnGateway(project, wasActive);
   return { ...listResult(), removed: true };
 }

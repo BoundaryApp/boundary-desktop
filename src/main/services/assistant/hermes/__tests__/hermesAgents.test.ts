@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   agentSlugFromDisplayName,
   BUILTIN_ASSISTANT_SLUG,
-} from '../../../../../shared/types/hermesChat';
+} from '../../../../../shared/types/hermesAgentTypes';
 
 const getSessionAgentSlug = vi.fn();
 const setSessionAgentSlug = vi.fn();
@@ -262,24 +262,29 @@ describe('createHermesAgent', () => {
     );
   });
 
-  it('tells a new agent where calendar access is changed (calendar spec, Phase 3)', async () => {
+  it('creates with the supplied soul as given (ADR 0075 §5)', async () => {
+    createProfile.mockClear();
+    dataRoot.dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-agents-')), 'data');
+    const { createHermesAgent } = await import('../hermesAgents');
+    const soul = '# Scout\r\n\n  Mine, with ```code``` and trailing space.  \n\n';
+    await createHermesAgent({ displayName: 'Scout', role: 'Finds things.', soul });
+    expect((createProfile.mock.calls[0]?.[0] as { soul: string }).soul).toBe(soul);
+  });
+
+  it('falls back to the name and role for a blank soul', async () => {
+    createProfile.mockClear();
+    dataRoot.dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-agents-')), 'data');
+    const { createHermesAgent } = await import('../hermesAgents');
+    await createHermesAgent({ displayName: 'Scout', role: 'Finds things.', soul: '  \n' });
+    expect((createProfile.mock.calls[0]?.[0] as { soul: string }).soul).toBe('# Scout\n\nFinds things.\n');
+  });
+
+  it('writes a soul of the name and role only; the app rules come from the skill (ADR 0075 §3)', async () => {
     createProfile.mockClear();
     const { createHermesAgent } = await import('../hermesAgents');
     await createHermesAgent({ displayName: 'Scheduler', role: 'Keeps the week in order.' });
     const soul = (createProfile.mock.calls[0]?.[0] as { soul: string }).soul;
-    expect(soul).toContain('## Calendars');
-    expect(soul).toContain('Settings → Calendars');
-  });
-
-  it('names only the browser_vault tool and its actions for signing in, including sign_in', async () => {
-    createProfile.mockClear();
-    const { createHermesAgent } = await import('../hermesAgents');
-    await createHermesAgent({ displayName: 'Shopper', role: 'Orders groceries.' });
-    const soul = (createProfile.mock.calls[0]?.[0] as { soul: string }).soul;
-    const section = soul.slice(soul.indexOf('## Signing in to websites'), soul.indexOf('## Calendars'));
-    // Hermes registers one tool, browser_vault (tools/browser_vault_tool.py); the rest are actions.
-    expect(section).not.toMatch(/call browser_vault_/);
-    for (const action of ['list', 'sign_in', 'fill', 'save_login']) expect(section).toContain(`action="${action}"`);
+    expect(soul).toBe('# Scheduler\n\nKeeps the week in order.\n');
   });
 });
 
@@ -437,6 +442,112 @@ describe('updateHermesAgent (ADR 0010 §4)', () => {
   });
 });
 
+describe('reading and saving a whole soul (ADR 0075 §4)', () => {
+  const scout = {
+    slug: 'scout',
+    displayName: 'Scout',
+    handle: 'scout',
+    role: 'Finds things.',
+    builtIn: false,
+    createdAt: '2026-12-04T00:00:00.000Z',
+  };
+  const builtinSoul = () => path.join(dataRoot.dir, 'hermes', 'SOUL.md');
+  const scoutSoul = () => path.join(dataRoot.dir, 'hermes', 'profiles', 'scout', 'SOUL.md');
+  const write = (file: string, text: string) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.clearAllMocks();
+    dataRoot.dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-soul-')), 'data');
+    getStoredAgent.mockImplementation((slug: string) => (slug === 'scout' ? scout : null));
+  });
+
+  afterEach(() => {
+    fs.rmSync(path.dirname(dataRoot.dir), { recursive: true, force: true });
+  });
+
+  it('readAgentSoulText reports missing for the built-in', async () => {
+    const { readAgentSoulText } = await import('../hermesAgents');
+    expect(await readAgentSoulText({ slug: BUILTIN_ASSISTANT_SLUG })).toEqual({
+      success: true,
+      text: '',
+      hash: '',
+      missing: true,
+      legacyRules: false,
+    });
+  });
+
+  it('readAgentSoulText returns the whole file, its hash and the old-rules flag', async () => {
+    const text = '# Scout\n\nFinds things.\n\n## Memory\n- x\n\nRoom posts without @ wait.\n';
+    write(scoutSoul(), text);
+    const { readAgentSoulText, soulHash } = await import('../hermesAgents');
+    expect(await readAgentSoulText({ slug: 'scout' })).toEqual({
+      success: true,
+      text,
+      hash: soulHash(text),
+      missing: false,
+      legacyRules: true,
+    });
+  });
+
+  it('soulHash is the sha256 of the text', async () => {
+    const { soulHash } = await import('../hermesAgents');
+    expect(soulHash('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  });
+
+  it('saveAgentSoul writes the built-in soul at hermes/SOUL.md', async () => {
+    const { saveAgentSoul, soulHash } = await import('../hermesAgents');
+    const result = await saveAgentSoul({ slug: BUILTIN_ASSISTANT_SLUG, text: '# Marlow\n\nMine.\n', baseHash: '' });
+    expect(result).toEqual({ success: true, hash: soulHash('# Marlow\n\nMine.\n') });
+    expect(fs.readFileSync(builtinSoul(), 'utf8')).toBe('# Marlow\n\nMine.\n');
+  });
+
+  it('saveAgentSoul refuses empty text', async () => {
+    const { saveAgentSoul } = await import('../hermesAgents');
+    const result = await saveAgentSoul({ slug: 'scout', text: '  \n', baseHash: '' });
+    expect(result.success).toBe(false);
+    expect(fs.existsSync(scoutSoul())).toBe(false);
+  });
+
+  it('saveAgentSoul reports a conflict when the file changed', async () => {
+    write(scoutSoul(), '# Scout\n\nChanged elsewhere.\n');
+    const { saveAgentSoul } = await import('../hermesAgents');
+    expect(await saveAgentSoul({ slug: 'scout', text: 'x', baseHash: 'stale' })).toEqual({
+      success: true,
+      conflict: true,
+    });
+    expect(fs.readFileSync(scoutSoul(), 'utf8')).toBe('# Scout\n\nChanged elsewhere.\n');
+  });
+
+  it('saveAgentSoul saves over the file it was read from', async () => {
+    write(scoutSoul(), '# Scout\n\nOld.\n');
+    const { saveAgentSoul, soulHash } = await import('../hermesAgents');
+    const result = await saveAgentSoul({ slug: 'scout', text: '# Scout\n\nNew.\n', baseHash: soulHash('# Scout\n\nOld.\n') });
+    expect(result).toEqual({ success: true, hash: soulHash('# Scout\n\nNew.\n') });
+    expect(fs.readFileSync(scoutSoul(), 'utf8')).toBe('# Scout\n\nNew.\n');
+  });
+
+  it('force overwrites despite a changed file', async () => {
+    write(scoutSoul(), '# Scout\n\nChanged elsewhere.\n');
+    const { saveAgentSoul, soulHash } = await import('../hermesAgents');
+    const result = await saveAgentSoul({ slug: 'scout', text: '# Scout\n\nMine.\n', baseHash: 'stale', force: true });
+    expect(result).toEqual({ success: true, hash: soulHash('# Scout\n\nMine.\n') });
+    expect(fs.readFileSync(scoutSoul(), 'utf8')).toBe('# Scout\n\nMine.\n');
+  });
+
+  it('unknown slug fails', async () => {
+    const { readAgentSoulText, saveAgentSoul } = await import('../hermesAgents');
+    expect(await readAgentSoulText({ slug: 'nobody' })).toEqual({ success: false, error: 'Unknown agent.' });
+    expect(await saveAgentSoul({ slug: 'nobody', text: 'x', baseHash: '' })).toEqual({
+      success: false,
+      error: 'Unknown agent.',
+    });
+  });
+});
+
 describe('historyBudgetFor (CR 0002 R1)', () => {
   beforeEach(() => {
     vi.resetModules();
@@ -452,7 +563,7 @@ describe('historyBudgetFor (CR 0002 R1)', () => {
   });
 
   it('gives a DM the budget and nothing else one', async () => {
-    const { historyBudgetFor, DM_HISTORY_BUDGET } = await import('../hermesAgents');
+    const { historyBudgetFor, DM_HISTORY_BUDGET } = await import('../hermesSessionIds');
     expect(historyBudgetFor('dm-ana')).toBe(DM_HISTORY_BUDGET);
     expect(historyBudgetFor('side-ana')).toBeUndefined();
     expect(historyBudgetFor('chat-1')).toBeUndefined();
@@ -462,7 +573,7 @@ describe('historyBudgetFor (CR 0002 R1)', () => {
   it('knows a DM by its runtime id too', async () => {
     storedIds.set('runtime-ana', 'dm-ana');
     getSessionAgentSlug.mockImplementation((id: string) => (id === 'runtime-ana' ? 'ana' : null));
-    const { historyBudgetFor, DM_HISTORY_BUDGET } = await import('../hermesAgents');
+    const { historyBudgetFor, DM_HISTORY_BUDGET } = await import('../hermesSessionIds');
     expect(historyBudgetFor('runtime-ana')).toBe(DM_HISTORY_BUDGET);
   });
 });

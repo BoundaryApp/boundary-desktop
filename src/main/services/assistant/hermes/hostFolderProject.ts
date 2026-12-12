@@ -1,4 +1,4 @@
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import { stackCapabilityRefusal } from '../../stackHost/capabilities';
 import { getStoredHermesProject } from './hermesProjectStore';
 

@@ -146,6 +146,36 @@ describe('BugReportSheet', () => {
     expect(screen.getByText('Saved.')).toBeTruthy();
   });
 
+  it('says so when the clipboard refuses the report', async () => {
+    writeText.mockRejectedValueOnce(new Error('Document is not focused.'));
+    setup();
+    await describeAndContinue();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy report' }));
+    });
+    expect(screen.getByText('Couldn’t copy the report.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Copy report' })).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy report' }));
+    });
+    expect(screen.queryByText('Couldn’t copy the report.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy();
+  });
+
+  it('stays on Review when the errors it moved out of the link could not be copied', async () => {
+    writeText.mockRejectedValueOnce(new Error('Document is not focused.'));
+    const many = { ...context, errors: Array.from({ length: 80 }, () => context.errors[0]) };
+    const { api } = setup({ collect: async () => many });
+    await describeAndContinue();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Open in GitHub' }));
+    });
+    expect(screen.getByText('Couldn’t copy the errors.')).toBeTruthy();
+    expect(api.urls.openUrl).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: 'Report a bug' })).toBeTruthy();
+  });
+
   it('still reports when the log cannot be read', async () => {
     const { api } = setup({ collect: async () => Promise.reject(new Error('no log')) });
     await describeAndContinue();

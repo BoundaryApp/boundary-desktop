@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { isMacPlatform } from '../useAppShortcuts';
 import { Button } from '../../components/ui/button';
+import { noteDesktopAgentShortcut } from './useDesktopAgentSwitch';
 
 const MODIFIER_KEYS = new Set(['Meta', 'Control', 'Alt', 'Shift', 'OS', 'AltGraph', 'CapsLock', 'Fn']);
 
@@ -63,11 +64,11 @@ export const PanelShortcutField: React.FC<{ shortcut: string | null }> = ({ shor
   const save = async (accelerator: string | null) => {
     setError(null);
     const result = await window.electronAPI.desktopAgent.setShortcut(accelerator);
-    if (result.success) setSaved(accelerator);
-    else {
-      setSaved(null);
-      setError(result.error ?? 'That shortcut can’t be used.');
-    }
+    // Main keeps no shortcut when the new one is refused.
+    const stored = result.success ? accelerator : null;
+    setSaved(stored);
+    noteDesktopAgentShortcut(stored);
+    if (!result.success) setError(result.error ?? 'That shortcut can’t be used.');
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {

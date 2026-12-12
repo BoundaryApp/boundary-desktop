@@ -1,36 +1,25 @@
 /**
  * NEAR AI Cloud as a confidential provider (ADR 0047, trust level B).
  *
- * Every chat is encrypted end to end to a model key that came out of hardware evidence this
- * process verified for that model within the last 30 minutes, and pinned with
- * `X-Model-Pub-Key`. There is no plaintext route. Replies are decrypted here, so the router
- * hands Hermes plain OpenAI chat completions output. Errors from fetch, the verifiers and the
- * crypto are reduced to a failure kind and a fixed detail; their text may quote a URL or body.
+ * Every chat is sealed whole under NEAR's E2EE version 4 to a model key that came out of hardware
+ * evidence this process verified for that model within the last 30 minutes, and pinned with
+ * `X-Model-Pub-Key`. There is no plaintext route and no older version to fall back to. Replies
+ * are opened here with a key only that model and this process can derive, so the router hands
+ * Hermes plain OpenAI chat completions output that the model itself sealed, and a stream counts
+ * as complete only after NEAR's sealed end frame. Errors from fetch, the verifiers and the crypto
+ * are reduced to a failure kind and a fixed detail; their text may quote a URL or body.
  */
-import { bytesToHex, randomBytes } from '@noble/hashes/utils.js';
 import type { Precision } from '../../../../../shared/types/confidential';
 import type { AdapterChatResult, AdapterFailure, ConfidentialAdapter, ListedOffer } from '../adapter';
-import { discard, fetchModelList, knownEntries, mapAccountError, oneTokenKeyCheck, parseJson, postChat, readBounded, receiveReply, sharedMethods, UnsupportedContent } from '../adapterKit';
-import type { SseEvent } from '../sseTransform';
+import { fetchModelList, knownEntries, listedOfferOf, mapAccountError, modelKeyCache, oneTokenKeyCheck, parseJson, postChat, sharedMethods } from '../adapterKit';
 import { pickVerifiedModelKey, liveNearVerifierDeps, type NearVerifierDeps } from './nearAttestation';
-import { decryptReplyObject, encryptRequest, nearHeaders, newClientKeys, type NearClientKeys } from './nearCrypto';
+import { encryptRequestV4, nearHeaders, newClientKeys, openResponse, streamOpener, type ReplyContext } from './nearCrypto';
 import { isRecord } from '../../../../../shared/utils/isRecord';
 
 const BASE_URL = 'https://cloud-api.near.ai/v1';
-/** A verified model key is used for this long, then the model is attested again. */
-const KEY_LIFETIME_MS = 30 * 60 * 1000;
-/** `verifyAttestation` takes a key verified this recently as checked. */
-const RECENT_CHECK_MS = 60 * 1000;
-/** Chat failures that leave the model's key cached. */
-const ACCOUNT_FAILURES = new Set<AdapterFailure['kind']>(['bad-key', 'no-balance', 'rate-limited']);
-const REPORT_LIMIT = 8 * 1024 * 1024;
-const REPLY_LIMIT = 16 * 1024 * 1024;
-
-type AttestResult = { ok: true; keyHex: string } | { ok: false; failure: AdapterFailure };
-
 export interface NearAdapterOptions {
   apiKey: string;
-  /** The provider model ids the catalog maps for NEAR. The first is used for key and hardware checks. */
+  /** The provider model ids the catalog maps for the provider. The first is used where no model is named (hardware and tool checks, and NEAR's key check). */
   models: string[];
   fetch?: typeof fetch;
   verifier?: NearVerifierDeps;
@@ -38,8 +27,28 @@ export interface NearAdapterOptions {
   log?: (message: string, data: Record<string, unknown>) => void;
 }
 
-/** A NEAR error reply as a failure kind. */
-export const mapNearError = mapAccountError;
+/**
+ * The fixed detail for a 400 that NEAR's E2EE layer sent: a request nonce it has seen
+ * (`e2ee-replay`), a timestamp outside its 300 s window (`e2ee-clock`), or a refused encryption
+ * version (`e2ee-version`). Null for any other body. The body is matched, never kept or logged.
+ */
+function e2eeDetail(body: string): string | null {
+  const parsed = parseJson(body);
+  const error = isRecord(parsed) && isRecord(parsed.error) ? parsed.error : null;
+  if (error?.code === 'e2ee_replay') return 'e2ee-replay';
+  const text = body.toLowerCase();
+  if (text.includes('freshness window')) return 'e2ee-clock';
+  if (text.includes('x-encryption-version') || /e2ee (?:version|v\d)/.test(text)) return 'e2ee-version';
+  return null;
+}
+
+/** A NEAR error reply as a failure kind, with a fixed detail for a 400 from its E2EE layer. */
+export function mapNearError(status: number, body: string, headers: Headers): AdapterFailure {
+  const failure = mapAccountError(status, body, headers);
+  if (status !== 400 || failure.kind !== 'server') return failure;
+  const detail = e2eeDetail(body);
+  return detail === null ? failure : { ...failure, detail };
+}
 
 /** USD per token as a string, to USD per million tokens. Null when missing or not a number. */
 function perMillion(value: unknown): number | null {
@@ -62,102 +71,45 @@ function listedOffer(entry: Record<string, unknown>): ListedOffer {
   const pricing = isRecord(entry.pricing) ? entry.pricing : {};
   const input = perMillion(pricing.prompt);
   const output = perMillion(pricing.completion);
-  const context = entry.context_length;
-  return {
-    providerModelId: entry.id as string,
-    contextLength: typeof context === 'number' && Number.isFinite(context) && context > 0 ? context : null,
+  return listedOfferOf(entry, {
+    context: entry.context_length,
     precision: precisionOf(entry.quantization),
-    price: input === null || output === null ? null : { inputPerM: input, cachedInputPerM: perMillion(pricing.input_cache_read), outputPerM: output },
-  };
+    input,
+    cachedInput: perMillion(pricing.input_cache_read),
+    output,
+  });
+}
+
+/**
+ * Whether NEAR runs the model in its own TEEs. Its list also holds `attested 3p` models and
+ * models routed to their makers (`openai`, `anthropic` and others), which don't serve its E2EE
+ * from an enclave NEAR attests.
+ */
+function runsInNearTee(entry: unknown): boolean {
+  return isRecord(entry) && entry.owned_by === 'nearai';
 }
 
 export function createNearAdapter(opts: NearAdapterOptions): ConfidentialAdapter {
   const fetchImpl = opts.fetch ?? fetch;
   const verifier = opts.verifier ?? liveNearVerifierDeps(fetchImpl);
   const now = opts.now ?? Date.now;
-  const log = opts.log ?? ((): void => undefined);
   /** Verified model keys by provider model id. */
-  const keys = new Map<string, { keyHex: string; verifiedAt: number }>();
-
-  const logAttestation = (model: string, outcome: string, tcbStatus: string | null): void => {
-    log('confidential attestation', { provider: 'near', model, outcome, tcbStatus });
-  };
-
-  /** Fetches and verifies a fresh report for `model`, caching its key on success and dropping it otherwise. */
-  async function attest(model: string, signal: AbortSignal): Promise<AttestResult> {
-    keys.delete(model);
-    const failed = (failure: AdapterFailure, tcbStatus: string | null = null): AttestResult => {
-      logAttestation(model, failure.kind === 'attestation-failed' ? `failed:${failure.detail}` : failure.kind, tcbStatus);
-      return { ok: false, failure };
-    };
-    const nonce = bytesToHex(randomBytes(32));
-    const url = `${BASE_URL}/attestation/report?model=${encodeURIComponent(model)}&signing_algo=ed25519&nonce=${nonce}`;
-    let res: Response;
-    try {
-      res = await fetchImpl(url, { headers: { 'x-no-aliasing': 'true' }, signal });
-    } catch {
-      return failed({ kind: 'unreachable', detail: signal.aborted ? 'aborted' : 'attestation report' });
-    }
-    // A 5xx or a rate limit means the report couldn't be had, not that the evidence failed.
-    if (res.status >= 500 || res.status === 429) {
-      discard(res);
-      return failed({ kind: 'unreachable', detail: 'attestation report' });
-    }
-    // A closed model's report is an error body with no model attestations, which fails below.
-    const report = parseJson(await readBounded(res, REPORT_LIMIT, signal));
-    if (signal.aborted) return failed({ kind: 'unreachable', detail: 'aborted' });
-
-    let picked: Awaited<ReturnType<typeof pickVerifiedModelKey>>;
-    try {
-      picked = await pickVerifiedModelKey(report, nonce, model, verifier, signal);
-    } catch {
-      return failed({ kind: 'unreachable', detail: signal.aborted ? 'aborted' : 'attestation service' });
-    }
-    if (picked.ok === false) {
-      return failed({ kind: 'attestation-failed', detail: picked.detail }, 'tcbStatus' in picked ? (picked.tcbStatus ?? null) : null);
-    }
-
-    keys.set(model, { keyHex: picked.modelKeyHex, verifiedAt: now() });
-    logAttestation(model, 'verified', picked.tcbStatus);
-    return { ok: true, keyHex: picked.modelKeyHex };
-  }
-
-  async function keyFor(model: string, signal: AbortSignal): Promise<AttestResult> {
-    const cached = keys.get(model);
-    if (cached && now() - cached.verifiedAt < KEY_LIFETIME_MS) return { ok: true, keyHex: cached.keyHex };
-    return attest(model, signal);
-  }
-
-  /**
-   * A failed chat drops the model's key, in case NEAR's node (and its key) changed. A bad key, no
-   * credit or a rate limit is about the account, not the node, and an abort is the caller leaving,
-   * so the key stays for those.
-   */
-  function failChat(model: string, failure: AdapterFailure, signal: AbortSignal): AdapterChatResult {
-    if (!ACCOUNT_FAILURES.has(failure.kind) && !signal.aborted) keys.delete(model);
-    return { ok: false, failure };
-  }
-
-  /**
-   * `verifyAttestation`'s check: a key this adapter verified in the last minute stands, so adding
-   * a provider doesn't attest again right after `checkKey`'s chat did. Anything older is checked anew.
-   */
-  async function attestUnlessRecent(model: string, signal: AbortSignal): Promise<AttestResult> {
-    const cached = keys.get(model);
-    if (cached && now() - cached.verifiedAt < RECENT_CHECK_MS) return { ok: true, keyHex: cached.keyHex };
-    return attest(model, signal);
-  }
-
-  /** Decrypts one stream event. Anything that doesn't decrypt fails the stream (a throw counts as `'fail'`). */
-  function streamMapper(client: NearClientKeys): (event: SseEvent) => string | null | 'fail' {
-    return (event: SseEvent): string | null | 'fail' => {
-      // A named event without data carries nothing to decrypt.
-      if (event.event !== null && event.data === '') return null;
-      const chunk = parseJson(event.data);
-      if (!isRecord(chunk) || 'error' in chunk) return 'fail';
-      return JSON.stringify(decryptReplyObject(chunk, client));
-    };
-  }
+  const keys = modelKeyCache({
+    provider: 'near',
+    now,
+    log: opts.log ?? ((): void => undefined),
+    fetchEvidence: (model, nonce, signal) =>
+      fetchImpl(`${BASE_URL}/attestation/report?model=${encodeURIComponent(model)}&signing_algo=ed25519&nonce=${nonce}`, {
+        headers: { 'x-no-aliasing': 'true' },
+        signal,
+      }),
+    // A closed model's report is an error body with no model attestations, which fails here.
+    async verify(report, model, nonce, signal) {
+      const picked = await pickVerifiedModelKey(report, nonce, model, verifier, signal);
+      if (picked.ok === false) return { ok: false, detail: picked.detail, tcbStatus: 'tcbStatus' in picked ? (picked.tcbStatus ?? null) : null };
+      return { ok: true, keyHex: picked.modelKeyHex, tcbStatus: picked.tcbStatus };
+    },
+  });
 
   async function chat(body: string, signal: AbortSignal): Promise<AdapterChatResult> {
     const request = parseJson(body);
@@ -166,19 +118,19 @@ export function createNearAdapter(opts: NearAdapterOptions): ConfidentialAdapter
     }
     const model = request.model;
 
-    const key = await keyFor(model, signal);
+    const key = await keys.keyFor(model, signal);
     if (key.ok === false) return { ok: false, failure: key.failure };
 
     const client = newClientKeys();
-    let encrypted: Record<string, unknown>;
+    let envelope: Record<string, unknown>;
+    let context: ReplyContext;
     let headers: Record<string, string>;
     try {
-      // encryptRequest drops log probabilities, which NEAR returns as plain text, and earlier turns' reasoning.
-      encrypted = encryptRequest(request, key.keyHex);
+      // innerRequest (inside) drops log probabilities and earlier turns' reasoning, and keeps the allowlist.
+      ({ envelope, context } = encryptRequestV4(request, key.keyHex, client, { nowMs: now() }));
       headers = nearHeaders(client, key.keyHex);
     } catch (err) {
-      if (err instanceof UnsupportedContent) return { ok: false, failure: { kind: 'server', status: 400 } };
-      return failChat(model, { kind: 'attestation-failed', detail: 'model-key' }, signal);
+      return keys.failSeal(model, err, signal);
     }
 
     const sent = await postChat(
@@ -186,27 +138,22 @@ export function createNearAdapter(opts: NearAdapterOptions): ConfidentialAdapter
       `${BASE_URL}/chat/completions`,
       {
         headers: { authorization: `Bearer ${opts.apiKey}`, 'content-type': 'application/json', 'x-no-aliasing': 'true', ...headers },
-        body: JSON.stringify(encrypted),
+        body: JSON.stringify(envelope),
       },
       signal,
       mapNearError
     );
-    const received = await receiveReply(sent, {
-      stream: request.stream === true,
-      mapEvent: streamMapper(client),
+    const opener = streamOpener(context);
+    return keys.settleChat(model, sent, {
+      stream: context.stream,
+      mapEvent: opener.mapEvent,
       signal,
-      limit: REPLY_LIMIT,
-      drop: (): void => void keys.delete(model),
-      fail: (failure) => failChat(model, failure, signal),
+      open: (reply) => openResponse(reply, context),
+      // A stream the model aborted with a verified frame says nothing against its key; any other break does.
+      streamAborted: () => opener.outcome === 'aborted',
+      // NEAR's plain [DONE] is unauthenticated; only the sealed end frame completes a stream.
+      sse: { providerDoneFails: true },
     });
-    if ('done' in received) return received.done;
-    const reply = received.reply;
-    if (!Array.isArray(reply.choices)) return failChat(model, { kind: 'mid-stream', detail: 'unreadable reply' }, signal);
-    try {
-      return { ok: true, response: Response.json(decryptReplyObject(reply, client)) };
-    } catch {
-      return failChat(model, { kind: 'mid-stream', detail: 'undecryptable reply' }, signal);
-    }
   }
 
   return {
@@ -216,9 +163,9 @@ export function createNearAdapter(opts: NearAdapterOptions): ConfidentialAdapter
 
     async listModels(signal) {
       const data = await fetchModelList(fetchImpl, `${BASE_URL}/models`, 'NEAR', { headers: { 'x-no-aliasing': 'true' } }, signal);
-      return knownEntries(data, opts.models).map(listedOffer);
+      return knownEntries(data.filter(runsInNearTee), opts.models).map(listedOffer);
     },
 
-    ...sharedMethods(opts.models, attestUnlessRecent, chat),
+    ...sharedMethods(opts.models, keys.getUnlessRecent, chat),
   };
 }

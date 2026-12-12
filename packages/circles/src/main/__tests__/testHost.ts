@@ -10,9 +10,18 @@ function unsetSharing(): CirclesSharing {
   };
   return {
     localModel: fail,
-    services: { mintKeys: fail, revokeKeys: fail, upstreamFor: fail, instanceKeys: fail, shareable: fail },
-    workspaces: fail,
-    pending: fail,
+    services: {
+      mintKeys: fail,
+      revokeKeys: fail,
+      upstreamFor: fail,
+      instanceKeys: fail,
+      shareable: fail,
+      handout: fail,
+      ownerSignIn: fail,
+      setOwnerLogin: fail,
+      unshared: fail,
+    },
+    usedServiceRegistry: fail,
     exclusive: fail,
     hasHostCallbacks: fail,
     requireHostCallbacks: fail,

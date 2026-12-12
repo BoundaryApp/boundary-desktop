@@ -4,6 +4,7 @@ import type { ServiceCall } from '../networkMessages';
 import { checkAgentRequest, readLimitedBody } from '../../../../../src/main/services/hostBridge/requestGuard';
 import { startServiceListener, type ServiceListener } from '../serviceListener';
 import type { AgentRequestGuard } from '../circlesHost';
+import type { ServiceForward } from '../../shared';
 
 const READ = 'read-token-for-the-listener-test';
 const WRITE = 'write-token-for-the-listener-test';
@@ -17,9 +18,14 @@ afterEach(async () => {
   listener = null;
 });
 
-async function start(call: (request: ServiceCall, signal: AbortSignal) => Promise<Response>, withGuard = guard) {
+async function start(
+  call: (request: ServiceCall, signal: AbortSignal) => Promise<Response>,
+  withGuard = guard,
+  extra: { forward?: ServiceForward; slug?: string; circle?: string; log?: (message: string, data: Record<string, unknown>) => void } = {}
+) {
   const spy = vi.fn(call);
   listener = await startServiceListener({
+    ...extra,
     guard: withGuard,
     port: 0,
     tokens: { read: READ, write: WRITE },
@@ -58,6 +64,19 @@ describe('startServiceListener', () => {
       accept: 'application/json, text/event-stream',
       body: INIT,
     });
+  });
+
+  it('takes a call to its root, where the stack registers the endpoint, and sends it on as /mcp', async () => {
+    const { spy, url } = await start(ok);
+    expect((await post(url, { path: '/?mode=meta' })).status).toBe(200);
+    expect((await post(url, { path: '?mode=meta' })).status).toBe(200);
+    expect(spy.mock.calls.map(([call]) => call.path)).toEqual(['/mcp?mode=meta', '/mcp?mode=meta']);
+  });
+
+  it('answers any other path with 404 and calls nobody', async () => {
+    const { spy, url } = await start(ok);
+    for (const path of ['/other', '/mcp/extra', '/mcpx?mode=meta']) expect((await post(url, { path })).status).toBe(404);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('sends a write-token call at the write level', async () => {
@@ -167,6 +186,36 @@ describe('startServiceListener', () => {
     expect(body.error.message).toContain('Twenty');
   });
 
+  it('logs the first unreachable call with its slug and Circle, then at most one line a minute with a count', async () => {
+    // Only Date is faked: the calls go over real sockets.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-05T10:00:00Z'));
+      const log = vi.fn();
+      const { url } = await start(() => Promise.reject(new Error('The provider is not connected.')), guard, {
+        log,
+        slug: 'ada-family',
+        circle: 'c'.repeat(64),
+      });
+      const unreachable = () => log.mock.calls.filter(([message]) => message === 'shared service unreachable').map(([, data]) => data);
+      await post(url);
+      expect(unreachable()).toEqual([
+        { service: 'twenty.main', slug: 'ada-family', circle: 'cccccccc', level: 'read', ms: expect.any(Number), count: 1 },
+      ]);
+      vi.setSystemTime(new Date('2026-12-05T10:00:20Z'));
+      await post(url);
+      vi.setSystemTime(new Date('2026-12-05T10:00:40Z'));
+      await post(url);
+      expect(unreachable()).toHaveLength(1);
+      vi.setSystemTime(new Date('2026-12-05T10:01:00Z'));
+      await post(url);
+      expect(unreachable()).toHaveLength(2);
+      expect(unreachable()[1]).toMatchObject({ slug: 'ada-family', count: 3 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('passes the gateway’s refusal on with the provider’s name', async () => {
     const { url } = await start(() =>
       Promise.resolve(Response.json({ error: { message: 'You can look things up here but not make changes.' } }, { status: 403 }))
@@ -211,5 +260,102 @@ describe('startServiceListener', () => {
         call: ok,
       })
     ).rejects.toMatchObject({ code: 'EADDRINUSE' });
+  });
+
+  it('passes no request header on under Twenty’s rules', async () => {
+    const { spy, url } = await start(ok);
+    await post(url, { headers: { 'Mcp-Session-Id': 's1' } });
+    expect(spy.mock.calls[0]![0]).not.toHaveProperty('headers');
+  });
+
+  describe('under a session-keeping server’s rules (Actual)', () => {
+    const SESSION = 'listener-session-secret';
+    const ACTUAL: ServiceForward = {
+      methods: ['POST', 'GET', 'DELETE'],
+      path: '',
+      query: [],
+      headers: { request: ['mcp-session-id'], response: ['mcp-session-id'] },
+    };
+    const withSession = (status = 200, body: string | null = '{}') => () =>
+      Promise.resolve(
+        new Response(body, {
+          status,
+          headers: { 'content-type': 'application/json', 'mcp-session-id': SESSION, 'x-other': 'dropped' },
+        })
+      );
+
+    it('passes the session header on and back, and no other', async () => {
+      const { spy, url } = await start(withSession(), guard, { forward: ACTUAL });
+      const response = await post(url, { headers: { 'Mcp-Session-Id': SESSION, 'X-Other': '1' } });
+      expect(response.headers.get('mcp-session-id')).toBe(SESSION);
+      expect(response.headers.get('x-other')).toBeNull();
+      expect(spy.mock.calls[0]![0].headers).toEqual({ 'mcp-session-id': SESSION });
+    });
+
+    it('sends a GET on with no body and streams its reply', async () => {
+      const { spy, url } = await start(
+        () => Promise.resolve(new Response(': ping\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } })),
+        guard,
+        { forward: ACTUAL }
+      );
+      const response = await fetch(`${url}/mcp`, {
+        headers: { Authorization: `Bearer ${READ}`, Accept: 'text/event-stream', 'Mcp-Session-Id': SESSION },
+      });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe(': ping\n\n');
+      expect(spy.mock.calls[0]![0]).toEqual({
+        service: 'twenty.main',
+        level: 'read',
+        method: 'GET',
+        path: '/mcp',
+        accept: 'text/event-stream',
+        headers: { 'mcp-session-id': SESSION },
+      });
+    });
+
+    it('sends a DELETE on', async () => {
+      const { spy, url } = await start(withSession(200, null), guard, { forward: ACTUAL });
+      const response = await fetch(`${url}/mcp`, { method: 'DELETE', headers: { Authorization: `Bearer ${WRITE}`, 'Mcp-Session-Id': SESSION } });
+      expect(response.status).toBe(200);
+      expect(spy.mock.calls[0]![0]).toMatchObject({ method: 'DELETE', level: 'write' });
+      expect(spy.mock.calls[0]![0]).not.toHaveProperty('body');
+    });
+
+    it('answers a method the rules don’t name with 405 and the ones they do', async () => {
+      const { spy, url } = await start(ok, guard, { forward: ACTUAL });
+      const response = await fetch(`${url}/mcp`, { method: 'PUT', headers: { Authorization: `Bearer ${READ}` }, body: '{}' });
+      expect(response.status).toBe(405);
+      expect(response.headers.get('allow')).toBe('POST, GET, DELETE');
+      expect(spy).not.toHaveBeenCalled();
+    });
+
+    it('keeps an unknown session’s 404 status, so the client starts a new session', async () => {
+      const { url } = await start(withSession(404, 'Session not found'), guard, { forward: ACTUAL });
+      const response = await post(url, { headers: { 'Mcp-Session-Id': 'gone' } });
+      expect(response.status).toBe(404);
+    });
+
+    it('cancels the provider’s reply when it can’t write the reply head', async () => {
+      let cancelled = false;
+      const body = new ReadableStream<Uint8Array>({ cancel: () => void (cancelled = true) });
+      const reply = new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      // A content type fetch's Headers takes but Node's writeHead refuses.
+      Object.defineProperty(reply, 'headers', { value: { get: (name: string) => (name === 'content-type' ? 'text/plain\x01' : null) } });
+      const { url } = await start(() => Promise.resolve(reply), guard, { forward: ACTUAL });
+      const response = await fetch(`${url}/mcp`, { headers: { Authorization: `Bearer ${READ}` } });
+      expect(response.status).toBe(500);
+      await response.text();
+      expect(cancelled).toBe(true);
+    });
+
+    it('never logs a session id', async () => {
+      const log = vi.fn();
+      const { url } = await start(withSession(), guard, { forward: ACTUAL, log });
+      const response = await post(url, { headers: { 'Mcp-Session-Id': SESSION } });
+      await response.text();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(log).toHaveBeenCalled();
+      expect(JSON.stringify(log.mock.calls)).not.toContain(SESSION);
+    });
   });
 });

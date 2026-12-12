@@ -71,6 +71,9 @@ describe('addonComposeState', () => {
       fs.writeFileSync(path.join(root, '.env'), 'ACTUAL_MCP_ENABLED=1\nACTUAL_LOCAL_ENABLED=1\n');
       expect(await addonComposeProfiles()).toEqual(['budget', 'budget-local']);
       expect(await installedAddonsHere()).toEqual(['actual']);
+      // The loopback listeners (stack v0.3.20) start only under budget-share.
+      fs.writeFileSync(path.join(root, '.env'), 'ACTUAL_MCP_ENABLED=1\nACTUAL_LOCAL_ENABLED=0\nACTUAL_HOST_PORTS_ENABLED=1\n');
+      expect(await addonComposeProfiles()).toEqual(['budget', 'budget-share']);
       // Without the manifest (stack 0.3.12 and earlier) the flags aren't Boundary's to follow.
       fs.rmSync(path.join(root, 'addons'), { recursive: true });
       expect(await addonComposeProfiles()).toEqual([]);
@@ -162,6 +165,25 @@ describe('addonComposeState', () => {
       expect(await installedAddonsAt(root)).toEqual([]);
       expect(await addonComposeProfiles()).toEqual([]);
       fs.writeFileSync(path.join(root, '.env'), 'VIKUNJA_MCP_ENABLED=1\n');
+      expect(await installedAddonsAt(root)).toEqual(['vikunja']);
+      expect(await addonComposeProfiles()).toEqual(['todo']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('with list stores, lists Todo lists and adds todo only while this Mac’s server is on', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vikunja-instances-'));
+    try {
+      fs.mkdirSync(path.join(root, 'scripts'));
+      fs.mkdirSync(path.join(root, 'addons', 'vikunja'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'scripts', 'addon.sh'), '');
+      fs.writeFileSync(path.join(root, 'addons', 'vikunja', 'addon.json'), JSON.stringify({ hooks: { prepare: {} }, instances: {} }));
+      installed.root = root;
+      fs.writeFileSync(path.join(root, '.env'), 'VIKUNJA_MCP_ENABLED=1\nVIKUNJA_LOCAL_ENABLED=0\n');
+      expect(await installedAddonsAt(root)).toEqual([]);
+      expect(await addonComposeProfiles()).toEqual([]);
+      fs.writeFileSync(path.join(root, '.env'), 'VIKUNJA_MCP_ENABLED=1\nVIKUNJA_LOCAL_ENABLED=1\n');
       expect(await installedAddonsAt(root)).toEqual(['vikunja']);
       expect(await addonComposeProfiles()).toEqual(['todo']);
     } finally {

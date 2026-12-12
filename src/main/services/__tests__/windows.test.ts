@@ -112,13 +112,13 @@ describe('getMainWindow and showMainWindow', () => {
 });
 
 describe('onPageGone', () => {
-  it('fires for destroyed, a crash and a page-replacing navigation, and once per page', async () => {
+  it('fires for destroyed, a crash and a page-replacing navigation, with one listener set per page', async () => {
     const { EventEmitter } = await import('node:events');
     const { onPageGone } = await import('../windows');
     const page = new EventEmitter();
     const cb = vi.fn();
     onPageGone(page, cb);
-    onPageGone(page, vi.fn());
+    onPageGone(page, cb);
     expect(page.listenerCount('destroyed')).toBe(1);
     page.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
     page.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true });
@@ -127,5 +127,20 @@ describe('onPageGone', () => {
     page.emit('render-process-gone', {}, { reason: 'crashed' });
     page.emit('destroyed');
     expect(cb).toHaveBeenCalledTimes(3);
+    expect(cb).toHaveBeenCalledWith(page);
+  });
+
+  it('runs every caller\'s callback when two callers watch one page', async () => {
+    const { EventEmitter } = await import('node:events');
+    const { onPageGone } = await import('../windows');
+    const page = new EventEmitter();
+    const first = vi.fn();
+    const second = vi.fn();
+    onPageGone(page, first);
+    onPageGone(page, second);
+    expect(page.listenerCount('destroyed')).toBe(1);
+    page.emit('destroyed');
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
   });
 });

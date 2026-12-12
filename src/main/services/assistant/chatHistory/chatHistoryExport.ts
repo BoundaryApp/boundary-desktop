@@ -8,7 +8,7 @@ import type {
   ChatHistoryState,
   ChatHistoryStatus,
 } from '../../../../shared/types/chatHistory';
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import type { WritingVoiceRecord } from '../../../../shared/types/writingVoices';
 import type { StackCommands, StackFiles } from '../../stackHost/types';
 import { readSoulFile } from '../hermes/agentSoul';
@@ -32,6 +32,7 @@ import { movedSessions, reapplyBoundaryHistory } from './reapplyHistory';
 import { runSessionsExport, type SessionsExportOutcome } from './sessionsExport';
 import { runSessionsImport, type SessionsImportProfileLine } from './sessionsImport';
 import { exportVoiceFolders, restoreVoiceFolder } from './voiceFolders';
+import { errorText } from '../../../../shared/utils/errorText';
 
 // Export history… and Import history… (ADR 0070 §2–11). An export is one folder holding the
 // stack's export and Boundary's `boundary.json`. An import reviews such a folder, creates the
@@ -116,12 +117,6 @@ export interface ChatHistoryMover {
   importReviewed(createAgents: string[]): Promise<boolean>;
   /** Closes the review without importing. */
   closeReview(): void;
-  /**
-   * Imports the export in `folder` again, with no review and no agents created. Resolves once
-   * the run has ended; `false` when another history action was already running or history can't
-   * move here.
-   */
-  importFrom(folder: string): Promise<boolean>;
   /** Stops the running action. True when one was running. */
   cancel(): boolean;
 }
@@ -235,7 +230,7 @@ export function createChatHistoryMover(deps: ChatHistoryDeps): ChatHistoryMover 
       if (folder) await removeFolder(folder);
       const code = (e as NodeJS.ErrnoException).code;
       deps.log('export failed', { error: code ?? 'exception' });
-      set({ phase: 'failed', error: `The export failed: ${e instanceof Error ? e.message : String(e)}` });
+      set({ phase: 'failed', error: `The export failed: ${errorText(e)}` });
       return true;
     } finally {
       running = null;
@@ -265,7 +260,7 @@ export function createChatHistoryMover(deps: ChatHistoryDeps): ChatHistoryMover 
       here = new Set([DEFAULT_PROFILE, ...(await deps.listProfiles())]);
     } catch (e) {
       deps.log('import refused', { reason: 'profiles_unreadable', error: (e as NodeJS.ErrnoException).code ?? 'exception' });
-      set({ phase: 'failed', error: `This install’s agents couldn’t be read: ${e instanceof Error ? e.message : String(e)}` });
+      set({ phase: 'failed', error: `This install’s agents couldn’t be read: ${errorText(e)}` });
       return true;
     }
     const profiles: ChatHistoryReviewProfile[] = manifestProfiles.map((p): ChatHistoryReviewProfile => {
@@ -303,7 +298,7 @@ export function createChatHistoryMover(deps: ChatHistoryDeps): ChatHistoryMover 
       try {
         outcome = await deps.createAgent(agent);
       } catch (e) {
-        outcome = { kind: 'failed', error: e instanceof Error ? e.message : String(e) };
+        outcome = { kind: 'failed', error: errorText(e) };
       }
       deps.log('import agent', { profile: slug, outcome: outcome.kind });
       if (outcome.kind === 'created') {
@@ -439,7 +434,7 @@ export function createChatHistoryMover(deps: ChatHistoryDeps): ChatHistoryMover 
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       deps.log('import failed', { error: code ?? 'exception' });
-      set({ phase: 'failed', error: `The import failed: ${e instanceof Error ? e.message : String(e)}` });
+      set({ phase: 'failed', error: `The import failed: ${errorText(e)}` });
       return true;
     } finally {
       running = null;
@@ -454,12 +449,6 @@ export function createChatHistoryMover(deps: ChatHistoryDeps): ChatHistoryMover 
     return runImport(folder, read, [...new Set(createAgents)].filter((slug) => offered.has(slug)));
   };
 
-  const importFrom = async (folder: string): Promise<boolean> => {
-    if (running || deps.unavailable()) return false;
-    if (!(await exportProfiles(folder))) return true;
-    return runImport(folder, await readBoundaryHistoryFile(folder), []);
-  };
-
   return {
     status: () => ({ state, unavailable: deps.unavailable() }),
     exportTo,
@@ -470,7 +459,6 @@ export function createChatHistoryMover(deps: ChatHistoryDeps): ChatHistoryMover 
       reviewed = null;
       set({ phase: 'idle' });
     },
-    importFrom,
     cancel: () => {
       if (!running) return false;
       running.abort();

@@ -26,6 +26,7 @@ import {
 import {
   BOUNDARY_ASSISTANT_BASE_COMPOSE_FILE,
   SOVEREIGN_AGENT_STACK_REF,
+  SOVEREIGN_AGENT_STACK_VERSION,
 } from '../../../../shared/assistantStackConstants';
 
 describe('provisionSovereignStack', () => {
@@ -169,7 +170,7 @@ describe('provisionSovereignStack', () => {
     await ensureSovereignProjectProvisioned({ ref: SOVEREIGN_AGENT_STACK_REF, fetchImpl, archiveSha256: null });
     expect(pendingStackUpgrade()).toEqual({
       from: { ref: v0317, version: 'v0.3.17' },
-      to: { ref: SOVEREIGN_AGENT_STACK_REF, version: 'v0.3.18' },
+      to: { ref: SOVEREIGN_AGENT_STACK_REF, version: SOVEREIGN_AGENT_STACK_VERSION },
     });
     // Unrelated marker writes keep it.
     await markHostSetupComplete();
@@ -183,7 +184,7 @@ describe('provisionSovereignStack', () => {
     expect(needsHermesBootstrapForce()).toBe(true);
     await clearHermesBootstrapForce();
     expect(needsHermesBootstrapForce()).toBe(false);
-    expect(readProvisionMarker()).toMatchObject({ projectRef: SOVEREIGN_AGENT_STACK_REF, projectVersion: 'v0.3.18' });
+    expect(readProvisionMarker()).toMatchObject({ projectRef: SOVEREIGN_AGENT_STACK_REF, projectVersion: SOVEREIGN_AGENT_STACK_VERSION });
   });
 
   it('keeps the upgrade result until it is cleared', async () => {

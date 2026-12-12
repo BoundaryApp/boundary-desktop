@@ -7,6 +7,7 @@ import { localStackFiles } from '../../stackHost/localStackHost';
 import type { StackFiles } from '../../stackHost/types';
 import type { AddonInstallSnapshot, AddonInstallerDeps } from '../addonInstaller';
 import type { AddonScriptLine, AddonScriptOutcome } from '../addonScript';
+import { addonDone } from './addonShOutput';
 
 /**
  * Shared fakes for the addonInstaller tests, which are split by flow across
@@ -95,8 +96,6 @@ export interface FakeAddonSh {
   holdAt: HoldAt | null;
 }
 
-const done = (line: Record<string, unknown>): AddonScriptOutcome => ({ kind: 'done', done: { phase: 'done', ...line }, lines: [] });
-
 /** The stand-in `addon.sh` for Twenty; see {@link FakeAddonSh}. */
 export function fakeAddonSh(sh: FakeAddonSh) {
   return vi.fn(async (args: string[], opts: ScriptOpts = {}): Promise<AddonScriptOutcome> => {
@@ -113,7 +112,7 @@ export function fakeAddonSh(sh: FakeAddonSh) {
       if (sh.disableError) return { kind: 'error', ...sh.disableError, lines: [] };
       if (sh.flags.TWENTY_LOCAL_ENABLED === '1' && sh.local === undefined) sh.local = true;
       sh.flags = { TWENTY_LOCAL_ENABLED: '0', TWENTY_MCP_ENABLED: '0' };
-      return done({ addon: 'twenty', action: 'disable' });
+      return addonDone('twenty', 'disable');
     }
     if (command !== 'enable') throw new Error(`unexpected addon.sh ${args.join(' ')}`);
     const before = { ...sh.flags };
@@ -152,7 +151,7 @@ export function fakeAddonSh(sh: FakeAddonSh) {
     }
     line({ phase: 'setup', step: 'reload', status: 'running' });
     line({ phase: 'setup', step: 'reload', status: 'done' });
-    return done({ addon: 'twenty', action: 'enable', mcp: gateOn ? ['crm-main'] : [] });
+    return addonDone('twenty', 'enable', { mcp: gateOn ? ['crm-main'] : [] });
   });
 }
 

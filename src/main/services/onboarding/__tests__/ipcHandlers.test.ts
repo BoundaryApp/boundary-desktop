@@ -7,8 +7,19 @@ vi.mock('../../assistant/AssistantStackService', () => ({
   applyLlmConnectionToHermes,
   isAssistantStackReady: async () => true,
 }));
-vi.mock('../../assistant/hermes/hermesAgentStore', () => ({ clearSessionInferenceForProvider: vi.fn() }));
-vi.mock('../../assistant/hermes/hermesProjects', () => ({ clearProjectInferenceForProvider: vi.fn() }));
+const listRunningTurns = vi.hoisted(() => vi.fn((): unknown[] => []));
+vi.mock('../../assistant/hermes/hermesRunningTurns', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  listRunningTurns,
+}));
+vi.mock('../../assistant/hermes/hermesAgentStore', () => ({
+  clearSessionInferenceForProvider: vi.fn(),
+  retargetSessionInferenceModel: vi.fn(),
+}));
+vi.mock('../../assistant/hermes/hermesProjects', () => ({
+  clearProjectInferenceForProvider: vi.fn(),
+  retargetProjectInferenceModel: vi.fn(),
+}));
 
 import { registerOnboardingHandlers } from '../ipcHandlers';
 import { captureIpcHandlers } from '../../__tests__/captureIpcHandlers';
@@ -21,6 +32,7 @@ import {
   updateLlmModel,
 } from '../OpenAiOnboardingStore';
 import { getAppDefaultSlot } from '../../inference/appInferenceChoice';
+import { setLastAppliedLlm } from '../../assistant/AssistantStackStore';
 import { clearSessionInferenceForProvider } from '../../assistant/hermes/hermesAgentStore';
 import { clearProjectInferenceForProvider } from '../../assistant/hermes/hermesProjects';
 import { MANUAL_LLM_CAPABILITIES, OAUTH_LLM_CAPABILITIES } from '../../../../shared/llmConnectionDefaults';
@@ -376,5 +388,65 @@ describe('handlers that take a slot (ADR 0074 §3)', () => {
     expect(getAppDefaultSlot()).toBe('openrouter');
     expect(clearSessionInferenceForProvider).toHaveBeenCalledWith('provider:huggingface');
     expect(clearProjectInferenceForProvider).toHaveBeenCalledWith('provider:huggingface');
+  });
+});
+
+describe('moving Hermes to the app default while a reply runs (BD-0376)', () => {
+  beforeEach(async () => {
+    vi.unstubAllGlobals();
+    vi.stubGlobal('fetch', okChatFetch());
+    await clearOpenAiConfig();
+    await saveLocalLlmEndpoint({ runtime: 'ollama', endpointUrl: 'http://127.0.0.1:11434/v1', modelId: 'llama3' });
+    await connectOpenRouterAsDefault();
+    await handlerFor('onboarding:set-app-default')({ slot: 'openrouter' });
+    // What Hermes runs now: OpenRouter's model.
+    setLastAppliedLlm({
+      slot: 'openrouter',
+      endpointUrl: 'https://openrouter.ai/api/v1',
+      modelId: 'openai/gpt-4o',
+      appliedAt: new Date(0).toISOString(),
+    });
+    applyLlmConnectionToHermes.mockClear();
+    listRunningTurns.mockReturnValue([{ requestId: 'r1', sessionIds: ['s1'] }]);
+  });
+
+  it('saves a model change but leaves Hermes for the next message', async () => {
+    const result = await handlerFor('onboarding:update-llm-model')({ slot: 'openrouter', modelId: 'anthropic/claude' });
+
+    expect(result).toMatchObject({ success: true, deferred: true });
+    expect(result.status?.slots.openrouter?.modelId).toBe('anthropic/claude');
+    expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
+  });
+
+  it('applies a model change at once when no reply is running', async () => {
+    listRunningTurns.mockReturnValue([]);
+    const result = await handlerFor('onboarding:update-llm-model')({ slot: 'openrouter', modelId: 'anthropic/claude' });
+
+    expect(result.success).toBe(true);
+    expect(result.deferred).toBeUndefined();
+    expect(applyLlmConnectionToHermes).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies a new key for the same model at once, since only llm-proxy changes', async () => {
+    const result = await handlerFor('onboarding:save-llm-connection')({
+      endpointUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'sk-or-new',
+      modelId: 'openai/gpt-4o',
+      provider: 'openrouter',
+      capabilities: OAUTH_LLM_CAPABILITIES,
+      slot: 'openrouter',
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.deferred).toBeUndefined();
+    expect(applyLlmConnectionToHermes).toHaveBeenCalledTimes(1);
+  });
+
+  it('defers moving to the next default when the default is cleared', async () => {
+    const result = await handlerFor('onboarding:clear-llm-slot')({ slot: 'openrouter' });
+
+    expect(result).toMatchObject({ success: true, deferred: true });
+    expect(getAppDefaultSlot()).toBe('local');
+    expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
   });
 });

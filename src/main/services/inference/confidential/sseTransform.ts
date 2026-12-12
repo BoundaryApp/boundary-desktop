@@ -9,9 +9,18 @@
  * stream ends with one error event, the provider's stream is cancelled and `onFail` runs once,
  * so nothing it couldn't read reaches Hermes and the caller can drop what it cached for the
  * provider. An abort isn't a failure: it cancels the source and errors the output.
+ *
+ * With `providerDoneFails`, the provider's own `data: [DONE]` fails the stream instead, so only a
+ * `mapEvent` result of `[DONE]` can complete it. NEAR sets it, since its `[DONE]` is plain text
+ * anyone on the path could send and only its sealed end frame says the stream is whole.
  */
 
 export type SseEvent = { event: string | null; data: string };
+
+export interface SseOptions {
+  /** Fail on the provider's `data: [DONE]`; only `mapEvent` returning `[DONE]` ends the stream. */
+  providerDoneFails?: boolean;
+}
 
 const ERROR_EVENT = 'data: {"error":{"message":"The provider’s reply couldn’t be read."}}\n\n';
 const DONE = '[DONE]';
@@ -22,7 +31,8 @@ export function transformSse(
   body: ReadableStream<Uint8Array>,
   mapEvent: (event: SseEvent) => string | null | 'fail',
   signal: AbortSignal,
-  onFail?: () => void
+  onFail?: () => void,
+  options: SseOptions = {}
 ): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -74,6 +84,7 @@ export function transformSse(
     eventSize = 0;
     if (!hadData && event === null) return null;
     if (hadData && data.trim() === DONE) {
+      if (options.providerDoneFails) return 'fail';
       sawDone = true;
       return `data: ${DONE}\n\n`;
     }

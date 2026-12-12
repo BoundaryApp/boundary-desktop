@@ -238,8 +238,9 @@ const ALIAS_UNSAFE = /[;=\n\r']/;
 
 /**
  * `CODING_PATH_ALIASES` (stack change request 0003 R2): one `/opt/projects/<slug>=<host path>`
- * pair per host-folder project, so `opencode-mcp` accepts the path Hermes already has. An
- * alias grants nothing. Paths containing a separator can't be expressed and are left out.
+ * pair per host-folder project still bound in the library, so `opencode-mcp` accepts the path
+ * Hermes already has. A project bound at its own path needs none (ADR 0080 §6). An alias grants
+ * nothing. Paths containing a separator can't be expressed and are left out.
  */
 export function codingPathAliases(
   projects: ReadonlyArray<{ kind: string; hostPath: string; containerPath: string }>
@@ -250,7 +251,7 @@ export function codingPathAliases(
       alias: project.containerPath.replace(/\/+$/, ''),
       host: stackPathForHost(path.resolve(project.hostPath)),
     }))
-    .filter(({ alias, host }) => !ALIAS_UNSAFE.test(alias) && !ALIAS_UNSAFE.test(host))
+    .filter(({ alias, host }) => alias !== host && !ALIAS_UNSAFE.test(alias) && !ALIAS_UNSAFE.test(host))
     .map(({ alias, host }) => `${alias}=${host}`)
     .sort((left, right) => left.localeCompare(right))
     .join(';');

@@ -5,7 +5,7 @@ import type {
   AssistantStackStatus,
 } from '../../shared/types/assistantStack';
 import { createIpcStore, useIpcStore } from '../lib/ipcStore';
-import { errorText } from '../lib/errorText';
+import { errorText } from '../../shared/utils/errorText';
 
 /**
  * The assistant stack as the renderer sees it: the lifecycle main pushes, and the status

@@ -6,6 +6,8 @@ import {
   type DirectConversation,
   type DirectEvent,
   type DirectMessage,
+  sameRef,
+  withOlder,
   TYPING_SHOWN_MS,
 } from '@boundary/circles/shared';
 
@@ -22,7 +24,7 @@ function errorOf(result: CirclesResult<object>): string | null {
 
 /** Put a sent, edited, deleted or delivered message in place, or after the rest when it is new. */
 export function placeDirect(loaded: DirectMessage[], message: DirectMessage): DirectMessage[] {
-  const at = loaded.findIndex((item) => item.author === message.author && item.id === message.id);
+  const at = loaded.findIndex((item) => sameRef(item, message));
   if (at === -1) return [...loaded, message];
   return [...loaded.slice(0, at), message, ...loaded.slice(at + 1)];
 }
@@ -133,7 +135,7 @@ export function useDirectChat(circleKey: string, peer: string): DirectChatView {
       setError(result.error);
       return;
     }
-    setMessages((loaded) => [...result.messages.filter((m) => !loaded.some((l) => l.author === m.author && l.id === m.id)), ...loaded]);
+    setMessages((loaded) => withOlder(loaded, result.messages));
     setMore(result.more);
   }, [circleKey, peer]);
 

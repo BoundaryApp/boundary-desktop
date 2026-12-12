@@ -1,8 +1,9 @@
 /**
- * `bun run check`: every step Test Build runs, in two stages. The first stage runs type
+ * `bun run check`: every step Test Build runs, in stages. The first stage runs type
  * checking, lint and the static checks at the same time; the second runs the unit tests alone,
- * since vitest already uses every core. Every step runs even when an earlier one fails, so one
- * run reports all failures.
+ * since vitest already uses every core. A checkout with extra stages in `check-stages.mjs` (see
+ * `extraStages`) runs them too. Every step runs even when an earlier one fails, so one run reports
+ * all failures.
  *
  * A worktree without its own install gets `bun install` first. Each step's output is printed
  * when it finishes, then a table of times. When any step failed, the failed steps' output is also
@@ -11,9 +12,27 @@
  *   node scripts/check.mjs
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { foreignWorkspaceLinks } from './workspace-install.mjs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  brokenLinkDependencies,
+  foreignWorkspaceLinks,
+  sharedNodeModules,
+  staleExactDependencies,
+  unlinkedWorkspaces,
+} from './workspace-install.mjs';
+
+/**
+ * Steps a checkout adds to the public ones. The file is absent from the public tree, where both
+ * lists stay empty. Its default export is `{ withStatic, afterTests }`: `withStatic` holds steps
+ * that run beside the static checks, and `afterTests` holds stages that run after the unit tests,
+ * which use every core.
+ */
+const extraStagesFile = join('private', 'check-stages.mjs');
+const extraStages = existsSync(extraStagesFile)
+  ? (await import(pathToFileURL(resolve(extraStagesFile)).href)).default
+  : {};
 
 /**
  * The static checks are the parts of package.json's `check:static`, run here as parallel steps.
@@ -51,8 +70,10 @@ const stages = [
     // `lint` on several threads. Test Build runs it on one, within the runner's memory.
     { name: 'lint', cmd: ['bunx', 'eslint', '--concurrency', 'auto', '.'] },
     ...staticChecks.map((script) => ({ name: script, cmd: ['bun', 'run', script] })),
+    ...(extraStages.withStatic ?? []),
   ],
   [{ name: 'test', cmd: ['bun', 'run', 'test'] }],
+  ...(extraStages.afterTests ?? []),
 ];
 
 function run(step) {
@@ -80,13 +101,35 @@ function run(step) {
 
 /**
  * A worktree without its own install loads `@boundary/circles` from the root checkout and fails
- * unrelated tests (see scripts/workspace-install.mjs), so install first. Skipped when every
- * workspace link already points into this checkout, as in CI and the root checkout.
+ * unrelated tests, and one whose `node_modules` was copied from another checkout has `link:`
+ * dependencies that point nowhere (see scripts/workspace-install.mjs). One installed before main
+ * added a workspace or bumped an exact pin lacks that link or holds the old version. In each case,
+ * install first. Skipped when every workspace is linked into this checkout, every `link:`
+ * dependency resolves and every exact pin is installed at its version, as in CI and the root
+ * checkout.
+ *
+ * A `node_modules` that is a symlink to another checkout's is removed first (the link only), so
+ * the install writes this checkout's own. Installing through it would point the other checkout's
+ * `@boundary/circles` at this worktree, and that link dangles once the worktree is removed.
  */
 async function installIfForeign() {
-  const foreign = foreignWorkspaceLinks(process.cwd());
-  if (foreign.length === 0) return [];
-  process.stdout.write(`\n${foreign.join(', ')} resolves outside this checkout; running bun install first\n`);
+  const root = process.cwd();
+  const foreign = foreignWorkspaceLinks(root);
+  const broken = brokenLinkDependencies(root);
+  const unlinked = unlinkedWorkspaces(root).filter((name) => !foreign.includes(name));
+  const stale = staleExactDependencies(root);
+  if (foreign.length === 0 && broken.length === 0 && unlinked.length === 0 && stale.length === 0) return [];
+  const why = [
+    ...(foreign.length ? [`${foreign.join(', ')} resolves outside this checkout`] : []),
+    ...(broken.length ? [`${broken.join(', ')} doesn’t resolve`] : []),
+    ...(unlinked.length ? [`workspace ${unlinked.join(', ')} isn’t linked here`] : []),
+    ...(stale.length ? [`${stale.join(', ')} is out of date`] : []),
+  ].join('; ');
+  process.stdout.write(`\n${why}; running bun install first\n`);
+  if (sharedNodeModules(root)) {
+    process.stdout.write('node_modules is a symlink to another checkout’s; replacing it with this checkout’s own install\n');
+    unlinkSync(join(root, 'node_modules'));
+  }
   const result = await run({ name: 'bun install (worktree)', cmd: ['bun', 'install', '--frozen-lockfile'] });
   return [result];
 }

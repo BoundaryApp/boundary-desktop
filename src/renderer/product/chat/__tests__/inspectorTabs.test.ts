@@ -10,10 +10,11 @@ import {
 describe('inspectorTabs (ADR 0023)', () => {
   it('gives each kind its tabs and default', () => {
     const cases: Array<[InspectorContext, InspectorTab[], InspectorTab]> = [
-      [{ kind: 'channel', hasAgent: false }, ['room', 'project'], 'room'],
-      [{ kind: 'hermes', hasAgent: true }, ['session', 'project'], 'project'],
-      [{ kind: 'dm', hasAgent: true }, ['agent', 'project'], 'agent'],
-      [{ kind: 'side', hasAgent: true }, ['agent', 'project'], 'agent'],
+      [{ kind: 'channel', hasAgent: false }, ['room', 'left', 'project'], 'room'],
+      [{ kind: 'hermes', hasAgent: true }, ['agent', 'left', 'project'], 'project'],
+      [{ kind: 'hermes', hasAgent: false }, ['left', 'project'], 'project'],
+      [{ kind: 'dm', hasAgent: true }, ['agent', 'left', 'project'], 'agent'],
+      [{ kind: 'side', hasAgent: true }, ['agent', 'left', 'project'], 'agent'],
       [{ kind: null, hasAgent: false }, ['project'], 'project'],
     ];
     for (const [ctx, tabs, def] of cases) {

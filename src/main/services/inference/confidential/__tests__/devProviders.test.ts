@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseCatalog } from '../catalog';
 import { createDevAdapter, loadDevCatalog } from '../devProviders';
 import { turnCost } from '../prices';
@@ -17,13 +17,24 @@ function catalog() {
 }
 
 describe('confidentialPoolEnabled', () => {
-  it('follows the variable when set and the packaging state otherwise', () => {
-    expect(confidentialPoolEnabled({ BOUNDARY_CONFIDENTIAL_POOL: '1' }, true)).toBe(true);
-    expect(confidentialPoolEnabled({ BOUNDARY_CONFIDENTIAL_POOL: 'true' }, true)).toBe(true);
-    expect(confidentialPoolEnabled({ BOUNDARY_CONFIDENTIAL_POOL: '0' }, false)).toBe(false);
-    expect(confidentialPoolEnabled({ BOUNDARY_CONFIDENTIAL_POOL: 'false' }, false)).toBe(false);
-    expect(confidentialPoolEnabled({}, false)).toBe(true);
-    expect(confidentialPoolEnabled({}, true)).toBe(false);
+  const on = () => true;
+  const off = () => false;
+
+  it('is on for an unpackaged run when the variable is unset, without asking the flag', () => {
+    const flagOn = vi.fn(off);
+    expect(confidentialPoolEnabled({}, false, flagOn)).toBe(true);
+    expect(confidentialPoolEnabled({ BOUNDARY_CONFIDENTIAL_POOL: ' ' }, false, flagOn)).toBe(true);
+    expect(flagOn).not.toHaveBeenCalled();
+  });
+
+  it('follows the feature flag in a packaged build', () => {
+    expect(confidentialPoolEnabled({}, true, on)).toBe(true);
+    expect(confidentialPoolEnabled({}, true, off)).toBe(false);
+  });
+
+  it('follows the feature flag in an unpackaged run when the variable is set', () => {
+    expect(confidentialPoolEnabled({ BOUNDARY_CONFIDENTIAL_POOL: '0' }, false, off)).toBe(false);
+    expect(confidentialPoolEnabled({ BOUNDARY_CONFIDENTIAL_POOL: '1' }, false, on)).toBe(true);
   });
 });
 
@@ -34,7 +45,7 @@ describe('loadDevCatalog', () => {
     expect(parsed.ok).toBe(true);
     if (parsed.ok === true) expect(parsed.dropped).toEqual([]);
     const loaded = catalog();
-    expect(loaded.providers.map((p) => p.id)).toEqual(['prem', 'near', 'chutes', 'tinfoil', 'privatemode', 'phala']);
+    expect(loaded.providers.map((p) => p.id)).toEqual(['prem', 'near', 'venice', 'chutes', 'tinfoil', 'privatemode', 'phala']);
     expect(loaded.providers.find((p) => p.id === 'chutes')?.level).toBe('C');
   });
 
@@ -47,7 +58,7 @@ describe('loadDevCatalog', () => {
     expect(Object.values(prem?.offers ?? {}).map((o) => o.providerModelId)).toEqual(['qwen38-27b', 'deepseek-v4.1-flash-1017']);
   });
 
-  it('lists Privatemode at level A, pinned to the recorded v1.64.0 manifest', () => {
+  it('lists Privatemode at level A, pinned to the recorded v1.66.0 manifest', () => {
     const privatemode = catalog().providers.find((p) => p.id === 'privatemode');
     expect(privatemode?.level).toBe('A');
     const recorded = fs.readFileSync(path.join(__dirname, '..', 'privatemode', '__tests__', 'fixtures', 'manifest.json'));
@@ -128,6 +139,14 @@ describe('createDevAdapter', () => {
     expect(text.trimEnd().endsWith('data: [DONE]')).toBe(true);
     expect(text).toContain('Chutes’s dev stand-in');
     expect(text).not.toContain('tool_calls');
+  });
+
+  it('echoes the request tags for an echo key', async () => {
+    const adapter = createDevAdapter('chutes', catalog(), 'sk-echo');
+    const request = { model: 'qwen3.8-27b', stream: true, messages: [{ role: 'user', content: 'Test [[rc:p1]]' }] };
+    const result = await adapter.chat(JSON.stringify(request), signal);
+    if (result.ok === false) throw new Error('chat failed');
+    expect(await result.response.text()).toContain('[[rc:p1-r1]]');
   });
 
   it('prices the Prem Qwen turn as the prototype does', () => {

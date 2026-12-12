@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { createAppEvent } from '../lib/appEvent';
 
-const OPEN_EVENT = 'boundary:open-stack-location';
+const openEvent = createAppEvent<StackLocationLayerRequest | undefined>('boundary:open-stack-location');
 
 export interface StackLocationLayerRequest {
   /** The card to start on: **Use another computer…** opens on Another computer. */
@@ -12,15 +12,9 @@ export interface StackLocationLayerRequest {
  * screen uses it, since Settings can't be reached while the stack isn't up.
  */
 export function openStackLocationLayer(request: StackLocationLayerRequest = {}): void {
-  window.dispatchEvent(new CustomEvent<StackLocationLayerRequest>(OPEN_EVENT, { detail: request }));
+  openEvent.send(request);
 }
 
 export function useStackLocationLayerRequests(onOpen: (request: StackLocationLayerRequest) => void): void {
-  const openRef = useRef(onOpen);
-  openRef.current = onOpen;
-  useEffect(() => {
-    const listener = (event: Event) => openRef.current((event as CustomEvent<StackLocationLayerRequest>).detail ?? {});
-    window.addEventListener(OPEN_EVENT, listener);
-    return () => window.removeEventListener(OPEN_EVENT, listener);
-  }, []);
+  openEvent.useListener((request) => onOpen(request ?? {}));
 }

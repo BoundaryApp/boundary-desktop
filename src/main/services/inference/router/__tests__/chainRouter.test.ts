@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InferenceChainEntryState } from '../../../../../shared/types/inferenceChain';
 import { meterUsage } from '../../confidential/usageMeter';
+import { ROUTER_ERROR_TYPE, ROUTER_SESSION_HEADER } from '../routerWire';
 import {
   ROUTER_SERVED_HEADER,
-  ROUTER_SESSION_HEADER,
   startChainRouter,
   type ChainRouter,
   type PeerFetch,
@@ -439,7 +439,7 @@ describe('chain router', () => {
       const res = await post(userTurn);
       expect(res.status).toBe(400);
       expect(res.headers.get(ROUTER_SERVED_HEADER)).toBeNull();
-      expect(await res.json()).toEqual({ error: { message: expect.stringContaining('HTTP 400'), type: 'boundary_router_error' } });
+      expect(await res.json()).toEqual({ error: { message: expect.stringContaining('HTTP 400'), type: ROUTER_ERROR_TYPE } });
       expect(fake.calls).toEqual([]);
     });
 

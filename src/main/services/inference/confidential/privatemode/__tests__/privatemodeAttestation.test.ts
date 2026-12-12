@@ -12,8 +12,8 @@ import { attestPrivatemode, classifyClientError, parseSecret, type PrivatemodeWa
  */
 
 const MANIFEST = readFileSync(path.join(__dirname, 'fixtures', 'manifest.json'));
-/** v1.64.0's manifest, byte for byte as the CDN and the GitHub release serve it. */
-const MANIFEST_SHA256 = 'd63eb5cf91cb3079fe25a848573a4d0e9d869f462dab4f71fd02bdb372f8e833';
+/** v1.66.0's manifest, byte for byte as the CDN and the GitHub release serve it. */
+const MANIFEST_SHA256 = '28bf838e62995e6296828ef78ae82c4f7aa25a189d177ded1c362d943a815c6c';
 const MISMATCH = 'active manifest does not match expected manifest';
 const API_KEY = 'pm-SECRETMARKER';
 const NOW = Date.parse('2026-11-15T12:00:00Z');

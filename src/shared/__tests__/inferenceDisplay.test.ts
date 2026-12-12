@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ResolvedSessionInference, SessionInferenceMark } from '../types/hermesChat';
+import type { ResolvedSessionInference, SessionInferenceMark } from '../types/inference';
 import { inferenceSlotLabel, isVisibleChatProvider, servingFallback } from '../inferenceDisplay';
 
 describe('inference slot display', () => {
