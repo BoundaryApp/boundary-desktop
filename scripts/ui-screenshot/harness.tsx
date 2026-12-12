@@ -593,6 +593,8 @@ const withState = <T extends object>(value: T) => () => Promise.resolve({ succes
 const bridge: Record<string, Record<string, unknown>> = {
   hermesChat: {
     listThreads: ok({ success: true, threads }),
+    // The zone line's tools: files stay in the stack, web search goes through the search gate.
+    listTools: ok({ success: true, tools: ['read_file', 'write_file', 'mcp__searxng__searxng_web_search', 'mcp__searxng__web_url_read'] }),
     getHistory: ({ sessionId }: { sessionId: string }) =>
       Promise.resolve(
         sessionId === GRANT_CHAT
@@ -674,6 +676,10 @@ const bridge: Record<string, Record<string, unknown>> = {
   kanban: {
     snapshot: ok({ available: true, tasks: [], checkedAt: Math.round(NOW / 1000) }),
   },
+  // The desktop agent button stays off, so the in-app agent button shows as before.
+  desktopAgent: {
+    get: ok({ available: false, on: false, hidden: false, shortcut: null }),
+  },
   codingFolders: {
     list: ok({ success: true, managed: true, grants: [] }),
     busy: ok({ busy: false, sessions: [] }),
@@ -739,7 +745,7 @@ const bridge: Record<string, Record<string, unknown>> = {
       configured: true,
       encryptionAvailable: true,
       appDefault: 'local',
-      slots: { local: { configured: true, modelId: 'qwen3:14b', health: 'reachable' } },
+      slots: { local: { configured: true, modelId: 'qwen3:14b', health: 'reachable', endpointUrl: 'http://127.0.0.1:11434/v1' } },
     }),
   },
 };
