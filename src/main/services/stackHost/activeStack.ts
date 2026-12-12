@@ -7,7 +7,7 @@ import { persistDebugLog } from '../../persistDebugLog';
 import { getStoredAssistantPorts } from '../assistant/AssistantStackStore';
 import { resolveAssistantUserContentRoot } from '../assistant/assistantPaths';
 import { resolveActiveAssistantRoot } from '../assistant/resolveAssistantRoot';
-import type { CallbackState } from '../../../shared/stackCapabilities';
+import { callbackOffText, type CallbackState } from '../../../shared/stackCapabilities';
 import { probeCallbacks } from './callbackProbe';
 import { publishCallbackState } from './callbackState';
 import { localStackEndpoints, localStackFiles } from './localStackHost';
@@ -130,6 +130,8 @@ function runProbe(link: Link, host: SshStackHost): Promise<void> {
     persistDebugLog('stack-link', 'callback probe', {
       state: state.state,
       reason: state.state === 'off' ? state.reason : null,
+      engineKind: host.status().engineKind,
+      text: state.state === 'off' ? callbackOffText(state) : null,
       ms: Date.now() - started,
     });
     if (connected === link && link.host === host) setCallbackState(link, state);

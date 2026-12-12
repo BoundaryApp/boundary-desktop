@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { Callout } from '../components/ui/alert';
 import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
 import type { RunningWorkItem } from '../../shared/types/updates';
-import { RunningNotice } from './addons/PendingRestartBar';
-import { useAssistantRestart } from './useAssistantRestart';
+import { RestartChoices, RunningNotice, useAssistantRestart } from './assistantRestart';
 import { Button } from '../components/ui/button';
 
 type Phase = 'idle' | 'confirm' | 'done';
@@ -16,11 +15,12 @@ type Phase = 'idle' | 'confirm' | 'done';
 export const AssistantRestartSection: React.FC = () => {
   const [phase, setPhase] = useState<Phase>('idle');
   const [work, setWork] = useState<RunningWorkItem[]>([]);
-  const { restart, queue, queued, restarting, error, clearError } = useAssistantRestart({
+  const assistant = useAssistantRestart({
     waiting: phase === 'confirm',
     onStart: () => setPhase('idle'),
     onRestarted: () => setPhase('done'),
   });
+  const { restart, restarting, error, clearError } = assistant;
 
   const start = (): void => {
     clearError();
@@ -51,17 +51,7 @@ export const AssistantRestartSection: React.FC = () => {
         details={phase === 'confirm' ? <RunningNotice work={work} /> : null}
       >
         {phase === 'confirm' ? (
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" type="button" disabled={queued} onClick={queue}>
-              {queued ? 'Restarts when the task finishes' : 'Restart when the task finishes'}
-            </Button>
-            <Button variant="secondary" type="button" onClick={restart}>
-              Restart now
-            </Button>
-            <Button variant="secondary" type="button" onClick={() => setPhase('idle')}>
-              Cancel
-            </Button>
-          </div>
+          <RestartChoices restart={assistant} busy quiet onCancel={() => setPhase('idle')} />
         ) : (
           <Button variant="secondary" type="button" disabled={restarting} onClick={start}>
             {restarting ? 'Restarting…' : 'Restart'}

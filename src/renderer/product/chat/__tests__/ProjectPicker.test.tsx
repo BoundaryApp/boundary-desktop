@@ -1,7 +1,7 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import { ProjectPicker } from '../ProjectPicker';
 import { setStackCapabilitiesForTests } from '../../stackCapabilities';
 

@@ -9,7 +9,7 @@ describe('loadPrivatemodeWasm', () => {
 
   it('starts the client module and exposes its version, mismatch text and client factory', async () => {
     const wasm = await loadPrivatemodeWasm();
-    expect(wasm.version).toMatch(/1\.64\.0/);
+    expect(wasm.version).toMatch(/1\.66\.0/);
     expect(wasm.manifestMismatch.length).toBeGreaterThan(0);
     const client = wasm.createClient();
     expect(typeof client.initialize).toBe('function');

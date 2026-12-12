@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import type { AgentProfile } from '../../../shared/types/hermesChat';
+import { formatElapsed } from '../../lib/time';
+import { projectContainerPaths } from '../../../shared/hermesToolPaths';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import {
-  isBoundaryStop,
+  runStoppedByYou,
   type KanbanFiledTask,
   type KanbanSnapshot,
   type KanbanTaskDetail,
@@ -65,16 +66,6 @@ export function clearTaskOpenRequest(seq: number): void {
 
 export function useKanbanSnapshot(): KanbanSnapshot {
   return useIpcStore(snapshots);
-}
-
-/** Unix seconds, ticking so relative times ("12s ago") stay current. */
-export function useNowSeconds(intervalMs = 1000): number {
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Math.floor(Date.now() / 1000)), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-  return now;
 }
 
 /** After this long without a heartbeat a running task reads as quiet (spec decision 4). */
@@ -152,7 +143,7 @@ export function waitReason(
   if (!taskNeedsYou(task)) return null;
   if (task.status === 'triage') return 'triage';
   if (task.status === 'review') return 'review';
-  if (task.status === 'blocked' && isBoundaryStop(latestRun(detail)?.error)) return 'stopped';
+  if (task.status === 'blocked' && runStoppedByYou(latestRun(detail))) return 'stopped';
   if (task.blockKind === 'needs_input') return 'question';
   if (waitEvent ? waitEvent.kind === 'gave_up' : taskGaveUp(task)) return 'failed';
   return 'blocked';
@@ -283,22 +274,22 @@ export function pathInside(path: string, root: string): boolean {
  */
 export function taskInProject(
   task: KanbanTaskSummary,
-  project: { hostPath: string; containerPath: string }
+  project: { hostPath: string; containerPath: string; legacyContainerPath?: string }
 ): boolean {
   const path = task.workspacePath;
   if (!path) return false;
   return (
     (Boolean(project.hostPath) && pathInside(path, project.hostPath)) ||
-    (Boolean(project.containerPath) && pathInside(path, project.containerPath))
+    projectContainerPaths(project).some((root) => pathInside(path, root))
   );
 }
 
 /**
  * The board tasks a reply's `kanban_create` calls filed, in call order; null where the task
  * isn't on the board (archived, done more than 7 days ago, or the create failed). A call
- * with a task id (live turns) matches by id. Otherwise the task must come from this
- * conversation with the same title and assignee; among several, the one created nearest the
- * reply wins, and each task is used once.
+ * with a task id (live turns, and history from stack v0.3.19) matches by id. Otherwise (older
+ * histories) the task must come from this conversation with the same title and assignee;
+ * among several, the one created nearest the reply wins, and each task is used once.
  */
 export function matchFiledTasks(
   filed: readonly KanbanFiledTask[],
@@ -353,16 +344,6 @@ export function finishedSince(
         sameChat(t.createdBySession, sessionId)
     )
     .sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0));
-}
-
-/** "45s", "4m", "2h 5m": compact elapsed time for rows and strips. */
-export function formatElapsed(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
 }
 
 /** The agent a task's assignee profile belongs to; `default` is the built-in agent. */

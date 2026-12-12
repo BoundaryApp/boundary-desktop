@@ -1,4 +1,5 @@
-import type { AddonStepId } from '../../../shared/types/addons';
+import type { AddonStep, AddonStepId } from '../../../shared/types/addons';
+import { StepFailed, errorLines, stderrLines } from './addonRunState';
 import { getContainerRuntime } from '../containerRuntime/resolveContainerRuntime';
 import { runCli } from '../containerRuntime/runCli';
 import type { StackFiles } from '../stackHost/types';
@@ -8,27 +9,10 @@ import { TWENTY_STORE } from './twentyWorkspaces';
 // runs the steps (addonInstaller.ts).
 
 /**
- * The removal's steps. Every run stops and removes the containers before it deletes data: after
- * an app relaunch a resumed run can't tell whether an earlier one stopped them, and compose
- * `stop` and `rm` do nothing when they're gone. Only a run that starts while the add-on is
- * installed ends with a restart, so agents drop its tools. Turn off already asked for one.
- */
-export function removalStepIds(wasInstalled: boolean, deleteImages: boolean): AddonStepId[] {
-  return [
-    'stop',
-    'remove-containers',
-    'delete-data',
-    'delete-keys',
-    ...(deleteImages ? (['delete-images'] as const) : []),
-    ...(wasInstalled ? (['restart'] as const) : []),
-  ];
-}
-
-/**
  * The images `services` use, from `compose config --format json`, each once. Throws when the
  * output isn't JSON or names no image for them.
  */
-export function composeImages(stdout: string, services: string[]): string[] {
+function composeImages(stdout: string, services: string[]): string[] {
   const parsed = JSON.parse(stdout) as { services?: Record<string, { image?: unknown }> };
   const images = new Set<string>();
   for (const name of services) {
@@ -37,6 +21,56 @@ export function composeImages(stdout: string, services: string[]): string[] {
   }
   if (!images.size) throw new Error(`compose config names no image for ${services.join(', ')}.`);
   return [...images];
+}
+
+const COMPOSE_CONFIG_UNREADABLE = "compose config didn't print the expected JSON.";
+
+/** The images a removal deletes, or the lines its delete-images step fails with. */
+export interface ImagesToRemove {
+  images: string[];
+  error: string[] | null;
+}
+
+/**
+ * Reads the images `services` use before a removal stops or deletes anything: compose config
+ * names them only while the stack file is readable. `composeConfig` resolves the stdout of
+ * `compose config --format json`. A failure keeps compose's stderr at most, because its stdout
+ * and a parse error's text can quote the whole config.
+ */
+export async function readImagesBeforeRemoval(
+  composeConfig: () => Promise<string>,
+  services: string[]
+): Promise<ImagesToRemove> {
+  let stdout: string;
+  try {
+    stdout = await composeConfig();
+  } catch (error) {
+    return { images: [], error: stderrLines(error, 'compose config exited with an error.') };
+  }
+  try {
+    return { images: composeImages(stdout, services), error: null };
+  } catch {
+    return { images: [], error: [COMPOSE_CONFIG_UNREADABLE] };
+  }
+}
+
+/** The delete-images step: fails with what {@link readImagesBeforeRemoval} held, else removes the images. */
+export async function deleteImagesStep(
+  name: string,
+  { images, error }: ImagesToRemove,
+  removeImages: (images: string[]) => Promise<{ kept: string[] }>,
+  setStep: (id: AddonStepId, patch: Partial<AddonStep>) => void
+): Promise<void> {
+  setStep('delete-images', { status: 'running' });
+  if (error) throw new StepFailed('delete-images', `The stack's compose file didn't name ${name}'s images.`, error);
+  let kept: string[];
+  try {
+    ({ kept } = await removeImages(images));
+  } catch (rmError) {
+    throw new StepFailed('delete-images', `${name}'s images couldn't be deleted.`, errorLines(rmError));
+  }
+  const detail = kept.length ? `Kept ${kept.join(', ')}: another container uses ${kept.length === 1 ? 'it' : 'them'}.` : undefined;
+  setStep('delete-images', { status: 'done', detail, ...(kept.length ? { kept } : {}) });
 }
 
 /** `content` without the lines that set one of `keys`; every other line stays as it was. */

@@ -5,6 +5,7 @@ import type { AssistantStackLifecycleSnapshot } from '../../../shared/types/assi
 import type { SshStackHostLocation } from '../../../shared/types/stackHostLocation';
 import type {
   StackInstallJobState,
+  StackLinkKeyResult,
   StackLocationCheck,
   StackLocationState,
 } from '../../../shared/types/stackLocation';
@@ -33,7 +34,7 @@ const followInstall = vi.fn();
 const forgetInstall = vi.fn();
 const switchTo = vi.fn();
 const pickKeyFile = vi.fn<() => Promise<string | null>>();
-const linkKey = vi.fn<() => Promise<{ ok: true; publicKey: string; allowCommand: string } | { ok: false; error: string }>>();
+const linkKey = vi.fn<() => Promise<StackLinkKeyResult>>();
 const runningWork = vi.fn<() => Promise<RunningWorkItem[]>>();
 
 stubElectronAPI({
@@ -63,13 +64,13 @@ const localState: StackLocationState = { location: { kind: 'local' }, storedErro
 beforeEach(() => {
   getState.mockReset().mockResolvedValue(localState);
   check.mockReset();
-  startInstall.mockReset().mockResolvedValue({ ok: true, job: runningJob() });
+  startInstall.mockReset().mockResolvedValue({ success: true, job: runningJob() });
   stopInstall.mockReset().mockResolvedValue(true);
-  followInstall.mockReset().mockResolvedValue({ ok: true, job: runningJob() });
+  followInstall.mockReset().mockResolvedValue({ success: true, job: runningJob() });
   forgetInstall.mockReset().mockResolvedValue(true);
-  switchTo.mockReset().mockResolvedValue({ ok: true });
+  switchTo.mockReset().mockResolvedValue({ success: true });
   pickKeyFile.mockReset();
-  linkKey.mockReset().mockResolvedValue({ ok: true, publicKey: 'ab'.repeat(32), allowCommand: 'make allow-key KEY=' + 'ab'.repeat(32) });
+  linkKey.mockReset().mockResolvedValue({ success: true, publicKey: 'ab'.repeat(32), allowCommand: 'make allow-key KEY=' + 'ab'.repeat(32) });
   runningWork.mockReset().mockResolvedValue([]);
 });
 
@@ -252,7 +253,7 @@ describe('StackLocationSection', () => {
 
   it('shows why following a stored install didn’t start', async () => {
     getState.mockResolvedValue({ ...localState, job: runningJob({ phase: 'interrupted', steps: [] }) });
-    followInstall.mockResolvedValue({ ok: false, error: 'An install is already running on sam@other.local.' });
+    followInstall.mockResolvedValue({ success: false, error: 'An install is already running on sam@other.local.' });
     render(<StackLocationSection />);
     fireEvent.click(await screen.findByRole('button', { name: 'Follow it' }));
     expect(await screen.findByText('An install is already running on sam@other.local.')).toBeTruthy();
@@ -359,7 +360,7 @@ describe('StackLocationSection', () => {
   });
 
   it('shows why a switch failed', async () => {
-    switchTo.mockResolvedValue({ ok: false, error: "Couldn't stop the agent stack on this computer: x" });
+    switchTo.mockResolvedValue({ success: false, error: "Couldn't stop the agent stack on this computer: x" });
     await openForm();
     await checkWith({ kind: 'ready', label: 'l', host: 'homeserver.local', version: 'v0.3.17', location });
     fireEvent.click(await screen.findByRole('button', { name: 'Switch to homeserver.local' }));
@@ -460,18 +461,32 @@ describe('StackLocationSection reach it by', () => {
     await openListenerForm();
     await screen.findByText(ALLOW);
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    await act(async () => undefined);
     expect(writeText).toHaveBeenCalledWith(ALLOW);
+    expect(screen.queryByText('Couldn’t copy the command.')).toBeNull();
+  });
+
+  it('says so when the clipboard refuses the allow command', async () => {
+    const writeText = vi.fn(async () => {
+      throw new Error('Document is not focused.');
+    });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    await openListenerForm();
+    await screen.findByText(ALLOW);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    await act(async () => undefined);
+    expect(screen.getByText('Couldn’t copy the command.')).toBeTruthy();
   });
 
   it('shows the keychain message in place of the command', async () => {
-    linkKey.mockResolvedValue({ ok: false, error: 'The keychain isn’t available, so this computer has no key yet.' });
+    linkKey.mockResolvedValue({ success: false, error: 'The keychain isn’t available, so this computer has no key yet.' });
     await openListenerForm();
     expect(await screen.findByText('The keychain isn’t available, so this computer has no key yet.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
   });
 
   it('reads the key again on Try again after a keychain error', async () => {
-    linkKey.mockResolvedValueOnce({ ok: false, error: 'The keychain isn’t available, so this computer has no key yet.' });
+    linkKey.mockResolvedValueOnce({ success: false, error: 'The keychain isn’t available, so this computer has no key yet.' });
     await openListenerForm();
     await screen.findByText('The keychain isn’t available, so this computer has no key yet.');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));

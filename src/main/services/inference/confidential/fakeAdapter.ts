@@ -1,3 +1,4 @@
+import { echoReply, globalEchoClock, recordEchoRequest, type EchoClock } from './devEcho';
 import type { AdapterChatResult, AdapterFailure, ConfidentialAdapter, ListedOffer } from './adapter';
 
 /**
@@ -45,9 +46,12 @@ export interface FakeAdapterScript {
   /**
    * What a chat answers. `echo-tools` (the default) calls the request's first tool, as tests of
    * tool pass-through expect. `dev-text` answers in text and never calls a tool, so a dev build
-   * can chat through the pool without a tool loop.
+   * can chat through the pool without a tool loop. `echo` records the request's `[[rc:...]]`
+   * tags and answers with reply tags (see `devEcho.ts`).
    */
-  chatReply?: 'echo-tools' | 'dev-text';
+  chatReply?: 'echo-tools' | 'dev-text' | 'echo';
+  /** Timers for the `echo` reply; the globals when unset. Tests pass their own. */
+  clock?: EchoClock;
   /** The provider's name in the `dev-text` reply. */
   name?: string;
 }
@@ -102,11 +106,15 @@ export function createFakeAdapter(providerId: string, script: FakeAdapterScript)
     listModels: async () => script.offers,
     readBalance: async () => script.balance,
     testToolCall: async () => script.toolsWork,
-    chat: async (body: string): Promise<AdapterChatResult> => {
+    chat: async (body: string, signal: AbortSignal): Promise<AdapterChatResult> => {
       const result = script.chatResults[Math.min(turn, script.chatResults.length - 1)] ?? 'ok';
       turn += 1;
       if (result !== 'ok') return { ok: false, failure: result };
       const request: unknown = JSON.parse(body);
+      if (script.chatReply === 'echo') {
+        const record = recordEchoRequest(request, Date.now());
+        return { ok: true, response: echoReply(record, request as Parameters<typeof echoReply>[1], signal, script.clock ?? globalEchoClock) };
+      }
       if (script.chatReply === 'dev-text') {
         return { ok: true, response: devTextReply(request as Parameters<typeof devTextReply>[0], script.name ?? providerId) };
       }

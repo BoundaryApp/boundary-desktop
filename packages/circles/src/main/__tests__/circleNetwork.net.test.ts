@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import crypto from 'hypercore-crypto';
 import createTestnet from 'hyperdht/testnet.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CirclesSnapshot } from '../../shared/types';
-import { CircleNetwork } from '../circleNetwork';
+import { CircleNetwork, type CircleNetworkOptions } from '../circleNetwork';
 
 /**
  * Three people on a HyperDHT testnet on 127.0.0.1, each with their own store and swarm, running
@@ -24,12 +24,16 @@ const people: Person[] = [];
 const removed = new Map<Person, string[]>();
 /** Who each person's device reported leaving, as an admin. */
 const departed = new Map<Person, string[]>();
+/** Diagnostics events each person's device logged, in order. */
+const diags = new Map<Person, Array<{ event: string; data: Record<string, unknown> }>>();
 
 async function person(
   name: string,
-  seeds = { identitySeed: crypto.randomBytes(32), deviceSeed: crypto.randomBytes(32) }
+  seeds = { identitySeed: crypto.randomBytes(32), deviceSeed: crypto.randomBytes(32) },
+  extra: Partial<CircleNetworkOptions> = {}
 ): Promise<Person> {
   const waiters = new Set<() => void>();
+  const logged: Array<{ event: string; data: Record<string, unknown> }> = [];
   const net = new CircleNetwork({
     storageDir: path.join(dir, name),
     ...seeds,
@@ -44,6 +48,11 @@ async function person(
       departed.set(made, [...(departed.get(made) ?? []), left]);
       waiters.forEach((wake) => wake());
     },
+    diag: (event, data) => {
+      logged.push({ event, data });
+      waiters.forEach((wake) => wake());
+    },
+    ...extra,
   });
   await net.ready();
   const until = (test: (snapshot: CirclesSnapshot) => boolean) =>
@@ -59,6 +68,7 @@ async function person(
     });
   const made = { net, until };
   people.push(made);
+  diags.set(made, logged);
   return made;
 }
 
@@ -131,6 +141,22 @@ describe('Circles over a local DHT', () => {
     expect(counts.applies).toBeGreaterThan(0);
     expect(counts.appliedNodes).toBeGreaterThanOrEqual(counts.applies);
     expect(counts.scansQueued).toBeGreaterThanOrEqual(0);
+  });
+
+  it('reports swarm connect counters in diagnostics', async () => {
+    const swarm = ada.net.diagnostics().swarm as Record<string, unknown>;
+    expect(Object.keys(swarm).sort()).toEqual([
+      'attempted',
+      'clientClosed',
+      'clientOpened',
+      'explicit',
+      'serverClosed',
+      'serverOpened',
+      'topics',
+    ]);
+    for (const value of Object.values(swarm)) expect(typeof value).toBe('number');
+    expect(swarm.topics).toBeGreaterThanOrEqual(1);
+    expect((swarm.attempted as number) + (swarm.serverOpened as number)).toBeGreaterThanOrEqual(1);
   });
 
   it('stops a join waiting for an admin, and keeps nothing', async () => {
@@ -232,6 +258,36 @@ describe('Circles over a local DHT', () => {
     await ada.until((snapshot) => circleOf(snapshot, key)?.offers.length === 1);
   });
 
+  it('tells a member who rejoined and left again on the same connection, even if the admin then deletes the Circle', async () => {
+    const ada = await person('ada-again');
+    const bo = await person('bo-again');
+    const { key } = await ada.net.createCircle('Shed');
+    const invite = async () => (await ada.net.createInvite(key, Date.now() + 60 * 60_000)).code;
+    const notices = () =>
+      (diags.get(ada) ?? []).filter(({ event, data }) => event === 'removal.notice-sent' && key.startsWith(String(data.circle)));
+    // A second Circle they share keeps the connection open through both leaves.
+    const kept = (await ada.net.createCircle('House')).key!;
+    await bo.net.joinCircle((await ada.net.createInvite(kept, Date.now() + 60 * 60_000)).code);
+    await bo.net.joinCircle(await invite());
+    await ada.until((snapshot) => Boolean(memberNamed(snapshot, key, 'bo-again')?.online));
+    const connects = () => (diags.get(ada) ?? []).filter(({ event }) => event === 'peer.connect').length;
+    const connected = connects();
+    await bo.net.leaveCircle(key);
+    await ada.until((snapshot) => !memberNamed(snapshot, key, 'bo-again'));
+    await bo.until(() => removed.get(bo)?.filter((left) => left === key).length === 1);
+
+    await bo.net.joinCircle(await invite());
+    await ada.until((snapshot) => Boolean(memberNamed(snapshot, key, 'bo-again')));
+    await bo.net.leaveCircle(key);
+    await ada.until((snapshot) => !memberNamed(snapshot, key, 'bo-again'));
+    // The admin deletes at once, so a signed view that drops Bo can't reach Bo: only the notice can.
+    await ada.net.deleteCircle(key);
+    await bo.until(() => removed.get(bo)?.filter((left) => left === key).length === 2);
+    expect(bo.net.snapshot().leaving).toBeUndefined();
+    expect(notices()).toHaveLength(2);
+    expect(connects()).toBe(connected);
+  });
+
   it('finishes a leave made while the only admin was offline, after a restart, and tells the admin', async () => {
     const adaSeeds = { identitySeed: crypto.randomBytes(32), deviceSeed: crypto.randomBytes(32) };
     const boSeeds = { identitySeed: crypto.randomBytes(32), deviceSeed: crypto.randomBytes(32) };
@@ -300,5 +356,66 @@ describe('Circles over a local DHT', () => {
     await back.net.openCircle(kept);
     expect(circleOf(back.net.snapshot(), kept.key!)).toMatchObject({ name: 'Kept', myRole: 'admin' });
     await expect(back.net.createInvite(kept.key!, Date.now() + 60 * 60_000)).resolves.toMatchObject({ code: expect.any(String) });
+  });
+});
+
+describe('Redialling Circle devices', () => {
+  const redialMs = 1_000;
+  const redials = (who: Person) => (diags.get(who) ?? []).filter(({ event }) => event === 'peer.redial');
+  const swarmOf = (who: Person) => who.net.diagnostics().swarm as { explicit: number };
+  const redialNow = (who: Person) => (who.net as unknown as { redial(): void }).redial();
+
+  it('reconnects to a member whose network process restarted', async () => {
+    const boSeeds = { identitySeed: crypto.randomBytes(32), deviceSeed: crypto.randomBytes(32) };
+    const ada = await person('ada-redial', undefined, { redialMs });
+    const bo = await person('bo-redial', boSeeds, { redialMs });
+    const { key } = await ada.net.createCircle('Porch');
+    const secrets = await bo.net.joinCircle((await ada.net.createInvite(key, Date.now() + 60 * 60_000)).code);
+    await ada.until((s) => Boolean(memberNamed(s, key, 'bo-redial')?.online));
+
+    await bo.net.close();
+    await ada.until((s) => memberNamed(s, key, 'bo-redial')?.online === false);
+    const back = await person('bo-redial', boSeeds, { redialMs });
+    await back.net.openCircle(secrets);
+    await ada.until((s) => Boolean(memberNamed(s, key, 'bo-redial')?.online));
+    await back.until((s) => Boolean(memberNamed(s, key, 'ada-redial')?.online));
+  });
+
+  it('dials known devices that are not connected, and stops once they are removed', async () => {
+    const ada = await person('ada-dial', undefined, { redialMs });
+    const bo = await person('bo-dial', undefined, { redialMs });
+    const { key } = await ada.net.createCircle('Yard');
+    await bo.net.joinCircle((await ada.net.createInvite(key, Date.now() + 60 * 60_000)).code);
+    await ada.until((s) => Boolean(memberNamed(s, key, 'bo-dial')?.online));
+    const identity = bo.net.snapshot().identity;
+
+    await bo.net.close();
+    await ada.until(() => redials(ada).some(({ data }) => data.dialling === 1) && swarmOf(ada).explicit === 1);
+
+    await ada.net.removeMember(key, identity);
+    await ada.until((s) => !memberNamed(s, key, 'bo-dial'));
+    // The interval would do this within a second; called here, since leaving logs nothing to wait on.
+    const before = redials(ada).length;
+    redialNow(ada);
+    expect(swarmOf(ada).explicit).toBe(0);
+    expect(redials(ada)).toHaveLength(before);
+  });
+
+  it('never dials its own device and stops dialling after close', async () => {
+    const ada = await person('ada-alone', undefined, { redialMs });
+    await ada.net.createCircle('Attic');
+    redialNow(ada);
+    expect(redials(ada)).toHaveLength(0);
+    expect(swarmOf(ada).explicit).toBe(0);
+
+    const cleared = vi.spyOn(globalThis, 'clearInterval');
+    const timer = (ada.net as unknown as { redialTimer: NodeJS.Timeout | null }).redialTimer;
+    expect(timer).not.toBeNull();
+    await ada.net.close();
+    expect(cleared).toHaveBeenCalledWith(timer);
+    cleared.mockRestore();
+    const logged = diags.get(ada)!.length;
+    redialNow(ada);
+    expect(diags.get(ada)).toHaveLength(logged);
   });
 });

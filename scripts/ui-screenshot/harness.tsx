@@ -25,15 +25,14 @@ import type {
   DirectConversation,
   DirectMessage,
 } from '@boundary/circles/shared';
+import type { HermesChatMessage, HermesChatThreadSummary } from '../../src/shared/types/hermesChat';
+import type { AgentProfile } from '../../src/shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../src/shared/types/hermesChannelTypes';
 import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesChatMessage,
-  HermesChatThreadSummary,
   HermesProjectRecord,
   HermesProjectRemoveInspect,
-} from '../../src/shared/types/hermesChat';
-import { BUILTIN_ASSISTANT_SLUG } from '../../src/shared/types/hermesChat';
+} from '../../src/shared/types/hermesProjectTypes';
+import { BUILTIN_ASSISTANT_SLUG } from '../../src/shared/types/hermesAgentTypes';
 import { BUILTIN_AGENT_FALLBACK } from '../../src/shared/hermesAgentIdentity';
 import { circleMember, circleSnapshot, runningCircles } from '../../src/renderer/__tests__/circleFixtures';
 import { ProductReadyShell } from '../../src/renderer/product/ProductReadyShell';
@@ -300,9 +299,14 @@ const addon = (
 
 /**
  * `?addon=vikunja` or `?addon=bitwarden` turns that add-on on, for its page's scene. Without it
- * the store reads as it did when the published store shots were taken.
+ * the store reads as it did when the published store shots were taken. `?addon=vikunja-remote`
+ * shows Todo lists used only through a list store on another server (CR 0051 R1).
  */
 const addonOn = params.get('addon');
+const vikunjaRemoteOnly = addonOn === 'vikunja-remote';
+const vikunjaStores = vikunjaRemoteOnly
+  ? [{ slug: 'team', local: false, host: 'todos.example.com', access: 'write' }]
+  : [];
 
 /**
  * `?history=exported` shows Settings → Chat history after an export finished, for its scene.
@@ -352,7 +356,10 @@ const addons: AddonListing[] = [
   addon({ id: 'twenty', name: 'Twenty CRM', summary: 'Contacts, companies and deals that your agents can look up and keep current.', reserveMiB: 2208 }, false, 'tight'),
   addon({ id: 'actual', name: 'Actual Budget', summary: 'Your budgets and accounts, so an agent can answer where the money went.', reserveMiB: 640 }, true),
   addon({ id: 'email', name: 'Email', summary: 'Read and draft mail from an account you connect.', reserveMiB: 512 }, true),
-  addon({ id: 'vikunja', name: 'Todo lists', summary: 'Lists and tasks an agent can add to, tick off and look back over.', reserveMiB: 512 }, addonOn === 'vikunja'),
+  {
+    ...addon({ id: 'vikunja', name: 'Todo lists', summary: 'Lists and tasks an agent can add to, tick off and look back over.', reserveMiB: 512 }, addonOn === 'vikunja'),
+    ...(vikunjaRemoteOnly ? { remoteOnly: true, listStores: true } : {}),
+  },
   addon({ id: 'n8n', name: 'Automations', summary: 'Flows that run on a schedule or when something happens.', reserveMiB: 768 }, false),
   addon({ id: 'lightrag', name: 'Knowledge base', summary: 'A searchable index of the documents you point it at.', reserveMiB: 1024 }, false),
   ...(addonOn === 'bitwarden'
@@ -565,13 +572,15 @@ const sharedServicesView: SharedServicesView = {
     {
       service: 'twenty.main',
       credential: 'member',
+      ownerSignIn: null,
+      handout: false,
       circle: CIRCLE,
       circleName: 'Garden club',
       offer: { levels: ['read'], away: false, available: true },
       members: [
-        { identity: PRIYA, name: 'Priya', level: 'read', callsToday: 4 },
-        { identity: TOMAS, name: 'Tomás', level: 'read', callsToday: 0 },
-        { identity: JUN, name: 'Jun', level: null, callsToday: 0 },
+        { identity: PRIYA, name: 'Priya', level: 'read', callsToday: 4, offline: false },
+        { identity: TOMAS, name: 'Tomás', level: 'read', callsToday: 0, offline: false },
+        { identity: JUN, name: 'Jun', level: null, callsToday: 0, offline: false },
       ],
     },
   ],
@@ -584,6 +593,8 @@ const withState = <T extends object>(value: T) => () => Promise.resolve({ succes
 const bridge: Record<string, Record<string, unknown>> = {
   hermesChat: {
     listThreads: ok({ success: true, threads }),
+    // The zone line's tools: files stay in the stack, web search goes through the search gate.
+    listTools: ok({ success: true, tools: ['read_file', 'write_file', 'mcp__searxng__searxng_web_search', 'mcp__searxng__web_url_read'] }),
     getHistory: ({ sessionId }: { sessionId: string }) =>
       Promise.resolve(
         sessionId === GRANT_CHAT
@@ -665,6 +676,10 @@ const bridge: Record<string, Record<string, unknown>> = {
   kanban: {
     snapshot: ok({ available: true, tasks: [], checkedAt: Math.round(NOW / 1000) }),
   },
+  // The desktop agent button stays off, so the in-app agent button shows as before.
+  desktopAgent: {
+    get: ok({ available: false, on: false, hidden: false, shortcut: null }),
+  },
   codingFolders: {
     list: ok({ success: true, managed: true, grants: [] }),
     busy: ok({ busy: false, sessions: [] }),
@@ -691,6 +706,7 @@ const bridge: Record<string, Record<string, unknown>> = {
       account: ok({ username: 'ada' }),
       copyPassword: ok({ success: true }),
       open: ok({ success: true }),
+      instances: ok(vikunjaStores),
     }),
     emailOverview: ok(null),
   },
@@ -729,10 +745,22 @@ const bridge: Record<string, Record<string, unknown>> = {
       configured: true,
       encryptionAvailable: true,
       appDefault: 'local',
-      slots: { local: { configured: true, modelId: 'qwen3:14b', health: 'reachable' } },
+      slots: { local: { configured: true, modelId: 'qwen3:14b', health: 'reachable', endpointUrl: 'http://127.0.0.1:11434/v1' } },
     }),
   },
 };
+/**
+ * Fake answers that code kept outside the public repository adds, from a `screenshot.ts` one
+ * folder below a top-level folder of `src`: the calls its screens make on mount, on every scene,
+ * and its own release notes scenes. Its default export gets the page's parameters and returns
+ * bridge namespaces, merged over the ones above call by call. The public tree has no such file.
+ */
+type ExperimentShot = (params: URLSearchParams) => Record<string, Record<string, unknown>>;
+const experimentShots = import.meta.glob<{ default: ExperimentShot }>('../../src/*/*/screenshot.ts', { eager: true });
+for (const { default: shot } of Object.values(experimentShots)) {
+  for (const [name, calls] of Object.entries(shot(params))) bridge[name] = { ...bridge[name], ...calls };
+}
+
 (window as unknown as { electronAPI: unknown }).electronAPI = new Proxy(
   {},
   {

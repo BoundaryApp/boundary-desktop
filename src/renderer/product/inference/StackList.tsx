@@ -13,6 +13,7 @@ import { entryState, moveEntry, skipReason, type DryRunStep } from './stack';
 import { Button } from '../../components/ui/button';
 import { testSlot } from '../../onboarding/modelConnection';
 import './inference.css';
+import { errorText } from '../../../shared/utils/errorText';
 
 /** Who stands behind an entry, for "Trust Maya" and the skip reasons. */
 function providerName(entry: InferenceChainEntry, circles: CirclesState): string {
@@ -271,7 +272,7 @@ export function EntryDetails({
     setTest({ busy: true, result: null });
     const started = performance.now();
     const result = await testSlot(entry.slot)
-      .catch((err: unknown) => ({ success: false as const, error: err instanceof Error ? err.message : 'Test failed.' }));
+      .catch((err: unknown) => ({ success: false as const, error: errorText(err, 'Test failed.') }));
     const seconds = ((performance.now() - started) / 1000).toFixed(1);
     setTest({ busy: false, result: result.success ? `Replied in ${seconds}s` : (result.error ?? 'Test failed.') });
   };

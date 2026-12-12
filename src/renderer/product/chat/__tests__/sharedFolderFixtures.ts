@@ -30,6 +30,7 @@ const summary = (extra: Partial<SharedFolderSummary> = {}): SharedFolderSummary 
   mirror: { root: '/Users/jordan/Circles/Studio/Cover art', unshared: [{ path: '.env', reason: 'never-shared' }], waiting: 0 },
   conflicts: [],
   unconfirmed: 0,
+  indexers: 1,
   ...extra,
 });
 

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
-import { containerPathForSlug } from './hermesProjectsOverlay';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
+import { containerPathForSlug, isLibraryContainerPath } from './hermesProjectsOverlay';
 
 /** Gateway project row from `projects.list` (subset we care about). */
 export interface GatewayProjectInfo {
@@ -17,15 +17,7 @@ export interface HermesProjectsListPayload {
   activeId: string | null;
 }
 
-const LIBRARY_ROOT = '/opt/projects';
-
-/** True when path is an immediate child of /opt/projects. */
-export function isLibraryContainerPath(containerPath: string): boolean {
-  const normalized = path.posix.normalize(containerPath.replace(/\\/g, '/'));
-  if (!normalized.startsWith(`${LIBRARY_ROOT}/`)) return false;
-  const rest = normalized.slice(LIBRARY_ROOT.length + 1);
-  return Boolean(rest) && !rest.includes('/') && !rest.startsWith('.');
-}
+export { isLibraryContainerPath };
 
 export function slugFromLibraryContainerPath(containerPath: string): string | null {
   if (!isLibraryContainerPath(containerPath)) return null;
@@ -43,14 +35,20 @@ function findStoredMatch(
   const byHermesId = stored.find((p) => p.hermesProjectId && p.hermesProjectId === gateway.id);
   if (byHermesId) return byHermesId;
 
+  // A row outside the library is a folder project's own row (ADR 0080 §3): only its path names it.
+  if (gateway.primaryPath && !isLibraryContainerPath(gateway.primaryPath)) {
+    return stored.find((p) => p.kind === 'host-folder' && p.containerPath === gateway.primaryPath);
+  }
+
   const containerPath =
     gateway.primaryPath && isLibraryContainerPath(gateway.primaryPath)
       ? path.posix.normalize(gateway.primaryPath.replace(/\\/g, '/'))
       : containerPathForSlug(gateway.slug);
-
+  // A record that has left the library is never matched by a library path or slug.
+  const inLibrary = stored.filter((p) => isLibraryContainerPath(p.containerPath));
   return (
-    stored.find((p) => p.containerPath === containerPath) ??
-    stored.find((p) => p.slug === gateway.slug)
+    inLibrary.find((p) => p.containerPath === containerPath) ??
+    inLibrary.find((p) => p.slug === gateway.slug)
   );
 }
 
@@ -70,8 +68,30 @@ function mergeGatewayProjectsIntoStore(options: {
   const matchedStoredIds = new Set<string>();
   const merged: HermesProjectRecord[] = [];
 
+  // While a moved project keeps its legacy path, old paths there name that project (ADR 0080 §9),
+  // so its leftover library folder is not a project of its own. Once Change folder clears it, a
+  // placeholder with files left in it is listed as an Empty project like one Remove leaves
+  // (ADR 0067 §2.4), so those files aren't hidden.
+  const legacyPaths = new Set(stored.flatMap((p) => (p.legacyContainerPath ? [p.legacyContainerPath] : [])));
+
   for (const gp of gateway.projects) {
     if (gp.archived) continue;
+
+    const outside = gp.primaryPath && !isLibraryContainerPath(gp.primaryPath) ? gp.primaryPath : null;
+    if (outside) {
+      // A folder project's own row: keep the record's paths; a row no record has stays out.
+      const existing = findStoredMatch(stored, gp);
+      if (!existing || matchedStoredIds.has(existing.id)) continue;
+      matchedStoredIds.add(existing.id);
+      const name = gp.name || existing.name;
+      merged.push({
+        ...existing,
+        name,
+        hermesProjectId: gp.id,
+        updatedAt: name !== existing.name ? now : existing.updatedAt,
+      });
+      continue;
+    }
 
     const primary =
       gp.primaryPath && isLibraryContainerPath(gp.primaryPath)
@@ -80,6 +100,8 @@ function mergeGatewayProjectsIntoStore(options: {
     const slug = primary ? (slugFromLibraryContainerPath(primary) ?? gp.slug) : gp.slug;
     const containerPath = primary ?? containerPathForSlug(slug);
     const existing = findStoredMatch(stored, { ...gp, slug, primaryPath: containerPath });
+    // A moved project's old library folder, still listed: it is that project's, not a new one.
+    if (legacyPaths.has(containerPath) && (!existing || existing.hermesProjectId !== gp.id)) continue;
 
     if (existing) {
       matchedStoredIds.add(existing.id);
@@ -90,6 +112,8 @@ function mergeGatewayProjectsIntoStore(options: {
         (!relToLibrary.startsWith('..') && !path.isAbsolute(relToLibrary));
       const isHostOutsideLibrary = existing.kind === 'host-folder' && !isUnderLibrary;
       const name = gp.name || existing.name;
+      // Moved to its own path, its row not yet re-pointed (ADR 0080 §8): the record's path stands.
+      const movedOut = existing.kind === 'host-folder' && !isLibraryContainerPath(existing.containerPath);
       const hostPath = isHostOutsideLibrary
         ? existing.hostPath
         : hostPathForLibrarySlug(dataRoot, slug);
@@ -97,13 +121,13 @@ function mergeGatewayProjectsIntoStore(options: {
       const seenChange =
         name !== existing.name ||
         slug !== existing.slug ||
-        containerPath !== existing.containerPath ||
+        (!movedOut && containerPath !== existing.containerPath) ||
         hostPath !== existing.hostPath;
       merged.push({
         ...existing,
         name,
         slug,
-        containerPath,
+        containerPath: movedOut ? existing.containerPath : containerPath,
         hermesProjectId: gp.id,
         hostPath,
         kind: isHostOutsideLibrary ? 'host-folder' : 'empty',

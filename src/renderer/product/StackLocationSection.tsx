@@ -12,8 +12,7 @@ import { Field } from '../components/ui/field';
 import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
 import { Radio } from '../components/ui/radio';
-import { RunningNotice } from './addons/PendingRestartBar';
-import { useRestartWhenIdle } from './addons/useAddons';
+import { RunningNotice, useRestartWhenIdle } from './assistantRestart';
 import { useAssistantStackLifecycle } from './assistantStack';
 import { CheckCallout, CopyCommand, InstallJobCallout, shownVersion } from './stackLocationCallouts';
 import { useStackLocation } from './useStackLocation';
@@ -194,7 +193,7 @@ export const StackLocationSection: React.FC<{ initialChoice?: 'local' | 'ssh' }>
               </Field>
               <div className="mb-2 flex flex-col gap-1">
                 <span className="text-fg-muted">This computer</span>
-                {model.linkKey && model.linkKey.ok ? (
+                {model.linkKey?.success ? (
                   <>
                     <p>Run this on that computer to let this computer in:</p>
                     <CopyCommand command={model.linkKey.allowCommand} />
@@ -308,7 +307,7 @@ export const StackLocationSection: React.FC<{ initialChoice?: 'local' | 'ssh' }>
         <CheckCallout
           check={check}
           fromRemoteLabel={storedRemote ? storedRemote.host : null}
-          allowCommand={model.linkKey?.ok ? model.linkKey.allowCommand : undefined}
+          allowCommand={model.linkKey?.success ? model.linkKey.allowCommand : undefined}
           switching={switching}
           onCheck={() => model.runCheck()}
           onConfirmKey={model.confirmKey}

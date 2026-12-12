@@ -30,6 +30,7 @@ function fakeCall(): Call {
     connectedAt: null,
     participants: [],
     localStream: new MediaStream(),
+    devices: { microphone: null, camera: null },
     muted: false,
     camera: true,
     mute: vi.fn(),

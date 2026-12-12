@@ -3,6 +3,8 @@ import type {
   BoundaryBrowserUpdateResult,
   HostBridgeApprovalRespondPayload,
   HostBridgeBrowserSettings,
+  HostChangesListing,
+  UndoResult,
 } from '../../../shared/types/hostBridge';
 import {
   applyHostBridgeBrowserToHermes,
@@ -14,19 +16,21 @@ import { listPendingHostBridgeApprovals, respondToHostBridgeApproval } from './a
 import {
   getBoundaryBrowserState,
   getHostBridgeAgentState,
-  getHostToolsState,
   openBoundaryBrowser,
   resumeHostBridgeAgent,
   rotateHostBridgeAgentTokens,
-  setAgentAppSource,
-  setCredentialClientFolder,
   stopHostBridgeAgent,
   type ProvisionHermes,
   updateBoundaryBrowserSettings,
 } from './hostBridgeService';
 import { listHostBridgeGrants, revokeAllHostBridgeGrants, revokeHostBridgeGrant } from './hostBridgeStore';
-import { tryResolveAssistantRoot } from '../assistant/resolveAssistantRoot';
-import { bitwardenSecretsDir } from '../addons/bitwardenFolders';
+import { getHostToolsState } from './bridgeReadiness';
+import { setAgentAppSource } from './hostToolDeps';
+import { getHostAccessView, hostChangesAvailable, setHostAccessLevel, watchHostAccessFlags } from './hostAccess';
+import { storedIdFor } from '../assistant/hermes/hermesSessionIds';
+import { getHostChanges, getHostRestoreArea, startHostChangeExpiry } from './hostChangeServices';
+
+const NOTHING_UNDONE: UndoResult = { restored: [], conflicts: [] };
 
 /**
  * New bridge tokens reach Hermes through the stack's one apply path. A stopped stack is skipped:
@@ -35,13 +39,16 @@ import { bitwardenSecretsDir } from '../addons/bitwardenFolders';
 const provisionHermes: ProvisionHermes = async () =>
   (await isAssistantStackReady()) ? applyLlmConnectionToHermes() : { success: true };
 
+function nonEmpty(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0;
+}
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+
 export function registerHostBridgeHandlers(): void {
   setAgentAppSource(agentAppSource);
-  // The relay's credential client files go where the Bitwarden broker mounts `/secrets` (ADR 0065).
-  setCredentialClientFolder(async () => {
-    const { root } = tryResolveAssistantRoot();
-    return root ? bitwardenSecretsDir(root) : null;
-  });
 
   handle('host-bridge:report-screen', async (_event, next) => noteAppScreen(next));
 
@@ -83,6 +90,44 @@ export function registerHostBridgeHandlers(): void {
   handle('host-bridge:agent-stopped', async (_event, stopped?: boolean) => {
     if (stopped === undefined) return getHostBridgeAgentState();
     return stopped ? stopHostBridgeAgent(provisionHermes) : resumeHostBridgeAgent(provisionHermes);
+  });
+
+  // Settings → Computer access level for host_run (ADR 0077 phase 1).
+  watchHostAccessFlags();
+  handle('host-bridge:host-access', async () => getHostAccessView());
+  handle('host-bridge:host-access-set', async (_event, level: unknown) => {
+    if (level !== 'off' && level !== 'standard') throw new Error('Unknown access level.');
+    return setHostAccessLevel(level);
+  });
+
+  // Change ledger and Undo for host_run and write_file (ADR 0077 phase 2).
+  startHostChangeExpiry();
+  // With host access unavailable (not macOS, the feature flag off, or level Off) the ledger lists
+  // nothing and Undo does nothing, so the chat shows no Undo line.
+  handle('host-bridge:changes-list', async (_event, sessionId?: unknown): Promise<HostChangesListing> => {
+    if (!hostChangesAvailable()) {
+      return { entries: [], turns: [], copiedBytes: 0, capBytes: getHostRestoreArea().capBytes() };
+    }
+    const changes = getHostChanges();
+    const entries = changes.entries();
+    // The ledger keeps the stored id; the chat screen may hold the runtime id (`storedIdFor`).
+    const stored = typeof sessionId === 'string' ? storedIdFor(sessionId) : null;
+    return {
+      entries: stored === null ? entries : entries.filter((e) => e.sessionId === stored),
+      turns: stored === null ? [] : changes.turns(stored),
+      copiedBytes: await getHostRestoreArea().copiedBytes(),
+      capBytes: getHostRestoreArea().capBytes(),
+    };
+  });
+  handle('host-bridge:changes-undo-turn', async (_event, sessionId: unknown, turnKey: unknown, force?: unknown) => {
+    if (!nonEmpty(sessionId) || !nonEmpty(turnKey)) throw new Error('Undo needs a session id and a turn key.');
+    if (!hostChangesAvailable()) return NOTHING_UNDONE;
+    return getHostChanges().undoTurn(storedIdFor(sessionId), turnKey, strings(force));
+  });
+  handle('host-bridge:changes-undo-entry', async (_event, id: unknown, force?: unknown) => {
+    if (!nonEmpty(id)) throw new Error('Undo needs an entry id.');
+    if (!hostChangesAvailable()) return NOTHING_UNDONE;
+    return getHostChanges().undoEntry(id, strings(force));
   });
 
   handleResult('host-bridge:rotate-tokens', async () => rotateHostBridgeAgentTokens(provisionHermes));

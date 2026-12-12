@@ -1,7 +1,8 @@
 import os from 'node:os';
 import path from 'node:path';
-import { BrowserWindow, dialog } from 'electron';
-import { handle } from '../../ipc';
+import { BrowserWindow } from 'electron';
+import { handle, handleResult } from '../../ipc';
+import { pickPaths } from '../openDialog';
 import { broadcast } from '../windows';
 import { stopBundledMachineIfStarted } from '../containerRuntime/resolveContainerRuntime';
 import { allowCommand } from '../../../shared/stackListenerCommand';
@@ -47,15 +48,21 @@ const switchDeps: StackLocationSwitchDeps = {
   installRunning: () => getStackInstallJob()?.phase === 'running',
 };
 
-/** **Key file…**: an SSH private key on this computer, starting in `~/.ssh`. Null when cancelled. */
+/**
+ * **Key file…**: an SSH private key on this computer, starting in `~/.ssh`. Null when cancelled.
+ * The pick isn't remembered, so other dialogs don't start in the key folder.
+ */
 export async function pickStackKeyFile(): Promise<string | null> {
-  const picked = await dialog.showOpenDialog({
-    properties: ['openFile', 'showHiddenFiles'],
-    title: 'Choose the SSH key to sign in with',
-    defaultPath: path.join(os.homedir(), '.ssh'),
-  });
-  if (picked.canceled || picked.filePaths.length === 0) return null;
-  return picked.filePaths[0];
+  const picked = await pickPaths(
+    null,
+    {
+      properties: ['openFile', 'showHiddenFiles'],
+      title: 'Choose the SSH key to sign in with',
+      defaultPath: path.join(os.homedir(), '.ssh'),
+    },
+    { remember: false }
+  );
+  return picked ? picked[0] : null;
 }
 
 /** The stack location page's calls (remote stack plan, phase 5). */
@@ -68,26 +75,20 @@ export function registerStackLocationHandlers(): void {
     clearFinishedStackInstallJob();
     return checkStackLocation(draft, confirmedFingerprint);
   });
-  handle('stack-location:start-install', async (_event, { location, kind, leaveOutModels }) => {
-    const started = startStackInstall(location, { kind, leaveOutModels });
-    if (started.ok === false) return { ok: false, error: started.error };
-    return { ok: true, job: started.job };
-  });
-  handle('stack-location:follow-install', async () => {
-    const started = followStoredInstall();
-    if (started.ok === false) return { ok: false, error: started.error };
-    return { ok: true, job: started.job };
-  });
+  handleResult('stack-location:start-install', async (_event, { location, kind, leaveOutModels }) =>
+    startStackInstall(location, { kind, leaveOutModels })
+  );
+  handleResult('stack-location:follow-install', async () => followStoredInstall());
   handle('stack-location:forget-install', async () => forgetStoredInstall());
   handle('stack-location:stop-install', async () => stopStackInstall());
-  handle('stack-location:switch', async (_event, location) => switchStackLocation(location, switchDeps));
+  handleResult('stack-location:switch', async (_event, location) => switchStackLocation(location, switchDeps));
   handle('stack-location:pick-key-file', async () => pickStackKeyFile());
-  handle('stack-location:link-key', async () => {
+  handleResult('stack-location:link-key', async () => {
     try {
       const publicKey = await stackLinkPublicKey();
-      return { ok: true, publicKey, allowCommand: allowCommand(publicKey, os.hostname()) };
+      return { success: true, publicKey, allowCommand: allowCommand(publicKey, os.hostname()) };
     } catch (error) {
-      if (error instanceof StackLinkKeyError) return { ok: false, error: error.message };
+      if (error instanceof StackLinkKeyError) return { success: false, error: error.message };
       throw error;
     }
   });

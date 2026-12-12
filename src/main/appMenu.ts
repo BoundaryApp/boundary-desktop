@@ -68,7 +68,7 @@ export function createAppMenu(): void {
     },
     {
       label: 'File',
-      submenu: [commandItem('new-chat'), commandItem('toggle-agent')],
+      submenu: [commandItem('new-chat'), commandItem('toggle-agent'), { type: 'separator' }, commandItem('find-file')],
     },
     {
       label: 'Edit',

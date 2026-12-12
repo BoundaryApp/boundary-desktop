@@ -13,7 +13,6 @@ const gw = await vi.hoisted(async () =>
       listSessions: vi.fn(),
       submitPrompt: vi.fn(),
       storedSessionId: vi.fn((id: string) => storedIds.get(id) ?? id),
-      applyToolsEnabled: vi.fn().mockResolvedValue(undefined),
       getMaxTurns: vi.fn().mockResolvedValue(null),
       getTurnLiveness: vi.fn().mockResolvedValue({ heartbeatS: null }),
       cancelPrompt: vi.fn().mockResolvedValue(undefined),
@@ -43,6 +42,7 @@ vi.mock('../hermesChatProjects', async (importOriginal) => ({
 vi.mock('../sessionInference', () => ({
   ensureResolvedInferenceReady: (...args: unknown[]) => ensureResolvedInferenceReady(...args),
   noteFallbackServed: vi.fn(),
+  noteWordsCrossing: vi.fn(async () => false),
   noteTurnStarted: vi.fn(),
   noteTurnEnded: vi.fn(),
   setSessionInferenceOverride: vi.fn().mockResolvedValue({ success: true }),
@@ -69,6 +69,7 @@ import {
   deleteHermesFailedChat,
   getHermesChatHistory,
   listHermesChatThreads,
+  resetHermesChatSessionsForTests,
   startHermesChatStream,
 } from '../hermesChatSessions';
 import {
@@ -101,6 +102,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-10-31T10:00:00.000Z'));
   vi.clearAllMocks();
   resetHermesAgentsStoreForTests();
+  resetHermesChatSessionsForTests();
   events.length = 0;
   storedIds.clear();
   gw.clearHandlers();

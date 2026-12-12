@@ -6,7 +6,7 @@ import {
   type CircleSnapshot,
 } from '@boundary/circles/shared';
 import { Segmented } from '../../components/ui/segmented';
-import { announceNotifyPrefs } from './useCircleChat';
+import { announceNotifyPrefs, onNotifyPrefs } from './circleNotifyPrefsEvents';
 import { Switch } from '../../components/ui/switch';
 
 const api = () => window.electronAPI.circles;
@@ -25,8 +25,9 @@ export const NOTIFY_LEVELS = [
 ] as const;
 
 /**
- * This device's notification preferences for one Circle, read from main while `enabled`, and a
- * save that tells every reader. The Circle tab's section and a Circle row's menu both use it.
+ * This device's notification preferences for one Circle, read from main while `enabled` and again
+ * whenever any view saves them, and a save that tells every reader. The Circle tab's section, a
+ * Circle row's menu and the Circle place all use it.
  */
 export function useCircleNotifyPrefs(circle: CircleSnapshot, enabled = true) {
   const [state, setState] = useState<NotifyState | null>(null);
@@ -36,24 +37,35 @@ export function useCircleNotifyPrefs(circle: CircleSnapshot, enabled = true) {
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
-    void api()
-      .notifyPrefs({ key: circle.key })
-      .then((next) => {
-        if (live) setState({ prefs: next.prefs, resolved: next.resolved, people: next.people });
-      });
+    const read = (): void => {
+      void Promise.resolve()
+        .then(() => api().notifyPrefs({ key: circle.key }))
+        .then((next) => {
+          if (live) setState({ prefs: next.prefs, resolved: next.resolved, people: next.people });
+        })
+        .catch((): void => undefined);
+    };
+    read();
+    const off = onNotifyPrefs((circleKey) => {
+      if (circleKey === circle.key) read();
+    });
     return () => {
       live = false;
+      off();
     };
   }, [circle.key, count, enabled]);
 
+  // Another Circle's preferences aren't shown while this one's are read.
+  const [shownKey, setShownKey] = useState(circle.key);
+  if (shownKey !== circle.key) {
+    setShownKey(circle.key);
+    setState(null);
+  }
+
   const save = useCallback(
     (prefs: CircleNotifyPrefs) => {
-      void Promise.resolve(api().setNotifyPrefs({ key: circle.key, prefs })).then(() => {
-        announceNotifyPrefs(circle.key);
-        return api()
-          .notifyPrefs({ key: circle.key })
-          .then((next) => setState({ prefs: next.prefs, resolved: next.resolved, people: next.people }));
-      });
+      // Every reader, this one included, reads the saved value back on the announcement.
+      void Promise.resolve(api().setNotifyPrefs({ key: circle.key, prefs })).then(() => announceNotifyPrefs(circle.key));
     },
     [circle.key],
   );

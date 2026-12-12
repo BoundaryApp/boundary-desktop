@@ -21,6 +21,7 @@ vi.mock('electron', async () => {
 });
 vi.mock('../../persistDebugLog', () => ({ persistDebugLog: vi.fn(), serializeError: (e: unknown) => ({ e }) }));
 
+import { persistDebugLog } from '../../persistDebugLog';
 import { setMainWindowFactory } from '../windows';
 import { showWindowNotification } from '../notifications';
 
@@ -40,6 +41,7 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 describe('showWindowNotification', () => {
   beforeEach(() => {
+    vi.mocked(persistDebugLog).mockClear();
     h.notifications.length = 0;
     global.mainWindow = undefined;
   });
@@ -64,6 +66,7 @@ describe('showWindowNotification', () => {
     expect(onClick).not.toHaveBeenCalled();
     created.webContents.emit('did-finish-load');
     expect(onClick).toHaveBeenCalledWith(created);
+    expect(persistDebugLog).toHaveBeenCalledWith('notifications', 'notification clicked', { window: 'created', shown: true, loading: true });
   });
 
   it('brings an open main window forward and passes it to onClick', async () => {
@@ -81,5 +84,6 @@ describe('showWindowNotification', () => {
     expect(open.show).toHaveBeenCalled();
     expect(open.focus).toHaveBeenCalled();
     expect(onClick).toHaveBeenCalledWith(open);
+    expect(persistDebugLog).toHaveBeenCalledWith('notifications', 'notification clicked', { window: 'open', shown: true, loading: false });
   });
 });

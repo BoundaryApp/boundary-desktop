@@ -15,7 +15,8 @@ import type { ScriptAddonDeps } from './scriptAddonInstaller';
 import { copyThenClear, type SecretClipboard } from './secretClipboard';
 import { stackFilesAt } from '../stackHost/activeStack';
 import { isRecord } from '../../../shared/utils/isRecord';
-import { ADDON_ENABLE_TIMEOUT_MS } from './addonInstaller';
+import { listInstanceSlugs, readInstanceJson } from './addonInstanceStore';
+import type { VikunjaAccess, VikunjaInstance } from '../../../shared/types/addons';
 
 // Todo lists (Vikunja, CR 0032, stack 0.3.15). The stack keeps everything: `addon.sh enable
 // vikunja` registers the database schema (hook `prepare`), starts `vikunja` and `vikunja-proxy`,
@@ -43,17 +44,113 @@ export async function readVikunjaEnabled(files: StackFiles): Promise<boolean> {
 }
 
 /**
- * The account `/login-local` signs in as: `todo.sh init` writes `VIKUNJA_USERNAME` and a generated
- * `VIKUNJA_PASSWORD` to the stack's `.env` (stack 0.3.15). The username can be an account the
- * stack adopted, so it's read, not assumed. Null while Todo lists is off or before `init`:
- * `addon.sh remove` leaves both keys in `.env`, and they'd name an account that's gone.
+ * The Vikunja add-on's store (stack main 13f4732, CR 0051 R1), under the user-content location:
+ * `instances/<slug>.json` holds an instance's settings, `secrets/<slug>.token_ro` and `.token_rw`
+ * its API tokens, and `secrets/main.account_password` the bundled server's account password.
+ * The bundled server is the instance `main`.
+ */
+const VIKUNJA_STORE = 'addons/vikunja';
+
+const secretFile = (slug: string, name: string) => `${VIKUNJA_STORE}/secrets/${slug}.${name}`;
+const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+
+/**
+ * Whether the stack keeps Vikunja as instances (list stores): its manifest has an `instances`
+ * block. On an older stack Todo lists is one bundled server with its keys in `.env`.
+ */
+export async function vikunjaInstancesSupported(files: StackFiles): Promise<boolean> {
+  const manifest = await readStackFile(files, 'addons/vikunja/addon.json');
+  if (manifest === null) return false;
+  try {
+    const m = JSON.parse(manifest) as unknown;
+    return isRecord(m) && isRecord(m.instances);
+  } catch {
+    return false;
+  }
+}
+
+const instanceSlugs = (files: StackFiles) => listInstanceSlugs(files, VIKUNJA_STORE);
+const readInstanceValues = (files: StackFiles, slug: string) => readInstanceJson(files, VIKUNJA_STORE, slug);
+
+/** The store counts a secret as set when its file is non-empty (`addon_store._secret_set`). */
+async function hasSecret(files: StackFiles, slug: string, name: string): Promise<boolean> {
+  try {
+    return ((await files.stat('userContent', secretFile(slug, name)))?.size ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Every stored list store, `main` first, then by slug. Tokens are checked for presence only. */
+export async function readVikunjaInstances(files: StackFiles): Promise<VikunjaInstance[]> {
+  const read = async (slug: string): Promise<VikunjaInstance | null> => {
+    const values = await readInstanceValues(files, slug);
+    // A list a Circle shares with this user is stored with its endpoint; it is never one of theirs.
+    if (!values || typeof values.endpoint === 'string') return null;
+    // The manifest's access setting defaults to write.
+    const access: VikunjaAccess = values.access === 'read' ? 'read' : 'write';
+    return {
+      slug,
+      local: values.local === true,
+      url: text(values.url),
+      access,
+      hasReadToken: await hasSecret(files, slug, 'token_ro'),
+      hasWriteToken: await hasSecret(files, slug, 'token_rw'),
+    };
+  };
+  const instances = await Promise.all((await instanceSlugs(files)).map(read));
+  return instances
+    .filter((i): i is VikunjaInstance => i !== null)
+    .sort((a, b) => Number(b.slug === 'main') - Number(a.slug === 'main') || a.slug.localeCompare(b.slug));
+}
+
+/**
+ * Whether this Mac's Vikunja server should run: `VIKUNJA_LOCAL_ENABLED` (the `local` setting's
+ * flag) on a stack with list stores, else `VIKUNJA_MCP_ENABLED`, which then means the same.
+ */
+export async function readVikunjaLocalEnabled(files: StackFiles): Promise<boolean> {
+  const env = await readStackEnv(files, 'stack', '.env');
+  return flagOn((await vikunjaInstancesSupported(files)) ? env.VIKUNJA_LOCAL_ENABLED : env.VIKUNJA_MCP_ENABLED);
+}
+
+/**
+ * Todo lists is on with this Mac's server off and at least one remote list store connected. The
+ * listing then has `installed: false`, since nothing runs here, and the store shows it as on.
+ */
+export async function vikunjaRemoteOnly(files: StackFiles): Promise<boolean> {
+  if (!(await vikunjaInstancesSupported(files)) || !(await readVikunjaEnabled(files)) || (await readVikunjaLocalEnabled(files))) return false;
+  return (await readVikunjaInstances(files)).some((i) => !i.local);
+}
+
+/**
+ * The account `/login-local` signs in as. With list stores, `todo.sh init` writes it to instance
+ * `main` (`account`) and `secrets/main.account_password`. On an older stack (0.3.15) it writes
+ * `VIKUNJA_USERNAME` and a generated `VIKUNJA_PASSWORD` to the stack's `.env`, and on v0.3.21 they
+ * stay there until `todo.sh migrate` has stored `main` (it keeps them when `.env` holds only some
+ * of the four values), so `.env` answers while `main` has no login. The username can be an
+ * account the stack adopted, so it's read, not assumed. Null while this Mac's server is off or
+ * before `init`: `addon.sh remove` leaves the values behind, and they'd name an account that's gone.
  */
 export async function readVikunjaLogin(files: StackFiles): Promise<{ username: string; password: string } | null> {
   const env = await readStackEnv(files, 'stack', '.env');
+  const fromEnv = () => {
+    const username = env.VIKUNJA_USERNAME?.trim() ?? '';
+    const password = env.VIKUNJA_PASSWORD ?? '';
+    return username && password ? { username, password } : null;
+  };
+  if (await vikunjaInstancesSupported(files)) {
+    if (!(await readVikunjaLocalEnabled(files))) return null;
+    const username = text((await readInstanceValues(files, 'main'))?.account).trim();
+    let password: string;
+    try {
+      password = (await files.readText('userContent', secretFile('main', 'account_password'))) ?? '';
+    } catch {
+      password = '';
+    }
+    return username && password ? { username, password } : fromEnv();
+  }
   if (!flagOn(env.VIKUNJA_MCP_ENABLED)) return null;
-  const username = env.VIKUNJA_USERNAME?.trim() ?? '';
-  const password = env.VIKUNJA_PASSWORD ?? '';
-  return username && password ? { username, password } : null;
+  return fromEnv();
 }
 
 /** The username to show beside Copy password; the password stays in main. */
@@ -144,7 +241,7 @@ export interface VikunjaService {
 
 export function createVikunjaService(deps: VikunjaServiceDeps): VikunjaService {
   return {
-    enable: (options = {}) => enableAddon(deps, 'vikunja', { timeoutMs: ADDON_ENABLE_TIMEOUT_MS, onLine: options.onLine }),
+    enable: (options = {}) => enableAddon(deps, 'vikunja', { onLine: options.onLine }),
     refresh: async () => ({ enabled: await readVikunjaEnabled(stackFilesAt(deps.paths().root)) }),
     webUrl: async () => {
       const outcome = await deps.plain(['list', '--json'], { timeoutMs: LIST_TIMEOUT_MS });

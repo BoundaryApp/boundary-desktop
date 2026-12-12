@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HermesProjectRecord } from '../../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 import {
   resetHermesProjectsStoreForTests,
   upsertStoredHermesProject,

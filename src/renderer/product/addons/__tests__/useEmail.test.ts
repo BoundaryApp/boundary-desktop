@@ -19,6 +19,7 @@ const account = (extra: Partial<EmailAccount> = {}): EmailAccount => ({
   state: 'waiting',
   detail: null,
   indexedAt: null,
+  messages: null,
   ...extra,
 });
 const overview = (accounts: EmailAccount[], extra: Partial<EmailOverview> = {}): EmailOverview => ({
@@ -40,8 +41,10 @@ describe('rowMessage', () => {
     const at = new Date(2026, 10, 11, 9, 5).toISOString();
     expect(rowMessage(account({ state: 'indexed', indexedAt: at }))).toBe('Indexed at 09:05');
     expect(rowMessage(account({ state: 'indexed' }))).toBe('Indexed');
+    expect(rowMessage(account({ state: 'indexed', indexedAt: at, messages: 1 }))).toBe('Indexed at 09:05 · 1 message');
+    expect(rowMessage(account({ state: 'indexed', messages: 1204 }))).toBe(`Indexed · ${(1204).toLocaleString()} messages`);
     expect(rowMessage(account({ state: 'login_refused' }))).toBe('The server didn’t accept the password.');
-    expect(rowMessage(account({ state: 'unreachable' }))).toBe('Couldn’t reach imap.example.com.');
+    expect(rowMessage(account({ state: 'unreachable' }))).toBe('Couldn’t reach imap.example.com, or it stopped answering.');
     expect(rowMessage(account({ state: 'left_out', detail: 'no mailboxes chosen' }))).toBe('Left out: no mailboxes chosen');
   });
 });
@@ -51,6 +54,11 @@ describe('listingErrorText', () => {
   it('follows the phase 9 table', () => {
     expect(listingErrorText(fail('login_refused'), 'imap.example.com')).toBe('The server didn’t accept that address and app password.');
     expect(listingErrorText(fail('server_unreachable'), 'imap.example.com')).toBe('Couldn’t reach imap.example.com. Check the server and port.');
+    expect(listingErrorText(fail('password_missing'), 'h')).toBe('No password is stored for this account. Enter it again.');
+    expect(listingErrorText(fail('server_error'), 'h')).toBe('h accepted the login but then refused a command or dropped the connection. Try again.');
+    expect(listingErrorText(fail('bad_config', 'config: work: bad port'), 'h')).toBe(
+      'The stack refused the account settings: config: work: bad port'
+    );
     expect(listingErrorText(fail('listing_failed', 'addon.sh run exited with code 4'), 'h')).toBe(
       'Couldn’t list the mailboxes: addon.sh run exited with code 4'
     );
@@ -95,7 +103,10 @@ describe('refreshEmail', () => {
     const { result } = renderHook(() => useEmailOverview());
     await refreshEmail();
     await waitFor(() => expect(result.current).toEqual(next));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await refreshEmail();
     expect(result.current).toEqual(next);
+    expect(warn).toHaveBeenCalledWith('[addons] email refresh failed', 'down');
+    warn.mockRestore();
   });
 });

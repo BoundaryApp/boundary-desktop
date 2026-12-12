@@ -1,11 +1,13 @@
 import { shell } from 'electron';
 import { handleResult } from './ipc';
-import { errorText } from '../shared/utils/errorText';
+import { errorName, errorText } from '../shared/utils/errorText';
+import { persistDebugLog } from './persistDebugLog';
+import type { IpcResult } from '../shared/ipc/result';
 
 /** Open `url` in the system browser. Anything but an http(s) URL is refused. */
 export async function openHttpUrlExternally(
   url: unknown
-): Promise<{ success: boolean; error?: string }> {
+): Promise<IpcResult> {
   let protocol: string | undefined;
   try {
     protocol = typeof url === 'string' ? new URL(url).protocol : undefined;
@@ -19,7 +21,8 @@ export async function openHttpUrlExternally(
     await shell.openExternal(url as string);
     return { success: true };
   } catch (error) {
-    console.error('Error opening URL:', error);
+    // Class only: the message can quote the URL, which can carry a sign-in token.
+    persistDebugLog('ipc', 'open url failed', { error: errorName(error) });
     return { success: false, error: errorText(error) };
   }
 }

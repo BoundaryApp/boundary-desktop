@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import type { CircleChannel, CircleSnapshot } from '@boundary/circles/shared';
+import { generalChannel, type CircleChannel, type CircleSnapshot } from '@boundary/circles/shared';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import {
   CircleThread,
@@ -27,9 +27,6 @@ import '../circles/chat/circleChat.css';
 import { Button } from '../../components/ui/button';
 import { NativeSelect } from '../../components/ui/native-select';
 
-/** General exists before the channels have been read. */
-const GENERAL: CircleChannel = { id: 'general', name: 'General', unread: 0, mentioned: false };
-
 const byName = (a: CircleSnapshot, b: CircleSnapshot): number => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
 /**
@@ -38,7 +35,7 @@ const byName = (a: CircleSnapshot, b: CircleSnapshot): number => a.name.localeCo
  * (ADR 0058 §13); the screen's own open Circle stays as it was.
  */
 const PanelCircle: React.FC<{ circle: CircleSnapshot; channels: CircleChannel[] | undefined }> = ({ circle, channels: read }) => {
-  const channels = read?.length ? read : [GENERAL];
+  const channels = read?.length ? read : [generalChannel()];
   const slot = circleChannel(useCirclesOpen(), circle.key);
   const conversations = useDirectConversations(circle.key) ?? [];
   const asked = directPeer(slot);

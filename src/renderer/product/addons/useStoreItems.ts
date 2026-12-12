@@ -1,6 +1,6 @@
 import type { AssistantStackStatus } from '../../../shared/types/assistantStack';
 import type { AddonListing } from '../../../shared/types/addons';
-import { errorText } from '../../components/ui/use-sheet-action';
+import { errorText } from '../../../shared/utils/errorText';
 import { addonStoreItem, type StoreItem } from './storeItems';
 import { lineFromIpc } from './addonPageActions';
 import { useAddonListings, useAnyAddonInstall } from './useAddons';

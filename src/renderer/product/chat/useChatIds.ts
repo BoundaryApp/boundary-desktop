@@ -1,9 +1,6 @@
 import { useCallback, useState } from 'react';
-import type {
-  ChannelRecord,
-  HermesChatThreadSummary,
-  HermesLastOpened,
-} from '../../../shared/types/hermesChat';
+import type { HermesChatThreadSummary, HermesLastOpened } from '../../../shared/types/hermesChat';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import type { ChatScreenSnapshot } from './chatScreenCache';
 import { defaultThreadId, useOpenChatIds } from './useOpenChatIds';
 

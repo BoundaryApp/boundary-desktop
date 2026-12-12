@@ -1,14 +1,14 @@
 /**
  * What Circles needs from the app it runs in: IPC, the debug log, notifications and the save
  * dialog, OS-encrypted storage, stopping a utility process, the app's name, and the pieces it
- * shares a Mac's resources with (the local model, a service's keys and upstream, the workspaces
- * used services write, the folder rules and the guard on calls from the stack). The app
+ * shares a Mac's resources with (the local model, a service's keys and upstream, the stack
+ * registry used services register with, the folder rules and the guard on calls from the stack). The app
  * supplies it once at startup with `configureCircles`; Circles reads it when it needs it, never
  * at module load, and imports nothing from the app.
  */
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import type { BrowserWindow, IpcMainInvokeEvent, SaveDialogOptions, UtilityProcess, WebContents } from 'electron';
-import type { CirclesEventChannels, CirclesInvokeChannels } from '../shared';
+import type { CirclesEventChannels, CirclesInvokeChannels, OwnerSignIn } from '../shared';
 import type { SharedServicesDeps } from './sharedServices';
 import type { UsedServicesDeps } from './usedServices';
 
@@ -26,13 +26,41 @@ export interface CirclesSharing {
   /** Model sharing: this Mac's local model, or null when none is connected. */
   localModel(): Promise<{ endpointUrl: string; apiKey?: string } | null>;
   /** Shared services (ADR 0048). */
-  services: Pick<SharedServicesDeps, 'mintKeys' | 'revokeKeys' | 'upstreamFor' | 'instanceKeys'> & {
-    /** The workspaces this Mac could share now, each with the name members see. */
+  services: Pick<SharedServicesDeps, 'mintKeys' | 'revokeKeys' | 'upstreamFor' | 'instanceKeys' | 'prepare' | 'afterChange'> & {
+    /**
+     * Where members reach a hosted workspace directly when they hold their own keys (ADR 0072
+     * §7), or null when its manifest doesn't allow handing keys out or it has no member keys.
+     */
+    handout(service: string): Promise<{ url: string } | null>;
+    /** What this Mac could share now (Twenty workspaces, Actual budgets), each with the name members see. */
     shareable(): Promise<ShareableService[]>;
+    /**
+     * Where a hosted workspace stands on member keys (ADR 0072 §3): null for this Mac's Twenty
+     * or when they can't be offered here, `askable` before the provider gave the owner's
+     * sign-in, `saved` once they have, `refused` when Twenty later refused it.
+     */
+    ownerSignIn(service: string): OwnerSignIn;
+    /**
+     * Whether the app makes keys per member for a service (ADR 0072 §3, ADR 0076): its own
+     * server's instances, and others once it holds the owner's sign-in. Left out, the app makes
+     * member keys for this Mac's Twenty and wherever `ownerSignIn` is `saved` or `refused`.
+     */
+    mintsMemberKeys?(service: string): boolean;
+    /** Each shareable add-on's agent entry name with `{slug}`, such as `{ actual: 'budget-{slug}' }`. */
+    entryNames?(): Promise<Record<string, string>>;
+    /** What the page calls add-on `kind`, such as `Twenty` or `Todo lists`; null for one it doesn't know. */
+    addonName?(kind: string): string | null;
+    /** What an add-on's owner signs in with, `email` or `username`; null when the app doesn't say. */
+    ownerField?(kind: string): 'email' | 'username' | null;
+    /** Checks a hosted workspace owner's sign-in and keeps it. Throws with a sentence when Twenty refuses it. */
+    setOwnerLogin(service: string, login: { email: string; password: string }): Promise<void>;
+    /** The workspace is shared in no Circle and holds no keys: forget what was kept to share it. */
+    unshared(service: string): Promise<void>;
   };
-  /** Used services (ADR 0048 §5). */
-  workspaces: UsedServicesDeps['store'];
-  pending: UsedServicesDeps['pending'];
+  /** Used services (ADR 0048 §5): add-on `kind`'s instances they register as; Twenty's when left out. */
+  usedServiceRegistry(kind?: string): ReturnType<UsedServicesDeps['registry']>;
+  /** The add-ons whose endpoint instances used services may own, for the orphan sweep. Twenty alone when left out. */
+  usedServiceKinds?(): Promise<string[]>;
   exclusive: UsedServicesDeps['exclusive'];
   hasHostCallbacks(): boolean;
   /** Throws when the stack's containers can't reach this machine. */
@@ -78,6 +106,8 @@ export interface ShareableService {
   service: string;
   /** What members see, such as `Twenty` or `Twenty (acme)`. */
   name: string;
+  /** The add-on's manifest lets members hold keys minted for them (`share.handout`). */
+  handout?: boolean;
 }
 
 export interface CirclesHost {

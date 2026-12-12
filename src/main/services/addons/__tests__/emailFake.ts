@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddonScriptLine, AddonScriptOutcome, PlainOutcome } from '../addonScript';
+import { addonDone, addonRemoveRefusal, scriptError } from './addonShOutput';
 
 // A fake of the stack's email add-on (v0.3.13), as far as Boundary relies on it:
 //
@@ -16,6 +17,12 @@ import type { AddonScriptLine, AddonScriptOutcome, PlainOutcome } from '../addon
 // - addon.sh run email mailboxes --instance S: one indented JSON array of
 //   {account, mailbox, messages, special_use}; exit 4 with a `mail-index: ...` stderr line when
 //   the login is refused or the port is closed.
+//   With `v0319`, the failure also prints `{"error": NAME, "message": TEXT}` on stdout (still
+//   exit 4): login_refused, password_missing or server_unreachable here.
+// - addon.sh run email status (v0319 only; the manifest lists `status`): exit 0 with
+//   {last_indexed, messages, accounts, skipped}. Every stored account is in `accounts` (0
+//   messages until a pass indexes it) and an account with no mailboxes is in `skipped` with the
+//   renderer's reason; `index` stands for what the indexer's passes stored.
 // - addon.sh disable email --json: EMAIL_ENABLED=0 and EMAIL_DRAFTS_ENABLED=0; setup lines for
 //   flags, stop and reload (running, then done); then a `done` line.
 // - addon.sh remove email --delete-data --json: refuses with `bad_input` while EMAIL_ENABLED=1;
@@ -57,6 +64,8 @@ export interface EmailFakeStack {
   serverPassword: string;
   /** Hosts whose port is closed. */
   closedHosts: string[];
+  /** What the indexer's passes stored, read by `run email status`. */
+  index: { lastIndexed: string | null; counts: Record<string, number>; failed: Record<string, 4 | 5> };
   plain(args: string[], options?: { input?: Record<string, unknown> }): Promise<PlainOutcome>;
   run(
     script: 'addon.sh',
@@ -69,7 +78,8 @@ export interface EmailFakeStack {
 
 const plainOut = (code: number, stdout = '', stderrTail: string[] = []): PlainOutcome => ({ code, stdout, stderrTail });
 
-export function createEmailFakeStack(): EmailFakeStack {
+export function createEmailFakeStack(options: { v0319?: boolean } = {}): EmailFakeStack {
+  const v0319 = options.v0319 === true;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'email-fake-'));
   const dataRoot = path.join(root, 'data');
   fs.mkdirSync(path.join(root, 'scripts'), { recursive: true });
@@ -77,7 +87,7 @@ export function createEmailFakeStack(): EmailFakeStack {
   fs.writeFileSync(path.join(root, 'scripts', 'addon.sh'), '#!/bin/bash\n');
   fs.writeFileSync(
     path.join(root, 'addons', 'email', 'addon.json'),
-    JSON.stringify({ instances: { name: 'accounts' }, commands: { mailboxes: {} } })
+    JSON.stringify({ instances: { name: 'accounts' }, commands: v0319 ? { mailboxes: {}, status: {} } : { mailboxes: {} } })
   );
   fs.writeFileSync(path.join(root, '.env'), '');
 
@@ -96,6 +106,7 @@ export function createEmailFakeStack(): EmailFakeStack {
     override: null,
     serverPassword: 'right-password',
     closedHosts: [],
+    index: { lastIndexed: null, counts: {}, failed: {} },
 
     async plain(args, options = {}) {
       stack.calls.push({ kind: 'plain', args, input: options.input });
@@ -145,13 +156,26 @@ export function createEmailFakeStack(): EmailFakeStack {
         const slug = args[args.indexOf('--instance') + 1];
         const account = stack.instances[slug];
         if (!account) return plainOut(2, '', [`error: no such account: ${slug}`]);
+        const fail = (error: string, text: string): PlainOutcome =>
+          plainOut(4, v0319 ? JSON.stringify({ error, message: text }) : '', [`mail-index: ${text}`]);
+        if (v0319 && !account.password) return fail('password_missing', `no password stored for account ${slug}`);
         if (stack.closedHosts.includes(account.host)) {
-          return plainOut(4, '', [`mail-index: can't connect to ${account.host}:${account.port}`]);
+          return fail('server_unreachable', `can't connect to ${account.host}:${account.port}`);
         }
         if (account.password !== stack.serverPassword) {
-          return plainOut(4, '', ['mail-index: the server rejected the user name or password']);
+          return fail('login_refused', 'the server rejected the user name or password');
         }
         return plainOut(0, JSON.stringify(FAKE_MAILBOXES.map((m) => ({ account: slug, ...m })), null, 2));
+      }
+      if (v0319 && cmd === 'run' && what === 'email' && args[2] === 'status' && args.length === 3) {
+        const accounts: Record<string, { messages: number; failed: 4 | 5 | null }> = {};
+        const skipped: Record<string, string> = {};
+        for (const [slug, i] of Object.entries(stack.instances)) {
+          accounts[slug] = { messages: stack.index.counts[slug] ?? 0, failed: stack.index.failed[slug] ?? null };
+          if (!i.mailboxes?.length) skipped[slug] = 'no mailboxes chosen yet';
+        }
+        const messages = Object.values(stack.index.counts).reduce((a, b) => a + b, 0);
+        return plainOut(0, JSON.stringify({ last_indexed: stack.index.lastIndexed, messages, accounts, skipped }));
       }
       return plainOut(2, '', [`error: unknown command ${args.join(' ')}`]);
     },
@@ -167,19 +191,12 @@ export function createEmailFakeStack(): EmailFakeStack {
         if (Object.keys(stack.instances).length === 0) missing.push('instances:accounts');
         for (const [slug, i] of Object.entries(stack.instances)) if (!i.password) missing.push(`${slug}.password`);
         if (missing.length) {
-          return {
-            kind: 'error',
-            error: 'missing_settings',
-            message: `missing settings: ${missing.join(', ')}`,
-            step: 'flags',
-            logTail: [],
-            lines: [],
-          };
+          return scriptError('missing_settings', `missing settings: ${missing.join(', ')}`, { step: 'flags' });
         }
         writeEnv(true, stack.settings.drafts);
         const line: AddonScriptLine = { phase: 'setup', step: 'reload', status: 'running' };
         options.onLine?.(line);
-        return { kind: 'done', done: { phase: 'done' }, lines: [line] };
+        return addonDone('email', 'enable', {}, [line]);
       }
       if (args[0] === 'disable' && args[1] === 'email') {
         writeEnv(false, false);
@@ -189,16 +206,16 @@ export function createEmailFakeStack(): EmailFakeStack {
           { phase: 'setup', step, status: 'done' },
         ]);
         for (const line of lines) options.onLine?.(line);
-        return { kind: 'done', done: { phase: 'done' }, lines };
+        return addonDone('email', 'disable', {}, lines);
       }
       if (args[0] === 'remove' && args[1] === 'email' && args.includes('--delete-data')) {
         if (readEnabled()) {
-          return { kind: 'error', error: 'bad_input', message: 'email is enabled; disable it first', step: null, logTail: [], lines: [] };
+          return addonRemoveRefusal('email');
         }
         // Deletes the whole add-on: accounts, settings and secrets.
         stack.instances = {};
         stack.settings = { since: '', bodies: false, attachments: false, drafts: false };
-        return { kind: 'done', done: { phase: 'done' }, lines: [] };
+        return addonDone('email', 'remove');
       }
       return { kind: 'exited', code: 2, logTail: ['error: unknown command'], lines: [] };
     },

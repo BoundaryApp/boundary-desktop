@@ -11,7 +11,7 @@ vi.mock('../../coding/codingAccessRequests', () => ({
 vi.mock('../hermesChatProjects', () => ({ conversationProjectId: (id: string) => `project-of-${id}` }));
 vi.mock('../../../addons/bitwardenRuntime', () => ({ noteChatToolCall: (name: string) => noteChatToolCall(name) }));
 
-const { onToolComplete, toolPayload } = await import('../hermesToolReactions');
+const { OpenToolCalls, onToolComplete, toolPayload } = await import('../hermesToolReactions');
 
 const sender = { id: 1 } as never;
 
@@ -62,7 +62,7 @@ describe('onToolComplete', () => {
   });
 
   const complete = (payload: Record<string, unknown>) =>
-    onToolComplete({ sender, requestId: 'req-1', sessionId: 'sess-1', tool: toolPayload(payload, 1) });
+    onToolComplete({ sender, requestId: 'req-1', sessionId: 'sess-1', turnToolNames: [], tool: toolPayload(payload, 1) });
 
   it('asks for coding access when the tool hit a folder outside the coding folders', () => {
     buildCodingAccessRequest.mockReturnValue({ path: '/elsewhere' });
@@ -91,5 +91,36 @@ describe('onToolComplete', () => {
     complete({ name: 'bitwarden_request_access' });
     await vi.waitFor(() => expect(noteChatToolCall).toHaveBeenCalledTimes(1));
     expect(noteChatToolCall).toHaveBeenCalledWith('bitwarden_request_access');
+  });
+});
+
+describe('OpenToolCalls', () => {
+  it('keys a complete without tool_id to the oldest open call of its tool', () => {
+    // Two parallel calls with no tool_id start as tool-1 and tool-2; their completes arrive
+    // after both starts, when the turn's counter reads 2.
+    const open = new OpenToolCalls();
+    open.start(toolPayload({ name: 'skill_manage' }, 1));
+    open.start(toolPayload({ name: 'web_search' }, 2));
+    open.start(toolPayload({ name: 'skill_manage' }, 3));
+    expect(open.complete({ name: 'web_search' }, 'tool-3')).toBe('tool-2');
+    expect(open.complete({ name: 'skill_manage' }, 'tool-3')).toBe('tool-1');
+    expect(open.complete({ name: 'skill_manage' }, 'tool-3')).toBe('tool-3');
+    // Nothing open: the turn's own key.
+    expect(open.complete({ name: 'skill_manage' }, 'tool-3')).toBe('tool-3');
+  });
+
+  it('keeps Hermes\'s tool_id and closes that call', () => {
+    const open = new OpenToolCalls();
+    open.start(toolPayload({ tool_id: 'a', name: 'x' }, 1));
+    open.start(toolPayload({ tool_id: 'b', name: 'x' }, 2));
+    expect(open.complete({ tool_id: 'b', name: 'x' }, 'tool-2')).toBe('b');
+    expect(open.complete({ name: 'x' }, 'tool-2')).toBe('a');
+  });
+
+  it('reads an empty tool_id as missing', () => {
+    const open = new OpenToolCalls();
+    open.start(toolPayload({ tool_id: '', name: 'x' }, 1));
+    open.start(toolPayload({ tool_id: '', name: 'x' }, 2));
+    expect(open.complete({ tool_id: '', name: 'x' }, 'tool-2')).toBe('tool-1');
   });
 });

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HermesProjectRecord } from '../../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 
 const wrapped = vi.hoisted(() => [] as unknown[]);
 

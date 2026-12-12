@@ -123,7 +123,7 @@ export function meetsLevel(level: TrustLevel, floor: TrustLevel): boolean {
  * allows level B (confidential inference spec decision 10), else Pool settings' private minimum.
  */
 export function projectConfidentialFloor(
-  pin: import('./hermesChat').ProjectInferencePin | undefined,
+  pin: import('./inference').ProjectInferencePin | undefined,
   settings: PoolSettings
 ): TrustLevel {
   return pin?.allowConfidentialLevelB === true ? 'B' : settings.privateFloor;

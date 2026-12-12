@@ -14,7 +14,7 @@
  */
 import { createHmac } from 'node:crypto';
 import type { AdapterChatResult, AdapterFailure, ConfidentialAdapter, ListedOffer } from '../adapter';
-import { discard, failureKeepsVerification, fetchModelList, knownEntries, mapAccountError, parseJson, plainChatOf, plainChunk, readBoundedBytes, replyResponse, sharedMethods, singleFlight, streamReply } from '../adapterKit';
+import { discard, failureKeepsVerification, fetchModelList, knownEntries, mapAccountError, parseJson, plainChatOf, plainChunk, readBoundedBytes, replyResponse, sharedMethods, streamReply, KEY_LIFETIME_MS, ERROR_BODY_LIMIT, REPLY_LIMIT, attestationCache, type Attested } from '../adapterKit';
 import type { SseEvent } from '../sseTransform';
 import { loadPrivatemodeWasm } from './loadPrivatemodeWasm';
 import { ENCRYPTED_CONTENT_TYPE, openStream, openWhole, sealRequest, type Exchange } from './oae';
@@ -22,17 +22,11 @@ import { API_BASE_URL, attestPrivatemode, type PrivatemodeSecret, type Privatemo
 
 const CHAT_URL = `${API_BASE_URL}/v1/chat/completions`;
 const MODELS_URL = `${API_BASE_URL}/v1/models`;
-/** A secret is used for at most this long, then the deployment is attested again. */
-const KEY_LIFETIME_MS = 30 * 60 * 1000;
 /**
  * A secret stops being used this long before it expires, so a chat isn't sealed to a secret that
  * lapses while the request runs.
  */
 const EXPIRY_MARGIN_MS = 60 * 1000;
-/** `verifyAttestation` takes a check this recent as done. */
-const RECENT_CHECK_MS = 60 * 1000;
-const ERROR_BODY_LIMIT = 64 * 1024;
-const REPLY_LIMIT = 16 * 1024 * 1024;
 /** The largest frame a reply may carry: the reply limit plus one message's overhead. */
 const MAX_FRAME = REPLY_LIMIT + 64;
 const CACHE_SALT_INFO = 'boundary privatemode cache salt';
@@ -43,8 +37,6 @@ interface Verified {
   verifiedAt: number;
   usableUntil: number;
 }
-
-type VerifiedResult = { ok: true; verified: Verified } | { ok: false; failure: AdapterFailure };
 
 export interface PrivatemodeAdapterOptions {
   apiKey: string;
@@ -103,21 +95,8 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
   const log = opts.log ?? ((): void => undefined);
   const authorization = `Bearer ${opts.apiKey}`;
   const cacheSalt = cacheSaltFor(opts.apiKey);
-  /** The current secret. One coordinator serves every model, so one check covers them all. */
-  let current: Verified | null = null;
-  /** The number of the attestation whose result `current` holds; 0 before the first. */
-  let currentSeq = 0;
-  /** Attestations started, numbered from 1, so an older one's result never replaces a newer one's. */
-  let started = 0;
-
-  /**
-   * Attests the deployment and installs its secret, unless a later attestation's result is already
-   * current. A failure drops the current secret unless a later attestation installed it, or the
-   * check was aborted (every caller left, which says nothing about the deployment). The secret
-   * stays usable while the check runs, so chats that still have it keep sending.
-   */
-  async function attestNow(model: string, signal: AbortSignal): Promise<VerifiedResult> {
-    const seq = (started += 1);
+  /** Attests the deployment and builds its secret; `current` decides whether to keep it. */
+  async function attestNow(model: string, signal: AbortSignal): Promise<Attested<Verified>> {
     const result = await attestPrivatemode({ apiKey: opts.apiKey, manifestPins: opts.manifestSha256, fetch: fetchImpl, wasm, signal, now: now() });
     // The manifest's digest is public metadata; logged so an unpinned one can be matched to a release.
     const manifestSha256 = result.manifestSha256 ?? null;
@@ -125,7 +104,6 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
       const failure = result.failure;
       const outcome = failure.kind === 'attestation-failed' ? `failed:${failure.detail}` : failure.kind;
       log('confidential attestation', { provider: 'privatemode', model, outcome, tcbStatus: null, manifestSha256 });
-      if (!signal.aborted && seq > currentSeq) current = null;
       return { ok: false, failure };
     }
     const verifiedAt = now();
@@ -133,49 +111,28 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
     if (!(usableUntil > verifiedAt)) {
       // A secret this close to expiry would lapse mid-request.
       log('confidential attestation', { provider: 'privatemode', model, outcome: 'failed:secret-expired', tcbStatus: null, manifestSha256 });
-      if (!signal.aborted && seq > currentSeq) current = null;
       return { ok: false, failure: { kind: 'attestation-failed', detail: 'secret-expired' } };
     }
     const verified: Verified = { secret: result.secret, version: result.version, verifiedAt, usableUntil };
     log('confidential attestation', { provider: 'privatemode', model, outcome: 'verified', tcbStatus: null, release: result.version, manifestSha256 });
-    if (seq > currentSeq) {
-      current = verified;
-      currentSeq = seq;
-    } else if (current && now() < current.usableUntil) {
-      return { ok: true, verified: current };
-    }
-    return { ok: true, verified };
+    return { ok: true, value: verified };
   }
 
-  /** Attests the deployment, joining a check already running. `model` is for the log only. */
-  const attest = singleFlight(attestNow, (): VerifiedResult => ({ ok: false, failure: { kind: 'unreachable', detail: 'aborted' } }));
-
-  async function verifiedFor(model: string, signal: AbortSignal): Promise<VerifiedResult> {
-    if (current && now() < current.usableUntil) return { ok: true, verified: current };
-    return attest(model, signal);
-  }
-
-  async function attestUnlessRecent(model: string, signal: AbortSignal): Promise<VerifiedResult> {
-    if (current && now() - current.verifiedAt < RECENT_CHECK_MS && now() < current.usableUntil) return { ok: true, verified: current };
-    return attest(model, signal);
-  }
+  /** The current secret. One coordinator serves every model, so one check covers them all. */
+  const current = attestationCache({ attest: attestNow, now });
+  const drop = current.drop;
 
   /**
    * `verifyAttestation`'s check. The attestation call takes the key, so it can be refused for the
    * account; that says nothing about the hardware, so it reads as a check that couldn't run and a
    * refresh keeps the last result.
    */
-  async function hardwareCheck(model: string, signal: AbortSignal): Promise<VerifiedResult> {
-    const result = await attestUnlessRecent(model, signal);
+  async function hardwareCheck(model: string, signal: AbortSignal): Promise<Attested<Verified>> {
+    const result = await current.getUnlessRecent(model, signal);
     if (result.ok === false && failureKeepsVerification(result.failure) && result.failure.kind !== 'server') {
       return { ok: false, failure: { kind: 'unreachable', detail: result.failure.kind } };
     }
     return result;
-  }
-
-  /** Drops `used` if it is still the current secret; a newer one from another chat's check stays. */
-  function drop(used: Verified): void {
-    if (current === used) current = null;
   }
 
   /**
@@ -209,9 +166,9 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
     const { request } = parsed;
     const stream = request.stream === true;
 
-    const verified = await verifiedFor(parsed.model, signal);
+    const verified = await current.get(parsed.model, signal);
     if (verified.ok === false) return { ok: false, failure: verified.failure };
-    const used = verified.verified;
+    const used = verified.value;
     const { secret, version } = used;
     const fail = (failure: AdapterFailure): AdapterChatResult => failChat(failure, signal, used);
 
@@ -288,7 +245,7 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
     async checkKey(signal) {
       const model = opts.models[0];
       if (!model) return { ok: false, failure: { kind: 'unreachable', detail: 'no model' } };
-      const result = await attestUnlessRecent(model, signal);
+      const result = await current.getUnlessRecent(model, signal);
       return result.ok === false ? { ok: false, failure: result.failure } : { ok: true };
     },
 

@@ -10,6 +10,14 @@ import { join } from 'node:path';
 const experiments = join('src', 'experiments');
 const hasExperiments = existsSync(join(import.meta.dirname, experiments));
 
+/**
+ * Workspace packages copied in built form from other repositories, which check them. Only some
+ * trees have them, and knip reports an ignore entry that matches nothing.
+ */
+const rootPackage = JSON.parse(readFileSync(join(import.meta.dirname, 'package.json'), 'utf8'));
+const workspaces: string[] = rootPackage.workspaces ?? [];
+const vendoredWorkspaces = workspaces.filter((glob) => glob.split('/').includes('vendor'));
+
 type Allowance = { type: string; file: string; symbol?: string; reason: string };
 
 /**
@@ -52,10 +60,20 @@ function withoutExperiments(): Allowance[] {
     { type: 'files', file: 'src/main/host/experiments.ts', reason },
     { type: 'files', file: 'src/main/host/featureFlags.ts', reason },
     { type: 'files', file: 'src/main/host/files.ts', reason },
-    { type: 'exports', file: 'src/main/featureFlags.ts', symbol: 'appFeatureFlags', reason },
     { type: 'files', file: 'src/preloadHost.ts', reason },
     { type: 'files', file: 'src/renderer/host/agent.ts', reason },
     { type: 'exports', file: 'src/main/host/log.ts', symbol: 'fileStatForLog', reason },
+    { type: 'exports', file: 'src/main/host/ipc.ts', symbol: 'watchIpcPayloads', reason },
+    { type: 'exports', file: 'src/main/host/log.ts', symbol: 'watchDebugLog', reason },
+    { type: 'exports', file: 'src/main/services/addons/ipcHandlers.ts', symbol: 'readListings', reason },
+    { type: 'exports', file: 'src/main/services/assistant/hermes/workloadLimits.ts', symbol: 'getRepliesAtOnceOverride', reason },
+    { type: 'exports', file: 'src/main/services/hostBridge/auditLog.ts', symbol: 'getAuditLogPath', reason },
+    { type: 'exports', file: 'src/renderer/host/navigation.ts', symbol: 'openSettings', reason },
+    { type: 'exports', file: 'src/renderer/host/navigation.ts', symbol: 'dispatchAppCommand', reason },
+    { type: 'exports', file: 'src/renderer/host/navigation.ts', symbol: 'isMacPlatform', reason },
+    { type: 'exports', file: 'src/renderer/host/navigation.ts', symbol: 'openChatScreen', reason },
+    { type: 'exports', file: 'src/renderer/host/navigation.ts', symbol: 'openStorePage', reason },
+    { type: 'exports', file: 'src/renderer/host/navigation.ts', symbol: 'reloadAddons', reason },
     { type: 'exports', file: 'src/main/host/log.ts', symbol: 'serializeError', reason },
     { type: 'exports', file: 'src/main/host/storage.ts', symbol: 'decryptFromBase64', reason },
     { type: 'exports', file: 'src/main/host/storage.ts', symbol: 'replaceCiphertext', reason },
@@ -117,7 +135,7 @@ export default {
         // Used only by experiments; unused in a tree without them.
         ...(hasExperiments
           ? []
-          : ['better-sqlite3', 'drizzle-orm', 'zod', '@types/better-sqlite3', 'phaser']),
+          : ['better-sqlite3', 'drizzle-orm', 'zod', '@types/better-sqlite3', 'phaser', 'socket.io-client']),
       ],
     },
     // The Circles package (ADR 0071 point 11); its package.json `exports` are its entries.
@@ -125,6 +143,7 @@ export default {
       project: ['src/**/*.ts'],
     },
   },
+  ignoreWorkspaces: vendoredWorkspaces,
   ignoreIssues: {
     // Vendored from the gateway's TypeScript client and re-synced as-is; treated as generated.
     'src/main/services/assistant/hermes/vendor/**': ['exports', 'types', 'files'],

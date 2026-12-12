@@ -3,7 +3,7 @@ import type {
   PoolServedTurn,
   ResolvedSessionInference,
   SessionInferenceMark,
-} from './types/hermesChat';
+} from './types/inference';
 import type { InferenceChainSlot } from './types/inferenceChain';
 import { catalogEntryForSlot } from './providerCatalog';
 import { isCatalogSlot } from './inferenceSlots';

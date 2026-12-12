@@ -10,6 +10,7 @@ import {
   type BuiltinAddonInstaller,
 } from './builtinAddons';
 import { composeOnStack, runOnStack, stackPaths } from './stackScripts';
+import { errorName } from '../../../shared/utils/errorText';
 
 // n8n's and LightRAG's installers on the live stack (stackScripts.ts runs the scripts).
 
@@ -28,7 +29,7 @@ async function stopNeo4j(log: ReturnType<typeof logFor>): Promise<void> {
     await composeOnStack(['stop', 'neo4j'], { profiles: ['rag'], timeoutMs: 120_000 });
     log('neo4j stopped', {});
   } catch (error) {
-    log('neo4j not stopped', { error: error instanceof Error ? error.name : 'unknown' });
+    log('neo4j not stopped', { error: errorName(error) });
   }
 }
 

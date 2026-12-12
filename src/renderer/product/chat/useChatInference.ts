@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SameChat } from './chatIdentity';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import type {
-  HermesProjectRecord,
   PoolServedTurn,
   ResolvedSessionInference,
   SessionInferenceMark,
   SessionInferenceOverride,
   TurnWindow,
-} from '../../../shared/types/hermesChat';
+} from '../../../shared/types/inference';
 import { takeInferenceStatus, useInferenceStatus } from '../../onboarding/inferenceStatus';
 import { useInferenceSendHandlers } from './HermesChatRuntimeProvider';
 import { projectInferenceKey as projectKeyOf } from './projectInferenceKey';
@@ -100,7 +101,7 @@ export function useChatInference({
 }: {
   sessionId: string | null;
   /** Whether two ids name the same chat (a runtime id and its stored id). */
-  sameChat?: (a: string, b: string) => boolean;
+  sameChat: SameChat;
   /** Sends what is in the composer, with any waiting quote. */
   send: () => void;
   /** The chat's project, where Allow level B is stored. */
@@ -242,8 +243,7 @@ export function useChatInference({
   useEffect(() => {
     if (!sessionId) return;
     return window.electronAPI.hermesChat.onInferenceNoted(({ sessionIds }) => {
-      const same = sameChatRef.current ?? ((a: string, b: string) => a === b);
-      if (sessionIds.some((id) => id === sessionId || same(id, sessionId))) void refreshRef.current();
+      if (sessionIds.some((id) => id === sessionId || sameChatRef.current(id, sessionId))) void refreshRef.current();
     });
   }, [sessionId]);
 

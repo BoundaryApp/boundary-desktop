@@ -4,7 +4,7 @@ import { Input } from '../../components/ui/input';
 import { Field } from '../../components/ui/field';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
-import { isActualFailure } from '../../../shared/types/addons';
+import { isAddonScriptFailure } from '../../../shared/types/addons';
 import { unlockErrorText } from './useBitwarden';
 
 // Unlock (spec decision 29): a masked field whose value main writes to `vault.sh unlock`'s stdin.
@@ -19,7 +19,7 @@ const UnlockForm: React.FC<{ slug: string; onClose(): void }> = ({ slug, onClose
     run(async () => {
       const reply = await window.electronAPI.addons.bitwarden.unlock(slug, password);
       if (!reply.success) setError(reply.error ?? 'Boundary’s add-on service didn’t answer.');
-      else if (isActualFailure(reply.result)) {
+      else if (isAddonScriptFailure(reply.result)) {
         setError(unlockErrorText(reply.result.error));
         setPassword('');
       } else onClose();

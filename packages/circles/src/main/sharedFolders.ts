@@ -312,6 +312,14 @@ export class SharedFolders {
     return count;
   }
 
+  /**
+   * Active indexers of the folder's Autobase in this device's view. A device made a manager is
+   * pending until its first ack is applied, so this lags the role change.
+   */
+  indexers(key: string): number {
+    return this.folder(key).base.system?.indexers.length ?? 0;
+  }
+
   /** Whether this device holds a version's contents, without asking peers. */
   async hasVersion(key: string, file: FolderFile): Promise<boolean> {
     if (file.deleted || !file.blob) return false;

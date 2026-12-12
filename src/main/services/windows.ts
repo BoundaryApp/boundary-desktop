@@ -36,19 +36,28 @@ export function isPageNavigation(details: NavigationDetails | undefined): boolea
   return !!details?.isMainFrame && !details.isSameDocument;
 }
 
-const watchedPages = new WeakSet<object>();
+const pageGoneCallbacks = new WeakMap<object, Set<(page: PageEvents) => void>>();
 
 /**
- * Call `cb` when this page closes, crashes or loads another page. Watching the same page twice
- * adds no second listener (the first callback stays).
+ * Call `cb(page)` when this page closes, crashes or loads another page. Each page gets one set of
+ * listeners however many callers watch it, and every caller's callback runs. Pass a stable `cb`
+ * (not a fresh closure per call): watching a page again with the same `cb` adds nothing.
  */
-export function onPageGone(page: PageEvents, cb: () => void): void {
-  if (watchedPages.has(page)) return;
-  watchedPages.add(page);
-  page.on('destroyed', cb);
-  page.on('render-process-gone', cb);
+export function onPageGone<P extends PageEvents>(page: P, cb: (page: P) => void): void {
+  const known = pageGoneCallbacks.get(page);
+  if (known) {
+    known.add(cb as (page: PageEvents) => void);
+    return;
+  }
+  const callbacks = new Set([cb as (page: PageEvents) => void]);
+  pageGoneCallbacks.set(page, callbacks);
+  const gone = () => {
+    for (const each of [...callbacks]) each(page);
+  };
+  page.on('destroyed', gone);
+  page.on('render-process-gone', gone);
   page.on('did-start-navigation', (details) => {
-    if (isPageNavigation(details)) cb();
+    if (isPageNavigation(details)) gone();
   });
 }
 

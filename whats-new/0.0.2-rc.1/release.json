@@ -1,0 +1,31 @@
+{
+  "slides": [
+    {
+      "title": "See where your messages go",
+      "body": "Above the message field, a line says where the next message goes. It reads Inside the boundary when your words and every tool stay inside; otherwise it names the zone of your words and of each tool that reaches the edge or outside, with a ring whose shape shows the zone. Details lists each route's destination and why. Under a reply whose tools sent something out, a dashed line names what left, such as \"Left the boundary: 2 web searches, 1 page read (example.com)\". The inspector's What left tab lists every destination a chat reached, with counts and the last time. It holds destinations and counts, never what was sent, and it's deleted with the chat.",
+      "image": "zone-line"
+    },
+    {
+      "title": "Your project's files in the Project tab",
+      "body": "The Session tab is gone, and the Project tab now shows the project's files. Recent lists the files this chat changed and the last ones you opened; All files browses each folder one level at a time. The search box finds files by name, and ⌘P (File → Find a File…) takes you to it. A file's name opens a preview with Add to chat, Open and Show in Finder, and a name in a reply's Files line opens the same preview. The project's models moved to an Inference line at the bottom of the tab. The agent now sees a folder project at its own path instead of under /opt/projects, and old /opt/projects paths still work.",
+      "image": "project-files"
+    },
+    {
+      "title": "Answer the agent's questions in the chat",
+      "body": "When the agent asks you something with a set of choices, the chat shows a card with one question at a time, its choices and the one the agent recommends. Pick a choice or write your own under Other, or use Skip question, Back or Skip all. The composer waits while a question is open, and Stop skips it. A question left for 90 seconds goes away and the agent carries on without an answer. Before, these questions never reached you."
+    },
+    {
+      "title": "You approve skills the agent saves",
+      "body": "When the agent saves or changes a skill, a Save a skill? card shows the whole change first: a new skill's full SKILL.md, each file it writes, and each replacement or removal. Save keeps it, and Don't save or Escape drops it; Enter does nothing, because a saved skill is in every later chat. If the same turn read a web page or used the browser, the card says that page could have shaped the skill. A change still waiting when Boundary restarts comes back as a card. Stop now also settles what a turn left open: approval cards clear, and a Save or Open dialog the agent started saves or shares nothing once its turn is stopped."
+    },
+    {
+      "title": "More to share with a Circle",
+      "body": "Actual budgets and Todo lists can be shared with a Circle, as Twenty workspaces can, and From your Circles lists what others share with you. When you share a hosted Twenty workspace and can sign in as its owner, each member gets keys of their own, and Works while I'm offline lets that member reach it while your Mac is asleep. A workspace connected with only a read-write key can get a read-only one with Add a read-only key…. Your agent asks before each change to a shared workspace unless you've marked the person sharing it as Trusted. When you're removed from a Circle, your agents stop using what it shared."
+    },
+    {
+      "title": "Agent stack 0.3.21 and smaller changes",
+      "body": "This update moves the agent stack from 0.3.18 to 0.3.21 and runs its upgrade steps; any step that needs you is listed under Needs you in Settings → Updates. Coding chats keep their OpenCode sessions across the move. Inference → Model sources lists Venice and NEAR AI Cloud beside Hugging Face. Todo lists can hold more than one list, and an agent's soul is yours to edit from the Agent tab. Settings → Updates has Send crash reports, off by default; it sends the error type and where it happened, never your chats, files or folder names. The composer's Tools switch changes only the chat it's in, a chat a scheduled job wrote says to start a new chat instead of failing on send, and Circles reconnect to known devices that dropped off."
+    }
+  ],
+  "guides": []
+}

@@ -2,7 +2,7 @@ import type { CalendarAccess, CalendarActionResult, CalendarProgressEvent } from
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
 import { persistDebugLog } from '../../../persistDebugLog';
 import { broadcast } from '../../windows';
-import { editProfileEnvs } from '../../hostBridge/hermesProvision';
+import { editProfileEnvs } from '../hermes/hermesProfilePaths';
 import { getStackFiles } from '../../stackHost/activeStack';
 import { getAssistantStackAccess } from '../AssistantStackService';
 import { removeEnvLines, upsertEnvLines } from '../stackEnv';
@@ -12,6 +12,7 @@ import { getHermesGatewaySession } from '../hermes/hermesGatewaySession';
 import { JsonRpcGatewayError } from '../hermes/vendor/json-rpc-channel';
 import { gatewayErrorText } from '../hermes/gatewayErrorText';
 import { calendarServerName } from './calendarModel';
+import { noteCronFenceOwed, runOwedCronFence } from '../hermesCronFence';
 import { toCalendarAccountView, type StoredCalendarAccount } from './calendarStore';
 
 /**
@@ -46,6 +47,39 @@ export function cleanAccess(value: unknown): Record<string, CalendarAccess> {
     }
   }
   return out;
+}
+
+/**
+ * The agents in `value` whose scheduled jobs may use the calendar: known agents that have access
+ * to it in `access`. Turning an agent's access off takes it off this list too.
+ */
+export function cleanScheduledJobs(value: unknown, access: Record<string, CalendarAccess>): string[] {
+  if (!Array.isArray(value)) return [];
+  const out = new Set<string>();
+  for (const slug of value) {
+    if (typeof slug === 'string' && (access[slug] ?? 'off') !== 'off') out.add(slug);
+  }
+  return [...out].sort();
+}
+
+/** The CalDAV add-on's manifest in the stack checkout. */
+const CALDAV_MANIFEST = 'addons/caldav/addon.json';
+
+/**
+ * Whether the stack honours `cron_fence: allowed` on a calendar entry: its CalDAV add-on sets
+ * `permissions.cronClientAllow` with `cron: false`, the condition the stack's
+ * `addon_manifest.cron_client_allow` checks (v0.3.20). An older stack, or one whose manifest
+ * can't be read, doesn't.
+ */
+export async function scheduledJobsAvailable(): Promise<boolean> {
+  try {
+    const raw = await getStackFiles().readText('stack', CALDAV_MANIFEST);
+    if (!raw) return false;
+    const permissions = (JSON.parse(raw) as { permissions?: Record<string, unknown> }).permissions;
+    return permissions?.cronClientAllow === true && permissions.cron === false;
+  } catch {
+    return false;
+  }
 }
 
 export function broadcastProgress(event: CalendarProgressEvent): void {
@@ -96,12 +130,22 @@ export async function removeCalendarEntry(agentSlug: string, slug: string, envKe
       ...profileParams(profile),
       name: calendarServerName(slug),
     });
+    // If it was the only server on the profile's cron list, cron jobs would get every server.
+    noteCronFenceOwed(profile);
   } catch (error) {
     // A missing entry is what we want; anything else is reported.
     if (!(error instanceof JsonRpcGatewayError) || !/not found/i.test(error.message)) throw error;
   }
   // mcp.servers.remove leaves the key behind (spec Phase 0, S5).
   await editProfileEnv(profile, (current) => removeEnvLines(current, [envKey]));
+}
+
+/**
+ * Pin the cron list again on the profiles whose calendar entries came or went (CR 0036). Call it
+ * once a batch of writes is done, inside {@link serial}. Never throws.
+ */
+export function fenceCronAfterCalendarChanges(): Promise<void> {
+  return runOwedCronFence();
 }
 
 export async function reloadMcp(): Promise<void> {

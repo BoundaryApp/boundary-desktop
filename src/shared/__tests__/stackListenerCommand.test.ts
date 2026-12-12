@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { allowCommand, STACK_LISTENER_COMMAND } from '../stackListenerCommand';
 
 describe('allowCommand', () => {
@@ -11,5 +11,19 @@ describe('allowCommand', () => {
       `${STACK_LISTENER_COMMAND} allow ${key} --name 'Boundary on $(rm -rf ~)'`
     );
     expect(allowCommand(key, 'a`b')).toBe(`${STACK_LISTENER_COMMAND} allow ${key} --name 'Boundary on a\`b'`);
+  });
+
+  describe('in a renamed build', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    });
+
+    it('names the listener with the build’s own name', async () => {
+      vi.stubGlobal('__BOUNDARY_APP_NAME__', 'Example App');
+      vi.resetModules();
+      const renamed = await import('../stackListenerCommand');
+      expect(renamed.allowCommand('ab'.repeat(32), 'Mac')).toContain(`--name 'Example App on Mac'`);
+    });
   });
 });

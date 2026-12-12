@@ -10,7 +10,7 @@ import type {
   CodingProjectFolderPayload,
   CodingRevokePayload,
 } from '../../../../shared/types/codingFolders';
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import { resolveAssistantStackHome } from '../assistantPaths';
 import {
   getProjectEnv,
@@ -50,6 +50,8 @@ import {
 import { codingGrantPaths, currentCodingRoots, persistCodingStackEnv } from './codingMounts';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import { stackCapabilityRefusal } from '../../stackHost/capabilities';
+import type { IpcResult } from '../../../../shared/ipc/result';
+import { errorText } from '../../../../shared/utils/errorText';
 
 /**
  * Coding grants (ADR 0028): record a grant, mount it on the coding agent, restart only the
@@ -63,9 +65,9 @@ export interface CodingGrantDeps {
   busy: () => Promise<CodingAgentBusy>;
   writeOverlay: () => void | Promise<void>;
   persistEnv: (roots: readonly string[]) => void | Promise<void>;
-  recreate: (onProgress: (message: string) => void) => Promise<{ success: boolean; error?: string }>;
+  recreate: (onProgress: (message: string) => void) => Promise<IpcResult>;
   verify: (hostPath: string) => Promise<boolean>;
-  restartHermes: () => Promise<{ success: boolean; error?: string }>;
+  restartHermes: () => Promise<IpcResult>;
   ruleOptions: () => CodingGrantRuleOptions;
   progress: (message: string) => void;
   /** Append to the host bridge's audit log (ADR 0027 §7). */
@@ -194,7 +196,7 @@ async function remountNow(): Promise<RemountOutcome> {
     await deps.writeOverlay();
     await deps.persistEnv(roots);
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : String(error) };
+    return { success: false, error: errorText(error) };
   }
   const recreated = await deps.recreate(deps.progress);
   if (!recreated.success) {

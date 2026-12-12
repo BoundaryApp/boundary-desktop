@@ -18,7 +18,11 @@
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { portsForIsolationMode } from "../../../../shared/assistantStackConstants";
+import {
+  BOUNDARY_ASSISTANT_OVERLAY_FILENAME,
+  BOUNDARY_ASSISTANT_PROJECT_NAME,
+  portsForIsolationMode,
+} from "../../../../shared/assistantStackConstants";
 import type {
   AssistantStackIsolationMode,
   AssistantStackPorts,
@@ -154,6 +158,53 @@ async function reachStack(): Promise<StackProbe> {
 /** Title suffix that says why a file's checks were skipped. */
 export function skipNote(probe: StackProbe): string {
   return probe.ok === false ? ` (skipped: ${probe.reason})` : "";
+}
+
+export type StackScriptEnv =
+  { ok: true; env: NodeJS.ProcessEnv } | { ok: false; reason: string };
+
+/**
+ * Environment for running the stack's own scripts (`addon.sh`, `env.sh`) against the stack under
+ * test, so their `docker compose` calls reach the project the running Hermes container belongs
+ * to: this process's environment with COMPOSE_PROJECT_NAME and COMPOSE_FILE taken from that
+ * container's compose labels.
+ *
+ * Not available for a Boundary-managed stack (project `boundary-assistant`, or Boundary's
+ * overlay among its compose files). Boundary builds that stack's compose environment from the
+ * app's stored settings (ports, profiles, coding folders, web search mode), which the test
+ * process doesn't hold; a script run without it starts a second project on the same checkout,
+ * and with a wrong value it recreates Boundary's containers. Cases that run scripts which call
+ * compose skip there with the returned reason.
+ */
+export function stackScriptEnv(target: StackTarget): StackScriptEnv {
+  const out = quietExec(target.docker, [
+    "inspect",
+    "-f",
+    '{{index .Config.Labels "com.docker.compose.project"}}\n{{index .Config.Labels "com.docker.compose.project.config_files"}}',
+    target.container,
+  ]);
+  const [project = "", configFiles = ""] = (out ?? "").split("\n").map((l) => l.trim());
+  if (!project) {
+    return { ok: false, reason: `no compose project label on ${target.container}` };
+  }
+  const files = configFiles.split(",").map((f) => f.trim()).filter(Boolean);
+  if (
+    project === BOUNDARY_ASSISTANT_PROJECT_NAME ||
+    files.some((f) => path.basename(f) === BOUNDARY_ASSISTANT_OVERLAY_FILENAME)
+  ) {
+    return {
+      ok: false,
+      reason: `the stack under test is Boundary's (compose project ${project}); its scripts need the app's compose environment, which a test can't build`,
+    };
+  }
+  return {
+    ok: true,
+    env: {
+      ...process.env,
+      COMPOSE_PROJECT_NAME: project,
+      ...(files.length > 0 ? { COMPOSE_FILE: files.join(path.delimiter) } : {}),
+    },
+  };
 }
 
 export interface ExecResult {

@@ -23,6 +23,7 @@ import crypto from 'hypercore-crypto';
 import type { UnsharedFile } from '../shared';
 import { createSerialQueue } from '../shared/utils';
 import { cleanPath, conflictPath, type FolderFile, type FolderRole, isNeverShared, MAX_FILE_BYTES } from './folderOps';
+import { errorName } from './errorKind';
 
 /** One shared folder, as the mirror uses it. `SharedFolders` provides it for an open folder. */
 export interface MirrorFolder {
@@ -148,7 +149,7 @@ export class FolderMirror {
       try {
         await work();
       } catch (error) {
-        this.options.log?.('shared folder sync failed', { error: (error as Error).message });
+        this.options.log?.('shared folder sync failed', { error: errorName(error) });
       }
       this.options.onStatus?.(this.status());
     });
@@ -230,7 +231,8 @@ export class FolderMirror {
     for (const file of await this.options.folder.files()) {
       const key = fold(file.path);
       const known = this.known[key];
-      if (known && known.version === file.version && !this.waiting.has(key)) continue;
+      // The hash too: when Autobase reorders, another change can take the version number this Mac knew.
+      if (known && known.version === file.version && known.hash === (file.hash ?? null) && !this.waiting.has(key)) continue;
       await this.reconcile(key, await this.local(file.path), file, writable);
     }
     await this.options.save(this.known);

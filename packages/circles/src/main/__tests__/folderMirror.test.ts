@@ -55,7 +55,30 @@ class FakeFolder implements MirrorFolder {
     if (this.myRole !== 'reader') await this.apply(maya, { type: 'add-writer', member: me });
   }
 
+  /** Every operation applied, in order, so `reorder` can rebuild the view as Autobase does. */
+  private readonly applied: Array<{ who: FolderDeviceIntro; op: FolderOp }> = [];
+
   async apply(who: FolderDeviceIntro, op: FolderOp): Promise<void> {
+    this.applied.push({ who, op });
+    await this.applyOne(who, op);
+  }
+
+  /**
+   * Another writer's operation is ordered before the last `count` applied, as when Autobase
+   * linearizes a peer's earlier operation: the view is rebuilt from the start in the new order.
+   */
+  async reorder(who: FolderDeviceIntro, op: FolderOp, count: number): Promise<void> {
+    this.applied.splice(this.applied.length - count, 0, { who, op });
+    this.data.clear();
+    for (const entry of this.applied) await this.applyOne(entry.who, entry.op);
+  }
+
+  /** Maya's put, ordered before this Mac's last `count` operations. */
+  async remotePutBefore(path: string, text: string, base: number | null, count: number): Promise<void> {
+    await this.reorder(maya, this.putOp(maya, path, Buffer.from(text), base), count);
+  }
+
+  private async applyOne(who: FolderDeviceIntro, op: FolderOp): Promise<void> {
     await applyFolderNodes([{ value: op, from: { key: Buffer.from(who.writer, 'hex') } }], this.view, {
       addWriter: async () => {},
       removeWriter: async () => {},
@@ -289,6 +312,25 @@ describe('changes from others', () => {
     await m.idle();
     await m.viewChanged();
     expect(folder.sent).toEqual([{ type: 'put', path: 'brief.md', base: 1 }]);
+    expect(await disk('brief.md')).toBe('Maya’s edit');
+    expect(await disk('brief (conflict, Jordan).md')).toBe('my edit');
+  });
+
+  it('writes the other version when a reorder gives this Mac’s version number to another change', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    const folder = await editor();
+    await folder.remotePut('brief.md', 'v1', null);
+    const m = await mirror(folder);
+    await put('brief.md', 'my edit');
+    emit('brief.md');
+    await vi.advanceTimersByTimeAsync(2000);
+    await m.idle();
+    await m.viewChanged();
+    expect((await folder.file('brief.md'))?.version).toBe(2);
+    // Maya's edit from version 1 is ordered first: version 2 is now hers and mine becomes a copy.
+    await folder.remotePutBefore('brief.md', 'Maya’s edit', 1, 1);
+    expect((await folder.file('brief.md'))?.version).toBe(2);
+    await m.viewChanged();
     expect(await disk('brief.md')).toBe('Maya’s edit');
     expect(await disk('brief (conflict, Jordan).md')).toBe('my edit');
   });

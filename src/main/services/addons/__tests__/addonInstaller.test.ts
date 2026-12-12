@@ -10,7 +10,7 @@ vi.mock('../../assistant/resolveAssistantRoot', async () => (await import('./add
 vi.mock('../../assistant/localStackMode', async () => (await import('./addonInstallerFakes')).localStackModeMock());
 vi.mock('../addonHostFacts', async () => (await import('./addonInstallerFakes')).addonHostFactsMock());
 
-import { ADDON_PYTHON3_MESSAGE, createAddonInstaller, type AddonInstallSnapshot } from '../addonInstaller';
+import { ADDON_FAULT_MESSAGE, ADDON_PYTHON3_MESSAGE, createAddonInstaller, type AddonInstallSnapshot } from '../addonInstaller';
 import { parseEnv } from '../../assistant/stackEnv';
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import { LOCAL_SETTINGS, WORK_SETTINGS, readTwentyWorkspace, writeTwentyWorkspace, twentyWorkspacesDir } from './twentyStoreFixtures';
@@ -663,5 +663,130 @@ describe('addon installer', () => {
     off();
     await installer.install('twenty');
     expect(cb).not.toHaveBeenCalled();
+  });
+
+  describe('failAt', () => {
+    it('failAt setup stops enable at its init line and fails setup', async () => {
+      const { deps, sh } = fakeDeps();
+      sh.pullLines = [{ phase: 'pull', service: 'twenty-server', current: 1, total: 2 }];
+      sh.holdAt = 'init';
+      const installer = createAddonInstaller(deps);
+      await installer.install('twenty', { failAt: 'setup' });
+      expect(statuses(installer.snapshot())).toEqual({
+        check: 'done',
+        download: 'done',
+        start: 'done',
+        answer: 'done',
+        setup: 'error',
+        restart: 'pending',
+      });
+      expect(installer.snapshot()?.error).toMatchObject({ step: 'setup', message: ADDON_FAULT_MESSAGE });
+      expect(installer.snapshot()?.steps.some((s) => s.status === 'cancelled')).toBe(false);
+      expect(installer.snapshot()?.cancelling).toBeFalsy();
+      expect(deps.setInstalled).not.toHaveBeenCalled();
+      expect(sh.flags).toEqual(OFF);
+    });
+
+    it('a user cancel during a faulted run still ends cancelled and rolls back', async () => {
+      const { deps, sh } = fakeDeps();
+      sh.holdAt = 'start';
+      const installer = createAddonInstaller(deps);
+      const run = installer.install('twenty', { failAt: 'setup' });
+      await vi.advanceTimersByTimeAsync(0);
+      installer.cancel('twenty');
+      await run;
+      expect(installer.snapshot()?.error).toBeUndefined();
+      expect(installer.snapshot()?.steps.some((s) => s.status === 'cancelled')).toBe(true);
+      expect(deps.setInstalled).toHaveBeenCalledWith('twenty', false);
+      expect(deps.setInstalled).not.toHaveBeenCalledWith('twenty', true);
+      expect(sh.flags).toEqual(OFF);
+      expect(scriptRuns(sh)).toContain('disable');
+    });
+
+    it('an install after a faulted setup carries no fault and runs through to restart', async () => {
+      const { deps, sh } = fakeDeps();
+      sh.holdAt = 'init';
+      const installer = createAddonInstaller(deps);
+      await installer.install('twenty', { failAt: 'setup' });
+      expect(installer.snapshot()?.error?.step).toBe('setup');
+      sh.holdAt = null;
+      await installer.install('twenty');
+      expect(installer.snapshot()?.error).toBeUndefined();
+      expect(statuses(installer.snapshot())).toEqual({
+        check: 'done',
+        download: 'done',
+        start: 'done',
+        answer: 'done',
+        setup: 'done',
+        restart: 'waiting',
+      });
+      expect(sh.flags).toEqual(ON);
+    });
+
+    it('ignores enable lines that arrive after the fault, so the failed step is not marked done', async () => {
+      const { deps, sh } = fakeDeps();
+      const script = vi.mocked(deps.addonScript);
+      const base = script.getMockImplementation()!;
+      script.mockImplementation(async (args, opts) => {
+        if (args[0] !== 'enable') return base(args, opts);
+        opts?.onLine?.({ phase: 'setup', step: 'prepare', status: 'running' });
+        opts?.onLine?.({ phase: 'setup', step: 'init', status: 'running' });
+        return { kind: 'exited', code: 130, logTail: [], lines: [] };
+      });
+      const installer = createAddonInstaller(deps);
+      await installer.install('twenty', { failAt: 'start' });
+      expect(statuses(installer.snapshot())).toMatchObject({ start: 'error', setup: 'pending' });
+      expect(installer.snapshot()?.error?.step).toBe('start');
+    });
+
+    it('failAt check fails before checkFit runs', async () => {
+      const { deps, sh } = fakeDeps();
+      const installer = createAddonInstaller(deps);
+      await installer.install('twenty', { failAt: 'check' });
+      expect(deps.checkFit).not.toHaveBeenCalled();
+      expect(sh.calls).toEqual([]);
+      expect(installer.snapshot()?.error).toMatchObject({ step: 'check', message: ADDON_FAULT_MESSAGE });
+    });
+
+    it('failAt download fails before addon.sh runs, and the next install carries no fault', async () => {
+      const { deps, sh } = fakeDeps();
+      const installer = createAddonInstaller(deps);
+      await installer.install('twenty', { failAt: 'download' });
+      expect(installer.snapshot()?.error?.step).toBe('download');
+      expect(sh.calls).toEqual([]);
+      await installer.install('twenty');
+      expect(installer.snapshot()?.error).toBeUndefined();
+      expect(statuses(installer.snapshot()).restart).toBe('waiting');
+    });
+
+    it('failAt delete-data fails the removal there and a second remove resumes', async () => {
+      const { deps, sh } = fakeDeps();
+      vi.mocked(deps.isInstalled).mockResolvedValue(true);
+      const removeData = vi.spyOn(deps.files, 'remove');
+      const installer = createAddonInstaller(deps);
+
+      await installer.remove('twenty', { deleteImages: false, failAt: 'delete-data' });
+      expect(statuses(installer.snapshot())).toEqual({
+        stop: 'done',
+        'remove-containers': 'done',
+        'delete-data': 'error',
+        'delete-keys': 'pending',
+        restart: 'pending',
+      });
+      expect(installer.snapshot()?.error).toMatchObject({ step: 'delete-data', message: ADDON_FAULT_MESSAGE });
+      expect(removeData).not.toHaveBeenCalled();
+
+      await installer.remove('twenty', { deleteImages: false });
+      expect(installer.snapshot()?.error).toBeUndefined();
+      expect(statuses(installer.snapshot())).toEqual({
+        stop: 'done',
+        'remove-containers': 'done',
+        'delete-data': 'done',
+        'delete-keys': 'done',
+        restart: 'waiting',
+      });
+      expect(removeData).toHaveBeenCalledWith('data', 'twenty');
+      expect(scriptRuns(sh).filter((r) => r === 'disable' || r === 'enable')).toHaveLength(1);
+    });
   });
 });

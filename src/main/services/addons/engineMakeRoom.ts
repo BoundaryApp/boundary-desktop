@@ -1,5 +1,6 @@
 import { persistDebugLog, serializeError } from '../../persistDebugLog';
 import { requireStackCapability } from '../stackHost/capabilities';
+import type { IpcResult } from '../../../shared/ipc/result';
 
 /**
  * Reservations of add-ons being installed that asked for room (ADR 0055 §3). They count towards
@@ -40,7 +41,7 @@ export interface MakeRoomDeps {
   /** Stops the bundled machine. */
   stopMachine(): Promise<void>;
   /** Starts the machine (resizing it to the engine's size first) and the stack. */
-  startStack(): Promise<{ success: boolean; error?: string }>;
+  startStack(): Promise<IpcResult>;
 }
 
 /**

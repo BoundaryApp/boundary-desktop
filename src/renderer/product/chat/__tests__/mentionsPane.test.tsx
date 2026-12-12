@@ -1,11 +1,11 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type {
-  AgentProfile,
   ChannelRecord,
   HermesMentionRecord,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesChannelTypes';
 import { MentionsPane } from '../MentionsPane';
 
 const hermes: AgentProfile = {

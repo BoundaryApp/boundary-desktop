@@ -1,3 +1,5 @@
+import { ADDON_SLUG_PATTERN } from '../../../shared/utils/slug';
+
 /**
  * MCP servers an agent's profile gets from the default profile. Boundary creates agent profiles
  * fresh (`clone_from: null`), so they start with none, and the stack's bootstrap only registers
@@ -10,24 +12,68 @@
 export const AGENT_MCP_SERVERS = ['opencode', 'searxng', 'todos'] as const;
 
 /**
- * The listed servers the default profile has (an entry with a url), as `mcp_servers.<name>`
- * entries to write whole into an agent's profile, so a rotated token or a moved URL follows.
- * Entries can carry Authorization headers, so they are never logged.
+ * Todo lists' list stores (stack main 13f4732, CR 0051 R1): one `todos-<slug>` server per
+ * Vikunja instance, where `todos-main` is this Mac's. Every agent gets each of them.
+ */
+const TODOS_INSTANCE = new RegExp(`^todos-${ADDON_SLUG_PATTERN}$`);
+
+/** Whether agents get the default profile's server `name`, and lose it when it goes. */
+export function isAgentMcpServer(name: string): boolean {
+  return (AGENT_MCP_SERVERS as readonly string[]).includes(name) || TODOS_INSTANCE.test(name);
+}
+
+function serverMap(config: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+  const servers = config?.mcp_servers;
+  return servers && typeof servers === 'object' && !Array.isArray(servers) ? (servers as Record<string, unknown>) : null;
+}
+
+function hasUrl(entry: unknown): entry is Record<string, unknown> {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+  const url = (entry as Record<string, unknown>).url;
+  return typeof url === 'string' && url.trim() !== '';
+}
+
+/**
+ * The agent servers the default profile has (an entry with a url), in name order, as
+ * `mcp_servers.<name>` entries to write whole into an agent's profile, so a rotated token or a
+ * moved URL follows. Entries can carry Authorization headers, so they are never logged.
  */
 export function defaultMcpServerEntries(
   defaultConfig: Record<string, unknown> | null | undefined
 ): Array<[string, Record<string, unknown>]> {
-  const servers = defaultConfig?.mcp_servers;
-  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return [];
-  const out: Array<[string, Record<string, unknown>]> = [];
-  for (const name of AGENT_MCP_SERVERS) {
-    const entry = (servers as Record<string, unknown>)[name];
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    const url = (entry as Record<string, unknown>).url;
-    if (typeof url !== 'string' || !url.trim()) continue;
-    out.push([`mcp_servers.${name}`, entry as Record<string, unknown>]);
-  }
-  return out;
+  const servers = serverMap(defaultConfig);
+  if (!servers) return [];
+  return Object.keys(servers)
+    .filter(isAgentMcpServer)
+    .sort()
+    .flatMap((name): Array<[string, Record<string, unknown>]> => {
+      const entry = servers[name];
+      return hasUrl(entry) ? [[`mcp_servers.${name}`, entry]] : [];
+    });
+}
+
+/**
+ * The agent servers an agent's profile has that the default profile no longer gives (missing, or
+ * without a url), as `mcp_servers.<name>` keys to delete: `todos` after the move to list stores,
+ * or a `todos-<slug>` whose store was disconnected. Servers that aren't agent servers are the
+ * agent's own and stay. Empty when either config is unknown.
+ *
+ * Matching is by name only: an agent-only `todos-<x>` entry, one the default profile never had,
+ * is pruned here as well. Nothing writes those today. Sharing a list store with a Circle (CR 0051
+ * R3) will, so it needs an ownership marker on its entries or an exclusion in this filter.
+ */
+export function staleAgentMcpEntries(
+  agentConfig: Record<string, unknown> | null | undefined,
+  defaultConfig: Record<string, unknown> | null | undefined
+): string[] {
+  if (!agentConfig || !defaultConfig) return [];
+  const agentServers = serverMap(agentConfig);
+  if (!agentServers) return [];
+  const kept = serverMap(defaultConfig) ?? {};
+  return Object.keys(agentServers)
+    .filter((name) => isAgentMcpServer(name) && !hasUrl(kept[name]))
+    .sort()
+    .map((name) => `mcp_servers.${name}`);
 }
 
 /** `${NAME}` and Cursor-style `${env:NAME}`, as Hermes's `_interpolate_env_vars` reads them. */
@@ -52,6 +98,37 @@ export function mcpEnvRefs(entries: ReadonlyArray<[string, unknown]>): string[] 
   };
   for (const [, value] of entries) walk(value);
   return [...names];
+}
+
+/**
+ * The `${VAR}` names the agent's own copied `todos-<slug>` entries reference (`TODOS_MAIN_KEY`,
+ * `TODOS_TEAM_KEY`), for dropping its tokens when Todo lists turns off. Taken from the agent's
+ * config rather than its `.env` names or the instance files, which may be gone after a removal,
+ * so a name the agent set for its own use stays.
+ */
+export function listStoreEnvRefs(agentConfig: Record<string, unknown> | null | undefined): string[] {
+  const servers = serverMap(agentConfig) ?? {};
+  return mcpEnvRefs(Object.entries(servers).filter(([name]) => TODOS_INSTANCE.test(name)));
+}
+
+/**
+ * What an agent's `.env` needs for its MCP servers: `values`, the default profile's values for the
+ * `${VAR}`s of the entries it gets; and `drop`, the names its stale entries referenced that no
+ * kept entry (copied or its own) references, such as `TODOS_KEY` after the move to `todos-main`.
+ */
+export function agentMcpEnvPlan(
+  defaultConfig: Record<string, unknown> | null | undefined,
+  defaultEnv: Record<string, string>,
+  agentConfig: Record<string, unknown> | null | undefined
+): { values: Record<string, string>; drop: string[] } {
+  const copied = defaultMcpServerEntries(defaultConfig);
+  const values = agentEnvValues(defaultEnv, mcpEnvRefs(copied));
+  const stale = new Set(staleAgentMcpEntries(agentConfig, defaultConfig));
+  if (stale.size === 0) return { values, drop: [] };
+  const own = Object.entries(serverMap(agentConfig) ?? {}).map(([name, entry]): [string, unknown] => [`mcp_servers.${name}`, entry]);
+  const used = new Set(mcpEnvRefs([...copied, ...own.filter(([key]) => !stale.has(key))]));
+  const drop = mcpEnvRefs(own.filter(([key]) => stale.has(key))).filter((name) => !used.has(name) && !(name in values));
+  return { values, drop };
 }
 
 /**

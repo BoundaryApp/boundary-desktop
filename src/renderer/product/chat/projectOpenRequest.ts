@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { createValueStore } from '../../lib/valueStore';
 import { dispatchAppCommand } from '../useAppShortcuts';
 
 /** A project another screen asked Chat to show, numbered so the same project can be asked for twice. */
@@ -7,30 +7,22 @@ export interface ProjectOpenRequest {
   seq: number;
 }
 
-let request: ProjectOpenRequest | null = null;
-const listeners = new Set<() => void>();
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-function set(next: ProjectOpenRequest | null): void {
-  request = next;
-  for (const listener of listeners) listener();
-}
+const request = createValueStore<ProjectOpenRequest | null>(null);
+let seq = 0;
 
 /** Go to Chat and show a project's page, such as one a shared folder was just added as. */
 export function requestOpenProject(projectId: string): void {
-  set({ projectId, seq: (request?.seq ?? 0) + 1 });
+  seq += 1;
+  request.set({ projectId, seq });
   dispatchAppCommand('go-chat');
 }
 
+/** The project another screen asked for, until Chat has shown it. */
 export function useProjectOpenRequest(): ProjectOpenRequest | null {
-  return useSyncExternalStore(subscribe, () => request);
+  return request.use();
 }
 
 /** Chat has shown the requested project. */
 export function clearProjectOpenRequest(seq: number): void {
-  if (request?.seq === seq) set(null);
+  if (request.get()?.seq === seq) request.set(null);
 }

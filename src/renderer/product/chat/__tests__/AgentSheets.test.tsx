@@ -69,6 +69,68 @@ describe('AgentCreateSheet writing voices', () => {
   });
 });
 
+describe('AgentCreateSheet soul (ADR 0075 §5)', () => {
+  it('create sheet shows an optional Soul field and passes it on submit', () => {
+    const onCreate = vi.fn();
+    render(<AgentCreateSheet open onCancel={vi.fn()} onCreate={onCreate} />);
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Juniper' } });
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'Gardens.' } });
+    expect(screen.getByText('Optional. Leave empty to start from the name and role.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Soul'), { target: { value: '# Juniper\n\nMy own words.\n' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create agent' }));
+    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ soul: '# Juniper\n\nMy own words.\n' }));
+  });
+
+  it('sends no soul when the field is left empty', () => {
+    const onCreate = vi.fn();
+    render(<AgentCreateSheet open onCancel={vi.fn()} onCreate={onCreate} />);
+    fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'Juniper' } });
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'Gardens.' } });
+    fireEvent.change(screen.getByLabelText('Soul'), { target: { value: '  \n' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create agent' }));
+    expect(onCreate.mock.calls[0]?.[0].soul).toBeUndefined();
+  });
+
+  it('fills the Soul field from a draft', () => {
+    render(
+      <AgentCreateSheet
+        open
+        initialValues={{ displayName: 'Juniper', role: 'Gardens.', soul: '# Juniper\n\nDrafted.' }}
+        onCancel={vi.fn()}
+        onCreate={vi.fn()}
+      />
+    );
+    expect((screen.getByLabelText('Soul') as HTMLTextAreaElement).value).toBe('# Juniper\n\nDrafted.');
+  });
+
+  it('edit sheet has no Soul field', () => {
+    render(
+      <AgentCreateSheet
+        open
+        mode="edit"
+        initialValues={{ displayName: 'Juniper', role: 'Gardens.' }}
+        onCancel={vi.fn()}
+        onCreate={vi.fn()}
+      />
+    );
+    expect(screen.queryByLabelText('Soul')).toBeNull();
+  });
+
+  it('passes the soul to agents.create', async () => {
+    create.mockResolvedValue({ success: true, agent: { slug: 'juniper' } });
+    const { result } = renderHook(() =>
+      useAgentSheets({
+        lists: { refreshAgents: vi.fn(async () => undefined), setThreadError: vi.fn() },
+        openDm: vi.fn(async () => 'dm'),
+      })
+    );
+    await act(async () => {
+      result.current.create.submit({ displayName: 'Juniper', handle: 'juniper', role: 'Gardens.', soul: '# J\n\nMine.' });
+    });
+    expect(create).toHaveBeenCalledWith({ displayName: 'Juniper', handle: 'juniper', role: 'Gardens.', soul: '# J\n\nMine.' });
+  });
+});
+
 describe('useAgentSheets writing voices', () => {
   const lists = { refreshAgents: vi.fn(async () => undefined), setThreadError: vi.fn() };
   const openDm = vi.fn(async () => 'dm');

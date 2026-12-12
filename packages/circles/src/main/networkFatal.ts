@@ -1,3 +1,4 @@
+import { errorName, errorText } from './errorKind';
 /**
  * The network process's report of an error nothing caught. Without it the error reaches only
  * stderr, and main sees nothing but the exit code.
@@ -26,13 +27,13 @@ export function reportFatalErrors(host: FatalHost, report: FatalReport): void {
   const onFatal = (kind: 'exception' | 'rejection') => (reason: unknown) => {
     if (exiting) return;
     exiting = true;
-    const name = reason instanceof Error ? reason.name : typeof reason;
+    const name = errorName(reason);
     try {
       report.print(reason);
       report.log('uncaught error', {
         kind,
         name,
-        error: reason instanceof Error ? reason.message : String(reason),
+        error: errorText(reason),
         stack: reason instanceof Error ? (reason.stack ?? null) : null,
       });
       report.diag('net.uncaught', { kind, name });

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { Badge } from '../../components/ui/badge';
-import type { WritingVoiceStep, WritingVoiceView } from '../../../shared/types/writingVoices';
+import type { WritingVoiceStep, WritingVoiceView, WritingVoiceViewResult } from '../../../shared/types/writingVoices';
 import { DeleteWritingVoiceSheet } from './DeleteWritingVoiceSheet';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -48,7 +48,7 @@ export const WritingVoiceCard: React.FC<{
   const [deleting, setDeleting] = useState(false);
   const { busy, error, setError, run } = useSheetAction();
 
-  const takeView = (result: { success: true; voice: WritingVoiceView } | { success: false; error: string }) => {
+  const takeView = (result: WritingVoiceViewResult) => {
     if ('error' in result) {
       setError(result.error);
       return false;

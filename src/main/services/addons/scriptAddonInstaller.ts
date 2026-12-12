@@ -1,11 +1,8 @@
 import type { AddonFit } from '../../../shared/addonFit';
 import type { AddonId, AddonInstallSnapshot, AddonStepId } from '../../../shared/types/addons';
-import { ADDON_LOCAL_REMOVE_MESSAGE } from '../../../shared/types/addons';
+import { ADDON_LOCAL_REMOVE_MESSAGE, installStepIds, removalStepIds } from '../../../shared/types/addons';
 import { Cancelled, createAddonRunState, type AddonRunState } from './addonRunState';
 import { outcomeText, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
-
-/** Get's steps for an add-on that only turns on: no download, no connect. */
-const SCRIPT_INSTALL_STEPS: AddonStepId[] = ['check', 'start', 'setup'];
 
 /** `addon.sh`'s `setup` lines and `error.step`, as the progress view names them. */
 export const SCRIPT_STEP_OF: Record<string, AddonStepId> = {
@@ -68,6 +65,12 @@ export function createScriptAddonOps<S extends { enable(): Promise<AddonScriptOu
   deps: ScriptAddonDeps<S>;
   /** What the person reads for a failed Start, or null for the default text. */
   failureText?(outcome: AddonScriptOutcome): string | null;
+  /**
+   * Turn off's own run, under the lock, in place of `disable`; null to run `disable`. Undo after a
+   * failed Get uses it too, so an add-on kept on by something else (Todo lists' remote list
+   * stores) stays on.
+   */
+  turnOffWork?(): Promise<AddonScriptOutcome | null>;
 }): ScriptAddonOps {
   const { id, name, stepOf, deps } = options;
   const state = createAddonRunState(id);
@@ -98,7 +101,7 @@ export function createScriptAddonOps<S extends { enable(): Promise<AddonScriptOu
     disable,
     installRun: (work) =>
       deps.exclusive(async () => {
-        state.begin('install', SCRIPT_INSTALL_STEPS);
+        state.begin('install', installStepIds(id));
         const run = state.startRun();
         try {
           await state.fitStep(deps.checkFit, run.signal, `${name} doesn’t fit on this Mac. Free engine memory or disk, then try again.`);
@@ -130,13 +133,16 @@ export function createScriptAddonOps<S extends { enable(): Promise<AddonScriptOu
     cancel: () => state.cancel(),
     undo: () =>
       deps.exclusive(async () => {
-        await disable('start');
+        const own = await options.turnOffWork?.();
+        if (own) check(own, 'start');
+        else await disable('start');
         state.clear();
       }),
     start: () => deps.exclusive(() => deps.service.enable().then((outcome) => expectDone(outcome, 'didn’t start'))),
     turnOff: () =>
       deps.exclusive(async () => {
-        const outcome = await deps.run('addon.sh', ['disable', id, '--json'], { timeoutMs: 600_000 });
+        const outcome =
+          (await options.turnOffWork?.()) ?? (await deps.run('addon.sh', ['disable', id, '--json'], { timeoutMs: 600_000 }));
         deps.log('disable', { outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });
         expectDone(outcome, 'didn’t turn off');
         if (state.current()?.done) state.clear();
@@ -166,6 +172,7 @@ export function createEnableRemoveInstaller<S extends { enable(o?: { onLine?: (l
   isEnabled(): Promise<boolean>;
   afterEnable(): Promise<void>;
   afterDisable(): Promise<void>;
+  turnOffWork?(): Promise<AddonScriptOutcome | null>;
 }): EnableRemoveInstaller {
   const { id, deps, isEnabled, afterEnable, afterDisable } = options;
   const ops = createScriptAddonOps(options);
@@ -191,7 +198,12 @@ export function createEnableRemoveInstaller<S extends { enable(o?: { onLine?: (l
         markDone(['start', 'setup']);
       }),
     cancel: ops.cancel,
-    undo: ops.undo,
+    undo: async () => {
+      await ops.undo();
+      // Only an add-on with its own Turn off work (Todo lists) has agent state that Undo changes:
+      // its afterDisable syncs the kept list stores or drops their keys.
+      if (options.turnOffWork) await afterDisable();
+    },
     start: async () => {
       await ops.start();
       await afterEnable();
@@ -200,7 +212,7 @@ export function createEnableRemoveInstaller<S extends { enable(o?: { onLine?: (l
       await ops.turnOff();
       await afterDisable();
     },
-    remove: () => ops.removeRun(async () => ({ steps: ['stop', 'delete-data'], work: runRemoval })),
+    remove: () => ops.removeRun(async () => ({ steps: removalStepIds(id, {}), work: runRemoval })),
     snapshot: ops.snapshot,
     onChange: ops.onChange,
   };

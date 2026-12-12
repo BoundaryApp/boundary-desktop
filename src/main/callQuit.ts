@@ -28,6 +28,10 @@ export function isCallLive(): boolean {
   return callLive;
 }
 
+function clearLiveFrom(page: PageEvents): void {
+  if (liveSender === page) setCallLive(false);
+}
+
 /** The renderer reports whether a call is on. It sends false then true when switching calls. */
 export function registerCallHandlers(): void {
   handle('calls:live', (event, live: unknown) => {
@@ -37,9 +41,7 @@ export function registerCallHandlers(): void {
     if (live && sender) {
       liveSender = sender;
       // Clear the flag when this page closes, crashes or loads another page, since it can't say so itself.
-      onPageGone(sender, () => {
-        if (liveSender === sender) setCallLive(false);
-      });
+      onPageGone(sender, clearLiveFrom);
     }
   });
 }
@@ -64,19 +66,20 @@ export function quitDialogOn<W extends QuitWindow>(
 }
 
 /**
- * Whether quitting may go ahead. True at once with no call live. During a call it asks, and
- * answers true only for Quit; a dialog that fails counts as Cancel. While the dialog is open a
+ * Whether quitting may go ahead. True at once with no call live and no warnings. Otherwise it
+ * asks, and answers true only for Quit; a dialog that fails counts as Cancel. During a call the
+ * dialog keeps its call wording and lists the warnings under it. While the dialog is open a
  * further call answers false without asking again.
  */
-export async function confirmQuitDuringCall(show: ShowDialog): Promise<boolean> {
-  if (!callLive) return true;
+export async function confirmQuit(show: ShowDialog, warnings: string[]): Promise<boolean> {
+  if (!callLive && warnings.length === 0) return true;
   if (asking) return false;
   asking = true;
   try {
     const { response } = await show({
       type: 'question',
-      message: "You're in a call",
-      detail: 'Quitting leaves it.',
+      message: callLive ? "You're in a call" : 'Quit Boundary?',
+      detail: [...(callLive ? ['Quitting leaves it.'] : []), ...warnings].join('\n\n'),
       buttons: ['Quit', 'Cancel'],
       defaultId: 0,
       cancelId: 1,

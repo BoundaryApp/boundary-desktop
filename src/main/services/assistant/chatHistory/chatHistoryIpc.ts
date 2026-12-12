@@ -1,9 +1,9 @@
-import { app, dialog, shell } from 'electron';
+import { app, shell } from 'electron';
 import type { ChatHistoryImportChoices } from '../../../../shared/types/chatHistory';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesChat';
+import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import { handle, handleResult } from '../../../ipc';
 import { persistDebugLog } from '../../../persistDebugLog';
-import { dialogStartFolder, rememberDialogPick } from '../../dialogFolders';
+import { pickPaths } from '../../openDialog';
 import { getStackFiles } from '../../stackHost/activeStack';
 import { hasStackCapability } from '../../stackHost/capabilities';
 import { broadcast } from '../../windows';
@@ -14,6 +14,7 @@ import { listStoredAgents, readHermesAgentStoreSnapshot, writeHermesAgentStoreKe
 import { listStoredHermesProjects } from '../hermes/hermesProjectStore';
 import { broadcastSessionsChanged } from '../hermes/hermesSessionsChanged';
 import { listWritingVoiceRecords, upsertWritingVoiceRecord } from '../writingVoices/writingVoiceStore';
+import { HERMES_PROFILES_REL } from '../hermes/hermesProfilePaths';
 import { DEFAULT_PROFILE } from './boundaryHistory';
 import { createChatHistoryMover } from './chatHistoryExport';
 
@@ -28,7 +29,7 @@ const mover = createChatHistoryMover({
   writeStore: writeHermesAgentStoreKeys,
   addWritingVoice: upsertWritingVoiceRecord,
   // The folders `sessions.sh import` reads as this install's profiles (`sessions_move.py profiles`).
-  listProfiles: async () => ((await getStackFiles().list('data', 'hermes/profiles')) ?? []).filter((name) => !name.startsWith('.')),
+  listProfiles: async () => ((await getStackFiles().list('data', HERMES_PROFILES_REL)) ?? []).filter((name) => !name.startsWith('.')),
   createAgent: async (agent) => {
     const outcome = await createHermesAgentFromExport(agent, agent.soul);
     return outcome.kind === 'created' ? { kind: 'created' } : outcome;
@@ -59,11 +60,8 @@ const refusal = (): string | null => mover.status().unavailable ?? (running() ? 
 
 /** A folder from the open dialog, or null when it was closed without a choice. */
 async function pickFolder(options: Pick<Electron.OpenDialogOptions, 'title' | 'buttonLabel' | 'message' | 'properties'>): Promise<string | null> {
-  const picked = await dialog.showOpenDialog({ ...options, defaultPath: dialogStartFolder() });
-  const folder = picked.filePaths[0];
-  if (picked.canceled || !folder) return null;
-  rememberDialogPick(folder);
-  return folder;
+  const picked = await pickPaths(null, options);
+  return picked ? picked[0] : null;
 }
 
 export function registerChatHistoryHandlers(): void {

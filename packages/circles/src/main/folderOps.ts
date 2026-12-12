@@ -11,7 +11,7 @@
  */
 
 import { type ApplyHost, type ApplyNode, type ApplyView, applyEach } from './autobaseApply';
-import { HEX_KEY_PATTERN, HEX_SIGNATURE_PATTERN } from '../shared';
+import { HEX_KEY_PATTERN, HEX_SIGNATURE_PATTERN, isName } from '../shared';
 
 /** The highest folder format this build can apply. New folders start at it. */
 export const FOLDER_FORMAT = 1;
@@ -118,7 +118,6 @@ export interface FolderApplyDeps {
   onSkip?(reason: string): void;
 }
 
-const MAX_NAME = 80;
 /** The longest path, as UTF-8 (ADR 0049 §6). */
 const MAX_PATH_BYTES = 1024;
 /** The largest file a folder shares (ADR 0049 §9). */
@@ -136,29 +135,34 @@ export function folderDeviceProof(device: string, writer: string, blobs: string)
   return Buffer.concat([Buffer.from(device, 'hex'), Buffer.from(writer, 'hex'), Buffer.from(blobs, 'hex')]);
 }
 
-/** A well-formed intro whose identity really signed this device, writer and blob core. */
-function folderIntroIsValid(value: unknown, deps: Pick<FolderApplyDeps, 'verify'>): value is FolderDeviceIntro {
+/** A well-formed intro: four hex keys, a hex signature and a name. Its signature is not checked. */
+export function isFolderIntro(value: unknown): value is FolderDeviceIntro {
   const intro = value as FolderDeviceIntro;
   if (typeof intro !== 'object' || intro === null) return false;
   if (![intro.identity, intro.device, intro.writer, intro.blobs].every((key) => typeof key === 'string' && HEX_KEY_PATTERN.test(key))) {
     return false;
   }
-  if (typeof intro.signature !== 'string' || !HEX_SIGNATURE_PATTERN.test(intro.signature) || !isName(intro.name)) return false;
+  return typeof intro.signature === 'string' && HEX_SIGNATURE_PATTERN.test(intro.signature) && isName(intro.name);
+}
+
+/** A well-formed intro whose identity really signed this device, writer and blob core. */
+function folderIntroIsValid(value: unknown, deps: Pick<FolderApplyDeps, 'verify'>): value is FolderDeviceIntro {
+  if (!isFolderIntro(value)) return false;
   try {
     return deps.verify(
-      folderDeviceProof(intro.device, intro.writer, intro.blobs),
-      Buffer.from(intro.signature, 'hex'),
-      Buffer.from(intro.identity, 'hex')
+      folderDeviceProof(value.device, value.writer, value.blobs),
+      Buffer.from(value.signature, 'hex'),
+      Buffer.from(value.identity, 'hex')
     );
   } catch {
     return false;
   }
 }
 
-const isName = (name: unknown): name is string => typeof name === 'string' && name.trim().length > 0 && name.length <= MAX_NAME;
 const isFormat = (format: unknown): format is number => Number.isInteger(format) && (format as number) >= 1;
 const isRole = (role: unknown): role is FolderRole => role === 'manager' || role === 'editor' || role === 'reader';
-const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+/** A whole number from 0 up to `Number.MAX_SAFE_INTEGER`. */
+export const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 
 /**
  * The path as the view stores it, or null when it can't be shared: relative, `/`-separated, no

@@ -12,7 +12,7 @@ import {
  * with the OS keychain), the ports Hermes's config points at, and the user's standing grants.
  */
 
-import type { HostBridgeBrowserSettings, HostBridgeGrant } from '../../../shared/types/hostBridge';
+import type { HostAccessLevel, HostBridgeBrowserSettings, HostBridgeGrant } from '../../../shared/types/hostBridge';
 
 export type { HostBridgeBrowserSettings, HostBridgeGrant };
 
@@ -26,6 +26,8 @@ interface HostBridgeState {
   hermesClients?: number;
   /** The user pressed Stop agent: the bridge stays down, across launches, until they turn access back on. */
   agentStopped?: boolean;
+  /** Settings → Computer access level for `host_run` (ADR 0077); off until the user picks one. */
+  hostAccessLevel?: HostAccessLevel;
 }
 
 const store = new Store<HostBridgeState>({
@@ -161,4 +163,12 @@ export function isHostBridgeAgentStopped(): boolean {
 
 export function setHostBridgeAgentStopped(stopped: boolean): void {
   store.set('agentStopped', stopped);
+}
+
+export function getHostAccessLevel(): HostAccessLevel {
+  return store.get('hostAccessLevel') === 'standard' ? 'standard' : 'off';
+}
+
+export function setHostAccessLevel(level: HostAccessLevel): void {
+  store.set('hostAccessLevel', level);
 }

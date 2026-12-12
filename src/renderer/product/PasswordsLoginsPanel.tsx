@@ -8,9 +8,11 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
-import { BUILTIN_ASSISTANT_SLUG } from '../../shared/types/hermesChat';
+import { BUILTIN_ASSISTANT_SLUG } from '../../shared/types/hermesAgentTypes';
+import { hostOf } from '../../shared/utils/endpointUrl';
 import { builtinAgent, builtinAgentName } from '../../shared/hermesAgentIdentity';
 import { useToast } from './settingsPanelHooks';
+import { useSheetAction } from '../components/ui/use-sheet-action';
 import { useStoredAgents } from './useBuiltinAgentName';
 import type {
   VaultIdentifierType,
@@ -29,7 +31,6 @@ import {
 import { InfoTip } from '../components/ui/info-tip';
 import { Segmented } from '../components/ui/segmented';
 import { Sheet } from '../components/ui/sheet';
-import { useSheetAction } from '../components/ui/use-sheet-action';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../components/ui/menu';
 import { APP_NAME } from '../../shared/buildIdentity';
 import { RetryCallout } from '../components/ui/alert';
@@ -53,14 +54,6 @@ const ID_TYPES: Array<{
   { value: 'username', label: 'Username', placeholder: 'username' },
   { value: 'phone', label: 'Phone', placeholder: '+1 555 0100' },
 ];
-
-function hostOf(origin: string): string {
-  try {
-    return new URL(origin).host;
-  } catch {
-    return origin;
-  }
-}
 
 function addedOn(createdAt: string | null): string {
   if (!createdAt) return '';
@@ -357,8 +350,7 @@ function SourceRow({
 }) {
   const [unlocking, setUnlocking] = useState(false);
   const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, setError, run } = useSheetAction();
   const inputId = useId();
 
   const cancel = () => {
@@ -370,15 +362,15 @@ function SourceRow({
   const unlock = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!password) return;
-    setBusy(true);
-    setError(null);
-    const result = await window.electronAPI.hermesVault.unlockSource({
-      agentSlug,
-      name: source.name,
-      password,
-    });
-    setBusy(false);
+    const result = await run(() =>
+      window.electronAPI.hermesVault.unlockSource({
+        agentSlug,
+        name: source.name,
+        password,
+      })
+    );
     setPassword('');
+    if (!result) return;
     if (!result.success) {
       setError(result.error ?? `Couldn’t unlock ${source.displayName}.`);
       return;
@@ -388,12 +380,13 @@ function SourceRow({
   };
 
   const lock = async () => {
-    setBusy(true);
-    const result = await window.electronAPI.hermesVault.lockSource({
-      agentSlug,
-      name: source.name,
-    });
-    setBusy(false);
+    const result = await run(() =>
+      window.electronAPI.hermesVault.lockSource({
+        agentSlug,
+        name: source.name,
+      })
+    );
+    if (!result) return;
     if (result.success) onChanged(`Locked ${source.displayName}`);
     else setError(result.error ?? `Couldn’t lock ${source.displayName}.`);
   };

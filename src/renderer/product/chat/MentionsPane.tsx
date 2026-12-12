@@ -1,9 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesMentionRecord,
-} from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord, HermesMentionRecord } from '../../../shared/types/hermesChannelTypes';
 import { memberMentionSpans } from '../../../shared/hermesMentions';
 import { formatDayAndTime } from '../../../shared/messageTime';
 import { AgentMark } from './ConversationMark';

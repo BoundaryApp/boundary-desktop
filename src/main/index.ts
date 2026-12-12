@@ -10,6 +10,7 @@ import { registerAppearanceHandlers } from './appearance';
 import { registerAppBadgeHandlers, setLinuxDesktopName } from './appBadge';
 import { createAppMenu } from './appMenu';
 import { createConfigStore } from './configStore';
+import { initCrashReports, registerCrashReports } from './crashReports';
 import { createMainWindowFactory, saveDisplayForQuit } from './mainWindow';
 import { installUpdate, registerQuitHandlers, registerShutdownHooks, stopStackThen } from './quit';
 import { startDesktopAgent } from './services/desktopAgent/startDesktopAgent';
@@ -26,6 +27,7 @@ import { registerStackLocationHandlers } from './services/assistant/stackLocatio
 import { registerAssistantStackHandlers } from './services/assistant/ipcHandlers';
 import { registerAddonHandlers } from './services/addons/ipcHandlers';
 import { registerResourceHandlers } from './services/resources/ipcHandlers';
+import { registerSignupHandlers } from './services/providerSignup/signupIpc';
 import { registerHermesChatHandlers } from './services/assistant/hermes/hermesChatIpc';
 import { registerKanbanHandlers } from './services/assistant/hermes/hermesKanbanIpc';
 import { registerAgentHandlers } from './services/assistant/hermes/hermesAgentsIpc';
@@ -48,6 +50,7 @@ import { ConfidentialService } from './services/inference/confidential/confident
 import { ConfidentialStore } from './services/inference/confidential/confidentialStore';
 import { createConfidentialService } from './services/inference/confidential/createConfidentialService';
 import { confidentialPoolEnabled } from './services/inference/confidential/featureFlag';
+import { isFeatureFlagOn } from './featureFlags';
 import { registerConfidentialHandlers } from './services/inference/confidential/ipcHandlers';
 import { setAppConfidentialService } from './services/inference/confidential/appConfidentialService';
 import { broadcast, getMainWindow, setMainWindowFactory, showMainWindow } from './services/windows';
@@ -65,7 +68,6 @@ import { configureCircleSharing } from './services/circleSharing/circleSharing';
 import {
   ensureAssistantStackOnLaunch,
   reconnectStackHostNow,
-  startStackLinkSpike,
 } from './services/assistant/AssistantStackService';
 import { startLocalLlmWatcher } from './services/onboarding/LocalLlmWatcher';
 import { registerExperiments, startExperimentsBeforeWindow } from './experiments';
@@ -166,11 +168,14 @@ function boot(): void {
 
   // Before the services below read the data these change.
   if (isPrimaryInstance) {
+    // Off unless the person turned on Send crash reports; must start before app is ready.
+    initCrashReports(store);
     runStartupMigrations();
     recordDataVersion(store, app.getVersion());
   }
 
   registerAppearanceHandlers(store);
+  registerCrashReports();
   startDesktopAgent({
     store,
     showWindow: () => void showMainWindow(),
@@ -194,6 +199,7 @@ function boot(): void {
   registerResourceHandlers();
   registerAddonHandlers();
   registerHermesChatHandlers();
+  registerSignupHandlers();
   registerKanbanHandlers();
   registerAgentHandlers();
   registerChannelHandlers();
@@ -206,9 +212,10 @@ function boot(): void {
   registerCalendarHandlers();
   startCalendarHealthChecks();
   registerHostBridgeHandlers();
-  const confidentialService = createConfidentialServiceForApp();
+  const poolEnabled = confidentialPoolEnabled(process.env, app.isPackaged, () => isFeatureFlagOn('BOUNDARY_CONFIDENTIAL_POOL'));
+  const confidentialService = createConfidentialServiceForApp(poolEnabled);
   registerConfidentialHandlers(confidentialService);
-  if (confidentialPoolEnabled(process.env, app.isPackaged)) {
+  if (poolEnabled) {
     setAppConfidentialService(confidentialService);
     setInferenceChainConfidential(confidentialService);
     setInferenceRouterPoolSender(
@@ -302,8 +309,6 @@ function boot(): void {
 
       // Circles plan phase 0: runs only when BOUNDARY_CIRCLES_SPIKE is set.
       startCirclesNetworkSpike();
-      // Stack link spike: runs only when BOUNDARY_STACK_LINK_SPIKE is set.
-      startStackLinkSpike();
       // Circles start at launch only for someone who belongs to one (ADR 0032).
       startCirclesIfMember();
       // Listeners for services used from a Circle, so their workspaces answer, if only to say the
@@ -342,9 +347,9 @@ function boot(): void {
   });
 }
 
-function createConfidentialServiceForApp(): ConfidentialService {
+function createConfidentialServiceForApp(enabled: boolean): ConfidentialService {
   return createConfidentialService({
-    enabled: confidentialPoolEnabled(process.env, app.isPackaged),
+    enabled,
     resourcesDir: app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources'),
     makeStore: () => new ConfidentialStore(),
     makeSpendLog: () => new SpendLog(),

@@ -1,5 +1,6 @@
 import Store from 'electron-store';
 import type { CapabilityAssessment, CapabilityStatus } from '../../../shared/types/capability';
+import type { IpcResult } from '../../../shared/ipc/result';
 
 interface CapabilityStoreShape {
   acknowledged: boolean;
@@ -27,7 +28,7 @@ export function setLastAssessment(assessment: CapabilityAssessment): void {
   // on relaunch when resources are still below the recommended floor.
 }
 
-export function acknowledgeCapability(): { success: boolean; error?: string } {
+export function acknowledgeCapability(): IpcResult {
   const last = store.get('lastAssessment');
   if (!last) {
     return {

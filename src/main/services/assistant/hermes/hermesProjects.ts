@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { dialog, shell } from 'electron';
+import { shell } from 'electron';
 import type {
-  ChatInferenceProvider,
   HermesCompletePathPayload,
   HermesCompletePathResult,
+} from '../../../../shared/types/hermesChat';
+import type {
   HermesProjectChangeFolderPayload,
   HermesProjectCreateEmptyPayload,
   HermesProjectCreateHostPayload,
@@ -14,8 +15,11 @@ import type {
   HermesProjectResult,
   HermesProjectSelectPayload,
   HermesProjectsListResult,
+} from '../../../../shared/types/hermesProjectTypes';
+import type {
+  ChatInferenceProvider,
   ProjectInferencePin,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/inference';
 import type { FirstRunFolder } from '../../../../shared/types/setupProgress';
 import { getSlotLlmConnection } from '../../onboarding/OpenAiOnboardingStore';
 import { keepChainFallbacks } from '../../inference/appInferenceChoice';
@@ -40,9 +44,13 @@ import {
   containerPathForSlug,
   defaultProjectNameFromHostPath,
   ensureProjectMountPoints,
+  folderProjectContainerPath,
+  isLibraryContainerPath,
+  removeProjectMountPoint,
   uniqueProjectSlug,
   writeHermesProjectsOverlay,
 } from './hermesProjectsOverlay';
+import { ensureFolderProjectRows } from './hermesFolderProjectRows';
 import { syncProjectsFromGateway, type HermesProjectsListPayload } from './hermesProjectsMerge';
 import {
   areProjectFoldersMounted,
@@ -61,11 +69,12 @@ import {
   scheduleCodingRemount,
 } from '../coding/codingGrants';
 import { persistCodingStackEnv } from '../coding/codingMounts';
-import { dialogStartFolder, rememberDialogPick } from '../../dialogFolders';
+import { pickPaths } from '../../openDialog';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import { stackCapabilityRefusal } from '../../stackHost/capabilities';
 import { hostFolderProject } from './hostFolderProject';
 import { errorText } from '../../../../shared/utils/errorText';
+import type { IpcResult } from '../../../../shared/ipc/result';
 
 let connecting = false;
 
@@ -140,7 +149,7 @@ async function undoProjectRemount(options: ProjectRemountOptions | undefined): P
 
 async function remountProjectsNow(
   options: ProjectRemountOptions | undefined
-): Promise<{ success: boolean; error?: string }> {
+): Promise<IpcResult> {
   let extraRoots: readonly string[] | undefined;
   try {
     extraRoots = (await options?.prepare?.()) || undefined;
@@ -185,12 +194,12 @@ async function remountProjectsNow(
 /** Write the overlay and recreate Hermes, in the folder remount queue. */
 export function syncOverlayAndRecreate(
   options?: ProjectRemountOptions
-): Promise<{ success: boolean; error?: string }> {
+): Promise<IpcResult> {
   return enqueueFolderRemount(() => remountProjectsNow(options));
 }
 
 /** Rewrite the overlay with no recreate, after any remount that is already queued. */
-function scheduleOverlayWrite(): Promise<{ success: boolean; error?: string }> {
+function scheduleOverlayWrite(): Promise<IpcResult> {
   return enqueueFolderRemount(async () => {
     await writeHermesProjectsOverlay(listStoredHermesProjects());
     return { success: true };
@@ -208,9 +217,11 @@ async function activateOnGateway(
   try {
     const gateway = getHermesGatewaySession();
     await gateway.ensureConnected();
+    // A folder project at its own path has no `fs:` id; until its row exists there is nothing
+    // to activate (ADR 0080 §3).
     const activateId =
       project.hermesProjectId ??
-      (project.containerPath ? `fs:${project.containerPath}` : null);
+      (isLibraryContainerPath(project.containerPath) ? `fs:${project.containerPath}` : null);
     if (activateId) {
       await gateway.setActiveProject(activateId);
     }
@@ -220,7 +231,9 @@ async function activateOnGateway(
       const match =
         listed.projects.find((p) => p.id === activateId) ??
         listed.projects.find((p) => p.primaryPath === project.containerPath) ??
-        listed.projects.find((p) => p.slug === project.slug);
+        (isLibraryContainerPath(project.containerPath)
+          ? listed.projects.find((p) => p.slug === project.slug)
+          : undefined);
       return {
         hermesProjectId: match?.id ?? activateId,
         rpcAvailable: true,
@@ -231,6 +244,28 @@ async function activateOnGateway(
   } catch {
     return { rpcAvailable: false };
   }
+}
+
+/**
+ * Give a folder project outside the library its Hermes row, or point the row at its folder
+ * (ADR 0080 §3). Returns the stored record, which then carries the row's id. An unreachable
+ * gateway is logged; the next project list tries again.
+ */
+async function ensureRowOnGateway(
+  project: HermesProjectRecord,
+  previousPath?: string
+): Promise<HermesProjectRecord> {
+  if (project.kind !== 'host-folder' || isLibraryContainerPath(project.containerPath)) return project;
+  try {
+    const gateway = getHermesGatewaySession();
+    await gateway.ensureConnected();
+    const listed = await gateway.listProjects();
+    const previousPaths = new Map(previousPath ? [[project.id, previousPath]] : []);
+    await ensureFolderProjectRows(gateway, listed.projects, [project], previousPaths);
+  } catch (error) {
+    console.warn(`[projects] row: ${project.id} gateway not reachable`, errorText(error));
+  }
+  return getStoredHermesProject(project.id) ?? project;
 }
 
 /**
@@ -285,7 +320,6 @@ function sameProjects(
 export async function listHermesProjects(): Promise<HermesProjectsListResult> {
   // No stack folder here to place library projects in, and nothing to merge them into.
   if (projectsUnavailable()) return listResult();
-  const stored = listStoredHermesProjects();
   const previousActiveId = getActiveHermesProjectId();
   const dataRoot = resolveDataRoot();
 
@@ -294,10 +328,15 @@ export async function listHermesProjects(): Promise<HermesProjectsListResult> {
     const gateway = getHermesGatewaySession();
     await gateway.ensureConnected();
     listed = await gateway.listProjects();
+    // Folder projects at their own path aren't in the library; give them rows first (ADR 0080 §3, §8).
+    if ((await ensureFolderProjectRows(gateway, listed.projects)).changed) {
+      listed = await gateway.listProjects();
+    }
   } catch {
     // Offline / gateway down: keep store as-is (including host-folder mounts).
     return listResult({ rpcAvailable: false });
   }
+  const stored = listStoredHermesProjects();
   const synced = syncProjectsFromGateway({
     stored,
     previousActiveId,
@@ -316,23 +355,16 @@ export async function listHermesProjects(): Promise<HermesProjectsListResult> {
   return listResult({ rpcAvailable: true });
 }
 
-export async function pickHermesProjectFolder(): Promise<{
-  success: boolean;
-  hostPath?: string;
-  canceled?: boolean;
-  error?: string;
-}> {
-  const result = await dialog.showOpenDialog({
+export async function pickHermesProjectFolder(): Promise<
+  IpcResult<{ hostPath?: string; canceled?: boolean }>
+> {
+  const picked = await pickPaths(null, {
     properties: ['openDirectory', 'createDirectory'],
     title: 'Choose project folder',
     message: 'Select a folder on this Mac for the assistant to work in',
-    defaultPath: dialogStartFolder(),
   });
-  if (result.canceled || result.filePaths.length === 0) {
-    return { success: false, canceled: true };
-  }
-  rememberDialogPick(result.filePaths[0]);
-  return { success: true, hostPath: result.filePaths[0] };
+  if (!picked) return { success: false, canceled: true };
+  return { success: true, hostPath: picked[0] };
 }
 
 function hostFolderRecord(
@@ -344,14 +376,17 @@ function hostFolderRecord(
   const projectName = (name?.trim() || defaultProjectNameFromHostPath(hostPath)).trim();
   const slug = uniqueProjectSlug(projectName, listStoredHermesProjects());
   const now = new Date().toISOString();
+  const containerPath = folderProjectContainerPath(hostPath, slug);
   return {
     id: randomUUID(),
     name: projectName,
     hostPath,
-    containerPath: containerPathForSlug(slug),
+    containerPath,
     slug,
     kind: 'host-folder',
-    hermesProjectId: `fs:${containerPathForSlug(slug)}`,
+    // The library discovers a folder bound under /opt/projects; one at its own path gets a row
+    // once it is mounted (ADR 0080 §3).
+    hermesProjectId: isLibraryContainerPath(containerPath) ? `fs:${containerPath}` : null,
     inference: inference ?? { mode: 'inherit' },
     ...(coding ? { codingEnabled: true } : {}),
     createdAt: now,
@@ -457,13 +492,14 @@ export async function createHostFolderHermesProject(
   }
 
   steps.start('open');
-  const rpc = await activateAndRecord(created);
+  const withRow = await ensureRowOnGateway(created);
+  const rpc = await activateAndRecord(withRow);
   steps.done('open');
 
   return {
     ...listResult({ rpcAvailable: rpc.rpcAvailable }),
-    project: created,
-    activeId: created.id,
+    project: withRow,
+    activeId: withRow.id,
     ...(codingError ? { codingError } : {}),
   };
 }
@@ -537,7 +573,7 @@ export function stageHostFolderHermesProjects(
  */
 export async function applyFirstRunHermesProjects(
   folders: readonly FirstRunFolder[]
-): Promise<{ success: boolean; error?: string; activeId: string | null }> {
+): Promise<IpcResult<{ activeId: string | null }>> {
   const hostPaths = folders.flatMap((folder) =>
     folder.kind === 'host-folder' ? [folder.hostPath] : []
   );
@@ -758,6 +794,22 @@ export function retargetProjectInferenceModel(
   }
 }
 
+/**
+ * A project that moved from its own path into the library is found by its `fs:` id again, and
+ * its old row would stay in projects.list, since Hermes lists rows outside the library after
+ * their folder is gone. Delete that row. A failure is logged and the change stands.
+ */
+async function deleteOwnPathRow(previous: HermesProjectRecord, project: HermesProjectRecord): Promise<void> {
+  const id = previous.hermesProjectId;
+  if (!id || id.startsWith('fs:')) return;
+  if (isLibraryContainerPath(previous.containerPath) || !isLibraryContainerPath(project.containerPath)) return;
+  try {
+    await getHermesGatewaySession().deleteProject(id);
+  } catch (error) {
+    console.warn(`[projects] change folder: ${project.id} projects.delete ${id} failed`, errorText(error));
+  }
+}
+
 export async function changeHermesProjectFolder(
   payload: HermesProjectChangeFolderPayload
 ): Promise<HermesProjectResult> {
@@ -784,11 +836,19 @@ export async function changeHermesProjectFolder(
       previousActiveId = getActiveHermesProjectId();
       // Coding access was granted for the old folder; a new folder starts with it off (ADR 0028 §12).
       hadCoding = Boolean(previous.codingEnabled) && !samePath(previous.hostPath, hostPath);
+      const containerPath = folderProjectContainerPath(hostPath, previous.slug);
       Object.assign(project, previous, {
         hostPath,
+        containerPath,
         kind: 'host-folder',
         updatedAt: new Date().toISOString(),
       });
+      // Old paths named the old folder, so they no longer map to this one (ADR 0080 §9).
+      if (!samePath(previous.hostPath, hostPath)) delete project.legacyContainerPath;
+      // A project moving into the library is found by its `fs:` id again.
+      if (isLibraryContainerPath(containerPath) && containerPath !== previous.containerPath) {
+        project.hermesProjectId = `fs:${containerPath}`;
+      }
       if (hadCoding) project.codingEnabled = false;
       upsertStoredHermesProject(project);
       setActiveHermesProjectId(project.id);
@@ -805,14 +865,22 @@ export async function changeHermesProjectFolder(
     // Drop the old folder's mount from the coding agent.
     await scheduleCodingRemount();
   }
+  const before: HermesProjectRecord | null = previous;
+  if (before && before.containerPath !== project.containerPath) {
+    // An empty placeholder left in the library would come back as a project.
+    await removeProjectMountPoint(before.containerPath);
+  }
 
-  const rpc = await activateAndRecord(project);
-  return { ...listResult({ rpcAvailable: rpc.rpcAvailable }), project, activeId: project.id };
+  if (before) await deleteOwnPathRow(before, project);
+
+  const withRow = await ensureRowOnGateway(project, before?.containerPath);
+  const rpc = await activateAndRecord(withRow);
+  return { ...listResult({ rpcAvailable: rpc.rpcAvailable }), project: withRow, activeId: withRow.id };
 }
 
 export async function revealHermesProjectInFinder(
   projectId: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<IpcResult> {
   const { project, error: projectError } = hostFolderProject(projectId);
   if (!project) return { success: false, error: projectError };
   const error = await shell.openPath(project.hostPath);

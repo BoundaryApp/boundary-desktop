@@ -19,8 +19,8 @@ interface CaptureSecretInterruptProps {
 /**
  * Hermes's `vault.capture_secret` card (stack CR 0024 R2): the agent has a page open that shows a
  * key and asks to store it without reading it. The card names the site, the variable name and the
- * key's last four characters; it never sees the key. Only `env` captures can be approved: a
- * `viewer` capture would hand the key to this app, which has nowhere to keep it yet.
+ * key's last four characters; it never sees the key. An `env` capture can be approved, and so can
+ * a `viewer` capture main bound to a sign-up run (`signup`); any other `viewer` capture is Decline-only.
  */
 export const CaptureSecretInterrupt: React.FC<CaptureSecretInterruptProps> = ({
   request,
@@ -29,7 +29,8 @@ export const CaptureSecretInterrupt: React.FC<CaptureSecretInterruptProps> = ({
   error = null,
   onRespond,
 }) => {
-  const canApprove = !busy && request.destination === 'env';
+  const offersApprove = request.destination === 'env' || Boolean(request.signup);
+  const canApprove = !busy && offersApprove;
 
   const approve = useCallback(() => {
     if (canApprove) onRespond({ approve: true });
@@ -60,9 +61,9 @@ export const CaptureSecretInterrupt: React.FC<CaptureSecretInterruptProps> = ({
       <p className="why">{credentialWhy(request)}</p>
       <CredentialNote id="wb-capture-secret-note" note={credentialNote(request)} error={error} />
       <div className="wb-approve-actions">
-        {request.destination === 'env' ? (
+        {offersApprove ? (
           <button type="submit" className="run" disabled={!canApprove}>
-            Save key <kbd>↵</kbd>
+            {request.signup ? 'Connect' : 'Save key'} <kbd>↵</kbd>
           </button>
         ) : null}
         <button type="button" className="reject" disabled={busy} onClick={decline}>

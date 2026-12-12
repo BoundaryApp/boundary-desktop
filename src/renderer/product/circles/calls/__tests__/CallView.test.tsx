@@ -68,6 +68,16 @@ describe('CallView', () => {
     expect(call.setDevice).toHaveBeenCalledWith('audio', 'mic-2');
   });
 
+  it('Devices shows the microphone and camera the call was joined on', async () => {
+    vi.useRealTimers();
+    const call = personCall({ devices: { microphone: 'mic-2', camera: 'cam-2' } });
+    render(<CallView call={call} names={names} onBack={() => undefined} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Devices' }));
+    await screen.findByRole('option', { name: 'USB mic' });
+    expect(((await screen.findByLabelText('Microphone')) as HTMLSelectElement).value).toBe('mic-2');
+    expect(((await screen.findByLabelText('Camera')) as HTMLSelectElement).value).toBe('cam-2');
+  });
+
   it('has Mute, Camera on and Leave under the tiles', () => {
     const call = personCall();
     render(<CallView call={call} names={names} onBack={() => undefined} />);

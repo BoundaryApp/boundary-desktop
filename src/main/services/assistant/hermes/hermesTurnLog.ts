@@ -14,7 +14,7 @@ const AREA = 'chat-turn';
 /** How a turn came to run: a user's send, an @ in a room, or another member's reply. */
 export type TurnTrigger = 'sent' | 'woken' | 'chain-woken';
 
-export type TurnOutcome =
+export type TurnLogOutcome =
   | 'completed'
   | 'stopped'
   | 'interrupted'
@@ -56,7 +56,7 @@ export interface TurnVoiceLog {
 }
 
 export interface TurnEnd {
-  outcome: TurnOutcome;
+  outcome: TurnLogOutcome;
   /** When the first text or tool call arrived (epoch ms); null when none came. */
   firstEventAt?: number | null;
   visibleTokens?: number;
@@ -159,7 +159,7 @@ export function turnOutcome(
   finishReason: string | undefined,
   complete: MessageCompletePayload | undefined,
   signal: AbortSignal
-): { outcome: TurnOutcome; errorCode?: string | null } {
+): { outcome: TurnLogOutcome; errorCode?: string | null } {
   if (finishReason === 'cancel') {
     return { outcome: signal.reason === 'interrupted' ? 'interrupted' : 'stopped' };
   }

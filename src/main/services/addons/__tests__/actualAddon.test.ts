@@ -26,6 +26,7 @@ beforeEach(() => {
     paths: () => ({ root: stack.root, dataRoot: stack.dataRoot }),
     files: stack.files,
     run: (script, args, options) => stack.run(script, args, options),
+    runPlain: (script, args, options) => stack.runPlain(script, args, options),
     exclusive: (work) => work(),
     log: (message, data) => logs.push({ message, data }),
   });
@@ -157,6 +158,13 @@ describe('status', () => {
     expect((await service.overview()).budgets.find((b) => b.slug === 'mac')!.state).toBe('ok');
   });
 
+  it('reads the per-row budget lines of stack 0.3.20 and older', async () => {
+    stack.jsonLines = false;
+    stack.addRow('home', { server: 'https://budget.example.com', sync_id: 'home-1' });
+    stack.states = { home: 'token_expired' };
+    expect((await service.refreshStatus()).budgets.map((b) => [b.slug, b.state])).toEqual([['home', 'token_expired']]);
+  });
+
   it('says why status failed and keeps the states it had', async () => {
     stack.addRow('home', { server: 'https://budget.example.com', sync_id: 'home-1' });
     await service.refreshStatus();
@@ -175,6 +183,14 @@ describe('serverBudgets', () => {
         { syncId: 'home-1', name: 'Home', encrypted: false },
         { syncId: 'vault-1', name: 'Vault', encrypted: true },
       ],
+    });
+  });
+
+  it('lists the budget lines of stack 0.3.20 and older', async () => {
+    stack.jsonLines = false;
+    expect(await service.serverBudgets({ server: 'https://budget.example.com', password: 'right-password' })).toMatchObject({
+      ok: true,
+      budgets: [{ syncId: 'home-1' }, { syncId: 'vault-1' }],
     });
   });
 
@@ -231,10 +247,90 @@ describe('input from the renderer', () => {
   });
 });
 
+describe('setHostPorts', () => {
+  it('configures host_ports, then enables, and reads hostPorts from list --json', async () => {
+    stack.setEnv({ ACTUAL_MCP_ENABLED: '1' });
+    const on = await service.setHostPorts(true);
+    expect(on).toEqual({
+      ok: true,
+      hostPorts: {
+        ro: { port: 5007, tokenFile: expect.stringMatching(/share\/ro\.token$/) },
+        rw: { port: 5008, tokenFile: expect.stringMatching(/share\/rw\.token$/) },
+      },
+    });
+    expect(stack.calls.map((c) => [c.script, ...c.args])).toEqual([
+      ['addon.sh', 'configure', 'actual'],
+      ['addon.sh', 'enable', 'actual', '--json'],
+      ['addon.sh', 'list', '--json'],
+    ]);
+    expect(stack.calls[0]!.input).toEqual({ host_ports: true });
+    expect((await readActualFlags(stack.files)).hostPorts).toBe(true);
+  });
+
+  it('runs enable after turning off too, since configure alone leaves the listeners running', async () => {
+    stack.setEnv({ ACTUAL_MCP_ENABLED: '1' });
+    await service.setHostPorts(true);
+    stack.calls.length = 0;
+    expect(await service.setHostPorts(false)).toEqual({ ok: true, hostPorts: null });
+    expect(stack.calls.map((c) => c.args[0])).toEqual(['configure', 'enable', 'list']);
+    expect(stack.calls[0]!.input).toEqual({ host_ports: false });
+    expect((await readActualFlags(stack.files)).hostPorts).toBe(false);
+  });
+
+  it('holds the add-on lock for the whole sequence', async () => {
+    const order: string[] = [];
+    const locked = createActualService({
+      paths: () => ({ root: stack.root, dataRoot: stack.dataRoot }),
+      files: stack.files,
+      run: (script, args, options) => stack.run(script, args, options),
+      runPlain: (script, args, options) => {
+        order.push(args[0]!);
+        return stack.runPlain(script, args, options);
+      },
+      exclusive: async (work) => {
+        order.push('lock');
+        const result = await work();
+        order.push('unlock');
+        return result;
+      },
+      log: () => undefined,
+    });
+    await locked.setHostPorts(true);
+    expect(order).toEqual(['lock', 'configure', 'list', 'unlock']);
+  });
+
+  it('stops at a failed configure or enable without listing', async () => {
+    stack.override = (script, args) => (args[0] === 'enable' ? { kind: 'error', error: 'compose_failed', message: 'up failed', step: 'start', logTail: [], lines: [] } : null);
+    expect(await service.setHostPorts(true)).toEqual({ ok: false, error: 'compose_failed', message: 'up failed' });
+    expect(stack.calls.map((c) => c.args[0])).toEqual(['configure', 'enable']);
+  });
+
+  it('reads a missing or malformed hostPorts as null', async () => {
+    const listing = (stdout: string) =>
+      createActualService({
+        paths: () => ({ root: stack.root, dataRoot: stack.dataRoot }),
+        files: stack.files,
+        run: (script, args, options) => stack.run(script, args, options),
+        runPlain: async (script, args, options) => (args[0] === 'list' ? { code: 0, stdout, stderrTail: [] } : stack.runPlain(script, args, options)),
+        exclusive: (work) => work(),
+        log: () => undefined,
+      }).setHostPorts(true);
+    // A stack before v0.3.20 has no hostPorts.
+    expect(await listing(JSON.stringify([{ shortId: 'actual' }]))).toEqual({ ok: true, hostPorts: null });
+    expect(await listing(JSON.stringify([{ shortId: 'actual', hostPorts: { ro: { port: 5007 } } }]))).toEqual({ ok: true, hostPorts: null });
+    expect(await listing('not json')).toEqual({ ok: true, hostPorts: null });
+    // A port compose didn't publish, or a level without a token file, is null.
+    expect(await listing(JSON.stringify([{ shortId: 'actual', hostPorts: { ro: { port: null, tokenFile: null }, rw: { port: 5008, tokenFile: '/d/rw.token' } } }]))).toEqual({
+      ok: true,
+      hostPorts: { ro: { port: null, tokenFile: null }, rw: { port: 5008, tokenFile: '/d/rw.token' } },
+    });
+  });
+});
+
 describe('the stack’s files', () => {
   it('reads the flags, with the default port for a bad one', async () => {
     stack.setEnv({ ACTUAL_MCP_ENABLED: 'true', ACTUAL_LOCAL_ENABLED: '0', ACTUAL_PORT: 'x' });
-    expect(await readActualFlags(stack.files)).toEqual({ enabled: true, local: false, port: 5006 });
+    expect(await readActualFlags(stack.files)).toEqual({ enabled: true, local: false, hostPorts: false, port: 5006 });
   });
 
   it('reads write access from bind.default only, ignoring an older row’s access field', async () => {
@@ -248,6 +344,12 @@ describe('the stack’s files', () => {
       ['c', 'read'],
       ['d', 'read'],
     ]);
+  });
+
+  it('leaves out a budget a Circle shares with this user, which the stack stores with its endpoint (ADR 0076)', async () => {
+    stack.addRow('home', { server: 'local', sync_id: 's' });
+    stack.addRow('ada-home', { endpoint: 'http://host.docker.internal:41000', access: 'read', trust: 'untrusted' });
+    expect((await readActualRows(stack.files)).map((r) => r.slug)).toEqual(['home']);
   });
 
   it('skips index files with a bad name or bad JSON', async () => {

@@ -3,7 +3,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { localStackFiles } from '../../../stackHost/localStackHost';
-import { excerptSoul, readSoulFile, resolveSoulFilePath, rewriteSoulIdentity } from '../agentSoul';
+import { createFakeStackFiles } from '../../../stackHost/fakeStackFiles';
+import {
+  excerptSoul,
+  hasLegacyAppSections,
+  migrateAgentSouls,
+  readSoulFile,
+  resolveSoulFilePath,
+  rewriteSoulIdentity,
+  soulForRole,
+  stripLegacyAppSections,
+} from '../agentSoul';
+import { LEGACY_SOUL_TAILS } from '../legacySoulTails';
 
 const temps: string[] = [];
 
@@ -80,5 +91,73 @@ describe('rewriteSoulIdentity (ADR 0010 §4)', () => {
     expect(rewriteSoulIdentity('# Ana the Great\n\nFind vendors.\n', from, to)).toBeNull();
     expect(rewriteSoulIdentity('# Ana\n\nFind vendors. Then haggle.\n', from, to)).toBeNull();
     expect(rewriteSoulIdentity('# Ana\n\nSomething else.\n', from, to)).toBeNull();
+  });
+});
+
+describe('plain souls and the old app sections (ADR 0075 §3, §8)', () => {
+  const plain = '# Scout\n\nFinds things.\n';
+
+  it('new soul is heading and role only', () => {
+    expect(soulForRole('Scout', 'Finds things.')).toBe(plain);
+    expect(soulForRole('Scout', '  Finds things.  ')).toBe(plain);
+  });
+
+  it('has one tail for each shape soulForRole has produced', () => {
+    expect(LEGACY_SOUL_TAILS).toHaveLength(6);
+  });
+
+  it.each(LEGACY_SOUL_TAILS.map((t, i) => [i, t] as const))('strips legacy tail %i', (_i, tail) => {
+    const soul = `# Scout\n\nFinds things.\n\n${tail('Boundary')}`;
+    expect(stripLegacyAppSections(soul, 'Boundary')).toBe(plain);
+  });
+
+  it('strips a tail written with another app name', () => {
+    const soul = `# Scout\n\nFinds things.\n\n${LEGACY_SOUL_TAILS[0]('Boundary Beta')}`;
+    expect(stripLegacyAppSections(soul, 'Boundary Beta')).toBe(plain);
+    expect(stripLegacyAppSections(soul, 'Boundary')).toBeNull();
+  });
+
+  it('strips legacy sections from a CRLF soul', () => {
+    const soul = `# Scout\n\nFinds things.\n\n${LEGACY_SOUL_TAILS[0]('Boundary')}\n`.replace(/\n/g, '\r\n');
+    expect(stripLegacyAppSections(soul, 'Boundary')).toBe(plain);
+  });
+
+  it('leaves an edited tail alone', () => {
+    const soul = `# Scout\n\nFinds things.\n\n${LEGACY_SOUL_TAILS[0]('Boundary').replace('Private:', 'Mine:')}`;
+    expect(stripLegacyAppSections(soul, 'Boundary')).toBeNull();
+    expect(stripLegacyAppSections(plain, 'Boundary')).toBeNull();
+  });
+
+  it('keeps what the person wrote between the role and the tail', () => {
+    const soul = `# Scout\n\nFinds things.\n\nLikes maps.\n\n${LEGACY_SOUL_TAILS[1]('Boundary')}`;
+    expect(stripLegacyAppSections(soul, 'Boundary')).toBe('# Scout\n\nFinds things.\n\nLikes maps.\n');
+  });
+
+  it('hasLegacyAppSections spots old rules loosely', () => {
+    expect(hasLegacyAppSections(`${plain}\n## Memory\n- x\n\nRoom posts without @ are for later.`)).toBe(true);
+    expect(hasLegacyAppSections(plain)).toBe(false);
+  });
+
+  it('rewriteSoulIdentity still renames a plain soul and an old-shape soul', () => {
+    const from = { displayName: 'Scout', role: 'Finds things.' };
+    const to = { displayName: 'Ranger', role: 'Finds more.' };
+    expect(rewriteSoulIdentity(plain, from, to)).toBe('# Ranger\n\nFinds more.\n');
+    const old = `# Scout\n\nFinds things.\n\n${LEGACY_SOUL_TAILS[0]('Boundary')}`;
+    expect(rewriteSoulIdentity(old, from, to)).toBe(`# Ranger\n\nFinds more.\n\n${LEGACY_SOUL_TAILS[0]('Boundary')}`);
+  });
+
+  it('migrateAgentSouls rewrites matching souls once and skips the built-in', async () => {
+    const old = `# Scout\n\nFinds things.\n\n${LEGACY_SOUL_TAILS[2]('Boundary')}`;
+    const builtin = `# Marlow\n\nKeeps the house.\n\n${LEGACY_SOUL_TAILS[0]('Boundary')}`;
+    const files = createFakeStackFiles({
+      'data:hermes/profiles/scout/SOUL.md': old,
+      'data:hermes/profiles/mine/SOUL.md': '# Mine\n\nMy own words.\n',
+      'data:hermes/SOUL.md': builtin,
+    });
+    expect(await migrateAgentSouls(files, ['scout', 'mine', 'gone', 'assistant'], 'Boundary')).toEqual(['scout']);
+    expect(await files.readText('data', 'hermes/profiles/scout/SOUL.md')).toBe(plain);
+    expect(await files.readText('data', 'hermes/profiles/mine/SOUL.md')).toBe('# Mine\n\nMy own words.\n');
+    expect(await files.readText('data', 'hermes/SOUL.md')).toBe(builtin);
+    expect(await migrateAgentSouls(files, ['scout', 'mine'], 'Boundary')).toEqual([]);
   });
 });

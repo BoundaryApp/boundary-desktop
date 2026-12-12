@@ -40,6 +40,11 @@ export interface StoredCalendarAccount {
   allowedCalendarTitles?: Record<string, string>;
   /** The Mac account only: agent slug → base64 of its keychain-encrypted `/calendar` token. */
   agentTokens?: Record<string, string>;
+  /**
+   * CalDAV accounts only: agents whose scheduled jobs may use this calendar too (CR 0036 R3).
+   * Their entries carry `cron_fence: allowed`; every other entry `fenced`. Missing means none.
+   */
+  scheduledJobs?: string[];
 }
 
 interface CalendarStoreState {
@@ -120,6 +125,8 @@ export async function toCalendarAccountView(account: StoredCalendarAccount): Pro
     createdAt: account.createdAt,
     lastCheck: account.lastCheck,
     lastOkAt: lastWorkedAt(account),
-    ...(account.provider === 'mac' ? { allowedCalendarIds: account.allowedCalendarIds ?? [] } : {}),
+    ...(account.provider === 'mac'
+      ? { allowedCalendarIds: account.allowedCalendarIds ?? [] }
+      : { scheduledJobs: account.scheduledJobs ?? [] }),
   };
 }

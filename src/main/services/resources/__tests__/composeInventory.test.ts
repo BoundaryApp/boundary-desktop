@@ -9,7 +9,6 @@ describe('mapComposeInventory', () => {
         name: 'boundary-assistant',
         status: 'running',
         path: '/Users/me/assistant',
-        lastUpdated: '2026-09-25T12:00:00.000Z',
         services: [
           {
             name: 'hermes',

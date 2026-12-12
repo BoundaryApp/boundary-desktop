@@ -18,6 +18,7 @@ stubElectronAPI({
 });
 
 import { existingFolderSummary, NewFolderForm } from '../NewFolderForm';
+import { CODING_COPY } from '../codingCopy';
 
 const HOME = '/Users/ada';
 
@@ -59,6 +60,8 @@ describe('NewFolderForm', () => {
     });
     expect(await screen.findByText(/Will create/)).toBeTruthy();
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText(CODING_COPY.summary)).toBeTruthy();
+    expect(screen.getByText(CODING_COPY.restart)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Create and add' }));
     await waitFor(() =>
       expect(onCreate).toHaveBeenCalledWith({

@@ -5,8 +5,8 @@ import { NativeSelect } from '../../components/ui/native-select';
 import { Callout } from '../../components/ui/alert';
 import { sinceFor, windowChoiceOf, type EmailWindowChoice } from '../../../shared/emailAccount';
 import {
-  isActualFailure,
-  type ActualScriptFailure,
+  isAddonScriptFailure,
+  type AddonScriptFailure,
   type AddonId,
   type EmailAccount,
   type EmailOverview,
@@ -58,7 +58,7 @@ function totalsLine(o: EmailOverview | null): string | null {
 }
 
 /** A settings or removal failure as the page says it, with the stack's message when it gave one. */
-function changeFailure(f: ActualScriptFailure, what: string): string {
+function changeFailure(f: AddonScriptFailure, what: string): string {
   if (f.error === 'busy' || f.error === 'missing_settings') return listingErrorText(f, '');
   return f.message ? `Couldn’t ${what}: ${f.message}` : `Couldn’t ${what} (${f.error}).`;
 }
@@ -216,7 +216,7 @@ export const EmailDetail: React.FC<{
     act(async () => {
       const reply = await callIpc(() => window.electronAPI.addons.email.setSettings(next), 'Couldn’t change the settings.');
       if (typeof reply === 'string') return reply;
-      if (isActualFailure(reply.result)) return changeFailure(reply.result, 'change the settings');
+      if (isAddonScriptFailure(reply.result)) return changeFailure(reply.result, 'change the settings');
       setNote(NEW_CHATS);
       return null;
     });
@@ -225,7 +225,7 @@ export const EmailDetail: React.FC<{
     act(async () => {
       const reply = await callIpc(() => window.electronAPI.addons.email.removeAccount(account.slug), 'Couldn’t remove the account.');
       if (typeof reply === 'string') return reply;
-      if (isActualFailure(reply.result)) return changeFailure(reply.result, `remove ${account.slug}`);
+      if (isAddonScriptFailure(reply.result)) return changeFailure(reply.result, `remove ${account.slug}`);
       setNote(`Removed ${account.slug} and its password. Its messages leave the index on the indexer’s next pass.`);
       return null;
     });

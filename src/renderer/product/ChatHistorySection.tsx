@@ -6,6 +6,8 @@ import type {
   ChatHistoryState,
   ChatHistoryStart,
 } from '../../shared/types/chatHistory';
+import { errorText } from '../../shared/utils/errorText';
+import { joinNames } from '../../shared/utils/format';
 import { Callout } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
@@ -101,7 +103,7 @@ export const ChatHistorySection: React.FC = () => {
       .then((result) => {
         if ('error' in result) setError(result.error);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => setError(errorText(e)))
       .finally(() => setPicking(false));
   };
 
@@ -259,7 +261,7 @@ function ImportResult({
           of being renamed. Update the stack, then import again.
         </p>
       ) : null}
-      {state.agentsCreated.length ? <p>Created {listNames(state.agentsCreated)} from the export.</p> : null}
+      {state.agentsCreated.length ? <p>Created {joinNames(state.agentsCreated)} from the export.</p> : null}
       {state.agentsNotCreated.map((a) => (
         <p key={a.name}>
           {a.name} couldn’t be created, so its chats didn’t move: {a.error}
@@ -275,11 +277,6 @@ function ImportResult({
   );
 }
 
-function listNames(names: string[]): string {
-  if (names.length <= 1) return names.join('');
-  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-}
-
 /** What `boundary.json` brought across (ADR 0070 §8, §10). */
 function ReapplyLines({ state }: { state: Extract<ChatHistoryState, { phase: 'imported' }> }) {
   const { reapplied } = state;
@@ -292,10 +289,10 @@ function ReapplyLines({ state }: { state: Extract<ChatHistoryState, { phase: 'im
   if (reapplied.writingVoices) parts.push(plural(reapplied.writingVoices, 'writing voice', 'writing voices'));
   return (
     <>
-      {parts.length ? <p>Also brought across {listNames(parts)}.</p> : null}
+      {parts.length ? <p>Also brought across {joinNames(parts)}.</p> : null}
       {reapplied.projectsNotFound.length ? (
         <p>
-          {listNames(reapplied.projectsNotFound)} {reapplied.projectsNotFound.length === 1 ? 'isn’t a project' : 'aren’t projects'} on
+          {joinNames(reapplied.projectsNotFound)} {reapplied.projectsNotFound.length === 1 ? 'isn’t a project' : 'aren’t projects'} on
           this Mac, so {reapplied.projectsNotFound.length === 1 ? 'its' : 'their'} chats are under No project.
         </p>
       ) : null}

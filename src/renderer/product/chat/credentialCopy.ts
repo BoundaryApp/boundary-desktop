@@ -16,6 +16,8 @@ type Req = Pick<
   | 'destination'
   | 'last4'
   | 'replaces'
+  | 'signup'
+  | 'signupRefusal'
 >;
 
 function keyEnding(req: Req): string {
@@ -56,6 +58,12 @@ export function credentialWhy(req: Req): string {
         : `The agent is signing up at ${req.origin}${who}. Approve a password for the new account and the agent fills the sign-up form.`;
     }
     case 'vault.capture_secret':
+      if (req.destination !== 'env' && req.signup) {
+        return `The agent created a key${keyEnding(req)} on ${req.site ?? req.origin} and wants to hand it to Boundary to connect ${req.signup.displayName}.`;
+      }
+      if (req.destination !== 'env' && req.signupRefusal) {
+        return `The agent wants to hand a key${keyEnding(req)} from ${req.site ?? req.origin} to Boundary. ${req.signupRefusal}`;
+      }
       return req.destination === 'env'
         ? `The agent found a key${keyEnding(req)} on ${req.site ?? req.origin} and wants to save it as ${req.name} for its own use.`
         : `The agent wants to hand a key${keyEnding(req)} from ${req.site ?? req.origin} to this app, which can't take keys yet. Decline, then ask the agent to save it for its own use or to tell you where to find it.`;
@@ -78,6 +86,11 @@ export function credentialNote(req: Req): string {
         ? 'Replaces the password saved for this login in the agent vault. The model never sees it.'
         : 'Saved in the agent vault and filled only on this exact site. The model never sees the password.';
     case 'vault.capture_secret':
+      if (req.destination !== 'env' && req.signup) {
+        return req.signup.replaces
+          ? `Replaces the ${req.signup.displayName} key Boundary already has. The model never sees the key.`
+          : 'Boundary stores it encrypted on this computer. The model never sees the key.';
+      }
       if (req.destination !== 'env') return 'Nothing is saved. The model never sees the key.';
       return req.replaces
         ? `Replaces the ${req.name} this agent already has. The model never sees the key.`

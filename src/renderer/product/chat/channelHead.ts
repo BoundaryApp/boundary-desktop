@@ -1,4 +1,4 @@
-import type { ChannelRecord } from '../../../shared/types/hermesChat';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 
 /** Room title is #slug. Subtitle is the channel name when it is not just the slug. */
 export function formatChannelHead(

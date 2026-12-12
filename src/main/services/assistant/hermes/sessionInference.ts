@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { inferenceSlotLabel, isVisibleChatProvider } from '../../../../shared/inferenceDisplay';
+import { modelRouteZone, type ModelRoute } from '../../../../shared/boundaryZones';
+import type { WordsServed } from '../../../../shared/chatCrossingLedger';
+import { isLoopbackUrl } from '../../../../shared/utils/endpointUrl';
 import {
   meetsLevel,
   projectConfidentialFloor,
@@ -7,13 +10,13 @@ import {
 } from '../../../../shared/types/confidential';
 import type { InferenceChainEntry, InferenceChainEntryState } from '../../../../shared/types/inferenceChain';
 import type { InferenceSlotId } from '../../../../shared/types/onboarding';
+import type { HermesChatStartErrorCode } from '../../../../shared/types/hermesChat';
 import type {
-  HermesChatStartErrorCode,
   HermesSessionInferenceResult,
   HermesSessionInferenceSetPayload,
   ResolvedSessionInference,
   TurnWindow,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/inference';
 import { probeSlotHealth } from '../../onboarding/probeSlotHealth';
 import { getSlotLlmConnection } from '../../onboarding/OpenAiOnboardingStore';
 import { keepChainFallbacks } from '../../inference/appInferenceChoice';
@@ -47,6 +50,7 @@ import {
   listPoolServedTurns,
   listSessionInferenceMarks,
   listSessionTurnWindows,
+  recordSessionWordsCrossing,
   setSessionInference,
   type StoredTurnWindow,
 } from './hermesAgentStore';
@@ -627,4 +631,51 @@ export function noteFallbackServed(
     },
     new Date(turnStartedAt)
   );
+}
+
+type TurnServed = Pick<RouterServed, 'slot' | 'modelId' | 'peer' | 'pool' | 'fellBack'>;
+
+/**
+ * Where a turn's words went, judged when the turn ends (ADR 0081 §3), or null when Boundary can't
+ * say: a pool provider its list doesn't name. A local model is on this Mac when its stored endpoint
+ * is on loopback, as the composer line judges it.
+ */
+async function wordsServed(served: TurnServed): Promise<WordsServed | null> {
+  let route: ModelRoute;
+  if (served.slot === 'local') {
+    const connection = await getSlotLlmConnection('local');
+    route = { kind: 'local', machine: isLoopbackUrl(connection?.endpointUrl) ? 'this-mac' : 'other-machine' };
+  } else if (served.slot === 'peer') {
+    route = { kind: 'peer', member: (served.peer && sharedProviderNames(served.peer)?.person) || 'A member' };
+  } else if (served.slot === 'confidential') {
+    const label = served.pool ? poolProviderLabel(served.pool.providerId) : null;
+    if (!label) return null;
+    route = { kind: 'pool', provider: label, floor: label.level };
+  } else {
+    route = { kind: 'cloud', name: inferenceSlotLabel(served.slot) };
+  }
+  const verdict = modelRouteZone(route);
+  return { destination: verdict.destination, zone: verdict.zone, fellBack: served.fellBack };
+}
+
+/**
+ * After a turn: adds the provider that answered it to what left the chat (boundary zones decision
+ * 10) when it is at the edge or outside. Only the router's record for this chat's own session key
+ * counts, never another chat's latest answer. A turn past the router went to the applied model,
+ * replied or not: the prompt was sent. True when something was added.
+ */
+export async function noteWordsCrossing(sessionId: string, turnStartedAt: number): Promise<boolean> {
+  const own = latestInferenceRouterServed(sessionId);
+  const applied = getLastAppliedLlm();
+  const served: TurnServed | null =
+    own && own.requestedAt >= turnStartedAt
+      ? own
+      : applied && !applied.routed
+        ? { slot: applied.slot, modelId: applied.modelId, fellBack: false }
+        : null;
+  if (!served) return false;
+  const words = await wordsServed(served);
+  if (!words || words.zone === 'inside') return false;
+  recordSessionWordsCrossing(sessionId, words, new Date(turnStartedAt));
+  return true;
 }

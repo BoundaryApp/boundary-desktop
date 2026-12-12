@@ -33,6 +33,11 @@ export interface SharedFolderSummary {
   conflicts: string[];
   /** File changes not yet confirmed by enough managers (§5). */
   unconfirmed: number;
+  /**
+   * Managers' devices that count toward confirmation in this device's view. A promoted manager's
+   * device counts only once its first ack is applied.
+   */
+  indexers: number;
 }
 
 /** A folder offered in a Circle. */

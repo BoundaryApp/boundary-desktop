@@ -1,21 +1,20 @@
 import React, { createContext, useContext } from 'react';
 import { useAuiState } from '@assistant-ui/store';
-import type { AgentProfile } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { KanbanFiledTask, KanbanTaskSummary } from '../../../shared/types/hermesKanban';
 import {
   LIVENESS_TONE,
   TASK_STATUS_LABEL,
   assigneeName,
   finishedSince,
-  formatElapsed,
   livenessLabel,
   matchFiledTasks,
   taskLiveness,
   useKanbanSnapshot,
-  useNowSeconds,
   waitPill,
   waitReason,
 } from './kanbanActivity';
+import { formatElapsed, useNowSeconds } from '../../lib/time';
 import { messageTimeMs } from './messageMeta';
 import { WorkingDot } from './WorkingDot';
 

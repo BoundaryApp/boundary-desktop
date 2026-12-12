@@ -1,0 +1,106 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "z-ai/glm-5.3-flash",
+      "owned_by": "nearai",
+      "pricing": {
+        "input": 0.08,
+        "output": 0.5,
+        "prompt": "0.00000008",
+        "completion": "0.0000005",
+        "image": "0",
+        "request": "0",
+        "input_cache_read": "0.000000012"
+      },
+      "context_length": 1048576,
+      "quantization": "fp8"
+    },
+    {
+      "id": "Qwen/Qwen3.8-27B",
+      "owned_by": "nearai",
+      "pricing": {
+        "input": 0.04,
+        "output": 1.35,
+        "prompt": "0.00000004",
+        "completion": "0.00000135",
+        "image": "0",
+        "request": "0",
+        "input_cache_read": "0.000000018"
+      },
+      "context_length": 262144,
+      "quantization": "fp8"
+    },
+    {
+      "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      "owned_by": "nearai",
+      "pricing": {
+        "input": 0.3,
+        "output": 1.2,
+        "prompt": "0.0000003",
+        "completion": "0.0000012",
+        "image": "0",
+        "request": "0",
+        "input_cache_read": "0.000000006"
+      },
+      "context_length": 1048576
+    },
+    {
+      "id": "z-ai/glm-5.3",
+      "owned_by": "attested 3p",
+      "pricing": {
+        "input": 1.8,
+        "output": 5.75,
+        "prompt": "0.0000018",
+        "completion": "0.00000575",
+        "image": "0",
+        "request": "0",
+        "input_cache_read": "0.00000045"
+      },
+      "context_length": 1048576
+    },
+    {
+      "id": "moonshotai/kimi-k3",
+      "owned_by": "attested 3p",
+      "pricing": {
+        "input": 3.3000000000000003,
+        "output": 16.5,
+        "prompt": "0.0000033",
+        "completion": "0.0000165",
+        "image": "0",
+        "request": "0",
+        "input_cache_read": "0.00000033"
+      },
+      "context_length": 1048576,
+      "quantization": "fp4"
+    },
+    {
+      "id": "deepseek/deepseek-v4.1-flash",
+      "owned_by": "deepseek",
+      "pricing": {
+        "input": 0.3,
+        "output": 1.2,
+        "prompt": "0.0000003",
+        "completion": "0.0000012",
+        "image": "0",
+        "request": "0",
+        "input_cache_read": "0.000000006"
+      },
+      "context_length": 1048576
+    },
+    {
+      "id": "anthropic/claude-haiku-4-5",
+      "owned_by": "anthropic",
+      "pricing": {
+        "input": 1.0,
+        "output": 5.0,
+        "prompt": "0.000001",
+        "completion": "0.000005",
+        "image": "0",
+        "request": "0",
+        "input_cache_read": "0.0000001"
+      },
+      "context_length": 200000
+    }
+  ]
+}

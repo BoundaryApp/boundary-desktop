@@ -10,6 +10,7 @@ import {
   renameLegacyBuiltinInEveryStore,
 } from './hermesAgentsStores';
 import { rotateHostBridgeToken } from '../services/hostBridge/hostBridgeStore';
+import { moveFolderProjectsOutOfLibrary } from '../services/assistant/hermes/hermesFolderProjectMigration';
 import { type Migration, runMigrations } from './runner';
 
 // The next minor release after the version in package.json (0.0.1) when these were moved here.
@@ -74,6 +75,13 @@ const MIGRATIONS: readonly Migration[] = [
     id: 'host-bridge-rotate-browser-token-out-of-config',
     removeAfter: NEXT_MINOR,
     run: () => rotateHostBridgeToken('browser'),
+  },
+  {
+    // ADR 0080 §8: before the stack starts, so the first `up` binds folder projects at their own
+    // path. Their Hermes rows are re-pointed once the gateway is up.
+    id: 'folder-projects-own-path',
+    removeAfter: NEXT_MINOR,
+    run: () => moveFolderProjectsOutOfLibrary(),
   },
 ];
 

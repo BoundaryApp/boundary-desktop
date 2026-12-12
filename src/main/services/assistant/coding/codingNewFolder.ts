@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { dialog } from 'electron';
 import type {
   CodingCreateFolderPayload,
   CodingCreateFolderResult,
@@ -9,7 +8,8 @@ import type {
   CodingNewFolderDefaults,
 } from '../../../../shared/types/codingFolders';
 import { getStoredHermesProject } from '../hermes/hermesProjectStore';
-import { dialogStartFolder, rememberDialogPick } from '../../dialogFolders';
+import { builtinAgentDisplayName } from '../hermes/hermesAgentStore';
+import { pickPaths } from '../../openDialog';
 import { stackCapabilityRefusal } from '../../stackHost/capabilities';
 import { codingFolderDeps } from './codingFolderDeps';
 import {
@@ -23,6 +23,8 @@ import {
 } from './codingGrants';
 import { codingGrantRefuseMessage, folderFacts, refuseCodingGrantReason } from './codingGrantRules';
 import { listCodingGrantRecords } from './codingGrantStore';
+import type { IpcResult } from '../../../../shared/ipc/result';
+import { errorText } from '../../../../shared/utils/errorText';
 
 /**
  * Inspect, pick and create folders for the add sheet and New folder… (ADR 0028 §8). Granting
@@ -49,17 +51,13 @@ export function inspectCodingFolder(hostPath: string): CodingFolderInspect {
 export async function pickCodingFolder(): Promise<CodingFolderInspect> {
   const hostFoldersRefusal = stackCapabilityRefusal('hostFolders');
   if (hostFoldersRefusal) return { success: false, refuseMessage: hostFoldersRefusal };
-  const picked = await dialog.showOpenDialog({
+  const picked = await pickPaths(null, {
     properties: ['openDirectory', 'createDirectory'],
     title: 'Add a folder',
-    message: 'Choose a repo for the coding agent, or a folder of notes for Hermes to read',
-    defaultPath: dialogStartFolder(),
+    message: `Choose a repo for the coding agent, or a folder of notes for ${builtinAgentDisplayName()} to read`,
   });
-  if (picked.canceled || picked.filePaths.length === 0) {
-    return { success: false, canceled: true };
-  }
-  rememberDialogPick(picked.filePaths[0]);
-  return inspectCodingFolder(picked.filePaths[0]);
+  if (!picked) return { success: false, canceled: true };
+  return inspectCodingFolder(picked[0]);
 }
 
 const FOLDER_NAME_RE = /^[^/\\:\n\r]+$/;
@@ -139,20 +137,16 @@ export async function newCodingFolderDefaults(): Promise<CodingNewFolderDefaults
 }
 
 /** Choose the parent for a new folder; the picker can make one too. */
-export async function pickCodingParent(defaultPath?: string): Promise<{
-  success: boolean;
-  canceled?: boolean;
-  hostPath?: string;
-  error?: string;
-}> {
-  const picked = await dialog.showOpenDialog({
+export async function pickCodingParent(
+  defaultPath?: string
+): Promise<IpcResult<{ canceled?: boolean; hostPath?: string }>> {
+  const picked = await pickPaths(null, {
     properties: ['openDirectory', 'createDirectory'],
     title: 'Choose where to create the folder',
-    defaultPath: defaultPath ?? dialogStartFolder(),
+    defaultPath,
   });
-  if (picked.canceled || picked.filePaths.length === 0) return { success: false, canceled: true };
-  rememberDialogPick(picked.filePaths[0]);
-  const parent = path.resolve(picked.filePaths[0]);
+  if (!picked) return { success: false, canceled: true };
+  const parent = path.resolve(picked[0]);
   const error = parentError(parent);
   return error ? { success: false, error } : { success: true, hostPath: parent };
 }
@@ -203,7 +197,7 @@ export async function createCodingFolder(
   try {
     fs.mkdirSync(hostPath);
   } catch (error) {
-    return failure(error instanceof Error ? error.message : String(error));
+    return failure(errorText(error));
   }
   if (payload.initGit) {
     try {
@@ -212,7 +206,7 @@ export async function createCodingFolder(
       return {
         ...failure(
           `Created ${hostPath}, but git didn’t start a repo there: ${
-            error instanceof Error ? error.message : String(error)
+            errorText(error)
           }`
         ),
         hostPath,

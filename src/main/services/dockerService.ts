@@ -3,21 +3,22 @@ import { EventEmitter } from 'events';
 import type { Readable } from 'stream';
 import * as fs from 'fs';
 import * as path from 'path';
-import { dockerodeOptionsFromApiEndpoint, getContainerRuntime } from './containerRuntime';
-import { hasStackCapability } from './stackHost/capabilities';
+import { dockerClient } from './containerRuntime/dockerClient';
+import { persistDebugLog, serializeError } from '../persistDebugLog';
+import { errorName } from '../../shared/utils/errorText';
+import type { ComposeProjectStatus } from '../../shared/types/composeInventory';
 
 export interface DockerComposeConfig {
   id: string;
   name: string;
-  status: 'running' | 'stopped' | 'error' | 'starting' | 'stopping';
+  status: ComposeProjectStatus;
   services: DockerServiceInfo[];
   path: string;
-  lastUpdated: string;
 }
 
 export interface DockerServiceInfo {
   name: string;
-  status: 'running' | 'stopped' | 'error' | 'starting' | 'stopping';
+  status: ComposeProjectStatus;
   image: string;
   ports: string[];
   health: 'healthy' | 'unhealthy' | 'starting' | 'unknown';
@@ -59,7 +60,8 @@ class DockerService extends EventEmitter {
   }
 
   /**
-   * Ensure the dockerode client is connected. Safe to call repeatedly.
+   * Ensure the dockerode client is connected, to the engine the runtime resolves now. Safe to
+   * call repeatedly; it pings again only when the shared client changed.
    */
   async ensureReady(): Promise<boolean> {
     await this.initializeDocker();
@@ -72,13 +74,6 @@ class DockerService extends EventEmitter {
   }
 
   private async initializeDocker() {
-    if (this.isConnected && this.docker) {
-      return;
-    }
-    // The engine isn't on this machine: nothing to connect to.
-    if (!hasStackCapability('engineControl')) {
-      return;
-    }
     if (this.initPromise) {
       await this.initPromise;
       return;
@@ -86,11 +81,15 @@ class DockerService extends EventEmitter {
 
     this.initPromise = (async () => {
       try {
-        const runtime = await getContainerRuntime();
-        this.docker = new Docker(dockerodeOptionsFromApiEndpoint(runtime.apiEndpoint));
+        const client = await dockerClient();
+        if (client && client === this.docker && this.isConnected) return;
+        // A new engine (or none here): the old client's stream and timers go with it.
+        this.disconnect();
+        if (!client) return;
+        this.docker = client;
         await this.docker.ping();
         this.isConnected = true;
-        console.log('Docker service initialized successfully');
+        persistDebugLog('docker', 'docker service connected');
 
         // startEventStream catches and logs its own failures.
         void this.startEventStream();
@@ -98,9 +97,8 @@ class DockerService extends EventEmitter {
 
         this.emit('connected');
       } catch (error) {
-        console.error('Failed to initialize Docker service:', error);
-        this.isConnected = false;
-        this.docker = null;
+        persistDebugLog('docker', 'docker service connect failed', serializeError(error));
+        this.disconnect();
         this.emit('error', error);
       } finally {
         this.initPromise = null;
@@ -128,7 +126,7 @@ class DockerService extends EventEmitter {
           
           // Safety check: prevent buffer from growing too large
           if (this.eventBuffer.length > 1024 * 1024) { // 1MB limit
-            console.warn('Docker event buffer too large, clearing');
+            persistDebugLog('docker', 'docker event buffer over 1 MB, cleared');
             this.eventBuffer = '';
             return;
           }
@@ -150,7 +148,8 @@ class DockerService extends EventEmitter {
             } catch (parseError) {
               // Only log if the line looks like it should be valid JSON
               if (trimmedLine.startsWith('{') && trimmedLine.endsWith('}')) {
-                console.error('Error parsing individual Docker event:', parseError, 'Data:', trimmedLine);
+                // The event's text can name containers, images and labels; only the error's class is logged.
+                persistDebugLog('docker', 'docker event unparsable', { error: errorName(parseError) });
               } else {
                 // This might be a partial event, which is expected with buffering
                 // (Silently skip partial event data)
@@ -158,21 +157,21 @@ class DockerService extends EventEmitter {
             }
           }
         } catch (error) {
-          console.error('Error processing Docker event chunk:', error);
+          persistDebugLog('docker', 'docker event chunk failed', serializeError(error));
         }
       });
 
       this.eventStream.on('error', (error) => {
-        console.error('Docker event stream error:', error);
+        persistDebugLog('docker', 'docker event stream error', serializeError(error));
         this.reconnectEventStream();
       });
 
       this.eventStream.on('end', () => {
-        console.log('Docker event stream ended');
+        persistDebugLog('docker', 'docker event stream ended');
         this.reconnectEventStream();
       });
     } catch (error) {
-      console.error('Failed to start Docker event stream:', error);
+      persistDebugLog('docker', 'docker event stream start failed', serializeError(error));
     }
   }
 
@@ -218,10 +217,12 @@ class DockerService extends EventEmitter {
    * `compose-configs-updated` by reading, so a read that emits would start the next read.
    */
   private async refreshComposeConfigs({ emit = true }: { emit?: boolean } = {}) {
-    if (!this.docker || !this.isConnected) return;
+    // Through ensureReady, so a refresh after an engine switch reads the new engine.
+    const docker = await this.getClient();
+    if (!docker || !this.isConnected) return;
 
     try {
-      const containers = await this.docker.listContainers({ all: true });
+      const containers = await docker.listContainers({ all: true });
       const composeConfigs = new Map<string, DockerComposeConfig>();
       const filesExist = await this.composeFilesExistByPath(containers);
 
@@ -241,7 +242,6 @@ class DockerService extends EventEmitter {
                 status: 'stopped',
                 services: [],
                 path: composePath,
-                lastUpdated: new Date().toISOString()
               });
             }
           } else {
@@ -293,7 +293,7 @@ class DockerService extends EventEmitter {
         this.emit('compose-configs-updated', configsArray);
       }
     } catch (error) {
-      console.error('Error refreshing compose configs:', error);
+      persistDebugLog('docker', 'compose configs refresh failed', serializeError(error));
     }
   }
 
@@ -377,8 +377,6 @@ class DockerService extends EventEmitter {
     if (errorServices.length > 0) return 'error';
     if (startingServices.length > 0) return 'starting';
     if (runningServices.length === services.length) return 'running';
-    if (runningServices.length === 0) return 'stopped';
-    
     return 'stopped';
   }
 
@@ -404,8 +402,8 @@ class DockerService extends EventEmitter {
     return Array.from(this.configCache.values());
   }
 
-  // Cleanup method
-  destroy() {
+  /** Drops the client, its event stream and timers. Listeners stay. */
+  private disconnect() {
     if (this.eventStream) {
       (this.eventStream as Readable).destroy();
       this.eventStream = null;
@@ -425,10 +423,12 @@ class DockerService extends EventEmitter {
       this.eventRefreshTimer = null;
     }
     this.isConnected = false;
-    
-    // Clear the event buffer
+    this.docker = null;
     this.eventBuffer = '';
-    
+  }
+
+  destroy() {
+    this.disconnect();
     this.removeAllListeners();
   }
 }

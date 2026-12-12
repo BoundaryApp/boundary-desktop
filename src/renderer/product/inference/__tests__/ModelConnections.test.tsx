@@ -182,6 +182,27 @@ describe('Model sources', () => {
     expect(onboardingApi.listEndpointModels).not.toHaveBeenCalled();
   });
 
+  it('shows the model-list error when OpenRouter connects but its models fail to load', async () => {
+    onboardingApi.getStatus.mockResolvedValue(localOnlyStatus);
+    onboardingApi.startOAuthPkce.mockResolvedValue({
+      success: true,
+      credentials: {
+        endpointUrl: 'https://openrouter.ai/api/v1',
+        apiKey: 'sk-or-test',
+        authScheme: 'bearer',
+        providerId: 'openrouter',
+      },
+    });
+    onboardingApi.listEndpointModels.mockResolvedValue({ success: false, models: [], error: 'HTTP 503: unavailable' });
+
+    render(<ModelConnections />);
+    fireEvent.click(await screen.findByText('Connect OpenRouter'));
+
+    expect(await screen.findByText('HTTP 503: unavailable')).toBeTruthy();
+    expect(screen.queryByText('No models available after connect.')).toBeNull();
+    expect(onboardingApi.saveLlmConnection).not.toHaveBeenCalled();
+  });
+
   it('shows a live local card beside OpenRouter’s connect', async () => {
     onboardingApi.getStatus.mockResolvedValue(localOnlyStatus);
 
@@ -221,7 +242,9 @@ describe('Model sources', () => {
 
     const headings = (await screen.findAllByRole('heading', { level: 3 })).map((h) => h.textContent);
     expect(headings.indexOf('Hugging Face')).toBeGreaterThan(headings.indexOf('OpenRouter'));
-    expect(screen.getByRole('button', { name: 'Paste a key' })).toBeTruthy();
+    expect(headings.indexOf('Venice')).toBeGreaterThan(headings.indexOf('Hugging Face'));
+    expect(headings.indexOf('NEAR AI Cloud')).toBeGreaterThan(headings.indexOf('Venice'));
+    expect(screen.getAllByRole('button', { name: 'Paste a key' })).toHaveLength(3);
   });
 
   it('shows a connected catalog provider with Make default while Local is the default', async () => {

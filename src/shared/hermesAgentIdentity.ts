@@ -1,4 +1,4 @@
-import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from './types/hermesChat';
+import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from './types/hermesAgentTypes';
 
 /**
  * The built-in agent's identity (ADR 0023 §8). Boundary names it here and nowhere else;

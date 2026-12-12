@@ -92,6 +92,24 @@ describe('WorkbenchThread live turn belongs to the open chat', () => {
   });
 });
 
+describe('WorkbenchThread chat attribute', () => {
+  beforeEach(installBridge);
+  afterEach(() => {
+    cleanup();
+    expect(bridge.unfaked).toEqual([]);
+  });
+
+  it('carries only the open chat id on the thread root, and follows a switch', async () => {
+    const { container, rerender } = render(<Harness sessionId="a" />);
+    const root = (): Element | null => container.querySelector('[data-chat]');
+    expect(root()?.getAttribute('data-chat')).toBe('a');
+    await act(async () => rerender(<Harness sessionId="b" />));
+    expect(root()?.getAttribute('data-chat')).toBe('b');
+    await act(async () => rerender(<Harness sessionId={null} />));
+    expect(root()).toBeNull();
+  });
+});
+
 describe('WorkbenchThread approvals', () => {
   beforeEach(installBridge);
   afterEach(() => {
@@ -163,7 +181,19 @@ describe('WorkbenchThread pending approvals (G07-5)', () => {
     expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
   });
 
-  it('replaces a replayed approval with the live request for the same approval', async () => {
+  it('drops the card and unlocks the composer when main clears the approval (Stop, withdrawn, socket gone)', async () => {
+    const { container } = render(<Harness sessionId="a" />);
+    await bridge.emit('hermes-chat:approval', approvalFor('a'));
+    expect(container.querySelector('textarea')!.getAttribute('placeholder')).toBe('Answer the approval to continue…');
+    await bridge.emit('hermes-chat:approval-cleared', { rpcRequestId: 'rpc-a' });
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+    expect(container.querySelector('textarea')!.getAttribute('placeholder')).not.toBe(
+      'Answer the approval to continue…'
+    );
+    expect(chat.respondApproval).not.toHaveBeenCalled();
+  });
+
+    it('replaces a replayed approval with the live request for the same approval', async () => {
     render(<Harness sessionId="a" />);
     await bridge.emit('hermes-chat:approval', { ...approvalFor('a'), rpcRequestId: 'pending:apr-a' });
     await bridge.emit('hermes-chat:approval', approvalFor('a'));
@@ -258,5 +288,55 @@ describe('WorkbenchThread @ chip', () => {
       fireEvent.click(option);
     });
     expect(input.value).toBe('ask @Scout ');
+  });
+});
+
+describe('WorkbenchThread clarify questions', () => {
+  beforeEach(installBridge);
+  afterEach(() => {
+    cleanup();
+    expect(bridge.unfaked).toEqual([]);
+  });
+
+  const questionFor = (sessionId: string) => ({
+    rpcRequestId: `srq-${sessionId}`,
+    sessionId,
+    questions: [
+      { qid: 'q0', question: 'Which email?', choices: ['me@example.com', 'work@example.com'], multiSelect: false },
+      { qid: 'q1', question: 'Anything else?', choices: [], multiSelect: false },
+    ],
+  });
+
+  it("shows only the open chat's question, locks the composer and sends the answers to main", async () => {
+    const { container } = render(<Harness sessionId="a" />);
+    await chat.clarify(questionFor('b'));
+    expect(screen.queryByText('Which email?')).toBeNull();
+
+    await chat.clarify(questionFor('a'));
+    expect(screen.getByText('Which email?')).toBeTruthy();
+    expect(container.querySelector('textarea')!.getAttribute('placeholder')).toBe(
+      'Answer the question above to continue…'
+    );
+
+    fireEvent.click(screen.getByRole('radio', { name: 'work@example.com' }));
+    fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+    fireEvent.change(screen.getByLabelText('Your answer'), { target: { value: 'No' } });
+    await act(async () => {
+      // The composer has its own Send; the card's says Send ↵.
+      fireEvent.click(screen.getByRole('button', { name: 'Send ↵' }));
+    });
+    expect(chat.respondClarifyRequest).toHaveBeenCalledWith({
+      rpcRequestId: 'srq-a',
+      answers: { q0: 'work@example.com', q1: 'No' },
+    });
+    expect(screen.queryByText('Which email?')).toBeNull();
+  });
+
+  it('drops the card when main withdraws the question', async () => {
+    render(<Harness sessionId="a" />);
+    await chat.clarify(questionFor('a'));
+    expect(screen.getByText('Which email?')).toBeTruthy();
+    await chat.clarifyCleared('srq-a');
+    expect(screen.queryByText('Which email?')).toBeNull();
   });
 });

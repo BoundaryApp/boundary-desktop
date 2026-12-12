@@ -97,6 +97,14 @@ describe('AddonInstallProgress', () => {
     expect(screen.queryByRole('button', { name: 'Restart when the task finishes' })).toBeNull();
   });
 
+  it('says why when the restart is refused', async () => {
+    const addons = stubAddons([listing({}, true)], { current: snapshot('restart', 'waiting') });
+    addons.restart.mockResolvedValueOnce({ success: false, error: 'Another add-on change is running.' });
+    render(<AddonInstallProgress id="twenty" onDone={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Restart assistant' }));
+    expect(await screen.findByText('Another add-on change is running.')).toBeTruthy();
+  });
+
   it('restart offers Restart when the task finishes while a task runs', async () => {
     const addons = stubAddons([listing({}, true)], {
       current: snapshot('restart', 'waiting'),
@@ -383,8 +391,10 @@ describe('AddonInstallProgress', () => {
 
     it('names the images another container kept, with no size', async () => {
       const done = removal('restart', 'done', { done: true });
-      done.steps.find((s) => s.id === 'delete-images')!.detail =
-        'Kept redis:7, postgres:16: another container uses them.';
+      Object.assign(done.steps.find((s) => s.id === 'delete-images')!, {
+        detail: 'Kept redis:7, postgres:16: another container uses them.',
+        kept: ['redis:7', 'postgres:16'],
+      });
       stubAddons([listing({}, false)], { current: done });
       render(<AddonInstallProgress id="twenty" onDone={() => undefined} />);
       await screen.findByText('Twenty is removed from this Mac');
@@ -392,6 +402,18 @@ describe('AddonInstallProgress', () => {
         screen.getByText(/Deleted its downloaded images except redis:7, postgres:16, which another container uses\./)
       ).toBeTruthy();
       expect(screen.queryByText(/about 1\.1 GB/)).toBeNull();
+    });
+
+    it('reads kept images from the step, not its sentence', async () => {
+      const done = removal('restart', 'done', { done: true });
+      Object.assign(done.steps.find((s) => s.id === 'delete-images')!, {
+        detail: 'Some other wording.',
+        kept: ['postgres:16'],
+      });
+      stubAddons([listing({}, false)], { current: done });
+      render(<AddonInstallProgress id="twenty" onDone={() => undefined} />);
+      await screen.findByText('Twenty is removed from this Mac');
+      expect(screen.getByText(/Deleted its downloaded images except postgres:16, which another container uses\./)).toBeTruthy();
     });
 
     it('gives no size when the images step reports something it does not recognise', async () => {

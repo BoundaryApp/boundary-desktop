@@ -16,7 +16,7 @@ import Hyperswarm from 'hyperswarm';
 import { CircleNetwork } from './circleNetwork';
 import type { SharedModelResponse } from './inferenceChannel';
 import { FolderRuntime, handleFolderRequest } from './folderRuntime';
-import { errorName } from './gatewayCommon';
+import { errorName } from './errorKind';
 import type {
   CirclesRequest,
   FolderReply,
@@ -27,7 +27,6 @@ import type {
 } from './networkMessages';
 import { reportFatalErrors } from './networkFatal';
 import { processHealth } from './processHealth';
-import { LinkConnectError, openListenerStream, type ListenerStream } from './stackLinkConnect';
 import type { LinkPort } from '../shared';
 import { createStackLinkMode } from './stackLinkMode';
 import { runUnorderedProbe } from './unorderedProbe';
@@ -339,7 +338,13 @@ async function runSharedCall(
     const net = circles;
     if (!net) throw new Error('Circles are not running.');
     const response = await start(net, abort.signal);
-    post({ type: 'shared-head', id, status: response.status, contentType: response.contentType });
+    post({
+      type: 'shared-head',
+      id,
+      status: response.status,
+      contentType: response.contentType,
+      ...(response.headers ? { headers: response.headers } : {}),
+    });
     try {
       for await (const chunk of response.body) post({ type: 'shared-chunk', id, data: chunk as Buffer });
       post({ type: 'shared-end', id });
@@ -350,61 +355,6 @@ async function runSharedCall(
     post({ type: 'shared-end', id, error: errorMessage(err) });
   } finally {
     sharedCalls.delete(id);
-  }
-}
-
-/** First bytes of a stream, as text, or what it had when it ended or `ms` passed. */
-function readBanner(stream: ListenerStream, bytes: number, ms: number): Promise<string> {
-  return new Promise((resolve) => {
-    const chunks: Buffer[] = [];
-    let length = 0;
-    const done = () => {
-      clearTimeout(timer);
-      stream.off('data', onData);
-      stream.off('close', done);
-      resolve(Buffer.concat(chunks).subarray(0, bytes).toString('utf8'));
-    };
-    const onData = (chunk: Buffer) => {
-      chunks.push(chunk);
-      length += chunk.length;
-      if (length >= bytes) done();
-    };
-    const timer = setTimeout(done, ms);
-    stream.on('data', onData);
-    stream.on('close', done);
-  });
-}
-
-const SPIKE_CONNECT_MS = 60_000;
-
-/** The stack link spike: one stream to the listener, the server's first bytes, then exit. */
-async function runStackLinkSpike(message: Extract<MainToNetwork, { type: 'stack-link-spike' }>): Promise<void> {
-  const keys = HyperDHT.keyPair(Buffer.from(message.seed, 'hex'));
-  const clientKey = keys.publicKey.toString('hex').slice(0, 8);
-  const dht = new HyperDHT();
-  // This process opens no store, so only the DHT's addons are expected.
-  const addons = loadedAddons();
-  post({ type: 'addons', loaded: addons.names, missing: ['sodium-native', 'udx-native'].filter((name) => !addons.names.includes(name)) });
-  const started = Date.now();
-  try {
-    const stream = await openListenerStream(dht, Buffer.from(message.listenerKey, 'hex'), keys, SPIKE_CONNECT_MS);
-    const ms = Date.now() - started;
-    // A stream error ends the read through `close`; without a listener it would throw.
-    stream.on('error', () => {});
-    const banner = await readBanner(stream, 32, 10_000);
-    stream.destroy();
-    post({ type: 'stack-link-spike-done', ok: true, ms, banner, rssMb: processHealth().rssMb, clientKey });
-  } catch (err) {
-    post({
-      type: 'stack-link-spike-done',
-      ok: false,
-      code: err instanceof LinkConnectError ? err.code : 'UNKNOWN',
-      ms: Date.now() - started,
-      clientKey,
-    });
-  } finally {
-    await dht.destroy({ force: true }).catch(() => {});
-    setImmediate(() => process.exit(0));
   }
 }
 
@@ -494,9 +444,6 @@ port.on('message', (event: { data: MainToNetwork; ports?: unknown[] }) => {
       return;
     case 'record-apps':
       circles?.setRecordApps(message.apps);
-      return;
-    case 'stack-link-spike':
-      void runStackLinkSpike(message);
       return;
     case 'stack-link-stop':
       // A process forked only for stack links has nothing else to do; leave once the DHT is closed.

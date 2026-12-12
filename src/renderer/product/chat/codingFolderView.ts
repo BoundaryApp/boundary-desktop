@@ -1,5 +1,6 @@
 import type { CodingGrantRow } from '../../../shared/types/codingFolders';
-import type { HermesProjectRecord, HermesSourceRow } from '../../../shared/types/hermesChat';
+import type { HermesProjectRecord, HermesSourceRow } from '../../../shared/types/hermesProjectTypes';
+import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 
 /**
  * How a Folders row reads in the Project tab (ADR 0028 §1). One pill word plus a line that
@@ -54,8 +55,11 @@ export function folderRowView(
     grants: readonly CodingGrantRow[];
     pending: Readonly<Record<string, CodingPending>>;
     managed: boolean;
+    /** The built-in agent's display name; the fallback name when left out. */
+    agentName?: string;
   }
 ): FolderRowView {
+  const agent = options.agentName ?? builtinAgentName();
   const key = folderKey(row.hostPath);
   const pending = options.pending[key];
   const grant = grantFor(row.hostPath, options.grants);
@@ -83,14 +87,14 @@ export function folderRowView(
       return {
         ...base,
         pill: { label: 'Coding', tone: 'code' },
-        who: 'Hermes and the coding agent can edit',
+        who: `${agent} and the coding agent can edit`,
         coding: true,
       };
     }
     const canAllowCoding = options.managed && project.kind === 'host-folder';
     return {
       ...base,
-      who: canAllowCoding ? 'Hermes can edit · coding agent can’t' : 'Hermes can edit',
+      who: canAllowCoding ? `${agent} can edit · coding agent can’t` : `${agent} can edit`,
       canAllowCoding,
     };
   }
@@ -110,8 +114,8 @@ export function folderRowView(
       ...base,
       pill: { label: 'Coding', tone: 'code' },
       who: grant.hermesPending
-        ? 'Coding agent can edit · Hermes after its next restart'
-        : 'Hermes and the coding agent can edit',
+        ? `Coding agent can edit · ${agent} after its next restart`
+        : `${agent} and the coding agent can edit`,
       coding: true,
       hermesPending: grant.hermesPending,
     };
@@ -121,7 +125,7 @@ export function folderRowView(
       return {
         ...base,
         pill: { label: 'Read-only', tone: 'ok' },
-        who: 'Hermes can read',
+        who: `${agent} can read`,
       };
     case 'writable':
       return {
@@ -136,7 +140,7 @@ export function folderRowView(
         who: 'Saved, not visible to agents yet',
       };
     case 'hub':
-      return { ...base, who: 'Hermes can edit' };
+      return { ...base, who: `${agent} can edit` };
   }
 }
 

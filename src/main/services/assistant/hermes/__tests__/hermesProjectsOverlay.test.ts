@@ -7,10 +7,13 @@ import {
   buildHermesProjectsOverlayYaml,
   containerPathForSlug,
   ensureProjectMountPoints,
+  folderProjectContainerPath,
+  rewriteHermesProjectsOverlay,
+  isLibraryContainerPath,
   slugifyProjectName,
   uniqueProjectSlug,
 } from '../hermesProjectsOverlay';
-import type { HermesProjectRecord } from '../../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 import { localStackFiles } from '../../../stackHost/localStackHost';
 import { mapUsageSnapshot } from '../hermesUsageMap';
 
@@ -27,6 +30,34 @@ function project(
     ...partial,
   };
 }
+
+describe('folderProjectContainerPath (ADR 0080 §1)', () => {
+  it('binds a folder project at its own path', () => {
+    expect(folderProjectContainerPath('/Users/a/site', 'site', 'darwin')).toBe('/Users/a/site');
+    expect(folderProjectContainerPath('/home/a/x', 'x', 'linux')).toBe('/home/a/x');
+    expect(folderProjectContainerPath('C:\\Users\\a\\site', 'site', 'win32')).toBe('/mnt/c/Users/a/site');
+  });
+
+  it('keeps the library path for a path the containers already use', () => {
+    for (const p of ['/opt/work', '/tmp/x', '/var/www', '/usr/src/app', '/data/x', '/app', '/bootstrap/x', '/root/x', '/'])
+      expect(folderProjectContainerPath(p, 'x', 'linux')).toBe('/opt/projects/x');
+    expect(folderProjectContainerPath('/optional/x', 'x', 'linux')).toBe('/optional/x');
+  });
+
+  it("keeps the library path for the container users' homes and a folder that holds one", () => {
+    for (const p of ['/home/hermes', '/home/hermes/site', '/home/hermeswebui', '/home/hermeswebui/x', '/home', '/home/'])
+      expect(folderProjectContainerPath(p, 'x', 'linux')).toBe('/opt/projects/x');
+    expect(folderProjectContainerPath('/home/hermes-site', 'x', 'linux')).toBe('/home/hermes-site');
+    expect(folderProjectContainerPath('/home/a/x', 'x', 'linux')).toBe('/home/a/x');
+  });
+
+  it('isLibraryContainerPath is true only for one folder under /opt/projects', () => {
+    expect(isLibraryContainerPath('/opt/projects/x')).toBe(true);
+    expect(isLibraryContainerPath('/opt/projects/x/y')).toBe(false);
+    expect(isLibraryContainerPath('/opt/projects/..')).toBe(false);
+    expect(isLibraryContainerPath('/Users/a/x')).toBe(false);
+  });
+});
 
 describe('hermesProjectsOverlay', () => {
   it('slugifies project names', () => {
@@ -88,6 +119,24 @@ describe('hermesProjectsOverlay', () => {
     expect(doc.services['hermes-webui'].volumes).toEqual([
       '/Users/me/Documents/Job Search:/opt/projects/job-search',
     ]);
+  });
+
+  it('drops a context root bind at a project path, keeping the read-write one (ADR 0080 §5)', () => {
+    const own = jobSearch();
+    own.containerPath = own.hostPath;
+    const doc = load(buildHermesProjectsOverlayYaml([own], [own.hostPath])) as Overlay;
+    expect(doc.services['hermes-worker'].volumes).toEqual([
+      '/Users/me/Documents/Job Search:/Users/me/Documents/Job Search',
+    ]);
+  });
+
+  it('makes no placeholder for a project outside the library', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mounts-'));
+    const own = jobSearch();
+    own.containerPath = own.hostPath;
+    await ensureProjectMountPoints([own], localStackFiles({ stackRoot: root, userContentRoot: () => root }));
+    expect(fs.existsSync(path.join(root, 'projects'))).toBe(false);
+    fs.rmSync(root, { recursive: true, force: true });
   });
 
   it('writes an empty services map with nothing to bind', () => {
@@ -215,6 +264,30 @@ describe('hermesProjectsOverlay', () => {
       ]);
     });
 
+    it('gives a project at its own path that is also a coding root one read-write bind (ADR 0080 §5)', () => {
+      const own = jobSearch();
+      own.containerPath = own.hostPath;
+      const doc = load(buildHermesProjectsOverlayYaml([own], [], coding)) as Overlay;
+      // The project's bind keeps its place at the front.
+      expect(doc.services['hermes-worker'].volumes).toEqual([expected[1], expected[0], expected[2]]);
+      expect(doc.services.hermes.volumes).toEqual([
+        '/Users/me/Documents/Job Search:/Users/me/Documents/Job Search:ro',
+      ]);
+      expect(doc.services['hermes-webui'].volumes).toEqual([
+        '/Users/me/Documents/Job Search:/Users/me/Documents/Job Search',
+      ]);
+    });
+
+    it('keeps a project folder’s .env visible to the agent in the worker, as before the move', () => {
+      const own = jobSearch();
+      own.containerPath = own.hostPath;
+      const env = '/Users/me/Documents/Job Search/.env';
+      const withEnv = { ...coding, shadows: [...coding.shadows, env] };
+      const doc = load(buildHermesProjectsOverlayYaml([own], [], withEnv)) as Overlay;
+      expect(doc.services['hermes-worker'].volumes.some((line) => line.endsWith(`:${env}:ro`))).toBe(false);
+      expect(doc.services.opencode.volumes.some((line) => line.endsWith(`:${env}:ro`))).toBe(true);
+    });
+
     describe('stack checkout data masks (CR 0040 stack reply)', () => {
       const source = '/Users/me/Library/Application Support/Boundary/assistant-stack/coding/empty-dir';
       const masks = {
@@ -313,5 +386,14 @@ describe('mapUsageSnapshot', () => {
     expect(snap.contextMax).toBe(32000);
     expect(snap.contextPercent).toBe(58.8);
     expect(snap.contextEstimated).toBe(true);
+  });
+});
+
+describe('rewriteHermesProjectsOverlay (ADR 0080 §8)', () => {
+  it('says whether the overlay on disk changed, so a running stack gets recreated', async () => {
+    const own = project({ id: 'm', name: 'Moved', slug: 'moved', hostPath: '/Users/me/moved' });
+    await rewriteHermesProjectsOverlay([own]);
+    expect(await rewriteHermesProjectsOverlay([own])).toEqual({ changed: false });
+    expect(await rewriteHermesProjectsOverlay([{ ...own, containerPath: own.hostPath }])).toEqual({ changed: true });
   });
 });

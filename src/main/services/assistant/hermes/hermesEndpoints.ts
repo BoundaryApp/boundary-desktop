@@ -1,5 +1,6 @@
 import { getStackEndpoints, getStackFiles } from '../../stackHost/activeStack';
 import { readStackEnv } from '../stackEnv';
+import { hermesProfileEnvRel } from './hermesProfilePaths';
 
 export interface HermesDashboardCredentials {
   username: string;
@@ -45,7 +46,7 @@ export async function resolveDashboardHandoffSecret(): Promise<string | null> {
 
 /** Files that may hold the api-server profile's key, as `[location, path]`, first match wins. */
 const API_SERVER_ENV_FILES = [
-  ['data', 'hermes/profiles/api-server/.env'],
+  ['data', hermesProfileEnvRel('api-server')],
   ['stack', 'compose/hermes/api-server.env'],
 ] as const;
 

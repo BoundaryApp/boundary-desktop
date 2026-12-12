@@ -14,6 +14,8 @@ const quiet = (hostTools: HostToolsState | null) =>
     chatApprovals: [],
     credentialRequest: null,
     credentialRequests: [],
+    clarifyRequest: null,
+    chatClarifyRequests: [],
     savedLogin: null,
     hostApprovals: { approval: null },
     codingAccess: { request: null },
@@ -92,5 +94,46 @@ describe('ThreadInterrupts in the desktop panel (ADR 0058 §14)', () => {
     } as unknown as ChatInterrupts;
     render(<ThreadInterrupts interrupts={approval} projects={[]} onFollowUp={vi.fn()} onOpenInWindow={vi.fn()} />);
     expect(screen.queryByRole('button', { name: 'Answer in Boundary’s window' })).toBeNull();
+  });
+});
+
+describe('ThreadInterrupts skill writes (CR 0055)', () => {
+  afterEach(() => cleanup());
+
+  const skillWrite = {
+    pendingId: 'ab12cd34',
+    sessionId: 's-1',
+    requestId: 'r-1',
+    readWeb: false,
+    unreadableOps: 0,
+    stagedAt: 1,
+    ops: [{ action: 'create', name: 'tidy-desk', content: '---\nname: tidy-desk\n---\nbody' }],
+  };
+
+  it('shows the card when a staged write waits and nothing more urgent does', () => {
+    const respondSkillWrite = vi.fn();
+    const interrupts = {
+      ...quiet(null),
+      skillWrite,
+      chatSkillWrites: [skillWrite],
+      respondSkillWrite,
+    } as unknown as ChatInterrupts;
+    render(<ThreadInterrupts interrupts={interrupts} projects={[]} onFollowUp={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(respondSkillWrite).toHaveBeenCalledWith('approve');
+  });
+
+  it('says how to use a saved skill', () => {
+    const interrupts = { ...quiet(null), skillWriteNote: { kind: 'saved', name: 'tidy-desk' } } as unknown as ChatInterrupts;
+    render(<ThreadInterrupts interrupts={interrupts} projects={[]} onFollowUp={vi.fn()} />);
+    expect(screen.getByRole('status').textContent).toBe('Saved tidy-desk. Type /tidy-desk in a new chat to use it.×');
+  });
+
+  it('says plainly when Hermes no longer held the write', () => {
+    const interrupts = { ...quiet(null), skillWriteNote: { kind: 'gone' } } as unknown as ChatInterrupts;
+    render(<ThreadInterrupts interrupts={interrupts} projects={[]} onFollowUp={vi.fn()} />);
+    expect(screen.getByRole('status').textContent).toBe(
+      'That skill write is no longer waiting in Hermes, so there was nothing to save or discard.×'
+    );
   });
 });

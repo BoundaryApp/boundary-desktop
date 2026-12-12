@@ -1,9 +1,10 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback } from 'react';
+import { createValueStore } from '../../lib/valueStore';
 import type {
   HermesProjectRecord,
   HermesProjectSourcesInspect,
   HermesSourceRow,
-} from '../../../shared/types/hermesChat';
+} from '../../../shared/types/hermesProjectTypes';
 import { folderRowView } from './codingFolderView';
 import { useCodingFolders, type CodingFoldersState } from './codingFoldersStore';
 
@@ -56,13 +57,7 @@ export function projectSourceWarnings(
 
 // **Keep** on the Writable banner lasts until the project or a folder's visibility changes. It
 // lives outside the tab so closing the inspector doesn't bring the banner (and the dot) back.
-let keptKey: string | null = null;
-const listeners = new Set<() => void>();
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-};
-const getKeptKey = () => keptKey;
+const keptKey = createValueStore<string | null>(null);
 
 function keepKey(inspect: HermesProjectSourcesInspect | null): string | null {
   if (!inspect) return null;
@@ -70,7 +65,7 @@ function keepKey(inspect: HermesProjectSourcesInspect | null): string | null {
 }
 
 export function resetKeptWritableForTests(): void {
-  keptKey = null;
+  keptKey.reset();
 }
 
 /** The Project tab's banners for `project`, and **Keep** for the Writable one. */
@@ -79,12 +74,9 @@ export function useProjectSourceWarnings(
   inspect: HermesProjectSourcesInspect | null
 ): ProjectSourceWarnings & { keepWritable: () => void } {
   const coding = useCodingFolders();
-  const kept = useSyncExternalStore(subscribe, getKeptKey, getKeptKey);
+  const kept = keptKey.use();
   const key = keepKey(inspect);
-  const keepWritable = useCallback(() => {
-    keptKey = key;
-    listeners.forEach((listener) => listener());
-  }, [key]);
+  const keepWritable = useCallback(() => keptKey.set(key), [key]);
   return {
     ...projectSourceWarnings(project, inspect, coding, key !== null && kept === key),
     keepWritable,

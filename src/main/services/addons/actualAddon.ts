@@ -6,17 +6,28 @@ import type {
   ActualConnectInput,
   ActualConnectResult,
   ActualOverview,
-  ActualScriptFailure,
+  AddonScriptResult,
   ActualServerBudget,
   ActualServerInput,
 } from '../../../shared/types/addons';
-import { isActualFailure } from '../../../shared/types/addons';
+import { isAddonScriptFailure } from '../../../shared/types/addons';
 import { ADDON_SLUG } from '../../../shared/utils/slug';
 import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
-import { flagOn, outcomeText, readStackFile, scriptFailure, type AddonScript, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
+import {
+  ADDON_ENABLE_TIMEOUT_MS,
+  findListEntry,
+  flagOn,
+  outcomeText,
+  readStackFile,
+  scriptFailure,
+  type AddonScript,
+  type AddonScriptLine,
+  type AddonScriptOutcome,
+  type PlainOutcome,
+} from './addonScript';
 import { isRecord } from '../../../shared/utils/isRecord';
-import { ADDON_ENABLE_TIMEOUT_MS } from './addonInstaller';
+import { SHARE_WRITE_BIND } from './addonInstances';
 
 // Actual Budget's connected budgets (spec decisions 18–25, CR 0026). The stack keeps everything:
 // `addon.sh connect actual` stores the session token, `instances/<slug>.json` holds the
@@ -24,12 +35,9 @@ import { ADDON_ENABLE_TIMEOUT_MS } from './addonInstaller';
 // neither the password nor the token; they pass from the sheet through main to the script's
 // stdin and are dropped.
 
-/**
- * The `bind` connect stores for Make changes, the same map `budget.sh access S write` writes:
- * the owner's profile and `browser` get the write server, `api-server` stays read-only (decision
- * 21). Look things up sends no `bind`, which the stack reads as `ro` on every profile.
- */
-const WRITE_BIND = { default: 'rw', browser: 'rw', 'api-server': 'ro' } as const;
+// Make changes stores `SHARE_WRITE_BIND`, the same map `budget.sh access S write` writes: the
+// owner's profile and `browser` get the write server, `api-server` stays read-only (decision 21).
+// Look things up sends no `bind`, which the stack reads as `ro` on every profile.
 const ACTUAL_DEFAULT_PORT = 5006;
 
 const STATES: readonly ActualBudgetState[] = [
@@ -45,7 +53,36 @@ const STATES: readonly ActualBudgetState[] = [
 const BUDGETS_TIMEOUT_MS = 120_000;
 const CONNECT_TIMEOUT_MS = 300_000;
 const STATUS_TIMEOUT_MS = 600_000;
-/** The first `enable` builds `actual-mcp` from the stack's tree. */
+const CONFIGURE_TIMEOUT_MS = 120_000;
+const LIST_TIMEOUT_MS = 60_000;
+
+/**
+ * One level's loopback listener as `addon.sh list --json` reports it in `hostPorts` (stack
+ * v0.3.20): the host port compose publishes, and the token file's absolute path, which Boundary
+ * doesn't read. Either is null when the stack has none.
+ */
+interface ActualHostPort {
+  port: number | null;
+  tokenFile: string | null;
+}
+
+/** `hostPorts` for both servers, or null while the listeners are off. */
+type ActualHostPorts = Record<'ro' | 'rw', ActualHostPort>;
+
+function parseHostPort(value: unknown): ActualHostPort | null {
+  if (!isRecord(value)) return null;
+  const port = Number.isInteger(value.port) ? (value.port as number) : null;
+  return { port, tokenFile: typeof value.tokenFile === 'string' && value.tokenFile ? value.tokenFile : null };
+}
+
+/** Actual's `hostPorts` in `list --json` stdout; null when it is missing, null or malformed. */
+function parseHostPorts(listStdout: string): ActualHostPorts | null {
+  const hostPorts = findListEntry(listStdout, 'actual')?.hostPorts;
+  if (!isRecord(hostPorts)) return null;
+  const ro = parseHostPort(hostPorts.ro);
+  const rw = parseHostPort(hostPorts.rw);
+  return ro && rw ? { ro, rw } : null;
+}
 
 /** The stack tree can run Actual as an add-on: `addon.sh`, and a manifest with the init and connect hooks. */
 export async function actualAvailable(files: StackFiles): Promise<boolean> {
@@ -63,6 +100,8 @@ export async function actualAvailable(files: StackFiles): Promise<boolean> {
 export interface ActualFlags {
   enabled: boolean;
   local: boolean;
+  /** `ACTUAL_HOST_PORTS_ENABLED`: the loopback listeners for sharing (stack v0.3.20). */
+  hostPorts: boolean;
   port: number;
 }
 
@@ -73,6 +112,7 @@ export async function readActualFlags(files: StackFiles): Promise<ActualFlags> {
   return {
     enabled: flagOn(env.ACTUAL_MCP_ENABLED),
     local: flagOn(env.ACTUAL_LOCAL_ENABLED),
+    hostPorts: flagOn(env.ACTUAL_HOST_PORTS_ENABLED),
     port: Number.isInteger(port) && port > 0 && port < 65536 ? port : ACTUAL_DEFAULT_PORT,
   };
 }
@@ -104,6 +144,8 @@ export async function readActualRows(files: StackFiles): Promise<Omit<ActualBudg
     } catch {
       continue;
     }
+    // A budget a Circle shares with this user is stored with its endpoint; it is never one of theirs.
+    if (typeof row.endpoint === 'string') continue;
     const server = typeof row.server === 'string' ? row.server : '';
     rows.push({
       slug,
@@ -202,6 +244,8 @@ export interface ActualServiceDeps {
     args: string[],
     options?: { input?: Record<string, unknown>; timeoutMs?: number; onLine?: (line: AddonScriptLine) => void }
   ): Promise<AddonScriptOutcome>;
+  /** Runs a stack script whose output isn't phase lines: `addon.sh configure` and `list --json`. */
+  runPlain(script: AddonScript, args: string[], options?: { input?: Record<string, unknown>; timeoutMs?: number }): Promise<PlainOutcome>;
   /** The add-on lock every install, removal and connect shares. */
   exclusive<T>(work: () => Promise<T>): Promise<T>;
   /** Metadata only: never a credential, a budget name or a sync id. */
@@ -218,12 +262,32 @@ export interface ActualService {
   connect(input: ActualConnectInput): Promise<ActualConnectResult>;
   /** `connect` for a caller that already holds the lock (the install's first budget). */
   connectUnlocked(input: ActualConnectInput): Promise<ActualConnectResult>;
-  disconnect(slug: string): Promise<{ ok: true } | ActualScriptFailure>;
+  disconnect(slug: string): Promise<AddonScriptResult>;
   /** `disconnect` for a caller that already holds the lock (removal). */
-  disconnectUnlocked(slug: string): Promise<{ ok: true } | ActualScriptFailure>;
-  setAccess(slug: string, access: ActualAccess): Promise<{ ok: true; mcp: string[] } | ActualScriptFailure>;
+  disconnectUnlocked(slug: string): Promise<AddonScriptResult>;
+  setAccess(slug: string, access: ActualAccess): Promise<AddonScriptResult<{ mcp: string[] }>>;
+  /**
+   * Turns the token-checked loopback listeners on or off (stack v0.3.20, `budget-share`):
+   * `configure actual` with `host_ports`, then `enable actual`, under the add-on lock. The
+   * `enable` is needed both ways: it writes the tokens and ports and starts the listeners, and
+   * after turning off it stops them, which `configure` alone doesn't. Resolves with `hostPorts`
+   * as `list --json` reports it afterwards.
+   */
+  setHostPorts(on: boolean): Promise<AddonScriptResult<{ hostPorts: ActualHostPorts | null }>>;
   /** `addon.sh enable actual --json`, under the caller's lock. */
   enable(options?: { reinit?: boolean; onLine?: (line: AddonScriptLine) => void }): Promise<AddonScriptOutcome>;
+}
+
+/**
+ * The rows of a `budget.sh status --json` or `budgets --json` reply. Stack 0.3.21 prints one done
+ * line holding them (`{"phase":"done","instances":[{"slug","access","state"}]}`,
+ * `{"phase":"done","budgets":[{"sync_id","name","encrypted"}]}`); older stacks printed one
+ * `{"phase":"budget",...}` line per row before a bare done line.
+ */
+function doneRows(done: Record<string, unknown>, key: 'instances' | 'budgets', lines: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+  const rows = done[key];
+  if (Array.isArray(rows)) return rows.filter(isRecord);
+  return lines.filter((line) => line.phase === 'budget');
 }
 
 export function createActualService(deps: ActualServiceDeps): ActualService {
@@ -255,7 +319,7 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
     return outcome;
   };
 
-  const disconnectUnlocked = async (slug: string): Promise<{ ok: true } | ActualScriptFailure> => {
+  const disconnectUnlocked = async (slug: string): Promise<AddonScriptResult> => {
     const outcome = await deps.run('addon.sh', ['disconnect', 'actual', '--instance', slug, '--json'], {
       timeoutMs: CONNECT_TIMEOUT_MS,
     });
@@ -274,13 +338,13 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
     if (input.replace) {
       // The stack's connect has no --force (gap 1): remove the old one first.
       const removed = await disconnectUnlocked(input.slug);
-      if (isActualFailure(removed) && removed.error !== 'not_found') return removed;
+      if (isAddonScriptFailure(removed) && removed.error !== 'not_found') return removed;
     }
     const stdin: Record<string, unknown> = {
       ...serverInput(input),
       sync_id: input.syncId,
     };
-    if (input.access === 'write') stdin.bind = WRITE_BIND;
+    if (input.access === 'write') stdin.bind = SHARE_WRITE_BIND;
     if (input.encryptionPassword) stdin.encryption_password = input.encryptionPassword;
     const outcome = await deps.run('addon.sh', ['connect', 'actual', '--instance', input.slug, '--json'], {
       input: stdin,
@@ -307,8 +371,8 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
       const outcome = await deps.run('budget.sh', ['status', '--json'], { timeoutMs: STATUS_TIMEOUT_MS });
       if (outcome.kind === 'done') {
         states.clear();
-        for (const line of outcome.lines) {
-          if (line.phase !== 'budget' || typeof line.slug !== 'string') continue;
+        for (const line of doneRows(outcome.done, 'instances', outcome.lines)) {
+          if (typeof line.slug !== 'string') continue;
           const state = STATES.includes(line.state as ActualBudgetState) ? (line.state as ActualBudgetState) : 'unknown';
           states.set(line.slug, state);
         }
@@ -332,8 +396,8 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
       deps.log('budgets', { local: input.server === 'local', outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });
       if (outcome.kind !== 'done') return failure(outcome);
       const budgets: ActualServerBudget[] = [];
-      for (const line of outcome.lines) {
-        if (line.phase !== 'budget' || typeof line.sync_id !== 'string' || !line.sync_id) continue;
+      for (const line of doneRows(outcome.done, 'budgets', outcome.lines)) {
+        if (typeof line.sync_id !== 'string' || !line.sync_id) continue;
         budgets.push({
           syncId: line.sync_id,
           name: typeof line.name === 'string' ? line.name : line.sync_id,
@@ -356,6 +420,28 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
         if (outcome.kind !== 'done') return failure(outcome);
         const mcp = Array.isArray(outcome.done.mcp) ? outcome.done.mcp.filter((n): n is string => typeof n === 'string') : [];
         return { ok: true as const, mcp };
+      }),
+
+    setHostPorts: (on) =>
+      deps.exclusive(async () => {
+        const configured = await deps.runPlain('addon.sh', ['configure', 'actual'], {
+          input: { host_ports: on },
+          timeoutMs: CONFIGURE_TIMEOUT_MS,
+        });
+        deps.log('host ports', { on, configure: configured.code });
+        if (configured.code !== 0) {
+          const last = configured.stderrTail.at(-1);
+          return { ok: false as const, error: 'command_failed', message: `addon.sh configure actual exited with code ${configured.code}${last ? `: ${last}` : ''}` };
+        }
+        const enabled = await enable();
+        if (enabled.kind !== 'done') return failure(enabled);
+        const listed = await deps.runPlain('addon.sh', ['list', '--json'], { timeoutMs: LIST_TIMEOUT_MS });
+        if (listed.code !== 0) {
+          return { ok: false as const, error: 'command_failed', message: `addon.sh list exited with code ${listed.code}` };
+        }
+        const hostPorts = parseHostPorts(listed.stdout);
+        deps.log('host ports listed', { on, listed: hostPorts !== null });
+        return { ok: true as const, hostPorts };
       }),
 
     enable,

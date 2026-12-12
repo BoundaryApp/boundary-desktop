@@ -11,13 +11,15 @@ import { persistDebugLog } from '../../persistDebugLog';
 import { broadcast } from '../windows';
 import { getLocalStackPaths, reloadHermesForAddons } from '../assistant/AssistantStackService';
 import { getStackEndpoints, getStackFiles, stackFilesAt } from '../stackHost/activeStack';
+import type { StackFiles } from '../stackHost/types';
 import { tryResolveAssistantRoot } from '../assistant/resolveAssistantRoot';
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
 import { runningWork } from '../runningWork';
 import { availableAddons } from './addonCatalog';
 import { installedAddonsAt } from './addonComposeState';
 import { checkAddonFit } from './addonFitCheck';
-import { getAddonInstaller, runExclusive } from './addonInstaller';
+import { getAddonInstaller } from './addonInstaller';
+import { runExclusive } from './addonLock';
 import { applyPendingChanges, onPendingChanges, pendingChanges } from './pendingRestart';
 import { copyOwnerPassword, twentyLoginLink, twentyPort } from './twentySignIn';
 import { electronSecretClipboard } from './secretClipboard';
@@ -26,16 +28,29 @@ import { ADDON_SLUG } from '../../../shared/utils/slug';
 import { actualConnectInput, actualServerInput } from './actualAddon';
 import { probeActualSignIn } from './actualSignInMethod';
 import { actualOpenTarget, copyActualServerPassword, getActualService } from './actualRuntime';
+import { instanceAccessChanged } from './accessChanges';
 import { bitwardenConnectInput } from './bitwardenAddon';
 import { getBitwardenService, registerBitwardenStackHooks } from './bitwardenRuntime';
 import { isEmailSlug } from '../../../shared/emailAccount';
 import { emailAccountInput, emailSettingsInput } from './emailAddon';
 import { getEmailService } from './emailRuntime';
-import { copyVikunjaPassword, vikunjaAccount, vikunjaDataLeft } from './vikunjaAddon';
-import { getVikunjaService } from './vikunjaRuntime';
+import {
+  copyVikunjaPassword,
+  readVikunjaInstances,
+  vikunjaAccount,
+  vikunjaDataLeft,
+  vikunjaInstancesSupported,
+  vikunjaRemoteOnly,
+} from './vikunjaAddon';
+import { getVikunjaInstanceDeps, getVikunjaService, registerVikunjaStackHooks } from './vikunjaRuntime';
+import { connectVikunjaInstance, disconnectVikunjaInstance, vikunjaConnectInput, vikunjaOpenTarget } from './vikunjaInstances';
+import { vikunjaStoreView } from '../../../shared/vikunjaStores';
+import { readAddonEntryName } from './addonShare';
 import { n8nDataLeft } from './builtinAddons';
 import { cliOnStack, runPlainOnStack } from './stackScripts';
 import { BOUNDARY_ASSISTANT_PROJECT_NAME } from '../../../shared/assistantStackConstants';
+import type { IpcResult } from '../../../shared/ipc/result';
+import { errorText } from '../../../shared/utils/errorText';
 
 /**
  * Logs each listing with metadata only (root, mode, ids, timing), so a missing Add-ons section
@@ -59,7 +74,7 @@ async function listAddons(): Promise<AddonListing[]> {
     });
     return listings;
   } catch (error) {
-    log('list failed', { error: error instanceof Error ? error.message : String(error) });
+    log('list failed', { error: errorText(error) });
     throw error;
   }
 }
@@ -68,7 +83,7 @@ async function inspectVolume(volume: string): Promise<void> {
   await cliOnStack(['volume', 'inspect', volume], { timeoutMs: 15_000 });
 }
 
-async function readListings(root: string, localStack: boolean): Promise<AddonListing[]> {
+export async function readListings(root: string, localStack: boolean): Promise<AddonListing[]> {
   // Actual and Bitwarden record themselves in the stack's .env, not Boundary's store.
   const files = stackFilesAt(root);
   const installed = await installedAddonsAt(root, files);
@@ -80,7 +95,11 @@ async function readListings(root: string, localStack: boolean): Promise<AddonLis
       const { fit, facts, leftover, stopped } = await checkAddonFit(entry);
       const dataLeft =
         entry.id === 'vikunja'
-          ? { dataLeft: await vikunjaDataLeft(files, root) }
+          ? {
+              dataLeft: await vikunjaDataLeft(files, root),
+              remoteOnly: await vikunjaRemoteOnly(files),
+              listStores: await vikunjaInstancesSupported(files),
+            }
           : // A local stack's volume belongs to its own project; there is no Remove there anyway.
             entry.id === 'n8n' && !localStack && !installed.includes('n8n')
             ? { dataLeft: await n8nDataLeft(inspectVolume, BOUNDARY_ASSISTANT_PROJECT_NAME) }
@@ -106,7 +125,7 @@ const NO_OWNER_LOGIN = 'This stack has no saved Twenty owner login.';
  * and returns Electron's error text, and that text can include the URL. The renderer gets a fixed
  * message on failure and the link never leaves main.
  */
-async function openTwenty(): Promise<{ success: boolean; error?: string; warning?: string }> {
+async function openTwenty(): Promise<IpcResult<{ warning?: string }>> {
   const files = getStackFiles();
   const { url, signedIn, warning, reason } = await twentyLoginLink({
     // stdout is only the link and stderr names the owner, so neither is logged.
@@ -142,6 +161,15 @@ function removeOptions(opts: unknown): { deleteImages: boolean } {
 function knownSlug(slug: unknown): string {
   if (typeof slug === 'string' && ADDON_SLUG.test(slug)) return slug;
   throw new Error(`crm-${String(slug)} is not a workspace name.`);
+}
+
+/** A hosted owner's sign-in from the renderer: two non-empty strings. */
+function ownerLogin(owner: unknown): { email: string; password: string } {
+  const o = (owner ?? {}) as Record<string, unknown>;
+  if (typeof o.email !== 'string' || !o.email.trim() || typeof o.password !== 'string' || !o.password) {
+    throw new Error('Enter the owner’s email and password.');
+  }
+  return { email: o.email.trim(), password: o.password };
 }
 
 function knownAccess(access: unknown): TwentyAccess {
@@ -190,6 +218,13 @@ function emailMailboxes(value: unknown): string[] {
   return value as string[];
 }
 
+const VIKUNJA_OPEN_FAILED = 'Couldn’t open that list store.';
+
+function vikunjaSlug(slug: unknown): string {
+  if (typeof slug === 'string' && ADDON_SLUG.test(slug)) return slug;
+  throw new Error('That isn’t a list store name.');
+}
+
 const NO_VIKUNJA_LOGIN = 'This stack has no saved Todo lists login. Turn Todo lists on first.';
 const NO_SERVER_PASSWORD = 'This stack has no stored password for this Mac’s Actual server.';
 const ACTUAL_OPEN_FAILED = 'Couldn’t open Actual.';
@@ -197,6 +232,7 @@ const ACTUAL_OPEN_FAILED = 'Couldn’t open Actual.';
 export function registerAddonHandlers(): void {
   registerBitwardenStackHooks();
   registerStackTokenSources();
+  registerVikunjaStackHooks();
   const installer = getAddonInstaller();
   installer.onChange((snapshot) => broadcast('addons:progress', snapshot));
 
@@ -218,6 +254,10 @@ export function registerAddonHandlers(): void {
   handleResult('addons:twenty-disconnect', async (_event, slug) => {
     await getTwentyService().disconnect(knownSlug(slug));
     return { success: true };
+  });
+  handleResult('addons:twenty-make-read-key', async (_event, slug, owner) => {
+    const result = await getTwentyService().makeReadKey(knownSlug(slug), ownerLogin(owner));
+    return { success: true, result };
   });
   handleResult('addons:twenty-access', async (_event, slug, access) => {
     await getTwentyService().setAccess(knownSlug(slug), knownAccess(access));
@@ -245,7 +285,10 @@ export function registerAddonHandlers(): void {
     return { success: true, result };
   });
   handleResult('addons:actual-access', async (_event, slug, access) => {
-    const result = await getActualService().setAccess(actualSlug(slug), knownAccess(access));
+    const budget = actualSlug(slug);
+    const result = await getActualService().setAccess(budget, knownAccess(access));
+    // A budget shared at write stays served read-write whatever the provider's own access.
+    if (result.ok) await instanceAccessChanged('actual', budget);
     return { success: true, result };
   });
   handleResult('addons:actual-open', async (_event, slug) => {
@@ -258,14 +301,40 @@ export function registerAddonHandlers(): void {
     }
     return { success: true };
   });
-  handleResult('addons:vikunja-open', async () => {
-    const target = await getVikunjaService().webUrl();
-    if ('error' in target) return { success: false, error: target.error };
+  handleResult('addons:vikunja-open', async (_event, slug) => {
+    let url: string;
+    if (slug === undefined || slug === null || slug === 'main') {
+      const target = await getVikunjaService().webUrl();
+      if ('error' in target) return { success: false, error: target.error };
+      url = target.url;
+    } else {
+      const target = await vikunjaOpenTarget(getStackFiles(), vikunjaSlug(slug));
+      if (!target) return { success: false, error: VIKUNJA_OPEN_FAILED };
+      url = target;
+    }
     try {
-      await shell.openExternal(target.url);
+      await shell.openExternal(url);
     } catch {
       return { success: false, error: 'Couldn’t open Todo lists in the browser.' };
     }
+    return { success: true };
+  });
+  // Stacks before the manifest named it (CR 0051) register each store as `todos-<slug>`.
+  const vikunjaEntryName = async (files: StackFiles) => (await readAddonEntryName(files, 'vikunja')) ?? 'todos-{slug}';
+  handle('addons:vikunja-instances', async () => {
+    const files = getStackFiles();
+    const entryName = await vikunjaEntryName(files);
+    return (await readVikunjaInstances(files)).map((store) => vikunjaStoreView(store, entryName));
+  });
+  handle('addons:vikunja-entry-name', () => vikunjaEntryName(getStackFiles()));
+  handleResult('addons:vikunja-connect', async (_event, input) => {
+    const result = await connectVikunjaInstance(getVikunjaInstanceDeps(), vikunjaConnectInput(input));
+    return { success: true, result };
+  });
+  handleResult('addons:vikunja-disconnect', async (_event, slug) => {
+    const name = vikunjaSlug(slug);
+    if (name === 'main') throw new Error('main is this Mac’s server. Turn it off instead.');
+    await disconnectVikunjaInstance(getVikunjaInstanceDeps(), name);
     return { success: true };
   });
   handle('addons:vikunja-account', () => vikunjaAccount(getStackFiles()));

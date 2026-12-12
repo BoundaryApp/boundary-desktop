@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { BrowserWindow, dialog, type WebContents } from 'electron';
+import { BrowserWindow, type WebContents } from 'electron';
 import {
   WRITING_CHECK_FILE_EXTENSIONS,
   isCheckableFile,
@@ -9,7 +9,7 @@ import {
   type WritingCheckPickPayload,
 } from '../../../../shared/types/writingCheck';
 import { persistDebugLog } from '../../../persistDebugLog';
-import { rememberDialogPick } from '../../dialogFolders';
+import { pickPaths } from '../../openDialog';
 import { isPathUnder } from '../../hostPaths';
 import { getStoredHermesProject } from './hermesProjectStore';
 import { resolveInsideProject } from './hermesReplyFiles';
@@ -112,11 +112,9 @@ export async function pickProjectFileForCheck(
     properties: ['openFile' as const],
     filters: [{ name: 'Text', extensions: WRITING_CHECK_FILE_EXTENSIONS.map((e) => e.slice(1)) }],
   };
-  const win = BrowserWindow.fromWebContents(sender);
-  const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
-  if (picked.canceled || picked.filePaths.length === 0) return { success: false, canceled: true };
-  const chosen = picked.filePaths[0];
-  rememberDialogPick(chosen);
+  const picked = await pickPaths(BrowserWindow.fromWebContents(sender), options);
+  if (!picked) return { success: false, canceled: true };
+  const chosen = picked[0];
   if (!isPathUnder(chosen, project.hostPath)) return { success: false, error: ERRORS.outside };
   return readProjectFileForCheck({
     projectId: payload.projectId,

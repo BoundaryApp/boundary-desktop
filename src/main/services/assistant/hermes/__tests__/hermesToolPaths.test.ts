@@ -3,6 +3,8 @@ import {
   extractPathsFromToolArgs,
   formatToolCardMeta,
   formatTurnStatsLine,
+  projectContainerPaths,
+  projectRelativePath,
   toHostRelativePath,
 } from '../../../../../shared/hermesToolPaths';
 
@@ -76,5 +78,22 @@ describe('formatTurnStatsLine', () => {
       { label: 'TTFT', value: '1.2s' },
       { label: 'tok/s', value: '35' },
     ]);
+  });
+});
+
+describe('paths from before a project moved to its own path (ADR 0080 §9)', () => {
+  const bases = projectContainerPaths({ containerPath: '/Users/a/x', legacyContainerPath: '/opt/projects/x' });
+
+  it('lists the current path, then the legacy one', () => {
+    expect(bases).toEqual(['/Users/a/x', '/opt/projects/x']);
+    expect(projectContainerPaths({ containerPath: '/Users/a/x' })).toEqual(['/Users/a/x']);
+  });
+
+  it('resolves a file under either path', () => {
+    expect(projectRelativePath('/opt/projects/x/a.html', bases)).toBe('a.html');
+    expect(projectRelativePath('/Users/a/x/b/c.md', bases)).toBe('b/c.md');
+    expect(projectRelativePath('/Users/a/y/c.md', bases)).toBeNull();
+    expect(toHostRelativePath('/opt/projects/x/a.html', bases)).toBe('a.html');
+    expect(toHostRelativePath('/Users/a/x', bases)).toBe('.');
   });
 });

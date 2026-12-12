@@ -7,7 +7,7 @@ import { useSheetAction } from '../../components/ui/use-sheet-action';
 import { slugFromName } from '../../../shared/actualSlug';
 import { ADDON_SLUG } from '../../../shared/utils/slug';
 import {
-  isActualFailure,
+  isAddonScriptFailure,
   type ActualAccess,
   type ActualConnectInput,
   type ActualServerBudget,
@@ -19,7 +19,7 @@ import { startActualRemoteInstall } from './useAddons';
 import { ChoiceGroup } from '../../components/ui/choice-group';
 import { ChoiceRow } from '../../components/ui/choice-row';
 import { Radio } from '../../components/ui/radio';
-import { ADDON_SLUG_RULE } from './addonCopy';
+import { ACTUAL_ACCESS_HELP, ADDON_SLUG_RULE } from './addonCopy';
 
 // Connect a budget (spec decision 20). The sheet asks for a server address and its password,
 // lists the budgets that password opens, and connects the one picked with the name agents use.
@@ -55,11 +55,6 @@ function signInLine(check: SignInCheck, useToken: boolean): string {
       return 'Boundary couldn’t check how this server signs in. ';
   }
 }
-
-export const ACTUAL_ACCESS_HELP: Record<ActualAccess, string> = {
-  read: 'Chats get only the read-only tools for this budget.',
-  write: 'Chats also get the tools that add, change and delete transactions, categories and rules.',
-};
 
 /** What the sheet starts with. Sign in again fills in the row's name, server and access. */
 export interface ActualConnectPreset {
@@ -174,7 +169,7 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
         setFailure({ title: 'Couldn’t list the budgets', body: reply.error ?? 'Boundary’s add-on service didn’t answer.' });
         return;
       }
-      if (isActualFailure(reply.result)) {
+      if (isAddonScriptFailure(reply.result)) {
         setFailure({ title: 'Couldn’t list the budgets', body: connectErrorText(reply.result.error, slug, serverValue) });
         return;
       }
@@ -222,7 +217,7 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
         setFailure({ title: 'The connection didn’t finish', body: reply.error ?? 'Boundary’s add-on service didn’t answer.' });
         return;
       }
-      if (isActualFailure(reply.result)) {
+      if (isAddonScriptFailure(reply.result)) {
         const { error } = reply.result;
         if (error === 'exists') setTaken(true);
         if (error === 'encryption_password') setAskEncryption(true);

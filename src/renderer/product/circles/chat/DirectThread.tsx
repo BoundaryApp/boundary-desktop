@@ -22,7 +22,7 @@ import { Avatar } from '../CircleControls';
 import { useOwnerDocument } from '../../../components/ui/ownerDocument';
 import type { DirectChatView } from '../useDirectChat';
 import { directSlot, takeMessageFocus, useMessageFocusVersion } from '../circlesNavigation';
-import { CopyAction, DayDivider, EditIcon, Icon } from '../../chat/MessageActions';
+import { CopyAction, DayDivider, EditIcon } from '../../chat/MessageActions';
 import { RunButton } from '../../chat/RunButton';
 import {
   Bubble,
@@ -30,28 +30,29 @@ import {
   DeleteIcon,
   DeleteSheet,
   EditBox,
+  HIGHLIGHT_MS,
+  NO_IMAGES,
+  ReplyIcon,
   ThreadLog,
+  isGrouped,
   rememberedStore,
   useComposerDraft,
   useReadWhileFocused,
   useRemembered,
   useTextRuntime,
+  timeLabel,
+  whenRow,
 } from './threadParts';
 import { CIRCLE_LINK_SAFETY } from './LinkConfirmSheet';
 import { Button } from '../../../components/ui/button';
+import { useSheetAction } from '../../../components/ui/use-sheet-action';
 import { ReplyQuote, ReplyStrip } from './ReplyQuote';
 import { Textarea } from '../../../components/ui/textarea';
 import './circleChat.css';
 import './direct.css';
 
-/** Messages from one person this close together share a who-line, as in channels. */
-const GROUP_MS = 5 * 60_000;
-/** A message never loads anything from the network when it renders. */
-const NO_IMAGES = ['img'];
 /** The byte countdown shows once this little is left. */
 const COUNTDOWN_FROM = 512;
-/** How long a quoted message stays highlighted after jumping to it (ADR 0053 §7). */
-const HIGHLIGHT_MS = 2_000;
 
 const LockMark: React.FC<{ size?: number }> = ({ size = 14 }) => (
   <svg className="wb-direct-lock" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -68,10 +69,6 @@ const replyTargets = rememberedStore<CircleMessageRef>();
 function isoTime(at: number): string | undefined {
   const date = new Date(at);
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
-}
-
-function timeLabel(at: number): string {
-  return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 /** What a message of the user's says about delivery (ADR 0054 §7). */
@@ -162,13 +159,6 @@ const Body: React.FC<{ message: DirectMessage }> = ({ message }) => {
   );
 };
 
-const ReplyIcon = () => (
-  <Icon>
-    <path d="M6.5 4L3 7.5 6.5 11" />
-    <path d="M3.5 7.5H10a3 3 0 0 1 3 3V12" />
-  </Icon>
-);
-
 /** The hover toolbar (ADR 0054 §9): Copy and Reply, and Edit and Delete on the user's own. */
 const Actions: React.FC<{ message: DirectMessage }> = ({ message }) => {
   const { editing, ended, setEditing, onDelete, onReply } = useDirect();
@@ -202,8 +192,7 @@ const MessageRow: React.FC = () => {
   if (!message) return null;
   const key = refKey(message);
   const lit = highlight === key ? ' is-highlighted' : '';
-  const sameDay = previous && new Date(previous.at).toDateString() === new Date(message.at).toDateString();
-  const grouped = previous && sameDay && previous.author === message.author && message.at - previous.at < GROUP_MS;
+  const grouped = isGrouped(previous, message);
   const time = (
     <time className="wb-circle-time" dateTime={isoTime(message.at)}>
       {timeLabel(message.at)}
@@ -224,7 +213,12 @@ const MessageRow: React.FC = () => {
             {time}
             {message.edited && !message.deleted ? <span>edited</span> : null}
             {delivery && !message.deleted ? (
-              <span className="wb-direct-delivery" title={message.delivery === 'waiting' ? WAITING_TIP : undefined}>
+              <span
+                className="wb-direct-delivery"
+                title={message.delivery === 'waiting' ? WAITING_TIP : undefined}
+                // The state as a key, for test runs: the line's text names the other person.
+                data-delivery={message.delivery ?? undefined}
+              >
                 {delivery}
               </span>
             ) : null}
@@ -274,7 +268,7 @@ const Composer: React.FC<{
   const left = MAX_DIRECT_TEXT_BYTES - directTextBytes(text);
   const canSend = Boolean(text.trim()) && !sending && !locked && left >= 0;
   // By message, not object: a reply target that is replaced (delivered, edited) mustn't take focus again.
-  const replyKey = replyTo ? `${replyTo.author}/${replyTo.id}` : null;
+  const replyKey = replyTo ? refKey(replyTo) : null;
   useEffect(() => {
     if (replyKey) boxRef.current?.focus();
   }, [replyKey]);
@@ -361,8 +355,7 @@ export interface DirectThreadProps {
 export const DirectThread: React.FC<DirectThreadProps> = ({ circle, peer, name, ended, chat, headerEnd }) => {
   const [editing, setEditing] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<DirectMessage | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const { busy: deleteBusy, error: deleteError, setError: setDeleteError, run: runDelete } = useSheetAction();
   const [notice, setNotice] = useState<string | null>(null);
   const [replies, setReply] = useRemembered(replyTargets);
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -398,20 +391,7 @@ export const DirectThread: React.FC<DirectThreadProps> = ({ circle, peer, name, 
   // The highlighted row may render a beat after the state that names it.
   useEffect(() => {
     if (!highlight) return;
-    const selector = messageRowSelector(highlight);
-    const row = doc.querySelector(selector);
-    if (row) {
-      row.scrollIntoView({ block: 'center' });
-      return;
-    }
-    const observer = new MutationObserver(() => {
-      const found = doc.querySelector(selector);
-      if (!found) return;
-      found.scrollIntoView({ block: 'center' });
-      observer.disconnect();
-    });
-    observer.observe(doc.body, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    return whenRow(doc, messageRowSelector(highlight), (row) => row.scrollIntoView({ block: 'center' }));
   }, [highlight, doc]);
 
   const replyRef = replies[draftKey];
@@ -444,9 +424,10 @@ export const DirectThread: React.FC<DirectThreadProps> = ({ circle, peer, name, 
   const neverSent = deleting?.neverSent === true;
   const confirmDelete = async () => {
     if (!deleting) return;
-    setDeleteBusy(true);
-    const { error, unsent } = await chat.remove(deleting.id);
-    setDeleteBusy(false);
+    const message = deleting;
+    const removed = await runDelete(() => chat.remove(message.id));
+    if (!removed) return;
+    const { error, unsent } = removed;
     if (error) {
       setDeleteError(error);
       return;
@@ -459,7 +440,13 @@ export const DirectThread: React.FC<DirectThreadProps> = ({ circle, peer, name, 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <Context.Provider value={context}>
-        <ThreadPrimitive.Root className="wb-circle-thread wb-direct-thread relative flex h-full min-h-0 flex-col" aria-label={`Direct messages with ${name}`}>
+        <ThreadPrimitive.Root
+          className="wb-circle-thread wb-direct-thread relative flex h-full min-h-0 flex-col"
+          aria-label={`Direct messages with ${name}`}
+          // Which Circle and conversation this is, for test runs' reads of the thread on screen.
+          data-circle={circle.key}
+          data-channel={directSlot(peer)}
+        >
           <div className="wb-thread-head">
             <div className="wb-thread-id">
               <LockMark size={18} />

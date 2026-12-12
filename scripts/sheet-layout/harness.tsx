@@ -14,7 +14,7 @@ import { CallCheckSheet } from '../../src/renderer/product/circles/chat/CallChec
 import type { CallCheck } from '../../src/renderer/product/circles/callCheck';
 import type { CallCheckResult, CircleSnapshot, CirclesState  } from '@boundary/circles/shared';
 import { ProjectSourcesRail } from '../../src/renderer/product/chat/ProjectSourcesRail';
-import type { HermesProjectRecord } from '../../src/shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../src/shared/types/hermesProjectTypes';
 import { Callout, RetryCallout } from '../../src/renderer/components/ui/alert';
 import { MoreHorizontal, PanelRight, Plus, X } from 'lucide-react';
 import { Button } from '../../src/renderer/components/ui/button';

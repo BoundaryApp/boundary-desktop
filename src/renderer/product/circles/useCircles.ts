@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CirclesState } from '@boundary/circles/shared';
+import type { IpcResult } from '../../../shared/ipc/result';
+import { errorText } from '../../../shared/utils/errorText';
 
 const STOPPED: CirclesState = {
   status: 'stopped',
@@ -27,7 +29,7 @@ export function useCirclesState(): CirclesState {
 }
 
 /** What `useAction().run` takes: a Circles result, or any other call's success flag and error. */
-export type ActionResult = { success: boolean; error?: string };
+export type ActionResult = IpcResult;
 
 /** A result's error, or null when it succeeded. */
 function resultError(result: ActionResult, fallback: string): string | null {
@@ -53,7 +55,7 @@ export function useAction() {
       setError(resultError(result, fallback));
       return result;
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorText(err));
       return null;
     } finally {
       setBusy(false);

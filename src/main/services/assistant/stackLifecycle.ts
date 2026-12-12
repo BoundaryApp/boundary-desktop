@@ -3,15 +3,13 @@
  * the service cards read. Also holds the current start's timer and download tally.
  */
 import {
-  applyComposeProgressEvent,
   createLifecycleSnapshot,
   isLifecycleWaveBoundary,
-  markStackReadyAfterEnsure,
   mergeServiceProgress,
   mergeServicesById,
-  parseComposeProgressLine,
   seedServiceProgress as seedAllServiceProgress,
 } from '../../../shared/assistantStackLifecycle';
+import { applyComposeProgressEvent, markStackReadyAfterEnsure, parseComposeProgressLine } from './composeEvents';
 import { summarizeDownload, tallyDownload, type DownloadTally } from '../../../shared/startupDownload';
 import type { AddonId } from '../../../shared/types/addons';
 import type {

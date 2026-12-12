@@ -1,8 +1,8 @@
-/* The app's stylesheet, with Tailwind told to scan the app's source: from this folder it
-   would only find class names used in the harness. */
+/* The app's stylesheet, with Tailwind told to scan all of src: from this folder it would only
+   find class names used in the harness. All of src, not only src/renderer, so screens kept
+   outside the public repository are found too. */
 @import "../../src/index.css";
-@source "../../src/renderer";
-/* Experiments' screens, where a checkout has them. */
+@source "../../src";
 
 /* macOS draws the traffic lights over the window at (16, 15); the app leaves room for them. */
 .ui-shot-lights {

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { WritingVoiceStyle } from '../../../../shared/types/writingVoices';
+import type { IpcOutcome } from '../../../../shared/ipc/result';
 import type { StackFiles } from '../../stackHost/types';
 
 /**
@@ -154,7 +155,7 @@ export async function writeNeverDoes(
   files: StackFiles,
   voiceRel: string,
   lines: string[]
-): Promise<{ success: true; style: WritingVoiceStyle } | { success: false; error: string }> {
+): Promise<IpcOutcome<{ style: WritingVoiceStyle }>> {
   const file = path.posix.join(voiceRel, STYLE_FILE);
   const text = await files.readText('userContent', file).catch((): null => null);
   if (text === null) {

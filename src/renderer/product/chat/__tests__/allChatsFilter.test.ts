@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesChatThreadSummary,
-} from '../../../../shared/types/hermesChat';
+import type { HermesChatThreadSummary } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import {
   EMPTY_ALL_CHATS_FILTER,
   emptyFilterMessage,

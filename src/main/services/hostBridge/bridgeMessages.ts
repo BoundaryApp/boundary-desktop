@@ -5,7 +5,10 @@ import type { HostToolDefinition } from './toolCatalog';
 /** Which conditional tools `tools/list` includes (`listedHostTools`). */
 export interface HostToolListing {
   offerCalendarSetup: boolean;
+  providerSignup: boolean;
   agentAppAccess: boolean;
+  /** `host_run`: the feature flag is on and the Computer access level isn't Off (ADR 0077 phase 1). */
+  hostRun: boolean;
 }
 
 /**
@@ -38,6 +41,7 @@ export type MainToBridge =
   | { type: 'tool-listing'; listing: HostToolListing }
   | { type: 'browser-open'; id: number }
   | { type: 'browser-status'; id: number }
+  | { type: 'browser-allow-relaunch' }
   /** `reason` answers tool calls still in flight. */
   | { type: 'stop'; reason?: string };
 

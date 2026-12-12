@@ -2,7 +2,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FakeBridge, FakeHermesChat } from '../../../__tests__/fakeBridge';
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import type { WritingCheckFileResult } from '../../../../shared/types/writingCheck';
 import { HostedChatRuntime, installChatBridge, threadProps } from './threadHarness';
 

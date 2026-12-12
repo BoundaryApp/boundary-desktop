@@ -6,7 +6,7 @@ import { ChoiceGroup } from '../components/ui/choice-group';
 import { ChoiceRow } from '../components/ui/choice-row';
 import { Radio } from '../components/ui/radio';
 import { useBuiltinAgentName } from './useBuiltinAgentName';
-import { errorText } from '../lib/errorText';
+import { errorText } from '../../shared/utils/errorText';
 import { Callout } from '../components/ui/alert';
 
 /**

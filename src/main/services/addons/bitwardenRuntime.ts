@@ -11,9 +11,10 @@ import { runExclusive } from './addonLock';
 import { bitwardenOffered, createBitwardenService, readBitwardenEnabled, type BitwardenService } from './bitwardenAddon';
 import { ensureBitwardenFolders } from './bitwardenFolders';
 import { removeStaleSignerVolume } from './signerVolume';
-import { refreshCredentialClientFiles } from '../hostBridge/hostBridgeService';
+import { refreshCredentialClientFiles } from '../hostBridge/credentialClientFiles';
 import { cliOnStack, composeOnStack, runJsonOnStack, runOnStack, runPlainOnStack, stackPaths } from './stackScripts';
 import type { BitwardenInstallerDeps } from './bitwardenInstaller';
+import { errorName } from '../../../shared/utils/errorText';
 
 // Bitwarden's service and installer on the live stack (stackScripts.ts runs the scripts), so
 // `vault.sh`'s `docker compose exec` reaches the same project as Boundary.
@@ -98,7 +99,7 @@ async function runUpHook(): Promise<void> {
     const { code } = await runPlainOnStack('vault.sh', ['up-hook'], { timeoutMs: UP_HOOK_TIMEOUT_MS });
     log('up-hook', { code, ms: Date.now() - started });
   } catch (error) {
-    log('up-hook', { error: error instanceof Error ? error.name : typeof error, ms: Date.now() - started });
+    log('up-hook', { error: errorName(error), ms: Date.now() - started });
   }
 }
 
@@ -145,5 +146,5 @@ export function noteChatToolCall(toolName: string): void {
   if (!root) return;
   void bitwardenOffered(stackFilesAt(root))
     .then((offered) => (offered ? getBitwardenService().refreshRequests() : undefined))
-    .catch((error: unknown) => log('requests after tool call failed', { error: error instanceof Error ? error.name : 'unknown' }));
+    .catch((error: unknown) => log('requests after tool call failed', { error: errorName(error) }));
 }

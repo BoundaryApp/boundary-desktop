@@ -72,10 +72,12 @@ describe('calendarMcpEntry', () => {
       url: 'https://caldav.icloud.com/',
       username: 'sam@example.com',
       access: 'read',
+      cronFence: 'fenced',
     });
     expect(entry).toMatchObject({
       url: 'http://caldav-mcp:8080/mcp',
       trust: 'untrusted',
+      cron_fence: 'fenced',
       headers: {
         'X-Caldav-Url': 'https://caldav.icloud.com/',
         'X-Caldav-Username': 'sam@example.com',
@@ -83,6 +85,11 @@ describe('calendarMcpEntry', () => {
       },
       tools: { include: [...CALDAV_READ_TOOLS] },
     });
+  });
+
+  it('carries the cron fence mark it is given (CR 0036 R3)', () => {
+    const entry = calendarMcpEntry({ slug: 'p', url: 'https://x/', username: 'u', access: 'read', cronFence: 'allowed' });
+    expect(entry.cron_fence).toBe('allowed');
   });
 
   it('includes the change tools only for change access', () => {
@@ -112,12 +119,17 @@ describe('the calendar-mac entry', () => {
     expect(entry).toMatchObject({ connect_timeout: 60, keepalive_interval: 15, parked_retry_interval: 15 });
   });
 
+  it('is always fenced from cron (CR 0036 R2)', () => {
+    expect(macCalendarMcpEntry({ mcpPort: 47001, access: 'change' }).cron_fence).toBe('fenced');
+  });
+
   it('re-applies the url and the reconnect settings when the bridge moves', () => {
     expect(macCalendarUrlSets(47011)).toEqual([
       ['mcp_servers.calendar-mac.url', 'http://host.docker.internal:47011/calendar'],
       ['mcp_servers.calendar-mac.connect_timeout', '60'],
       ['mcp_servers.calendar-mac.keepalive_interval', '15'],
       ['mcp_servers.calendar-mac.parked_retry_interval', '15'],
+      ['mcp_servers.calendar-mac.cron_fence', 'fenced'],
     ]);
   });
 });

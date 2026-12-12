@@ -22,8 +22,6 @@ import type {
   SharedFolderChange,
   SharedFolderConflict,
   SharedFolderFile,
-  StackLinkSpikeRequest,
-  StackLinkSpikeResult,
 } from '../shared';
 
 export type { CirclePublicAddress };
@@ -228,7 +226,6 @@ export type MainToNetwork =
   | { type: 'signal-topics'; topics: string[] }
   /** The record apps main listens to; replaces the previous list. */
   | { type: 'record-apps'; apps: string[] }
-  | StackLinkSpikeRequest
   | MainToLink
   | { type: 'stop' };
 
@@ -270,7 +267,8 @@ export type NetworkToMain =
   /** A diagnostics event (metadata only); `at` is the process's wall clock in ms. */
   | { type: 'diag'; at: number; event: string; data: Record<string, unknown> }
   /** A shared-model reply: one head, chunks, then one end. An end with no head means it never reached the provider. */
-  | { type: 'shared-head'; id: number; status: number; contentType: string }
+  /** `headers`: reply headers a shared service's forward rules pass back, lower case. */
+  | { type: 'shared-head'; id: number; status: number; contentType: string; headers?: Record<string, string> }
   | { type: 'shared-chunk'; id: number; data: Uint8Array }
   | { type: 'shared-end'; id: number; error?: string }
   /** What members used of this user's services today changed. */
@@ -290,5 +288,4 @@ export type NetworkToMain =
   | { type: 'member-left'; key: string; circle: string; name: string }
   /** A shared folder's view or its mirror changed; main asks for a summary when it needs one. */
   | { type: 'folder-changed'; key: string }
-  | StackLinkSpikeResult
   | LinkToMain;

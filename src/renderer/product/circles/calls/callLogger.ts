@@ -39,6 +39,8 @@ function defined<T extends object>(input: T): T {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as T;
 }
 
+const yesNo = (value: boolean | undefined) => (value === undefined ? undefined : value ? ('yes' as const) : ('no' as const));
+
 /** The selected pair's address classes and protocol, for connect and path-switch events. */
 function pathFields(shape: PathShape): Pick<CallLogInput, 'localClass' | 'remoteClass' | 'protocol'> {
   return { localClass: shape.localClass, remoteClass: shape.remoteClass, protocol: shape.protocol };
@@ -79,7 +81,7 @@ export class CallLogger {
         rttMs: round(connect.rttMs),
         ...pathFields(shape),
         localNetwork: shape.localNetwork,
-        localVpn: shape.localVpn === undefined ? undefined : shape.localVpn ? ('yes' as const) : ('no' as const),
+        localVpn: yesNo(shape.localVpn),
       })
     );
     this.log(
@@ -88,6 +90,8 @@ export class CallLogger {
         s: this.s,
         peer,
         localClasses: shape.localClasses.length > 0 ? shape.localClasses.join(',') : undefined,
+        localHosts: shape.localHosts.length > 0 ? shape.localHosts.join(',') : undefined,
+        sharedV4Prefix: yesNo(shape.sharedV4Prefix),
         pairs: shape.pairs,
         pairsSucceeded: shape.pairsSucceeded,
       })
@@ -164,7 +168,21 @@ export class CallLogger {
         const pairId = selectedPairId(stats);
         if (pairId && watched.pairId && pairId !== watched.pairId) {
           watched.switches++;
-          this.log(defined({ kind: 'path-switch', ...base, ...pathFields(readPathShape(stats)), pair: pairTag(pairId) }));
+          // Candidate types and this Mac's adapter too: on a Mac with Wi-Fi and a cable, both
+          // adapters have the same address class, so only these tell the two paths apart.
+          const shape = readPathShape(stats);
+          const types = readConnectStats(stats);
+          this.log(
+            defined({
+              kind: 'path-switch',
+              ...base,
+              localType: types.localType,
+              remoteType: types.remoteType,
+              ...pathFields(shape),
+              localNetwork: shape.localNetwork,
+              pair: pairTag(pairId),
+            })
+          );
         }
         watched.pairId = pairId ?? watched.pairId;
         this.log(defined({ kind: 'sample', ...base, ...readSample(watched.prev, stats, (now - watched.prevAt) / 1000) }));

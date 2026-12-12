@@ -1,6 +1,6 @@
 # Provider sign-up: the agent creates an inference account and connects it
 
-**Status:** building (catalog and catalog slots done)
+**Status:** building (catalog, recipe, catalog slots, viewer capture, and Inference screen actions and run state done; email verification left)
 
 A person who has no inference provider should end up with a working model in Boundary without
 knowing how to create a provider account or an API key. The first provider is set up by a
@@ -217,7 +217,7 @@ show as untried; they still offer both actions.
 
 ## Left to the builder
 
-- The exact recipe wording and the `report_signup_step` fields.
+- The exact recipe wording and the `report_signup_step` fields. Built: `run` (the run id the recipe gives, since a host-tool call carries no chat id), `step` (sign-up page, sign-up form, email verification, signed in, key page, key created, key handed to Boundary), `status` (`working`, `waiting` for the person, `stopped`), and `reason` and `next` (required for waiting and stopped, 300 characters each).
 - Whether `open_verification_link` can be enforced in the browser relay's CDP policy or is a
   prompt-level gate only; say which.
 - On-demand index passes, as above.
@@ -229,8 +229,8 @@ show as untried; they still offer both actions.
 
 | Phase | Status | Depends on |
 |-------|--------|------------|
-| Catalog and recipe | catalog done (Hugging Face), recipe next | none |
+| Catalog and recipe | done (Hugging Face; Venice and NEAR AI Cloud untried) | none |
 | Catalog slots (ADR, store, router) | done, with **Paste a key** | catalog |
-| Viewer capture into a slot | not started | catalog slots |
+| Viewer capture into a slot | done; the start action is behind a feature flag until the Inference screen phase | catalog slots |
 | Email verification and link tool | not started | recipe |
-| Inference screen actions and run state | not started | catalog slots, capture |
+| Inference screen actions and run state | done; agent sign-up stays behind a feature flag until the email phase and real runs | catalog slots, capture |

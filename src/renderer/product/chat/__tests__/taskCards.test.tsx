@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import type { KanbanFiledTask, KanbanTaskSummary } from '../../../../shared/types/hermesKanban';
-import type { AgentProfile } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 
 // The cards read the message and thread from assistant-ui's store; give them a plain one.
 let auiState: unknown = {};

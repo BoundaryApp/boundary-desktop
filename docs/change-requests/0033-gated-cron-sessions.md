@@ -1,7 +1,7 @@
 # 0033 · Cron fires skipped by a gate leave empty sessions
 
 **Serves:** The chat list in Boundary.
-**Status:** R1–R2 delivered (unreleased)
+**Status:** R1–R2 released in v0.3.19 and wired in Boundary
 
 ## Background
 
@@ -36,3 +36,5 @@ A person who opens one sees an empty chat. Typing into it ran a normal turn: `se
 **Boundary fallback:** none beyond R1's filter, which keeps empty cron sessions out of reach. A cron session that ran its agent can still be opened and typed into.
 
 > **Stack reply (delivered, unreleased):** `session.resume` on a stored session whose `source` is `cron` marks the live session, and `prompt.submit` on it answers RPC error `4087` before anything is written. The message is Hermes's `gateway.errors.cron_session_read_only` text in the profile's language, and `data.error_surface` is `{"layer": "gateway", "code": "cron_session_read_only", "retryable": false}`. Only `prompt.submit` is refused; other methods that start a turn, such as slash commands, are not. Upstream has an open request to allow replies in cron sessions; if Hermes adopts it, the stack will drop the refusal and say so first. The stack's image test covers three unchanged `monitor_url` fires adding no row, a changed fire listing one titled session, and resume then submit returning 4087 with no message stored.
+
+> **Boundary:** wired. A chat whose listed source is `cron` shows a locked composer that says a scheduled job wrote it and to start a new chat (`composerGate`, block `cron`). A send that still reaches Hermes and gets `4087`, or the `cron_session_read_only` surface, shows the same text and keeps no failed send, since a retry would be refused again. The `listSessions` filter for empty cron rows stays for sessions left by fires before v0.3.19.

@@ -28,10 +28,6 @@ const allow = [
     reason: 'One list icon drawn at 20px with a 1.4 stroke and at 16px with a 1.5 stroke.',
   },
   {
-    files: ['src/renderer/product/chat/ChannelSheets.tsx'],
-    reason: 'The new room, make channel and rename sheets repeat the name and slug fields and their state.',
-  },
-  {
     files: ['src/renderer/product/chat/EmptyProjectSheet.tsx', 'src/renderer/product/chat/NewProjectSheet.tsx'],
     reason: 'Both new-project sheets repeat the Create and Cancel actions and the name field.',
   },

@@ -4,8 +4,13 @@ import { vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { clearChatScreenSnapshot } from '../chatScreenCache';
 import { resetCodingFoldersStoreForTests } from '../codingFoldersStore';
-import { INSPECTOR_OPEN_STORAGE_KEY, INSPECTOR_SIDE_QUERY } from '../inspectorOpenPref';
+import {
+  INSPECTOR_OPEN_STORAGE_KEY,
+  INSPECTOR_SIDE_QUERY,
+  resetInspectorOpenPrefForTests,
+} from '../inspectorOpenPref';
 import { resetKeptWritableForTests } from '../projectSourceWarnings';
+import { OPENED_FILES_STORAGE_KEY, resetFilesViewChoicesForTests, resetOpenedFilesForTests } from '../openedFiles';
 import { WorkbenchChatScreen } from '../WorkbenchChatScreen';
 import * as ipcCalls from './ipcCalls';
 
@@ -179,6 +184,10 @@ export function setUpScreen() {
   // Most tests work in the inspector, so they start with it open (ADR 0069 §2). Tests of the
   // closed default call `startInspectorClosed` after this.
   window.localStorage.setItem(INSPECTOR_OPEN_STORAGE_KEY, 'open');
+  resetInspectorOpenPrefForTests();
+  window.localStorage.removeItem(OPENED_FILES_STORAGE_KEY);
+  resetOpenedFilesForTests();
+  resetFilesViewChoicesForTests();
   setInspectorBeside(true);
   listAgents.mockResolvedValue({
     success: true,
@@ -291,6 +300,7 @@ export async function tearDownScreen() {
   resetCodingFoldersStoreForTests();
   resetKeptWritableForTests();
   window.localStorage.removeItem(INSPECTOR_OPEN_STORAGE_KEY);
+  resetInspectorOpenPrefForTests();
 }
 
 const realMatchMedia = window.matchMedia;
@@ -318,4 +328,5 @@ export function setInspectorBeside(beside: boolean) {
 /** A fresh install: nothing stored, so the inspector starts closed. */
 export function startInspectorClosed() {
   window.localStorage.removeItem(INSPECTOR_OPEN_STORAGE_KEY);
+  resetInspectorOpenPrefForTests();
 }

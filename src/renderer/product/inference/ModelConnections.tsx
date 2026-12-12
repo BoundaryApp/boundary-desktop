@@ -21,12 +21,16 @@ import { cloudInferenceNotice, cloudKeyLimitTip } from '../cloudInferenceCopy';
 import { CircleSharingLine, useCirclesState } from '../circles';
 import { Callout, LoadingBlock } from '../../components/ui/alert';
 import { CatalogProviderCard } from './CatalogProviderCard';
+import { useSignupRuns } from './useSignupRuns';
 import { ConfidentialProviders } from './ConfidentialProviders';
 import { PROVIDER_CATALOG, catalogSlotId } from '../../../shared/providerCatalog';
 import { RepliesAtOnceRow } from './RepliesAtOnce';
 import { Button } from '../../components/ui/button';
 import { useStackCapability } from '../stackCapabilities';
 import type { StackOwnModel } from '../../../shared/types/stackLocation';
+
+/** A change to the app default saved while a reply runs (the result's `deferred`). */
+const DEFERRED_NOTE = 'A reply is still running, so the assistant switches on your next message.';
 
 function formatLastSeen(iso?: string): string | null {
   if (!iso) return null;
@@ -138,6 +142,7 @@ export const ModelConnections: React.FC<{
   const [testBySlot, setTestBySlot] = useState<Partial<Record<InferenceSlotId, string>>>({});
   const { status, error: statusError } = useInferenceStatus();
   const loading = status === null;
+  const signupRuns = useSignupRuns();
   // A stack on another computer can't reach a model server on this one until reverse forwards
   // (remote stack plan, phase 6), and answers with its own .env model while Boundary applies none.
   const stackReachesHere = useStackCapability('hostCallbacks');
@@ -245,7 +250,11 @@ export const ModelConnections: React.FC<{
       }
       await takeInferenceStatus(result);
       setDiscovered([]);
-      setNotice('Local runtime connected. The assistant restarts if this is the app default.');
+      setNotice(
+        result.deferred
+          ? `Local runtime connected. ${DEFERRED_NOTE}`
+          : 'Local runtime connected. The assistant restarts if this is the app default.'
+      );
     } finally {
       setBusy(false);
     }
@@ -268,6 +277,10 @@ export const ModelConnections: React.FC<{
         provider: credentials.providerId,
         extraHeaders: credentials.extraHeaders,
       });
+      if (!listed.success) {
+        setError(listed.error ?? 'Unable to load OpenRouter models.');
+        return;
+      }
       const keep = selectedOpenRouterModel || status?.savedOpenRouterKey?.modelId;
       const modelId = keepOrFirstModel(listed.models, keep);
       if (!modelId) {
@@ -284,7 +297,11 @@ export const ModelConnections: React.FC<{
       await takeInferenceStatus(saved);
       setOpenRouterModels(listed.models);
       setSelectedOpenRouterModel(modelId);
-      setNotice('OpenRouter connected. The assistant restarts only if this is the app default.');
+      setNotice(
+        saved.deferred
+          ? `OpenRouter connected. ${DEFERRED_NOTE}`
+          : 'OpenRouter connected. The assistant restarts only if this is the app default.'
+      );
     } finally {
       setBusy(false);
     }
@@ -766,6 +783,7 @@ export const ModelConnections: React.FC<{
                   <CatalogProviderCard
                     key={entry.id}
                     entry={entry}
+                    run={signupRuns[entry.id]}
                     status={status?.slots?.[catalogSlotId(entry.id)]}
                     isDefault={status?.appDefault === catalogSlotId(entry.id)}
                   />

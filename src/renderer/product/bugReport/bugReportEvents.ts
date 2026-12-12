@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
+import { createAppEvent } from '../../lib/appEvent';
 import { isMacPlatform } from '../useAppShortcuts';
 
-const REPORT_EVENT = 'boundary:report-bug';
+const reportEvent = createAppEvent<void>('boundary:report-bug');
 
 /** Open the report sheet from anywhere in the renderer (the rail button). */
 export function openBugReport(): void {
-  window.dispatchEvent(new Event(REPORT_EVENT));
+  reportEvent.send();
 }
 
 /** ⇧⌘B on macOS, Ctrl+Shift+B elsewhere. */
@@ -22,6 +23,7 @@ export function isReportShortcut(event: KeyboardEvent, isMac = isMacPlatform()):
 export function useBugReportRequests(onOpen: () => void): void {
   const openRef = useRef(onOpen);
   openRef.current = onOpen;
+  reportEvent.useListener(() => openRef.current());
   useEffect(() => {
     const open = () => openRef.current();
     const onKeyDown = (event: KeyboardEvent) => {
@@ -29,13 +31,11 @@ export function useBugReportRequests(onOpen: () => void): void {
       event.preventDefault();
       open();
     };
-    window.addEventListener(REPORT_EVENT, open);
     window.addEventListener('keydown', onKeyDown);
     const offMenu = window.electronAPI?.appMenu?.onCommand((command) => {
       if (command === 'report-bug') open();
     });
     return () => {
-      window.removeEventListener(REPORT_EVENT, open);
       window.removeEventListener('keydown', onKeyDown);
       offMenu?.();
     };

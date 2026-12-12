@@ -1,11 +1,9 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesChatThreadSummary,
-} from '../../../../shared/types/hermesChat';
+import type { HermesChatThreadSummary } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 
 vi.mock('../ProjectPicker', () => ({ ProjectPicker: (): null => null }));
 

@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { identitySameChat, type SameChat } from './chatIdentity';
 import { AssistantRuntimeProvider, type ChatModelAdapter } from '@assistant-ui/react';
 import { createHermesChatModelAdapter, type InferenceSendHandlers } from './hermesChatModelAdapter';
 import type { HermesChatMessage } from '../../../shared/types/hermesChat';
@@ -60,7 +61,7 @@ interface HermesChatRuntimeProviderProps {
   toolsEnabled?: boolean;
   onSessionResolved?: (sessionId: string, storedId?: string) => void;
   /** Whether two ids name the same chat (a runtime id and its stored id). */
-  sameChat?: (a: string, b: string) => boolean;
+  sameChat?: SameChat;
   children: React.ReactNode;
 }
 
@@ -69,7 +70,7 @@ export const HermesChatRuntimeProvider: React.FC<HermesChatRuntimeProviderProps>
   agentSlug = null,
   toolsEnabled = true,
   onSessionResolved,
-  sameChat,
+  sameChat = identitySameChat,
   children,
 }) => {
   // An empty id is a new chat too.
@@ -221,7 +222,7 @@ const HermesChatRuntimeInner: React.FC<{
   serverPathRef: React.MutableRefObject<ServerPath | null>;
   ids: (string | null)[];
   agentSlug: string | null;
-  sameChat?: (a: string, b: string) => boolean;
+  sameChat: SameChat;
   children: React.ReactNode;
 }> = ({ adapter, history, refreshed, serverPathRef, ids, agentSlug, sameChat, children }) => {
   const core = useHostedChatRuntime({ ids, agentSlug, history, adapter, sameChat });

@@ -13,7 +13,8 @@ function recorder(write: (line: string) => void = (line) => lines.push(JSON.pars
 beforeEach(() => {
   clock = 0;
   lines = [];
-  frames.mockClear();
+  // mockReset, not mockClear: a test that sets its own return value must not pass it on.
+  frames.mockReset();
 });
 
 describe('createSyncFsRecorder', () => {

@@ -36,6 +36,7 @@ function summary(over: Partial<SharedFolderSummary> = {}): SharedFolderSummary {
     mirror: null,
     conflicts: [],
     unconfirmed: 0,
+    indexers: 1,
     ...over,
   };
 }
@@ -49,6 +50,7 @@ function setup(opts: { members?: string[]; summary?: SharedFolderSummary; git?: 
   const copied: Array<[string, string]> = [];
   const deleted: Array<[string, string, string]> = [];
   const logs: string[] = [];
+  const logged: Array<{ message: string; data: unknown }> = [];
   const circles: CircleSnapshot[] = [
     {
       key: STUDIO,
@@ -82,13 +84,16 @@ function setup(opts: { members?: string[]; summary?: SharedFolderSummary; git?: 
     moveToTrash: async (p) => void trashed.push(p),
     scan: async () => ({ files: 12, bytes: 3400, unshared: [], unsharedCount: 0, partial: false }),
     home: HOME,
-    log: (message) => void logs.push(message),
+    log: (message, data) => {
+      logs.push(message);
+      logged.push({ message, data });
+    },
     now: () => Date.UTC(2026, 10, 9),
   };
   const manager = new SharedFolderManager(deps);
   const offer = (value: unknown, identity: string | null = SAM, key = FOLDER) =>
     records.set(`${STUDIO}/${FOLDER_OFFERS_APP}`, [{ identity, key, value }]);
-  return { manager, requests, records, saved, forgotten, trashed, copied, deleted, logs, offer, circles };
+  return { manager, requests, records, saved, forgotten, trashed, copied, deleted, logs, logged, offer, circles };
 }
 
 const goodOffer = { name: 'Cover art', key: FOLDER, encryptionKey: hex('e') };
@@ -296,11 +301,14 @@ describe('as a manager', () => {
     return t;
   }
   const adds = (requests: FolderRequest[]) => requests.filter((r) => r.op === 'folder-add-writer');
+  /** Waits for the reconciles join records started. Calling `reconcile` again would ask for a rerun. */
+  const settled = (manager: SharedFolderManager) =>
+    Promise.all((manager as unknown as { running: Map<string, Promise<void>> }).running.values());
 
   it('adds a member who asked to join at the default role', async () => {
     const t = await managing();
     t.manager.onJoinRecord(join(SAM, intro(SAM, hex('d'))));
-    await t.manager.reconcile(FOLDER);
+    await settled(t.manager);
     expect(adds(t.requests)).toEqual([{ op: 'folder-add-writer', key: FOLDER, intro: intro(SAM, hex('d')) }]);
   });
 
@@ -317,7 +325,7 @@ describe('as a manager', () => {
     t.manager.onJoinRecord(join(SAM, intro(SAM, hex('d'))));
     t.manager.onJoinRecord(join(PRIYA, intro(SAM, hex('7'))));
     t.manager.onJoinRecord(join(hex('4'), intro(hex('4'), hex('6'))));
-    await t.manager.reconcile(FOLDER);
+    await settled(t.manager);
     expect(adds(t.requests)).toEqual([]);
   });
 
@@ -333,7 +341,7 @@ describe('as a manager', () => {
   it('does nothing in a folder this device doesn’t manage', async () => {
     const t = await managing({ summary: summary({ role: 'editor' }) });
     t.manager.onJoinRecord(join(SAM, intro(SAM, hex('d'))));
-    await t.manager.reconcile(FOLDER);
+    await settled(t.manager);
     expect(ops(t.requests)).toEqual(['folder-summary']);
   });
 });
@@ -360,5 +368,83 @@ describe('starting', () => {
       'folder-mirror:b',
     ]);
     expect(t.logs).toEqual(['shared folder failed to open']);
+  });
+});
+
+describe('reconciling around a Circles restart', () => {
+  const stored: LocalSharedFolder = { circle: STUDIO, circleName: 'Studio', name: 'Cover art', secrets: { key: FOLDER, encryptionKey: hex('e'), namespace: 'ns' }, root: '/tmp/cover' };
+
+  /** A manager whose network process knows only the folders opened since `restart()`. */
+  function restarting(summaries: Array<() => Promise<SharedFolderSummary>> = []) {
+    const t = setup();
+    t.saved.push(stored);
+    const opened = new Set<string>();
+    const manager = new SharedFolderManager({
+      ...((t.manager as unknown as { deps: SharedFolderDeps }).deps),
+      request: async (body) => {
+        t.requests.push(body);
+        if (body.op === 'folder-open') opened.add(body.folder.key);
+        if (body.op === 'folder-summary') {
+          if (!opened.has(body.key)) throw new Error('That folder isn’t open.');
+          return { summary: await (summaries.shift() ?? (async () => summary()))() };
+        }
+        return {};
+      },
+    });
+    const restart = () => {
+      opened.clear();
+      t.requests.length = 0;
+    };
+    return { ...t, manager, restart };
+  }
+
+  it('waits for start to open a folder before reconciling it', async () => {
+    const t = restarting();
+    await t.manager.start();
+    t.restart();
+    // Main starts the manager on ready; the network process's first snapshot follows at once.
+    await Promise.all([t.manager.start(), t.manager.reconcile(FOLDER)]);
+    expect(t.logs).not.toContain('shared folder reconcile failed');
+    expect(ops(t.requests)).toEqual(['folder-open', 'folder-mirror', 'folder-summary']);
+  });
+
+  it('runs a reconcile again when one was asked for while busy', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const people = (role: 'reader' | 'editor') => [
+      { identity: ME, name: 'Jordan', role: 'manager' as const },
+      { identity: SAM, name: 'Sam', role },
+    ];
+    const t = restarting([
+      async () => {
+        await held;
+        return summary({ people: people('reader') });
+      },
+      async () => summary({ people: people('editor') }),
+    ]);
+    // Before start, so its own reconcile finds no folder yet.
+    t.manager.onJoinRecord(join(SAM, intro(SAM, hex('d'))));
+    await t.manager.start();
+    t.requests.length = 0;
+    const first = t.manager.reconcile(FOLDER);
+    // Sam's role changes while the first still waits for its summary.
+    const second = t.manager.reconcile(FOLDER);
+    release();
+    await Promise.all([first, second]);
+    expect(ops(t.requests)).toEqual(['folder-summary', 'folder-summary', 'folder-add-writer']);
+    expect(t.requests.filter((r) => r.op === 'folder-add-writer')).toEqual([{ op: 'folder-add-writer', key: FOLDER, intro: intro(SAM, hex('d')) }]);
+  });
+
+  it('still logs a reconcile that fails for another reason', async () => {
+    const t = restarting([
+      async () => {
+        throw new Error('boom');
+      },
+    ]);
+    await t.manager.start();
+    await t.manager.reconcile(FOLDER);
+    expect(t.logs).toEqual(['shared folder reconcile failed']);
+    // The request that failed, and the error's name, never its message.
+    expect(t.logged.at(-1)?.data).toEqual({ folder: FOLDER.slice(0, 12), step: 'folder-summary', error: 'Error' });
   });
 });

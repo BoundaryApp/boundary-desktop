@@ -161,7 +161,12 @@ vi.mock('../hermes/hermesProjectsOverlay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../hermes/hermesProjectsOverlay')>()),
   hermesProjectsOverlayExists: () => false,
   writeHermesProjectsOverlay: (...args: unknown[]) => writeProjectsOverlay(...args),
+  rewriteHermesProjectsOverlay: async (...args: unknown[]) => {
+    await writeProjectsOverlay(...args);
+    return { changed: false };
+  },
   ensureProjectMountPoints: () => {},
+  removeProjectMountPoint: async () => {},
 }));
 
 vi.mock('../hermesWorkerKey', () => ({

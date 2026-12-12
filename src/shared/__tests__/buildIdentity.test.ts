@@ -7,7 +7,6 @@ async function load(instance?: string, appName?: string) {
   return {
     identity: await import('../buildIdentity'),
     constants: await import('../assistantStackConstants'),
-    lifecycle: await import('../assistantStackLifecycle'),
   };
 }
 
@@ -41,11 +40,8 @@ describe('build identity', () => {
   });
 
   it('maps a separate instance’s runtime names onto the shared container ids', async () => {
-    const { constants, lifecycle } = await load('boundary-beta');
+    const { constants } = await load('boundary-beta');
     expect(constants.runtimeContainerName('boundary-hermes')).toBe('boundary-beta-hermes');
     expect(constants.containerIdFromRuntimeName('boundary-beta-hermes')).toBe('boundary-hermes');
-    expect(lifecycle.resolveContainerFromProgressId('Container boundary-beta-hermes-webui')).toBe(
-      'boundary-hermes-webui'
-    );
   });
 });

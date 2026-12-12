@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { RestartChoices, useAssistantRestart, useRunningWork } from '../assistantRestart';
 import { Check, Compass, Network, Package, Search, Users, Wallet, Workflow, X } from 'lucide-react';
 import { Chip } from '../../components/ui/chip';
 import { ChipGroup } from '../../components/ui/chip-group';
@@ -11,15 +12,15 @@ import { cn } from '../../lib/utils';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import type { AddonId, AddonListing, TwentyAccess } from '../../../shared/types/addons';
 import { openSettings } from '../settingsNavigation';
-import { bytesGB, hereFacts, isTwoWay, memGB, SETUP_WAYS } from './addonCopy';
+import { ACTUAL_ACCESS_HELP, bytesGB, hereFacts, isTwoWay, memGB, SETUP_WAYS, TWENTY_INSTALL_ACCESS_HELP } from './addonCopy';
 import { AccessRadios, ChangeWayLink, SetupChoice, STILL_SHEET, type SetupWay } from './addonFormParts';
 import { AddonDetail, openAddon } from './AddonDetail';
 import { AddonInstallProgress } from './AddonInstallProgress';
 import { EmailConnectSheet } from './EmailConnectSheet';
+import { VikunjaConnectSheet } from './VikunjaConnectSheet';
 import { TwentyConnectSheet } from './TwentyConnectSheet';
 import { EngineMemoryBar } from './EngineMemoryBar';
 import { PendingRestartBar } from './PendingRestartBar';
-import { ACCESS_HELP } from './TwentySetupPaths';
 import {
   discoverShelves,
   isBuiltinAddon,
@@ -31,10 +32,8 @@ import {
 import {
   startAddonInstall,
   startStoppedAddon,
-  useRestartWhenIdle,
-  useRunningWork,
 } from './useAddons';
-import { ACTUAL_ACCESS_HELP, ActualConnectSheet } from './ActualConnectSheet';
+import { ActualConnectSheet } from './ActualConnectSheet';
 import { Ring, StoreTile } from './StoreTile';
 import { useStoreItems } from './useStoreItems';
 import { useActualOverview } from './useActual';
@@ -179,6 +178,8 @@ const StoreCard: React.FC<{ item: StoreItem; handlers: Handlers; onOpen(item: St
       role="button"
       tabIndex={0}
       aria-label={item.name}
+      data-addon={item.key}
+      data-part="card"
       onClick={() => onOpen(item)}
       onKeyDown={openOnKey(() => onOpen(item))}
       className="grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1 rounded-lg border border-line bg-surface-1 p-3.5 text-left outline-none transition-colors duration-(--dur-fast) hover:border-line-strong focus-visible:shadow-(--focus-ring)"
@@ -192,7 +193,9 @@ const StoreCard: React.FC<{ item: StoreItem; handlers: Handlers; onOpen(item: St
       <span className="col-start-2 col-end-4 mt-1 flex flex-wrap items-center gap-1.5 text-2xs text-fg-faint">
         <span>{STORE_CATEGORIES[item.category].name}</span>
         <span aria-hidden>·</span>
-        <span className={cn('tabular-nums', line.tone)}>{line.text}</span>
+        <span data-part="state" className={cn('tabular-nums', line.tone)}>
+          {line.text}
+        </span>
       </span>
     </div>
   );
@@ -253,10 +256,12 @@ const GetSheet: React.FC<{
   const [access, setAccess] = useState<TwentyAccess>(listing?.entry.id === 'actual' ? 'read' : 'write');
   if (!listing) return null;
   const { entry, fit, facts } = listing;
-  const twoWay = !turnOn && isTwoWay(entry.id);
+  const twoWay = !turnOn && isTwoWay(entry.id, listing);
   const frame = twoWay ? (still ? STILL_SHEET : { className: 'wb-sheet-wide' }) : {};
+  // Todo lists has no access to ask: its agents' access follows the tokens `init` mints.
+  const asksAccess = entry.id !== 'vikunja';
 
-  if (step === 'choose' && isTwoWay(entry.id)) {
+  if (step === 'choose' && isTwoWay(entry.id, listing)) {
     const ways = SETUP_WAYS[entry.id];
     return (
       <Sheet
@@ -283,11 +288,11 @@ const GetSheet: React.FC<{
     );
   }
 
-  const help = entry.id === 'actual' ? ACTUAL_ACCESS_HELP : ACCESS_HELP;
+  const help = entry.id === 'actual' ? ACTUAL_ACCESS_HELP : TWENTY_INSTALL_ACCESS_HELP;
   const left = fit.freeMiB - entry.reserveMiB;
   const download = `${bytesGB(entry.downloadBytes)} GB download`;
   const install = () => {
-    if (turnOn) startAddonInstall(entry.id);
+    if (turnOn || !asksAccess) startAddonInstall(entry.id);
     else startAddonInstall(entry.id, access);
     onStarted();
   };
@@ -328,7 +333,7 @@ const GetSheet: React.FC<{
               : `Fits, with ${memGB(left)} GB left.`}
           </p>
         </div>
-        {turnOn ? null : (
+        {turnOn || !asksAccess ? null : (
           <AccessRadios name="store-get-access" value={access} help={help} onChange={setAccess} />
         )}
         <p className="text-xs leading-relaxed text-fg-muted">
@@ -347,12 +352,12 @@ const GetSheet: React.FC<{
 const StoreRestartBar: React.FC<{ items: StoreItem[]; onSteps(id: AddonId): void }> = ({ items, onSteps }) => {
   const waiting = items.filter((i) => i.state.kind === 'restart');
   const work = useRunningWork(waiting.length > 0);
-  const [queued, setQueued] = useState(false);
   const first = waiting[0];
-  const restart = () => {
-    if (first) void window.electronAPI.addons.restart(first.key as AddonId);
-  };
-  useRestartWhenIdle(queued, waiting.length > 0, restart);
+  const restart = useAssistantRestart({
+    waiting: Boolean(first),
+    action: () =>
+      first ? window.electronAPI.addons.restart(first.key as AddonId) : Promise.resolve({ success: true }),
+  });
   if (!first) return null;
   return (
     <section
@@ -368,20 +373,8 @@ const StoreRestartBar: React.FC<{ items: StoreItem[]; onSteps(id: AddonId): void
       <Button type="button" size="sm" variant="secondary" onClick={() => onSteps(first.key as AddonId)}>
         Show steps
       </Button>
-      {work.length ? (
-        <>
-          <Button type="button" size="sm" disabled={queued} onClick={() => setQueued(true)}>
-            {queued ? 'Restarts when the task finishes' : 'Restart when the task finishes'}
-          </Button>
-          <Button type="button" size="sm" variant="secondary" onClick={restart}>
-            Restart now
-          </Button>
-        </>
-      ) : (
-        <Button type="button" size="sm" onClick={restart}>
-          Restart assistant
-        </Button>
-      )}
+      <RestartChoices restart={restart} busy={work.length > 0} size="sm" className="contents" />
+      {restart.error ? <p className="w-full text-xs text-danger">{restart.error}</p> : null}
     </section>
   );
 };
@@ -494,6 +487,10 @@ const Installed: React.FC<PageProps> = ({ items, handlers, onOpen, go }) => {
                     role="button"
                     tabIndex={0}
                     aria-label={item.name}
+                    data-addon={item.key}
+                    data-part="row"
+                    data-state={item.state.kind}
+                    data-memory={running.includes(item) && item.reserveMiB ? '1' : '0'}
                     onClick={() => onOpen(item)}
                     onKeyDown={openOnKey(() => onOpen(item))}
                     className="grid cursor-pointer grid-cols-[auto_1fr_auto_auto] items-center gap-4 px-4 py-3 outline-none hover:bg-surface-2 focus-visible:shadow-(--focus-ring)"
@@ -729,7 +726,10 @@ export const AddonStore: React.FC<{ page: StorePage; go(next: StorePage): void; 
   const workspaces = useTwentyWorkspaces();
   // Email's Get installs nothing until an account has mailboxes, so it opens the connect sheet (decision 33).
   const [emailSheet, setEmailSheet] = useState(false);
+  // The line from the last Open that failed. It belongs to the page it was shown on.
   const [error, setError] = useState<string | null>(null);
+  const pageKey = JSON.stringify(page);
+  useEffect(() => setError(null), [pageKey]);
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<StoreFilters>(NO_FILTERS);
   const { items, listings } = useStoreItems();
@@ -754,7 +754,9 @@ export const AddonStore: React.FC<{ page: StorePage; go(next: StorePage): void; 
       const listing = listingOf(id);
       // Bitwarden does nothing without an account, so Get happens on its page, beside the sheet.
       // Todo lists, n8n and LightRAG have no access choice for the Get sheet to ask, so their pages have Get too.
-      if (s.kind === 'get' && (id === 'bitwarden' || id === 'vikunja' || isBuiltinAddon(id))) open(item);
+      // On a stack with list stores, Todo lists' Get asks which way first, as Twenty's does.
+      if (s.kind === 'get' && id === 'vikunja' && isTwoWay(id, listing)) setSheet({ id, turnOn: false, step: 'choose', still: false });
+      else if (s.kind === 'get' && (id === 'bitwarden' || id === 'vikunja' || isBuiltinAddon(id))) open(item);
       else if (s.kind === 'get' && id === 'email') setEmailSheet(true);
       else if (s.kind === 'get') setSheet({ id, turnOn: false, step: isTwoWay(id) ? 'choose' : 'here', still: false });
       // Email's Turn on is `enable` with the stored accounts, and Todo lists' and n8n's have no access to ask, so their pages run it.
@@ -762,7 +764,7 @@ export const AddonStore: React.FC<{ page: StorePage; go(next: StorePage): void; 
       else if (s.kind === 'off-data') setSheet({ id, turnOn: true, step: 'here', still: false });
       else if (s.kind === 'restart') nav({ view: 'install', id });
       else if (s.kind === 'start' && listing) void startStoppedAddon(id, listing.entry.name);
-      else if (s.kind === 'on' && listing) void openAddon(listing).then((line) => line && setError(line));
+      else if (s.kind === 'on' && listing) void openAddon(listing).then(setError);
       else open(item);
     },
   };
@@ -881,6 +883,16 @@ export const AddonStore: React.FC<{ page: StorePage; go(next: StorePage): void; 
         addonOn={Boolean(actual?.enabled)}
         onClose={() => setSheet(null)}
         onInstallStarted={() => nav({ view: 'install', id: 'actual' })}
+        onChangeWay={() => setSheet((s) => s && { ...s, step: 'choose', still: true })}
+      />
+      <VikunjaConnectSheet
+        open={sheet?.step === 'connect' && sheet.id === 'vikunja'}
+        preset={{ slug: '' }}
+        onClose={() => setSheet(null)}
+        onConnected={() => {
+          setSheet(null);
+          nav({ view: 'detail', id: 'vikunja' });
+        }}
         onChangeWay={() => setSheet((s) => s && { ...s, step: 'choose', still: true })}
       />
       <TwentyConnectSheet

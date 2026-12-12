@@ -31,11 +31,16 @@ vi.mock('../../AssistantStackStore', async (importOriginal) =>
 vi.mock('../hermesGatewaySession', async () => (await import('./hermesChatSessionsFixture')).gatewaySessionMock(f));
 vi.mock('../../../../persistDebugLog', async () => (await import('./hermesChatSessionsFixture')).persistDebugLogMock(f));
 vi.mock('../hermesWebuiSync', async () => (await import('./hermesChatSessionsFixture')).webuiSyncMock());
-vi.mock('../hermesAgentStore', async () => (await import('./hermesChatSessionsFixture')).agentStoreMock(f));
+vi.mock('../hermesAgentStore', async (importOriginal) =>
+  (await import('./hermesChatSessionsFixture')).agentStoreMock(await importOriginal(), f)
+);
 vi.mock('../hermesChatProjects', async () => (await import('./hermesChatSessionsFixture')).chatProjectsMock());
 vi.mock('../hermesAgents', async () => (await import('./hermesChatSessionsFixture')).agentsMock(f));
+vi.mock('../hermesSessionIds', async (importOriginal) =>
+  (await import('./hermesChatSessionsFixture')).sessionIdsMock(await importOriginal(), f)
+);
 vi.mock('../hermesChannels', async (importOriginal) =>
-  (await import('./hermesChatSessionsFixture')).channelsMock(await importOriginal(), await import('../hermesAgentStore'))
+  (await import('./hermesChatSessionsFixture')).channelsMock(await importOriginal())
 );
 vi.mock('../sessionInference', async () => (await import('./hermesChatSessionsFixture')).sessionInferenceMock(f));
 vi.mock('../hermesWebuiSessions', async (importOriginal) =>

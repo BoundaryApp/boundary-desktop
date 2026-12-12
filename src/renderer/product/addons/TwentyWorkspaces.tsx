@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Callout } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
 import { Pill } from '../../components/ui/badge';
@@ -8,13 +8,11 @@ import { useSheetAction } from '../../components/ui/use-sheet-action';
 import type { AddonListing, TwentyAccess, TwentyWorkspace } from '../../../shared/types/addons';
 import { Panel } from './AddonPanel';
 import { ACCESS_LABEL, keysText, OWNER_PASSWORD_COPIED } from './addonCopy';
-import { agentName, openLocalTwenty, reloadTwenty } from './useTwenty';
-import { FromYourCircles, SharedLine, ShareSheet, usedSlugs } from './SharedTwenty';
+import { agentName, changeTwentyAccess, openLocalTwenty, reloadTwenty } from './useTwenty';
+import { AddonFromYourCircles, ofAddon, SharedWithCircles, TWENTY_WORDS, usedSlugs, type WorkspaceKeys } from './SharedServices';
 import { useSharedServices } from './useSharedServices';
 import { lineFromIpc } from './addonPageActions';
-import { clearTwentyShare, useTwentyRequest } from './twentyNavigation';
 import { LOCAL_TWENTY_SERVICE, twentyServiceId } from '@boundary/circles/shared';
-import type { SharingCircle } from '@boundary/circles/shared';
 
 const ACCESS_ORDER: TwentyAccess[] = ['read', 'write'];
 
@@ -81,52 +79,12 @@ const Sharing: React.FC<{
   service: string;
   /** What agents see the workspace as; left out for this Mac's Twenty. */
   workspace?: string;
-  keys?: React.ComponentProps<typeof ShareSheet>['keys'];
+  keys?: WorkspaceKeys;
   onAddKey?: () => void;
-}> = ({ service, workspace, keys, onAddKey }) => {
-  const { sharing: all } = useSharedServices();
-  const [sheet, setSheet] = useState<{ circle: string | null } | null>(null);
-  const sharing: SharingCircle[] = all.filter((circle) => circle.service === service);
-  const shared = sharing.filter((circle) => circle.offer);
-  const unshared = sharing.filter((circle) => !circle.offer);
-  // A request from a Circle's Shared section opens the sheet at that Circle once the view has it.
-  const { share } = useTwentyRequest();
-  const requested = share?.service === service && sharing.some((circle) => circle.circle === share.circle) ? share.circle : null;
-  useEffect(() => {
-    if (!requested) return;
-    setSheet({ circle: requested });
-    clearTwentyShare();
-  }, [requested]);
-  return (
-    <>
-      {shared.map((circle) => (
-        <SharedLine key={circle.circle} circle={circle} onChange={() => setSheet({ circle: circle.circle })} />
-      ))}
-      {unshared.length ? (
-        <button type="button" className="cursor-pointer text-brand hover:underline" onClick={() => setSheet({ circle: null })}>
-          {shared.length ? 'Share with another Circle…' : 'Share with a Circle…'}
-        </button>
-      ) : null}
-      {sheet ? (
-        <ShareSheet
-          circles={sheet.circle ? sharing.filter((c) => c.circle === sheet.circle) : unshared}
-          initial={sheet.circle}
-          workspace={workspace}
-          keys={keys}
-          onAddKey={
-            onAddKey
-              ? () => {
-                  setSheet(null);
-                  onAddKey();
-                }
-              : undefined
-          }
-          onClose={() => setSheet(null)}
-        />
-      ) : null}
-    </>
-  );
-};
+  onMakeKey?: () => void;
+}> = ({ service, workspace, keys, onAddKey, onMakeKey }) => (
+  <SharedWithCircles service={service} words={TWENTY_WORDS} workspace={workspace} keys={keys} onAddKey={onAddKey} onMakeKey={onMakeKey} />
+);
 
 const LocalRow: React.FC<{ listing: AddonListing; workspace: TwentyWorkspace; onTurnOn(): void }> = ({
   listing,
@@ -139,8 +97,7 @@ const LocalRow: React.FC<{ listing: AddonListing; workspace: TwentyWorkspace; on
   const port = listing.entry.port?.default;
 
   const setAccess = async (access: TwentyAccess) => {
-    setError(await lineFromIpc(() => window.electronAPI.addons.twenty.setAccess(workspace.slug, access), 'The change didn’t save.'));
-    void reloadTwenty();
+    setError(await changeTwentyAccess(() => window.electronAPI.addons.twenty.setAccess(workspace.slug, access)));
   };
   const copyPassword = async () => {
     const problem = await lineFromIpc(() => window.electronAPI.addons.twenty.copyPassword(), 'Couldn’t copy the password.');
@@ -198,16 +155,17 @@ const LocalRow: React.FC<{ listing: AddonListing; workspace: TwentyWorkspace; on
   );
 };
 
-const HostedRow: React.FC<{ workspace: TwentyWorkspace; onDisconnect(): void; onAddKey?: () => void }> = ({
-  workspace,
-  onDisconnect,
-  onAddKey,
-}) => {
+const HostedRow: React.FC<{
+  workspace: TwentyWorkspace;
+  onDisconnect(): void;
+  onAddKey?: () => void;
+  /** Opens the sheet that makes a read-only key from the owner's sign-in. */
+  onMakeKey?: () => void;
+}> = ({ workspace, onDisconnect, onAddKey, onMakeKey }) => {
   const [error, setError] = useState<string | null>(null);
 
   const setAccess = async (access: TwentyAccess) => {
-    setError(await lineFromIpc(() => window.electronAPI.addons.twenty.setAccess(workspace.slug, access), 'The change didn’t save.'));
-    void reloadTwenty();
+    setError(await changeTwentyAccess(() => window.electronAPI.addons.twenty.setAccess(workspace.slug, access)));
   };
   const open = async () => {
     const target = workspace.workspaceUrl || workspace.url;
@@ -244,6 +202,11 @@ const HostedRow: React.FC<{ workspace: TwentyWorkspace; onDisconnect(): void; on
             : 'Agents can do what the read-write key’s role allows.'}
         </span>
       )}
+      {onMakeKey && !workspace.skippedReason && workspace.hasWriteKey && !workspace.hasReadKey ? (
+        <button type="button" className="cursor-pointer text-brand hover:underline" onClick={onMakeKey}>
+          Make a read-only key…
+        </button>
+      ) : null}
       <button type="button" className="ml-auto cursor-pointer text-brand hover:underline" onClick={onDisconnect}>
         Disconnect
       </button>
@@ -254,6 +217,7 @@ const HostedRow: React.FC<{ workspace: TwentyWorkspace; onDisconnect(): void; on
           workspace={agentName(workspace)}
           keys={{ hasReadKey: workspace.hasReadKey, hasWriteKey: workspace.hasWriteKey }}
           onAddKey={onAddKey}
+          onMakeKey={onMakeKey}
         />
       )}
     </Row>
@@ -324,10 +288,12 @@ export const TwentyWorkspaces: React.FC<{
   onRunHere?: () => void;
   /** Opens the connect sheet to connect a workspace again with another key. */
   onAddKey?: (workspace: TwentyWorkspace) => void;
-}> = ({ listing, workspaces, onConnect, onTurnOn, onRunHere, onAddKey }) => {
+  /** Opens the sheet that makes a workspace's read-only key from the owner's sign-in. */
+  onMakeKey?: (workspace: TwentyWorkspace) => void;
+}> = ({ listing, workspaces, onConnect, onTurnOn, onRunHere, onAddKey, onMakeKey }) => {
   const [leaving, setLeaving] = useState<TwentyWorkspace | null>(null);
   const { offered } = useSharedServices();
-  const fromCircles = usedSlugs(offered);
+  const fromCircles = usedSlugs(ofAddon(offered, 'twenty'));
   const hosted = workspaces.filter((w) => !w.local && !fromCircles.has(w.slug));
   const local = workspaces.find((w) => w.local);
   return (
@@ -342,6 +308,7 @@ export const TwentyWorkspaces: React.FC<{
               workspace={workspace}
               onDisconnect={() => setLeaving(workspace)}
               onAddKey={onAddKey ? () => onAddKey(workspace) : undefined}
+              onMakeKey={onMakeKey ? () => onMakeKey(workspace) : undefined}
             />
           ))}
         </ul>
@@ -367,19 +334,6 @@ export const TwentyWorkspaces: React.FC<{
  * Workspaces others share with this user. The page shows it on its own when nothing is set up
  * here yet, so a member can use a shared Twenty without one of their own.
  */
-export const TwentyFromYourCircles: React.FC<{ workspaces: TwentyWorkspace[] }> = ({ workspaces }) => {
-  const { offered } = useSharedServices();
-  const setAccess = (slug: string, access: TwentyAccess): void => {
-    void window.electronAPI.addons.twenty
-      .setAccess(slug, access)
-      .catch((): void => undefined)
-      .finally((): void => void reloadTwenty());
-  };
-  return (
-    <FromYourCircles
-      offered={offered}
-      accessOf={(slug) => workspaces.find((w) => w.slug === slug)?.access ?? null}
-      accessSwitch={(slug, value) => <AccessSwitch value={value} onChange={(next) => setAccess(slug, next)} />}
-    />
-  );
-};
+export const TwentyFromYourCircles: React.FC<{ workspaces: TwentyWorkspace[] }> = ({ workspaces }) => (
+  <AddonFromYourCircles words={TWENTY_WORDS} accessOf={(slug) => workspaces.find((w) => w.slug === slug)?.access ?? null} />
+);

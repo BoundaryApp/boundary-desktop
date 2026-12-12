@@ -16,11 +16,13 @@ export const AccessRadios: React.FC<{
   name: string;
   value: TwentyAccess;
   help: Record<TwentyAccess, string>;
+  /** A line under the rows, such as which key the chosen setting needs. */
+  hint?: React.ReactNode;
   disabled?: boolean;
   className?: string;
   onChange(value: TwentyAccess): void;
-}> = ({ name, value, help, disabled, className, onChange }) => (
-  <ChoiceGroup label="What agents may do" kind="radio" className={cn('mb-0', className)}>
+}> = ({ name, value, help, hint, disabled, className, onChange }) => (
+  <ChoiceGroup label="What agents may do" kind="radio" hint={hint} className={cn('mb-0', className)}>
     {(['read', 'write'] as const).map((option) => (
       <ChoiceRow
         key={option}
@@ -126,3 +128,13 @@ export const ChangeWayLink: React.FC<{ onClick(): void; disabled?: boolean }> = 
 
 /** Sheet classes for a later step of Get, so it replaces the step before without animating in. */
 export const STILL_SHEET = { className: 'wb-sheet-wide wb-sheet-still', backdropClassName: 'wb-sheet-still' } as const;
+
+/**
+ * A connect sheet's frame: held still with a Change way link when the store's Get opened it as its
+ * second step, otherwise wide.
+ */
+export function connectSheetFrame(onChangeWay: (() => void) | undefined, busy: boolean) {
+  return onChangeWay
+    ? { ...STILL_SHEET, kicker: <ChangeWayLink disabled={busy} onClick={onChangeWay} /> }
+    : { className: 'wb-sheet-wide' };
+}

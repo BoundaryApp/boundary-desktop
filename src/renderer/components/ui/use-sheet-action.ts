@@ -1,7 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react"
-import { errorText } from "../../lib/errorText"
-
-export { errorText }
+import { errorText } from "../../../shared/utils/errorText"
 
 export interface SheetAction {
   busy: boolean

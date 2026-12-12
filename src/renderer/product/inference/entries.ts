@@ -157,6 +157,19 @@ function poolCandidate(model: CanonicalModel, pools: PoolContext): ChainEntryVie
   return { entry, label, source: POOL_SOURCE, detail, skipped: true };
 }
 
+/** The Circle a shared model comes from, its offer there, and the member's name. */
+function peerSource(entry: InferenceChainEntry, ctx: ChainContext) {
+  const circle = ctx.circles.snapshot.circles.find((candidate) => candidate.key === entry.peer?.circleId);
+  const offer = circle?.offers.find((candidate) => candidate.identity === entry.peer?.providerId);
+  const member = circle?.members.find((candidate) => candidate.identity === entry.peer?.providerId);
+  return { circle, offer, name: offer?.name ?? member?.name ?? 'A member' };
+}
+
+/** Who shares a `peer` entry's model, or "A member" when the Circle no longer lists them. */
+export function peerMemberName(entry: InferenceChainEntry, ctx: ChainContext): string {
+  return peerSource(entry, ctx).name;
+}
+
 /** When `first`, nothing comes after the entry, so "skipped" means chats stop (ADR 0036). */
 export function describeChainEntry(
   entry: InferenceChainEntry,
@@ -178,10 +191,7 @@ export function describeChainEntry(
     };
   }
   const modelId = entry.modelId?.trim() ?? '';
-  const circle = ctx.circles.snapshot.circles.find((candidate) => candidate.key === entry.peer?.circleId);
-  const offer = circle?.offers.find((candidate) => candidate.identity === entry.peer?.providerId);
-  const member = circle?.members.find((candidate) => candidate.identity === entry.peer?.providerId);
-  const name = offer?.name ?? member?.name ?? 'A member';
+  const { circle, offer, name } = peerSource(entry, ctx);
   const settings = ctx.circles.providers[entry.peer?.providerId ?? ''];
   const label = sharedModelLabel(name, modelId);
   const source = circle ? `Shared in ${circle.name}` : 'Shared model';

@@ -60,4 +60,24 @@ describe('Todo lists pending-restart lines', () => {
     await expect(deps.afterDisable()).resolves.toBeUndefined();
     expect(pendingChanges()).toEqual([]);
   });
+
+  it('drops TODOS_KEY and the names the agent’s own copied todos-<slug> entries reference', async () => {
+    const deps = createDefaultVikunjaInstallerDeps();
+    dropAgentMcpEnv.mockResolvedValue({ changed: false });
+    await deps.afterDisable();
+    const [names, refsOf] = dropAgentMcpEnv.mock.calls[0] as [string[], (config: Record<string, unknown> | null) => string[]];
+    expect(names).toEqual(['TODOS_KEY']);
+    const config = {
+      mcp_servers: {
+        'todos-main': { url: 'http://vikunja:3456/api/v2/mcp', headers: { Authorization: 'Bearer ${TODOS_MAIN_KEY}' } },
+        'todos-team': { url: 'https://todos.example.com/api/v2/mcp', headers: { Authorization: 'Bearer ${TODOS_TEAM_KEY}' } },
+        // The agent's own server that happens to read a similar name stays.
+        'my-api': { url: 'https://api.example.com', headers: { Authorization: 'Bearer ${TODOS_API_KEY}' } },
+      },
+    };
+    expect(refsOf(config)).toEqual(['TODOS_MAIN_KEY', 'TODOS_TEAM_KEY']);
+    expect(refsOf(config)).not.toContain('TODOS_API_KEY');
+    expect(refsOf(null)).toEqual([]);
+    expect(refsOf({})).toEqual([]);
+  });
 });

@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import type { AdapterFailure } from '../adapter';
 import { discard, parseJson, readBoundedBytes, settleOrAbort } from '../adapterKit';
 import { isRecord } from '../../../../../shared/utils/isRecord';
+import { errorText } from '../../../../../shared/utils/errorText';
 
 export const API_BASE_URL = 'https://api.privatemode.ai';
 const MANIFEST_URL = 'https://cdn.confidential.cloud/privatemode/v2/manifest.json';
@@ -63,7 +64,7 @@ export type PrivatemodeAttestation =
  */
 export function classifyClientError(message: string, manifestMismatch: string): AdapterFailure {
   if (manifestMismatch !== '' && message.includes(manifestMismatch)) return { kind: 'attestation-failed', detail: 'manifest-mismatch' };
-  // `Unauthorized (status code: 401)` or `unexpected status code[:] 401`; the 1.64.0 client has
+  // `Unauthorized (status code: 401)` or `unexpected status code[:] 401`; the 1.64.0 and 1.66.0 clients have
   // the `status code: %d` and `unexpected status code %d` formats, not one confirmed full text.
   if (/status code:? 401\b/.test(message)) return { kind: 'bad-key' };
   const status = /unexpected status code:? (\d{3})/.exec(message);
@@ -89,7 +90,7 @@ export function parseSecret(json: string): PrivatemodeSecret | null {
 }
 
 function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  return typeof err === 'string' ? err : errorText(err, '');
 }
 
 /**

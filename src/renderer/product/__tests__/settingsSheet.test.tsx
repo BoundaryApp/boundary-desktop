@@ -37,8 +37,14 @@ vi.mock('../AgentBrowserPanel', () => ({ AgentBrowserPanel: (): null => null }))
 vi.mock('../ComputerAccessPanel', () => ({ ComputerAccessPanel: (): null => null }));
 vi.mock('../UpdatesPanel', () => ({ UpdatesPanel: (): null => null }));
 vi.mock('../CalendarsPanel', () => ({
-  CalendarsPanel: ({ onConnectFromChatClosed }: { onConnectFromChatClosed?: () => void }) => {
-    const [connecting, setConnecting] = useState(Boolean(onConnectFromChatClosed));
+  CalendarsPanel: ({
+    connectFromChat,
+    onConnectFromChatClosed,
+  }: {
+    connectFromChat?: boolean;
+    onConnectFromChatClosed?: () => void;
+  }) => {
+    const [connecting, setConnecting] = useState(Boolean(connectFromChat));
     const close = () => {
       setConnecting(false);
       onConnectFromChatClosed?.();

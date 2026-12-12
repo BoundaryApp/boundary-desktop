@@ -1,3 +1,5 @@
+import type { IpcOutcome } from '../ipc/result';
+
 /**
  * Hermes kanban tasks as Boundary shows them (docs/kanban-activity-ux-study/spec.md). The board
  * lives in Hermes; main reads it through the dashboard's kanban plugin and broadcasts this slim
@@ -62,6 +64,8 @@ export interface KanbanTaskEvent {
    * Null when Hermes doesn't say; those give-ups come after repeated failures.
    */
   retryable?: boolean | null;
+  /** On `blocked`: an operator stopped the run and held the task (stack v0.3.19). */
+  operatorStop?: boolean;
   createdAt: number;
 }
 
@@ -77,6 +81,13 @@ export interface KanbanTaskRun {
   outcome: string | null;
   endedAt: number | null;
   error: string | null;
+  /**
+   * True when an operator stopped the run and held its task (`operator_stop` in the run's
+   * metadata, stack v0.3.19): Boundary's Stop, its runaway backstop, or someone else's hold.
+   */
+  operatorStop?: boolean;
+  /** The reason the stop gave, when `operatorStop`. */
+  stopReason?: string | null;
 }
 
 export interface KanbanTaskDetail {
@@ -89,18 +100,15 @@ export interface KanbanTaskDetail {
   runs: KanbanTaskRun[];
 }
 
-export type KanbanTaskDetailResult =
-  | { success: true; detail: KanbanTaskDetail }
-  | { success: false; error: string };
+export type KanbanTaskDetailResult = IpcOutcome<{ detail: KanbanTaskDetail }>;
 
-export type KanbanTaskLogResult =
-  | { success: true; content: string }
-  | { success: false; error: string };
+export type KanbanTaskLogResult = IpcOutcome<{ content: string }>;
 
 /**
- * A task an agent filed with `kanban_create` during a turn, read from the tool call. Hermes's
- * history keeps a tool row's name and args but not its result, so the id is known only for
- * live turns; otherwise the task is matched on the board by filing session, title and assignee.
+ * A task an agent filed with `kanban_create` during a turn, read from the tool call. Live
+ * turns have the tool's result; history rows carry `result.task_id` from stack v0.3.19 (CR
+ * 0005 R3). Without an id (older histories) the task is matched on the board by filing
+ * session, title and assignee.
  */
 export interface KanbanFiledTask {
   title: string;
@@ -134,19 +142,19 @@ export type KanbanTaskAction =
   /** Move the task to a scratch workspace and unblock it, for a workspace the board can't build. */
   | { kind: 'run-in-scratch' };
 
-export type KanbanTaskActionResult = { success: true } | { success: false; error: string };
+export type KanbanTaskActionResult = IpcOutcome;
 
 /**
  * The board view in Tasks: the embedded dashboard URL, signed in, and the session partition
  * the `<webview>` must use (main refuses any other).
  */
-export type KanbanBoardViewResult =
-  | { success: true; url: string; partition: string }
-  | { success: false; error: string };
+export type KanbanBoardViewResult = IpcOutcome<{ url: string; partition: string }>;
 
 /**
- * The reason Boundary gives Hermes when you stop a run. The run keeps it (as
- * `manual_reclaim: …`), which is how the task page tells your stop from a crash.
+ * The reason Boundary gives Hermes when you stop a run. A held stop keeps it in the run's
+ * metadata beside `operator_stop`; a stop from before stack v0.3.19 kept it in the run's error
+ * (`manual_reclaim: …`). Either is how the task page tells your stop from a crash, or from
+ * Boundary's own runaway backstop, which also holds the task but gives a different reason.
  */
 export const KANBAN_STOP_REASON = 'stopped from Boundary';
 
@@ -156,6 +164,22 @@ export const KANBAN_STOP_REASON = 'stopped from Boundary';
  */
 export function isBoundaryStop(text: string | null | undefined): boolean {
   return Boolean(text?.includes(KANBAN_STOP_REASON));
+}
+
+/** Whether you stopped this run from Boundary: a held stop, or a pre-v0.3.19 terminate. */
+export function runStoppedByYou(run: KanbanTaskRun | null | undefined): boolean {
+  if (!run) return false;
+  if (run.operatorStop) return isBoundaryStop(run.stopReason);
+  return isBoundaryStop(run.error);
+}
+
+/**
+ * Whether an event records your stop: the `blocked` event of a held stop, or the `reclaimed`
+ * event of a pre-v0.3.19 terminate. Both carry the reason as their note.
+ */
+export function eventStoppedByYou(event: KanbanTaskEvent): boolean {
+  if (event.kind === 'blocked') return Boolean(event.operatorStop) && isBoundaryStop(event.note);
+  return event.kind === 'reclaimed' && isBoundaryStop(event.note);
 }
 
 /** The comment author Boundary posts as. */

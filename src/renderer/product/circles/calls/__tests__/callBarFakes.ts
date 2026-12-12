@@ -29,6 +29,7 @@ export function personCall(overrides: Partial<Call> = {}): Call {
     localStream: new MediaStream(),
     muted: false,
     camera: false,
+    devices: { microphone: null, camera: null },
     mute: vi.fn(),
     setCamera: vi.fn(async () => undefined),
     setDevice: vi.fn(async () => undefined),

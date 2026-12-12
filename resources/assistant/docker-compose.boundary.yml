@@ -130,9 +130,12 @@ services:
       interval: 5s
       retries: 18
     working_dir: ${BOUNDARY_OPENCODE_WORKSPACE}
+    # From stack v0.3.19 OpenCode runs as HERMES_UID with HOME=/home/opencode. These targets
+    # replace the stack's named volumes there. Its entrypoint chowns them to that uid on the first
+    # start, which Docker Desktop keeps as an ownership xattr, so the host files stay as they are.
     volumes:
-      - ${BOUNDARY_ASSISTANT_DATA}/opencode/config:/root/.config/opencode
-      - ${BOUNDARY_ASSISTANT_DATA}/opencode/data:/root/.local/share/opencode
+      - ${BOUNDARY_ASSISTANT_DATA}/opencode/config:/home/opencode/.config/opencode
+      - ${BOUNDARY_ASSISTANT_DATA}/opencode/data:/home/opencode/.local/share/opencode
       - ${BOUNDARY_OPENCODE_WORKSPACE}:${BOUNDARY_OPENCODE_WORKSPACE}
       - ${BOUNDARY_OPENCODE_CONFIG_FILE}:/etc/opencode/opencode.json:ro
 

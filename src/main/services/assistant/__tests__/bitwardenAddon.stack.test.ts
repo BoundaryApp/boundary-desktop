@@ -5,7 +5,9 @@
  * `vault.sh` in a scratch copy of the stack's scripts, with a stub broker: a `docker` on PATH
  * that answers the broker's `ps`, restart and `broker.cli accounts`, as the stack's own
  * `scripts/test-bitwarden-connect.sh` does. It connects a manual account, reads `status --json`,
- * checks a refused key writes nothing, and disconnects. It writes only to a temp folder.
+ * checks a refused key writes nothing, and disconnects. Then it pins the lines the add-on fakes
+ * copy (addonShOutput.ts): remove refused while the add-on is on, and the disable and remove done
+ * lines. It writes only to a temp folder.
  *
  * The second part needs the running stack with `BITWARDEN_ENABLED=1`: it opens a new chat on the
  * default profile and finds `bitwarden_request_access` among its tools. It changes nothing.
@@ -15,8 +17,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { isActualFailure } from '../../../../shared/types/addons';
-import { runAddonScript, runScriptJson } from '../../addons/addonScript';
+import { isAddonScriptFailure } from '../../../../shared/types/addons';
+import { runAddonScript, runScriptJson, type AddonScriptOutcome } from '../../addons/addonScript';
+import { addonDone, addonRemoveRefusal } from '../../addons/__tests__/addonShOutput';
 import { bitwardenOffered, createBitwardenService, readBitwardenEnabled, type BitwardenService } from '../../addons/bitwardenAddon';
 import { ensureBitwardenFolders } from '../../addons/bitwardenFolders';
 import { HermesGatewaySession } from '../hermes/hermesGatewaySession';
@@ -33,10 +36,13 @@ const treeNote = !hasTree
     ? ' (skipped: needs python3 3.9 or later on the host)'
     : '';
 
+// From v0.3.20 vault.sh's broker_running asks `compose ps --status running --services` for the
+// exact service name (svc_running in scripts/lib/env.sh); older trees ask `ps` with the service.
 const DOCKER_STUB = `#!/bin/sh
 printf '%s\\n' "$*" >> "$STUB/log"
 case " $* " in
   *" ps "*bitwarden-broker*) echo cid-broker; exit 0 ;;
+  *" ps --status running --services "*) echo bitwarden-broker; exit 0 ;;
   *" --force-recreate bitwarden-broker"*) exit 0 ;;
   *" broker.cli accounts "*) cat "$STUB/accounts" 2>/dev/null; exit 0 ;;
   *" exec -T bitwarden-broker sh -c "*)
@@ -54,6 +60,7 @@ describe.skipIf(!hasTree || !hasPython)(`Bitwarden accounts against a stub broke
   let root = '';
   let stub = '';
   let service: BitwardenService;
+  let addonSh: (args: string[]) => Promise<AddonScriptOutcome>;
 
   beforeAll(() => {
     tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bitwarden-stack-')));
@@ -62,7 +69,8 @@ describe.skipIf(!hasTree || !hasPython)(`Bitwarden accounts against a stub broke
     for (const dir of [path.join(root, 'scripts', 'lib'), path.join(tmp, 'bin'), stub, path.join(tmp, 'hosttmp')]) {
       fs.mkdirSync(dir, { recursive: true });
     }
-    for (const script of ['addon.sh', 'vault.sh']) fs.copyFileSync(path.join(stackRoot, 'scripts', script), path.join(root, 'scripts', script));
+    // sync-profiles.sh: disable runs it after writing the flags.
+    for (const script of ['addon.sh', 'vault.sh', 'sync-profiles.sh']) fs.copyFileSync(path.join(stackRoot, 'scripts', script), path.join(root, 'scripts', script));
     // All of scripts/lib, not a list of files: the two scripts source more of it with each
     // stack version (v0.3.16's addon.sh added stack-lock.sh).
     fs.cpSync(path.join(stackRoot, 'scripts', 'lib'), path.join(root, 'scripts', 'lib'), { recursive: true });
@@ -80,6 +88,7 @@ describe.skipIf(!hasTree || !hasPython)(`Bitwarden accounts against a stub broke
       STUB_DATA: path.join(root, 'data', 'addons', 'bitwarden'),
       VAULT_BROKER_WAIT: '0',
     };
+    addonSh = (args) => runAddonScript({ runScript: localRunScript(root), env, script: 'addon.sh', args, timeoutMs: 120_000 });
     service = createBitwardenService({
       files: localStackFiles({ stackRoot: root, userContentRoot: () => path.join(root, 'data') }),
       run: (script, args, options = {}) => runAddonScript({ runScript: localRunScript(root), env, script, args, timeoutMs: 120_000, ...options }),
@@ -118,7 +127,7 @@ describe.skipIf(!hasTree || !hasPython)(`Bitwarden accounts against a stub broke
   it('connects a manual account with the key on stdin only, and status reads it locked', { timeout: 120_000 }, async () => {
     fs.writeFileSync(path.join(stub, 'accounts'), 'home\tcloud\tfolder\tlocked\t-\t1\t\n');
     const result = await service.connect(input);
-    if (isActualFailure(result)) throw new Error(`connect: ${result.error}: ${result.message}`);
+    if (isAddonScriptFailure(result)) throw new Error(`connect: ${result.error}: ${result.message}`);
     expect(result.message).toContain('home');
     // The key reached the secrets folder through stdin, readable by its owner only.
     const secretFile = path.join(secretsDir(), 'client_secret');
@@ -141,10 +150,23 @@ describe.skipIf(!hasTree || !hasPython)(`Bitwarden accounts against a stub broke
 
   it('disconnects it and passes on the reminder to revoke the key', { timeout: 120_000 }, async () => {
     const result = await service.disconnect('home');
-    if (isActualFailure(result)) throw new Error(`disconnect: ${result.error}: ${result.message}`);
+    if (isAddonScriptFailure(result)) throw new Error(`disconnect: ${result.error}: ${result.message}`);
     expect(result.message).toMatch(/revoke/i);
     expect(fs.existsSync(secretsDir())).toBe(false);
     expect(fs.existsSync(storeEntry())).toBe(false);
+  });
+
+  it('refuses remove while the add-on is on, with the refusal the fakes return', { timeout: 120_000 }, async () => {
+    const outcome = await addonSh(['remove', 'bitwarden', '--delete-data', '--json']);
+    const { logTail: _fakeTail, ...expected } = addonRemoveRefusal('bitwarden') as Extract<AddonScriptOutcome, { kind: 'error' }>;
+    expect(outcome).toMatchObject(expected);
+  });
+
+  it('ends disable and remove with the done lines the fakes return', { timeout: 120_000 }, async () => {
+    const disabled = await addonSh(['disable', 'bitwarden', '--json']);
+    expect(disabled.kind === 'done' ? disabled.done : disabled).toEqual((addonDone('bitwarden', 'disable') as Extract<AddonScriptOutcome, { kind: 'done' }>).done);
+    const removed = await addonSh(['remove', 'bitwarden', '--delete-data', '--json']);
+    expect(removed.kind === 'done' ? removed.done : removed).toEqual((addonDone('bitwarden', 'remove') as Extract<AddonScriptOutcome, { kind: 'done' }>).done);
   });
 });
 

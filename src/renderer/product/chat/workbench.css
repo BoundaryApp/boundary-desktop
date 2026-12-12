@@ -1313,6 +1313,23 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   white-space: nowrap;
 }
 
+.wb-file-name {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.wb-file-name:hover {
+  text-decoration-color: currentColor;
+}
+
 .wb-version-note {
   margin: 0 0 var(--space-2);
   color: var(--text-muted);
@@ -1544,8 +1561,13 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   white-space: nowrap;
 }
 
-.wb-tool .meta :is(.dur, .wb-spin) {
+.wb-tool .meta :is(.dur, .wb-spin, .kept) {
   flex-shrink: 0;
+}
+
+.wb-tool .meta .kept {
+  color: var(--text-faint);
+  font-weight: var(--weight-regular);
 }
 
 .wb-tool li.mono {
@@ -1564,6 +1586,14 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   margin-top: var(--space-1);
   color: var(--text-faint);
   font-size: var(--size-xs);
+}
+
+.wb-tool .command {
+  margin: var(--space-2) 0 0;
+  color: var(--text);
+  font-size: var(--size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .wb-tool .summary {
@@ -1937,6 +1967,12 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   font-size: var(--size-2xs);
 }
 
+.wb-changes-mark .wb-inline-confirm {
+  margin: var(--space-2) auto 0;
+  max-width: 28rem;
+  text-align: left;
+}
+
 .wb-offline-prompt {
   margin: 0 0 var(--space-2);
   padding: var(--space-2-5) var(--space-3);
@@ -2215,6 +2251,33 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   margin: 0 0 var(--space-1-5);
   padding: 0;
   list-style: none;
+}
+
+.wb-file-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  margin: 0 0 var(--space-1-5);
+  padding: 0;
+  list-style: none;
+}
+
+.wb-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: var(--space-0-5) var(--space-0-5) var(--space-0-5) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  font-size: var(--size-xs);
+}
+
+.wb-file-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wb-qchip {
@@ -3051,6 +3114,355 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   color: var(--text);
 }
 
+/* 0078 — one level of a project folder in the Project tab */
+.wb-src-main.is-browse {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.wb-src-main.is-browse:hover .id {
+  text-decoration: underline;
+}
+
+.wb-browse {
+  display: grid;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) var(--space-3);
+}
+
+.wb-browse-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-0-5);
+  padding: var(--space-1) var(--space-1) var(--space-1-5);
+  font-size: var(--size-xs);
+  color: var(--text-faint);
+}
+
+.wb-browse-crumbs button {
+  background: none;
+  border: 0;
+  padding: var(--space-0-5) var(--space-1);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  color: var(--text-muted);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.wb-browse-crumbs button:hover {
+  background: var(--surface-hover);
+}
+
+.wb-browse-crumbs button.is-current {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.wb-browse-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.wb-browse-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-1-5);
+  min-height: 28px;
+  border-radius: var(--radius-sm);
+}
+
+.wb-browse-row:hover,
+.wb-browse-row:focus-within {
+  background: var(--surface-hover);
+}
+
+.wb-browse-row-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  background: none;
+  border: 0;
+  padding: var(--space-1) 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-browse-row-main svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--text-faint);
+}
+
+.wb-browse-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-browse-row-when {
+  font-size: var(--size-2xs);
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.wb-browse-row-acts {
+  display: none;
+  align-items: center;
+  gap: var(--space-0-5);
+  color: var(--text-faint);
+}
+
+.wb-browse-row:is(:hover, :focus-within) .wb-browse-row-acts {
+  display: inline-flex;
+}
+
+.wb-browse-row:is(:hover, :focus-within) .wb-browse-row-when {
+  display: none;
+}
+
+.wb-browse-more {
+  justify-self: start;
+  background: none;
+  border: 0;
+  padding: var(--space-1) var(--space-1-5);
+  font: inherit;
+  font-size: var(--size-xs);
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.wb-browse-note {
+  margin: 0;
+  padding: var(--space-1) var(--space-1-5);
+  font-size: var(--size-xs);
+  color: var(--text-faint);
+}
+
+.wb-browse-row-where {
+  margin-left: var(--space-1-5);
+  font-family: var(--font-mono);
+  font-size: var(--size-2xs);
+  color: var(--text-faint);
+}
+
+/* ADR 0078 §2, §5: the Project tab's name search and its Recent / All files views */
+.wb-files-search {
+  position: relative;
+  margin: 0 var(--space-3) var(--space-2);
+}
+
+.wb-files-search-input {
+  width: 100%;
+  padding-right: var(--space-8);
+}
+
+.wb-files-search kbd {
+  position: absolute;
+  top: 50%;
+  right: var(--space-2);
+  transform: translateY(-50%);
+  font-family: var(--font-mono);
+  font-size: var(--size-2xs);
+  color: var(--text-faint);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-1);
+  pointer-events: none;
+}
+
+.wb-files-views {
+  margin: 0 var(--space-3) var(--space-1);
+}
+
+.wb-files-group {
+  display: grid;
+  gap: var(--space-0-5);
+}
+
+.wb-files-group-head {
+  display: flex;
+  justify-content: space-between;
+  margin: var(--space-2) 0 0;
+  padding: 0 var(--space-1-5);
+  font-size: var(--size-2xs);
+  font-weight: var(--weight-regular);
+  color: var(--text-faint);
+}
+
+/* ADR 0078 §8: Inference as a one-line footer that expands in place. It sticks to the pane's
+   bottom edge, under the pane's bottom padding. */
+.wb-inf-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--space-6));
+  margin: var(--space-3) 0 calc(-1 * var(--space-6));
+  padding-bottom: var(--space-2);
+  border-top: 1px solid var(--line);
+  background: var(--surface-1);
+}
+
+.wb-inf-foot-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--inspector-gutter);
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--size-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.wb-inf-foot-toggle:hover {
+  color: var(--text);
+}
+
+.wb-inf-foot-toggle svg {
+  flex-shrink: 0;
+  width: 12px;
+  height: 12px;
+  transition: transform 0.15s;
+}
+
+.wb-inf-foot-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+.wb-inf-foot-value {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.wb-inf-foot-body {
+  max-height: 50vh;
+  overflow: auto;
+}
+
+/* ADR 0078 §6: a file's preview over the file list */
+/* The Project tab under a file preview: laid out as if unwrapped, and kept mounted when hidden. */
+.wb-insp-under {
+  display: contents;
+}
+
+.wb-insp-under[hidden] {
+  display: none;
+}
+
+
+.wb-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-2) var(--space-3);
+  min-height: 0;
+}
+
+.wb-preview-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-1) 0 var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.wb-preview-title {
+  display: grid;
+  min-width: 0;
+}
+
+.wb-preview-title b,
+.wb-preview-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-preview-title b {
+  font-weight: var(--weight-medium);
+}
+
+.wb-preview-title span {
+  font-size: var(--size-2xs);
+  color: var(--text-faint);
+}
+
+.wb-preview-changed {
+  margin: 0;
+  padding: var(--space-1) var(--space-1-5);
+  border-radius: var(--radius-sm);
+  background: var(--surface-hover);
+  font-size: var(--size-xs);
+  color: var(--text-muted);
+}
+
+.wb-preview-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wb-preview-text {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--size-xs);
+  white-space: pre-wrap;
+}
+
+.wb-preview-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+
+.wb-preview-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--size-xs);
+}
+
+.wb-preview-facts dt {
+  color: var(--text-faint);
+}
+
+.wb-preview-facts dd {
+  margin: 0;
+}
+
+.wb-preview-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+  background: var(--surface-1);
+}
+
 /* 0007 — DMs, Recent, roster, @ agents */
 
 .wb-nav-scroll {
@@ -3473,6 +3885,16 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   line-height: 1.45;
 }
 
+.wb-draft-soul {
+  margin: 0 0 var(--space-2);
+  max-height: 16em;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: var(--size-xs);
+  color: var(--text);
+}
+
 .wb-draft-actions {
   display: flex;
   flex-wrap: wrap;
@@ -3571,6 +3993,28 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   margin: 0;
   font-size: var(--size-section);
   font-weight: var(--weight-strong);
+}
+
+/* A title with something beside it (titleAside), e.g. a copy button. */
+.wb-settings-sheet-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* CopyButton holds its place; a list hides it until the row is hovered or focused. */
+.wb-copy {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.wb-copy[data-outcome='copied'] > .wb-btn {
+  color: var(--ok);
+}
+
+.wb-copy[data-outcome='failed'] > .wb-btn {
+  color: var(--danger);
 }
 
 /* Without a title, the close sits on the right. */
@@ -3727,6 +4171,38 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.wb-host-access-hidden {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-host-access-hidden details {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  padding: var(--space-1-5) var(--space-3);
+  font-size: var(--size-xs);
+  color: var(--text-muted);
+}
+
+.wb-host-access-hidden summary {
+  cursor: pointer;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.wb-host-access-hidden ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-1-5) 0 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
 }
 
 .wb-agent-browser-h3 {
@@ -5257,6 +5733,11 @@ html[data-platform='darwin'] .wb-icon-rail::after {
 
 .wb-credential-fields .wb-field {
   margin-bottom: 0;
+}
+
+.wb-clarify-choices {
+  margin: var(--space-3) 0 0;
+  max-width: 62ch;
 }
 
 .wb-credential-note {
@@ -7126,7 +7607,7 @@ button.wb-task-card:hover {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--size-sm);
+  font-size: var(--size-xs);
 }
 
 .wb-cal-mac-swatch {
@@ -7319,6 +7800,15 @@ button.wb-task-card:hover {
   min-width: 0;
 }
 
+.wb-cal-scheduled {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+}
+
 .wb-cal-agent b {
   display: block;
   font-weight: var(--weight-medium);
@@ -7494,5 +7984,37 @@ button.wb-task-card:hover {
   .wb-msg:hover > .wb-acts > .wb-btn,
   .wb-msg:focus-within > .wb-acts > .wb-btn {
     transition-delay: 60ms;
+  }
+}
+
+@layer components {
+  /* Skill-write card (CR 0055) ------------------------------------------------------- */
+
+  .wb-skill-write h3 {
+    margin: var(--space-1-5) 0 0;
+    font-size: var(--size-title);
+    font-weight: var(--weight-medium);
+    overflow-wrap: anywhere;
+  }
+
+  .wb-skill-write-ops {
+    display: grid;
+    gap: var(--space-2-5);
+    margin-top: var(--space-2);
+    /* A batch can run long: the operations scroll so Save and Don't save stay on screen. */
+    max-height: 50vh;
+    overflow: auto;
+  }
+
+  .wb-skill-write-label {
+    margin: var(--space-1-5) 0 0;
+    font-size: var(--size-xs);
+    color: var(--text-muted);
+  }
+
+  /* The full text, never cut: each block scrolls on its own. */
+  .wb-skill-write .cmd {
+    max-height: 240px;
+    overflow: auto;
   }
 }

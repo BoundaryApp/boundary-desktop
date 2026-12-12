@@ -8,10 +8,11 @@ import type {
 } from '../../../shared/types/onboarding';
 import { persistDebugLog } from '../../persistDebugLog';
 import { broadcast } from '../windows';
-import { getLastAppliedLlm } from '../assistant/AssistantStackStore';
-import { getOpenAiOnboardingStatus, getSlotLlmConnection } from './OpenAiOnboardingStore';
+import { getLastAppliedLlm, llmFingerprintsMatch } from '../assistant/AssistantStackStore';
+import { getLlmConnection, getOpenAiOnboardingStatus, getSlotLlmConnection } from './OpenAiOnboardingStore';
 import {
   type AppInferenceChoice,
+  getAppDefaultSlot,
   readAppInferenceChoice,
   restoreAppInferenceChoice,
 } from '../inference/appInferenceChoice';
@@ -126,6 +127,36 @@ export async function switchAppInference(
     if (active === mine) finish(mine);
     throw error;
   }
+}
+
+/**
+ * Move Hermes to the stored app default after a change to its connection: a save, a model change,
+ * a disconnect, a reconnect. `deferred` when a reply is running and the change would move Hermes
+ * to another slot, endpoint or model: writing a new model id restarts Hermes, which would cut the
+ * reply off. The next send applies it, since it compares what Hermes last applied. A new key for
+ * the same model only goes to llm-proxy, which picks its upstream per request, so it applies now:
+ * the next send wouldn't see it as a change.
+ */
+export async function applyAppDefaultToHermes(): Promise<{ deferred?: true }> {
+  const slot = getAppDefaultSlot();
+  const llm = slot ? await getLlmConnection() : null;
+  if (!slot || !llm) return {};
+  const { listRunningTurns } = await import('../assistant/hermes/hermesRunningTurns');
+  const moves = !llmFingerprintsMatch(getLastAppliedLlm(), { slot, endpointUrl: llm.endpointUrl, modelId: llm.modelId });
+  if (moves && listRunningTurns().length > 0) {
+    persistDebugLog('assistant-stack', 'App default apply deferred: a reply is running', { slot });
+    return { deferred: true };
+  }
+  try {
+    const { applyLlmConnectionToHermes, isAssistantStackReady } = await import('../assistant/AssistantStackService');
+    if (await isAssistantStackReady()) {
+      const applied = await applyLlmConnectionToHermes();
+      if (!applied.success) console.warn('[assistant-stack] Failed to sync LLM into Hermes:', applied.error);
+    }
+  } catch (error) {
+    console.warn('[assistant-stack] LLM sync skipped:', error);
+  }
+  return {};
 }
 
 async function revert(mine: ActiveSwitch): Promise<void> {

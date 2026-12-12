@@ -8,7 +8,7 @@ import type { HostResourceSnapshot, ResourceBucketId } from '../../shared/types/
 import './resources.css';
 import { APP_NAME } from '../../shared/buildIdentity';
 import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
-import { errorText } from '../lib/errorText';
+import { errorText } from '../../shared/utils/errorText';
 
 const POLL_MS = 1_000;
 

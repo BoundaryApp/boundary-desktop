@@ -9,7 +9,6 @@ import {
   CALL_CHECK_STUN,
   usesTunnel,
   type CallCheckMode,
-  type CallCheckMedia,
   type CallCheckResult,
   type CallCheckSample,
   type CallTunnelStats,
@@ -18,7 +17,14 @@ import {
   packCallMessage,
   type CallPart,
 } from '@boundary/circles/shared';
-import { readConnectStats, readMediaStats, selectedPairId, statsList, tunnelCandidate, type StatsList } from './calls/callStats';
+import {
+  readConnectStats,
+  readIceStats,
+  readLoadStats,
+  readMediaStats,
+  selectedPairId,
+  tunnelCandidate,
+} from './calls/callStats';
 
 /** Load runs open this many connections to one person, each with video both ways: a six-way mesh. */
 export const LOAD_STREAMS = 5;
@@ -127,53 +133,6 @@ export function addSwarmCandidates(sdp: string, publicHost: string): string {
     out.push(`a=candidate:swarm${added} 1 udp 1686052607 ${publicHost} ${port} typ srflx raddr 0.0.0.0 rport ${port}`);
   }
   return out.join('\r\n');
-}
-
-/** Frames a second sent and received over a window, and why sending was held back. */
-export function readLoadStats(
-  before: RTCStatsReport | StatsList,
-  after: RTCStatsReport | StatsList,
-  seconds: number
-): Partial<CallCheckResult> {
-  const frames = (report: StatsList, type: string, field: string) =>
-    report
-      .filter((entry) => entry.type === type && entry.kind === 'video')
-      .reduce((sum, entry) => sum + Number(entry[field] ?? 0), 0);
-  const a = statsList(before);
-  const b = statsList(after);
-  const outbound = b.find((entry) => entry.type === 'outbound-rtp' && entry.kind === 'video');
-  const reason = String(outbound?.qualityLimitationReason ?? 'none');
-  return {
-    sentFps: (frames(b, 'outbound-rtp', 'framesEncoded') - frames(a, 'outbound-rtp', 'framesEncoded')) / seconds,
-    receivedFps: (frames(b, 'inbound-rtp', 'framesDecoded') - frames(a, 'inbound-rtp', 'framesDecoded')) / seconds,
-    limitedBy: (['none', 'cpu', 'bandwidth'].includes(reason) ? reason : 'other') as CallCheckResult['limitedBy'],
-  };
-}
-
-/**
- * What ICE had to work with and what it tried: candidates on each side by type, pairs by
- * outcome, and its connectivity checks. Zero checks answered means no packet came back on any path.
- */
-export function readIceStats(report: RTCStatsReport | StatsList): Partial<CallCheckResult> {
-  const stats = statsList(report);
-  const count = (type: string, candidateType: string) =>
-    stats.filter((entry) => entry.type === type && entry.candidateType === candidateType).length;
-  const pairs = stats.filter((entry) => entry.type === 'candidate-pair');
-  const sum = (field: string) => pairs.reduce((total, pair) => total + Number(pair[field] ?? 0), 0);
-  return {
-    localHost: count('local-candidate', 'host'),
-    localSrflx: count('local-candidate', 'srflx'),
-    localRelay: count('local-candidate', 'relay'),
-    remoteHost: count('remote-candidate', 'host'),
-    remoteSrflx: count('remote-candidate', 'srflx'),
-    remotePrflx: count('remote-candidate', 'prflx'),
-    pairs: pairs.length,
-    pairsSucceeded: pairs.filter((pair) => pair.state === 'succeeded').length,
-    pairsFailed: pairs.filter((pair) => pair.state === 'failed').length,
-    checksSent: sum('requestsSent'),
-    checksAnswered: sum('responsesReceived'),
-    checksReceived: sum('requestsReceived'),
-  };
 }
 
 /**

@@ -21,14 +21,8 @@ let restartError: Error | null;
 let indexerText: string | null;
 let now: Date;
 
-beforeEach(() => {
-  stack = createEmailFakeStack();
-  logs = [];
-  restarts = 0;
-  restartError = null;
-  indexerText = null;
-  now = new Date('2026-11-11T10:00:00Z');
-  service = createEmailService({
+function makeService(): EmailService {
+  return createEmailService({
     paths: () => ({ root: stack.root, dataRoot: stack.dataRoot }),
     plain: (args, options) => stack.plain(args, options),
     run: (script, args, options) => stack.run(script, args, options),
@@ -41,6 +35,16 @@ beforeEach(() => {
     now: () => now,
     log: (message, data) => logs.push({ message, data }),
   });
+}
+
+beforeEach(() => {
+  stack = createEmailFakeStack();
+  logs = [];
+  restarts = 0;
+  restartError = null;
+  indexerText = null;
+  now = new Date('2026-11-11T10:00:00Z');
+  service = makeService();
 });
 
 afterEach(() => stack.cleanup());
@@ -484,5 +488,89 @@ describe('enable', () => {
     expect(outcome.kind).toBe('done');
     expect(lines).toEqual(['setup']);
     expect(stack.calls.at(-1)!.args).toEqual(['enable', 'email', '--json']);
+  });
+});
+
+describe('on a v0.3.19 stack (run email status, named listing errors)', () => {
+  beforeEach(async () => {
+    stack.cleanup();
+    stack = createEmailFakeStack({ v0319: true });
+    service = makeService();
+    await service.saveAccount(good);
+  });
+
+  it('reads named listing errors from stdout', async () => {
+    await service.saveAccount({ ...good, password: 'wrong' });
+    expect(await service.listMailboxes('work')).toEqual({
+      ok: false,
+      error: 'login_refused',
+      message: 'the server rejected the user name or password',
+    });
+    stack.closedHosts.push('imap.example.com');
+    expect(await service.listMailboxes('work')).toMatchObject({ ok: false, error: 'server_unreachable' });
+    stack.override = () => ({ code: 4, stdout: '{"error": "server_error", "message": "work: the server refused LIST"}', stderrTail: [] });
+    expect(await service.listMailboxes('work')).toEqual({ ok: false, error: 'server_error', message: 'work: the server refused LIST' });
+    expect(JSON.stringify(logs)).not.toMatch(/refused LIST|example\.com/);
+  });
+
+  it('reads password_missing and shows an unknown name as listing_failed', async () => {
+    await service.saveAccount({ ...good, slug: 'nopw', password: null });
+    expect(await service.listMailboxes('nopw')).toMatchObject({ ok: false, error: 'password_missing' });
+    stack.override = () => ({ code: 4, stdout: '{"error": "quota_hit", "message": "work: over quota"}', stderrTail: [] });
+    expect(await service.listMailboxes('work')).toEqual({ ok: false, error: 'listing_failed', message: 'work: over quota' });
+  });
+
+  it('builds rows from run email status, with per-account counts', async () => {
+    await service.setMailboxes('work', ['INBOX']);
+    await service.saveAccount({ ...good, slug: 'spare' });
+    stack.setEnabled(true);
+    stack.index = { lastIndexed: '2026-11-11T11:00:00Z', counts: { work: 40 }, failed: {} };
+    indexerText = '2026-11-11T11:00:00Z {"in_scope": 40, "failed": {}}';
+    now = new Date('2026-11-11T12:00:00Z');
+    logs.length = 0;
+
+    const o = await service.refresh();
+    expect(stack.calls.some((c) => c.args.join(' ') === 'run email status')).toBe(true);
+    expect(o.lastPass).toEqual({ at: '2026-11-11T11:00:00Z', inScope: 40 });
+    expect(o.accounts.find((a) => a.slug === 'work')).toMatchObject({ state: 'indexed', messages: 40 });
+    expect(o.accounts.find((a) => a.slug === 'spare')).toMatchObject({ state: 'left_out', detail: 'no mailboxes chosen yet' });
+    expect(logs.at(-1)?.data).toMatchObject({ source: 'status' });
+  });
+
+  it('shows a refused first pass, which the log’s pass line alone also reports', async () => {
+    stack.setEnabled(true);
+    indexerText = '';
+    await service.setMailboxes('work', ['INBOX']);
+    stack.index = { lastIndexed: null, counts: {}, failed: { work: 4 } };
+    let o = await service.refresh();
+    // No pass has ended since the change.
+    expect(o.accounts[0].state).toBe('waiting');
+    expect(o.lastPass).toBeNull();
+    indexerText = '2026-11-11T10:01:00Z {"in_scope": 0, "failed": {"work": 4}, "error": "4"}';
+    o = await service.refresh();
+    expect(o.accounts[0].state).toBe('login_refused');
+    expect(o.passOwed).toBe(false);
+  });
+
+  it('keeps the last status and logs only the error name when the run fails', async () => {
+    await service.setMailboxes('work', ['INBOX']);
+    stack.setEnabled(true);
+    stack.index = { lastIndexed: '2026-11-11T11:00:00Z', counts: { work: 5 }, failed: {} };
+    indexerText = '2026-11-11T11:00:00Z {"in_scope": 5, "failed": {}}';
+    now = new Date('2026-11-11T12:00:00Z');
+    await service.refresh();
+    stack.override = (args) =>
+      args.join(' ') === 'run email status'
+        ? { code: 4, stdout: '{"error": "index_unreadable", "message": "the mail index can’t be read"}', stderrTail: [] }
+        : null;
+    logs.length = 0;
+    const o = await service.refresh();
+    expect(o.accounts[0]).toMatchObject({ state: 'indexed', messages: 5 });
+    expect(logs.find((l) => l.message === 'status')?.data).toEqual({ code: 4, error: 'index_unreadable' });
+  });
+
+  it('runs no status while Email is off', async () => {
+    await service.refresh();
+    expect(stack.calls.some((c) => c.args.join(' ') === 'run email status')).toBe(false);
   });
 });

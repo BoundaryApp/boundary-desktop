@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { poolBridge } from '../../../__tests__/confidentialFixtures';
 import { resetIpcStoresForTests } from '../../../lib/ipcStore';
-import type { HermesChatBreakdownResult, HermesProjectRecord, PoolServedTurn, TurnWindow } from '../../../../shared/types/hermesChat';
+import type { HermesChatBreakdownResult } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
+import type { PoolServedTurn, TurnWindow } from '../../../../shared/types/inference';
 import type { PoolStop } from '../../../../shared/types/confidentialState';
 import { AssistantRuntimeProvider, useLocalRuntime } from '@assistant-ui/react';
 
@@ -106,16 +108,19 @@ const Harness: React.FC<{
   }[];
   chatAdapter?: typeof adapter;
   connecting?: boolean;
+  source?: string | null;
   project?: HermesProjectRecord | null;
   onProjectsUpdated?: (projects: HermesProjectRecord[]) => void;
-}> = ({ initialMessages, chatAdapter = adapter, connecting = false, project = null, onProjectsUpdated }) => {
+  sessionId?: string;
+}> = ({ initialMessages, chatAdapter = adapter, connecting = false, source = null, project = null, onProjectsUpdated, sessionId = 's1' }) => {
   const runtime = useLocalRuntime(chatAdapter, { initialMessages });
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <WorkbenchThread
-        sessionId="s1"
+        sessionId={sessionId}
         threadTitle="Assistant"
         connecting={connecting}
+        source={source}
         activeProject={project}
         projects={project ? [project] : []}
         activeProjectId={project?.id ?? null}
@@ -150,6 +155,14 @@ describe('WorkbenchThread composer', () => {
     const input = screen.getByPlaceholderText('Connecting folder…') as HTMLTextAreaElement;
     expect(input.disabled).toBe(true);
     expect(container.querySelector('.wb-composer')?.classList.contains('is-locked')).toBe(true);
+  });
+
+  it('shows a cron job\'s chat read-only, with no Run button (CR 0033)', async () => {
+    const { container } = render(<Harness source="cron" />);
+    const input = screen.getByPlaceholderText(/A scheduled job wrote this chat/) as HTMLTextAreaElement;
+    expect(input.disabled).toBe(true);
+    expect(container.querySelector('.wb-composer')?.classList.contains('is-locked')).toBe(true);
+    expect(screen.queryByRole('button', { name: /send/i })).toBeNull();
   });
 
   it('keeps the caret where the user typed mid-text', async () => {
@@ -954,6 +967,145 @@ describe('WorkbenchThread credential prompt', () => {
     expect(screen.queryByText('New login · app.example.com')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByPlaceholderText('Answer the prompt above to continue…')).toBeNull();
+  });
+});
+
+describe('WorkbenchThread sign-up key connect', () => {
+  afterEach(() => cleanup());
+
+  const capture = {
+    rpcRequestId: 'rpc-20',
+    sessionId: 'runtime-1',
+    kind: 'vault.capture_secret' as const,
+    origin: 'https://huggingface.co',
+    site: 'huggingface.co',
+    name: 'HF_TOKEN',
+    destination: 'viewer' as const,
+    last4: 'a1b2',
+    replaces: false,
+    signup: { catalogId: 'huggingface' as const, displayName: 'Hugging Face', replaces: false },
+  };
+
+  it('shows how connecting went after Connect, and clears it on a chat switch', async () => {
+    vi.mocked(window.electronAPI.hermesChat.listPendingCredentialRequests).mockResolvedValueOnce([capture]);
+    vi.mocked(window.electronAPI.hermesChat.respondCredentialRequest).mockResolvedValueOnce({
+      success: true,
+      signupConnect: { ok: true, catalogId: 'huggingface', displayName: 'Hugging Face', health: 'reachable', isDefault: false },
+    });
+    const { rerender } = render(<Harness />);
+    await screen.findByText('Save key · HF_TOKEN');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Connect/ }));
+    });
+    expect(window.electronAPI.hermesChat.respondCredentialRequest).toHaveBeenCalledWith({
+      rpcRequestId: 'rpc-20',
+      approve: true,
+    });
+    expect(await screen.findByText('Hugging Face is connected.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Make default' })).toBeTruthy();
+
+    await act(async () => rerender(<Harness sessionId="s2" />));
+    expect(screen.queryByText('Hugging Face is connected.')).toBeNull();
+  });
+});
+
+describe('WorkbenchThread sign-up notice guards', () => {
+  afterEach(() => cleanup());
+
+  const capture = {
+    rpcRequestId: 'rpc-21',
+    sessionId: 'runtime-1',
+    kind: 'vault.capture_secret' as const,
+    origin: 'https://huggingface.co',
+    site: 'huggingface.co',
+    name: 'HF_TOKEN',
+    destination: 'viewer' as const,
+    last4: 'a1b2',
+    replaces: false,
+    signup: { catalogId: 'huggingface' as const, displayName: 'Hugging Face', replaces: false },
+  };
+  const connected = {
+    success: true as const,
+    signupConnect: { ok: true as const, catalogId: 'huggingface' as const, displayName: 'Hugging Face', health: 'reachable' as const, isDefault: false },
+  };
+
+  it('keeps the connected notice, shows the error and keeps Make default when Make default fails', async () => {
+    vi.mocked(window.electronAPI.hermesChat.listPendingCredentialRequests).mockResolvedValueOnce([capture]);
+    vi.mocked(window.electronAPI.hermesChat.respondCredentialRequest).mockResolvedValueOnce(connected);
+    vi.mocked(window.electronAPI.onboarding.setAppDefault).mockResolvedValueOnce({ success: false, error: 'Disk is full.' });
+    render(<Harness />);
+    await screen.findByText('Save key · HF_TOKEN');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Connect/ }));
+    });
+    await screen.findByText('Hugging Face is connected.');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Make default' }));
+    });
+    expect(screen.getByText('Hugging Face is connected.')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Disk is full.');
+    expect(screen.getByRole('button', { name: 'Make default' })).toBeTruthy();
+  });
+
+  it('does not show the notice when the chat changed while the answer was in flight', async () => {
+    vi.mocked(window.electronAPI.hermesChat.listPendingCredentialRequests).mockResolvedValueOnce([capture]);
+    let resolve: (value: typeof connected) => void = noop;
+    vi.mocked(window.electronAPI.hermesChat.respondCredentialRequest).mockImplementationOnce(
+      () => new Promise((r) => (resolve = r))
+    );
+    const { rerender } = render(<Harness />);
+    await screen.findByText('Save key · HF_TOKEN');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Connect/ }));
+    });
+    await act(async () => rerender(<Harness sessionId="s2" />));
+    await act(async () => resolve(connected));
+    expect(screen.queryByText('Hugging Face is connected.')).toBeNull();
+  });
+
+  it('keeps a failed Connect outcome for its chat when the person switches during Connect', async () => {
+    vi.mocked(window.electronAPI.hermesChat.listPendingCredentialRequests).mockResolvedValueOnce([capture]);
+    let resolve: (value: unknown) => void = noop;
+    vi.mocked(window.electronAPI.hermesChat.respondCredentialRequest).mockImplementationOnce(
+      () => new Promise((r) => (resolve = r)) as never
+    );
+    const { rerender } = render(<Harness />);
+    await screen.findByText('Save key · HF_TOKEN');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Connect/ }));
+    });
+    await act(async () => rerender(<Harness sessionId="s2" />));
+    await act(async () =>
+      resolve({
+        success: true,
+        signupConnect: { ok: false, catalogId: 'huggingface', displayName: 'Hugging Face', error: 'Hermes no longer has the key.' },
+      })
+    );
+    expect(screen.queryByText('Hermes no longer has the key.')).toBeNull();
+    await act(async () => rerender(<Harness sessionId="s1" />));
+    expect(await screen.findByText('Hermes no longer has the key.')).toBeTruthy();
+    await act(async () => rerender(<Harness sessionId="s2" />));
+    expect(screen.queryByText('Hermes no longer has the key.')).toBeNull();
+  });
+
+  it('does not show the saved-login note when the chat changed while the answer was in flight', async () => {
+    vi.mocked(window.electronAPI.hermesChat.listPendingCredentialRequests).mockResolvedValueOnce([
+      { rpcRequestId: 'rpc-22', sessionId: 'runtime-1', kind: 'vault.save_login', origin: 'https://www.linkedin.com', site: 'www.linkedin.com' },
+    ]);
+    let resolve: (value: { success: true }) => void = noop;
+    vi.mocked(window.electronAPI.hermesChat.respondCredentialRequest).mockImplementationOnce(
+      () => new Promise((r) => (resolve = r))
+    );
+    const { rerender } = render(<Harness />);
+    await screen.findByText('Save login · www.linkedin.com');
+    fireEvent.change(screen.getByLabelText('Username or email'), { target: { value: 'me@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'hunter2' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+    });
+    await act(async () => rerender(<Harness sessionId="s2" />));
+    await act(async () => resolve({ success: true }));
+    expect(screen.queryByText(/Saved the login for/)).toBeNull();
   });
 });
 

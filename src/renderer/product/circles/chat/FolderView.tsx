@@ -1,8 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import type { CircleSnapshot, SharedFolderChange, SharedFolderFile, SharedFolderListing  } from '@boundary/circles/shared';
-import { formatBytes, joinNames } from '../../../../shared/utils/format';
+import { abbreviateHome, formatBytes, joinNames } from '../../../../shared/utils/format';
 import { Avatar } from '../CircleControls';
-import { displayHostPath } from '../../chat/chatTelemetryFormat';
 import {
   accessLine,
   changeVerb,
@@ -407,7 +406,7 @@ export const FolderView: React.FC<{
               </p>
             ) : null}
             <p className="wb-folder-where mono" title={local.root}>
-              {displayHostPath(local.root)}
+              {abbreviateHome(local.root)}
               {local.summary ? ` · ${sizeLine(local.summary.files, local.summary.bytes)}` : ''}
             </p>
             <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)}>

@@ -1,14 +1,12 @@
 import React, { useState } from 'react';
-import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesChatThreadSummary,
-  HermesProjectRecord,
-} from '../../../shared/types/hermesChat';
+import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
+import { abbreviateHome } from '../../../shared/utils/format';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { formatRowTime } from '../../../shared/messageTime';
 import { newestFirst } from '../../../shared/utils/sort';
-import { displayHostPath } from './chatTelemetryFormat';
 import { ProjectGlyph } from './ProjectGlyph';
 import { ConversationMark } from './ConversationMark';
 import { conversationTitle } from './conversationKinds';
@@ -77,7 +75,7 @@ export const ProjectPane: React.FC<ProjectPaneProps> = ({
             <strong>{name}</strong>
             {project ? (
               <span className="wb-thread-kind">
-                Project · <span className="mono">{displayHostPath(project.hostPath)}</span>
+                Project · <span className="mono">{abbreviateHome(project.hostPath)}</span>
               </span>
             ) : null}
           </span>
@@ -117,7 +115,7 @@ export const ProjectPane: React.FC<ProjectPaneProps> = ({
           <div className="wb-project-start-row">
             <span className="wb-quiet">
               {project
-                ? `New chats here work in ${displayHostPath(project.hostPath)}.`
+                ? `New chats here work in ${abbreviateHome(project.hostPath)}.`
                 : `${hermesName} works without a project folder in these chats.`}
             </span>
             <Button variant="primary" block type="button" onClick={start}>

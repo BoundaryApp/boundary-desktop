@@ -118,7 +118,7 @@ describe('the stack install job', () => {
   it("reports download, copy and install.sh's steps in order, then the result", async () => {
     const t = setup();
     const started = startStackInstall(location, { kind: 'upgrade', leaveOutModels: false }, t.deps);
-    expect(started).toMatchObject({ ok: true, job: { kind: 'upgrade', phase: 'running', hostLabel: 'sam@homeserver.local' } });
+    expect(started).toMatchObject({ success: true, job: { kind: 'upgrade', phase: 'running', hostLabel: 'sam@homeserver.local' } });
     await vi.advanceTimersByTimeAsync(0);
     expect(t.last().steps.slice(0, 3)).toEqual([
       { id: 'download', label: 'Download and check v0.3.17', status: 'done' },
@@ -178,7 +178,7 @@ describe('the stack install job', () => {
     const t = setup();
     startStackInstall(location, { kind: 'install', leaveOutModels: false }, t.deps);
     expect(startStackInstall(location, { kind: 'install', leaveOutModels: false }, t.deps)).toEqual({
-      ok: false,
+      success: false,
       error: 'An install is already running on sam@homeserver.local.',
     });
   });
@@ -463,7 +463,7 @@ describe('the stack install job', () => {
         return new Promise<StackInstallResult>((resolve) => (finish = resolve));
       });
       const started = followStoredInstall(t.deps);
-      expect(started).toMatchObject({ ok: true, job: { phase: 'running', kind: 'install', hostLabel: 'sam@homeserver.local' } });
+      expect(started).toMatchObject({ success: true, job: { phase: 'running', kind: 'install', hostLabel: 'sam@homeserver.local' } });
       await vi.advanceTimersByTimeAsync(0);
       expect(t.deps.connect).toHaveBeenCalledWith(location);
       expect(follow).toMatchObject({ runFolder: '/tmp/run', seenLines: 0, startedAt: 1234 });
@@ -526,7 +526,7 @@ describe('the stack install job', () => {
       stored.run = { key: JSON.stringify({ ...location, host: 'other.local' }), runFolder: '/tmp/run', kind: 'install', version: 'v0.3.17', startedAt: 1234 };
       const t = setup();
       expect(startStackInstall(location, { kind: 'install', leaveOutModels: false }, t.deps)).toEqual({
-        ok: false,
+        success: false,
         error: expect.stringMatching(/sam@other\.local when Boundary closed/),
       });
       expect(t.deps.fetchRelease).not.toHaveBeenCalled();
@@ -548,7 +548,7 @@ describe('the stack install job', () => {
 
     it('followStoredInstall without a stored run starts nothing', () => {
       const t = setup();
-      expect(followStoredInstall(t.deps)).toEqual({ ok: false, error: expect.stringMatching(/No install/) });
+      expect(followStoredInstall(t.deps)).toEqual({ success: false, error: expect.stringMatching(/No install/) });
       expect(t.deps.connect).not.toHaveBeenCalled();
     });
   });

@@ -280,7 +280,7 @@ describe('applyLlmConnectionToHermes through llm-proxy', () => {
     expect(composeText()).not.toContain('mcp_servers.mail');
   });
 
-  it('in local stack mode writes the limits to agent profiles only, and the platform hint to the default one too', async () => {
+  it('in local stack mode writes the limits to agent profiles only, and the platform hint and skill write gate to the default one too', async () => {
     vi.stubEnv('BOUNDARY_LOCAL_STACK', '1');
     vi.stubEnv('BOUNDARY_ASSISTANT_ROOT', '/tmp/boundary-project');
     storedAgents = [
@@ -295,9 +295,13 @@ describe('applyLlmConnectionToHermes through llm-proxy', () => {
       ['agent.local_stream_stale_timeout', '180'],
       ['model.context_length', '131072'],
       [BOUNDARY_PLATFORM_HINT_KEY, BOUNDARY_PLATFORM_HINT],
+      ['skills.write_approval', 'true'],
       ['model.max_tokens', '16384'],
     ]);
-    expect(configSets('')).toEqual([[BOUNDARY_PLATFORM_HINT_KEY, BOUNDARY_PLATFORM_HINT]]);
+    expect(configSets('')).toEqual([
+      [BOUNDARY_PLATFORM_HINT_KEY, BOUNDARY_PLATFORM_HINT],
+      ['skills.write_approval', 'true'],
+    ]);
   });
 
   it('recreates the proxy and pushes again when the admin API fails', async () => {

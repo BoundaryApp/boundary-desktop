@@ -11,7 +11,7 @@ import type {
   HermesSourceRow,
   HermesSourceSpec,
   HermesSourceVisibility,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesProjectTypes';
 import { isPathUnder, samePath } from '../../hostPaths';
 import { hostPathForStack, stackPathForHost } from '../stackPaths';
 import { errorText } from '../../../../shared/utils/errorText';
@@ -297,6 +297,13 @@ function resolveSourceRoot(projectRoot: string, spec: HermesSourceSpec): string 
     throw new SourcesError(`source ${spec.id}: path is not a directory: ${root}`);
   }
   return path.resolve(root);
+}
+
+/** The folder a project source lists, by id; throws `SourcesError` when it isn't there. */
+export function sourceFolderRoot(projectRoot: string, sourceId: string): string {
+  const spec = loadSources(projectRoot).sources.find((row) => row.id === sourceId);
+  if (!spec) throw new SourcesError(`Source ${sourceId} was not listed.`);
+  return resolveSourceRoot(projectRoot, spec);
 }
 
 function globToRegExp(pattern: string): RegExp {

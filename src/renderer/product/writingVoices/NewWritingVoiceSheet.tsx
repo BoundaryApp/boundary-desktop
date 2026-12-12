@@ -13,7 +13,8 @@ import type {
 import { Button } from '../../components/ui/button';
 import { Textarea } from '../../components/ui/textarea';
 import { Input } from '../../components/ui/input';
-import { errorText, useSheetAction } from '../../components/ui/use-sheet-action';
+import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { errorText } from '../../../shared/utils/errorText';
 import { WRITING_VOICE_ENOUGH_LONG_PIECES, WRITING_VOICE_LONG_PIECE_WORDS } from '../../../shared/writingVoiceLimits';
 
 const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];

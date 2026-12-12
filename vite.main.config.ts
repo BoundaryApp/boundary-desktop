@@ -11,6 +11,7 @@ export default defineConfig({
     __BOUNDARY_APP_ID__: JSON.stringify(process.env.BOUNDARY_APP_ID ?? ''),
     __BOUNDARY_APP_NAME__: JSON.stringify(process.env.BOUNDARY_APP_NAME ?? ''),
     __BOUNDARY_INSTANCE__: JSON.stringify(process.env.BOUNDARY_INSTANCE ?? ''),
+    __BOUNDARY_SENTRY_DSN__: JSON.stringify(process.env.SENTRY_DSN ?? ''),
   },
   build: {
     lib: {
@@ -27,7 +28,14 @@ export default defineConfig({
         // Shared chunks would be imported by index.js and evaluated ahead of its own code.
         codeSplitting: false,
       },
-      external: ['electron', ...mainExternals, ...builtinModules, ...builtinModules.map((name) => `node:${name}`)],
+      external: [
+        'electron',
+        ...mainExternals,
+        // Subpath imports such as @sentry/electron/main stay external with their package.
+        ...mainExternals.map((name) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}/`)),
+        ...builtinModules,
+        ...builtinModules.map((name) => `node:${name}`),
+      ],
     },
   },
   optimizeDeps: {

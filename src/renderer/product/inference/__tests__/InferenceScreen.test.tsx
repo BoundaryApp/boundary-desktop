@@ -6,7 +6,7 @@ import type { InferenceStack, InferenceStackEntry } from '../../../../shared/typ
 import { localDay } from '../../../../shared/utils/localDay';
 import { CIRCLE_KEY as CIRCLE, circleOffer, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';
 import { poolBridge } from '../../../__tests__/confidentialFixtures';
-import { stubElectronAPI } from '../../../__tests__/electronApiFake';
+import { installElectronAPI, stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { resetIpcStoresForTests } from '../../../lib/ipcStore';
 import { InferenceScreen } from '../InferenceScreen';
 import { LevelStackSheet } from '../LevelStackSheet';
@@ -57,6 +57,8 @@ function stack(untrusted: boolean): InferenceStack {
 let api: ReturnType<typeof stubElectronAPI>;
 
 function setUp({ untrusted = false, fallbacks = status.appFallbacks as unknown[] } = {}) {
+  // A fresh bridge each test: the pool tests add a `confidential` namespace the others must not see.
+  installElectronAPI();
   api = stubElectronAPI({
     onboarding: {
       getStatus: vi.fn().mockResolvedValue({ ...status, appFallbacks: fallbacks }),
@@ -106,7 +108,11 @@ describe('Inference', () => {
     );
     expect(api.onboarding.setAppDefault).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: /Move Maya.* up/ }));
+    // The arrows stay locked until the first save has taken main's answer; a click before that
+    // lands on a disabled button and is dropped.
+    const moveMaya = screen.getByRole('button', { name: /Move Maya.* up/ });
+    await waitFor(() => expect(moveMaya).toHaveProperty('disabled', false));
+    fireEvent.click(moveMaya);
     await waitFor(() => expect(api.onboarding.setAppSharedModel).toHaveBeenCalledWith({ entry: maya }));
     await waitFor(() =>
       expect(api.onboarding.setAppFallbacks).toHaveBeenLastCalledWith({ fallbacks: [{ slot: 'local' }, { slot: 'openrouter' }] })

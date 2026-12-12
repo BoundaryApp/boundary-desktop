@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { plainChatRequest, plainRequest, readsAsContextOverflow, replyObject, settleOrAbort, streamReply, UnsupportedContent } from '../adapterKit';
+import { attestationCache, plainChatRequest, plainRequest, readsAsContextOverflow, replyObject, settleOrAbort, streamReply, UnsupportedContent, type Attested } from '../adapterKit';
 import type { AdapterFailure } from '../adapter';
 
 /** An assistant tool call as Hermes v0.23.1 `_assistant_tool_call_dict` stores it, every optional key set. */
@@ -212,5 +212,117 @@ describe('settleOrAbort', () => {
     const pending = settleOrAbort(new Promise<number>(() => undefined), controller.signal);
     controller.abort();
     expect(await pending).toEqual({ kind: 'aborted' });
+  });
+});
+
+describe('attestationCache', () => {
+  interface Value {
+    id: number;
+    verifiedAt: number;
+    usableUntil: number;
+  }
+
+  /** A cache whose checks wait until the test settles them, in any order. */
+  function harness() {
+    let clock = 0;
+    const pending: Array<(result: Attested<Value>) => void> = [];
+    const released: number[] = [];
+    const cache = attestationCache<Value>({
+      attest: () => new Promise((resolve) => pending.push(resolve)),
+      now: () => clock,
+      release: (value) => released.push(value.id),
+    });
+    const value = (id: number): Value => ({ id, verifiedAt: clock, usableUntil: clock + 1000 });
+    const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+    return { cache, pending, released, value, flush, tick: (ms: number) => (clock += ms) };
+  }
+  const signal = (): AbortSignal => new AbortController().signal;
+  const failure: Attested<Value> = { ok: false, failure: { kind: 'attestation-failed', detail: 'x' } };
+
+  it('joins a running check and serves the cached value until it stops being usable', async () => {
+    const h = harness();
+    const first = h.cache.get('m', signal());
+    const second = h.cache.get('m', signal());
+    expect(h.pending).toHaveLength(1);
+    h.pending[0]({ ok: true, value: h.value(1) });
+    expect(await first).toMatchObject({ ok: true, value: { id: 1 } });
+    expect(await second).toMatchObject({ ok: true, value: { id: 1 } });
+    expect(await h.cache.get('m', signal())).toMatchObject({ value: { id: 1 } });
+    h.tick(1000);
+    void h.cache.get('m', signal());
+    expect(h.pending).toHaveLength(2);
+  });
+
+  it('keeps a newer check’s value when an older one settles after it', async () => {
+    const h = harness();
+    // The first check is left once its only caller leaves, so a second one starts while it runs.
+    const leaving = new AbortController();
+    const older = h.cache.get('m', leaving.signal);
+    leaving.abort();
+    expect(await older).toEqual({ ok: false, failure: { kind: 'unreachable', detail: 'aborted' } });
+    const newer = h.cache.get('m', signal());
+    expect(h.pending).toHaveLength(2);
+    h.pending[1]({ ok: true, value: h.value(2) });
+    expect(await newer).toMatchObject({ value: { id: 2 } });
+    h.pending[0]({ ok: true, value: h.value(1) });
+    await h.flush();
+    expect(h.released).toEqual([1]);
+    expect(await h.cache.get('m', signal())).toMatchObject({ value: { id: 2 } });
+  });
+
+  it('drops the cached value when a check fails, but not when every caller left it', async () => {
+    const h = harness();
+    const first = h.cache.get('m', signal());
+    h.pending[0]({ ok: true, value: { id: 1, verifiedAt: 0, usableUntil: 120_000 } });
+    await first;
+    h.tick(61_000);
+    const leaving = new AbortController();
+    const left = h.cache.getUnlessRecent('m', leaving.signal);
+    leaving.abort();
+    await left;
+    h.pending[1](failure);
+    await h.flush();
+    expect(await h.cache.get('m', signal())).toMatchObject({ value: { id: 1 } });
+    const failed = h.cache.getUnlessRecent('m', signal());
+    h.pending[2](failure);
+    expect(await failed).toEqual(failure);
+    expect(h.released).toEqual([1]);
+    void h.cache.get('m', signal());
+    expect(h.pending).toHaveLength(4);
+  });
+
+  it('drops only the value a chat used, and releases values on close', async () => {
+    const h = harness();
+    const first = h.cache.get('m', signal());
+    h.pending[0]({ ok: true, value: h.value(1) });
+    const used = await first;
+    if (used.ok === false) throw new Error('expected a value');
+    h.cache.drop({ ...used.value });
+    expect(h.released).toEqual([]);
+    h.cache.drop(used.value);
+    expect(h.released).toEqual([1]);
+    const second = h.cache.get('m', signal());
+    h.cache.close();
+    h.pending[1]({ ok: true, value: h.value(2) });
+    expect(await second).toMatchObject({ value: { id: 2 } });
+    expect(h.released).toEqual([1, 2]);
+  });
+
+  it('fails a check without touching a value a later check installed', async () => {
+    const h = harness();
+    const leaving = new AbortController();
+    const left = h.cache.get('m', leaving.signal);
+    leaving.abort();
+    await left;
+    const newer = h.cache.get('m', signal());
+    h.pending[1]({ ok: true, value: h.value(2) });
+    await newer;
+    h.pending[0](failure);
+    await h.flush();
+    expect(await h.cache.get('m', signal())).toMatchObject({ value: { id: 2 } });
+    h.tick(1000);
+    const third = h.cache.get('m', signal());
+    h.pending[2](failure);
+    expect(await third).toEqual(failure);
   });
 });

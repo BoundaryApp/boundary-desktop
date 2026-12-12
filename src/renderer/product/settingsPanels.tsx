@@ -6,6 +6,8 @@ import { StackLocationSection } from './StackLocationSection';
 import { CalendarsPanel } from './CalendarsPanel';
 import { CodingFoldersPanel } from './CodingFoldersPanel';
 import { ComputerAccessPanel } from './ComputerAccessPanel';
+import { HostAccessSection } from './HostAccessSection';
+import { HostChangesSection } from './HostChangesSection';
 import { PasswordsLoginsPanel } from './PasswordsLoginsPanel';
 import { ReplyTextPanel } from './ReplyTextPanel';
 import { UpdatesPanel } from './UpdatesPanel';
@@ -35,11 +37,18 @@ export const SETTINGS_PANELS: Record<SettingsPanelTab, (context: SettingsPanelCo
   calendars: ({ request, cloudProvider, onClose }) => (
     <CalendarsPanel
       cloudProvider={cloudProvider}
+      connectFromChat={request.connectFromChat}
       onConnectFromChatClosed={request.connectFromChat ? onClose : undefined}
     />
   ),
   coding: () => <CodingFoldersPanel />,
   browser: () => <AgentBrowserPanel />,
-  access: () => <ComputerAccessPanel />,
+  access: () => (
+    <>
+      <HostAccessSection />
+      <HostChangesSection />
+      <ComputerAccessPanel />
+    </>
+  ),
   updates: () => <UpdatesPanel />,
 };

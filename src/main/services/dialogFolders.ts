@@ -7,7 +7,9 @@ import Store from 'electron-store';
  * Starting folder for native open and save dialogs. Since Electron 43 a dialog without
  * `defaultPath` opens in Downloads and macOS no longer restores the last folder, so every
  * picker passes one from here: the folder that held the user's last pick, or the home
- * directory before the first pick or once that folder is gone.
+ * directory before the first pick or once that folder is gone. Open dialogs go through
+ * `pickPaths` (openDialog.ts) and save dialogs through `pickSavePathIn` (saveDialog.ts),
+ * which remember the pick.
  */
 
 interface DialogFoldersStoreShape {

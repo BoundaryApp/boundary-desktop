@@ -8,3 +8,9 @@ export const sameRef = (a: CircleMessageRef, b: CircleMessageRef): boolean => a.
 /** Selects the rendered row of the message with this key or ref. */
 export const messageRowSelector = (ref: CircleMessageRef | string): string =>
   `[data-message="${typeof ref === 'string' ? ref : refKey(ref)}"]`;
+
+/** An older page placed before the loaded messages, leaving out any message already loaded. */
+export const withOlder = <T extends CircleMessageRef>(loaded: T[], older: T[]): T[] => [
+  ...older.filter((message) => !loaded.some((item) => sameRef(item, message))),
+  ...loaded,
+];

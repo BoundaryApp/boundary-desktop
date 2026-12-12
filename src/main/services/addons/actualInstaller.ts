@@ -2,12 +2,13 @@ import path from 'node:path';
 import { expandHome } from '../../expandHome';
 import type { AddonFit } from '../../../shared/addonFit';
 import type { ActualAccess, ActualConnectInput, AddonInstallSnapshot, AddonStepId } from '../../../shared/types/addons';
-import { ADDON_LOCAL_REMOVE_MESSAGE, isActualFailure } from '../../../shared/types/addons';
+import { ADDON_LOCAL_REMOVE_MESSAGE, installStepIds, isAddonScriptFailure, removalStepIds } from '../../../shared/types/addons';
 import { ACTUAL_ENTRY } from './addonCatalog';
 import { slugFromName } from '../../../shared/actualSlug';
 import { ADDON_SLUG } from '../../../shared/utils/slug';
 import { readActualFlags, type ActualService, type ActualServiceDeps } from './actualAddon';
 import { Cancelled, StepFailed, createAddonRunState } from './addonRunState';
+import { deleteImagesStep, readImagesBeforeRemoval, type ImagesToRemove } from './addonRemoval';
 import { outcomeText, pullByteTotals, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
 import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
@@ -17,9 +18,6 @@ import type { StackFiles } from '../stackHost/types';
 // is the one Twenty uses. There is no restart step: `addon.sh` reloads Hermes in place (it runs
 // the bootstraps and `vault.sh reload-plugins`, and never recreates `hermes`).
 
-const INSTALL_STEPS: AddonStepId[] = ['check', 'download', 'start', 'setup', 'connect'];
-/** A first budget on another server: no setup step, because this Mac's server stays off. */
-const REMOTE_INSTALL_STEPS: AddonStepId[] = ['check', 'download', 'start', 'connect'];
 
 /** Steps of `addon.sh`'s `setup` lines and `error.step`, as the progress view names them. */
 const STEP_OF: Record<string, AddonStepId> = {
@@ -43,8 +41,8 @@ export interface ActualInstallerDeps {
   files: StackFiles;
   checkFit(): Promise<AddonFit>;
   isLocalStack(): boolean;
-  /** The images of Actual's services, from compose config. */
-  images(): Promise<string[]>;
+  /** `compose config --format json` over Actual's profiles: its stdout. */
+  composeConfig(): Promise<string>;
   removeImages(images: string[]): Promise<{ removed: string[]; kept: string[] }>;
   /** Deletes a folder and everything in it; a missing folder is not an error. */
   deleteDir(dir: string): Promise<void>;
@@ -143,7 +141,7 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
     // The init hook's sync_id and name don't reach enable's done line (plan gap 2), so list them.
     const listed = await deps.service.serverBudgets({ server: 'local' });
     if (signal.aborted) throw new Cancelled();
-    if (isActualFailure(listed)) throw new StepFailed('connect', `Couldn’t list this Mac’s budgets: ${listed.error}: ${listed.message}`, []);
+    if (isAddonScriptFailure(listed)) throw new StepFailed('connect', `Couldn’t list this Mac’s budgets: ${listed.error}: ${listed.message}`, []);
     if (listed.budgets.length !== 1) {
       setStep('connect', {
         status: 'done',
@@ -163,7 +161,7 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
       replace: false,
     });
     if (signal.aborted) throw new Cancelled();
-    if (isActualFailure(connected)) throw new StepFailed('connect', `Couldn’t connect ${budget.name}: ${connected.error}: ${connected.message}`, []);
+    if (isAddonScriptFailure(connected)) throw new StepFailed('connect', `Couldn’t connect ${budget.name}: ${connected.error}: ${connected.message}`, []);
     deps.log('install connected first budget', { access });
     setStep('connect', { status: 'done', detail: `Agents see it as ${connected.mcp.join(', ') || `budget-${slug}`}` });
   }
@@ -185,7 +183,7 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
     setStep('connect', { status: 'running' });
     const connected = await deps.service.connectUnlocked(input);
     if (signal.aborted) throw new Cancelled();
-    if (isActualFailure(connected)) {
+    if (isAddonScriptFailure(connected)) {
       throw new StepFailed('connect', `Couldn’t connect budget-${input.slug}: ${connected.error}: ${connected.message}`, []);
     }
     deps.log('install connected remote budget', { access: input.access });
@@ -205,20 +203,13 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
 
   async function runRemoval(deleteImages: boolean, remote: boolean): Promise<void> {
     // Images first: compose config names them only while the stack file is readable.
-    let images: string[] = [];
-    let imagesError: string[] | null = null;
-    if (deleteImages) {
-      try {
-        images = await deps.images();
-      } catch (error) {
-        imagesError = [error instanceof Error ? error.message : String(error)];
-      }
-    }
+    let images: ImagesToRemove = { images: [], error: null };
+    if (deleteImages) images = await readImagesBeforeRemoval(deps.composeConfig, ACTUAL_ENTRY.services);
     if (remote) {
       setStep('disconnect', { status: 'running' });
       for (const b of (await deps.service.overview()).budgets.filter((row) => row.local)) {
         const result = await deps.service.disconnectUnlocked(b.slug);
-        if (isActualFailure(result) && result.error !== 'not_found') {
+        if (isAddonScriptFailure(result) && result.error !== 'not_found') {
           throw new StepFailed('disconnect', `Couldn’t disconnect budget-${b.slug}: ${result.error}: ${result.message}`, []);
         }
       }
@@ -241,26 +232,13 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
       check(await deps.run('addon.sh', ['remove', 'actual', '--delete-data', '--json'], { timeoutMs: 600_000 }), 'delete-data');
       setStep('delete-data', { status: 'done' });
     }
-    if (deleteImages) {
-      setStep('delete-images', { status: 'running' });
-      if (imagesError) throw new StepFailed('delete-images', `The stack's compose file didn't name ${name}'s images.`, imagesError);
-      let kept: string[];
-      try {
-        ({ kept } = await deps.removeImages(images));
-      } catch (error) {
-        throw new StepFailed('delete-images', `${name}'s images couldn't be deleted.`, [error instanceof Error ? error.message : String(error)]);
-      }
-      setStep('delete-images', {
-        status: 'done',
-        detail: kept.length ? `Kept ${kept.join(', ')}: another container uses ${kept.length === 1 ? 'it' : 'them'}.` : undefined,
-      });
-    }
+    if (deleteImages) await deleteImagesStep(name, images, deps.removeImages, setStep);
   }
 
   return {
     install: (options = {}) =>
       deps.exclusive(async () => {
-        begin('install', options.remote ? REMOTE_INSTALL_STEPS : INSTALL_STEPS);
+        begin('install', installStepIds('actual', { remote: Boolean(options.remote) }));
         const run = state.startRun();
         try {
           if (options.remote) await runRemoteInstall(run.signal, options.remote);
@@ -299,13 +277,7 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
       deps.exclusive(async () => {
         if (deps.isLocalStack()) throw new Error(ADDON_LOCAL_REMOVE_MESSAGE);
         const remote = (await deps.service.overview()).budgets.some((b) => !b.local);
-        const steps: AddonStepId[] = [
-          ...(remote ? (['disconnect'] as const) : []),
-          'stop',
-          'delete-data',
-          ...(deleteImages ? (['delete-images'] as const) : []),
-        ];
-        begin('remove', steps);
+        begin('remove', removalStepIds('actual', { deleteImages, disconnect: remote }));
         try {
           await runRemoval(deleteImages, remote);
           finish();

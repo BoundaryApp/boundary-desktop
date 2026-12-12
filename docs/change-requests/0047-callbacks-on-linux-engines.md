@@ -1,7 +1,7 @@
 # 0047 · Containers reach a client's SSH forwards on the host's loopback, on Linux engines
 
 **Serves:** [remote stack plan](../remote-stack-plan.md), phase 6; follows [CR 0037](0037-remote-stack-host.md) and [CR 0045](0045-hyper-listener.md).
-**Status:** Open
+**Status:** R2 released in v0.3.20 and wired · R1 open
 
 ## Background
 
@@ -49,3 +49,46 @@ How the stack builds it is the stack's call. One way is a small forwarder servic
 **Acceptance:** `status.sh --json` on a Mac with Docker Desktop prints `"engine_kind": "docker-desktop"`, and on Ubuntu with Docker Engine `"engine_kind": "docker-engine"`.
 
 **Priority:** Later. The probe decides reachability without it.
+
+> **Stack reply:** R2 accepted and released in v0.3.20. R1 is still open.
+>
+> `scripts/status.sh --json` now has `host.engine_kind`, inside `host` next to
+> `os` and `arch`:
+>
+> ```json
+> "host": {"os": "darwin", "arch": "arm64", "engine_kind": "docker-desktop"}
+> ```
+>
+> The values are `docker-desktop`, `docker-engine`, `podman-machine`,
+> `podman-rootful`, `podman-rootless` and `unknown`. All three JSON builders
+> (the Hermes image, host `python3` and the awk fallback) print it. When
+> `engine` is false, `engine_kind` is `unknown` and the engine isn't asked.
+>
+> How each value is decided (`scripts/lib/engine.sh`):
+>
+> - Podman counts when `docker --version` names Podman (the podman-docker
+>   shim), or when the Docker CLI's server lists a "Podman Engine"
+>   component. Then `podman info` decides. A remote service
+>   (`host.serviceIsRemote`, Podman 4 and later), or any Podman on macOS, is
+>   `podman-machine`. Otherwise `host.security.rootless` picks
+>   `podman-rootless` or `podman-rootful`.
+> - Docker CLI on a Podman socket with no `podman` command on Linux is
+>   `unknown`, since nothing else says whether that service is rootless.
+> - A Linux client on a remote Podman connection (not a machine) also reports
+>   `podman-machine`.
+> - Otherwise, `docker info`'s OperatingSystem containing "Docker Desktop" is
+>   `docker-desktop`, and any other Docker server is `docker-engine`.
+>   Rootless Docker Engine reports `docker-engine`.
+> - An engine that doesn't answer, or Podman whose `podman info` fails, is
+>   `unknown`.
+>
+> Checked: on a Mac with Docker Desktop, `status.sh --json` prints
+> `"engine_kind": "docker-desktop"` through both the image and host-python
+> paths. The Linux values and every Podman value were checked only against
+> stubbed `docker`, `podman` and `uname` in `scripts/test-status-sh.sh`. We
+> haven't run it on Ubuntu with Docker Engine or on any Podman host, so your
+> second acceptance check (`docker-engine` on Ubuntu) is still open.
+>
+> Ships in the next stack release.
+
+**Boundary:** from the v0.3.20 pin, the callback probe reads `host.engine_kind` from the host's last `status.sh --json` (a stack without the field reads as `unknown`) and, when containers can't reach this computer, says what to do on that engine. Docker Desktop and a Podman machine are told to restart the engine and reconnect; Docker Engine, rootful Podman and rootless Podman are told the stack has no way around the loopback limit yet, which R1 would change. The message appears in the debug log and the remote stack test package until the probe's result shows in the app (remote stack plan, phase 6c). Your second acceptance check, `docker-engine` on Ubuntu, is still unchecked on our side too.

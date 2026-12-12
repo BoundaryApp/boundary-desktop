@@ -8,8 +8,9 @@ import {
   type InstanceKeys,
   type MemberKeyGrant,
   type MemberKeys,
-  type ServiceGrantsState,
+  type QueuedRevoke,
   type SharedServicesDeps,
+  type StoredServiceGrantsState,
 } from '../sharedServices';
 
 const CIRCLE = 'c'.repeat(64);
@@ -21,16 +22,20 @@ const HOSTED = 'twenty.acme';
 const HOSTED_UPSTREAM = { mcpUrl: 'https://crm.example.com/mcp' };
 const WORKSPACE_KEYS: InstanceKeys = { read: 'workspace-ro', write: 'workspace-rw' };
 
+/** Queued revokes of `ids` in `service`. */
+const queued = (ids: string[], service = SERVICE): QueuedRevoke[] => ids.map((id) => ({ service, id }));
+
 const OFFER: ServiceOfferRecord = { kind: 'twenty', name: 'Book club CRM', levels: ['read', 'write'], available: true, away: false };
 
-function setup(overrides: Partial<SharedServicesDeps> = {}, initial: ServiceGrantsState = { grants: [], revoke: [] }) {
-  let state: ServiceGrantsState = structuredClone(initial);
+function setup(overrides: Partial<SharedServicesDeps> = {}, initial: StoredServiceGrantsState = { grants: [], revoke: [] }) {
+  let state: StoredServiceGrantsState = structuredClone(initial);
   let minted = 0;
   const pushed: ServiceSharing[] = [];
   const revoked: string[][] = [];
+  const revokedIn: string[] = [];
   const offers: Array<[string, string, ServiceOfferRecord | null]> = [];
   const log = vi.fn();
-  const mintKeys = vi.fn(async (_name: string, level: ShareLevel): Promise<MemberKeys> => {
+  const mintKeys = vi.fn(async (_service: string, _name: string, level: ShareLevel): Promise<MemberKeys> => {
     const key = () => {
       const id = `key-${++minted}`;
       return { id, token: `token-${id}` };
@@ -43,8 +48,12 @@ function setup(overrides: Partial<SharedServicesDeps> = {}, initial: ServiceGran
     save: async (next) => {
       state = structuredClone(next);
     },
+    mintsMemberKeys: () => false,
     mintKeys,
-    revokeKeys: async (ids) => void revoked.push(ids),
+    revokeKeys: async (service, ids) => {
+      revoked.push(ids);
+      revokedIn.push(service);
+    },
     upstreamFor: async (service) => (service === SERVICE ? UPSTREAM : service === HOSTED ? HOSTED_UPSTREAM : null),
     instanceKeys: async (service) => (service === HOSTED ? WORKSPACE_KEYS : null),
     setOffer: async (circle, service, offer) => void offers.push([circle, service, offer]),
@@ -53,7 +62,7 @@ function setup(overrides: Partial<SharedServicesDeps> = {}, initial: ServiceGran
     log,
     ...overrides,
   };
-  return { services: createSharedServices(deps), state: () => state, pushed, revoked, offers, mintKeys, log };
+  return { services: createSharedServices(deps), state: () => state, pushed, revoked, revokedIn, offers, mintKeys, log };
 }
 
 const grant = (overrides: Partial<GrantInput> = {}): GrantInput => ({
@@ -79,7 +88,7 @@ describe('createSharedServices', () => {
     const t = setup();
     await t.services.grant(grant());
 
-    expect(t.mintKeys).toHaveBeenCalledWith('Sam · Book club', 'read');
+    expect(t.mintKeys).toHaveBeenCalledWith(SERVICE, 'Sam · Book club', 'read');
     expect(t.state().grants).toEqual([
       { circle: CIRCLE, service: SERVICE, identity: SAM, level: 'read', read: { id: 'key-1', token: 'token-key-1' } },
     ]);
@@ -129,7 +138,7 @@ describe('createSharedServices', () => {
     const order: string[] = [];
     const t = setup({
       push: async (sharing) => void order.push(`push:${sharing.grants.length}`),
-      revokeKeys: async (ids) => void order.push(`revoke:${ids.join(',')}`),
+      revokeKeys: async (_service, ids) => void order.push(`revoke:${ids.join(',')}`),
     });
     await t.services.grant(grant());
     await t.services.grant(grant({ identity: TESS, memberName: 'Tess', level: 'write' }));
@@ -144,7 +153,7 @@ describe('createSharedServices', () => {
     let fail = true;
     const revoked: string[][] = [];
     const t = setup({
-      revokeKeys: async (ids) => {
+      revokeKeys: async (_service, ids) => {
         if (fail) throw Object.assign(new Error('Twenty isn’t answering.'), { reason: 'down' });
         revoked.push(ids);
       },
@@ -152,11 +161,11 @@ describe('createSharedServices', () => {
     await t.services.grant(grant({ level: 'write' }));
     await t.services.revoke(CIRCLE, SERVICE, SAM);
 
-    expect(t.state()).toEqual({ grants: [], revoke: ['key-1', 'key-2'] });
-    expect(t.log).toHaveBeenCalledWith('shared service revoke deferred', { keys: 2, reason: 'down' });
+    expect(t.state()).toEqual({ grants: [], revoke: queued(['key-1', 'key-2']), withdrawn: [] });
+    expect(t.log).toHaveBeenCalledWith('shared service revoke deferred', { service: SERVICE, keys: 2, reason: 'down' });
 
     await t.services.sync();
-    expect(t.state().revoke).toEqual(['key-1', 'key-2']);
+    expect(t.state().revoke).toEqual(queued(['key-1', 'key-2']));
 
     fail = false;
     await t.services.sync();
@@ -218,7 +227,17 @@ describe('createSharedServices', () => {
   it('lists levels without keys', async () => {
     const t = setup();
     await t.services.grant(grant({ level: 'write' }));
-    expect(await t.services.levels(CIRCLE, SERVICE)).toEqual([{ identity: SAM, level: 'write' }]);
+    expect(await t.services.levels(CIRCLE, SERVICE)).toEqual([{ identity: SAM, level: 'write', offline: false }]);
+  });
+
+  it('lists every grant’s service and level, without keys or members', async () => {
+    const t = setup();
+    await t.services.grant(grant({ level: 'write' }));
+    await t.services.grant(grant({ identity: TESS }));
+    expect(await t.services.grants()).toEqual([
+      { service: SERVICE, level: 'write' },
+      { service: SERVICE, level: 'read' },
+    ]);
   });
 
   it('never logs a token', async () => {
@@ -236,7 +255,7 @@ describe('revoking on removal (ADR 0048 §9)', () => {
     const order: string[] = [];
     const t = setup({
       push: async (sharing) => void order.push(`push:${sharing.grants.length}`),
-      revokeKeys: async (ids) => void order.push(`revoke:${ids.join(',')}`),
+      revokeKeys: async (_service, ids) => void order.push(`revoke:${ids.join(',')}`),
     });
     await t.services.grant(grant());
     await t.services.grant(grant({ identity: TESS, memberName: 'Tess', level: 'write' }));
@@ -245,7 +264,7 @@ describe('revoking on removal (ADR 0048 §9)', () => {
     await t.services.sync({ [CIRCLE]: [SAM] });
 
     expect(order).toEqual(['push:1', 'revoke:key-2,key-3']);
-    expect(t.state()).toEqual({ grants: [expect.objectContaining({ identity: SAM })], revoke: [] });
+    expect(t.state()).toEqual({ grants: [expect.objectContaining({ identity: SAM })], revoke: [], withdrawn: [] });
     expect(t.log).toHaveBeenCalledWith('shared service members removed', { grants: 1, circles: 1 });
   });
 
@@ -272,14 +291,14 @@ describe('revoking on removal (ADR 0048 §9)', () => {
     let fail = true;
     const revoked: string[][] = [];
     const t = setup({
-      revokeKeys: async (ids) => {
+      revokeKeys: async (_service, ids) => {
         if (fail) throw Object.assign(new Error('Twenty isn’t answering.'), { reason: 'down' });
         revoked.push(ids);
       },
     });
     await t.services.grant(grant({ level: 'write' }));
     await t.services.sync({ [CIRCLE]: [] });
-    expect(t.state()).toEqual({ grants: [], revoke: ['key-1', 'key-2'] });
+    expect(t.state()).toEqual({ grants: [], revoke: queued(['key-1', 'key-2']), withdrawn: [] });
 
     fail = false;
     await t.services.sync({ [CIRCLE]: [] });
@@ -297,7 +316,7 @@ describe('revoking on removal (ADR 0048 §9)', () => {
     await t.services.grant(grant({ level: 'write' }));
     pushFails = true;
     await expect(t.services.sync({ [CIRCLE]: [] })).rejects.toThrow('busy');
-    expect(t.state()).toEqual({ grants: [], revoke: ['key-1', 'key-2'] });
+    expect(t.state()).toEqual({ grants: [], revoke: queued(['key-1', 'key-2']), withdrawn: [] });
 
     pushFails = false;
     await t.services.sync({ [CIRCLE]: [] });
@@ -315,7 +334,7 @@ describe('revoking on removal (ADR 0048 §9)', () => {
     await t.services.grant(grant());
     pushFails = true;
     await expect(t.services.revoke(CIRCLE, SERVICE, SAM)).rejects.toThrow('busy');
-    expect(t.state().revoke).toEqual(['key-1']);
+    expect(t.state().revoke).toEqual(queued(['key-1']));
   });
 
   it('tells the gateway when the last grant goes', async () => {
@@ -329,7 +348,7 @@ describe('revoking on removal (ADR 0048 §9)', () => {
     const t = setup();
     await t.services.grant(grant({ service: HOSTED }));
     await t.services.sync({ [CIRCLE]: [] });
-    expect(t.state()).toEqual({ grants: [], revoke: [] });
+    expect(t.state()).toEqual({ grants: [], revoke: [], withdrawn: [] });
     expect(t.revoked).toEqual([]);
     expect(t.pushed.at(-1)!.grants).toEqual([]);
   });
@@ -369,7 +388,7 @@ describe('sharing a hosted workspace with its own keys (ADR 0072 §3–4)', () =
     await t.services.withdraw(CIRCLE, HOSTED);
 
     expect(t.revoked).toEqual([]);
-    expect(t.state()).toEqual({ grants: [], revoke: [] });
+    expect(t.state()).toEqual({ grants: [], revoke: [], withdrawn: [] });
   });
 
   it('won’t offer or grant read without a read-only key, or write without a read-write key', async () => {
@@ -410,15 +429,415 @@ describe('grants saved before ADR 0072', () => {
     const saved = {
       grants: [{ circle: CIRCLE, service: SERVICE, identity: SAM, level: 'write', read: { id: 'old-r', token: 'old-rt' }, write: { id: 'old-w', token: 'old-wt' } }],
       revoke: ['older'],
-    } as ServiceGrantsState;
+    } as StoredServiceGrantsState;
     const t = setup({}, saved);
 
     await t.services.sync();
     expect(t.pushed.at(-1)!.grants).toEqual([{ circle: CIRCLE, service: SERVICE, identity: SAM, read: 'old-rt', write: 'old-wt' }]);
     expect(t.revoked).toEqual([['older']]);
+    expect(t.revokedIn).toEqual([SERVICE]);
 
     await t.services.grant(grant({ level: 'read' }));
     expect(t.mintKeys).not.toHaveBeenCalled();
     expect(t.revoked.at(-1)).toEqual(['old-w']);
   });
 });
+
+describe('the revoke queue saved before member keys for hosted workspaces', () => {
+  it('reads a bare key id as one minted in this Mac’s Twenty and saves it in the new shape', async () => {
+    const revokedIn: Array<[string, string[]]> = [];
+    const t = setup(
+      {
+        revokeKeys: async (service, ids) => {
+          if (service === HOSTED) throw Object.assign(new Error('Twenty isn’t answering.'), { reason: 'unreachable' });
+          revokedIn.push([service, ids]);
+        },
+      },
+      { grants: [], revoke: ['older', { service: HOSTED, id: 'h1' }] }
+    );
+    await t.services.sync();
+    expect(revokedIn).toEqual([[SERVICE, ['older']]]);
+    expect(t.state().revoke).toEqual([{ service: HOSTED, id: 'h1' }]);
+  });
+});
+
+describe('member keys for a hosted workspace (ADR 0072 §3)', () => {
+  const withLogin = (overrides: Partial<SharedServicesDeps> = {}, initial?: StoredServiceGrantsState) =>
+    setup({ mintsMemberKeys: (service) => service === HOSTED, ...overrides }, initial);
+
+  it('offers member keys and mints and revokes each member’s keys in that workspace', async () => {
+    const t = withLogin();
+    await t.services.offer(CIRCLE, HOSTED, OFFER);
+    await t.services.grant(grant({ service: HOSTED, level: 'write' }));
+
+    expect(t.offers.at(-1)).toEqual([CIRCLE, HOSTED, { ...OFFER, credential: 'member' }]);
+    expect(t.mintKeys).toHaveBeenCalledWith(HOSTED, 'Sam · Book club', 'write');
+    expect(t.pushed.at(-1)!.grants).toEqual([{ circle: CIRCLE, service: HOSTED, identity: SAM, read: 'token-key-1', write: 'token-key-2' }]);
+
+    await t.services.revoke(CIRCLE, HOSTED, SAM);
+    expect(t.revoked).toEqual([['key-1', 'key-2']]);
+    expect(t.revokedIn).toEqual([HOSTED]);
+  });
+
+  it('retries revokes per service, so a workspace that refuses doesn’t hold up this Mac’s Twenty', async () => {
+    const revokedIn: string[] = [];
+    const t = withLogin({
+      revokeKeys: async (service) => {
+        if (service === HOSTED) throw Object.assign(new Error('Twenty refused the owner’s sign-in.'), { reason: 'login_refused' });
+        revokedIn.push(service);
+      },
+    });
+    await t.services.grant(grant());
+    await t.services.grant(grant({ service: HOSTED, identity: TESS, memberName: 'Tess' }));
+    await t.services.sync({ [CIRCLE]: [] });
+
+    expect(revokedIn).toEqual([SERVICE]);
+    expect(t.state().revoke).toEqual([{ service: HOSTED, id: 'key-2' }]);
+    expect(t.log).toHaveBeenCalledWith('shared service revoke still deferred', { service: HOSTED, keys: 1, reason: 'login_refused' });
+  });
+
+  it('fails a grant with the mint’s sentence and keeps nothing', async () => {
+    const t = withLogin({
+      mintKeys: async () => {
+        throw new Error('Twenty refused the owner’s sign-in.');
+      },
+    });
+    await expect(t.services.grant(grant({ service: HOSTED }))).rejects.toThrow('refused the owner’s sign-in');
+    expect(t.state()).toEqual({ grants: [], revoke: [] });
+  });
+
+  it('moves every instance grant onto member keys, in every Circle, then serves them with those keys', async () => {
+    const OTHER = 'd'.repeat(64);
+    let login = false;
+    const t = setup({ mintsMemberKeys: (service) => login && service === HOSTED });
+    await t.services.grant(grant({ service: HOSTED, level: 'write' }));
+    await t.services.grant(grant({ service: HOSTED, circle: OTHER, identity: TESS, memberName: 'Tess' }));
+    await t.services.grant(grant());
+
+    expect(await t.services.adoptMemberKeys(HOSTED, () => null)).toBe(0);
+    login = true;
+    const names = vi.fn((circle: string, identity: string) =>
+      identity === SAM ? { memberName: 'Sam', circleName: circle === CIRCLE ? 'Book club' : 'Other' } : { memberName: 'Tess', circleName: 'Other' }
+    );
+    expect(await t.services.adoptMemberKeys(HOSTED, names)).toBe(2);
+
+    expect(t.mintKeys).toHaveBeenCalledWith(HOSTED, 'Sam · Book club', 'write');
+    expect(t.mintKeys).toHaveBeenCalledWith(HOSTED, 'Tess · Other', 'read');
+    expect(t.state().grants.filter((g) => g.service === HOSTED)).toEqual([
+      { circle: CIRCLE, service: HOSTED, identity: SAM, level: 'write', credential: 'member', read: expect.any(Object), write: expect.any(Object) },
+      { circle: OTHER, service: HOSTED, identity: TESS, level: 'read', credential: 'member', read: expect.any(Object) },
+    ]);
+    expect(t.state().revoke).toEqual([]);
+    expect(t.revoked).toEqual([]);
+    expect(t.pushed.at(-1)!.grants.filter((g) => g.service === HOSTED).every((g) => g.read.startsWith('token-'))).toBe(true);
+    expect(await t.services.adoptMemberKeys(HOSTED, names)).toBe(0);
+  });
+
+  it('revokes the keys it minted and keeps the instance grants when one mint fails', async () => {
+    let mints = 0;
+    const saved: StoredServiceGrantsState = {
+      grants: [
+        { circle: CIRCLE, service: HOSTED, identity: SAM, level: 'read', credential: 'instance' },
+        { circle: CIRCLE, service: HOSTED, identity: TESS, level: 'read', credential: 'instance' },
+      ],
+      revoke: [],
+    };
+    const u = setup(
+      {
+        mintsMemberKeys: () => true,
+        mintKeys: async () => {
+          if (++mints === 2) throw new Error('Twenty refused the request.');
+          return { read: { id: 'm1', token: 'token-m1' } };
+        },
+      },
+      saved
+    );
+    await expect(u.services.adoptMemberKeys(HOSTED, () => null)).rejects.toThrow('refused the request');
+    expect(u.revoked).toEqual([['m1']]);
+    expect(u.state()).toEqual(saved);
+  });
+
+  it('tells the app once a workspace holds no grants and no queued revokes', async () => {
+    let fail = true;
+    const released = vi.fn(async () => undefined);
+    const t = withLogin({
+      released,
+      revokeKeys: async () => {
+        if (fail) throw Object.assign(new Error('x'), { reason: 'login_refused' });
+      },
+    });
+    await t.services.grant(grant({ service: HOSTED }));
+    await t.services.grant(grant({ service: HOSTED, identity: TESS, memberName: 'Tess' }));
+    await t.services.revoke(CIRCLE, HOSTED, TESS);
+    expect(released).not.toHaveBeenCalled();
+    await t.services.withdraw(CIRCLE, HOSTED);
+    expect(released).not.toHaveBeenCalled();
+
+    fail = false;
+    await t.services.sync();
+    expect(released).toHaveBeenCalledWith(HOSTED);
+  });
+
+  it('tells the app when a withdrawn workspace had no grants', async () => {
+    const released = vi.fn(async () => undefined);
+    const t = withLogin({ released });
+    await t.services.withdraw(CIRCLE, HOSTED);
+    expect(released).toHaveBeenCalledWith(HOSTED);
+  });
+});
+
+describe('Works while I’m offline (ADR 0072 §7)', () => {
+  const URL = 'https://crm.example.com/mcp';
+  const names = { circle: CIRCLE, service: HOSTED, identity: SAM, memberName: 'Sam', circleName: 'Book club' };
+
+  function offlineSetup(overrides: Partial<SharedServicesDeps> = {}) {
+    const sent: Array<{ circle: string; identity: string; topic: string; payload: unknown }> = [];
+    const t = setup({
+      mintsMemberKeys: (service) => service === HOSTED,
+      handout: async (service) => (service === HOSTED ? { url: URL } : null),
+      send: (circle, identity, topic, payload) => {
+        sent.push({ circle, identity, topic, payload: structuredClone(payload) });
+        return true;
+      },
+      ...overrides,
+    });
+    return { ...t, sent };
+  }
+
+  it('hands the member their own keys and the workspace’s URL, and keeps serving them through the gateway', async () => {
+    const t = offlineSetup();
+    await t.services.grant(grant({ service: HOSTED, level: 'write' }));
+    await t.services.setOffline({ ...names, offline: true });
+
+    expect(t.sent).toEqual([
+      {
+        circle: CIRCLE,
+        identity: SAM,
+        topic: 'service-keys',
+        payload: {
+          service: HOSTED,
+          level: 'write',
+          url: URL,
+          read: { id: 'key-1', token: 'token-key-1' },
+          write: { id: 'key-2', token: 'token-key-2' },
+        },
+      },
+    ]);
+    expect(await t.services.levels(CIRCLE, HOSTED)).toEqual([{ identity: SAM, level: 'write', offline: true }]);
+    expect(t.pushed.at(-1)!.grants).toEqual([{ circle: CIRCLE, service: HOSTED, identity: SAM, read: 'token-key-1', write: 'token-key-2' }]);
+    expect(JSON.stringify(t.log.mock.calls)).not.toContain('token-');
+  });
+
+  it('is offered only on a member-key grant of a workspace that hands keys out', async () => {
+    const t = offlineSetup();
+    await expect(t.services.setOffline({ ...names, offline: true })).rejects.toThrow('Give them access');
+    await t.services.grant(grant());
+    await expect(t.services.setOffline({ ...names, service: SERVICE, offline: true })).rejects.toThrow('can’t hand members');
+
+    const instance = offlineSetup({ mintsMemberKeys: () => false });
+    await instance.services.offer(CIRCLE, HOSTED, OFFER);
+    await instance.services.grant(grant({ service: HOSTED }));
+    await expect(instance.services.setOffline({ ...names, offline: true })).rejects.toThrow('their own key');
+    expect(t.sent).toEqual([]);
+  });
+
+  it('sends the hand-out again to members who come online until they answer for the keys it holds now', async () => {
+    const t = offlineSetup();
+    await t.services.grant(grant({ service: HOSTED }));
+    await t.services.setOffline({ ...names, offline: true });
+    t.sent.length = 0;
+
+    expect(await t.services.handOut(() => false)).toBe(0);
+    expect(await t.services.handOut((circle, identity) => circle === CIRCLE && identity === SAM)).toBe(1);
+    expect(t.sent.map((s) => s.topic)).toEqual(['service-keys']);
+
+    // An answer from someone else, or for other keys, changes nothing.
+    await t.services.acknowledged(CIRCLE, TESS, { service: HOSTED, read: 'key-1' });
+    await t.services.acknowledged(CIRCLE, SAM, { service: HOSTED, read: 'key-0' });
+    expect(await t.services.handOut(() => true)).toBe(1);
+
+    await t.services.acknowledged(CIRCLE, SAM, { service: HOSTED, read: 'key-1' });
+    expect(await t.services.handOut(() => true)).toBe(0);
+    expect(t.state().grants[0]).toMatchObject({ offline: { url: URL, acked: true } });
+  });
+
+  it('turned off, gives the gateway new keys first, then revokes the handed-out ones and withdraws them until answered', async () => {
+    const t = offlineSetup();
+    await t.services.grant(grant({ service: HOSTED }));
+    await t.services.setOffline({ ...names, offline: true });
+    await t.services.acknowledged(CIRCLE, SAM, { service: HOSTED, read: 'key-1' });
+    t.sent.length = 0;
+
+    await t.services.setOffline({ ...names, offline: false });
+
+    expect(t.state().grants).toEqual([
+      { circle: CIRCLE, service: HOSTED, identity: SAM, level: 'read', read: { id: 'key-2', token: 'token-key-2' } },
+    ]);
+    expect(t.pushed.at(-1)!.grants).toEqual([{ circle: CIRCLE, service: HOSTED, identity: SAM, read: 'token-key-2' }]);
+    expect(t.revoked).toEqual([['key-1']]);
+    expect(t.revokedIn).toEqual([HOSTED]);
+    expect(t.sent).toEqual([{ circle: CIRCLE, identity: SAM, topic: 'service-keys-withdrawn', payload: { service: HOSTED } }]);
+    expect(await t.services.levels(CIRCLE, HOSTED)).toEqual([{ identity: SAM, level: 'read', offline: false }]);
+
+    expect(await t.services.handOut(() => true)).toBe(1);
+    await t.services.acknowledged(CIRCLE, SAM, { service: HOSTED, withdrawn: true });
+    expect(await t.services.handOut(() => true)).toBe(0);
+    expect(t.state().withdrawn).toEqual([]);
+  });
+
+  it('withdraws the keys when the member is removed, and stops for someone no longer in the Circle', async () => {
+    const t = offlineSetup();
+    await t.services.grant(grant({ service: HOSTED }));
+    await t.services.setOffline({ ...names, offline: true });
+    t.sent.length = 0;
+
+    await t.services.revoke(CIRCLE, HOSTED, SAM);
+    expect(t.revoked).toEqual([['key-1']]);
+    expect(t.sent).toEqual([{ circle: CIRCLE, identity: SAM, topic: 'service-keys-withdrawn', payload: { service: HOSTED } }]);
+    expect(t.state().withdrawn).toEqual([{ circle: CIRCLE, service: HOSTED, identity: SAM }]);
+
+    await t.services.sync({ [CIRCLE]: [TESS] });
+    expect(t.state().withdrawn).toEqual([]);
+    expect(await t.services.handOut(() => true)).toBe(0);
+  });
+
+  it('drops a removed member’s handed-out keys on sync without a signal they can’t receive', async () => {
+    const t = offlineSetup();
+    await t.services.grant(grant({ service: HOSTED }));
+    await t.services.setOffline({ ...names, offline: true });
+    t.sent.length = 0;
+
+    await t.services.sync({ [CIRCLE]: [] });
+    expect(t.revoked).toEqual([['key-1']]);
+    expect(t.state()).toMatchObject({ grants: [], withdrawn: [] });
+    expect(t.sent).toEqual([]);
+  });
+
+  it('hands the keys out again at read when the level is lowered, and new keys when it is raised', async () => {
+    const t = offlineSetup();
+    await t.services.grant(grant({ service: HOSTED, level: 'write' }));
+    await t.services.setOffline({ ...names, offline: true });
+    await t.services.acknowledged(CIRCLE, SAM, { service: HOSTED, read: 'key-1' });
+    t.sent.length = 0;
+
+    await t.services.grant(grant({ service: HOSTED, level: 'read' }));
+    expect(t.revoked).toEqual([['key-2']]);
+    expect(t.sent).toEqual([
+      expect.objectContaining({ topic: 'service-keys', payload: { service: HOSTED, level: 'read', url: URL, read: { id: 'key-1', token: 'token-key-1' } } }),
+    ]);
+
+    t.sent.length = 0;
+    await t.services.grant(grant({ service: HOSTED, level: 'write' }));
+    expect(t.revoked.at(-1)).toEqual(['key-1']);
+    expect(t.sent).toEqual([
+      expect.objectContaining({ topic: 'service-keys', payload: expect.objectContaining({ level: 'write', read: { id: 'key-3', token: 'token-key-3' } }) }),
+    ]);
+  });
+
+  it('turns on again without a withdrawal still pending', async () => {
+    const t = offlineSetup();
+    await t.services.grant(grant({ service: HOSTED }));
+    await t.services.setOffline({ ...names, offline: true });
+    await t.services.setOffline({ ...names, offline: false });
+    await t.services.setOffline({ ...names, offline: true });
+    expect(t.state().withdrawn).toEqual([]);
+    expect(t.sent.at(-1)).toMatchObject({ topic: 'service-keys', payload: { read: { id: 'key-2' } } });
+  });
+});
+
+describe('an instance that needs readying before it is shared (Actual)', () => {
+  const BUDGET = 'actual.home';
+  const RO = 'http://127.0.0.1:5007/home/mcp';
+  const FORWARD = {
+    methods: ['POST', 'GET', 'DELETE'] as Array<'POST' | 'GET' | 'DELETE'>,
+    path: '',
+    query: [] as string[],
+    headers: { request: ['mcp-session-id'], response: ['mcp-session-id'] },
+  };
+  const BUDGET_OFFER: ServiceOfferRecord = { kind: 'actual', name: 'Actual (home)', levels: ['read'], available: true, away: false };
+
+  function actualSetup() {
+    const order: string[] = [];
+    const prepare = vi.fn(async (service: string, levels: ShareLevel[]) => void order.push(`prepare ${service} ${levels.join('+')}`));
+    const afterChange = vi.fn(async () => void order.push('after'));
+    const t = setup({
+      prepare,
+      afterChange,
+      upstreamFor: async (service) => (service === BUDGET ? { mcpUrl: RO, forward: FORWARD } : null),
+      instanceKeys: async (service) => {
+        order.push('keys');
+        return service === BUDGET ? WORKSPACE_KEYS : null;
+      },
+    });
+    return { ...t, prepare, afterChange, order };
+  }
+
+  it('readies the instance for the offer’s levels before checking its keys, and writes the forward rules into the offer', async () => {
+    const t = actualSetup();
+    await t.services.offer(CIRCLE, BUDGET, { ...BUDGET_OFFER, levels: ['read', 'write'] });
+    expect(t.order.slice(0, 2)).toEqual([`prepare ${BUDGET} read+write`, 'keys']);
+    expect(t.offers.at(-1)).toEqual([CIRCLE, BUDGET, { ...BUDGET_OFFER, levels: ['read', 'write'], credential: 'instance', forward: FORWARD }]);
+  });
+
+  it('readies the instance for a grant’s level before checking its keys', async () => {
+    const t = actualSetup();
+    await t.services.grant(grant({ service: BUDGET, level: 'write' }));
+    expect(t.order.slice(0, 2)).toEqual([`prepare ${BUDGET} read+write`, 'keys']);
+  });
+
+  it('fails a grant when readying fails, and keeps nothing', async () => {
+    const t = actualSetup();
+    t.prepare.mockRejectedValueOnce(new Error('An add-on install is already running.'));
+    await expect(t.services.grant(grant({ service: BUDGET }))).rejects.toThrow('already running');
+    expect(t.state().grants).toEqual([]);
+  });
+
+  it('tells the app every grant left after each change, with the services the change touched', async () => {
+    const t = actualSetup();
+    await t.services.grant(grant({ service: BUDGET, level: 'write' }));
+    expect(t.afterChange).toHaveBeenLastCalledWith([BUDGET], [{ service: BUDGET, level: 'write' }]);
+    await t.services.grant(grant({ service: BUDGET, level: 'read' }));
+    expect(t.afterChange).toHaveBeenLastCalledWith([BUDGET], [{ service: BUDGET, level: 'read' }]);
+    await t.services.offer(CIRCLE, BUDGET, BUDGET_OFFER);
+    await t.services.revoke(CIRCLE, BUDGET, SAM);
+    expect(t.afterChange).toHaveBeenLastCalledWith([BUDGET], []);
+    await t.services.grant(grant({ service: BUDGET, identity: TESS }));
+    await t.services.withdraw(CIRCLE, BUDGET);
+    expect(t.afterChange).toHaveBeenLastCalledWith([BUDGET], []);
+  });
+
+  it('tells the app when an offer narrowed to read lowers write grants, and when sync drops one', async () => {
+    const t = actualSetup();
+    await t.services.grant(grant({ service: BUDGET, level: 'write' }));
+    await t.services.offer(CIRCLE, BUDGET, BUDGET_OFFER);
+    expect(t.afterChange).toHaveBeenLastCalledWith([BUDGET], [{ service: BUDGET, level: 'read' }]);
+    await t.services.sync({ [CIRCLE]: [] });
+    expect(t.afterChange).toHaveBeenLastCalledWith([BUDGET], []);
+  });
+
+  it('keeps a change when the app’s follow-up fails, and logs it', async () => {
+    const t = actualSetup();
+    t.afterChange.mockRejectedValueOnce(new Error('configure failed'));
+    await t.services.grant(grant({ service: BUDGET }));
+    expect(t.state().grants).toHaveLength(1);
+    expect(t.log).toHaveBeenCalledWith('shared service follow-up failed', expect.objectContaining({ services: [BUDGET] }));
+  });
+
+  it('undoes the readying when a grant or offer fails after it', async () => {
+    const t = actualSetup();
+    const keys = vi.fn(async (): Promise<InstanceKeys | null> => ({ read: 'ro' }));
+    const failing = setup({ prepare: t.prepare, afterChange: t.afterChange, instanceKeys: keys, upstreamFor: async () => null });
+    await expect(failing.services.grant(grant({ service: BUDGET, level: 'write' }))).rejects.toThrow('read-write key');
+    expect(t.afterChange).toHaveBeenLastCalledWith([BUDGET], []);
+    t.afterChange.mockClear();
+    await expect(failing.services.offer(CIRCLE, BUDGET, { ...BUDGET_OFFER, levels: ['read', 'write'] })).rejects.toThrow('read-write key');
+    expect(t.afterChange).toHaveBeenLastCalledWith([BUDGET], []);
+  });
+
+  it('asks the app to tidy up on every sync, so a follow-up that failed is tried again', async () => {
+    const t = actualSetup();
+    await t.services.sync();
+    expect(t.afterChange).toHaveBeenLastCalledWith([], []);
+  });
+});
+

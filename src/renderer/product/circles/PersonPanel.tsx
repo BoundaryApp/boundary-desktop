@@ -8,6 +8,7 @@ import { AppSwitchProgress } from '../AppSwitchProgress';
 import { describeChainEntry, entryKey, type ChainContext } from '../inference/entries';
 import { useAction } from './useCircles';
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { errorText } from '../../../shared/utils/errorText';
 
 /**
  * One person's models and what the user accepts from them, whichever Circle offers them. Trust
@@ -193,7 +194,7 @@ export function PersonModels({
       }
     } catch (err) {
       endAppSwitch();
-      setNote({ text: err instanceof Error ? err.message : 'Unable to use that shared model.', bad: true });
+      setNote({ text: errorText(err, 'Unable to use that shared model.'), bad: true });
     }
   };
 

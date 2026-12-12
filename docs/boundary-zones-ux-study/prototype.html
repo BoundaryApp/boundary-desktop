@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boundary Zones Prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Boundary tokens (src/renderer/styles/tokens.css, ADR 0018). Light = Quiet Hub paper.
+   Layout: prototype controls, flow tabs, then a Boundary window (icon rail + destination). */
+:root {
+  color-scheme: light;
+  --font-ui: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-read: "Iowan Old Style", "Palatino", Georgia, serif;
+  --surface-0: #f3f1ea; --surface-rail: #ece8dc; --surface-1: #fffcf6; --surface-2: #f7f4ec;
+  --surface-hover: #ece8dc; --line: #e3dfd3; --line-strong: #cfc9b8;
+  --text: #1c1b17; --text-muted: #6d6a60; --text-faint: #8a867a;
+  --brand: #5b56d6; --brand-dim: #e6e4fb; --solid-bg: #1c1b17; --solid-fg: #fffcf6;
+  --ok: #3f7d44; --ok-dim: #e5f0e3; --warn: #8a6415; --warn-dim: #f6ecd6; --warn-line: #e3cf9f;
+  --danger: #a83a3a; --danger-line: #e2b4b4; --danger-dim: #f8e6e4;
+  --gauge-track: #e3dfd3;
+  --shadow-overlay: 0 18px 48px rgb(40 32 16 / 0.16);
+  --page: #e9e6dc;
+  --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px;
+  --dur: 160ms; --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --surface-0: #0d0d0f; --surface-rail: #111113; --surface-1: #161618; --surface-2: #1c1c22;
+    --surface-hover: #1d1d22; --line: #2a2a30; --line-strong: #3a3a44;
+    --text: #f5f5f7; --text-muted: #c4c4cc; --text-faint: #9e9ea8;
+    --brand: #8b87f8; --brand-dim: #26244a; --solid-bg: #f5f5f7; --solid-fg: #111;
+    --ok: #86c089; --ok-dim: #17231a; --warn: #e8c27a; --warn-dim: #2a2415; --warn-line: #5a4a2a;
+    --danger: #e8a0a0; --danger-line: #5a3030; --danger-dim: #2a1818;
+    --gauge-track: #2a2a30;
+    --shadow-overlay: 0 18px 48px rgb(0 0 0 / 0.45);
+    --page: #070708;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-0: #0d0d0f; --surface-rail: #111113; --surface-1: #161618; --surface-2: #1c1c22;
+  --surface-hover: #1d1d22; --line: #2a2a30; --line-strong: #3a3a44;
+  --text: #f5f5f7; --text-muted: #c4c4cc; --text-faint: #9e9ea8;
+  --brand: #8b87f8; --brand-dim: #26244a; --solid-bg: #f5f5f7; --solid-fg: #111;
+  --ok: #86c089; --ok-dim: #17231a; --warn: #e8c27a; --warn-dim: #2a2415; --warn-line: #5a4a2a;
+  --danger: #e8a0a0; --danger-line: #5a3030; --danger-dim: #2a1818;
+  --gauge-track: #2a2a30;
+  --shadow-overlay: 0 18px 48px rgb(0 0 0 / 0.45);
+  --page: #070708;
+}
+@media (prefers-reduced-motion: reduce) { :root { --dur: 0ms; } }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page); color: var(--text); font: 13px/1.45 var(--font-ui); }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.mono { font-family: var(--font-mono); }
+.num { font-variant-numeric: tabular-nums; }
+h1, h2, h3 { text-wrap: balance; margin: 0; }
+p { margin: 0; }
+
+/* ---------- Prototype controls ---------- */
+.proto { max-width: 1220px; margin: 0 auto; padding: 16px 16px 10px; display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; }
+.proto .label { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint); font-weight: 600; }
+.proto .title { font-weight: 600; font-size: 14px; margin-right: auto; }
+.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--radius-md); overflow: hidden; background: var(--surface-1); flex-wrap: wrap; }
+.seg button { border: 0; background: none; padding: 5px 10px; cursor: pointer; font-size: 12px; color: var(--text-muted); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--brand-dim); color: var(--text); font-weight: 500; }
+.ctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tabs { max-width: 1220px; margin: 0 auto; padding: 0 16px; display: flex; gap: 4px; flex-wrap: wrap; }
+.tabs button { border: 1px solid transparent; border-bottom: 0; background: none; padding: 7px 14px; border-radius: var(--radius-md) var(--radius-md) 0 0; cursor: pointer; color: var(--text-muted); }
+.tabs button[aria-selected="true"] { background: var(--surface-0); border-color: var(--line); color: var(--text); font-weight: 500; }
+.tabs .n { color: var(--text-faint); margin-right: 5px; font-variant-numeric: tabular-nums; }
+
+/* ---------- Window ---------- */
+.window { max-width: 1220px; margin: 0 auto 24px; padding: 0 16px; }
+.frame { position: relative; display: grid; grid-template-columns: 56px 1fr; min-height: 780px; background: var(--surface-0); border: 1px solid var(--line); border-radius: 0 var(--radius-lg) var(--radius-lg) var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-overlay); }
+.rail { background: var(--surface-rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0; }
+.rail button { width: 36px; height: 36px; border-radius: var(--radius-md); display: grid; place-items: center; color: var(--text-faint); border: 0; background: none; cursor: pointer; }
+.rail button.active { background: var(--brand-dim); color: var(--brand); }
+.rail svg { width: 18px; height: 18px; }
+.rail .spacer { flex: 1; }
+.body { display: grid; grid-template-columns: 1fr auto; min-width: 0; }
+.main { padding: 28px 36px 48px; overflow: auto; min-width: 0; max-height: 860px; }
+.col { max-width: 760px; }
+.h-page { font-size: 24px; font-weight: 600; letter-spacing: -.01em; }
+.sub { color: var(--text-muted); max-width: 64ch; margin-top: 6px; font-size: 14px; }
+.sec { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint); font-weight: 600; margin: 30px 0 10px; }
+
+/* Controls */
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 13px; border-radius: var(--radius-md); border: 1px solid var(--line-strong); background: var(--surface-1); cursor: pointer; font-weight: 500; white-space: nowrap; transition: background var(--dur) var(--ease); }
+.btn:hover { background: var(--surface-hover); }
+.btn.primary { background: var(--solid-bg); color: var(--solid-fg); border-color: var(--solid-bg); }
+.btn.primary:hover { opacity: .9; }
+.btn.danger { color: var(--danger); border-color: var(--danger-line); }
+.btn.sm { height: 26px; padding: 0 9px; font-size: 12px; }
+.btn[disabled] { opacity: .45; cursor: not-allowed; }
+.link { background: none; border: 0; padding: 0; color: var(--brand); cursor: pointer; font-weight: 500; }
+.pill { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: var(--radius-sm); font-size: 11px; font-weight: 500; border: 1px solid var(--line); color: var(--text-muted); white-space: nowrap; }
+.pill.ok { color: var(--ok); background: var(--ok-dim); border-color: transparent; }
+.pill.warn { color: var(--warn); background: var(--warn-dim); border-color: var(--warn-line); }
+.pill.danger { color: var(--danger); background: var(--danger-dim); border-color: var(--danger-line); }
+.pill.brand { color: var(--brand); background: var(--brand-dim); border-color: transparent; }
+.lvl { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; font-size: 11px; font-weight: 600; border: 1px solid var(--line-strong); color: var(--text-muted); background: var(--surface-2); flex: none; }
+.lvl.A { color: var(--ok); border-color: transparent; background: var(--ok-dim); }
+.lvl.B { color: var(--brand); border-color: transparent; background: var(--brand-dim); }
+.lvl.C { color: var(--warn); border-color: var(--warn-line); background: var(--warn-dim); }
+.note { color: var(--text-faint); font-size: 12px; }
+.muted { color: var(--text-muted); }
+.callout { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--warn-line); background: var(--warn-dim); margin: 10px 0; }
+.callout.danger { border-color: var(--danger-line); background: var(--danger-dim); }
+.callout.info { border-color: var(--line); background: var(--surface-2); }
+.callout .t { font-weight: 600; }
+.callout .acts { display: flex; gap: 6px; flex: none; }
+
+/* Stack (matches the Inference screen's spine and rungs) */
+.try { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-1); margin-bottom: 12px; }
+.try strong { font-weight: 600; }
+.try label { display: flex; gap: 6px; align-items: center; color: var(--text-muted); }
+.verdict { flex-basis: 100%; color: var(--text-muted); }
+.stack { position: relative; }
+.stack ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.spine { position: absolute; left: 21px; top: 16px; bottom: 16px; width: 2px; background: var(--line); }
+.rung { position: relative; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; padding: 8px 12px 8px 8px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-1); }
+.rung.sel { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+.rung.answers { border-color: var(--ok); }
+.rung.passed { opacity: .7; }
+.rung .open { display: flex; gap: 10px; align-items: center; background: none; border: 0; text-align: left; cursor: pointer; padding: 0; min-width: 0; }
+.numb { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); border: 1px solid var(--line-strong); font-size: 12px; font-weight: 600; flex: none; z-index: 1; }
+.rt { display: flex; flex-direction: column; min-width: 0; }
+.rt b { font-weight: 600; }
+.rt span { color: var(--text-muted); font-size: 12px; }
+.pool-tag { font-size: 10px; letter-spacing: .05em; text-transform: uppercase; color: var(--brand); font-weight: 600; margin-right: 6px; }
+.pline { display: flex; align-items: center; gap: 8px; color: var(--warn); font-size: 12px; margin: 2px 0 2px 40px; }
+.pline::before, .pline::after { content: ""; height: 1px; background: var(--warn-line); flex: 1; }
+.add { display: flex; gap: 10px; align-items: center; margin-top: 8px; padding: 6px 8px; border: 1px dashed var(--line-strong); border-radius: var(--radius-md); background: none; cursor: pointer; color: var(--text-muted); width: 100%; }
+.endcap { display: flex; gap: 10px; align-items: center; margin-top: 8px; padding: 0 8px; color: var(--text-faint); font-size: 12px; }
+
+/* Source cards */
+.cards { display: flex; flex-direction: column; gap: 12px; }
+.card { background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 14px 16px; }
+.card .hed { display: flex; align-items: center; gap: 8px; }
+.card h3 { font-size: 14px; font-weight: 600; }
+.card .hed .grow { flex: 1; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--danger); }
+.card .lead { color: var(--text-muted); margin-top: 6px; max-width: 66ch; }
+.card dl { display: grid; grid-template-columns: 90px 1fr; gap: 4px 12px; margin: 10px 0 0; }
+.card dt { color: var(--text-faint); } .card dd { margin: 0; }
+.prow { display: grid; grid-template-columns: 20px 1fr auto auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.prow:first-of-type { border-top: 0; }
+.prow .rt b { display: flex; gap: 6px; align-items: center; }
+.card .bar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.tradeoff { margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-2); border: 1px solid var(--line); color: var(--text-muted); }
+.tradeoff b { color: var(--text); font-weight: 600; }
+
+/* Side panel */
+.side { width: 360px; border-left: 1px solid var(--line); background: var(--surface-1); padding: 22px 20px; overflow: auto; max-height: 860px; }
+.side-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+.side-head h2 { font-size: 16px; font-weight: 600; }
+.x { width: 26px; height: 26px; border-radius: var(--radius-sm); border: 0; background: none; cursor: pointer; color: var(--text-faint); font-size: 16px; }
+.x:hover { background: var(--surface-hover); }
+.kick { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-faint); font-weight: 600; margin: 18px 0 8px; }
+.kv { display: grid; grid-template-columns: 112px 1fr; gap: 6px 10px; margin: 0; }
+.kv dt { color: var(--text-faint); } .kv dd { margin: 0; }
+.rank { list-style: none; margin: 0; padding: 0; }
+.rank li { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); align-items: start; }
+.rank li:first-child { border-top: 0; }
+.rank .cost { text-align: right; font-variant-numeric: tabular-nums; }
+.rank .cost small { display: block; color: var(--text-faint); font-size: 11px; }
+.rank .why { color: var(--text-muted); font-size: 12px; }
+.rank li.out { opacity: .72; }
+.rank li.first .rt b::after { content: "Serves new chats"; margin-left: 8px; font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ok); }
+
+/* Sheet */
+.scrim { position: absolute; inset: 0; background: rgb(20 18 12 / .28); display: grid; place-items: center; z-index: 20; padding: 24px; }
+.sheet { width: min(640px, 100%); max-height: 100%; overflow: auto; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-overlay); padding: 20px 22px 18px; }
+.sheet h2 { font-size: 17px; font-weight: 600; }
+.sheet .stepper { display: flex; gap: 6px; margin: 10px 0 16px; color: var(--text-faint); font-size: 12px; flex-wrap: wrap; }
+.sheet .stepper span.on { color: var(--text); font-weight: 600; }
+.sheet .foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 18px; }
+.sheet .foot .r { display: flex; gap: 8px; }
+.choice { display: grid; grid-template-columns: 20px 1fr auto; gap: 10px; align-items: start; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-0); cursor: pointer; margin-bottom: 8px; }
+.choice:hover { border-color: var(--line-strong); }
+.choice[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-dim); }
+.choice[disabled] { cursor: default; opacity: .6; }
+.choice .rt span { margin-top: 2px; }
+.field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 14px; }
+.field label { font-weight: 500; }
+.field .hint { color: var(--text-faint); font-size: 12px; }
+.field input[type="text"], .field input[type="password"], .field select { height: 34px; padding: 0 10px; border-radius: var(--radius-md); border: 1px solid var(--line-strong); background: var(--surface-0); }
+.field .err { color: var(--danger); font-size: 12px; }
+.checks { list-style: none; margin: 0; padding: 0; }
+.checks li { display: grid; grid-template-columns: 22px 1fr; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.checks li:first-child { border-top: 0; }
+.ic { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; margin-top: 1px; }
+.ic.ok { background: var(--ok-dim); color: var(--ok); }
+.ic.warn { background: var(--warn-dim); color: var(--warn); }
+.ic.bad { background: var(--danger-dim); color: var(--danger); }
+.ic.wait { border: 1.5px solid var(--line-strong); }
+.checks .v { color: var(--text-muted); font-size: 12px; }
+.radio { display: flex; flex-direction: column; gap: 6px; }
+.radio label { display: grid; grid-template-columns: 18px 1fr; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); cursor: pointer; }
+.radio label:has(input:checked) { border-color: var(--brand); background: var(--brand-dim); }
+.radio b { font-weight: 500; display: flex; gap: 6px; align-items: center; }
+.radio label > span > span { color: var(--text-muted); font-size: 12px; }
+.switch { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+.switch b { font-weight: 500; }
+.switch .v { color: var(--text-muted); font-size: 12px; margin-top: 2px; }
+.tog { width: 34px; height: 20px; border-radius: 10px; background: var(--line-strong); border: 0; position: relative; cursor: pointer; }
+.tog::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface-1); transition: left var(--dur) var(--ease); }
+.tog[aria-checked="true"] { background: var(--brand); }
+.tog[aria-checked="true"]::after { left: 16px; }
+table.t { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.t th, .t td { text-align: left; padding: 7px 8px 7px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.t thead th { border-top: 0; color: var(--text-faint); font-weight: 500; font-size: 12px; }
+.t td.r, .t th.r { text-align: right; }
+
+/* Chat */
+.chat { display: grid; grid-template-rows: auto 1fr auto; height: 100%; min-height: 780px; }
+.chat-head { display: flex; align-items: center; gap: 10px; padding: 14px 28px; border-bottom: 1px solid var(--line); }
+.chat-head b { font-weight: 600; }
+.transcript { padding: 24px 28px; overflow: auto; max-height: 640px; }
+.tcol { max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.msg.user { align-self: flex-end; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 9px 13px; max-width: 80%; }
+.msg.agent { font: 15.5px/1.7 var(--font-read); }
+.mark { display: flex; align-items: center; gap: 8px; color: var(--text-faint); font-size: 12px; }
+.mark::before, .mark::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.prov { color: var(--text-faint); font-size: 12px; margin-top: 4px; font-family: var(--font-ui); }
+.composer { padding: 12px 28px 18px; }
+.comp { max-width: 680px; margin: 0 auto; border: 1px solid var(--line-strong); border-radius: var(--radius-lg); background: var(--surface-1); padding: 10px 12px; }
+.comp .ph { color: var(--text-faint); min-height: 36px; }
+.comp .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; position: relative; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid var(--line-strong); background: var(--surface-2); cursor: pointer; font-size: 12px; }
+.chip .sub2 { color: var(--text-faint); }
+.pop { position: absolute; bottom: 34px; left: 0; width: 380px; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-overlay); padding: 14px 16px; z-index: 5; }
+.stop { border: 1px solid var(--danger-line); background: var(--danger-dim); border-radius: var(--radius-lg); padding: 12px 14px; font-family: var(--font-ui); font-size: 13px; }
+.stop ul { margin: 6px 0 10px; padding-left: 18px; }
+.stop .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Help page */
+.doc { max-width: 680px; font-size: 14px; line-height: 1.6; }
+.doc h1 { font-size: 24px; margin-bottom: 12px; }
+.doc h2 { font-size: 16px; margin: 24px 0 6px; }
+.doc p { margin: 0 0 10px; }
+.doc ul { margin: 0 0 10px; padding-left: 20px; }
+
+.annot { max-width: 1220px; margin: 0 auto 32px; padding: 0 16px; color: var(--text-muted); font-size: 12px; }
+.annot b { color: var(--text); }
+@media (max-width: 900px) {
+  .body { grid-template-columns: 1fr; }
+  .side { width: auto; border-left: 0; border-top: 1px solid var(--line); }
+  .main { padding: 20px 16px 32px; }
+}
+
+/* ---------- Boundary zones ---------- */
+.lvl.C { color: var(--text-muted); border-color: var(--line-strong); background: var(--surface-2); }
+.ring { display: inline-block; flex: none; vertical-align: middle; }
+.ring.in { color: var(--ok); } .ring.edge { color: var(--brand); } .ring.out { color: var(--text-muted); }
+.zones { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.zone { background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px; }
+.zone h3 { font-size: 15px; font-weight: 600; margin-top: 10px; }
+.zone .who { color: var(--text); margin-top: 2px; }
+.zone ul { margin: 10px 0 0; padding-left: 18px; color: var(--text-muted); }
+.sizes { display: flex; gap: 28px; align-items: center; flex-wrap: wrap; padding: 14px 16px; background: var(--surface-1); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.sizes .grp { display: flex; gap: 10px; align-items: center; }
+.gray { filter: grayscale(1); }
+.zline { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; padding: 0 0 8px; margin-bottom: 8px; border-bottom: 1px solid var(--line); background: none; border-top: 0; border-left: 0; border-right: 0; width: 100%; text-align: left; cursor: pointer; font-size: 12px; color: var(--text-muted); }
+.zline:hover .zl { color: var(--text); }
+.zl { display: inline-flex; align-items: center; gap: 5px; }
+.zl b { font-weight: 500; color: var(--text); }
+.zline .more { margin-left: auto; color: var(--text-faint); }
+.routes { list-style: none; margin: 0; padding: 0; }
+.routes li { display: grid; grid-template-columns: 18px 1fr; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.routes li:first-child { border-top: 0; }
+.routes b { font-weight: 600; }
+.routes .d { color: var(--text-muted); font-size: 12px; }
+.routes .why { color: var(--text-faint); font-size: 12px; margin-top: 2px; }
+.cross { display: flex; align-items: center; gap: 8px; color: var(--text-faint); font-size: 12px; font-family: var(--font-ui); }
+.cross::before, .cross::after { content: ""; flex: 1; height: 0; border-top: 1px dashed var(--line-strong); }
+.cross span { display: inline-flex; gap: 6px; align-items: center; max-width: 80%; }
+.ledger { list-style: none; margin: 0; padding: 0; }
+.ledger li { display: grid; grid-template-columns: 18px 1fr auto; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.ledger li:first-child { border-top: 0; }
+.ledger .k { color: var(--text-muted); font-size: 12px; }
+.ledger .n { text-align: right; font-variant-numeric: tabular-nums; }
+.ledger .n small { display: block; color: var(--text-faint); font-size: 11px; }
+.floor { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
+</style>
+</head>
+<body>
+<div class="proto" id="proto"></div>
+<div class="tabs" id="tabs" role="tablist"></div>
+<div class="window"><div class="frame" id="frame"></div></div>
+<div class="annot" id="annot"></div>
+
+<script>
+/* ---------- State ---------- */
+const S = {
+  tab: 'composer', theme: 'light', words: 'local', fallback: 'none',
+  web: 'on', browser: 'off', crm: 'local', unknown: 'off', popOpen: false, gray: false,
+};
+const ZONE = {
+  in: { name: 'Inside', who: 'Only you can read it' },
+  edge: { name: 'At the edge', who: 'Nobody can, if the provider runs what it says' },
+  out: { name: 'Outside', who: 'The company that receives it can read it' },
+};
+const RANK = { in: 0, edge: 1, out: 2 };
+const WORDS = {
+  local: { zone: 'in', here: true, short: 'on this Mac', dest: 'Local · qwen3:8b on this Mac', why: 'The model runs on this Mac. What you write doesn’t leave it.' },
+  poolA: { zone: 'in', here: false, level: 'A', short: 'sealed, level A', dest: 'Confidential · GLM-5.3-Flash at Privatemode', why: 'Sealed to hardware and code Boundary checked. Nobody at Privatemode can read it.' },
+  poolB: { zone: 'edge', here: false, level: 'B', short: 'sealed, level B', dest: 'Confidential · Qwen 3.8 27B at NEAR AI', why: 'Sealed to hardware Boundary checked. Boundary can’t check which code runs inside it.' },
+  cloud: { zone: 'out', here: false, short: 'OpenRouter', dest: 'OpenRouter · Qwen 3.8 27B', why: 'OpenRouter and the company serving the model can read what you send and the reply.' },
+};
+const FALLBACK = { zone: 'out', dest: 'OpenRouter · Qwen 3.8 27B' };
+
+function routes() {
+  const r = [];
+  if (S.web === 'on') r.push({ id: 'web', name: 'Web search', zone: 'out', dest: 'Search engines, through your search gate', why: 'The search engine sees each query. Page reads go to the page’s site.' });
+  if (S.browser === 'on') r.push({ id: 'browser', name: 'Browser', zone: 'out', dest: 'The sites the agent opens', why: 'Each site sees what the agent types or sends to it.' });
+  if (S.crm === 'local') r.push({ id: 'crm', name: 'CRM', zone: 'in', dest: 'Twenty, in your stack on this Mac', why: 'Runs on this Mac and reaches nothing past it.' });
+  if (S.crm === 'connected') r.push({ id: 'crm', name: 'CRM', zone: 'out', dest: 'Twenty at crm.example.com', why: 'A server you connected. Whoever runs it can read what the agent sends.' });
+  if (S.unknown === 'on') r.push({ id: 'unknown', name: 'notes_sync', zone: 'out', dest: 'Unknown, added by a skill', why: 'Boundary doesn’t know where this tool sends data, so it counts as outside.' });
+  r.push({ id: 'builtin', name: 'Files, tasks and other built-in tools', zone: 'in', dest: 'Your stack on this Mac', why: 'These read and write inside the stack.' });
+  return r;
+}
+
+/* ---------- Ring ---------- */
+function ring(zone, here, px = 16) {
+  const label = ZONE[zone].name + (zone === 'in' && here ? ', on this Mac' : '');
+  let g;
+  if (zone === 'in') g = `<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.4"/>${here ? '<circle cx="12" cy="12" r="2.8" fill="currentColor"/>' : ''}`;
+  else if (zone === 'edge') g = '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="3.6 2.6"/>';
+  else g = '<path d="M16.25 4.64 A8.5 8.5 0 1 0 20.21 14.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M13 11 L21 3 M16.5 3 H21 V7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>';
+  return `<svg class="ring ${zone}" width="${px}" height="${px}" viewBox="0 0 24 24" role="img" aria-label="${label}">${g}</svg>`;
+}
+function lvl(l) { return `<span class="lvl ${l}" title="Level ${l}">${l}</span>`; }
+
+/* ---------- Prototype controls ---------- */
+function seg(label, key, opts) {
+  return `<div class="ctl"><span class="label">${label}</span><div class="seg">${opts.map(([v, t]) =>
+    `<button aria-pressed="${S[key] === v}" data-set="${key}" data-val="${v}">${t}</button>`).join('')}</div></div>`;
+}
+function renderProto() {
+  document.getElementById('proto').innerHTML =
+    `<span class="title">Boundary zones prototype</span>` +
+    seg('Words go to', 'words', [['local', 'This Mac'], ['poolA', 'Pool, level A'], ['poolB', 'Pool, level B'], ['cloud', 'OpenRouter']]) +
+    seg('Fallback', 'fallback', [['none', 'None'], ['cloud', 'To OpenRouter'], ['used', 'Used this turn']]) +
+    seg('Web search', 'web', [['on', 'On'], ['off', 'Off']]) +
+    seg('Browser', 'browser', [['on', 'On'], ['off', 'Off']]) +
+    seg('CRM add-on', 'crm', [['off', 'None'], ['local', 'On this Mac'], ['connected', 'Connected server']]) +
+    seg('Tool from a skill', 'unknown', [['off', 'None'], ['on', 'Unknown tool']]) +
+    seg('Theme', 'theme', [['light', 'Light'], ['dark', 'Dark']]);
+  const tabs = [['zones', 'The three zones'], ['composer', 'Composer'], ['chat', 'Crossings'], ['ledger', 'What left this chat'], ['private', 'Private project'], ['help', 'Help page']];
+  document.getElementById('tabs').innerHTML = tabs.map(([v, t], i) =>
+    `<button role="tab" aria-selected="${S.tab === v}" data-tab="${v}"><span class="n">${i + 1}</span>${t}</button>`).join('');
+}
+
+const ICON = {
+  chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+  proj: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h7l2 2h9v10H3z"/></svg>',
+  help: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg>',
+};
+function rail(active) {
+  const b = (k, t, tab) => `<button class="${active === k ? 'active' : ''}" aria-label="${t}" data-tab="${tab}">${ICON[k]}</button>`;
+  return `<nav class="rail">${b('chat', 'Chat', 'composer')}${b('proj', 'Projects', 'private')}<span class="spacer"></span>${b('help', 'Help', 'help')}</nav>`;
+}
+
+/* ---------- Zones legend ---------- */
+function zonesView() {
+  const z = (k, here, items) => `<div class="zone">${ring(k, here, 40)}<h3>${ZONE[k].name}</h3><p class="who">${ZONE[k].who}</p><ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul></div>`;
+  const row = (px) => `<div class="grp">${ring('in', true, px)}${ring('in', false, px)}${ring('edge', false, px)}${ring('out', false, px)}<span class="note">${px} px</span></div>`;
+  return `<div class="body"><main class="main"><div class="col">
+    <h1 class="h-page">Where your data goes</h1>
+    <p class="sub">A zone says who could read what you send. Each route out of a chat (the model, and each tool that reaches past your stack) is in one zone.</p>
+    <div class="zones">
+      ${z('in', true, ['A model on this Mac (with the dot)', `A confidential provider at level ${lvl('A')} (no dot)`, 'Tools that stay in your stack'])}
+      ${z('edge', false, [`A confidential provider at level ${lvl('B')}`, 'Sealed to checked hardware; the code inside isn’t checked'])}
+      ${z('out', false, [`A confidential provider at level ${lvl('C')}`, 'Cloud models', 'Web search, page reads and the browser', 'A connected add-on on another server', 'Any tool Boundary doesn’t know'])}
+    </div>
+    <p class="sec">Sizes, both themes and grayscale</p>
+    <div class="sizes ${S.gray ? 'gray' : ''}">${row(12)}${row(16)}${row(24)}</div>
+    <p style="margin-top:10px"><button class="btn sm" data-act="gray">${S.gray ? 'Show color' : 'Show in grayscale'}</button></p>
+    <p class="note" style="margin-top:10px">The shape carries the zone, so it reads without color. Level badges match: ${lvl('A')} ${lvl('B')} ${lvl('C')} with C in neutral colors, because outside isn’t an error.</p>
+  </div></main></div>`;
+}
+
+/* ---------- Composer ---------- */
+function zoneLine(privateProject) {
+  const w = WORDS[S.words];
+  const rs = routes();
+  const outward = rs.filter((r) => r.zone !== 'in');
+  const allIn = w.zone === 'in' && outward.length === 0;
+  let inner;
+  if (allIn) inner = `<span class="zl">${ring('in', w.here)}<b>Inside the boundary</b></span>`;
+  else {
+    inner = `<span class="zl">${ring(w.zone, w.here)}<b>Words:</b> ${ZONE[w.zone].name.toLowerCase()}, ${w.short}</span>` +
+      outward.map((r) => `<span class="zl">${ring(r.zone)}<b>${r.name}:</b> ${ZONE[r.zone].name.toLowerCase()}${privateProject ? ', can still run in this project' : ''}</span>`).join('') +
+      `<span class="zl">${ring('in', false, 12)}Other tools: inside</span>`;
+  }
+  return `<button class="zline" data-act="pop" aria-expanded="${S.popOpen}">${inner}<span class="more">${S.popOpen ? 'Hide' : 'Details'}</span></button>`;
+}
+function popover(privateProject) {
+  if (!S.popOpen) return '';
+  const w = WORDS[S.words];
+  const fb = S.fallback !== 'none' && w.zone !== 'out';
+  const rs = routes();
+  return `<div class="pop" style="bottom:calc(100% + 8px);width:440px">
+    <p class="kick" style="margin-top:0">Where the next message goes</p>
+    <ul class="routes">
+      <li>${ring(w.zone, w.here)}<div><b>Your words and the reply</b> ${w.level ? lvl(w.level) : ''}<div class="d">${w.dest}</div><div class="why">${w.why}</div></div></li>
+      ${rs.map((r) => `<li>${ring(r.zone)}<div><b>${r.name}</b><div class="d">${r.dest}</div><div class="why">${r.why}${privateProject && r.zone !== 'in' ? ' This project’s floor doesn’t cover tools yet, so it can still run here.' : ''}</div></div></li>`).join('')}
+    </ul>
+    ${fb ? `<div class="callout info" style="margin-bottom:0"><p>If ${w.dest.split(' ·')[0]} can’t answer, this chat falls back to ${FALLBACK.dest}: outside.</p></div>` : ''}
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn sm">Edit stack</button><button class="btn sm">Tools</button><button class="link" data-tab="help" style="margin-left:auto">About zones</button></div>
+  </div>`;
+}
+function composer(privateProject) {
+  return `<div class="composer"><div class="comp" style="position:relative">${popover(privateProject)}${zoneLine(privateProject)}<div class="ph">Message</div>
+    <div class="row"><span></span><button class="btn sm primary">Send</button></div></div></div>`;
+}
+
+/* ---------- Crossings ---------- */
+function crossings(turn) {
+  const parts = [];
+  if (S.web === 'on') parts.push(turn === 1 ? '2 web searches, 1 page read (visitlisboa.example)' : '1 web search');
+  if (S.browser === 'on' && turn === 2) parts.push('1 site opened (tap.example)');
+  if (S.crm === 'connected' && turn === 1) parts.push('1 CRM lookup (crm.example.com)');
+  if (S.unknown === 'on' && turn === 2) parts.push('1 notes_sync call (destination unknown)');
+  if (!parts.length) return '';
+  return `<div class="cross"><span>${ring('out', false, 14)}Left the boundary: ${parts.join(', ')}</span></div>`;
+}
+function wordsChange() {
+  const w = WORDS[S.words];
+  if (S.fallback !== 'used' || w.zone === 'out') return '';
+  return `<div class="cross"><span>${ring('out', false, 14)}${w.dest.split(' ·')[0]} couldn’t answer. This reply went to ${FALLBACK.dest}: outside</span></div>`;
+}
+function provLine(final) {
+  const w = WORDS[S.words];
+  if (final && S.fallback === 'used' && w.zone !== 'out') return `${ring('out', false, 12)} ${FALLBACK.dest} · fallback`;
+  return `${ring(w.zone, w.here, 12)} ${w.dest}`;
+}
+function transcript(privateProject) {
+  if (privateProject) return `<div class="msg user">Summarise the board minutes in this folder.</div>${projectBody()}`;
+  return `<div class="msg user">Plan a weekend in Lisbon for two, mid-range hotels.</div>
+    <div class="msg agent">Three neighbourhoods suit a first visit: Alfama, Chiado and Príncipe Real. I’ve listed two hotels in each with this weekend’s prices.<p class="prov">${provLine(false)}</p></div>
+    ${crossings(1)}
+    <div class="msg user">Book the Chiado one if there’s a direct flight on Friday.</div>
+    ${wordsChange()}
+    <div class="msg agent">TAP has a direct flight on Friday at 07:10. I’ve opened the booking page and stopped before payment so you can check the names.<p class="prov">${provLine(true)}</p></div>
+    ${crossings(2)}`;
+}
+function chatView(side) {
+  return `<div class="body"><main class="chat" style="min-width:0">
+    <div class="chat-head"><b>Lisbon weekend</b></div>
+    <div class="transcript"><div class="tcol">${transcript(false)}</div></div>
+    ${composer(false)}
+  </main>${side || ''}</div>`;
+}
+
+/* ---------- Ledger ---------- */
+function ledgerSide() {
+  const rows = [];
+  const w = WORDS[S.words];
+  rows.push({ z: w.zone, here: w.here, dest: w.dest, k: 'Your words and replies', n: S.fallback === 'used' && w.zone !== 'out' ? 1 : 2, t: '10:42' });
+  if (S.fallback === 'used' && w.zone !== 'out') rows.push({ z: 'out', dest: FALLBACK.dest, k: 'Your words and a reply, as fallback', n: 1, t: '10:44' });
+  if (S.web === 'on') { rows.push({ z: 'out', dest: 'Search engines, through your search gate', k: 'Web searches', n: 3, t: '10:44' }); rows.push({ z: 'out', dest: 'visitlisboa.example', k: 'Page reads', n: 1, t: '10:42' }); }
+  if (S.browser === 'on') rows.push({ z: 'out', dest: 'tap.example', k: 'Browser visits', n: 1, t: '10:44' });
+  if (S.crm === 'connected') rows.push({ z: 'out', dest: 'crm.example.com', k: 'CRM lookups', n: 1, t: '10:42' });
+  if (S.unknown === 'on') rows.push({ z: 'out', dest: 'Unknown (notes_sync)', k: 'Tool calls', n: 1, t: '10:44' });
+  const shown = rows.filter((r) => r.z !== 'in');
+  rows.sort((a, b) => RANK[b.z] - RANK[a.z]);
+  return `<aside class="side"><div class="side-head"><h2>Lisbon weekend</h2></div>
+    <dl class="kv"><dt>Started</dt><dd>Today, 10:40</dd><dt>Stack</dt><dd>App default</dd></dl>
+    <p class="kick">What left this chat</p>
+    ${shown.length ? `<ul class="ledger">${rows.filter((r) => r.z !== 'in').map((r) => `<li>${ring(r.z, r.here)}<div><b>${r.dest}</b><div class="k">${r.k}</div></div><div class="n">${r.n}<small>last ${r.t}</small></div></li>`).join('')}</ul>`
+      : `<p class="muted" style="display:flex;gap:8px;align-items:center">${ring('in', w.here)}Nothing has left the boundary.</p>`}
+    ${rows.some((r) => r.z === 'in') ? `<p class="note" style="margin-top:8px">${rows.filter((r) => r.z === 'in').map((r) => r.dest).join('; ')}: inside, not listed.</p>` : ''}
+    <p class="note" style="margin-top:12px">This list holds destinations and counts, never what was sent. It’s deleted with the chat.</p>
+  </aside>`;
+}
+
+/* ---------- Private project ---------- */
+function projectBody() {
+  const w = WORDS[S.words];
+  if (w.zone !== 'in') {
+    return `<div class="stop"><b>This private project keeps chats inside the boundary</b>
+      <p style="margin:6px 0 10px">${w.dest} is ${ZONE[w.zone].name.toLowerCase()}. ${w.why} Nothing was sent.</p>
+      <div class="acts"><button class="btn sm primary" data-set="words" data-val="local">Use Local for this chat</button>${w.level === 'B' ? '<button class="btn sm">Allow level B for this project</button>' : ''}<button class="btn sm">Add a level A provider</button></div></div>`;
+  }
+  return `<div class="msg agent">The minutes cover three decisions: the lease renewal, the new hire and the audit date. The summary is in <span class="mono">notes/minutes.md</span>.<p class="prov">${provLine(false)}</p></div>${crossings(1)}`;
+}
+function privateView() {
+  const outTools = routes().filter((r) => r.zone !== 'in');
+  return `<div class="body"><main class="chat" style="min-width:0">
+    <div class="chat-head"><b>Board minutes</b><span class="pill brand">Private project</span><span class="floor" style="margin-left:auto">${ring('in', false, 14)}Keeps chats inside</span></div>
+    <div class="transcript"><div class="tcol">${transcript(true)}</div></div>
+    ${composer(true)}
+  </main><aside class="side"><div class="side-head"><h2>Board minutes</h2></div>
+    <dl class="kv"><dt>Private</dt><dd>On</dd><dt>Lowest zone</dt><dd style="display:flex;gap:6px;align-items:center">${ring('in', false, 14)}Inside (level A or this Mac)</dd></dl>
+    <p class="kick">What the floor covers</p>
+    <p class="muted">Your words and replies only go to a model on this Mac or a level A provider. A send that would go anywhere else stops before anything leaves.</p>
+    <p class="kick">What it doesn’t cover yet</p>
+    <p class="muted">Tools. Boundary can’t switch a tool off for one chat yet, so a tool that reaches outside can still run here.${outTools.length ? ` On now: ${outTools.map((r) => r.name).join(', ')}.` : ' None is on now.'}</p>
+  </aside></div>`;
+}
+
+/* ---------- Help ---------- */
+function helpView() {
+  return `<div class="body"><main class="main"><article class="doc">
+    <h1>Inside and outside the boundary</h1>
+    <p>Everything a chat sends goes somewhere: your words and the reply go to a model, and tools can send searches, page requests or records to other places. Boundary puts each of these routes in one of three zones, by who could read what travels on it.</p>
+    <h2>${ring('in', true)} Inside</h2>
+    <p>Only you can read it. A model on this Mac is inside, and so are tools that read and write within your stack. The ring has a dot when the data stays on this Mac.</p>
+    <p>A confidential provider at level A is inside too, without the dot. Your data leaves this Mac, but it’s sealed to hardware Boundary checks, running code Boundary checks against published builds. Nobody at the provider can read it.</p>
+    <h2>${ring('edge')} At the edge</h2>
+    <p>A confidential provider at level B. Your data is sealed to hardware Boundary checks, but Boundary can’t check which code runs inside it. Nobody can read it if the provider runs what it says.</p>
+    <h2>${ring('out')} Outside</h2>
+    <p>The company that receives it can read it. Cloud models are outside, as are confidential providers at level C, web search, page reads, the browser, and an add-on on someone else’s server. Being outside isn’t a fault; it’s where most of the internet is. It’s marked so you know.</p>
+    <p>A tool Boundary doesn’t know, such as one a skill adds, counts as outside until Boundary knows where it sends data.</p>
+    <h2>What Boundary shows</h2>
+    <ul><li>Above the message field, where your next message will go: one ring for your words and one for each tool that reaches outside. When everything is inside, it reads <b>Inside the boundary</b>.</li>
+    <li>Under a reply, a dashed line when that turn sent something outside, with what kind, how many and where. A turn that stayed inside has no line.</li>
+    <li>In the chat’s inspector, <b>What left this chat</b>: each destination with a count. It never holds what was sent, and it’s deleted with the chat.</li></ul>
+    <h2>Private projects</h2>
+    <p>A private project keeps your words and replies inside: a model on this Mac or a level A provider. It doesn’t cover tools yet, because Boundary can’t switch a tool off for one chat. Tools that reach outside are listed above the message field with “can still run in this project”.</p>
+  </article></main></div>`;
+}
+
+/* ---------- Render ---------- */
+const ANNOT = {
+  zones: '<b>The three zones.</b> One ring, three shapes. The dot marks data that stays on this Mac. Toggle grayscale to check that the shape alone carries the zone.',
+  composer: '<b>Composer.</b> The line above the message field says where the next message goes, one route at a time. Set every control to inside (This Mac or Pool A, web and browser off, CRM none or on this Mac, no unknown tool) and it collapses to Inside the boundary. Click it for each route’s destination and reason, and set Fallback to see the warning about a lower zone.',
+  chat: '<b>Crossings.</b> A dashed line under each turn that sent something outside, with kinds, counts and hosts, never content. Words that go where the composer said get no line; a fallback to a lower zone does. Turn every tool off to see a chat with no lines.',
+  ledger: '<b>What left this chat.</b> The inspector groups everything outside by destination. Inside routes are named in one line below it, not listed.',
+  private: '<b>Private project.</b> The floor keeps words inside and stops a send that would leave. Set Words go to Pool, level B or OpenRouter to see the stop. Tools aren’t covered yet, and the composer and inspector say so.',
+  help: '<b>Help page.</b> The user doc for the zones. Every rule on it also shows next to the control it affects.',
+};
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  renderProto();
+  let view, active = 'chat';
+  if (S.tab === 'zones') view = zonesView();
+  else if (S.tab === 'composer' || S.tab === 'chat') view = chatView();
+  else if (S.tab === 'ledger') view = chatView(ledgerSide());
+  else if (S.tab === 'private') { view = privateView(); active = 'proj'; }
+  else { view = helpView(); active = 'help'; }
+  document.getElementById('frame').innerHTML = rail(active) + view;
+  document.getElementById('annot').innerHTML = ANNOT[S.tab];
+  if (S.tab === 'composer') { const t = document.querySelector('.transcript'); if (t) t.scrollTop = t.scrollHeight; }
+}
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('button');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.set) S[d.set] = d.val;
+  else if (d.tab) { S.tab = d.tab; S.popOpen = false; }
+  else if (d.act === 'pop') S.popOpen = !S.popOpen;
+  else if (d.act === 'gray') S.gray = !S.gray;
+  else return;
+  render();
+});
+render();
+</script>
+</body>
+</html>

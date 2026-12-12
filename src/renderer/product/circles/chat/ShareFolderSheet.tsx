@@ -1,9 +1,9 @@
 import React, { useEffect, useId, useState } from 'react';
+import { abbreviateHome } from '../../../../shared/utils/format';
 import type { CircleSnapshot, FolderScan, SharedFolderProblem  } from '@boundary/circles/shared';
 import { Callout } from '../../../components/ui/alert';
 import { Field } from '../../../components/ui/field';
 import { Sheet } from '../../../components/ui/sheet';
-import { displayHostPath } from '../../chat/chatTelemetryFormat';
 import { quorumLine, sizeLine, unsharedReason } from './sharedFolderView';
 import { Button } from '../../../components/ui/button';
 import { Checkbox } from '../../../components/ui/checkbox';
@@ -171,7 +171,7 @@ export const ShareFolderSheet: React.FC<{
         blocked ? (
           <>
             <h2 id="wb-share-folder-title">{picked.name} can’t be shared</h2>
-            <p className="wb-sheet-help mono">{displayHostPath(picked.path)}</p>
+            <p className="wb-sheet-help mono">{abbreviateHome(picked.path)}</p>
             <Callout variant="destructive" size="sm">
               {blocked.message}
             </Callout>
@@ -190,7 +190,7 @@ export const ShareFolderSheet: React.FC<{
               Share {copying ? 'a copy of ' : ''}
               {picked.name}
             </h2>
-            <p className="wb-sheet-help mono">{copying ? `~/Circles/${circle.name}/${picked.name}` : displayHostPath(picked.path)}</p>
+            <p className="wb-sheet-help mono">{copying ? `~/Circles/${circle.name}/${picked.name}` : abbreviateHome(picked.path)}</p>
             {copying ? (
               <Callout variant="warn" size="sm" role={undefined}>
                 {picked.problem?.message} The original stays where it is and stops being the one you work in.

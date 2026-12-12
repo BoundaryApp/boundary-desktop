@@ -36,14 +36,19 @@ stubElectronAPI({
     getSessionInference: vi.fn(async () => ({ success: true, override: null, resolved: null, marks: main.marks })),
   },
 });
+const host = vi.hoisted(() => ({ turns: [] as unknown[] }));
+stubElectronAPI({
+  hostBridge: {
+    listChanges: vi.fn(async () => ({ entries: [], turns: host.turns, copiedBytes: 0, capBytes: 10 * 1024 ** 3 })),
+    onChanges: vi.fn(() => (): void => undefined),
+  },
+});
 vi.mock('../InferenceChip', () => ({ InferenceChip: (): null => null }));
 vi.mock('../ProjectPicker', () => ({ ProjectPicker: (): null => null }));
 
 import { WorkbenchThread } from '../WorkbenchThread';
-import type {
-  HermesChatBreakdownResult,
-  SessionProjectMark,
-} from '../../../../shared/types/hermesChat';
+import type { HermesChatBreakdownResult } from '../../../../shared/types/hermesChat';
+import type { SessionProjectMark } from '../../../../shared/types/hermesProjectTypes';
 
 const adapter = {
   async *run() {
@@ -118,6 +123,43 @@ describe('transcript marks', () => {
     expect(follows(firstAnswer, moved)).toBe(true);
     expect(follows(switched, firstAnswer)).toBe(true);
     expect(follows(secondQuestion, switched)).toBe(true);
+  });
+
+  it('puts a turn\u2019s Undo line after that turn\u2019s last reply, before the next question', async () => {
+    host.turns = [
+      {
+        sessionId: 's1',
+        turnKey: 'r1',
+        endedAt: at(9, 30).toISOString(),
+        fileCount: 2,
+        undoneAt: null,
+        undoneCount: null,
+        running: false,
+      },
+    ];
+    render(<Harness projectMarks={[]} />);
+    const line = await screen.findByText('Changed 2 files');
+    expect(follows(line, screen.getByText('first answer'))).toBe(true);
+    expect(follows(screen.getByText('second question'), line)).toBe(true);
+    host.turns = [];
+  });
+
+  it('puts the last turn\u2019s Undo line at the end of the transcript', async () => {
+    host.turns = [
+      {
+        sessionId: 's1',
+        turnKey: 'r2',
+        endedAt: at(12, 30).toISOString(),
+        fileCount: 1,
+        undoneAt: null,
+        undoneCount: null,
+        running: false,
+      },
+    ];
+    render(<Harness projectMarks={[]} />);
+    const line = await screen.findByText('Changed 1 file');
+    expect(follows(line, screen.getByText('second answer'))).toBe(true);
+    host.turns = [];
   });
 
   it('says which provider answered when a fallback did (ADR 0033 §3)', async () => {

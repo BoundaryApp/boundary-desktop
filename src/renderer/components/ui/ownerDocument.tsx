@@ -1,4 +1,4 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useCallback, useContext } from 'react';
 
 /**
  * The document a piece of UI is drawn in. The app's page can render into a second window it
@@ -46,9 +46,12 @@ export function isElement(value: unknown): value is Element {
  */
 export function useCopyText(): (text: string) => Promise<boolean> {
   const win = useOwnerWindow();
-  return (text) =>
-    Promise.resolve()
-      .then(() => win.navigator.clipboard.writeText(text))
-      .then(() => true)
-      .catch(() => false);
+  return useCallback(
+    (text: string) =>
+      Promise.resolve()
+        .then(() => win.navigator.clipboard.writeText(text))
+        .then(() => true)
+        .catch(() => false),
+    [win]
+  );
 }

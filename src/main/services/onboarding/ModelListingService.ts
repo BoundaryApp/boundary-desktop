@@ -6,6 +6,8 @@ import {
 import { endpointPath, isOpenRouterUrl } from '../../../shared/utils/endpointUrl';
 import { llmRequestHeaders } from './llmEndpoint';
 import { errorText } from '../../../shared/utils/errorText';
+import type { IpcResult } from '../../../shared/ipc/result';
+import type { ConfidentialMarker } from '../../../shared/providerCatalog';
 
 const LIST_MODELS_TIMEOUT_MS = 30_000;
 
@@ -30,6 +32,23 @@ function parsePricing(pricing: OpenAiModelListItem['pricing']): ListedModel['pri
       : undefined;
   if (!promptPerToken && !completionPerToken) return undefined;
   return { promptPerToken, completionPerToken };
+}
+
+/** True when `item`'s value at the marker's path is its `value`, or `true` when it has none. */
+function flagged(item: unknown, marker: ConfidentialMarker): boolean {
+  let value: unknown = item;
+  for (const key of marker.path.split('.')) {
+    if (!value || typeof value !== 'object') return false;
+    value = (value as Record<string, unknown>)[key];
+  }
+  return marker.value === undefined ? value === true : value === marker.value;
+}
+
+/** `body` without the `data` items the marker flags. */
+function withoutFlagged(body: unknown, marker: ConfidentialMarker | undefined): unknown {
+  const record = body as { data?: unknown[] };
+  if (!marker?.path || !Array.isArray(record?.data)) return body;
+  return { ...record, data: record.data.filter((item) => !flagged(item, marker)) };
 }
 
 function parseOpenAiModelsResponse(body: unknown): ListedModel[] {
@@ -66,13 +85,13 @@ function buildRequestHeaders(input: ListEndpointModelsInput): Record<string, str
 
 export async function listEndpointModels(
   input: ListEndpointModelsInput
-): Promise<{
-  success: boolean;
-  models: ListedModel[];
-  error?: string;
-  /** The response status when the endpoint answered with a non-2xx status. */
-  httpStatus?: number;
-}> {
+): Promise<
+  IpcResult<{
+    models: ListedModel[];
+    /** The response status when the endpoint answered with a non-2xx status. */
+    httpStatus?: number;
+  }>
+> {
   const url = endpointPath(input.baseUrl, 'models');
   const headers = buildRequestHeaders(input);
   const shouldFetchAa = input.provider === 'openrouter' || isOpenRouterUrl(input.baseUrl);
@@ -113,7 +132,7 @@ export async function listEndpointModels(
       };
     }
 
-    let models = parseOpenAiModelsResponse(parsed);
+    let models = parseOpenAiModelsResponse(withoutFlagged(parsed, input.hideFlagged));
     if (models.length === 0) {
       return {
         success: false,

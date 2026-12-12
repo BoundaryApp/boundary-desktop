@@ -69,6 +69,13 @@ async function openSheet(state: CirclesState) {
   return screen.getByRole('dialog', { name: 'Invite to Garden club' });
 }
 
+/** Replaces the page's clipboard with one whose writes run `write`. */
+function clipboard(write: (text: string) => Promise<void>) {
+  const writeText = vi.fn(write);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  return writeText;
+}
+
 beforeEach(() => vi.clearAllMocks());
 
 describe('InviteSheet', () => {
@@ -122,15 +129,43 @@ describe('InviteSheet', () => {
   });
 
   it('copies a kept code without showing it', async () => {
-    const writeText = vi.fn(async () => undefined);
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const writeText = clipboard(async () => undefined);
     const sheet = await openSheet(stateWith({ inviteCodeIds: [mine] }, [mine]));
     const row = (await within(sheet).findByText('Invite yrb7ei1ng…')).closest('li')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Copy' }));
     expect(await within(row).findByRole('button', { name: 'Copied' })).toBeTruthy();
     expect(writeText).toHaveBeenCalledWith(CODE);
     expect(row.textContent).not.toContain(CODE);
-    vi.unstubAllGlobals();
+  });
+
+  it('says so when the clipboard refuses a kept code', async () => {
+    clipboard(async () => {
+      throw new Error('Document is not focused.');
+    });
+    const sheet = await openSheet(stateWith({ inviteCodeIds: [mine] }, [mine]));
+    const row = (await within(sheet).findByText('Invite yrb7ei1ng…')).closest('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Copy' }));
+    expect(await within(sheet).findByText('Couldn’t copy the code.')).toBeTruthy();
+    expect(within(row).queryByRole('button', { name: 'Copied' })).toBeNull();
+  });
+
+  it('says so when the clipboard refuses a new code', async () => {
+    const writeText = clipboard(async () => {
+      throw new Error('Document is not focused.');
+    });
+    createInvite.mockResolvedValue({ success: true, state: admin, invite: { id: mine, code: 'yry-code', expires: Date.now() + 7 * 86_400_000, kept: true, stillOpen: 0 } });
+    const sheet = await openSheet(admin);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Create code' }));
+    await within(sheet).findByLabelText('Invite code');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Copy invite code' }));
+    expect(await within(sheet).findByText('Couldn’t copy the code.')).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith('yry-code');
+    expect(within(sheet).getByRole('button', { name: 'Copy invite code' }).textContent).toBe('Copy');
+
+    writeText.mockResolvedValue(undefined);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Copy invite code' }));
+    expect(await within(sheet).findByText('Copied')).toBeTruthy();
+    expect(within(sheet).queryByText('Couldn’t copy the code.')).toBeNull();
   });
 
   it('fetches no codes when this device keeps none', async () => {

@@ -3,6 +3,7 @@ import { extractPathsFromToolArgs } from '../../../../shared/hermesToolPaths';
 import { sendEvent as send } from '../../../ipc';
 import { buildCodingAccessRequest } from '../coding/codingAccessRequests';
 import { conversationProjectId } from './hermesChatProjects';
+import { noteStagedSkillWrite } from './hermesSkillWrites';
 
 /** Hermes's Bitwarden plugin tool for a login the agent can't reach (stack addons/bitwarden/addon.json). */
 const BITWARDEN_REQUEST_TOOL = 'bitwarden_request_access';
@@ -15,6 +16,8 @@ export interface ToolPayload {
   paths: string[];
   summary: string | undefined;
   resultText: string | undefined;
+  /** The tool's output, parsed as JSON when it parses. Hermes sends it outside verbose mode too. */
+  result: unknown;
   durationSec: number | undefined;
 }
 
@@ -28,24 +31,55 @@ export function toolPayload(raw: unknown, toolTurn: number): ToolPayload {
         duration_s?: unknown;
         summary?: string | null;
         result_text?: string | null;
+        result?: unknown;
       }
     | undefined;
   const args = payload?.args ?? undefined;
   return {
-    toolId: payload?.tool_id ?? `tool-${toolTurn}`,
+    toolId: payload?.tool_id || `tool-${toolTurn}`,
     name: payload?.name ?? 'tool',
     args,
     paths: extractPathsFromToolArgs(args ?? null),
     summary: payload?.summary ?? undefined,
     resultText: payload?.result_text ?? undefined,
+    result: payload?.result,
     durationSec: typeof payload?.duration_s === 'number' ? payload.duration_s : undefined,
   };
+}
+
+/**
+ * A turn's tool calls that started and haven't completed. Hermes sends `tool_id` on
+ * `tool.start` and `tool.complete`; when it leaves it out or sends it empty, a complete closes the
+ * oldest open call of the same tool name, so parallel calls keep the keys their starts got (`tool-<n>`).
+ */
+export class OpenToolCalls {
+  private readonly open: Array<{ toolId: string; name: string }> = [];
+
+  start(tool: Pick<ToolPayload, 'toolId' | 'name'>): void {
+    this.open.push({ toolId: tool.toolId, name: tool.name });
+  }
+
+  /** The key of the call a `tool.complete` payload closes; `fallback` when none is open. */
+  complete(raw: unknown, fallback: string): string {
+    const payload = raw as { tool_id?: string; name?: string } | undefined;
+    const toolId = payload?.tool_id || null;
+    const name = payload?.name ?? 'tool';
+    const index = this.open.findIndex((call) => (toolId ? call.toolId === toolId : call.name === name));
+    const closed = index >= 0 ? this.open.splice(index, 1)[0] : null;
+    return toolId ?? closed?.toolId ?? fallback;
+  }
 }
 
 export interface ToolCompleteContext {
   sender: WebContents;
   requestId: string;
   sessionId: string;
+  /** The agent profile the turn runs in; null for the default profile. */
+  profile?: string | null;
+  /** The names of the tools this turn started, in order, this one included. */
+  turnToolNames: readonly string[];
+  /** The args this tool's `tool.start` carried, for a `tool.complete` without them. */
+  startArgs?: Record<string, unknown>;
   tool: ToolPayload;
 }
 
@@ -74,6 +108,7 @@ function noteBitwardenRequest({ tool }: ToolCompleteContext): void {
 const TOOL_COMPLETE_REACTIONS: ReadonlyArray<(context: ToolCompleteContext) => void> = [
   askForCodingAccess,
   noteBitwardenRequest,
+  noteStagedSkillWrite,
 ];
 
 export function onToolComplete(context: ToolCompleteContext): void {

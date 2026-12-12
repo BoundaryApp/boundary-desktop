@@ -6,6 +6,8 @@
  * each channel with `invoker` and subscribes to events with `listen` (src/preload.ts), so
  * `window.electronAPI` takes its types from here.
  */
+import type { ChatCrossingsResult } from '../chatCrossingLedger';
+import type { SkillWriteOutcome, SkillWriteResolvePayload, StagedSkillWrite } from '../skillWrites';
 import type {
   CirclesEventChannels,
   CirclesInvokeChannels,
@@ -16,6 +18,8 @@ import type { SshStackHostLocation, StackHostLocation } from '../types/stackHost
 import type {
   SshLocationDraft,
   StackInstallJobState,
+  StackInstallStartResult,
+  StackLinkKeyResult,
   StackLocationCheck,
   StackLocationState,
   StackLocationSwitchResult,
@@ -37,8 +41,11 @@ import type {
 } from '../types/writingCheck';
 import type { ReportContext } from '../bugReport';
 import type { WhatsNewSnapshot } from '../types/whatsNew';
+import type { SignupProfile, StartSignupRunResult } from '../types/providerSignup';
+import type { SignupRunRecord } from '../providerSignupRuns';
 import type { ChatHistoryImportChoices, ChatHistoryStart, ChatHistoryState, ChatHistoryStatus } from '../types/chatHistory';
 import type { ThemePreference } from '../theme';
+import type { CrashReportsView } from '../crashReports';
 import type { MediaAccess, MediaAccessStatus, MediaDevice } from '../types/media';
 import type { IpcResult } from './result';
 import type {
@@ -48,7 +55,7 @@ import type {
   AddonInstallOptions,
   ActualConnectResult,
   ActualOverview,
-  ActualScriptFailure,
+  AddonScriptResult,
   ActualServerInput,
   ActualSignInMethod,
   EmailAccountInput,
@@ -65,7 +72,11 @@ import type {
   TwentyAccess,
   TwentyConnectInput,
   TwentyConnectResult,
+  TwentyReadKeyResult,
   TwentyWorkspace,
+  VikunjaConnectInput,
+  VikunjaConnectResult,
+  VikunjaStoreView,
 } from '../types/addons';
 import type {
   RunningWorkItem,
@@ -120,32 +131,19 @@ import type {
 import type { ProjectCreateProgressEvent } from '../types/projectCreate';
 import type { ComposeInventorySnapshot } from '../types/composeInventory';
 import type {
-  HermesAgentCreatePayload,
-  HermesAgentCreateResult,
-  HermesAgentSoulPayload,
-  AgentProfile,
   HermesSessionWritingVoice,
-  HermesAgentSoulResult,
-  HermesAgentsListResult,
-  HermesAgentUpdatePayload,
-  HermesAgentUpdateResult,
-  HermesChannelAddMemberPayload,
-  HermesChannelAddMemberResult,
-  HermesChannelCreatePayload,
-  HermesChannelCreateResult,
-  HermesChannelDeletePayload,
-  HermesChannelDeleteResult,
-  HermesChannelRenamePayload,
-  HermesChannelRenameResult,
-  HermesChannelsListResult,
   HermesChatApprovalAckPayload,
   HermesChatApprovalEvent,
   HermesChatApprovalRespondPayload,
   HermesChatBranchPayload,
   HermesChatBranchResult,
   HermesChatBreakdownResult,
+  HermesChatToolsPayload,
+  HermesChatToolsResult,
   HermesChatCancelPayload,
   HermesChatChunkEvent,
+  HermesChatClarifyRequestEvent,
+  HermesChatClarifyRespondPayload,
   HermesChatCreateThreadResult,
   HermesChatCredentialRequestEvent,
   HermesChatCredentialRespondPayload,
@@ -164,13 +162,49 @@ import type {
   HermesCompletePathPayload,
   HermesCompletePathResult,
   HermesCreateHermesChatPayload,
+  HermesOpenAgentDmPayload,
+  HermesOpenAgentDmResult,
+  HermesHtmlPreviewPayload,
+  HermesHtmlPreviewResult,
+  HermesRevealProjectFilePayload,
+  HermesRevealProjectFileResult,
+  HermesRunningTurn,
+  RepliesAtOnce,
+  HermesSaveReplyPayload,
+  HermesSaveReplyResult,
+  HermesSetLastOpenedPayload,
+  HermesSetLastOpenedResult,
+} from '../types/hermesChat';
+import type {
+  HermesAgentCreatePayload,
+  HermesAgentCreateResult,
+  HermesAgentSoulPayload,
+  AgentProfile,
+  HermesAgentSoulResult,
+  HermesAgentSoulTextResult,
+  HermesAgentSaveSoulPayload,
+  HermesAgentSaveSoulResult,
+  HermesAgentsListResult,
+  HermesAgentUpdatePayload,
+  HermesAgentUpdateResult,
+} from '../types/hermesAgentTypes';
+import type {
+  HermesChannelAddMemberPayload,
+  HermesChannelAddMemberResult,
+  HermesChannelCreatePayload,
+  HermesChannelCreateResult,
+  HermesChannelDeletePayload,
+  HermesChannelDeleteResult,
+  HermesChannelRenamePayload,
+  HermesChannelRenameResult,
+  HermesChannelsListResult,
   HermesMakeChannelFromChatPayload,
   HermesMakeChannelFromChatResult,
   HermesMentionsListResult,
+} from '../types/hermesChannelTypes';
+import type {
   HermesMoveToProjectPayload,
   HermesMoveToProjectResult,
-  HermesOpenAgentDmPayload,
-  HermesOpenAgentDmResult,
   HermesProjectChangeFolderPayload,
   HermesProjectRemoveInspect,
   HermesProjectRemovePayload,
@@ -185,23 +219,22 @@ import type {
   HermesProjectSourcesRemovePayload,
   HermesProjectSourcesResult,
   HermesProjectSourcesRevealPayload,
+  HermesProjectFileOpenPayload,
+  HermesProjectFileReadPayload,
+  HermesProjectFileSearchPayload,
+  HermesProjectFileSearchResult,
+  HermesProjectFileReadResult,
+  HermesProjectFolderPayload,
+  HermesProjectFolderResult,
   HermesProjectsListResult,
-  HermesHtmlPreviewPayload,
-  HermesHtmlPreviewResult,
-  HermesRevealProjectFilePayload,
-  HermesRevealProjectFileResult,
-  HermesRunningTurn,
-  RepliesAtOnce,
-  HermesSaveReplyPayload,
-  HermesSaveReplyResult,
+  HermesUndoProjectMovePayload,
+  SessionProjectMark,
+} from '../types/hermesProjectTypes';
+import type {
   HermesSessionInferencePayload,
   HermesSessionInferenceResult,
   HermesSessionInferenceSetPayload,
-  HermesSetLastOpenedPayload,
-  HermesSetLastOpenedResult,
-  HermesUndoProjectMovePayload,
-  SessionProjectMark,
-} from '../types/hermesChat';
+} from '../types/inference';
 import type {
   KanbanBoardViewResult,
   KanbanSnapshot,
@@ -226,8 +259,12 @@ import type {
   HostBridgeApprovalEvent,
   HostBridgeApprovalRespondPayload,
   HostBridgeBrowserSettings,
+  HostAccessLevel,
+  HostAccessView,
   HostBridgeGrant,
+  HostChangesListing,
   HostToolsState,
+  UndoResult,
 } from '../types/hostBridge';
 import type { WebSearchMode, WebSearchModeState } from '../webSearchMode';
 import type { HostResourceSnapshot } from '../types/hostResources';
@@ -316,6 +353,8 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'addons:twenty-workspaces': () => TwentyWorkspace[];
   'addons:twenty-connect': (input: TwentyConnectInput) => IpcResult<{ result: TwentyConnectResult }>;
   'addons:twenty-disconnect': (slug: string) => IpcResult;
+  /** Makes a hosted workspace's read-only key with its owner's sign-in, which isn't kept. */
+  'addons:twenty-make-read-key': (slug: string, owner: { email: string; password: string }) => IpcResult<{ result: TwentyReadKeyResult }>;
   'addons:twenty-access': (slug: string, access: TwentyAccess) => IpcResult;
   /** Opens the local Twenty in the browser, signed in as its owner when it can. The link stays in main. */
   'addons:twenty-open': () => IpcResult<{ warning?: string }>;
@@ -330,17 +369,28 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   /** How a remote server signs in, read from Actual's unauthenticated `needs-bootstrap`. Sends no credential. */
   'addons:actual-sign-in-method': (server: string) => ActualSignInMethod;
   'addons:actual-connect': (input: ActualConnectInput) => IpcResult<{ result: ActualConnectResult }>;
-  'addons:actual-disconnect': (slug: string) => IpcResult<{ result: { ok: true } | ActualScriptFailure }>;
+  'addons:actual-disconnect': (slug: string) => IpcResult<{ result: AddonScriptResult }>;
   'addons:actual-access': (
     slug: string,
     access: ActualAccess
-  ) => IpcResult<{ result: { ok: true; mcp: string[] } | ActualScriptFailure }>;
+  ) => IpcResult<{ result: AddonScriptResult<{ mcp: string[] }> }>;
   /** Opens a budget's server in the browser, or this Mac's server when `slug` is null. */
   'addons:actual-open': (slug: string | null) => IpcResult;
   /** Copies this Mac's server password to the clipboard, which clears after 60 s. It stays in main. */
   'addons:actual-copy-password': () => IpcResult;
-  /** Opens Todo lists' signed-in web app at the `web.url` `addon.sh list --json` reports, while it's on. */
-  'addons:vikunja-open': () => IpcResult;
+  /**
+   * Opens Todo lists in the browser. With no slug or `main`: the signed-in web app at the `web.url`
+   * `addon.sh list --json` reports, while it's on. A remote list store: its stored address, http or
+   * https only.
+   */
+  'addons:vikunja-open': (slug?: string | null) => IpcResult;
+  /** The list stores in the add-on's store, without tokens. Empty on a stack without them. */
+  'addons:vikunja-instances': () => VikunjaStoreView[];
+  /** The name pattern agents see a list store under, with `{slug}` for its name: the manifest's, else `todos-{slug}`. */
+  'addons:vikunja-entry-name': () => string;
+  /** The tokens go to `addon.sh`'s stdin only; main keeps neither. */
+  'addons:vikunja-connect': (input: VikunjaConnectInput) => IpcResult<{ result: VikunjaConnectResult }>;
+  'addons:vikunja-disconnect': (slug: string) => IpcResult;
   /** The account Todo lists' web app signs in as, while it's on; null before `init` or while off. Never the password. */
   'addons:vikunja-account': () => { username: string } | null;
   /** Copies that account's password to the clipboard, which clears after 60 s. It stays in main. */
@@ -351,10 +401,10 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'addons:bitwarden-refresh': () => BitwardenOverview;
   /** The API key and master password go to `addon.sh`'s stdin only; main keeps neither. */
   'addons:bitwarden-connect': (input: BitwardenConnectInput) => IpcResult<{ result: BitwardenConnectResult }>;
-  'addons:bitwarden-disconnect': (slug: string) => IpcResult<{ result: { ok: true; message: string } | ActualScriptFailure }>;
+  'addons:bitwarden-disconnect': (slug: string) => IpcResult<{ result: AddonScriptResult<{ message: string }> }>;
   /** The master password goes to `vault.sh unlock`'s stdin only. */
-  'addons:bitwarden-unlock': (slug: string, masterPassword: string) => IpcResult<{ result: { ok: true } | ActualScriptFailure }>;
-  'addons:bitwarden-lock': (slug: string) => IpcResult<{ result: { ok: true } | ActualScriptFailure }>;
+  'addons:bitwarden-unlock': (slug: string, masterPassword: string) => IpcResult<{ result: AddonScriptResult }>;
+  'addons:bitwarden-lock': (slug: string) => IpcResult<{ result: AddonScriptResult }>;
   /** `vault.sh sync --json`, then the requests again. */
   'addons:bitwarden-sync': () => IpcResult<{ result: BitwardenSyncResult }>;
   /** Email's accounts and indexer state as main last read them. */
@@ -362,16 +412,16 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   /** Re-reads `addon.sh list` and the indexer log, then answers as `email-overview`. */
   'addons:email-refresh': () => EmailOverview;
   /** The password goes to `addon.sh configure`'s stdin only; main keeps none. */
-  'addons:email-save-account': (input: EmailAccountInput) => IpcResult<{ result: { ok: true } | ActualScriptFailure }>;
+  'addons:email-save-account': (input: EmailAccountInput) => IpcResult<{ result: AddonScriptResult }>;
   'addons:email-mailboxes': (slug: string) => IpcResult<{ result: EmailMailboxesResult }>;
   'addons:email-set-mailboxes': (
     slug: string,
     mailboxes: string[]
-  ) => IpcResult<{ result: { ok: true } | ActualScriptFailure }>;
+  ) => IpcResult<{ result: AddonScriptResult }>;
   /** Cancel after a refused login: removes the account only if no mailboxes were ever saved. */
   'addons:email-cancel-account': (slug: string) => IpcResult;
-  'addons:email-remove-account': (slug: string) => IpcResult<{ result: { ok: true } | ActualScriptFailure }>;
-  'addons:email-settings': (input: EmailSettingsInput) => IpcResult<{ result: { ok: true } | ActualScriptFailure }>;
+  'addons:email-remove-account': (slug: string) => IpcResult<{ result: AddonScriptResult }>;
+  'addons:email-settings': (input: EmailSettingsInput) => IpcResult<{ result: AddonScriptResult }>;
   'addons:running-work': () => RunningWorkItem[];
   /** The installer's current snapshot, so a reopened page shows a run in progress. */
   'addons:snapshot': () => AddonInstallSnapshot | null;
@@ -386,7 +436,6 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'desktop-agent:drag': (center: { x: number; y: number }) => void;
   /** The button snaps to the nearest edge and remembers it; null for a malformed point. */
   'desktop-agent:drop': (center: { x: number; y: number }) => DesktopAgentSpot | null;
-  'desktop-agent:corner': (corner: 'Bottom right' | 'Bottom left' | 'Top right' | 'Top left') => void;
   /** The button's menu: the four corners and **Hide button**, as a system menu (ADR 0058 §5). */
   'desktop-agent:context-menu': () => void;
   /** Bring Boundary's window forward, for the panel's ⤢. */
@@ -395,6 +444,10 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'desktop-agent:set-shortcut': (accelerator: string | null) => IpcResult;
   'appearance:get-theme': () => ThemePreference;
   'appearance:set-theme': (preference: ThemePreference) => IpcResult;
+  'crash-reports:get': () => CrashReportsView;
+  'crash-reports:set': (on: boolean) => IpcResult;
+  /** Quits and opens the app again, so a changed crash reports switch takes effect. */
+  'crash-reports:restart': () => IpcResult;
   /** The OS's camera and microphone access for the app; no prompt. */
   'media:get-access': () => MediaAccess;
   /** Shows the macOS prompt for one device if it hasn't been answered, then reports its status. */
@@ -460,9 +513,9 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
     location: SshStackHostLocation;
     kind: 'install' | 'upgrade';
     leaveOutModels: boolean;
-  }) => { ok: boolean; error?: string; job?: StackInstallJobState };
+  }) => StackInstallStartResult;
   /** **Follow it**: follows the install that was running when Boundary closed. */
-  'stack-location:follow-install': () => { ok: boolean; error?: string; job?: StackInstallJobState };
+  'stack-location:follow-install': () => StackInstallStartResult;
   /** **Forget it**: drops that install without following it. False while an install runs. */
   'stack-location:forget-install': () => boolean;
   /** True when the stop was sent; only once **Stop** is offered. */
@@ -471,7 +524,7 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   /** A key file's path, or null when the picker was cancelled. */
   'stack-location:pick-key-file': () => string | null;
   /** This install's public link key and the command that lets it in on the stack's computer. */
-  'stack-location:link-key': () => { ok: true; publicKey: string; allowCommand: string } | { ok: false; error: string };
+  'stack-location:link-key': () => StackLinkKeyResult;
   'assistant-stack:get-lifecycle': () => AssistantStackLifecycleSnapshot;
   'assistant-stack:ensure-running': () => EnsureAssistantStackResult;
   'assistant-stack:ensure-running-background': () => { started: boolean };
@@ -485,6 +538,11 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'assistant-stack:reconnect-now': () => void;
   /** Does a needs-you entry Boundary can do (`twenty-crm-init`); `result` is what's kept after it. */
   'assistant-stack:resolve-upgrade-need': (id: string) => IpcResult<{ result?: LocalStackUpgradeResult | null }>;
+
+  /** Opens a chat for the agent to sign up to a catalog provider; `catalogId` is checked in main. */
+  'provider-signup:start': (payload: { catalogId: string; profile: SignupProfile }) => StartSignupRunResult;
+  /** The newest sign-up run per provider, without run ids. */
+  'provider-signup:runs': () => SignupRunRecord[];
 
   'whats-new:get-state': () => WhatsNewSnapshot | null;
   'whats-new:mark-seen': (version: string) => void;
@@ -525,6 +583,11 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'host-bridge:agent-stopped': (stopped?: boolean) => { stopped: boolean; error?: string; hermesError?: string };
   /** Replace both host bridge tokens, restart the bridge with them and re-provision Hermes. */
   'host-bridge:rotate-tokens': () => IpcResult;
+  'host-bridge:host-access': () => HostAccessView;
+  'host-bridge:host-access-set': (level: HostAccessLevel) => HostAccessView;
+  'host-bridge:changes-list': (sessionId?: string) => HostChangesListing;
+  'host-bridge:changes-undo-turn': (sessionId: string, turnKey: string, force?: string[]) => UndoResult;
+  'host-bridge:changes-undo-entry': (id: string, force?: string[]) => UndoResult;
 
   'calendars:list': () => CalendarListResult;
   'calendars:prepare': () => CalendarPrepareResult;
@@ -583,6 +646,7 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'hermes-chat:get-session-inference': (
     payload: HermesSessionInferencePayload
   ) => HermesSessionInferenceResult;
+  'hermes-chat:get-crossings': (payload: HermesSessionInferencePayload) => ChatCrossingsResult;
   'hermes-chat:set-session-inference': (
     payload: HermesSessionInferenceSetPayload
   ) => HermesSessionInferenceResult;
@@ -590,6 +654,8 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
     payload: HermesSessionInferencePayload
   ) => HermesSessionInferenceResult;
   'hermes-chat:context-breakdown': (payload: HermesChatHistoryPayload) => HermesChatBreakdownResult;
+  /** The tools Hermes offers a chat, for the composer's zone line (boundary zones spec decision 4). */
+  'hermes-chat:list-tools': (payload: HermesChatToolsPayload) => HermesChatToolsResult;
   'hermes-chat:start': (payload: HermesChatStartPayload) => HermesChatStartResult;
   'hermes-chat:cancel': (payload: HermesChatCancelPayload) => IpcResult;
   /** **Run now** on a turn held for its local model server. */
@@ -607,7 +673,11 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
     payload: HermesChatCredentialRespondPayload
   ) => HermesChatRespondResult;
   'hermes-chat:credential-pending': () => HermesChatCredentialRequestEvent[];
+  'hermes-chat:clarify-respond': (payload: HermesChatClarifyRespondPayload) => HermesChatRespondResult;
+  'hermes-chat:clarify-pending': () => HermesChatClarifyRequestEvent[];
   'hermes-chat:approval-pending': (sessionId?: string) => HermesChatApprovalEvent[];
+  'hermes-chat:skill-write-pending': (sessionId: string) => StagedSkillWrite[];
+  'hermes-chat:skill-write-resolve': (payload: SkillWriteResolvePayload) => SkillWriteOutcome;
 
   'hermes-kanban:snapshot': () => KanbanSnapshot;
   'hermes-kanban:task': (taskId: string) => KanbanTaskDetailResult;
@@ -621,6 +691,8 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'hermes-agents:update': (payload: HermesAgentUpdatePayload) => HermesAgentUpdateResult;
   'hermes-agents:soul': (payload: HermesAgentSoulPayload) => HermesAgentSoulResult;
   'hermes-agents:reveal-soul': (payload: HermesAgentSoulPayload) => IpcResult;
+  'hermes-agents:soul-text': (payload: HermesAgentSoulPayload) => HermesAgentSoulTextResult;
+  'hermes-agents:save-soul': (payload: HermesAgentSaveSoulPayload) => HermesAgentSaveSoulResult;
   'hermes-agents:set-writing-voices': (
     slug: string,
     voices: AgentWritingVoices
@@ -668,6 +740,14 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'hermes-projects:sources-refresh': (
     payload: HermesProjectSourcesInspectPayload
   ) => HermesProjectSourcesResult;
+  /** One level of a project source folder for the Project tab (ADR 0078 §4). */
+  'hermes-projects:folder-list': (payload: HermesProjectFolderPayload) => HermesProjectFolderResult;
+  /** Opens a project file in its default app, or shows it in Finder. */
+  'hermes-projects:file-open': (payload: HermesProjectFileOpenPayload) => IpcResult;
+  /** Reads a project file for the Project tab's preview, within size caps. */
+  'hermes-projects:file-read': (payload: HermesProjectFileReadPayload) => HermesProjectFileReadResult;
+  /** Finds files by name across a project's folders, best matches first. */
+  'hermes-projects:file-search': (payload: HermesProjectFileSearchPayload) => HermesProjectFileSearchResult;
 
   /** Moving chat history (ADR 0070): the one history action's state, and whether it can run here. */
   'chat-history:status': () => ChatHistoryStatus;
@@ -743,6 +823,8 @@ export interface IpcEventChannels extends CirclesEventChannels {
   'desktop-agent:hidden': boolean;
   /** Boundary's window was shown or hidden; the page pauses on-screen-only work while hidden (ADR 0058). */
   'app-window:shown': boolean;
+  /** The stored crash reports switch changed. */
+  'crash-reports:changed': void;
   /** Play the ring sound, or stop it: a call is ringing while the window isn't in front. */
   'calls:ring-sound': boolean;
   /** **Answer** or **Decline** on a ring's notification. */
@@ -778,9 +860,14 @@ export interface IpcEventChannels extends CirclesEventChannels {
   'host-bridge:approval': HostBridgeApprovalEvent;
   'host-bridge:approval-cleared': { id: string };
   'host-bridge:tools-state': HostToolsState;
+  'host-bridge:host-access-changed': HostAccessView;
+  /** The change ledger gained an entry, or an Undo or expiry changed it. */
+  'host-bridge:changes-changed': void;
   'calendars:changed': void;
   'calendars:progress': CalendarProgressEvent;
   'hermes-chat:running': HermesRunningTurn[];
+  /** A sign-up run was reported on or connected; list the runs again. */
+  'provider-signup:changed': void;
   'hermes-chat:chunk': HermesChatChunkEvent;
   'hermes-chat:end': HermesChatEndEvent;
   'hermes-chat:error': HermesChatErrorEvent;
@@ -788,7 +875,15 @@ export interface IpcEventChannels extends CirclesEventChannels {
   'hermes-chat:speaker': HermesChatSpeakerEvent;
   'hermes-chat:tool': HermesChatToolEvent;
   'hermes-chat:approval': HermesChatApprovalEvent;
+  /** An approval left main without an answer from here (Stop, withdrawn, or its socket dropped). */
+  'hermes-chat:approval-cleared': { rpcRequestId: string };
+  'hermes-chat:skill-write': StagedSkillWrite;
+  /** A skill write left main: answered here or elsewhere, or Hermes no longer holds it. */
+  'hermes-chat:skill-write-cleared': { pendingId: string };
   'hermes-chat:credential-request': HermesChatCredentialRequestEvent;
+  'hermes-chat:clarify-request': HermesChatClarifyRequestEvent;
+  /** A clarify request left main without an answer from here (withdrawn, or its socket dropped). */
+  'hermes-chat:clarify-cleared': { rpcRequestId: string };
   'hermes-chat:turn-stats': HermesChatTurnStats;
   'hermes-chat:sessions-changed': void;
   /** A turn's end was noted (fallback marks, pool provider): the chat's ids, any of which it may be open under. */

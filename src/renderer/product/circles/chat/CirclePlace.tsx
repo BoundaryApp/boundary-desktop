@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { CircleChannel, CircleSnapshot, CirclesState, SharedFolderListing  } from '@boundary/circles/shared';
+import { generalChannel, type CircleChannel, type CircleSnapshot, type CirclesState, type SharedFolderListing } from '@boundary/circles/shared';
 import { CircleConfirmSheet, leaveConfirm, type CircleConfirm } from '../CircleConfirmSheet';
 import { directPeer, directSlot, openCircleAction, openDirect, takeCircleAction, useCircleActionVersion } from '../circlesNavigation';
 import { InviteSheet, useInviteHints } from '../InviteSheet';
@@ -8,7 +8,8 @@ import { useCallCheck } from '../useCallCheck';
 import { getCallService } from '../calls/callService';
 import { useCallWith } from '../calls/LeaveCallSheet';
 import { useCallEntry } from '../calls/useCallEntry';
-import { onNotifyPrefs, useCircleChat } from '../useCircleChat';
+import { useCircleChat } from '../useCircleChat';
+import { useCircleNotifyPrefs } from '../CircleNotifySection';
 import { useCircleViewing } from '../useCircleViewing';
 import { useScrollToTopOn } from '../useScrollToTopOn';
 import { useDirectChat, useDirectConversations } from '../useDirectChat';
@@ -32,36 +33,6 @@ import { useSharedFolders } from './useSharedFolders';
 import { Button } from '../../../components/ui/button';
 import './circleChat.css';
 import './sharedFolders.css';
-
-/** Whether @channel counts as a mention of the user in this Circle; read again when the preference is saved. */
-function useChannelMentions(key: string): boolean {
-  // On until read: the stored default is on.
-  const [on, setOn] = useState(true);
-  useEffect(() => {
-    let live = true;
-    setOn(true);
-    const read = (): void => {
-      void Promise.resolve()
-        .then(() => window.electronAPI.circles.notifyPrefs({ key }))
-        .then((next) => {
-          if (live) setOn(next.prefs.channelMentions);
-        })
-        .catch((): void => undefined);
-    };
-    read();
-    const off = onNotifyPrefs((circleKey) => {
-      if (circleKey === key) read();
-    });
-    return () => {
-      live = false;
-      off();
-    };
-  }, [key]);
-  return on;
-}
-
-/** General exists before the channels have been read. */
-const GENERAL: CircleChannel = { id: 'general', name: 'General', unread: 0, mentioned: false };
 
 function PanelIcon() {
   return (
@@ -118,7 +89,7 @@ export const CirclePlace: React.FC<CirclePlaceProps> = ({
   areaSlot,
   onOpenProject,
 }) => {
-  const channels = read?.length ? read : [GENERAL];
+  const channels = read?.length ? read : [generalChannel()];
   const channel = channels.find((item) => item.id === channelId) ?? channels[0];
   const chat = useCircleChat(circle.key, channel.id);
   // A direct conversation is remembered in the channel's place (ADR 0054 §5).
@@ -134,7 +105,8 @@ export const CirclePlace: React.FC<CirclePlaceProps> = ({
   const direct = useDirectChat(circle.key, peer ?? '');
   // Someone who left is known only from the list; until it is read, show neither them nor a channel.
   const directPending = Boolean(asked) && !askedMember && listed === null;
-  const channelMentions = useChannelMentions(circle.key);
+  // On until read: the stored default is on.
+  const channelMentions = useCircleNotifyPrefs(circle).state?.prefs.channelMentions ?? true;
   // Closed until asked for, as in the study; choosing a person opens it.
   const [inspector, setInspector] = useState(false);
   /** The open side panel's id, for the toggles' aria-controls. */
@@ -274,6 +246,8 @@ export const CirclePlace: React.FC<CirclePlaceProps> = ({
                 aria-current={on ? 'page' : undefined}
                 aria-label={`${item.name}, direct message, ${item.ended ? 'left' : item.waiting ? `${item.waiting} waiting` : item.online ? 'online' : 'away'}${unread ? `, ${unread} unread` : ''}`}
                 data-guide-anchor="circle-direct"
+                // Whose conversation this row is, for test runs' reads of its count.
+                data-peer={item.peer}
                 onClick={() => openConversation(item.peer)}
               >
                 <Avatar name={item.name} seed={item.peer} />

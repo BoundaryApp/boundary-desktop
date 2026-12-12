@@ -1,7 +1,7 @@
-import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { HOST_TOOLS } from './toolCatalog';
-import { removeEnvLines, upsertEnvLines } from '../assistant/stackEnv';
+import { upsertEnvLines } from '../assistant/stackEnv';
+import { editProfileEnvs } from '../assistant/hermes/hermesProfilePaths';
 import type { StackFiles } from '../stackHost/types';
 
 /**
@@ -63,23 +63,6 @@ export function hostBridgeHermesConfigSets(mcpPort: number): Array<[string, stri
   ];
 }
 
-/** Host path of a profile's `.env` under the stack data root. `''` is the default profile. */
-export function hermesProfileEnvPath(dataRoot: string, profile: string): string {
-  return profile === ''
-    ? path.join(dataRoot, 'hermes', '.env')
-    : path.join(dataRoot, 'hermes', 'profiles', profile, '.env');
-}
-
-/** A profile's `.env` relative to the stack's `data` location. `''` is the default profile. */
-export function hermesProfileEnvRel(profile: string): string {
-  return profile === '' ? 'hermes/.env' : `hermes/profiles/${profile}/.env`;
-}
-
-/** A profile's `config.yaml` relative to the stack's `data` location. `''` is the default profile. */
-export function hermesProfileConfigRel(profile: string): string {
-  return profile === '' ? 'hermes/config.yaml' : `hermes/profiles/${profile}/config.yaml`;
-}
-
 /** Path Hermes's CDP driver connects to on the browser listener; also how Boundary's URL is recognised. */
 const BOUNDARY_CDP_PATH = '/devtools/browser/boundary';
 
@@ -119,52 +102,4 @@ export async function writeHostBridgeTokensToProfiles(
   return editProfileEnvs(files, profiles, (current) =>
     upsertEnvLines(current, { [BRIDGE_TOKEN_ENV]: tokens.mcp, [BROWSER_TOKEN_ENV]: tokens.browser })
   );
-}
-
-/**
- * Write `values` into each profile's `.env`, as {@link writeHostBridgeTokensToProfiles} writes the
- * bridge's tokens. Profiles whose folder doesn't exist yet are skipped. Returns whether any file
- * changed; nothing with values is logged.
- */
-export async function writeEnvValuesToProfiles(
-  files: StackFiles,
-  profiles: readonly string[],
-  values: Record<string, string>
-): Promise<{ changed: boolean }> {
-  if (Object.keys(values).length === 0) return { changed: false };
-  const { changed } = await editProfileEnvs(files, profiles, (current) => upsertEnvLines(current, values));
-  return { changed };
-}
-
-/** Drop the lines that set `names` from each profile's `.env`. Returns whether any file changed. */
-export async function removeEnvValuesFromProfiles(
-  files: StackFiles,
-  profiles: readonly string[],
-  names: readonly string[]
-): Promise<{ changed: boolean }> {
-  if (names.length === 0) return { changed: false };
-  const { changed } = await editProfileEnvs(files, profiles, (current) => removeEnvLines(current, names));
-  return { changed };
-}
-
-/** Apply `edit` to each existing profile's `.env`. Returns the profiles it read and whether a file changed. */
-export async function editProfileEnvs(
-  files: StackFiles,
-  profiles: readonly string[],
-  edit: (current: string) => string
-): Promise<{ written: string[]; changed: boolean }> {
-  const written: string[] = [];
-  let changed = false;
-  for (const profile of profiles) {
-    const envRel = hermesProfileEnvRel(profile);
-    if (!(await files.exists('data', path.posix.dirname(envRel)))) continue;
-    const current = (await files.readText('data', envRel)) ?? '';
-    const next = edit(current);
-    if (next !== current) {
-      await files.writeText('data', envRel, next, { mode: 0o600 });
-      changed = true;
-    }
-    written.push(profile);
-  }
-  return { written, changed };
 }

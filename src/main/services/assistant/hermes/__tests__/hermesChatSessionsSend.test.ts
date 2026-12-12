@@ -18,7 +18,11 @@ import {
   openAgentDm,
   resetHermesChatSessionsForTests,
   startHermesChatStream,
+  CRON_READ_ONLY_ERROR,
+  isCronReadOnlyError,
+  withToolsSwitch,
 } from '../hermesChatSessions';
+import { TOOLS_OFF_TURN_CONTEXT } from '../../../../../shared/toolsSwitch';
 import { REWIND_STALE_MESSAGE } from '../hermesRewind';
 import { resetRunningTurnsForTests } from '../hermesRunningTurns';
 import { resetReplyEndingsForTests } from '../hermesReplyEndings';
@@ -32,11 +36,16 @@ vi.mock('../../AssistantStackStore', async (importOriginal) =>
 vi.mock('../hermesGatewaySession', async () => (await import('./hermesChatSessionsFixture')).gatewaySessionMock(f));
 vi.mock('../../../../persistDebugLog', async () => (await import('./hermesChatSessionsFixture')).persistDebugLogMock(f));
 vi.mock('../hermesWebuiSync', async () => (await import('./hermesChatSessionsFixture')).webuiSyncMock());
-vi.mock('../hermesAgentStore', async () => (await import('./hermesChatSessionsFixture')).agentStoreMock(f));
+vi.mock('../hermesAgentStore', async (importOriginal) =>
+  (await import('./hermesChatSessionsFixture')).agentStoreMock(await importOriginal(), f)
+);
 vi.mock('../hermesChatProjects', async () => (await import('./hermesChatSessionsFixture')).chatProjectsMock());
 vi.mock('../hermesAgents', async () => (await import('./hermesChatSessionsFixture')).agentsMock(f));
+vi.mock('../hermesSessionIds', async (importOriginal) =>
+  (await import('./hermesChatSessionsFixture')).sessionIdsMock(await importOriginal(), f)
+);
 vi.mock('../hermesChannels', async (importOriginal) =>
-  (await import('./hermesChatSessionsFixture')).channelsMock(await importOriginal(), await import('../hermesAgentStore'))
+  (await import('./hermesChatSessionsFixture')).channelsMock(await importOriginal())
 );
 const voiceContext = vi.hoisted(() => vi.fn(async (..._args: unknown[]): Promise<string | null> => null));
 const voiceNameFor = vi.hoisted(() => ({ name: null as string | null }));
@@ -56,6 +65,20 @@ vi.mock('../sessionInference', async () => (await import('./hermesChatSessionsFi
 vi.mock('../hermesWebuiSessions', async (importOriginal) =>
   (await import('./hermesChatSessionsFixture')).webuiSessionsMock(await importOriginal(), f)
 );
+const allowBoundaryBrowserRelaunch = vi.hoisted(() => vi.fn());
+vi.mock('../../../hostBridge/hostBridgeService', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  allowBoundaryBrowserRelaunch,
+}));
+const hostChanges = vi.hoisted(() => ({
+  peekRestoredNote: vi.fn((_id: string): string | null => null),
+  consumeRestoredNote: vi.fn(),
+  noteStart: vi.fn(),
+}));
+vi.mock('../../../hostBridge/hostChangeServices', () => ({
+  getHostChanges: () => hostChanges,
+  getHostCallAttribution: () => hostChanges,
+}));
 vi.mock('../hermesSessionsChanged', async (importOriginal) =>
   (await import('./hermesChatSessionsFixture')).sessionsChangedMock(await importOriginal(), f)
 );
@@ -127,6 +150,8 @@ describe('startHermesChatStream WebUI seed', () => {
       sessionId: 'web-1',
       messages: [{ role: 'user', content: 'new turn' }],
     });
+    // A message from the person lets the agent start Boundary's Chrome again after a quit.
+    expect(allowBoundaryBrowserRelaunch).toHaveBeenCalledTimes(1);
 
     expect(createSessionWithSeed).toHaveBeenCalledWith({
       title: 'Web chat',
@@ -281,7 +306,6 @@ describe("startHermesChatStream with an agent's session", () => {
       'ensureConnected',
       'getMaxTurns',
       'getTurnLiveness',
-      'applyToolsEnabled',
       'submitPrompt',
     ]);
   });
@@ -306,7 +330,6 @@ describe("startHermesChatStream with an agent's session", () => {
       'ensureConnected',
       'getMaxTurns',
       'getTurnLiveness',
-      'applyToolsEnabled',
       'submitPrompt',
     ]);
   });
@@ -356,6 +379,148 @@ describe("startHermesChatStream with an agent's session", () => {
     expect(result).toMatchObject({ success: true, writingVoiceName: 'News' });
     await vi.waitFor(() => expect(submitPrompt).toHaveBeenCalled());
     expect(submitPrompt.mock.calls[0][2]).toMatchObject({ context: 'MESSAGE VOICE' });
+  });
+
+  it("puts Undo's restored-files note after the voice context on the next turn", async () => {
+    resumeSession.mockResolvedValue({ sessionId: 'dm-ana', messages: [] });
+    turnContext.mockResolvedValueOnce({ text: 'MESSAGE VOICE', voiceName: 'News' });
+    hostChanges.peekRestoredNote.mockReturnValueOnce('Boundary restored 1 file.');
+    await startHermesChatStream(sender() as never, {
+      requestId: 'req-note',
+      sessionId: 'dm-ana',
+      agentSlug: 'ana',
+      writingVoiceId: 'news',
+      messages: [{ role: 'user', content: 'hello' }],
+    });
+    await vi.waitFor(() => expect(submitPrompt).toHaveBeenCalled());
+    expect(hostChanges.peekRestoredNote).toHaveBeenCalledWith('dm-ana');
+    expect(hostChanges.consumeRestoredNote).toHaveBeenCalledWith('dm-ana', 'Boundary restored 1 file.');
+    expect(submitPrompt.mock.calls[0][2]).toMatchObject({ context: 'MESSAGE VOICE\n\nBoundary restored 1 file.' });
+  });
+
+  it('sends the note alone when there is no voice context', async () => {
+    resumeSession.mockResolvedValue({ sessionId: 'dm-ana', messages: [] });
+    hostChanges.peekRestoredNote.mockReturnValueOnce('Boundary restored 1 file.');
+    await startHermesChatStream(sender() as never, {
+      requestId: 'req-note-only',
+      sessionId: 'dm-ana',
+      agentSlug: 'ana',
+      messages: [{ role: 'user', content: 'hello' }],
+    });
+    await vi.waitFor(() => expect(submitPrompt).toHaveBeenCalled());
+    expect(submitPrompt.mock.calls[0][2]).toMatchObject({ context: 'Boundary restored 1 file.' });
+  });
+
+  it('keeps the note when the prompt is refused', async () => {
+    resumeSession.mockResolvedValue({ sessionId: 'dm-ana', messages: [] });
+    hostChanges.consumeRestoredNote.mockClear();
+    hostChanges.peekRestoredNote.mockReturnValueOnce('Boundary restored 1 file.');
+    submitPrompt.mockRejectedValueOnce(new Error('gateway down'));
+    await startHermesChatStream(sender() as never, {
+      requestId: 'req-note-fail',
+      sessionId: 'dm-ana',
+      agentSlug: 'ana',
+      messages: [{ role: 'user', content: 'hello' }],
+    });
+    await vi.waitFor(() => expect(submitPrompt).toHaveBeenCalled());
+    expect(hostChanges.consumeRestoredNote).not.toHaveBeenCalled();
+  });
+
+  it('feeds host_run and write_file tool.start events to the attribution with the turn key', async () => {
+    resumeSession.mockResolvedValue({ sessionId: 'dm-ana', messages: [] });
+    submitPrompt.mockImplementationOnce(async () => {
+      emitGateway('tool.start', { session_id: 'dm-ana', payload: { name: 'mcp__boundary__host_run', args: { command: 'rm a', cwd: '/w' } } });
+      emitGateway('tool.start', { session_id: 'dm-ana', payload: { name: 'mcp__boundary__write_file', args: { suggested_name: 'x/y.txt', content: 'c' } } });
+      emitGateway('tool.start', { session_id: 'dm-ana', payload: { name: 'terminal', args: { command: 'ls' } } });
+      emitGateway('message.complete', { session_id: 'dm-ana', payload: { text: 'ok', status: 'complete' } });
+      return { status: 'streaming' };
+    });
+    await startHermesChatStream(sender() as never, {
+      requestId: 'req-attr',
+      sessionId: 'dm-ana',
+      agentSlug: 'ana',
+      messages: [{ role: 'user', content: 'hello' }],
+    });
+    await vi.waitFor(() => expect(hostChanges.noteStart).toHaveBeenCalled());
+    // Handlers of earlier turns in this file may still be registered; only this turn's key counts.
+    const mine = hostChanges.noteStart.mock.calls.filter((c) => c[1] === 'req-attr');
+    expect(mine.map((c) => [c[0], c[2]])).toEqual([
+      ['dm-ana', { command: 'rm a', cwd: '/w' }],
+      ['dm-ana', { command: 'write_file y.txt' }],
+    ]);
+  });
+
+  it('adds what the turn’s tools sent out to the chat’s list when the turn ends (boundary zones decision 10)', async () => {
+    resumeSession.mockResolvedValue({ sessionId: 'dm-ana', messages: [] });
+    submitPrompt.mockImplementationOnce(async () => {
+      emitGateway('tool.start', { session_id: 'dm-ana', payload: { name: 'web_search', args: { query: 'flat in Lisbon' } } });
+      emitGateway('tool.start', { session_id: 'dm-ana', payload: { name: 'read_file', args: { path: '/notes.md' } } });
+      emitGateway('tool.start', { session_id: 'dm-ana', payload: { name: 'mcp__searxng__web_url_read', args: { url: 'https://visitlisboa.example/where?q=flat' } } });
+      emitGateway('message.complete', { session_id: 'dm-ana', payload: { text: 'ok', status: 'complete' } });
+      return { status: 'streaming' };
+    });
+    await startHermesChatStream(sender() as never, {
+      requestId: 'req-crossings',
+      sessionId: 'dm-ana',
+      agentSlug: 'ana',
+      messages: [{ role: 'user', content: 'hello' }],
+    });
+    await vi.waitFor(() => expect(store.getSessionCrossings('dm-ana').entries).toHaveLength(2));
+    const kept = store.getSessionCrossings('dm-ana').entries;
+    expect(kept.map((e) => [e.destination, e.kind, e.count])).toEqual([
+      ['Web search services', 'web-search', 1],
+      ['visitlisboa.example', 'page-read', 1],
+    ]);
+    expect(JSON.stringify(kept)).not.toMatch(/Lisbon|notes\.md|where|q=flat/);
+    expect(sessionInference.noteWordsCrossing).toHaveBeenCalledWith('dm-ana', expect.any(Number));
+  });
+
+  it('keeps tools on in chat B after chat A switches them off', async () => {
+    // Hermes v0.23.2 saves tools.configure to the profile even with a session_id, so the
+    // switch must not reach Hermes as a toolset change. Any request on the client is recorded.
+    const requests: string[] = [];
+    ensureConnected.mockResolvedValue({
+      request: vi.fn(async (method: string) => {
+        requests.push(method);
+        return {};
+      }),
+    });
+    resumeSession.mockImplementation(async (id: string) => ({ sessionId: id, messages: [] }));
+    turnContext.mockResolvedValueOnce({ text: 'MESSAGE VOICE', voiceName: 'News' });
+
+    await startHermesChatStream(sender() as never, {
+      requestId: 'req-a',
+      sessionId: 'chat-a',
+      agentSlug: 'ana',
+      toolsEnabled: false,
+      writingVoiceId: 'news',
+      messages: [{ role: 'user', content: 'no tools here' }],
+    });
+    await vi.waitFor(() => expect(submitPrompt).toHaveBeenCalledTimes(1));
+    f.emitGateway('message.complete', { session_id: 'chat-a', payload: { text: 'ok' } });
+
+    await startHermesChatStream(sender() as never, {
+      requestId: 'req-b',
+      sessionId: 'chat-b',
+      agentSlug: 'ana',
+      toolsEnabled: true,
+      messages: [{ role: 'user', content: 'search the web' }],
+    });
+    await vi.waitFor(() => expect(submitPrompt).toHaveBeenCalledTimes(2));
+
+    const [aId, , aOpts] = submitPrompt.mock.calls[0];
+    expect(aId).toBe('chat-a');
+    expect(aOpts).toMatchObject({ context: `${TOOLS_OFF_TURN_CONTEXT}\n\nMESSAGE VOICE` });
+    const [bId, , bOpts] = submitPrompt.mock.calls[1];
+    expect(bId).toBe('chat-b');
+    expect((bOpts as { context?: string }).context).toBeUndefined();
+    expect(requests).not.toContain('tools.configure');
+  });
+
+  it('sends the Tools note alone when the switch is off and there is no other context', () => {
+    expect(withToolsSwitch(undefined, false)).toBe(TOOLS_OFF_TURN_CONTEXT);
+    expect(withToolsSwitch(undefined, true)).toBeUndefined();
+    expect(withToolsSwitch('ROOM', true)).toBe('ROOM');
   });
 
   it("logs the chip's voice id and size on the turn start line, not its text", async () => {
@@ -448,6 +613,45 @@ describe("startHermesChatStream with an agent's session", () => {
         error: expect.stringContaining("Couldn't reach Ana"),
       })
     );
+  });
+});
+
+describe('a cron session (stack v0.3.19, CR 0033 R2)', () => {
+  const sender = { id: 1, isDestroyed: () => false, send: vi.fn() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    f.gw.clearHandlers();
+    ensureResolvedInferenceReady.mockResolvedValue({ ok: true, resolved: {} });
+    vi.mocked(store.getChannelBySessionId).mockReturnValue(null);
+    vi.mocked(store.getSessionAgentSlug).mockReturnValue(null);
+  });
+
+  it('says a scheduled job\'s chat takes no replies when Hermes answers 4087, and keeps no failed send', async () => {
+    resumeSession.mockResolvedValue({ sessionId: 'cron-1', messages: [] });
+    submitPrompt.mockRejectedValueOnce(
+      Object.assign(new Error('<gateway.errors.cron_session_read_only>'), {
+        code: 4087,
+        data: { error_surface: { layer: 'gateway', code: 'cron_session_read_only', retryable: false } },
+      })
+    );
+    await startHermesChatStream(sender as never, {
+      requestId: 'req-cron',
+      sessionId: 'cron-1',
+      messages: [{ role: 'user', content: 'thanks' }],
+    });
+    await vi.waitFor(() =>
+      expect(sender.send).toHaveBeenCalledWith('hermes-chat:error', { requestId: 'req-cron', error: CRON_READ_ONLY_ERROR })
+    );
+    const threads = await listHermesChatThreads();
+    expect(threads.success && threads.threads.some((t) => t.failed)).toBe(false);
+  });
+
+  it('matches the refusal by code or by its error_surface', () => {
+    expect(isCronReadOnlyError({ code: 4087 })).toBe(true);
+    expect(isCronReadOnlyError({ code: 4999, data: { error_surface: { code: 'cron_session_read_only' } } })).toBe(true);
+    expect(isCronReadOnlyError({ code: 4080 })).toBe(false);
+    expect(isCronReadOnlyError(new Error('gateway not connected'))).toBe(false);
   });
 });
 

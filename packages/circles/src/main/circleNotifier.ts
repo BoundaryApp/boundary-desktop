@@ -97,6 +97,90 @@ export function plainPreview(text: string): string {
   return plain.length > MAX_BODY ? `${plain.slice(0, MAX_BODY - 1)}…` : plain;
 }
 
+/** What titles and bodies depend on: who this device is, the Circle, and its settings. */
+export interface NoticeContext {
+  me: string;
+  circle: { name: string; channelNames: Record<string, string> };
+  /** Whether an @channel mention counts as a mention of this user. */
+  channelMentions: boolean;
+  showText: boolean;
+  /** The messages in this batch that are direct messages. */
+  fromDm: ReadonlySet<CircleMessage>;
+}
+
+type NotifyLevel = ReturnType<typeof resolveNotifyLevel>;
+
+const isMention = (m: CircleMessage, ctx: NoticeContext): boolean =>
+  mentionsMe(m.mentions, ctx.me, ctx.channelMentions) || repliesToMe(m, ctx.me);
+
+const openOf = (m: CircleMessage): CircleNotice['open'] => ({
+  circleKey: m.circleKey,
+  channel: m.channel,
+  ref: { author: m.author, id: m.id },
+});
+
+/** Splits a batch into messages still worth showing and counts of those read or being viewed. */
+function partition(
+  batch: readonly Queued[],
+  isViewed: (circleKey: string, channel: string) => boolean,
+): { live: CircleMessage[]; fromDm: Set<CircleMessage>; read: number; viewing: number } {
+  const out = { live: [] as CircleMessage[], fromDm: new Set<CircleMessage>(), read: 0, viewing: 0 };
+  for (const q of batch) {
+    if (q.read) out.read += 1;
+    else if (isViewed(q.message.circleKey, q.message.channel)) out.viewing += 1;
+    else {
+      out.live.push(q.message);
+      if (q.direct) out.fromDm.add(q.message);
+    }
+  }
+  return out;
+}
+
+/** The live messages the Circle's level keeps: all, only mentions and direct messages, or none. */
+function keptFor(live: CircleMessage[], level: NotifyLevel, enabled: boolean, ctx: NoticeContext): CircleMessage[] {
+  if (!enabled || level === 'nothing') return [];
+  if (level === 'all') return live;
+  return live.filter((m) => ctx.fromDm.has(m) || isMention(m, ctx));
+}
+
+/** One notice for a batch too large to show singly. It opens the newest mention, else the newest. */
+function summaryNotice(kept: CircleMessage[], ctx: NoticeContext): CircleNotice {
+  const newestMention = [...kept].reverse().find((m) => isMention(m, ctx) || ctx.fromDm.has(m));
+  let tail = '';
+  if (newestMention) {
+    tail = ctx.fromDm.has(newestMention)
+      ? ` · ${newestMention.name} sent you a direct message`
+      : ` · ${newestMention.name} mentioned you`;
+  }
+  return {
+    title: ctx.circle.name,
+    body: `${kept.length} new messages${tail}`,
+    open: openOf(newestMention ?? kept[kept.length - 1]),
+  };
+}
+
+/** The notice for one message: a direct message, a reply, a mention, an agent post or a plain post. */
+export function noticeFor(m: CircleMessage, ctx: NoticeContext): CircleNotice {
+  const preview = (fallback: string): string => (ctx.showText ? plainPreview(m.text) || fallback : fallback);
+  if (ctx.fromDm.has(m)) {
+    return { title: `${m.name} · Direct message in ${ctx.circle.name}`, body: preview('New message'), open: openOf(m) };
+  }
+  const where = `#${ctx.circle.channelNames[m.channel] ?? m.channel}`;
+  const mention = isMention(m, ctx);
+  const reply = repliesToMe(m, ctx.me);
+  let title: string;
+  if (reply) title = `${m.agent ? `${m.name}’s ${m.agent.name}` : m.name} replied to you in ${where}`;
+  else if (mention && m.mentions?.members.includes(ctx.me) === true) title = `${m.name} mentioned you in ${where}`;
+  else if (mention) title = `${m.name} mentioned ${where}`;
+  else if (m.agent) title = `${m.name}’s ${m.agent.name} in ${where}`;
+  else title = `${m.name} in ${where}`;
+
+  let body: string;
+  if (m.call && m.call.ended === undefined) body = `${m.name} started a call in ${where}`;
+  else body = preview(reply ? 'Replied to you' : mention ? 'Mentioned you' : 'New message');
+  return { title: `${title} · ${ctx.circle.name}`, body, open: openOf(m) };
+}
+
 export function createCircleNotifier(
   deps: CircleNotifierDeps,
   /** What the renderer showed before this notifier existed, such as before a network restart. */
@@ -141,85 +225,36 @@ export function createCircleNotifier(
       return;
     }
 
-    const dropped = { read: 0, viewing: 0, level: 0 };
-    const live: CircleMessage[] = [];
-    const fromDm = new Set<CircleMessage>();
-    for (const q of batch) {
-      if (q.read) dropped.read += 1;
-      else if (isViewed(q.message.circleKey, q.message.channel)) dropped.viewing += 1;
-      else {
-        live.push(q.message);
-        if (q.direct) fromDm.add(q.message);
-      }
-    }
-
+    const { live, fromDm, read, viewing: viewed } = partition(batch, isViewed);
     const prefs = deps.prefs(circleKey);
     const level = resolveNotifyLevel(prefs.level, circle.people);
     const global = deps.global();
-    const me = deps.identity();
-    const isMention = (m: CircleMessage): boolean => mentionsMe(m.mentions, me, prefs.channelMentions) || repliesToMe(m, me);
-    const kept = global.enabled
-      ? level === 'all'
-        ? live
-        : level === 'mentions'
-          ? live.filter((m) => fromDm.has(m) || isMention(m))
-          : []
-      : [];
-    dropped.level = live.length - kept.length;
+    const ctx: NoticeContext = {
+      me: deps.identity(),
+      circle,
+      channelMentions: prefs.channelMentions,
+      showText: global.showText,
+      fromDm,
+    };
+    const kept = keptFor(live, level, global.enabled, ctx);
+    const dropped = { read, viewing: viewed, level: live.length - kept.length };
 
-    const channelLabel = (m: CircleMessage): string => circle.channelNames[m.channel] ?? m.channel;
-    const refOf = (m: CircleMessage) => ({
-      circleKey: m.circleKey,
-      channel: m.channel,
-      ref: { author: m.author, id: m.id },
-    });
+    const summary = kept.length > MAX_INDIVIDUAL;
+    const notices = summary ? [summaryNotice(kept, ctx)] : kept.map((m) => noticeFor(m, ctx));
 
-    const notices: CircleNotice[] = [];
-    if (kept.length > MAX_INDIVIDUAL) {
-      const newest = kept[kept.length - 1];
-      const newestMention = [...kept].reverse().find((m) => isMention(m) || fromDm.has(m));
-      const target = newestMention ?? newest;
-      const tail = !newestMention
-        ? ''
-        : fromDm.has(newestMention)
-          ? ` · ${newestMention.name} sent you a direct message`
-          : ` · ${newestMention.name} mentioned you`;
-      notices.push({ title: circle.name, body: `${kept.length} new messages${tail}`, open: refOf(target) });
-      log.summary = true;
-    } else {
-      for (const m of kept) {
-        if (fromDm.has(m)) {
-          notices.push({
-            title: `${m.name} · Direct message in ${circle.name}`,
-            body: global.showText ? plainPreview(m.text) || 'New message' : 'New message',
-            open: refOf(m),
-          });
-          continue;
-        }
-        const ch = channelLabel(m);
-        const mentions = m.mentions;
-        const direct = mentions?.members.includes(me) === true;
-        const mention = isMention(m);
-        const reply = repliesToMe(m, me);
-        let title: string;
-        if (reply) title = `${m.agent ? `${m.name}’s ${m.agent.name}` : m.name} replied to you in #${ch} · ${circle.name}`;
-        else if (mention && direct) title = `${m.name} mentioned you in #${ch} · ${circle.name}`;
-        else if (mention) title = `${m.name} mentioned #${ch} · ${circle.name}`;
-        else if (m.agent) title = `${m.name}’s ${m.agent.name} in #${ch} · ${circle.name}`;
-        else title = `${m.name} in #${ch} · ${circle.name}`;
-
-        let body: string;
-        if (m.call && m.call.ended === undefined) body = `${m.name} started a call in #${ch}`;
-        else {
-          const fallback = reply ? 'Replied to you' : mention ? 'Mentioned you' : 'New message';
-          body = global.showText ? plainPreview(m.text) || fallback : fallback;
-        }
-        notices.push({ title, body, open: refOf(m) });
-      }
-    }
-
-    deps.log({ ...log, shown: notices.length, level, dropped });
+    deps.log({ ...log, summary, shown: notices.length, level, dropped, showText: global.showText });
     for (const n of notices) deps.show(n);
+  }
+
+  /** Queues a message unless its channel is being viewed, and starts its Circle's batch window. */
+  function enqueue(message: CircleMessage, direct?: true): void {
+    if (isViewed(message.circleKey, message.channel)) return;
+    const queue = queues.get(message.circleKey) ?? [];
+    queue.push(direct ? { message, read: false, direct } : { message, read: false });
+    queues.set(message.circleKey, queue);
+    if (!timers.has(message.circleKey)) {
+      timers.set(message.circleKey, setTimeout(() => void flush(message.circleKey), BATCH_MS));
+    }
   }
 
   function onChange(change: CircleMessageChange): void {
@@ -238,25 +273,11 @@ export function createCircleNotifier(
   return {
     onMessage(message) {
       if (disposed || message.mine || message.deleted) return;
-      if (isViewed(message.circleKey, message.channel)) return;
-      const queue = queues.get(message.circleKey) ?? [];
-      queue.push({ message, read: false });
-      queues.set(message.circleKey, queue);
-      if (!timers.has(message.circleKey)) {
-        timers.set(
-          message.circleKey,
-          setTimeout(() => void flush(message.circleKey), BATCH_MS),
-        );
-      }
+      enqueue(message);
     },
     onDirect(circleKey, peer, name, message) {
       if (disposed || message.mine || message.deleted) return;
-      const converted = fromDirect(circleKey, peer, name, message);
-      if (isViewed(circleKey, converted.channel)) return;
-      const queue = queues.get(circleKey) ?? [];
-      queue.push({ message: converted, read: false, direct: true });
-      queues.set(circleKey, queue);
-      if (!timers.has(circleKey)) timers.set(circleKey, setTimeout(() => void flush(circleKey), BATCH_MS));
+      enqueue(fromDirect(circleKey, peer, name, message), true);
     },
     onDirectChange(circleKey, peer, name, message) {
       onChange({ kind: 'changed', message: fromDirect(circleKey, peer, name, message) });

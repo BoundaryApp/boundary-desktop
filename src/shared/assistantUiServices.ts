@@ -1,11 +1,12 @@
+import { BOUNDARY_CONTAINERS } from './assistantStackConstants';
 import type {
   AssistantStackPortKey,
   AssistantUiServiceCard,
 } from './types/assistantStack';
 
-export interface AssistantUiServiceDefinition {
+interface UiServiceDefinition {
+  /** The compose service; its title comes from the container catalog. */
   id: string;
-  title: string;
   description: string;
   portKey: AssistantStackPortKey;
   /** Path appended to origin (e.g. `/webui/` for LightRAG). */
@@ -16,65 +17,58 @@ export interface AssistantUiServiceDefinition {
  * Product-home cards that open in the system browser.
  * Order matches the Phase 2 plan (no Hermes Dashboard).
  */
-export const ASSISTANT_UI_SERVICES: readonly AssistantUiServiceDefinition[] = [
+const UI_SERVICES: readonly UiServiceDefinition[] = [
   {
     id: 'hermes-webui',
-    title: 'Hermes WebUI',
     description: 'Chat with Hermes in the browser.',
     portKey: 'webui',
     path: '/',
   },
   {
     id: 'searxng',
-    title: 'SearXNG',
     description: 'Local meta-search used by the assistant stack.',
     portKey: 'searxng',
     path: '/',
   },
   {
     id: 'lightrag',
-    title: 'LightRAG',
     description: 'Knowledge graph and RAG WebUI.',
     portKey: 'lightrag',
     path: '/webui/',
   },
   {
     id: 'neo4j',
-    title: 'Neo4j',
     description: 'Graph database browser for LightRAG.',
     portKey: 'neo4jHttp',
     path: '/',
   },
   {
     id: 'gpt-researcher',
-    title: 'GPT Researcher',
     description: 'Deep web research API and UI.',
     portKey: 'gptResearcher',
     path: '/',
   },
   {
     id: 'n8n',
-    title: 'n8n',
     description: 'Workflow automation.',
     portKey: 'n8n',
     path: '/',
   },
   {
     id: 'opencode',
-    title: 'OpenCode',
     description: 'AI coding agent WebUI.',
     portKey: 'opencode',
     path: '/',
   },
-] as const;
+];
 
 /** Each UI service with its URL, from `urlFor` (main's stack endpoints). */
 export function buildAssistantUiServiceCards(
   urlFor: (portKey: AssistantStackPortKey, path: string) => string
 ): AssistantUiServiceCard[] {
-  return ASSISTANT_UI_SERVICES.map((service) => ({
+  return UI_SERVICES.map((service) => ({
     id: service.id,
-    title: service.title,
+    title: BOUNDARY_CONTAINERS.find((container) => container.composeService === service.id)?.title ?? service.id,
     description: service.description,
     portKey: service.portKey,
     path: service.path,

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { createAppEvent } from '../lib/appEvent';
 
 /** Settings tabs that other screens can open directly. */
 export type SettingsTab =
@@ -49,7 +49,8 @@ export function isSettingsPanelTab(tab: unknown): tab is SettingsPanelTab {
 }
 
 export interface OpenSettingsRequest {
-  tab: SettingsTab;
+  /** An app tab, or `experiment:<id>` for a tab an experiment adds, which opens the full Settings screen on it. */
+  tab: SettingsTab | `experiment:${string}`;
   /** Passwords & Logins: the agent whose logins to show. */
   agentSlug?: string;
   /** Calendars: start on the connect sheet; closing it without connecting closes the panel too. */
@@ -58,22 +59,9 @@ export interface OpenSettingsRequest {
   newWritingVoice?: boolean;
 }
 
-const OPEN_SETTINGS_EVENT = 'boundary:open-settings';
+const openSettingsEvent = createAppEvent<OpenSettingsRequest>('boundary:open-settings');
 
 /** Ask the ready shell to show a Settings tab, e.g. from a chat's "saved login" note. */
-export function openSettings(request: OpenSettingsRequest): void {
-  window.dispatchEvent(
-    new CustomEvent<OpenSettingsRequest>(OPEN_SETTINGS_EVENT, { detail: request })
-  );
-}
+export const openSettings = openSettingsEvent.send;
 
-export function useOpenSettingsRequests(handler: (request: OpenSettingsRequest) => void): void {
-  const handlerRef = useRef(handler);
-  handlerRef.current = handler;
-  useEffect(() => {
-    const listener = (event: Event) =>
-      handlerRef.current((event as CustomEvent<OpenSettingsRequest>).detail);
-    window.addEventListener(OPEN_SETTINGS_EVENT, listener);
-    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, listener);
-  }, []);
-}
+export const useOpenSettingsRequests = openSettingsEvent.useListener;

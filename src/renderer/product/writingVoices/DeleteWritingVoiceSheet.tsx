@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { errorText, useSheetAction } from '../../components/ui/use-sheet-action';
+import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { errorText } from '../../../shared/utils/errorText';
 import type { WritingVoiceUser, WritingVoiceView } from '../../../shared/types/writingVoices';
 
 const USE_TEXT = { 'chat-replies': 'chat replies', drafts: 'drafts' } as const;

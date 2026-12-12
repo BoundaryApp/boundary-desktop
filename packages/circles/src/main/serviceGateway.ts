@@ -1,16 +1,20 @@
 /**
  * The provider's side of a shared service (ADR 0048 §3–4): a member's tool call arrives over the
  * service channel and is forwarded to the provider's own instance with that member's key. Only
- * `POST /mcp` passes, only from a current member's device, and only at a level the provider
+ * what the instance's forward rules allow passes (the add-on's `share.forward`: methods, path,
+ * query and headers), only from a current member's device, and only at a level the provider
  * granted that member. Requests are forwarded as they arrive, up to `SERVICE_MEMBER_CONCURRENCY`
  * at a time per member, and counted per member per day.
  *
  * Kept free of native modules so it can be tested on its own. Logs carry metadata only: who, which
- * service, the JSON-RPC method and tool name, status and timings, never arguments or results (§13).
+ * service, the HTTP and JSON-RPC methods and tool name, status and timings, never arguments,
+ * results or header values such as an MCP session id (§13).
  */
-import { addUsage, type CircleDayUsage, type ShareLevel } from '../shared';
+import { addUsage, isReservedHeader, TWENTY_FORWARD, type CircleDayUsage, type ServiceForward, type ShareLevel } from '../shared';
 import { localDay } from '../shared/utils';
-import { errorName, pipeBody, refuse, type GatewaySink, type MemberGatewayDeps } from './gatewayCommon';
+import { errorName } from './errorKind';
+import { pipeBody, refuse, type GatewaySink, type MemberGatewayDeps } from './gatewayCommon';
+import { pickHeaders } from './gatewayLink';
 
 /** What a member's device asks for. `id` is unique per connection and direction. */
 export interface ServiceRequest {
@@ -25,8 +29,10 @@ export interface ServiceRequest {
   path: string;
   /** The MCP client's `Accept`, passed on so Twenty answers with JSON or an event stream. */
   accept?: string;
-  /** JSON text. */
+  /** JSON text, for a `POST` only. */
   body?: string;
+  /** Request headers the consumer's rules pass on, lower case; the gateway keeps those its own rules name. */
+  headers?: Record<string, string>;
 }
 
 /** What the provider has offered in a Circle, as far as the gateway needs it. */
@@ -41,8 +47,19 @@ export interface ServiceGrantKeys {
 }
 
 export interface ServiceUpstream {
-  /** The instance's MCP endpoint as this Mac reaches it, such as `http://127.0.0.1:3000/mcp`. */
+  /**
+   * The instance's MCP endpoint as this Mac reaches it, such as `http://127.0.0.1:3000/mcp`. Read
+   * calls go here, and write calls too unless `writeMcpUrl` says otherwise.
+   */
   mcpUrl: string;
+  /**
+   * Where write calls go when the instance serves each level on its own server (Actual's
+   * read-only and read-write listeners). Absent means `mcpUrl` serves both levels, as Twenty's
+   * does; null means no server takes writes now, so write calls are refused.
+   */
+  writeMcpUrl?: string | null;
+  /** The add-on's `share.forward`; `TWENTY_FORWARD` when absent. */
+  forward?: ServiceForward;
 }
 
 export interface ServiceGatewayDeps extends MemberGatewayDeps {
@@ -61,13 +78,22 @@ export const SERVICE_MEMBER_CONCURRENCY = 4;
 const DEFAULT_ACCEPT = 'application/json, text/event-stream';
 
 /**
- * The upstream URL for a request's path. Hermes registers Twenty as `<url>/mcp?mode=meta`, which
- * from Twenty 2.56 lists the catalog tools instead of every record tool, so `mode=meta` passes
- * on. Any other query is dropped.
+ * The only path a request may name. Members' listeners of every build send `/mcp`; the gateway
+ * owns the rules' path and appends it upstream.
  */
-function serviceUpstreamUrl(mcpUrl: string, path: string): string {
-  const query = path.includes('?') ? new URLSearchParams(path.slice(path.indexOf('?') + 1)) : null;
-  return query?.get('mode') === 'meta' ? `${mcpUrl}?mode=meta` : mcpUrl;
+const ALLOWED_PATH = '/mcp';
+
+/**
+ * The upstream URL for a request's path: the instance's endpoint, the rules' path, and the query
+ * parameters the rules keep. Hermes registers Twenty as `<url>/mcp?mode=meta`, which from Twenty
+ * 2.56 lists the catalog tools instead of every record tool, so Twenty's rules keep `mode`.
+ */
+function serviceUpstreamUrl(mcpUrl: string, forward: ServiceForward, path: string): string {
+  const query = new URLSearchParams(path.includes('?') ? path.slice(path.indexOf('?') + 1) : '');
+  const kept = new URLSearchParams();
+  for (const [name, value] of query) if (forward.query.includes(name)) kept.append(name, value);
+  const search = kept.toString();
+  return `${mcpUrl}${forward.path}${search ? `?${search}` : ''}`;
 }
 
 interface Call {
@@ -77,8 +103,10 @@ interface Call {
   abort: AbortController;
 }
 
+type RpcShape = { rpc: string | null; tool: string | null; batch: number | null };
+
 /** The JSON-RPC method and, for `tools/call`, the tool's name. Never arguments. */
-function rpcShape(body: unknown): { rpc: string | null; tool: string | null; batch: number | null } {
+function rpcShape(body: unknown): RpcShape {
   if (Array.isArray(body)) return { rpc: null, tool: null, batch: body.length };
   const message = body as { method?: unknown; params?: { name?: unknown } };
   const rpc = typeof message.method === 'string' ? message.method.slice(0, 64) : null;
@@ -106,7 +134,9 @@ export class ServiceGateway {
     };
 
     if (this.closed) return refuseWith(503, 'This person has stopped sharing.', 'closed');
-    if (request.method !== 'POST' || request.path.split('?')[0].replace(/\/+$/, '') !== '/mcp') {
+    const forward = this.deps.upstream(request.service)?.forward ?? TWENTY_FORWARD;
+    if (!(forward.methods as string[]).includes(request.method)) return refuseWith(405, 'Not allowed.', 'method');
+    if (request.path.split('?')[0].replace(/\/+$/, '') !== ALLOWED_PATH) {
       return refuseWith(404, 'Not found.', 'path');
     }
     const identity = this.deps.memberFor(request.circle, device);
@@ -119,16 +149,24 @@ export class ServiceGateway {
     if (!key) return refuseWith(403, 'You can look things up here but not make changes.', 'read-only');
     const upstream = this.deps.upstream(request.service);
     if (!upstream) return refuseWith(503, 'This person’s service isn’t running.', 'no-upstream');
+    const url = request.level === 'write' && upstream.writeMcpUrl !== undefined ? upstream.writeMcpUrl : upstream.mcpUrl;
+    if (!url) return refuseWith(403, 'You can look things up here but not make changes.', 'no-write-upstream');
 
     const bodyBytes = Buffer.byteLength(request.body ?? '');
-    if (bodyBytes > SERVICE_MAX_BODY_BYTES) return refuseWith(413, 'Request body is too large.', 'too-large');
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(request.body ?? '');
-    } catch {
-      return refuseWith(400, 'Request body is not JSON.', 'not-json');
+    let shape: RpcShape = { rpc: null, tool: null, batch: null };
+    if (request.method === 'POST') {
+      if (bodyBytes > SERVICE_MAX_BODY_BYTES) return refuseWith(413, 'Request body is too large.', 'too-large');
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(request.body ?? '');
+      } catch {
+        return refuseWith(400, 'Request body is not JSON.', 'not-json');
+      }
+      if (typeof parsed !== 'object' || parsed === null) return refuseWith(400, 'Request body is not a JSON object.', 'not-object');
+      shape = rpcShape(parsed);
+    } else if (bodyBytes > 0) {
+      return refuseWith(400, 'This request takes no body.', 'body');
     }
-    if (typeof parsed !== 'object' || parsed === null) return refuseWith(400, 'Request body is not a JSON object.', 'not-object');
 
     const running = [...this.calls].filter((call) => call.identity === identity).length;
     if (running >= SERVICE_MEMBER_CONCURRENCY) {
@@ -139,7 +177,8 @@ export class ServiceGateway {
     this.calls.add(call);
     this.served = addUsage(this.served, identity, localDay(new Date()), { requests: 1 });
     this.deps.onUsage?.(this.served);
-    void this.forward(call, request, upstream, key, rpcShape(parsed), bodyBytes, sink).finally(() => {
+    // A GET is the server-sent event stream: it stays in `calls`, holding a slot, while it runs.
+    void this.forward(call, request, url, forward, key, shape, bodyBytes, sink).finally(() => {
       this.calls.delete(call);
     });
   }
@@ -168,30 +207,41 @@ export class ServiceGateway {
   private async forward(
     call: Call,
     request: ServiceRequest,
-    upstream: ServiceUpstream,
+    mcpUrl: string,
+    forward: ServiceForward,
     key: string,
-    shape: ReturnType<typeof rpcShape>,
+    shape: RpcShape,
     bodyBytes: number,
     sink: GatewaySink
   ): Promise<void> {
     const started = Date.now();
-    const meta = { member: call.identity.slice(0, 12), service: request.service, level: request.level, ...shape };
+    const meta = { member: call.identity.slice(0, 12), service: request.service, level: request.level, method: request.method, ...shape };
+    const post = request.method === 'POST';
+    // Rules from the stack were checked, but an upstream may carry rules that weren't, so reserved
+    // names are dropped here too, and the gateway's own headers are set last.
+    const names = forward.headers.request.filter((name) => !isReservedHeader(name));
+    const passed = pickHeaders((name) => request.headers?.[name], names);
     let headSent = false;
     let bytes = 0;
     try {
-      const response = await this.fetchImpl(serviceUpstreamUrl(upstream.mcpUrl, request.path), {
-        method: 'POST',
+      const response = await this.fetchImpl(serviceUpstreamUrl(mcpUrl, forward, request.path), {
+        method: request.method,
         headers: {
-          'Content-Type': 'application/json',
+          ...passed,
+          ...(post ? { 'Content-Type': 'application/json' } : {}),
           Accept: request.accept || DEFAULT_ACCEPT,
           Authorization: `Bearer ${key}`,
         },
-        body: request.body,
+        body: post ? request.body : undefined,
         signal: call.abort.signal,
         // A redirect would carry the member's key on to wherever it points.
         redirect: 'error',
       });
-      sink.head(response.status, response.headers.get('content-type') ?? 'application/json');
+      const back = pickHeaders(
+        (name) => response.headers.get(name),
+        forward.headers.response.filter((name) => !isReservedHeader(name))
+      );
+      sink.head(response.status, response.headers.get('content-type') ?? 'application/json', back);
       headSent = true;
       await pipeBody(response, sink, (data) => {
         bytes += data.length;

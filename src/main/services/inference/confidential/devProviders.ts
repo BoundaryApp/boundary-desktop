@@ -25,8 +25,9 @@ export function loadDevCatalog(resourcesDir: string): ConfidentialCatalog | null
 /**
  * A fake for one catalog provider. Key words: `bad` is rejected, `fail` fails the hardware
  * check, `notools` drops tool calls, `empty` has no balance, `sendfail` passes every add check
- * but answers every chat as rate limited for a minute, so the pool moves on. Chats answer with a
- * fixed text that names the provider and never call a tool.
+ * but answers every chat as rate limited for a minute, so the pool moves on, `echo` records the
+ * `[[rc:...]]` tags of each chat and answers with reply tags (see `devEcho.ts`). Other chats
+ * answer with a fixed text that names the provider and never call a tool.
  */
 export function createDevAdapter(providerId: string, catalog: ConfidentialCatalog, apiKey: string): ConfidentialAdapter {
   const sendFails = apiKey.includes('sendfail');
@@ -46,7 +47,7 @@ export function createDevAdapter(providerId: string, catalog: ConfidentialCatalo
     toolsWork: !words.includes('notools'),
     keyResult: words.includes('bad') ? { kind: 'bad-key' } : 'ok',
     chatResults: sendFails ? [{ kind: 'rate-limited', retryAfterMs: 60_000 }] : ['ok'],
-    chatReply: 'dev-text',
+    chatReply: words.includes('echo') ? 'echo' : 'dev-text',
     name: provider?.name ?? providerId,
   });
 }

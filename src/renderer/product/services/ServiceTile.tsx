@@ -35,12 +35,14 @@ export const ServiceTile: React.FC<{
   onClick(): void;
   menu: TileMenuItem[];
   notes?: string[];
-}> = ({ name, face, status, hint, dim, disabled, onClick, menu, notes = [] }) => {
+  /** The add-on's id, for a tile that is one. */
+  addon?: string;
+}> = ({ name, face, status, hint, dim, disabled, onClick, menu, notes = [], addon }) => {
   const [open, setOpen] = useState(false);
   const statusId = useId();
   const hasMenu = menu.length > 0 || notes.length > 0;
   return (
-    <div className="group relative" data-tile={name}>
+    <div className="group relative" data-tile={name} data-addon={addon} data-part={addon ? 'tile' : undefined}>
       <button
         type="button"
         aria-label={name}

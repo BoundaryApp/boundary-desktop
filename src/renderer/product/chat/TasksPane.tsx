@@ -1,19 +1,19 @@
 import React, { useState } from 'react';
-import type { AgentProfile, HermesProjectRecord } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import type { KanbanTaskSummary } from '../../../shared/types/hermesKanban';
 import {
   LIVENESS_TONE,
   TASK_GROUP_LABEL,
   assigneeName,
-  formatElapsed,
   groupTasks,
   taskInProject,
   taskRowState,
   upNextReason,
   useKanbanSnapshot,
-  useNowSeconds,
   type TaskGroupKey,
 } from './kanbanActivity';
+import { formatElapsed, useNowSeconds } from '../../lib/time';
 import { TasksBoard } from './TasksBoard';
 import { WorkingDot } from './WorkingDot';
 import { Button } from '../../components/ui/button';

@@ -1,5 +1,5 @@
 import type { HermesChatStartErrorCode } from '../../../../shared/types/hermesChat';
-import { getHermesGatewaySession } from './hermesGatewaySession';
+import { chatIdsFor } from './hermesSessionIds';
 import { listRunningTurns } from './hermesRunningTurns';
 import { onInferenceNoted } from './hermesSessionsChanged';
 
@@ -48,6 +48,8 @@ interface WaitOptions {
   /** Also counts notes and refusals from this time (ms) on that came before the call. */
   since?: number;
   pollMs?: number;
+  /** Ends the wait early with a timeout outcome and releases its timers and listeners. */
+  signal?: AbortSignal;
   clock: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(t: unknown): void };
 }
 
@@ -60,9 +62,9 @@ const DEFAULT_POLL_MS = 250;
  */
 export function waitForTurnOutcome(
   sessionId: string,
-  { timeoutMs, since, pollMs = DEFAULT_POLL_MS, clock }: WaitOptions
+  { timeoutMs, since, pollMs = DEFAULT_POLL_MS, clock, signal }: WaitOptions
 ): Promise<TurnOutcome> {
-  const ids = new Set([sessionId, getHermesGatewaySession().storedSessionId(sessionId)]);
+  const ids = new Set(chatIdsFor(sessionId));
   const ours = (list: ReadonlyArray<string | null | undefined>): boolean => list.some((id) => typeof id === 'string' && ids.has(id));
   return new Promise((resolve) => {
     let started = false;
@@ -95,12 +97,18 @@ export function waitForTurnOutcome(
       }),
       () => clock.clearTimeout(poll),
     );
-    const deadline = clock.setTimeout(() => {
+    const timeout = (): void => {
       check();
       if (cleanups.length === 0) return;
       settle({ outcome: 'timeout', stage: !started ? 'not-started' : ended ? 'not-noted' : 'running' });
-    }, timeoutMs);
+    };
+    const deadline = clock.setTimeout(timeout, timeoutMs);
     cleanups.push(() => clock.clearTimeout(deadline));
+    if (signal) {
+      signal.addEventListener('abort', timeout, { once: true });
+      cleanups.push(() => signal.removeEventListener('abort', timeout));
+      if (signal.aborted) return timeout();
+    }
     if (since !== undefined) {
       const missed = recent.filter((entry) => entry.at >= since && ours(entry.ids));
       const refused = missed.find((entry) => entry.code);

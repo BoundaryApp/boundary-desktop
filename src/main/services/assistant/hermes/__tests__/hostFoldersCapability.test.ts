@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { STACK_CAPABILITY_MISSING_TEXT } from '../../../../../shared/stackCapabilities';
-import type { HermesProjectRecord } from '../../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 import { createFakeStackHost, type FakeStackHost } from '../../../stackHost/fakeStackHost';
 
 // Features that bind a folder on this machine into a container, on a host without hostFolders.

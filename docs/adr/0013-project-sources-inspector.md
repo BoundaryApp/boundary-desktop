@@ -3,6 +3,7 @@
 - Date: 2026-09-25
 - Status: Accepted
 - Parent: [0003](0003-workbench-chrome.md)
+- Amended by: [0078](0078-files-in-the-project-tab.md) (§3: the Project tab lists files)
 - Related: [0002](0002-chat-as-product-home.md), [0014](0014-tabbed-inspector.md)
 
 ## Context

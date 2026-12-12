@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import type { KanbanTaskSummary } from '../../../../shared/types/hermesKanban';
-import type { AgentProfile, HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 
 const openKanbanBoard = vi.fn((_taskId?: string) => Promise.resolve());
 const kanbanBoardView = vi.fn();

@@ -1,7 +1,7 @@
 import type { CalendarAccess, CalendarProgressStep } from '../../../../shared/types/calendars';
-import { listStoredAgents } from '../hermes/hermesAgentStore';
+import { builtinAgentDisplayName, listStoredAgents } from '../hermes/hermesAgentStore';
 import { getHermesGatewaySession } from '../hermes/hermesGatewaySession';
-import { reloadMcp, removeCalendarEntry, writeCalendarEntry } from './calendarCommon';
+import { fenceCronAfterCalendarChanges, reloadMcp, removeCalendarEntry, writeCalendarEntry } from './calendarCommon';
 import { calendarMcpEntry, calendarPasswordEnvKey, calendarServerName, expectedToolCount, macToolsForAccess } from './calendarModel';
 import type { StoredCalendarAccount } from './calendarStore';
 import { grantMac, revokeMac, syncMacCalendarTokens } from './macCalendarTokens';
@@ -12,7 +12,13 @@ const CONNECT_CHECK_MS = 30_000;
 
 /** Give one agent a CalDAV calendar: the password in its `.env`, then the entry. */
 async function grant(account: StoredCalendarAccount, agentSlug: string, access: CalendarAccess, pw: string): Promise<void> {
-  const entry = calendarMcpEntry({ slug: account.slug, url: account.url, username: account.username, access });
+  const entry = calendarMcpEntry({
+    slug: account.slug,
+    url: account.url,
+    username: account.username,
+    access,
+    cronFence: account.scheduledJobs?.includes(agentSlug) ? 'allowed' : 'fenced',
+  });
   await writeCalendarEntry(agentSlug, account.slug, { envKey: calendarPasswordEnvKey(account.slug), value: pw }, entry);
 }
 
@@ -48,8 +54,8 @@ async function checkHermesSees(account: StoredCalendarAccount): Promise<string |
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
   return last?.status === 'failed'
-    ? `Hermes couldn’t connect to ${account.name}. Open a new chat and ask about your calendar to retry.`
-    : `Hermes hasn’t connected to ${account.name} yet. It will when you start a new chat.`;
+    ? `${builtinAgentDisplayName()} couldn’t connect to ${account.name}. Open a new chat and ask about your calendar to retry.`
+    : `${builtinAgentDisplayName()} hasn’t connected to ${account.name} yet. It will when you start a new chat.`;
 }
 
 /**
@@ -85,6 +91,8 @@ export async function applyAccess(
   } finally {
     // Also after a failed grant or revoke, so the bridge matches the tokens agents now hold.
     if (mac) await syncMacCalendarTokens();
+    // And the cron lists match the entries agents now have.
+    await fenceCronAfterCalendarChanges();
   }
   await reloadMcp();
   progress('checking');

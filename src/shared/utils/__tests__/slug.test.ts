@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { calendarSlug } from '../../types/calendars';
-import { agentSlugFromDisplayName } from '../../types/hermesChat';
+import { agentSlugFromDisplayName } from '../../types/hermesAgentTypes';
 import { ADDON_SLUG, addonSlugFromName, slugify, uniqueSlug } from '../slug';
 
 describe('slugify', () => {

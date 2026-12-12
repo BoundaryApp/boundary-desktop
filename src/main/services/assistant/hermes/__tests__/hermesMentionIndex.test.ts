@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HermesChatMessage } from '../../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../../shared/types/hermesAgentTypes';
 import type {
-  AgentProfile,
   ChannelPostRecord,
   ChannelRecord,
-  HermesChatMessage,
-} from '../../../../../shared/types/hermesChat';
+} from '../../../../../shared/types/hermesChannelTypes';
 
 const getSessionHistory = vi.fn();
 const resumeSession = vi.fn();

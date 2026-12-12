@@ -27,11 +27,14 @@ import {
   restartMacCalendarHelper,
   setMacCalendars,
 } from './macCalendarAccount';
+import { registerCalendarBridgeRoute } from './calendarBridgeRoute';
+import { errorText } from '../../../../shared/utils/errorText';
 
 /** The one address this handler opens. It takes nothing from the renderer. */
 const PRIVACY_CALENDARS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars';
 
 export function registerCalendarHandlers(): void {
+  registerCalendarBridgeRoute();
   handleResult('calendars:list', async () => listCalendars());
 
   handleResult('calendars:prepare', async () => prepareCalendarService());
@@ -83,7 +86,7 @@ export function registerCalendarHandlers(): void {
       await shell.openExternal(PRIVACY_CALENDARS_URL);
       return { success: true };
     } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : String(error) };
+      return { success: false, error: errorText(error) };
     }
   });
 }

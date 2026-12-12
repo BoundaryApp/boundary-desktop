@@ -72,6 +72,7 @@ describe('parseReactionRecord', () => {
     expect(parseReactionRecord(record(MAYA, value({ author: 'xyz' })))).toBeNull();
     expect(parseReactionRecord(record(MAYA, value({ id: 'short' })))).toBeNull();
     expect(parseReactionRecord(record(MAYA, value({ name: '' })))).toBeNull();
+    expect(parseReactionRecord(record(MAYA, value({ name: '   ' })))).toBeNull();
     expect(parseReactionRecord(record(MAYA, value({ name: 'x'.repeat(81) })))).toBeNull();
     expect(parseReactionRecord(record(MAYA, value({ emoji: [] })))).toBeNull();
   });

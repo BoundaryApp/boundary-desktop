@@ -1,8 +1,8 @@
 import React, { useEffect, useId, useState } from 'react';
+import { abbreviateHome } from '../../../../shared/utils/format';
 import type { CircleSnapshot, SharedFolderListing, SharedFolderRole  } from '@boundary/circles/shared';
 import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
 import { Avatar } from '../CircleControls';
-import { displayHostPath } from '../../chat/chatTelemetryFormat';
 import { OnlineDot } from './onlineDot';
 import { SharedFolderIcon } from './FolderView';
 import { accessLine, defaultRole, personName, quorumLine, sizeLine } from './sharedFolderView';
@@ -32,7 +32,7 @@ export const RemoveSharedFolderSheet: React.FC<{
     setError(null);
   }, [folder?.key]);
   if (!folder?.local) return null;
-  const root = displayHostPath(folder.local.root);
+  const root = abbreviateHome(folder.local.root);
 
   const remove = async () => {
     const result = await run(() => api().folderRemove({ key: folder.key, trash }));
@@ -141,7 +141,7 @@ export const FolderTab: React.FC<{
           <>
             <h3 className="wb-circle-insp-head">On this Mac</h3>
             <p className="wb-circle-insp-note mono" title={folder.local.root}>
-              {displayHostPath(folder.local.root)}
+              {abbreviateHome(folder.local.root)}
             </p>
             {summary ? <p className="wb-circle-insp-note">{sizeLine(summary.files, summary.bytes)}</p> : null}
           </>

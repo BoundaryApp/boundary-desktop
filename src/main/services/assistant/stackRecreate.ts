@@ -21,8 +21,10 @@ import { currentCodingPathAliases, currentCodingRoots } from './coding/codingMou
 import { localTerminalService } from './hermes/hermesContextRoots';
 import { errorText } from '../../../shared/utils/errorText';
 import { emitProgress } from './stackLifecycle';
-import { isAssistantStackReady, runBoundaryCompose, waitUntilAssistantHealthy } from './stackCompose';
+import { httpAnswers, isAssistantStackReady, runBoundaryCompose, waitUntilAssistantHealthy } from './stackCompose';
+import { pollUntil } from '../../pollUntil';
 import { getAssistantStackAccess, runLiveLocalStackCompose } from './stackAccess';
+import type { IpcResult } from '../../../shared/ipc/result';
 
 /** Settings → Agent browser: the web search mode, and Hermes `.env` lines that override it. */
 export async function getWebSearchModeState(): Promise<WebSearchModeState> {
@@ -50,7 +52,7 @@ async function replaceHermes(options: {
   onHealthWait?: () => void;
   /** Runs once hermes is healthy; a throw here fails the replace too. */
   afterHealthy?: (ports: AssistantStackPorts) => Promise<void>;
-}): Promise<{ success: boolean; error?: string }> {
+}): Promise<IpcResult> {
   try {
     await options.run();
     // hermes is replaced once compose returns, whether or not it gets healthy.
@@ -72,7 +74,7 @@ async function replaceHermes(options: {
  */
 export async function setWebSearchModeRunning(
   mode: unknown
-): Promise<{ success: boolean; error?: string }> {
+): Promise<IpcResult> {
   if (!isWebSearchMode(mode)) {
     return { success: false, error: `Unknown web search mode: ${String(mode)}` };
   }
@@ -125,10 +127,7 @@ export interface ProjectMountRecreateOptions {
  */
 export async function recreateHermesForProjectMounts(
   options: ProjectMountRecreateOptions = {}
-): Promise<{
-  success: boolean;
-  error?: string;
-}> {
+): Promise<IpcResult> {
   const aliases = currentCodingPathAliases();
   const aliasesChanged = aliases !== (getAppliedCodingAliases() ?? '');
   // Local stacks manage coding mounts themselves.
@@ -186,7 +185,7 @@ export async function recreateHermesForProjectMounts(
  */
 export async function recreateCodingAgentForMounts(
   onProgress?: (message: string) => void
-): Promise<{ success: boolean; error?: string }> {
+): Promise<IpcResult> {
   try {
     onProgress?.('Restarting the coding agent…');
     await runBoundaryCompose(
@@ -219,22 +218,8 @@ export async function waitUntilCodingAgentUp(
   timeoutMs = 120_000
 ): Promise<void> {
   const url = getStackEndpoints().portUrl(ports.opencode, '/');
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5_000);
-      try {
-        await fetch(url, { signal: controller.signal });
-        return;
-      } finally {
-        clearTimeout(timer);
-      }
-    } catch {
-      await new Promise((r) => setTimeout(r, ASSISTANT_STACK_HEALTH_INTERVAL_MS));
-    }
-  }
-  throw new Error(`The coding agent did not come back at ${url} within ${timeoutMs}ms`);
+  const up = await pollUntil({ check: () => httpAnswers(url), timeoutMs, intervalMs: ASSISTANT_STACK_HEALTH_INTERVAL_MS });
+  if (!up) throw new Error(`The coding agent did not come back at ${url} within ${timeoutMs}ms`);
 }
 
 /** True when the coding agent's container can open the folder (ADR 0028 §7). */
@@ -255,7 +240,7 @@ export async function isCodingRootVisible(hostPath: string): Promise<boolean> {
  * `make hermes-reload` does: force both profile bootstraps, then recreate hermes. The add-on
  * flags come from the stack's `.env`. Chats pause while hermes restarts.
  */
-export async function reloadHermesForAddons(): Promise<{ success: boolean; error?: string }> {
+export async function reloadHermesForAddons(): Promise<IpcResult> {
   return replaceHermes({
     reason: 'addon-reload',
     run: async () => {

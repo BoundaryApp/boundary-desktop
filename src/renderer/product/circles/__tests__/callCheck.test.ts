@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { addSwarmCandidates, readIceStats, watchIce, readLoadStats, stripCandidates, tunnelFields } from '../callCheck';
-import { readConnectStats, readMediaStats, selectedPairId, tunnelCandidate } from '../calls/callStats';
+import { addSwarmCandidates, watchIce, stripCandidates, tunnelFields } from '../callCheck';
+import { readConnectStats, readIceStats, readLoadStats, readMediaStats, selectedPairId, tunnelCandidate } from '../calls/callStats';
 
 const SDP = [
   'v=0',
@@ -136,6 +136,23 @@ describe('call check', () => {
       concealedPct: 1,
     });
     expect(readMediaStats([], [], 5)).toEqual({ kbpsOut: 0, kbpsIn: 0, nacks: 0 });
+  });
+
+  it('counts a stream replaced mid-window from 0, never as negative', () => {
+    const before = [
+      { id: 'V1', type: 'inbound-rtp', kind: 'video', packetsReceived: 900, packetsLost: 4, freezeCount: 3, pliCount: 5, nackCount: 40 },
+      { id: 'O1', type: 'outbound-rtp', kind: 'video', framesEncoded: 900 },
+    ];
+    const after = [
+      { id: 'V2', type: 'inbound-rtp', kind: 'video', packetsReceived: 100, packetsLost: 0, freezeCount: 0, pliCount: 1, nackCount: 2 },
+      { id: 'O2', type: 'outbound-rtp', kind: 'video', framesEncoded: 150 },
+    ];
+    const media = readMediaStats(before, after, 5);
+    expect(media).toMatchObject({ lossInPct: 0, freezes: 0, plis: 1, nacks: 2 });
+    // The same stream id whose counters reset counts as 0.
+    const reset = readMediaStats(before, [{ ...before[0], packetsReceived: 10, freezeCount: 0, pliCount: 0, nackCount: 0 }], 5);
+    expect(reset).toMatchObject({ freezes: 0, plis: 0, nacks: 0 });
+    expect(readLoadStats(before, after, 5).sentFps).toBe(30);
   });
 
   it('names the selected pair, falling back to the nominated one', () => {

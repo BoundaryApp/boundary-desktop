@@ -1,11 +1,10 @@
 import React, { useEffect, useId, useState } from 'react';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import type { CircleSnapshot, SharedFolderListing  } from '@boundary/circles/shared';
-import { formatBytes } from '../../../../shared/utils/format';
+import { abbreviateHome, formatBytes } from '../../../../shared/utils/format';
 import { Callout } from '../../../components/ui/alert';
 import { Field } from '../../../components/ui/field';
 import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
-import { displayHostPath } from '../../chat/chatTelemetryFormat';
 import { myRole } from './sharedFolderView';
 import { Button } from '../../../components/ui/button';
 import { ChoiceGroup } from '../../../components/ui/choice-group';
@@ -137,7 +136,7 @@ export const AddSharedFolderSheet: React.FC<{
       </p>
       <Field label="Location" htmlFor="wb-add-shared-folder-root">
         <span className="wb-add-shared-root">
-          <Input id="wb-add-shared-folder-root" type="text" className="flex-1 font-mono" value={root ? displayHostPath(root) : ''} readOnly />
+          <Input id="wb-add-shared-folder-root" type="text" className="flex-1 font-mono" value={root ? abbreviateHome(root) : ''} readOnly />
           <Button variant="secondary" block type="button" disabled={busy} onClick={() => void change()}>
             Change…
           </Button>

@@ -1,4 +1,5 @@
 import { isEmailSlug, missingSettingsMessage } from '../../../shared/emailAccount';
+import { removalStepIds } from '../../../shared/types/addons';
 import { EMAIL_ENTRY } from './addonCatalog';
 import { StepFailed } from './addonRunState';
 import { readEmailFlags, type EmailService } from './emailAddon';
@@ -64,7 +65,7 @@ export function createEmailInstaller(deps: EmailInstallerDeps): EmailInstaller {
     start: ops.start,
     turnOff: ops.turnOff,
 
-    remove: () => ops.removeRun(async () => ({ steps: ['stop', 'delete-data'], work: runRemoval })),
+    remove: () => ops.removeRun(async () => ({ steps: removalStepIds('email', {}), work: runRemoval })),
 
     snapshot: ops.snapshot,
     onChange: ops.onChange,

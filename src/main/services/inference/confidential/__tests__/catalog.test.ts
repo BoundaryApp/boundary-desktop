@@ -1,5 +1,7 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseCatalog } from '../catalog';
+import { loadDevCatalog } from '../devProviders';
 
 type Json = Record<string, unknown>;
 
@@ -192,5 +194,19 @@ describe('parseCatalog', () => {
   it('drops an offer whose promo has a bad until', () => {
     const result = parseCatalog(withPremOffers({ qwen: offer({ promo: { price: { inputPerM: 0 }, until: 'soon' } }) }));
     expect(result.ok && result.dropped.map((drop) => drop.modelId)).toEqual(['qwen']);
+  });
+});
+
+describe('dev catalog', () => {
+  it('dev catalog lists venice at level C', () => {
+    const catalog = loadDevCatalog(path.resolve(__dirname, '../../../../../../resources'));
+    const venice = catalog?.providers.find((p) => p.id === 'venice');
+    expect(venice?.level).toBe('C');
+    expect(venice?.name).toBe('Venice');
+    expect(Object.fromEntries(Object.entries(venice?.offers ?? {}).map(([id, o]) => [id, [o.providerModelId, o.precision]]))).toEqual({
+      qwen: ['e2ee-qwen3-8-27b', null],
+      dsflash: ['e2ee-deepseek-v4-1-flash-1017', null],
+      glmflash: ['e2ee-glm-5-3-flash', null],
+    });
   });
 });

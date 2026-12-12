@@ -3,13 +3,14 @@ import { parseStackHostLocation, type StackHostLocation } from '../../../shared/
 import type { StackLocationSwitchResult } from '../../../shared/types/stackLocation';
 import { persistDebugLog } from '../../persistDebugLog';
 import { errorText } from '../../../shared/utils/errorText';
+import type { IpcResult } from '../../../shared/ipc/result';
 
 export interface StackLocationSwitchDeps {
   /** The stored location; null when it doesn't parse, which counts as remote. */
   current(): StackHostLocation | null;
   lifecyclePhase(): AssistantStackLifecyclePhase;
   /** Stops this computer's stack without the quit overlay (`stopAssistantStack({ quiet: true })`). */
-  stopLocalStack(): Promise<{ success: boolean; error?: string }>;
+  stopLocalStack(): Promise<IpcResult>;
   /** Stops the bundled engine if this process started it; system Docker is never stopped. */
   stopEngine(): Promise<unknown>;
   store(location: StackHostLocation): void;
@@ -43,21 +44,21 @@ export async function switchStackLocation(
 ): Promise<StackLocationSwitchResult> {
   // The target comes from the renderer; store only what a later start can read back.
   const parsed = parseStackHostLocation(target);
-  if ('error' in parsed) return { ok: false, error: parsed.error };
+  if ('error' in parsed) return { success: false, error: parsed.error };
   target = parsed.location;
   if (deps.fixedByEnv()) {
-    return { ok: false, error: 'BOUNDARY_ASSISTANT_ROOT names the stack folder, so the location can’t change here.' };
+    return { success: false, error: 'BOUNDARY_ASSISTANT_ROOT names the stack folder, so the location can’t change here.' };
   }
-  if (deps.installRunning()) return { ok: false, error: 'An install is running. Switch when it finishes.' };
+  if (deps.installRunning()) return { success: false, error: 'An install is running. Switch when it finishes.' };
   // A start in flight would carry on for the old location after the new one is stored.
   const phase = deps.lifecyclePhase();
   if (phase === 'starting' || phase === 'stopping') {
-    return { ok: false, error: `The agent stack is ${phase}. Switch when it has finished.` };
+    return { success: false, error: `The agent stack is ${phase}. Switch when it has finished.` };
   }
   if (target.kind === 'ssh' && !target.hostKeyFingerprint) {
-    return { ok: false, error: `${target.host}'s host key hasn't been confirmed. Check the connection first.` };
+    return { success: false, error: `${target.host}'s host key hasn't been confirmed. Check the connection first.` };
   }
-  if (switching) return { ok: false, error: 'A switch is already under way.' };
+  if (switching) return { success: false, error: 'A switch is already under way.' };
   switching = true;
   const current = deps.current();
   const from = current?.kind ?? 'invalid';
@@ -70,7 +71,7 @@ export async function switchStackLocation(
         stackStopped = stopped.success;
         if (!stopped.success) {
           persistDebugLog('stack-location', 'switch', { from, to: target.kind, result: 'stack_stop_failed' });
-          return { ok: false, error: `Couldn't stop the agent stack on this computer: ${stopped.error ?? 'it did not stop'}` };
+          return { success: false, error: `Couldn't stop the agent stack on this computer: ${stopped.error ?? 'it did not stop'}` };
         }
       }
       try {
@@ -80,7 +81,7 @@ export async function switchStackLocation(
         // The quiet stop left the lifecycle at ready; start this computer's stack again so it is.
         if (stackStopped) deps.startFlow();
         const message = errorText(error);
-        return { ok: false, error: `Couldn't stop the container engine on this computer: ${message}` };
+        return { success: false, error: `Couldn't stop the container engine on this computer: ${message}` };
       }
     }
     deps.store(target);
@@ -88,7 +89,7 @@ export async function switchStackLocation(
     persistDebugLog('stack-location', 'switch', { from, to: target.kind, result: 'stored' });
     deps.startFlow();
     deps.reloadWindows();
-    return { ok: true };
+    return { success: true };
   } finally {
     switching = false;
   }

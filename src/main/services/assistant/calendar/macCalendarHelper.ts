@@ -9,6 +9,7 @@ import {
   type MacHelperErrorCode,
   type MacHelperState,
 } from './macCalendarProtocol';
+import { errorName } from '../../../../shared/utils/errorText';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 /**
@@ -259,7 +260,7 @@ export class MacCalendarHelper {
           cb();
         } catch (error) {
           this.opts.log('calendar changed listener threw', {
-            name: error instanceof Error ? error.name : 'unknown',
+            name: errorName(error),
           });
         }
       }

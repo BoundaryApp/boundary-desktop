@@ -1,8 +1,8 @@
 import { app, BrowserWindow, dialog } from 'electron';
 import { createFileLogger } from '../shared/utils/logger';
-import { confirmQuitDuringCall, isCallLive, quitDialogOn } from './callQuit';
+import { confirmQuit, isCallLive, quitDialogOn } from './callQuit';
 import { persistDebugLog, serializeError } from './persistDebugLog';
-import { stopExperiments } from './experiments';
+import { experimentQuitWarnings, stopExperiments } from './experiments';
 import { dockerService } from './services/dockerService';
 import { stopBundledMachineIfStarted } from './services/containerRuntime';
 import { closeDesktopAgentWindowsForGood } from './services/desktopAgent/desktopAgentWindows';
@@ -252,8 +252,9 @@ export function registerQuitHandlers(options: { isDevelopment: boolean; saveDisp
     });
     if (quitting) return;
     e.preventDefault();
-    // With no call the quit goes on in this tick; during one the dialog comes first.
-    if (!isCallLive()) {
+    // With no call and no experiment warning the quit goes on in this tick; otherwise the dialog comes first.
+    const warnings = experimentQuitWarnings();
+    if (!isCallLive() && warnings.length === 0) {
       stopStackThen(() => app.exit(0));
       return;
     }
@@ -262,7 +263,7 @@ export function registerQuitHandlers(options: { isDevelopment: boolean; saveDisp
       (parent, dialogOptions) => dialog.showMessageBox(parent, dialogOptions),
       (dialogOptions) => dialog.showMessageBox(dialogOptions)
     );
-    void confirmQuitDuringCall(ask).then((quit) => {
+    void confirmQuit(ask, warnings).then((quit) => {
       if (quit) stopStackThen(() => app.exit(0));
     });
   });

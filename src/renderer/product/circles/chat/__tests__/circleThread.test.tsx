@@ -12,6 +12,7 @@ import type {
 import { ME, circleMember, circleSnapshot } from '../../../../__tests__/circleFixtures';
 import { installElectronAPI, stubElectronAPI } from '../../../../__tests__/electronApiFake';
 import { CircleThread } from '../CircleThread';
+import { resetRememberedForTests } from '../threadParts';
 import { flushMenu, openMenu } from '../../../../__tests__/openMenu';
 import { applyChatUpdate, mergeTail, useCircleChat, type CircleChatView } from '../../useCircleChat';
 
@@ -87,6 +88,9 @@ function chatOf(messages: CircleMessage[], extra: Partial<CircleChatView> = {}):
 const show = (snapshot: CircleSnapshot, chat: CircleChatView) =>
   render(<CircleThread circle={snapshot} channel={{ id: 'general', name: 'General' }} chat={chat} />);
 
+// Drafts and reply targets are kept per channel for the app run; each test is a fresh run.
+afterEach(resetRememberedForTests);
+
 // By text content, so a message whose mentions are wrapped in elements is still found.
 const row = (text: string): HTMLElement => {
   const found = Array.from(document.querySelectorAll<HTMLElement>('.wb-circle-msg')).find((item) => item.textContent?.includes(text));
@@ -155,6 +159,9 @@ describe('CircleThread', () => {
     fireEvent.click(within(row('Draft')).getByRole('button', { name: 'Edit' }));
     const box = screen.getByRole('textbox', { name: 'Edit message' });
     fireEvent.change(box, { target: { value: 'Final' } });
+    // Enter that confirms an input method's candidate doesn't save.
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true });
+    expect(chat.edit).not.toHaveBeenCalled();
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(chat.edit).toHaveBeenCalledWith(mine.id, 'Final', [], false));
 
@@ -162,6 +169,36 @@ describe('CircleThread', () => {
     expect(screen.getByText(/Every member’s Mac still holds the Circle’s history, so it isn’t erased/)).toBeTruthy();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(chat.remove).toHaveBeenCalledWith({ author: ME, id: mine.id }));
+  });
+
+  it('shows a save that throws and leaves the edit box usable', async () => {
+    const mine = message('Draft', { author: ME, name: 'Ada', mine: true });
+    const edit = vi.fn().mockRejectedValueOnce(new Error('Circle is closed')).mockResolvedValueOnce(null);
+    show(circle(), chatOf([mine], { edit }));
+    fireEvent.click(within(row('Draft')).getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Edit message' }), { target: { value: 'Final' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Circle is closed');
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Edit message' })).toBeNull());
+    expect(edit).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a delete that throws and lets the dialog try again', async () => {
+    const mine = message('Draft', { author: ME, name: 'Ada', mine: true });
+    const remove = vi.fn().mockRejectedValueOnce(new Error('Circle is closed')).mockResolvedValueOnce(null);
+    show(circle(), chatOf([mine], { remove }));
+    fireEvent.click(within(row('Draft')).getByRole('button', { name: 'Delete' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    expect(await within(dialog).findByText('Circle is closed')).toBeTruthy();
+    const confirm = within(dialog).getByRole('button', { name: 'Delete' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(remove).toHaveBeenCalledTimes(2);
   });
 
   it('says so when messages are unconfirmed and no admin is online', () => {
@@ -203,6 +240,20 @@ describe('CircleThread', () => {
     unmount();
     show(circle(), chatOf([one, two], { seenBy: { [MAYA]: { author: ME, id: one.id } } }));
     expect(screen.queryByText('Seen')).toBeNull();
+  });
+
+  it('marks the thread, typing line, seen avatars and pills where test-run reads find them', () => {
+    const snapshot = circle();
+    const two = message('Two', { author: ME, name: 'Ada', mine: true, reactions: [{ emoji: '👍', count: 1, mine: false, people: [{ identity: MAYA, name: 'Maya', left: false, at: AT }] }] });
+    show(snapshot, chatOf([message('One'), two], { typing: [MAYA], seenBy: { [MAYA]: { author: ME, id: two.id } } }));
+    const thread = document.querySelector<HTMLElement>('.wb-circle-thread');
+    expect(thread?.dataset.circle).toBe(snapshot.key);
+    expect(thread?.dataset.channel).toBe('general');
+    expect(thread?.querySelector('.wb-circle-status.is-typing')).not.toBeNull();
+    expect(thread?.querySelectorAll('.wb-circle-seen .wb-circle-avatar')).toHaveLength(1);
+    const pill = row('Two').querySelector('.wb-react-pills button');
+    expect(pill?.getAttribute('aria-label')?.split(' ')[0]).toBe('👍');
+    expect(pill?.querySelector('.wb-react-count')?.textContent).toBe('1');
   });
 
   it('tells members the user is typing once there is text', () => {
@@ -589,6 +640,20 @@ describe('CircleThread select mode', () => {
     expect(box('One').checked).toBe(false);
     expect(box('Two').checked).toBe(true);
     expect(screen.getByText('1 selected')).toBeTruthy();
+  });
+
+  it('shows a removal that throws and lets the dialog try again', async () => {
+    const remove = vi.fn().mockRejectedValueOnce(new Error('Circle is closed')).mockResolvedValue(null);
+    const stop = select(admin(), chatOf([message('One')], { remove }));
+    fireEvent.click(box('One'));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    expect(await within(dialog).findByText('Circle is closed')).toBeTruthy();
+    const confirm = within(dialog).getByRole('button', { name: 'Remove' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
   });
 
   it('leaves select mode on Cancel and on Escape', () => {

@@ -89,3 +89,13 @@ describe('availableAddons', () => {
     });
   });
 });
+
+describe('catalog share words (ADR 0076 §2)', () => {
+  it('names the noun and owner fields for each add-on the stack can share', async () => {
+    const { TWENTY_ENTRY, ACTUAL_ENTRY, VIKUNJA_ENTRY, BITWARDEN_ENTRY } = await import('../addonCatalog');
+    expect(TWENTY_ENTRY.share).toEqual({ noun: 'workspace', nouns: 'Workspaces', ownerFields: ['email', 'password'] });
+    expect(ACTUAL_ENTRY.share).toEqual({ noun: 'budget', nouns: 'Budgets', listenersSetting: 'host_ports' });
+    expect(VIKUNJA_ENTRY.share).toEqual({ noun: 'list', nouns: 'Lists', ownerFields: ['username', 'password'] });
+    expect(BITWARDEN_ENTRY.share).toBeUndefined();
+  });
+});

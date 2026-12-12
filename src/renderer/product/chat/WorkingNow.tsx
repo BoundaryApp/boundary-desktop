@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
-import type { AgentProfile } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import {
   LIVENESS_TONE,
   assigneeName,
   taskRowState,
   useKanbanSnapshot,
-  useNowSeconds,
   workingNowTasks,
 } from './kanbanActivity';
+import { useNowSeconds } from '../../lib/time';
 import { WorkingDot } from './WorkingDot';
 
 /** Rows shown before "Show N more" (spec decision 3). */

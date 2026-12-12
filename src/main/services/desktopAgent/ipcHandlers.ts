@@ -1,5 +1,4 @@
 import { Menu, type BrowserWindow } from 'electron';
-import { AGENT_BUTTON_CORNERS } from '../../../shared/types/desktopAgent';
 import { handle, handleResult } from '../../ipc';
 import {
   desktopAgentOn,
@@ -15,13 +14,9 @@ import {
   dragButton,
   dropButton,
   isButtonHidden,
-  moveButtonToCorner,
   setButtonHidden,
-  type ButtonCorner,
 } from './desktopAgentWindows';
 import { panelShortcutError, registerPanelShortcut } from './panelShortcut';
-
-const CORNER_NAMES = Object.keys(AGENT_BUTTON_CORNERS) as ButtonCorner[];
 
 /** A point from the page, or null when it isn't two finite numbers. */
 function point(value: unknown): { x: number; y: number } | null {
@@ -69,9 +64,6 @@ export function registerDesktopAgentSettingHandlers(store: DesktopAgentStore, sh
   handle('desktop-agent:drop', (_event, center: unknown) => {
     const at = point(center);
     return at ? dropButton(at) : null;
-  });
-  handle('desktop-agent:corner', (_event, corner: unknown) => {
-    if (CORNER_NAMES.includes(corner as ButtonCorner)) moveButtonToCorner(corner as ButtonCorner);
   });
   handle('desktop-agent:show-window', () => showWindow());
   handle('desktop-agent:context-menu', () => {

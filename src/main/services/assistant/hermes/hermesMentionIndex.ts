@@ -1,11 +1,11 @@
+import type { HermesChatMessage } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type {
-  AgentProfile,
   ChannelPostRecord,
   ChannelRecord,
-  HermesChatMessage,
   HermesMentionRecord,
   HermesMentionsListResult,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesChannelTypes';
 import { parseMemberMentions } from '../../../../shared/hermesMentions';
 import type { IpcResult } from '../../../../shared/ipc/result';
 import { getHermesGatewaySession } from './hermesGatewaySession';

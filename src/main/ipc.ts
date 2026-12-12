@@ -27,6 +27,56 @@ export type IpcResultChannel = {
 
 type RawHandler = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown;
 
+interface PayloadWatch {
+  prefix: string;
+  fn: (channel: string, json: string) => void;
+}
+
+const payloadWatches = new Set<PayloadWatch>();
+
+/**
+ * Observe what main sends the renderer on channels that start with `prefix`: the result of a
+ * `handle` or `handleResult` handler, and the arguments of a `sendEvent` (as a JSON array). The observer gets the
+ * channel and the payload as JSON text. An observer that throws is ignored. Returns a stop.
+ */
+export function watchIpcPayloads(prefix: string, fn: (channel: string, json: string) => void): () => void {
+  const watch: PayloadWatch = { prefix, fn };
+  payloadWatches.add(watch);
+  return () => {
+    payloadWatches.delete(watch);
+  };
+}
+
+function notifyWatches(channel: string, payload: unknown): void {
+  if (payloadWatches.size === 0) return;
+  let json: string | undefined;
+  for (const watch of payloadWatches) {
+    if (!channel.startsWith(watch.prefix)) continue;
+    try {
+      json ??= JSON.stringify(payload) ?? 'undefined';
+      watch.fn(channel, json);
+    } catch {
+      // A watch must not break the handler or the event.
+    }
+  }
+}
+
+function watched(channel: string, handler: RawHandler): RawHandler {
+  return (event, ...args) => {
+    const result = handler(event, ...args);
+    // Nothing watching: hand back exactly what the handler returned.
+    if (payloadWatches.size === 0) return result;
+    if (result && typeof (result as Promise<unknown>).then === 'function') {
+      return (result as Promise<unknown>).then((value) => {
+        notifyWatches(channel, value);
+        return value;
+      });
+    }
+    notifyWatches(channel, result);
+    return result;
+  };
+}
+
 /**
  * Register the main handler for an invoke channel that resolves to a bare value. Its arguments
  * and result are checked against `IpcInvokeChannels`, where the preload bridge takes its types
@@ -37,7 +87,7 @@ export function handle<C extends Exclude<IpcChannel, IpcResultChannel>>(
   handler: IpcHandler<C>
 ): void {
   // ipcMain.handle is read at call time so the lag probe's patch applies.
-  ipcMain.handle(channel, handler as RawHandler);
+  ipcMain.handle(channel, watched(channel, handler as RawHandler));
 }
 
 /**
@@ -49,13 +99,17 @@ export function handle<C extends Exclude<IpcChannel, IpcResultChannel>>(
 export function handleResult<C extends IpcResultChannel>(channel: C, handler: IpcHandler<C>): void {
   ipcMain.handle(channel, async (event: IpcMainInvokeEvent, ...args: unknown[]) => {
     try {
-      return await (handler as RawHandler)(event, ...args);
+      const value = await (handler as RawHandler)(event, ...args);
+      notifyWatches(channel, value);
+      return value;
     } catch (error) {
       persistDebugLog('ipc', 'handler threw', {
         channel,
         errorName: errorName(error),
       });
-      return { success: false, error: errorText(error) };
+      const failure = { success: false, error: errorText(error) };
+      notifyWatches(channel, failure);
+      return failure;
     }
   });
 }
@@ -75,5 +129,7 @@ export function sendEvent<C extends IpcEventChannel>(
   channel: C,
   ...args: IpcEventArgs<C>
 ): void {
-  if (!contents.isDestroyed()) contents.send(channel, ...args);
+  if (contents.isDestroyed()) return;
+  notifyWatches(channel, args);
+  contents.send(channel, ...args);
 }

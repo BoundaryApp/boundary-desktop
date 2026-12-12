@@ -5,14 +5,14 @@
 import { APP_NAME, IS_SEPARATE_INSTANCE } from '../../../shared/buildIdentity';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createServer } from 'node:net';
+import { portInUse } from '../../portInUse';
+import { pollUntil } from '../../pollUntil';
 import {
   ASSISTANT_STACK_DOWN_TIMEOUT_MS,
   ASSISTANT_STACK_HEALTH_INTERVAL_MS,
   ASSISTANT_STACK_HEALTH_TIMEOUT_MS,
   BOUNDARY_ASSISTANT_BASE_COMPOSE_FILE,
   HERMES_SETUP_COMPOSE_PROFILE,
-  BOUNDARY_ASSISTANT_COMPOSE_PROFILES,
   BOUNDARY_ASSISTANT_CONTAINER_PREFIX,
   BOUNDARY_ASSISTANT_IMAGE_PREFIX,
   BOUNDARY_ASSISTANT_PROJECT_NAME,
@@ -21,16 +21,19 @@ import {
   DEFAULT_ASSISTANT_STACK_PORTS,
 } from '../../../shared/assistantStackConstants';
 import { WEB_SEARCH_MODE_ENV } from './webSearchModeOverrides';
-import { addonComposeProfiles, boundaryComposeProfileArgs } from '../addons/addonComposeState';
+import {
+  addonComposeProfiles,
+  boundaryComposeProfileArgs,
+  boundaryComposeProfileList,
+} from '../addons/addonComposeState';
 import { buildAssistantUiServiceCards } from '../../../shared/assistantUiServices';
+import { mergeServiceProgress, PROGRESS } from '../../../shared/assistantStackLifecycle';
 import {
   applyLocalImageListing,
-  mergeServiceProgress,
   parseComposeProgressLine,
-  PROGRESS,
   resolveContainerFromProgressId,
   startElapsedHeartbeat,
-} from '../../../shared/assistantStackLifecycle';
+} from './composeEvents';
 import type {
   AssistantStackPortKey,
   AssistantStackPorts,
@@ -73,10 +76,8 @@ import {
   portSetCandidates,
   type AssistantPortSet,
 } from './assistantPortChoice';
-import { hasCalDavAccounts } from './calendar/calendarStore';
-import { CALENDAR_COMPOSE_PROFILE } from './calendar/calendarModel';
 import { persistDebugLog } from '../../persistDebugLog';
-import { ComposeTimeline } from './composeTimeline';
+import { ComposeTimeline, composeServiceFor, composeTimeoutMessage } from './composeTimeline';
 import type { StartKind } from '../../../shared/startupTiming';
 import { activeAssistantStackIdentity } from './assistantStackIdentity';
 import { codingStackEnv } from './coding/codingMounts';
@@ -95,15 +96,9 @@ import {
   setLifecycle,
 } from './stackLifecycle';
 
-function isPortFree(port: number, host = '127.0.0.1'): Promise<boolean> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.once('error', () => resolve(false));
-    server.once('listening', () => {
-      server.close(() => resolve(true));
-    });
-    server.listen(port, host);
-  });
+/** Free on both 127.0.0.1 and 0.0.0.0, so a wildcard listener on macOS counts as taken. */
+async function isPortFree(port: number): Promise<boolean> {
+  return !(await portInUse(port));
 }
 
 export async function arePortsAvailable(ports: AssistantStackPorts): Promise<boolean> {
@@ -242,19 +237,27 @@ export function buildProjectArgs(overlayPath: string, engineOverlayPath: string 
   return ['-p', BOUNDARY_ASSISTANT_PROJECT_NAME, ...buildComposeFileArgs(overlayPath, engineOverlayPath)];
 }
 
-export async function httpGetOk(url: string): Promise<boolean> {
+/** Fetches `url` with a 5-second limit, or null when it doesn't answer. */
+async function fetchWithin5s(url: string): Promise<Response | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5_000);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5_000);
-    try {
-      const response = await fetch(url, { signal: controller.signal });
-      return response.ok;
-    } finally {
-      clearTimeout(timer);
-    }
+    return await fetch(url, { signal: controller.signal });
   } catch {
-    return false;
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+/** True when `url` answers 2xx within 5 seconds. */
+export async function httpGetOk(url: string): Promise<boolean> {
+  return (await fetchWithin5s(url))?.ok ?? false;
+}
+
+/** True when `url` answers at all (any status) within 5 seconds. */
+export async function httpAnswers(url: string): Promise<boolean> {
+  return (await fetchWithin5s(url)) !== null;
 }
 
 export async function waitUntilAssistantHealthy(
@@ -262,45 +265,46 @@ export async function waitUntilAssistantHealthy(
   timeoutMs = ASSISTANT_STACK_HEALTH_TIMEOUT_MS
 ): Promise<void> {
   const healthUrl = getStackEndpoints().portUrl(ports.apiServer, '/health');
-  const deadline = Date.now() + timeoutMs;
-  const waitStarted = Date.now();
   // Keep checklist honest when health runs after configureLlm (post-restart).
   if (getAssistantStackLifecycle().stage !== 'health' && getAssistantStackLifecycle().phase !== 'ready') {
     emitStage('health', 'Waiting for Hermes health check…');
   }
-  while (Date.now() < deadline) {
-    if (await httpGetOk(healthUrl)) {
-      return;
-    }
-    const elapsedSec = Math.floor((Date.now() - waitStarted) / 1000);
-    emitProgress(
-      elapsedSec > 0
-        ? `Waiting for Hermes API to become healthy… ${elapsedSec}s`
-        : 'Waiting for Hermes API to become healthy…'
-    );
-    const hermes = getAssistantStackLifecycle().services.find((s) => s.containerName === 'boundary-hermes');
-    if (hermes && hermes.state !== 'done') {
-      setLifecycle({
-        ...getAssistantStackLifecycle(),
-        services: getAssistantStackLifecycle().services.map((s) =>
-          s.containerName === 'boundary-hermes'
-            ? mergeServiceProgress(
-                s,
-                {
-                  state: 'working',
-                  phase: 'health',
-                  statusText: 'Waiting for health…',
-                  progress: Math.max(s.progress, PROGRESS.started),
-                },
-                'health:hermes'
-              )
-            : s
-        ),
-      });
-    }
-    await new Promise((r) => setTimeout(r, ASSISTANT_STACK_HEALTH_INTERVAL_MS));
-  }
-  throw new Error(`Hermes API did not become healthy at ${healthUrl} within ${timeoutMs}ms`);
+  const healthy = await pollUntil({
+    check: () => httpGetOk(healthUrl),
+    timeoutMs,
+    intervalMs: ASSISTANT_STACK_HEALTH_INTERVAL_MS,
+    onMiss: showHermesHealthWait,
+  });
+  if (!healthy) throw new Error(`Hermes API did not become healthy at ${healthUrl} within ${timeoutMs}ms`);
+}
+
+/** Progress text and the Hermes service row between health checks. */
+function showHermesHealthWait(elapsedMs: number): void {
+  const elapsedSec = Math.floor(elapsedMs / 1000);
+  emitProgress(
+    elapsedSec > 0
+      ? `Waiting for Hermes API to become healthy… ${elapsedSec}s`
+      : 'Waiting for Hermes API to become healthy…'
+  );
+  const hermes = getAssistantStackLifecycle().services.find((s) => s.containerName === 'boundary-hermes');
+  if (!hermes || hermes.state === 'done') return;
+  setLifecycle({
+    ...getAssistantStackLifecycle(),
+    services: getAssistantStackLifecycle().services.map((s) =>
+      s.containerName === 'boundary-hermes'
+        ? mergeServiceProgress(
+            s,
+            {
+              state: 'working',
+              phase: 'health',
+              statusText: 'Waiting for health…',
+              progress: Math.max(s.progress, PROGRESS.started),
+            },
+            'health:hermes'
+          )
+        : s
+    ),
+  });
 }
 
 export function buildAssistantStackStatus(partial?: {
@@ -548,11 +552,20 @@ export async function runBoundaryComposeWithProgress(
     outcome.timedOut = result.timedOut;
 
     if (result.timedOut) {
-      const detail = (result.stderr || result.stdout || '').trim().slice(-2_000);
+      // The two containers stuck longest; later ones are usually waiting on them.
+      const unfinished = timeline.unfinished().slice(0, 2);
+      const logs: Record<string, string> = {};
+      for (const { container } of unfinished) {
+        const tail = await collectServiceLogTail(ctx, composeServiceFor(container), 40).catch(() => '');
+        if (tail) logs[container] = tail;
+      }
       throw new Error(
-        `Compose timed out after ${Math.round((options.timeout ?? 0) / 60_000)} minutes${
-          detail ? `: ${detail}` : ''
-        }`
+        composeTimeoutMessage({
+          minutes: Math.round((options.timeout ?? 0) / 60_000),
+          unfinished,
+          logs,
+          composeOutput: result.stderr || result.stdout || '',
+        })
       );
     }
 
@@ -590,12 +603,19 @@ export async function runBoundaryComposeWithProgress(
   }
 }
 
-async function collectHermesBootstrapLogs(ctx: {
+type ComposeLogContext = {
   root: string;
   runtime: Awaited<ReturnType<typeof getContainerRuntime>>;
   env: NodeJS.ProcessEnv;
   projectArgs: string[];
-}): Promise<string> {
+};
+
+async function collectHermesBootstrapLogs(ctx: ComposeLogContext): Promise<string> {
+  return collectServiceLogTail(ctx, 'hermes-api-bootstrap', 120);
+}
+
+/** The last `lines` log lines of one Compose service, at most 2,000 characters. */
+async function collectServiceLogTail(ctx: ComposeLogContext, service: string, lines: number): Promise<string> {
   const { stdout, stderr } = await runCompose(
     ctx.runtime,
     [
@@ -603,9 +623,10 @@ async function collectHermesBootstrapLogs(ctx: {
       ...(await boundaryComposeProfileArgs()),
       'logs',
       '--no-color',
+      '--no-log-prefix',
       '--tail',
-      '120',
-      'hermes-api-bootstrap',
+      String(lines),
+      service,
     ],
     { cwd: ctx.root, timeout: 30_000, env: ctx.env }
   );
@@ -909,17 +930,9 @@ export async function findLiveForeignProjects(): Promise<{ root: string; project
   }
 }
 
-/**
- * Boundary's Compose profiles, plus `calendar` while a CalDAV calendar is connected so caldav-mcp
- * starts and stops with the rest of the stack, and the installed add-ons' profiles. The Mac account
- * doesn't use caldav-mcp
- * (docs/calendar-ux-study/spec.md).
- */
+/** COMPOSE_PROFILES for Boundary's compose calls: `boundaryComposeProfileList`, comma-joined. */
 export async function boundaryComposeProfilesCsv(): Promise<string> {
-  const profiles: string[] = [...BOUNDARY_ASSISTANT_COMPOSE_PROFILES];
-  if (hasCalDavAccounts()) profiles.push(CALENDAR_COMPOSE_PROFILE);
-  profiles.push(...(await addonComposeProfiles()));
-  return profiles.join(',');
+  return boundaryComposeProfileList(await addonComposeProfiles()).join(',');
 }
 
 /** The Mac's IANA zone, e.g. `America/Los_Angeles`; UTC when it can't be read. */

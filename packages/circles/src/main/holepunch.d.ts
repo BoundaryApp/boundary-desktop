@@ -93,11 +93,28 @@ declare module 'hyperswarm' {
     readonly publicKey: Buffer;
   }
 
+  /** Connection counters since the swarm started (hyperswarm 4.17.2 index.js:69-83). */
+  export interface SwarmStats {
+    readonly connects: {
+      readonly client: { readonly opened: number; readonly closed: number; readonly attempted: number };
+      readonly server: { readonly opened: number; readonly closed: number };
+    };
+  }
+
   export default class Hyperswarm extends EventEmitter {
     constructor(opts?: { bootstrap?: string[]; keyPair?: { publicKey: Buffer; secretKey: Buffer } });
     readonly connections: Set<SecretStream>;
     readonly dht: DhtState;
+    readonly stats: SwarmStats;
+    /** Peers passed to `joinPeer` and not yet to `leavePeer`. */
+    readonly explicitPeers: Set<PeerInfo>;
     join(topic: Buffer, opts?: { server?: boolean; client?: boolean }): PeerDiscovery;
+    /** The topics joined, one discovery each. */
+    topics(): IterableIterator<PeerDiscovery>;
+    /** Keeps dialling this device as the client, up to five failed attempts (index.js:285-296). */
+    joinPeer(publicKey: Buffer): void;
+    /** Stops dialling it, and forgets its attempts unless a dial or retry is pending (index.js:560-568). */
+    leavePeer(publicKey: Buffer): void;
     flush(): Promise<void>;
     leave(topic: Buffer): Promise<void>;
     destroy(): Promise<void>;

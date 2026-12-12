@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeDeps } from './addonInstallerFakes';
+import { runExclusive } from '../addonLock';
 
 vi.mock('../../assistant/AssistantStackService', async () => (await import('./addonInstallerFakes')).assistantStackServiceMock());
 vi.mock('../../assistant/AssistantStackStore', async () => (await import('./addonInstallerFakes')).storeMock());
@@ -15,7 +16,6 @@ import {
   getAddonInstaller,
   readOwnerName,
   routeAddonInstaller,
-  runExclusive,
   type AddonInstaller,
   type AddonInstallSnapshot,
   type AddonInstallerDeps,
@@ -217,5 +217,33 @@ describe('routeAddonInstaller', () => {
     await expect(routed.restart('email')).rejects.toThrow('Nothing is waiting for a restart.');
     email.emit({ id: 'email', kind: 'install', steps: [], done: true });
     expect(routed.snapshot()?.id).toBe('email');
+  });
+
+  it('passes failAt to Twenty’s installer only', async () => {
+    const compose = fakeRunner();
+    const actual = fakeRunner();
+    const args: Record<string, unknown[]> = { compose: [], actual: [] };
+    compose.runner.install = (async (...a: unknown[]) => {
+      args.compose!.push(a);
+    }) as typeof compose.runner.install;
+    compose.runner.remove = (async (...a: unknown[]) => {
+      args.compose!.push(a);
+    }) as typeof compose.runner.remove;
+    actual.runner.install = (async (...a: unknown[]) => {
+      args.actual!.push(a);
+    }) as typeof actual.runner.install;
+    actual.runner.remove = (async (...a: unknown[]) => {
+      args.actual!.push(a);
+    }) as typeof actual.runner.remove;
+    const routed = routeAddonInstaller(compose.runner as unknown as AddonInstaller, actual.runner as unknown as ActualInstaller);
+    await routed.install('twenty', { failAt: 'setup' });
+    await routed.remove('twenty', { deleteImages: false, failAt: 'delete-data' });
+    await routed.install('actual', { failAt: 'setup' });
+    await routed.remove('actual', { deleteImages: false, failAt: 'delete-data' });
+    expect(args.compose).toEqual([
+      ['twenty', { failAt: 'setup' }],
+      ['twenty', { deleteImages: false, failAt: 'delete-data' }],
+    ]);
+    expect(args.actual).toEqual([[{ access: undefined, remote: undefined }], [{ deleteImages: false }]]);
   });
 });

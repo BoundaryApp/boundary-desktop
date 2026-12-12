@@ -1,9 +1,13 @@
 import { noteTurnGated } from './hermesTurnWaiter';
+import { allowBoundaryBrowserRelaunch } from '../../hostBridge/hostBridgeService';
+import { getHostCallAttribution, getHostChanges } from '../../hostBridge/hostChangeServices';
+import { writeFileAttributionCommand } from '../../hostBridge/hostCallAttribution';
+import { hostRunArgsOf } from '../../../../shared/hostRunLabel';
 import { createHash, randomUUID } from 'node:crypto';
 import type { WebContents } from 'electron';
 import type {
   HermesChatBreakdownResult,
-  AgentProfile,
+  HermesChatToolsResult,
   HermesChatCancelPayload,
   HermesChatCreateThreadResult,
   HermesChatBranchInfo,
@@ -26,10 +30,13 @@ import type {
   HermesOpenAgentDmResult,
   HermesChatUsageSnapshot,
   HermesNoReply,
-  ResolvedSessionInference,
 } from '../../../../shared/types/hermesChat';
+import { TOOLS_OFF_TURN_CONTEXT } from '../../../../shared/toolsSwitch';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
+import type { ResolvedSessionInference } from '../../../../shared/types/inference';
 import type { MessageCompletePayload } from './vendor/gateway-contract.generated';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesChat';
+import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import type { IpcResult } from '../../../../shared/ipc/result';
 import { BOUNDARY_SESSION_SOURCE, getHermesGatewaySession } from './hermesGatewaySession';
 import { isWritingVoiceCalibrationSession } from '../writingVoices/writingVoiceStore';
@@ -43,6 +50,7 @@ import { mapUsageSnapshot } from './hermesUsageMap';
 import { ensureHermesWebuiSyncToInsights } from './hermesWebuiSync';
 import {
   abortTurn,
+  type ChatTurn,
   beginRunningTurn,
   endRunningTurn,
   markEnded,
@@ -58,7 +66,7 @@ import {
   type TurnSlot,
 } from './workloadScheduler';
 import { localTurnServer } from './workloadLimits';
-import { onToolComplete, toolPayload } from './hermesToolReactions';
+import { OpenToolCalls, onToolComplete, toolPayload } from './hermesToolReactions';
 import {
   applyConversationFolder,
   conversationProjectId,
@@ -72,17 +80,18 @@ import {
   mergeHermesThreadLists,
   webuiOnlySessionIds,
 } from './hermesWebuiSessions';
+import { annotateThreadsWithAgents, readAgentSoul, resolveProfileForAgent } from './hermesAgents';
 import {
-  annotateThreadsWithAgents,
+  chatIdsFor,
   conversationKindFor,
+  distinctIds,
   DM_HISTORY_BUDGET,
   historyBudgetFor,
-  durableSessionId,
-  readAgentSoul,
-  resolveProfileForAgent,
-} from './hermesAgents';
+  storedIdFor,
+} from './hermesSessionIds';
 import {
   appendChannelPost,
+  recordSessionToolCrossings,
   appendSessionSpeaker,
   consumeUnconsumedPosted,
   listChannelPosts,
@@ -133,6 +142,7 @@ import {
   ensureResolvedInferenceReady,
   noteFallbackServed,
   noteTurnEnded,
+  noteWordsCrossing,
   noteTurnStarted,
   setSessionInferenceOverride,
 } from './sessionInference';
@@ -164,6 +174,7 @@ import { persistDebugLog } from '../../../persistDebugLog';
 import { CLIENT_CONTEXT_MAX_CHARS } from '../../../../shared/assistantStackConstants';
 import { logPostWithoutTurn, logTurnGate, startTurnLog, turnOutcome, type TurnLogFields } from './hermesTurnLog';
 import { errorText } from '../../../../shared/utils/errorText';
+import type { TurnToolCall } from '../../../../shared/boundaryCrossings';
 
 const CONTINUE_UNSUPPORTED_MESSAGE =
   'Continue needs the local assistant stack, and is not available in channels.';
@@ -182,7 +193,7 @@ const unlistedNewChats = new Map<string, HermesChatThreadSummary>();
 /** The chat moved to another session, so its old stored id must not stay listed. */
 function dropUnlistedChat(sessionId: string): void {
   unlistedNewChats.delete(sessionId);
-  unlistedNewChats.delete(durableSessionId(sessionId));
+  unlistedNewChats.delete(storedIdFor(sessionId));
 }
 
 function withUnlistedNewChats(
@@ -334,6 +345,52 @@ const TURN_QUIET_CHECK_FAILURES = 2;
 const CONTEXT_TURN_RUNNING = 4082;
 /** The stack refused client context as invalid (CR 0010 R1). */
 const CONTEXT_INVALID = 4080;
+/** `prompt.submit` on a cron session (stack v0.3.19 overlay `cron_gated_sessions.py`, CR 0033 R2). */
+const CRON_READ_ONLY = 4087;
+
+export const CRON_READ_ONLY_ERROR =
+  'A scheduled job wrote this chat, so it can’t take replies. Start a new chat to follow up.';
+
+/**
+ * Hermes refused a typed turn because the session is a cron job's. Matched on the code, or on
+ * the `error_surface` code Hermes's own refusal carries, so a renumbered overlay still matches.
+ */
+export function isCronReadOnlyError(err: unknown): boolean {
+  if ((err as { code?: unknown })?.code === CRON_READ_ONLY) return true;
+  const data = (err as { data?: unknown })?.data;
+  const surface = data && typeof data === 'object' ? (data as { error_surface?: unknown }).error_surface : null;
+  return Boolean(surface) && (surface as { code?: unknown }).code === 'cron_session_read_only';
+}
+
+/**
+ * Feeds a `host_run` or `write_file` tool.start to the change ledger's attribution (Hermes sends
+ * no chat id with the bridge call; CR 0054 R2). Keys: the stored session id and the turn's request id.
+ */
+function noteHostCallStart(storedId: string, turnKey: string, name: string, args: Record<string, unknown> | undefined): void {
+  const run = hostRunArgsOf(name, args);
+  if (run) {
+    getHostCallAttribution().noteStart(storedId, turnKey, run, Date.now());
+  } else if (name === 'mcp__boundary__write_file' && typeof args?.suggested_name === 'string') {
+    getHostCallAttribution().noteStart(storedId, turnKey, { command: writeFileAttributionCommand(args.suggested_name) }, Date.now());
+  }
+}
+
+/** What an Undo put back, told to the agent once: kept until the prompt carrying it is accepted. */
+function peekHostRestoredNote(storedId: string): string | null {
+  return getHostChanges().peekRestoredNote(storedId);
+}
+
+/** Turn context parts joined with a blank line, in order, skipping empty ones. */
+function joinContextParts(...parts: Array<string | null | undefined>): string | undefined {
+  const text = parts.filter((p): p is string => !!p).join('\n\n');
+  return text || undefined;
+}
+
+/** A turn's context with the Tools switch's note above it when the switch is off. */
+export function withToolsSwitch(context: string | undefined, toolsEnabled: boolean): string | undefined {
+  if (toolsEnabled) return context;
+  return context ? `${TOOLS_OFF_TURN_CONTEXT}\n\n${context}` : TOOLS_OFF_TURN_CONTEXT;
+}
 
 async function runJsonRpcTurn(
   sender: WebContents,
@@ -368,6 +425,8 @@ async function runJsonRpcTurn(
     context?: string;
     /** What the turn's debug-log lines say about it. */
     log?: TurnLogFields;
+    /** A turn in a single chat, not a room wake: it carries Undo's restored-files note. */
+    chatTurn?: boolean;
   }
 ): Promise<{ assistantText: string; noReply?: HermesNoReply; submitted: boolean }> {
   const gateway = getHermesGatewaySession();
@@ -389,6 +448,12 @@ async function runJsonRpcTurn(
   let ended = false;
   let visibleTokens = 0;
   let toolTurn = 0;
+  // For the skill-write card: what this turn ran before a write, and each call's start args.
+  const turnToolNames: string[] = [];
+  const toolStartArgs = new Map<string, Record<string, unknown>>();
+  const openTools = new OpenToolCalls();
+  // What this turn's tools sent out, kept as kinds, hosts and counts (boundary zones decision 10).
+  const crossingCalls: TurnToolCall[] = [];
   let maxTurns: number | null = null;
   const startedAt = Date.now();
   let firstEventAt: number | null = null;
@@ -423,12 +488,6 @@ async function runJsonRpcTurn(
     /* optional: keep the plain quiet window */
   }
 
-  try {
-    await gateway.applyToolsEnabled(sessionId, toolsEnabled);
-  } catch {
-    /* optional */
-  }
-
   const recoveryField = () => {
     if (!recovery) return {};
     const { until, ...rung } = recovery;
@@ -442,6 +501,11 @@ async function runJsonRpcTurn(
   const endOnce = (finishReason?: string, complete?: MessageCompletePayload) => {
     if (ended) return;
     ended = true;
+    try {
+      recordSessionToolCrossings(sessionId, crossingCalls, new Date());
+    } catch {
+      /* a store write failing must not stop the turn's end */
+    }
     if (visibleTokens === 0) {
       noReply = noReplyFor(finishReason, complete, signal);
     }
@@ -673,6 +737,11 @@ async function runJsonRpcTurn(
     markFirstEvent();
     toolTurn += 1;
     const tool = toolPayload(event.payload, toolTurn);
+    turnToolNames.push(tool.name);
+    crossingCalls.push({ name: tool.name, args: tool.args });
+    openTools.start(tool);
+    if (tool.args) toolStartArgs.set(tool.toolId, tool.args);
+    noteHostCallStart(gateway.storedSessionId(sessionId), requestId, tool.name, tool.args);
     phase('tool', { toolName: tool.name, toolTurn, usage: latestUsage });
     sendTool(sender, {
       requestId,
@@ -701,7 +770,7 @@ async function runJsonRpcTurn(
   });
 
   onTurnEvent('tool.complete', live, (event) => {
-    const tool = toolPayload(event.payload, toolTurn);
+    const tool = { ...toolPayload(event.payload, toolTurn), toolId: openTools.complete(event.payload, `tool-${toolTurn}`) };
     sendTool(sender, {
       requestId,
       sessionId,
@@ -716,7 +785,15 @@ async function runJsonRpcTurn(
       durationSec: tool.durationSec,
       paths: tool.paths,
     });
-    onToolComplete({ sender, requestId, sessionId, tool });
+    onToolComplete({
+      sender,
+      requestId,
+      sessionId,
+      profile,
+      turnToolNames: [...turnToolNames],
+      startArgs: toolStartArgs.get(tool.toolId),
+      tool,
+    });
   });
 
   const onAbort = () => {
@@ -745,7 +822,9 @@ async function runJsonRpcTurn(
       ...(opts?.displayKind ? { displayKind: opts.displayKind } : {}),
       ...(opts?.queued ? { queued: true } : {}),
     };
-    const context = opts?.context;
+    const storedId = gateway.storedSessionId(sessionId);
+    const restoredNote = opts?.chatTurn ? peekHostRestoredNote(storedId) : null;
+    const context = joinContextParts(withToolsSwitch(opts?.context, toolsEnabled), restoredNote);
     let submitted: { status: string | null };
     if (context) {
       try {
@@ -758,6 +837,8 @@ async function runJsonRpcTurn(
     } else {
       submitted = await gateway.submitPrompt(sessionId, userText, submitOpts);
     }
+    // Never rejects; the save finishes in the background.
+    if (restoredNote) void getHostChanges().consumeRestoredNote(storedId, restoredNote);
     // Ran at once (the session was idle): nothing ahead of this turn to wait out.
     if (waitingForDrain && submitted.status !== 'queued') waitingForDrain = false;
     if (opts?.queued) turnLog.note('queued submit', { status: submitted.status });
@@ -891,7 +972,12 @@ async function runChannelWakeTurns(
       memberName: display,
       chipVoiceId: voices.chipVoiceId,
       keptVoiceId: voices.keptVoiceId,
-      budget: CLIENT_CONTEXT_MAX_CHARS - base.length - 2,
+      // runJsonRpcTurn puts the Tools switch's note above the context when the switch is off.
+      budget:
+        CLIENT_CONTEXT_MAX_CHARS -
+        base.length -
+        2 -
+        (toolsEnabled ? 0 : TOOLS_OFF_TURN_CONTEXT.length + 2),
     });
     const context = voice.text ? `${base}\n\n${voice.text}` : base;
     voiceNames.push(voice.voiceName);
@@ -1164,7 +1250,7 @@ export async function branchHermesChat(
       seededCount: seed.length,
       branchedAt: new Date().toISOString(),
     };
-    for (const key of new Set([id, runtimeId])) {
+    for (const key of distinctIds([id, runtimeId])) {
       setSessionAgentSlug(key, agentSlug);
       copySessionInference(payload.parentSessionId, key);
       setSessionBranch(key, branch);
@@ -1188,7 +1274,7 @@ export async function branchHermesChat(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Could not create the branch.',
+      error: errorText(err, 'Could not create the branch.'),
     };
   }
 }
@@ -1204,7 +1290,7 @@ export function claimNewSession(
   replacing?: string
 ): HermesConversationKind {
   // Its stored id is what lists and the DM pointer use; record the agent under it too.
-  const stored = durableSessionId(sessionId);
+  const stored = storedIdFor(sessionId);
   if (stored !== sessionId) setSessionAgentSlug(stored, agentSlug);
   if (willClaimDm(agentSlug, replacing)) {
     setStandingDmSessionId(agentSlug, stored);
@@ -1216,7 +1302,7 @@ export function claimNewSession(
 function willClaimDm(agentSlug: string, replacing?: string): boolean {
   if (agentSlug === BUILTIN_ASSISTANT_SLUG) return false;
   const standing = getStandingDmSessionId(agentSlug);
-  return !standing || (!!replacing && (standing === replacing || standing === durableSessionId(replacing)));
+  return !standing || (!!replacing && (standing === replacing || standing === storedIdFor(replacing)));
 }
 
 /** Session options for a send that starts an agent's session: a DM gets its history budget. */
@@ -1244,8 +1330,8 @@ export async function createHermesChat(
     // 'New chat' is only a placeholder: Hermes titles the chat from its first turn, and
     // refuses a title another session already holds.
     const runtimeId = await gateway.createSessionWithSeed({ profile: null });
-    const id = durableSessionId(runtimeId);
-    for (const key of new Set([id, runtimeId])) setSessionAgentSlug(key, agentSlug);
+    const id = storedIdFor(runtimeId);
+    for (const key of distinctIds([id, runtimeId])) setSessionAgentSlug(key, agentSlug);
     setConversationProjectId([id, runtimeId], projectId);
     const now = new Date().toISOString();
     const thread: HermesChatThreadSummary = {
@@ -1304,7 +1390,7 @@ export async function openAgentDm(
     const newest = await newestAgentConversation(agentSlug, standing);
     if (newest) {
       setSessionAgentSlug(newest.id, agentSlug);
-      setStandingDmSessionId(agentSlug, durableSessionId(newest.id));
+      setStandingDmSessionId(agentSlug, storedIdFor(newest.id));
       const thread: HermesChatThreadSummary = { ...newest, agentSlug, kind: 'dm' };
       rememberThread(thread);
       return { success: true, created: false, thread };
@@ -1380,7 +1466,7 @@ function isSessionNotFound(err: unknown): boolean {
 
 /** Carries what Boundary keeps about a session over to the runtime id it resumed as. */
 function moveToResumedSession(fromId: string, toId: string, agentSlug: string): void {
-  if (durableSessionId(fromId) !== durableSessionId(toId)) dropUnlistedChat(fromId);
+  if (storedIdFor(fromId) !== storedIdFor(toId)) dropUnlistedChat(fromId);
   const prev = localThreads.get(fromId);
   if (prev) {
     localThreads.delete(fromId);
@@ -1497,9 +1583,7 @@ function finishChannelHistory(
   const room = resolveChannel(sessionId) ?? resolveChannel(runtimeId);
   if (room && runtimeId) setSessionChannelId(runtimeId, room.id);
   const roomKey = room?.sessionId;
-  const ids = [...new Set([roomKey, sessionId, runtimeId])].filter(
-    (id): id is string => Boolean(id)
-  );
+  const ids = distinctIds([roomKey, sessionId, runtimeId]);
   const seen = new Set<string>();
   const posts = ids.flatMap((id) => listChannelPosts(id)).filter((post) => {
     if (seen.has(post.id)) return false;
@@ -1542,6 +1626,16 @@ export async function getHermesChatHistory(
   };
   const branch = getSessionBranch(result.sessionId ?? sessionId) ?? getSessionBranch(sessionId);
   return branch ? { ...result, branch } : result;
+}
+
+/**
+ * The agent profile a chat's turns run in: a room's run in the default profile (null), an
+ * agent's chat in that agent's.
+ */
+export function chatProfile(sessionId: string): string | null {
+  const storedId = getHermesGatewaySession().storedSessionId(sessionId);
+  if (resolveChannel(storedId) || resolveChannel(sessionId)) return null;
+  return resolveProfileForAgent(getSessionAgentSlug(storedId) ?? getSessionAgentSlug(sessionId));
 }
 
 /**
@@ -1639,6 +1733,15 @@ async function readHermesChatHistory(sessionId: string): Promise<HermesChatHisto
   }
 }
 
+/** The tools Hermes offers a chat; see HermesGatewaySession.listChatTools. */
+export async function listHermesChatTools(sessionId: string | null): Promise<HermesChatToolsResult> {
+  try {
+    return { success: true, tools: await getHermesGatewaySession().listChatTools(sessionId) };
+  } catch (err) {
+    return { success: false, tools: [], error: errorText(err) };
+  }
+}
+
 export async function getHermesChatContextBreakdown(
   sessionId: string
 ): Promise<HermesChatBreakdownResult> {
@@ -1662,8 +1765,8 @@ function lastUserText(payload: HermesChatStartPayload): string {
 function failedSendVoice(payload: HermesChatStartPayload, sessionId: string | undefined): string | null {
   const text = lastUserText(payload);
   if (!text) return null;
-  for (const id of new Set([payload.sessionId, sessionId])) {
-    const voiceId = id ? getFailedTurnWritingVoice(id, text) : null;
+  for (const id of distinctIds([payload.sessionId, sessionId])) {
+    const voiceId = getFailedTurnWritingVoice(id, text);
     if (voiceId) return voiceId;
   }
   return null;
@@ -1746,6 +1849,8 @@ export async function startHermesChatStream(
   sender: WebContents,
   payload: HermesChatStartPayload
 ): Promise<HermesChatStartResult> {
+  // A message from the person: the agent may start Boundary's Chrome again if they quit it.
+  allowBoundaryBrowserRelaunch();
   const result = await startChatTurn(sender, payload);
   if (result.success || result.errorCode?.startsWith('rewind-')) return withStoredId(result);
   const noReply: HermesNoReply = { reason: 'unreachable', ...(result.error ? { error: result.error } : {}) };
@@ -1756,7 +1861,7 @@ export async function startHermesChatStream(
 /** The screen opens a chat under its runtime id and finds its row by the stored id. */
 function withStoredId(result: HermesChatStartResult): HermesChatStartResult {
   return result.sessionId
-    ? { ...result, storedSessionId: durableSessionId(result.sessionId) }
+    ? { ...result, storedSessionId: storedIdFor(result.sessionId) }
     : result;
 }
 
@@ -1764,84 +1869,107 @@ function withStoredId(result: HermesChatStartResult): HermesChatStartResult {
  * Resolves the session, returns immediately with it, then
  * streams in the background.
  */
-async function startChatTurn(
-  sender: WebContents,
-  payload: HermesChatStartPayload
-): Promise<HermesChatStartResult> {
-  const requestId = payload.requestId ?? randomUUID();
-  // When the send reached main: it bounds the pool turn before it, even if it never gets a reply.
-  const sentAt = Date.now();
-  const toolsEnabled = payload.toolsEnabled !== false;
-
-  // Held from now, so Stop finds it while the chat is still being resolved.
-  const chatTurn = openTurn(requestId, [payload.sessionId]);
-  const { controller } = chatTurn;
-
-  // Continue sends Boundary's hidden instruction rather than the user's last turn.
-  const continuing = payload.continue === true;
-  const userText = continuing ? CONTINUE_PROMPT : lastUserText(payload);
-  if (!userText) {
-    endRunningTurn(requestId, chatTurn);
-    return { success: false, requestId, error: 'Empty message' };
+/**
+ * After a send's turn task, whatever its outcome: free its model-server slot, stop listing it,
+ * end its inference window and note what served it, then record the reply's writing voices.
+ */
+function finishTurn(turn: {
+  requestId: string;
+  chatTurn: ChatTurn;
+  slot: TurnSlot | null;
+  /** Stopped while waiting for its model server, so no turn ran. */
+  withdrawn: boolean;
+  endWindowUnrun: () => void;
+  sessionId: string | undefined;
+  windowSessionId: string | null;
+  sentAt: number;
+  turnStartedAt: number;
+  replied: boolean;
+  writingVoiceName: string | undefined;
+  /** The chip's voice when it was sent as this message's context. */
+  chipVoiceId: string | null;
+  roomVoiceNotes: { startedAt: number; names: Array<string | null> } | null;
+}): void {
+  const { requestId, chatTurn, slot, sessionId, windowSessionId, sentAt, turnStartedAt, replied } = turn;
+  heldTurnTasks.delete(requestId);
+  if (slot?.kind === 'admitted') slot.release();
+  endRunningTurn(requestId, chatTurn);
+  if (turn.withdrawn) {
+    // No turn ran, so its window ends at its start, as a refused send's does.
+    turn.endWindowUnrun();
+    return;
   }
-  if (continuing && (!payload.sessionId || resolveChannel(payload.sessionId))) {
-    endRunningTurn(requestId, chatTurn);
-    return { success: false, requestId, error: CONTINUE_UNSUPPORTED_MESSAGE };
+  if (sessionId) noteFallbackServed(sessionId, turnStartedAt, replied, windowSessionId ? sentAt : null);
+  if (sessionId) {
+    const ids = chatTurn.sessionIds;
+    // What left the chat (boundary zones decision 10); its own refresh, since the local check waits.
+    void noteWordsCrossing(sessionId, turnStartedAt)
+      .then((added) => {
+        if (added) broadcastInferenceNoted(ids);
+      })
+      .catch((): void => undefined);
   }
+  if (windowSessionId) {
+    const ids = distinctIds([sessionId, windowSessionId]);
+    noteTurnEnded(ids, sentAt, chatTurn.endedAt ?? Date.now());
+  }
+  // After the record is written and the window ended, so a refresh it prompts finds both.
+  if (sessionId) broadcastInferenceNoted(chatTurn.sessionIds);
+  // After the turn has ended, so a voiced reply never holds up the next send.
+  if (sessionId && replied && turn.writingVoiceName) {
+    void recordReplyWritingVoice(sessionId, turn.writingVoiceName, turnStartedAt, turn.chipVoiceId).catch(
+      (): boolean => false
+    );
+  }
+  const roomVoiceNotes = turn.roomVoiceNotes;
+  if (sessionId && roomVoiceNotes?.names.some(Boolean)) {
+    void recordRoomReplyWritingVoices(sessionId, roomVoiceNotes.startedAt, roomVoiceNotes.names).catch(
+      (): number => 0
+    );
+  }
+}
 
+/** The chat's session and writing voice once a send has reached main. */
+type ResolvedSend =
+  | {
+      ok: true;
+      sessionId: string;
+      sessionVoice: Awaited<ReturnType<typeof resolveSessionWritingVoice>> | null;
+      voice: { context?: string };
+    }
+  /** `sessionId` is the id the chat had reached when resolving failed. */
+  | { ok: false; sessionId: string | undefined; error: unknown };
+
+/**
+ * Find or make the session a send runs in: a new chat's first session, a placeholder DM's
+ * real one, or the resumed session (a room's repaired session, a WebUI-only chat seeded into
+ * a new one, a DM or failed chat Hermes never stored replaced by a new one). Also resolves
+ * the session's writing voice, which a new or seeded session is created with.
+ */
+async function resolveSendSession(ctx: {
+  payload: HermesChatStartPayload;
+  agentSlug: string;
+  profile: string | null;
+  channel: ChannelRecord | null;
+}): Promise<ResolvedSend> {
+  const { payload, agentSlug, profile, channel } = ctx;
   let sessionId = payload.sessionId;
-  const agentSlug =
-    payload.agentSlug?.trim() ||
-    (sessionId ? getSessionAgentSlug(sessionId) : null) ||
-    BUILTIN_ASSISTANT_SLUG;
-  const profile = resolveProfileForAgent(agentSlug);
-  const channelEarly = resolveChannel(sessionId);
-  const channelMembers = channelEarly
-    ? listStoredAgents().filter((a) => channelEarly.memberSlugs.includes(a.slug))
-    : [];
-  const wakeSlugs = channelEarly ? parseMemberMentions(userText, channelMembers) : [];
-
-  // A room post that wakes nobody runs no turn.
-  if (channelEarly && sessionId && wakeSlugs.length === 0) {
-    appendChannelPost(channelEarly.sessionId, { content: userText, delivery: 'posted' });
-    touchChannelUpdatedAt(channelEarly);
-    logPostWithoutTurn(requestId, sessionId);
-    endRunningTurn(requestId, chatTurn);
-    return {
-      success: true,
-      requestId,
-      sessionId,
-      posted: true,
-    };
-  }
-
-  // The id the turn's window was opened under, once it is.
-  let windowSessionId: string | null = null;
-  // A send that returns before its turn runs ends its window at its start, then tells the chip.
-  const endWindowUnrun = (): void => {
-    if (!windowSessionId) return;
-    const ids = [...new Set([payload.sessionId, sessionId, windowSessionId].filter((id): id is string => Boolean(id)))];
-    noteTurnEnded(ids, sentAt, sentAt);
-    broadcastInferenceNoted(ids);
-  };
-
   try {
     const gateway = getHermesGatewaySession();
-    await gateway.ensureConnected();
     // The agent's writing voices as session context (ADR 0056 §7). Rooms share one session
     // across agents, so they get none here; null clears what an earlier send set.
     // A chat's kept voice replaces the agent's (§6); a new chat brings it in the payload.
     // Kept voices live under the stored id, which outlasts a stack restart; one still under
     // a runtime id moves there first.
     let keptVoiceId: string | null = null;
-    if (!channelEarly && sessionId) {
+    if (!channel && sessionId) {
       const storedId = gateway.storedSessionId(sessionId);
       moveSessionWritingVoice(sessionId, storedId);
       keptVoiceId = getSessionWritingVoice(storedId);
-    } else if (!channelEarly) {
+    } else if (!channel) {
       keptVoiceId = payload.keptWritingVoiceId ?? null;
     }
-    const sessionVoice = channelEarly ? null : await resolveSessionWritingVoice(agentSlug, { keptVoiceId });
+    const sessionVoice = channel ? null : await resolveSessionWritingVoice(agentSlug, { keptVoiceId });
     const voice = sessionVoice ? { context: sessionVoice.text } : {};
 
     if (!sessionId) {
@@ -1963,6 +2091,98 @@ async function startChatTurn(
       }
     }
 
+    return { ok: true, sessionId, sessionVoice, voice };
+  } catch (error) {
+    return { ok: false, sessionId, error };
+  }
+}
+
+async function startChatTurn(
+  sender: WebContents,
+  payload: HermesChatStartPayload
+): Promise<HermesChatStartResult> {
+  const requestId = payload.requestId ?? randomUUID();
+  // When the send reached main: it bounds the pool turn before it, even if it never gets a reply.
+  const sentAt = Date.now();
+  const toolsEnabled = payload.toolsEnabled !== false;
+
+  // Held from now, so Stop finds it while the chat is still being resolved.
+  const chatTurn = openTurn(requestId, [payload.sessionId]);
+  const { controller } = chatTurn;
+
+  // Continue sends Boundary's hidden instruction rather than the user's last turn.
+  const continuing = payload.continue === true;
+  const userText = continuing ? CONTINUE_PROMPT : lastUserText(payload);
+  if (!userText) {
+    endRunningTurn(requestId, chatTurn);
+    return { success: false, requestId, error: 'Empty message' };
+  }
+  if (continuing && (!payload.sessionId || resolveChannel(payload.sessionId))) {
+    endRunningTurn(requestId, chatTurn);
+    return { success: false, requestId, error: CONTINUE_UNSUPPORTED_MESSAGE };
+  }
+
+  let sessionId = payload.sessionId;
+  const agentSlug =
+    payload.agentSlug?.trim() ||
+    (sessionId ? getSessionAgentSlug(sessionId) : null) ||
+    BUILTIN_ASSISTANT_SLUG;
+  const profile = resolveProfileForAgent(agentSlug);
+  const channelEarly = resolveChannel(sessionId);
+  const channelMembers = channelEarly
+    ? listStoredAgents().filter((a) => channelEarly.memberSlugs.includes(a.slug))
+    : [];
+  const wakeSlugs = channelEarly ? parseMemberMentions(userText, channelMembers) : [];
+
+  // A room post that wakes nobody runs no turn.
+  if (channelEarly && sessionId && wakeSlugs.length === 0) {
+    appendChannelPost(channelEarly.sessionId, { content: userText, delivery: 'posted' });
+    touchChannelUpdatedAt(channelEarly);
+    logPostWithoutTurn(requestId, sessionId);
+    endRunningTurn(requestId, chatTurn);
+    return {
+      success: true,
+      requestId,
+      sessionId,
+      posted: true,
+    };
+  }
+
+  // The id the turn's window was opened under, once it is.
+  let windowSessionId: string | null = null;
+  // A send that returns before its turn runs ends its window at its start, then tells the chip.
+  const endWindowUnrun = (): void => {
+    if (!windowSessionId) return;
+    const ids = distinctIds([payload.sessionId, sessionId, windowSessionId]);
+    noteTurnEnded(ids, sentAt, sentAt);
+    broadcastInferenceNoted(ids);
+  };
+  // The gateway can't be reached, or the chat's session couldn't be resolved: no turn runs.
+  const failSend = (err: unknown): HermesChatStartResult => {
+    endRunningTurn(requestId, chatTurn);
+    endWindowUnrun();
+    return {
+      success: false,
+      requestId,
+      sessionId,
+      errorCode: 'gateway-unreachable',
+      error: channelEarly
+        ? 'Channel wake needs the local assistant stack.'
+        : unreachableError(agentSlug, err),
+    };
+  };
+
+  try {
+    const gateway = getHermesGatewaySession();
+    await gateway.ensureConnected();
+    const resolvedSend = await resolveSendSession({ payload, agentSlug, profile, channel: channelEarly });
+    if (resolvedSend.ok === false) {
+      sessionId = resolvedSend.sessionId;
+      return failSend(resolvedSend.error);
+    }
+    sessionId = resolvedSend.sessionId;
+    const { sessionVoice, voice } = resolvedSend;
+
     // The room was found from the id the renderer sent, before any resume swapped it.
     const channel = resolveChannel(sessionId) ?? channelEarly;
     const isChannel = Boolean(channel);
@@ -2009,8 +2229,7 @@ async function startChatTurn(
 
     // A turn runs in its own project's folder.
     await applyConversationFolder(sessionId, [payload.sessionId, channel?.sessionId]);
-    const turnSessionIds = [payload.sessionId, sessionId, sessionId ? durableSessionId(sessionId) : null];
-    chatTurn.sessionIds = [...new Set(turnSessionIds.filter((id): id is string => Boolean(id)))];
+    chatTurn.sessionIds = distinctIds([payload.sessionId, ...chatIdsFor(sessionId)]);
     const turnStartedAt = Date.now();
     let replied = false;
     let roomVoiceNotes: { startedAt: number; names: Array<string | null> } | null = null;
@@ -2028,7 +2247,7 @@ async function startChatTurn(
       !isChannel && !continuing && chipVoiceId ? await writingVoiceTurnContext(chipVoiceId) : null;
     const writingVoiceName = messageVoice?.voiceName ?? sessionVoice?.voiceName ?? undefined;
     const turnVoiceLog = messageVoice?.log ?? sessionVoice?.log ?? null;
-    beginRunningTurn(requestId, turnSessionIds, isChannel ? null : agentSlug);
+    beginRunningTurn(requestId, chatTurn.sessionIds, isChannel ? null : agentSlug);
     // Set once the turn waits for its local model server and is stopped there (Phase 1a).
     let withdrawn = false;
     let slot: TurnSlot | null = null;
@@ -2113,6 +2332,7 @@ async function startChatTurn(
             profile,
             agentSlug,
             emitEnd: true,
+            chatTurn: true,
             truncate,
             ...(continuing ? { displayKind: 'hidden' as const } : {}),
             ...(payload.queued === true && !continuing && !truncate ? { queued: true } : {}),
@@ -2137,62 +2357,42 @@ async function startChatTurn(
         }
       } catch (err) {
         if (controller.signal.aborted) return;
+        if (isCronReadOnlyError(err)) {
+          // Nothing was stored, and a retry would be refused again, so no failed send is kept.
+          persistDebugLog('chat-turn', 'cron session read-only', { requestId });
+          send(sender, 'hermes-chat:error', { requestId, error: CRON_READ_ONLY_ERROR });
+          return;
+        }
         // A refused rewind has its own message; a room's or Continue's error is Hermes's own.
         const error = payload.rewind
           ? describeRewindError(err)
           : isChannel || continuing
-            ? err instanceof Error
-              ? err.message
-              : String(err)
+            ? errorText(err)
             : unreachableError(agentSlug, err);
         await keepFailedSend(payload, sessionId, { reason: 'unreachable', error });
         send(sender, 'hermes-chat:error', { requestId, error });
       } finally {
-        heldTurnTasks.delete(requestId);
-        if (slot?.kind === 'admitted') slot.release();
-        endRunningTurn(requestId, chatTurn);
-        if (withdrawn) {
-          // No turn ran, so its window ends at its start, as a refused send's does.
-          endWindowUnrun();
-        } else {
-          if (sessionId) noteFallbackServed(sessionId, turnStartedAt, replied, windowSessionId ? sentAt : null);
-          if (windowSessionId) {
-            const ids = [...new Set([sessionId, windowSessionId].filter((id): id is string => Boolean(id)))];
-            noteTurnEnded(ids, sentAt, chatTurn.endedAt ?? Date.now());
-          }
-          // After the record is written and the window ended, so a refresh it prompts finds both.
-          if (sessionId) broadcastInferenceNoted(chatTurn.sessionIds);
-          // After the turn has ended, so a voiced reply never holds up the next send.
-          if (sessionId && replied && writingVoiceName) {
-            void recordReplyWritingVoice(
-              sessionId,
-              writingVoiceName,
-              turnStartedAt,
-              messageVoice ? chipVoiceId : null
-            ).catch((): boolean => false);
-          }
-          if (sessionId && roomVoiceNotes?.names.some(Boolean)) {
-            void recordRoomReplyWritingVoices(sessionId, roomVoiceNotes.startedAt, roomVoiceNotes.names).catch(
-              (): number => 0
-            );
-          }
-        }
+        finishTurn({
+          requestId,
+          chatTurn,
+          slot,
+          withdrawn,
+          endWindowUnrun,
+          sessionId,
+          windowSessionId,
+          sentAt,
+          turnStartedAt,
+          replied,
+          writingVoiceName,
+          chipVoiceId: messageVoice ? chipVoiceId : null,
+          roomVoiceNotes,
+        });
       }
     })();
 
     return { success: true, requestId, sessionId, ...(writingVoiceName ? { writingVoiceName } : {}) };
   } catch (err) {
-    endRunningTurn(requestId, chatTurn);
-    endWindowUnrun();
-    return {
-      success: false,
-      requestId,
-      sessionId,
-      errorCode: 'gateway-unreachable',
-      error: channelEarly
-        ? 'Channel wake needs the local assistant stack.'
-        : unreachableError(agentSlug, err),
-    };
+    return failSend(err);
   }
 }
 

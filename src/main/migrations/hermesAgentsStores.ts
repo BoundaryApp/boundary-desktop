@@ -3,9 +3,11 @@ import path from 'node:path';
 import { app } from 'electron';
 import Store from 'electron-store';
 import { BUILTIN_AGENT_FALLBACK } from '../../shared/hermesAgentIdentity';
-import type { AgentProfile, ChannelPostRecord, SessionInferenceOverride } from '../../shared/types/hermesChat';
+import type { AgentProfile } from '../../shared/types/hermesAgentTypes';
+import type { ChannelPostRecord } from '../../shared/types/hermesChannelTypes';
+import type { SessionInferenceOverride } from '../../shared/types/inference';
 import type { InferenceChainEntry } from '../../shared/types/inferenceChain';
-import { BUILTIN_ASSISTANT_SLUG } from '../../shared/types/hermesChat';
+import { BUILTIN_ASSISTANT_SLUG } from '../../shared/types/hermesAgentTypes';
 import {
   type AssistantStackIdentity,
   activeAssistantStackIdentity,

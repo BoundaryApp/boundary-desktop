@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { poolBridge } from '../../../__tests__/confidentialFixtures';
 import { resetIpcStoresForTests } from '../../../lib/ipcStore';
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import { MoveProjectSheet } from '../MoveProjectSheet';
 
 const project = (id: string, inference: HermesProjectRecord['inference']): HermesProjectRecord => ({

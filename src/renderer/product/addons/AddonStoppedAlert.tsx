@@ -14,10 +14,11 @@ import {
   useStoppedAddonAlerts,
   useStoppedAddons,
 } from './useAddons';
-import { useActualAttention, useRefreshActualWhenReady } from './useActual';
+import { refreshActual, useActualAttention } from './useActual';
 import { BitwardenUnlockSheet } from './BitwardenUnlockSheet';
-import { useEmailAttention, useRefreshEmailWhenReady } from './useEmail';
-import { needsUnlock, useBitwardenAttention, useBitwardenOverview, useRefreshBitwardenWhenReady } from './useBitwarden';
+import { refreshEmail, useEmailAttention } from './useEmail';
+import { needsUnlock, refreshBitwarden, useBitwardenAttention, useBitwardenOverview } from './useBitwarden';
+import { useWhenStackReady } from './addonPageActions';
 
 const startingText = (name: string) => `Starting ${name}. The assistant restarts once it answers.`;
 
@@ -118,13 +119,13 @@ export const AddonStoppedAlerts: React.FC<{ lead?: React.ReactNode }> = ({ lead 
   useReloadAddonsWhenReady(phase);
   // Decision 22: a budget whose sign-in stopped working shows before anyone asks in chat.
   const hasActual = Boolean(useAddonListings()?.some((l) => l.entry.id === 'actual'));
-  useRefreshActualWhenReady(phase, hasActual);
+  useWhenStackReady(phase, hasActual, refreshActual);
   // Decisions 27 and 30: account states and requests when the stack becomes ready.
   const hasBitwarden = Boolean(useAddonListings()?.some((l) => l.entry.id === 'bitwarden'));
-  useRefreshBitwardenWhenReady(phase, hasBitwarden);
+  useWhenStackReady(phase, hasBitwarden, refreshBitwarden);
   // Decision 37: a refused login shows on the Services icon once the stack is ready.
   const hasEmail = Boolean(useAddonListings()?.some((l) => l.entry.id === 'email'));
-  useRefreshEmailWhenReady(phase, hasEmail);
+  useWhenStackReady(phase, hasEmail, refreshEmail);
   const bitwarden = useBitwardenOverview();
   const [later, setLater] = useState(unlockCardPutOff);
   const [unlocking, setUnlocking] = useState<string | null>(null);

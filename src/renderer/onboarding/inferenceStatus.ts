@@ -2,7 +2,7 @@ import type { InferenceChainEntry } from '../../shared/types/inferenceChain';
 import type { InferenceProvidersStatus } from '../../shared/types/onboarding';
 import { emptyInferenceProvidersStatus } from '../../shared/types/onboarding';
 import { createIpcStore, useIpcStore } from '../lib/ipcStore';
-import { errorText } from '../lib/errorText';
+import { errorText } from '../../shared/utils/errorText';
 
 /**
  * The app's one copy of `InferenceProvidersStatus`: setup, Settings and the chat read it. It is

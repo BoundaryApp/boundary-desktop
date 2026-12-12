@@ -6,6 +6,7 @@ import { codingGrantRefuseMessage, folderFacts, refuseCodingGrantReason } from '
 import { currentCodingRoots } from './codingMounts';
 import { isPathUnder, samePath } from '../../hostPaths';
 import { listStoredHermesProjects } from '../hermes/hermesProjectStore';
+import { projectContainerPaths } from '../../../../shared/hermesToolPaths';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 
 /**
@@ -66,11 +67,14 @@ export function needsAccessPath(
 export function hostPathForAlias(raw: string): string {
   const clean = path.resolve(raw);
   for (const project of listStoredHermesProjects()) {
-    if (project.kind !== 'host-folder' || !project.containerPath) continue;
-    const alias = path.resolve(project.containerPath);
-    if (clean === alias) return path.resolve(project.hostPath);
-    if (isPathUnder(clean, alias)) {
-      return path.join(path.resolve(project.hostPath), path.relative(alias, clean));
+    if (project.kind !== 'host-folder') continue;
+    // A moved project's old /opt/projects path still names its folder (ADR 0080 §9).
+    for (const containerPath of projectContainerPaths(project)) {
+      const alias = path.resolve(containerPath);
+      if (clean === alias) return path.resolve(project.hostPath);
+      if (isPathUnder(clean, alias)) {
+        return path.join(path.resolve(project.hostPath), path.relative(alias, clean));
+      }
     }
   }
   return clean;

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { localRunScript } from '../../stackHost/localScript';
-import { ADDON_SCRIPT_TIMED_OUT, outcomeText, redact, runAddonScript, runAddonScriptPlain, runScriptJson } from '../addonScript';
+import { ADDON_SCRIPT_TIMED_OUT, outcomeText, runAddonScript, runAddonScriptPlain, runScriptJson } from '../addonScript';
 
 // A stand-in `scripts/budget.sh` and `scripts/addon.sh` in a temp folder, printing the lines the
 // stack's scripts print (CR 0026 round 4; budget.sh `emit_error`, addon.sh `ev_done`/`ev_error`).
@@ -138,7 +138,23 @@ describe('runAddonScript', () => {
   it('redacts a credential a script echoes, in the message and the log tail', async () => {
     const outcome = await run('echo-secret', { input: { server: 'https://budget.example.com', password: 'hunter2-secret' } });
     expect(JSON.stringify(outcome)).not.toContain('hunter2-secret');
-    expect(outcome).toMatchObject({ kind: 'error', message: 'sign-in failed: [redacted]' });
+    expect(outcome).toMatchObject({ kind: 'error', message: 'sign-in failed: «redacted»' });
+  });
+
+  it('redacts a longer value whole when a shorter one sits inside it', async () => {
+    const outcome = await run('echo-secret', { input: { access: 'read', password: 'tok-read-tok' } });
+    expect(outcome).toMatchObject({ kind: 'error', message: 'sign-in failed: «redacted»' });
+  });
+
+  it('redacts only the secret keys when a run names them', async () => {
+    const outcome = await run('echo-secret', { input: { access: 'read', password: 'hunter2-secret' }, secretKeys: ['password'] });
+    expect(JSON.stringify(outcome)).not.toContain('hunter2-secret');
+    expect(outcome.kind === 'error' && outcome.logTail.join('\n')).toContain('"access":"read"');
+  });
+
+  it('redacts a short value under a named secret key', async () => {
+    const outcome = await run('echo-secret', { input: { access: 'read', password: 'pw9' }, secretKeys: ['password'] });
+    expect(outcome).toMatchObject({ kind: 'error', message: 'sign-in failed: «redacted»' });
   });
 
   it('ignores anything after the final line', async () => {
@@ -181,6 +197,23 @@ describe('runScriptJson', () => {
     expect(fs.readFileSync(path.join(root, 'stdin'), 'utf8')).toBe('');
   });
 
+  it('writes the input on stdin and redacts its secret values from stderr (as crm.sh --owner-stdin uses it)', async () => {
+    const outcome = await runScriptJson({
+      runScript: localRunScript(root),
+      script: 'vault.sh',
+      args: ['key', 'list', '--owner-stdin'],
+      env: { PATH: process.env.PATH, FAKE: 'echo-secret', FAKE_DIR: root },
+      input: { email: 'owner@example.com', password: 'hunter2-secret' },
+      secretKeys: ['email', 'password'],
+    });
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'stdin'), 'utf8'))).toEqual({ email: 'owner@example.com', password: 'hunter2-secret' });
+    expect(fs.readFileSync(path.join(root, 'argv'), 'utf8')).not.toContain('hunter2-secret');
+    expect(outcome.code).toBe(4);
+    expect(outcome.logTail.join('\n')).toContain('leaked');
+    expect(outcome.logTail.join('\n')).not.toContain('hunter2-secret');
+    expect(outcome.logTail.join('\n')).not.toContain('owner@example.com');
+  });
+
   it('reports the exit code and stderr when the broker is down', async () => {
     expect(await runJson('broker-down')).toEqual({
       code: 1,
@@ -212,8 +245,8 @@ describe('runAddonScriptPlain', () => {
     const outcome = await plain('plain-leak', { input: { password: 'hunter2-secret' } });
     expect(outcome.code).toBe(2);
     expect(JSON.stringify(outcome)).not.toContain('hunter2-secret');
-    expect(outcome.stdout).toContain('[redacted]');
-    expect(outcome.stderrTail.join('\n')).toContain('[redacted]');
+    expect(outcome.stdout).toContain('«redacted»');
+    expect(outcome.stderrTail.join('\n')).toContain('«redacted»');
   });
 
   it('redacts the JSON-escaped form of a password with quotes and unicode', async () => {
@@ -238,8 +271,3 @@ describe('runAddonScriptPlain', () => {
   });
 });
 
-describe('redact', () => {
-  it('replaces every copy of each secret', () => {
-    expect(redact('a s3cr3t b s3cr3t', ['s3cr3t'])).toBe('a [redacted] b [redacted]');
-  });
-});

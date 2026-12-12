@@ -17,7 +17,7 @@ When a step fails, note the flow, the step, what you saw and the time. The time 
 4. Wait for the reply to finish.
    - The reply has the agent's display name above it. Your message is right-aligned with no label.
 
-Fails if: the turn never leaves "Preparing…", or ends with "No reply after 3 minutes" while the agent is visibly working.
+Fails if: the turn never leaves "Preparing…", or ends with "<agent> went quiet before replying" while the agent is visibly working.
 
 ## Failed chats
 

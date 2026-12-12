@@ -9,6 +9,7 @@ import {
 import type {
   SshLocationDraft,
   StackInstallJobState,
+  StackLinkKeyResult,
   StackLocationCheck,
   StackLocationState,
 } from '../../shared/types/stackLocation';
@@ -31,9 +32,6 @@ function draftFrom(location: StackHostLocation | null): SshLocationDraft {
 
 /** The host name a listener key gets: its label, or nothing until a key is typed. */
 const labelFor = (key: string) => (normalListenerKey(key) ? listenerLabel(normalListenerKey(key)) : '');
-
-/** What this computer's listener key is, and the command that lets it in; or why neither is known. */
-export type LinkKeyState = { ok: true; publicKey: string; allowCommand: string } | { ok: false; error: string };
 
 /** Where a switch stands: asking about running agent work, under way, or failed. */
 export type SwitchState =
@@ -58,7 +56,7 @@ export function useStackLocation(initialChoice?: 'local' | 'ssh') {
   const [jobError, setJobError] = useState<string | null>(null);
   const [switchState, setSwitchState] = useState<SwitchState>({ phase: 'idle' });
   const [switchError, setSwitchError] = useState<string | null>(null);
-  const [linkKey, setLinkKey] = useState<LinkKeyState | null>(null);
+  const [linkKey, setLinkKey] = useState<StackLinkKeyResult | null>(null);
   // The host a stored listener location carries, which is kept when the form is on Listener key.
   const storedViaHost = useRef<string | null>(null);
 
@@ -70,7 +68,7 @@ export function useStackLocation(initialChoice?: 'local' | 'ssh') {
     window.electronAPI.stackLocation
       .linkKey()
       .then((result) => live && setLinkKey(result))
-      .catch((error: unknown) => live && setLinkKey({ ok: false, error: errorText(error) }));
+      .catch((error: unknown) => live && setLinkKey({ success: false, error: errorText(error) }));
     return () => {
       live = false;
     };
@@ -190,11 +188,11 @@ export function useStackLocation(initialChoice?: 'local' | 'ssh') {
       window.electronAPI.stackLocation
         .startInstall({ location, kind, leaveOutModels })
         .then((started) => {
-          if (started.ok && started.job) {
+          if (started.success === false) {
+            setJobError(started.error);
+          } else {
             setCheck(null);
             setJob(started.job);
-          } else {
-            setJobError(started.error ?? 'The install didn’t start.');
           }
         })
         .catch((error: unknown) => setJobError(errorText(error)));
@@ -208,8 +206,8 @@ export function useStackLocation(initialChoice?: 'local' | 'ssh') {
     window.electronAPI.stackLocation
       .followInstall()
       .then((started) => {
-        if (started.ok && started.job) setJob(started.job);
-        else setJobError(started.error ?? 'Following the install didn’t start.');
+        if (started.success === false) setJobError(started.error);
+        else setJob(started.job);
       })
       .catch((error: unknown) => setJobError(errorText(error)));
   }, []);
@@ -245,7 +243,7 @@ export function useStackLocation(initialChoice?: 'local' | 'ssh') {
       .switch(target)
       .then((result) => {
         // On success main reloads this window; nothing more to show.
-        if (result.ok === false) {
+        if (result.success === false) {
           setSwitchError(result.error);
           setSwitchState({ phase: 'idle' });
         }

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseMemberMentions } from '../../../../../shared/hermesMentions';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../../../shared/types/hermesChat';
+import { BUILTIN_ASSISTANT_SLUG } from '../../../../../shared/types/hermesAgentTypes';
 
 const getSessionAgentSlug = vi.fn();
 const setLastOpened = vi.fn();
@@ -240,6 +240,12 @@ describe('room membership with Hermes (ADR 0023 §9)', () => {
     const result = await createHermesChannel({ title: 'Notebook', memberSlugs: [] });
     expect(result.success).toBe(true);
     expect(result.channel?.memberSlugs).toEqual([]);
+  });
+
+  it('names a room whose title has no slug characters `channel`, not `agent`', async () => {
+    const { createHermesChannel } = await import('../hermesChannels');
+    const result = await createHermesChannel({ title: '🚀🚀', memberSlugs: [] });
+    expect(result).toMatchObject({ success: true, channel: { title: '🚀🚀', slug: 'channel' } });
   });
 
   it('removes Hermes (or anyone) from a room and leaves the rest', async () => {

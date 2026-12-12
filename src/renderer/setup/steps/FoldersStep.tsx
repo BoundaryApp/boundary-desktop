@@ -9,7 +9,7 @@ import { EmptyProjectSheet } from '../../product/chat/EmptyProjectSheet';
 import { ProjectGlyph } from '../../product/chat/ProjectGlyph';
 import type { FirstRunFolder, FirstRunFolderPick } from '../../../shared/types/setupProgress';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { errorText } from '../../lib/errorText';
+import { errorText } from '../../../shared/utils/errorText';
 
 type FolderRow =
   | ({ kind: 'host-folder'; key: string } & FirstRunFolderPick)

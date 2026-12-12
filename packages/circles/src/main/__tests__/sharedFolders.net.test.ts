@@ -138,6 +138,23 @@ describe('a shared folder between three devices', () => {
     unlinkPriya();
   });
 
+  it('counts a promoted manager as an indexer once its device has acked', async () => {
+    const maya = device('Maya3');
+    const sam = device('Sam3');
+    const secrets = await maya.folders.create('Plans', 'editor');
+    const key = secrets.key;
+    await sam.folders.open({ ...secrets, namespace: 'sam3-copy' });
+    link(maya, sam);
+    const intro = sam.folders.intro(key);
+    await maya.folders.addWriter(key, intro);
+    await sam.until(() => sam.folders.writable(key));
+    expect(maya.folders.indexers(key)).toBe(1);
+
+    await maya.folders.setRole(key, intro.identity, 'manager');
+    await maya.until(() => maya.folders.indexers(key) === 2);
+    await sam.until(() => sam.folders.indexers(key) === 2);
+  });
+
   it('keeps every version with its author, restores one, and settles conflicts with ordinary changes', async () => {
     const maya = device('Maya2');
     const sam = device('Sam2');

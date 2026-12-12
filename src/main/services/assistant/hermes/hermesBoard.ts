@@ -5,6 +5,7 @@ import { boardPath, browserUrlFor, isBoardUrl } from './hermesBoardLinks';
 import { loginToDashboard } from './hermesDashboardAuth';
 import { resolveDashboardHandoffSecret, resolveHermesStackEndpoints } from './hermesEndpoints';
 import { currentBoardSlug, validTaskId } from './hermesKanban';
+import { errorText } from '../../../../shared/utils/errorText';
 
 // Hermes's kanban board, shown two ways: embedded in the Tasks pane (a <webview> on its own
 // session partition, signed in from main) and in the system browser (a one-time sign-in link
@@ -54,7 +55,7 @@ export async function prepareBoardView(taskId: unknown): Promise<KanbanBoardView
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'The board could not sign in.',
+      error: errorText(err, 'The board could not sign in.'),
     };
   }
   const board = id ? await currentBoardSlug() : null;

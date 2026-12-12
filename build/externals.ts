@@ -14,6 +14,8 @@ export const mainExternals = [
   '@premai/reticle',
   // Privatemode's client; loads dist/wasm.js and privatemode.wasm from its own folder by path.
   'privatemode-ai',
+  // Crash reports; its preload injection resolves preload/default.js from its own folder.
+  '@sentry/electron',
 ];
 
 /**

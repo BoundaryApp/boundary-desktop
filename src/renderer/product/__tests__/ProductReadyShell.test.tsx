@@ -1,9 +1,10 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { stubElectronAPI } from '../../__tests__/electronApiFake';
 import { ProductReadyShell } from '../ProductReadyShell';
 import { openSettings } from '../settingsNavigation';
-import { openTwenty, resetTwentyRequests } from '../addons/twentyNavigation';
+import { openTwenty, resetAddonPageRequests } from '../addons/addonNavigation';
 import { openInference } from '../inference/inferenceNavigation';
 
 vi.mock('../desktopAgent/DesktopAgentHost', () => ({
@@ -24,16 +25,15 @@ vi.mock('../AssistantServicesScreen', () => ({
 vi.mock('../ProductSettingsScreen', () => ({
   ProductSettingsScreen: ({
     onBack,
-    initialTab,
-    initialAgentSlug,
+    request,
   }: {
     onBack: () => void;
-    initialTab?: string;
-    initialAgentSlug?: string;
+    request?: { tab?: string; agentSlug?: string; connectFromChat?: boolean };
   }) => (
     <div>
       <span>settings-screen</span>
-      <span>{`tab:${initialTab ?? 'none'} agent:${initialAgentSlug ?? 'none'}`}</span>
+      <span>{`tab:${request?.tab ?? 'none'} agent:${request?.agentSlug ?? 'none'}`}</span>
+      {request?.connectFromChat ? <span>connect-from-chat</span> : null}
       <button type="button" onClick={onBack}>
         back-to-chat
       </button>
@@ -92,13 +92,20 @@ describe('ProductReadyShell navigation', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('passes the whole request to Settings when it is already open', () => {
+    render(<ProductReadyShell view="settings" onNavigate={vi.fn()} />);
+    act(() => openSettings({ tab: 'calendars', connectFromChat: true }));
+    expect(screen.getByText('tab:calendars agent:none')).toBeTruthy();
+    expect(screen.getByText('connect-from-chat')).toBeTruthy();
+  });
+
   it('moves to Services when a Circle links to Twenty’s page', () => {
     const onNavigate = vi.fn();
     render(<ProductReadyShell view="circles" onNavigate={onNavigate} />);
     expect(onNavigate).not.toHaveBeenCalledWith('services');
     act(() => openTwenty({ row: 'twenty-offered-c1-ada-twenty.main' }));
     expect(onNavigate).toHaveBeenCalledWith('services');
-    resetTwentyRequests();
+    resetAddonPageRequests();
   });
 
   it('doesn’t move to Services for a Twenty link made before it mounted', () => {
@@ -106,7 +113,7 @@ describe('ProductReadyShell navigation', () => {
     const onNavigate = vi.fn();
     render(<ProductReadyShell view="circles" onNavigate={onNavigate} />);
     expect(onNavigate).not.toHaveBeenCalledWith('services');
-    resetTwentyRequests();
+    resetAddonPageRequests();
   });
 
   it('opens the Settings screen for General, which is more than one panel', () => {
@@ -245,23 +252,21 @@ describe('ProductReadyShell navigation', () => {
   });
 
   it('with the desktop button on, mounts it and shows no in-window button on any screen (ADR 0058 §2)', async () => {
-    const api = window.electronAPI as unknown as { desktopAgent?: object };
-    const was = api.desktopAgent;
-    api.desktopAgent = {
-      get: vi.fn().mockResolvedValue({ available: true, on: true, hidden: false }),
-      onChanged: vi.fn((): (() => void) => () => undefined),
-      onHiddenChanged: vi.fn((): (() => void) => () => undefined),
-    };
+    stubElectronAPI({
+      desktopAgent: { get: vi.fn().mockResolvedValue({ available: true, on: true, hidden: false, shortcut: null }) },
+    });
     const { rerender } = render(<ProductReadyShell view="resources" onNavigate={vi.fn()} />);
     expect(await screen.findByText('desktop-agent-host')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Ask / })).toBeNull();
     expect(document.querySelector('.wb-agent-room')).toBeNull();
     rerender(<ProductReadyShell view="circles" onNavigate={vi.fn()} />);
     expect(screen.queryByRole('button', { name: /^Ask / })).toBeNull();
-    api.desktopAgent = was;
   });
 
   it('with the desktop button off, keeps the in-window button and mounts no desktop one', async () => {
+    stubElectronAPI({
+      desktopAgent: { get: vi.fn().mockResolvedValue({ available: true, on: false, hidden: false, shortcut: null }) },
+    });
     render(<ProductReadyShell view="resources" onNavigate={vi.fn()} />);
     await act(async () => undefined);
     expect(screen.getByRole('button', { name: /^Ask / })).toBeTruthy();

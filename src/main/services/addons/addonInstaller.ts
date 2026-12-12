@@ -9,15 +9,15 @@ import type {
   AddonStep,
   AddonStepId,
 } from '../../../shared/types/addons';
-import { ADDON_LOCAL_REMOVE_MESSAGE } from '../../../shared/types/addons';
-import { Cancelled, StepFailed, createAddonRunState } from './addonRunState';
+import { ADDON_LOCAL_REMOVE_MESSAGE, installStepIds, removalStepIds } from '../../../shared/types/addons';
+import { Cancelled, StepFailed, createAddonRunState, errorLines } from './addonRunState';
 import { getAssistantStackAccess, reloadHermesForAddons } from '../assistant/AssistantStackService';
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
 import { getStackFiles } from '../stackHost/activeStack';
 import type { StackFiles } from '../stackHost/types';
 import { installedAddonsHere, setAddonInstalledHere } from './addonComposeState';
 import { TWENTY_ENTRY } from './addonCatalog';
-import { outcomeText, pullByteTotals, runAddonScript, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
+import { ADDON_ENABLE_TIMEOUT_MS, outcomeText, pullByteTotals, runAddonScript, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
 import { createActualInstaller, type ActualInstaller } from './actualInstaller';
 import { createEmailInstaller, type EmailInstaller } from './emailInstaller';
 import { createDefaultEmailInstallerDeps } from './emailRuntime';
@@ -33,7 +33,13 @@ import { runExclusive } from './addonLock';
 import { makeRoomFor, releasePendingReservation } from './engineMakeRoom';
 import { createDefaultMakeRoomDeps } from './engineMakeRoomRuntime';
 import { addPendingChange, clearPendingChanges, removePendingChanges } from './pendingRestart';
-import { composeImages, deleteTwentyKeys, removalStepIds, removeImagesOnRuntime } from './addonRemoval';
+import {
+  deleteImagesStep,
+  deleteTwentyKeys,
+  readImagesBeforeRemoval,
+  removeImagesOnRuntime,
+  type ImagesToRemove,
+} from './addonRemoval';
 import {
   hasActiveHostedWorkspaces,
   listTwentyWorkspaces,
@@ -41,6 +47,8 @@ import {
 } from './twentyWorkspaces';
 import { checkAddonFit } from './addonFitCheck';
 import { ensureTwentySecrets } from './twentySecrets';
+import type { IpcResult } from '../../../shared/ipc/result';
+import { errorText } from '../../../shared/utils/errorText';
 
 export type { AddonInstallSnapshot };
 
@@ -70,7 +78,7 @@ export interface AddonInstallerDeps {
       signal?: AbortSignal;
     }
   ): Promise<AddonScriptOutcome>;
-  reloadHermes(): Promise<{ success: boolean; error?: string }>;
+  reloadHermes(): Promise<IpcResult>;
   setInstalled(id: AddonId, on: boolean): void;
   isInstalled(id: AddonId): Promise<boolean>;
   /** True when Boundary runs against a developer's checkout instead of its managed stack. */
@@ -122,22 +130,23 @@ export interface AddonInstaller {
    * turns this Mac's Twenty off, stops and removes its containers, and ends waiting for a restart;
    * then, either way, it deletes the data folder, the local workspace file and the owner login,
    * and the images when asked. A failed step ends up in the snapshot's `error`, and calling
-   * `remove` again resumes from the first step not done. Rejects in local stack mode.
+   * `remove` again resumes from the first step not done. Rejects in local stack mode. `failAt`
+   * is for test runs (see `AddonInstallOptions.failAt`) and applies to this call only.
    */
-  remove(id: AddonId, opts: { deleteImages: boolean }): Promise<void>;
+  remove(id: AddonId, opts: { deleteImages: boolean; failAt?: AddonStepId }): Promise<void>;
   snapshot(): AddonInstallSnapshot | null;
   onChange(cb: (s: AddonInstallSnapshot) => void): () => void;
 }
 
+/** The error a step shows when a test run failed it with `failAt`. */
+export const ADDON_FAULT_MESSAGE = 'Failed on purpose by a test run.';
+
 export const ADDON_PYTHON3_MESSAGE =
   "Twenty's setup needs Python 3.9 or later on this Mac. Install the Command Line Tools with xcode-select --install, then try again.";
 
-const LOG_TAIL_LINES = 20;
 const COMPOSE_TIMEOUT_MS = 300_000;
 const PS_TIMEOUT_MS = 30_000;
 const CONFIGURE_TIMEOUT_MS = 120_000;
-/** `addon.sh enable` pulls Twenty's images on a first Get, so it gets the download's limit. */
-export const ADDON_ENABLE_TIMEOUT_MS = 1_800_000;
 const DISABLE_TIMEOUT_MS = 600_000;
 const TURN_OFF_TEXT = 'Turn off this Mac’s Twenty: agents drop crm-main';
 const REMOVE_TEXT = 'Remove this Mac’s Twenty: agents drop crm-main';
@@ -156,8 +165,6 @@ function aboutLocalTwenty(text: string): boolean {
     text.startsWith(LOCAL_ACCESS_PREFIX)
   );
 }
-const COMPOSE_CONFIG_UNREADABLE = "compose config didn't print the expected JSON.";
-const STEP_IDS: AddonStepId[] = ['check', 'download', 'start', 'answer', 'setup', 'restart'];
 // Both phrasings `require_python3` in the stack's scripts/lib/python.sh prints.
 const PYTHON3_MISSING = /python3 is missing|python3 not found/;
 
@@ -220,27 +227,10 @@ function overMessage(entry: AddonCatalogEntry, fit: AddonFit): string {
   return parts.join(' ') || `${entry.name} doesn't fit on this Mac.`;
 }
 
-/** A compose rejection's output as lines, falling back to the error message. */
-function errorLines(error: unknown): string[] {
-  const e = error as { stdout?: unknown; stderr?: unknown; message?: unknown };
-  const text = [e?.stderr, e?.stdout].filter((v) => typeof v === 'string' && v).join('\n');
-  const lines = (text || String(e?.message ?? error)).split(/\r?\n/).filter((l) => l.trim());
-  return lines.slice(-LOG_TAIL_LINES);
-}
-
-/** Only the stderr lines of a compose rejection, or `fallback` when it has none. */
-function stderrLines(error: unknown, fallback: string): string[] {
-  const stderr = (error as { stderr?: unknown } | null)?.stderr;
-  const lines = typeof stderr === 'string' ? stderr.split(/\r?\n/).filter((l) => l.trim()) : [];
-  return lines.length ? lines.slice(-LOG_TAIL_LINES) : [fallback];
-}
-
 /** True when a configure run worked: it prints no JSON, so exit 0 with no error line. */
 function configured(outcome: AddonScriptOutcome): boolean {
   return outcome.kind === 'done' || (outcome.kind === 'exited' && outcome.code === 0);
 }
-
-export { runExclusive };
 
 /** The pending text for Turn off, naming the hosted workspaces agents keep. */
 async function turnOffText(files: StackFiles): Promise<string> {
@@ -264,7 +254,17 @@ async function turnOffText(files: StackFiles): Promise<string> {
  */
 export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
   const state = createAddonRunState('twenty');
-  const { setStep, advanceTo } = state;
+  const { advanceTo } = state;
+  /**
+   * The step a test run fails as it starts (`failAt`), for the run in progress. Runs are
+   * exclusive, so one variable serves; each run sets it and clears it when it ends.
+   */
+  let fault: AddonStepId | null = null;
+  /** Marks a step as started by Boundary's own code, failing it when it is the fault. */
+  const setStep: typeof state.setStep = (step, patch) => {
+    if (patch.status === 'running' && step === fault) throw new StepFailed(step, ADDON_FAULT_MESSAGE, []);
+    state.setStep(step, patch);
+  };
   /** Throws {@link Cancelled} once `signal` is aborted. Called between steps. */
   const checkCancelled = (signal: AbortSignal) => {
     if (signal.aborted) throw new Cancelled();
@@ -356,8 +356,12 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
     return `${plan.entry.name} didn’t start: ${outcomeText(outcome)}`;
   }
 
-  async function runSteps(plan: AddonPlan, signal: AbortSignal, options?: AddonInstallOptions): Promise<void> {
+  async function runSteps(plan: AddonPlan, runSignal: AbortSignal, options?: AddonInstallOptions): Promise<void> {
     const access = options?.access;
+    // Aborted when `enable`'s output reaches the fault step, which stops the script there.
+    const stopFault = new AbortController();
+    // `enable` runs the setup work itself, so its steps fail by stopping the script on their line.
+    const signal = AbortSignal.any([runSignal, stopFault.signal]);
     const { entry } = plan;
 
     setStep('check', { status: 'running' });
@@ -397,6 +401,8 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
       timeoutMs: ADDON_ENABLE_TIMEOUT_MS,
       signal,
       onLine: (line) => {
+        // Lines that arrive while the script is stopping must not move steps past the fault.
+        if (stopFault.signal.aborted) return;
         if (line.phase === 'pull') {
           advanceTo('download');
           const bytes = pullBytes(line);
@@ -408,9 +414,11 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
         if (!step) return;
         const message = typeof line.message === 'string' ? line.message.replace(/: (running|done)$/, '') : undefined;
         advanceTo(step, line.step === 'init' ? message : undefined);
+        if (step === fault) stopFault.abort();
       },
     });
-    checkCancelled(signal);
+    if (stopFault.signal.aborted && fault) throw new StepFailed(fault, ADDON_FAULT_MESSAGE, []);
+    checkCancelled(runSignal);
     if (outcome.kind !== 'done') {
       // A failed `compose up` is the start step's, not the health wait's.
       const named = outcome.kind === 'error' && outcome.step !== 'start' ? outcome.step : null;
@@ -427,7 +435,7 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
       } catch (error) {
         throw new StepFailed(
           'setup',
-          `${entry.name} is set up, but its access couldn't be set: ${error instanceof Error ? error.message : String(error)}`,
+          `${entry.name} is set up, but its access couldn't be set: ${errorText(error)}`,
           []
         );
       }
@@ -459,24 +467,13 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
     const profileArgs = ['--profile', entry.profile];
     const toDo = (step: AddonStepId) => hasStep(step, (s) => s.status !== 'done');
 
-    // Read before anything is stopped or deleted. A failure shows at the delete-images step, with
-    // compose's stderr at most: its stdout and a parse error's text can quote the whole config.
-    let images: string[] = [];
-    let imagesError: string[] | null = null;
+    // Read before anything is stopped or deleted; a failure shows at the delete-images step.
+    let images: ImagesToRemove = { images: [], error: null };
     if (toDo('delete-images')) {
-      let stdout: string | null = null;
-      try {
-        ({ stdout } = await deps.compose([...profileArgs, 'config', '--format', 'json'], { timeout: PS_TIMEOUT_MS }));
-      } catch (error) {
-        imagesError = stderrLines(error, 'compose config exited with an error.');
-      }
-      if (stdout !== null) {
-        try {
-          images = composeImages(stdout, plan.services);
-        } catch {
-          imagesError = [COMPOSE_CONFIG_UNREADABLE];
-        }
-      }
+      images = await readImagesBeforeRemoval(
+        async () => (await deps.compose([...profileArgs, 'config', '--format', 'json'], { timeout: PS_TIMEOUT_MS })).stdout,
+        plan.services
+      );
     }
 
     // A run that starts while Twenty is installed turns it off at the stop step and ends with
@@ -539,22 +536,7 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
       setStep('delete-keys', { status: 'done' });
     }
 
-    if (toDo('delete-images')) {
-      setStep('delete-images', { status: 'running' });
-      if (imagesError) {
-        throw new StepFailed('delete-images', `The stack's compose file didn't name ${entry.name}'s images.`, imagesError);
-      }
-      let kept: string[];
-      try {
-        ({ kept } = await deps.removeImages(images));
-      } catch (error) {
-        throw new StepFailed('delete-images', `${entry.name}'s images couldn't be deleted.`, errorLines(error));
-      }
-      const detail = kept.length
-        ? `Kept ${kept.join(', ')}: another container uses ${kept.length === 1 ? 'it' : 'them'}.`
-        : undefined;
-      setStep('delete-images', { status: 'done', detail });
-    }
+    if (toDo('delete-images')) await deleteImagesStep(entry.name, images, deps.removeImages, setStep);
 
     if (restarts) setStep('restart', { status: 'waiting' });
     else state.finish();
@@ -564,8 +546,9 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
     install: (id, options) =>
       runExclusive(async () => {
         const plan = planFor(id);
-        state.begin('install', STEP_IDS);
+        state.begin('install', installStepIds('twenty'));
         const run = state.startRun();
+        fault = options?.failAt ?? null;
         try {
           await runSteps(plan, run.signal, options);
         } catch (error) {
@@ -586,6 +569,7 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
             }
           }
         } finally {
+          fault = null;
           state.endRun();
           // Installed now counts through the installed list; a failed or cancelled install gives
           // the room back at the next launch.
@@ -593,7 +577,7 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
         }
       }),
 
-    remove: (id, { deleteImages }) =>
+    remove: (id, { deleteImages, failAt }) =>
       runExclusive(async () => {
         if (deps.isLocalStack()) throw new Error(ADDON_LOCAL_REMOVE_MESSAGE);
         const plan = planFor(id);
@@ -606,16 +590,18 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
         const wasInstalled = previous ? previous.steps.some((s) => s.id === 'restart') : await deps.isInstalled(id);
         state.begin(
           'remove',
-          removalStepIds(wasInstalled, deleteImages),
+          removalStepIds(id, { installed: wasInstalled, deleteImages }),
           previous?.steps.filter((s) => s.status === 'done')
         );
         const run = state.startRun();
+        fault = failAt ?? null;
         try {
           await runRemoval(plan, run.signal);
         } catch (error) {
           if (error instanceof Cancelled) await endRemovalCancelled();
           else state.fail(error);
         } finally {
+          fault = null;
           state.endRun();
         }
       }),
@@ -676,11 +662,11 @@ export function createAddonInstaller(deps: AddonInstallerDeps): AddonInstaller {
           throw new Error('Nothing is waiting for a restart.');
         }
         state.retry('restart');
-        let result: { success: boolean; error?: string };
+        let result: IpcResult;
         try {
           result = await deps.reloadHermes();
         } catch (error) {
-          result = { success: false, error: error instanceof Error ? error.message : String(error) };
+          result = { success: false, error: errorText(error) };
         }
         if (!result.success) {
           state.fail(new StepFailed('restart', result.error || "The assistant didn't restart.", []));
@@ -832,7 +818,7 @@ export function routeAddonInstaller(
     },
     remove: (id, opts) =>
       id === 'actual'
-        ? actual.remove(opts)
+        ? actual.remove({ deleteImages: opts.deleteImages })
         : id === 'bitwarden'
           ? need(bitwarden, 'Bitwarden').remove()
           : id === 'email'

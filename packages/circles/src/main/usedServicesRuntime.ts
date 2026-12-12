@@ -1,12 +1,14 @@
 /**
- * The app's one set of used services (ADR 0048 §5), wired to the stack's Twenty store, the
- * restart bar and the Circles network.
+ * The app's one set of used services (ADR 0048 §5), wired to the stack's add-on instances, the
+ * provider settings and the Circles network.
  */
-import { fetchSharedService, sharedProviderNames } from './circlesService';
-import { loadUsedServices, saveUsedServices } from './circlesStore';
+import { fetchSharedService, getCirclesState, presentCircleKeys, sharedProviderNames } from './circlesService';
+import { getProviderSettings, loadHandedOutKeys, loadUsedServices, saveHandedOutKeys, saveUsedServices } from './circlesStore';
+import { checkServiceKey, MCP_INITIALIZE } from './serviceKeyCheck';
 import { startServiceListener } from './serviceListener';
 import { circlesHost, circlesSharing } from './circlesHost';
 import { createUsedServices, type UsedServices } from './usedServices';
+import { parseServiceForward, serviceKindOf } from '../shared';
 
 let used: UsedServices | null = null;
 
@@ -16,7 +18,8 @@ let used: UsedServices | null = null;
  */
 export async function startUsedServices(): Promise<void> {
   if (!circlesSharing().hasHostCallbacks()) return;
-  await getUsedServices().startAll();
+  // Only while Circles run is a Circle missing from them gone; at launch they usually start later.
+  await getUsedServices().startAll(getCirclesState().status === 'running' ? presentCircleKeys() : undefined);
 }
 
 export function getUsedServices(): UsedServices {
@@ -24,7 +27,9 @@ export function getUsedServices(): UsedServices {
     load: loadUsedServices,
     save: saveUsedServices,
     // Read at call time: quit can create this before the app configures Circles.
-    store: () => circlesSharing().workspaces(),
+    registry: (kind) => circlesSharing().usedServiceRegistry(kind),
+    kinds: async () => (await circlesSharing().usedServiceKinds?.()) ?? ['twenty'],
+    trusted: (provider) => getProviderSettings()[provider]?.trusted === true,
     listen: (entry, port) => {
       const peer = { circleId: entry.circle, providerId: entry.provider };
       return startServiceListener({
@@ -32,13 +37,38 @@ export function getUsedServices(): UsedServices {
         port,
         tokens: entry.tokens,
         service: entry.service,
-        describe: () => ({ provider: sharedProviderNames(peer)?.person ?? 'The person sharing it', service: 'Twenty' }),
+        slug: entry.slug,
+        circle: entry.circle,
+        // Read back from this Mac's store, but checked like any rules before a listener follows them.
+        ...(entry.forward ? { forward: parseServiceForward(entry.forward) ?? undefined } : {}),
+        describe: () => ({
+          provider: sharedProviderNames(peer)?.person ?? 'The person sharing it',
+          service: circlesSharing().services.addonName?.(serviceKindOf(entry.service)?.kind ?? 'twenty') ?? 'Twenty',
+        }),
         call: (request, signal) => fetchSharedService(peer, request, signal),
         log: (message, data) => circlesHost().persistDebugLog('circles', message, data),
       });
     },
-    pending: (text) => circlesSharing().pending(text),
     exclusive: (work) => circlesSharing().exclusive(work),
+    loadHandouts: loadHandedOutKeys,
+    saveHandouts: saveHandedOutKeys,
+    checkKey: (url, token) => checkServiceKey(url, token),
+    probe: async (entry, level, signal) => {
+      const response = await fetchSharedService(
+        { circleId: entry.circle, providerId: entry.provider },
+        {
+          service: entry.service,
+          level,
+          method: 'POST',
+          path: '/mcp?mode=meta',
+          accept: 'application/json, text/event-stream',
+          body: MCP_INITIALIZE,
+        },
+        signal
+      );
+      await response.body?.cancel().catch((): void => undefined);
+      return response.status;
+    },
     log: (message, data) => circlesHost().persistDebugLog('circles', message, data ?? {}),
   });
   return used;

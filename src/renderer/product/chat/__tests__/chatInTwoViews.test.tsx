@@ -9,7 +9,7 @@ import {
   type FakeBridge,
   type FakeHermesChat,
 } from '../../../__tests__/fakeBridge';
-import type { AgentProfile } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 
 /**
  * One agent chat open in two views at once, as Chat and the floating agent window will have it

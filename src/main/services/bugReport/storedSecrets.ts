@@ -1,9 +1,11 @@
 import { persistDebugLog } from '../../persistDebugLog';
+import { errorName } from '../../../shared/utils/errorText';
 import { decryptCalendarPassword, listCalendarAccounts } from '../assistant/calendar/calendarStore';
 import { readStackEnv } from '../assistant/stackEnv';
+import { HERMES_PROFILES_REL, hermesProfileEnvRel } from '../assistant/hermes/hermesProfilePaths';
 import { getStackFiles } from '../stackHost/activeStack';
 import { storedHostBridgeTokens } from '../hostBridge/hostBridgeStore';
-import { currentCredentialClientTokens } from '../hostBridge/hostBridgeService';
+import { currentCredentialClientTokens } from '../hostBridge/credentialClientFiles';
 import { ConfidentialStore } from '../inference/confidential/confidentialStore';
 import { storedApiKeys } from '../onboarding/OpenAiOnboardingStore';
 import { readStoredFeedKey } from '../updates/feedKey';
@@ -29,14 +31,14 @@ function secretEnvValues(env: Record<string, string>): string[] {
 /** The stack's `.env`, Hermes's and each Hermes profile's. */
 async function stackEnvSecrets(): Promise<string[]> {
   const files = getStackFiles();
-  const envs = [await readStackEnv(files, 'stack', '.env'), await readStackEnv(files, 'data', 'hermes/.env')];
+  const envs = [await readStackEnv(files, 'stack', '.env'), await readStackEnv(files, 'data', hermesProfileEnvRel(''))];
   let profiles: string[] = [];
   try {
-    profiles = (await files.list('data', 'hermes/profiles')) ?? [];
+    profiles = (await files.list('data', HERMES_PROFILES_REL)) ?? [];
   } catch {
     // No profiles yet.
   }
-  for (const profile of profiles) envs.push(await readStackEnv(files, 'data', `hermes/profiles/${profile}/.env`));
+  for (const profile of profiles) envs.push(await readStackEnv(files, 'data', hermesProfileEnvRel(profile)));
   return envs.flatMap(secretEnvValues);
 }
 
@@ -71,7 +73,7 @@ export async function storedSecretValues(sources: SecretSource[] = SECRET_SOURCE
       } catch (error) {
         persistDebugLog('bug-report', 'secret source unreadable', {
           source: source.name,
-          error: error instanceof Error ? error.name : 'unknown',
+          error: errorName(error),
         });
       }
     })

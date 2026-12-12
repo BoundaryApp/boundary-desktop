@@ -19,6 +19,7 @@ import { moveBuiltinSwitchesToEnv } from '../addons/builtinAddons';
 import { createLifecycleSnapshot } from '../../../shared/assistantStackLifecycle';
 import type { EnsureAssistantStackResult } from '../../../shared/types/assistantStack';
 import { getContainerRuntime, runCli } from '../containerRuntime';
+import { pollUntil } from '../../pollUntil';
 import { getLlmConnection } from '../onboarding/OpenAiOnboardingStore';
 import {
   applyLlmConnectionToProjectFiles,
@@ -86,7 +87,11 @@ import { withPullRetry } from './pullRetry';
 import { ensureHermesWebuiSyncToInsights } from './hermes/hermesWebuiSync';
 import { recordAppliedCodingAliases, recordHermesCodingRoots } from './coding/codingGrantStore';
 import { currentCodingPathAliases, currentCodingRoots } from './coding/codingMounts';
-import { ensureProjectMountPoints, writeHermesProjectsOverlay } from './hermes/hermesProjectsOverlay';
+import {
+  ensureProjectMountPoints,
+  removeProjectMountPoint,
+  rewriteHermesProjectsOverlay,
+} from './hermes/hermesProjectsOverlay';
 import { ContainerRuntimeUnavailableError } from '../containerRuntime/types';
 import { holdFolderRemounts, recordMountedProjectFolders } from './hermes/projectMountState';
 import { errorText, errorName } from '../../../shared/utils/errorText';
@@ -158,14 +163,15 @@ async function attachToRemoteStack(): Promise<void> {
   if (selected.kind === 'local') throw new RemoteStackError('The stack location changed while connecting. Try again.');
   const healthUrl = selected.host.endpoints.url('apiServer', '/health');
   emitStage('health', 'Waiting for Hermes on the other computer…');
-  const deadline = Date.now() + REMOTE_STACK_HEALTH_TIMEOUT_MS;
-  while (!(await httpGetOk(healthUrl))) {
-    if (Date.now() >= deadline) {
-      throw new RemoteStackError(
-        `The agent stack on the other computer isn't answering. Start it there (make up in its folder), then try again.`
-      );
-    }
-    await new Promise((r) => setTimeout(r, ASSISTANT_STACK_HEALTH_INTERVAL_MS));
+  const answering = await pollUntil({
+    check: () => httpGetOk(healthUrl),
+    timeoutMs: REMOTE_STACK_HEALTH_TIMEOUT_MS,
+    intervalMs: ASSISTANT_STACK_HEALTH_INTERVAL_MS,
+  });
+  if (!answering) {
+    throw new RemoteStackError(
+      `The agent stack on the other computer isn't answering. Start it there (make up in its folder), then try again.`
+    );
   }
   persistDebugLog('assistant-stack', 'remote stack attached', { version: selected.host.status().version });
   // A probe that ran before Hermes was up found it pending; Hermes answers now.
@@ -338,10 +344,13 @@ async function ensureAssistantStackRunningImpl(): Promise<EnsureAssistantStackRe
 
     // Host folders in the overlay the coming `up` reads; null when there's no overlay.
     let overlayHostPaths: string[] | null = null;
+    let overlayChanged = false;
     if (managed) {
       // Wait out any queued remount, then keep remounts off until `up` is done with the overlay.
       releaseRemounts = await holdFolderRemounts();
-      overlayHostPaths = await writeProjectMountOverlay(root);
+      const overlay = await writeProjectMountOverlay(root);
+      overlayHostPaths = overlay.hostPaths;
+      overlayChanged = overlay.changed;
       if (await ensureHermesWorkerKey(root)) {
         emitProgress('Created a new SSH key for the tool worker.');
       }
@@ -353,7 +362,7 @@ async function ensureAssistantStackRunningImpl(): Promise<EnsureAssistantStackRe
     refreshProjectIndexesInBackground();
 
     if (await isAssistantStackReady()) {
-      return await finishOnHealthyStack(root, { proxyHasStaleKey, openCodeConfigFile, workspaceRoot });
+      return await finishOnHealthyStack(root, { proxyHasStaleKey, openCodeConfigFile, workspaceRoot, overlayChanged });
     }
 
     const startMessage =
@@ -449,13 +458,19 @@ async function runFirstHostSetup(root: string, workspaceRoot: string, managed: b
  * folders it mounts. A file written by an older Boundary may restate mounts this stack no longer
  * has, so it is always rewritten.
  */
-async function writeProjectMountOverlay(root: string): Promise<string[]> {
+async function writeProjectMountOverlay(root: string): Promise<{ hostPaths: string[]; changed: boolean }> {
   const projects = listStoredHermesProjects();
-  await writeHermesProjectsOverlay(projects);
-  await ensureProjectMountPoints(projects, stackFilesAt(root));
-  return projects
-    .filter((project) => project.kind === 'host-folder')
-    .map((project) => project.hostPath);
+  const { changed } = await rewriteHermesProjectsOverlay(projects);
+  const files = stackFilesAt(root);
+  await ensureProjectMountPoints(projects, files);
+  // A moved project's empty library placeholder would be listed again as a project (ADR 0080 §8).
+  for (const project of projects) {
+    if (project.legacyContainerPath) await removeProjectMountPoint(project.legacyContainerPath, files);
+  }
+  return {
+    hostPaths: projects.filter((project) => project.kind === 'host-folder').map((project) => project.hostPath),
+    changed,
+  };
 }
 
 /**
@@ -510,7 +525,7 @@ async function migrateStackEnv(
  */
 async function finishOnHealthyStack(
   root: string,
-  options: { proxyHasStaleKey: boolean; openCodeConfigFile: string; workspaceRoot: string }
+  options: { proxyHasStaleKey: boolean; openCodeConfigFile: string; workspaceRoot: string; overlayChanged: boolean }
 ): Promise<EnsureAssistantStackResult> {
   if (options.proxyHasStaleKey) {
     emitProgress('Recreating the model proxy without the key in its environment…');
@@ -523,6 +538,18 @@ async function finishOnHealthyStack(
   // Re-assert WebUI → state.db projection for already-running stacks.
   await ensureHermesWebuiSyncToInsights(stackFilesAt(root));
   setLifecycle(readySnapshot('Assistant stack already healthy.', await seedReadyServices()));
+  if (options.overlayChanged) {
+    // The running containers still have the old project binds, for instance after folder
+    // projects moved to their own path (ADR 0080 §8). Queued behind the start's hold on
+    // remounts; imported on use, since hermesProjects reaches back into AssistantStackService.
+    console.log('[stackStart] project overlay changed on a running stack; recreating Hermes');
+    void import('./hermes/hermesProjects')
+      .then(({ syncOverlayAndRecreate }) => syncOverlayAndRecreate({ mountLabel: 'project folders' }))
+      .then((result) => {
+        if (!result.success) console.warn('[stackStart] project remount failed', result.error);
+      })
+      .catch((error: unknown) => console.warn('[stackStart] project remount failed', errorText(error)));
+  }
   return { success: true, status: buildAssistantStackStatus({ ready: true }) };
 }
 

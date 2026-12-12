@@ -1,6 +1,7 @@
 import type { HermesConversationKind } from '../../../shared/types/hermesChat';
 
-export type InspectorTab = 'room' | 'agent' | 'session' | 'project';
+/** `left`: What left this chat (boundary zones decision 10). */
+export type InspectorTab = 'room' | 'agent' | 'left' | 'project';
 
 /** The open conversation's kind (ADR 0023), or null when nothing is open yet. */
 export interface InspectorContext {
@@ -8,10 +9,14 @@ export interface InspectorContext {
   hasAgent: boolean;
 }
 
+/**
+ * Marlow chats get the Agent tab like any agent chat; Make channel is in the title menu (ADR 0078
+ * §1). Every open conversation gets What left, before Project.
+ */
 export function inspectorTabsFor(ctx: InspectorContext): InspectorTab[] {
-  if (ctx.kind === 'channel') return ['room', 'project'];
-  if (ctx.kind === 'hermes') return ['session', 'project'];
-  if (ctx.hasAgent) return ['agent', 'project'];
+  if (ctx.kind === 'channel') return ['room', 'left', 'project'];
+  if (ctx.hasAgent) return ['agent', 'left', 'project'];
+  if (ctx.kind) return ['left', 'project'];
   return ['project'];
 }
 

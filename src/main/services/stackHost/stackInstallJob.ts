@@ -5,7 +5,12 @@ import {
   sshLocationLabel,
   type SshStackHostLocation,
 } from '../../../shared/types/stackHostLocation';
-import { INSTALL_STEP_PLAN, installStepLabel, type StackInstallJobState } from '../../../shared/types/stackLocation';
+import {
+  INSTALL_STEP_PLAN,
+  installStepLabel,
+  type StackInstallJobState,
+  type StackInstallStartResult,
+} from '../../../shared/types/stackLocation';
 import { persistDebugLog } from '../../persistDebugLog';
 import { getStoredInstallRun, setStoredInstallRun } from '../assistant/AssistantStackStore';
 import { defaultSelectionDeps } from './activeStack';
@@ -427,13 +432,13 @@ export function startStackInstall(
   location: SshStackHostLocation,
   options: { kind: 'install' | 'upgrade'; leaveOutModels: boolean },
   deps: StackInstallJobDeps = defaultDeps()
-): { ok: true; job: StackInstallJobState } | { ok: false; error: string } {
-  if (job?.phase === 'running') return { ok: false, error: `An install is already running on ${job.hostLabel}.` };
+): StackInstallStartResult {
+  if (job?.phase === 'running') return { success: false, error: `An install is already running on ${job.hostLabel}.` };
   // One stored run at a time: a new one would overwrite it, and may run beside it on the same host.
   const waiting = getStackInstallJob();
   if (waiting?.phase === 'interrupted') {
     return {
-      ok: false,
+      success: false,
       error: `An install was running on ${waiting.hostLabel} when Boundary closed. Follow it or forget it first.`,
     };
   }
@@ -478,7 +483,7 @@ export function startStackInstall(
       }
     }
   );
-  return { ok: true, job: structuredClone(current) };
+  return { success: true, job: structuredClone(current) };
 }
 
 /**
@@ -488,13 +493,13 @@ export function startStackInstall(
  */
 export function followStoredInstall(
   deps: StackInstallJobDeps = defaultDeps()
-): { ok: true; job: StackInstallJobState } | { ok: false; error: string } {
-  if (job?.phase === 'running') return { ok: false, error: `An install is already running on ${job.hostLabel}.` };
+): StackInstallStartResult {
+  if (job?.phase === 'running') return { success: false, error: `An install is already running on ${job.hostLabel}.` };
   const stored = getStoredInstallRun();
   const location = stored && parseSshLocationKey(stored.key);
   if (!stored || !location) {
     if (stored) setStoredInstallRun(null);
-    return { ok: false, error: 'No install is waiting to be followed.' };
+    return { success: false, error: 'No install is waiting to be followed.' };
   }
   const hostLabel = sshLocationLabel(location);
   persistDebugLog('stack-location', 'install follow stored', { kind: stored.kind });
@@ -535,7 +540,7 @@ export function followStoredInstall(
       return run.follow(stored.runFolder, 0, stored.startedAt);
     }
   );
-  return { ok: true, job: structuredClone(current) };
+  return { success: true, job: structuredClone(current) };
 }
 
 /**

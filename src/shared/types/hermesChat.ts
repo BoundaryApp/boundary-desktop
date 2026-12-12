@@ -1,44 +1,13 @@
-import { slugify } from '../utils/slug';
 import type { IpcResult } from '../ipc/result';
-import type { CodingAgentBusy } from './codingFolders';
-import type { ProjectCreateWhenBusy } from './projectCreate';
-import type { CatalogSlotId } from '../providerCatalog';
-
-/** Built-in default agent slug — no Hermes profile; today’s single chat, named. */
-export const BUILTIN_ASSISTANT_SLUG = 'assistant';
+import type { CatalogProviderId } from '../providerCatalog';
+import type { LlmSlotHealth } from './onboarding';
+import type { SessionInferenceOverride } from './inference';
 
 /**
  * ADR 0023: a titled chat with the built-in agent, a personality's one ongoing DM, any other
  * session a personality ran (branches, pre-0023 extras), or a room.
  */
 export type HermesConversationKind = 'hermes' | 'dm' | 'side' | 'channel';
-
-export interface AgentProfile {
-  slug: string;
-  displayName: string;
-  /** @ handle shown in chrome (usually display name). */
-  handle: string;
-  role: string;
-  builtIn: boolean;
-  createdAt: string;
-  /** Writing voice for chat replies (ADR 0056 §5); absent or null is No voice. */
-  chatRepliesVoiceId?: string | null;
-  /** Writing voice for drafts the agent writes for the person to use elsewhere. */
-  draftsVoiceId?: string | null;
-}
-
-/** Local-first room: shared transcript + explicit member list (0008). */
-export interface ChannelRecord {
-  id: string;
-  slug: string;
-  title: string;
-  sessionId: string;
-  memberSlugs: string[];
-  createdAt: string;
-  updatedAt: string;
-  /** The project the room belongs to; null or absent is No project (ADR 0024). */
-  projectId?: string | null;
-}
 
 /** Last-opened conversation after ready — never Recent. */
 export interface HermesLastOpened {
@@ -98,54 +67,24 @@ export interface HermesFailedChat {
   turns: HermesFailedTurn[];
 }
 
-/** ADR 0024: a project move, or a DM's folder change, shown in the transcript only. */
-export interface SessionProjectMark {
-  id: string;
-  at: string;
-  /** `moved` re-files a chat or channel; `folder` changes the folder a DM works in. */
-  kind: 'moved' | 'folder';
-  fromProjectId: string | null;
-  toProjectId: string | null;
-  /** Names and path when the mark was made, so it still reads after a project is removed. */
-  fromName?: string;
-  toName?: string;
-  toPath?: string;
-}
-
-/** Re-file conversations under a project, or under No project with `projectId: null`. */
-export interface HermesMoveToProjectPayload {
-  sessionIds: string[];
-  projectId: string | null;
-  /** A chat with no messages yet is re-filed without a transcript mark (its composer chip). */
-  quiet?: boolean;
-}
-
-/** One conversation's move, enough to undo it. */
-export interface HermesProjectMove {
-  sessionId: string;
-  fromProjectId: string | null;
-  toProjectId: string | null;
-  /** Empty for a quiet move, which leaves no mark. */
-  markId: string;
-}
-
-export type HermesMoveToProjectResult = IpcResult<{
-  /** Conversations that changed; ones already in the target are left out. */
-  moved: HermesProjectMove[];
-  /** Set when a turn is running in one of the conversations; nothing moved. */
-  errorCode?: 'running' | 'not-found';
-}>;
+/**
+ * What connecting a key from a sign-up run did, after the approve answer was sent. `health` is
+ * the slot's probe result; the key itself never appears here.
+ */
+export type SignupConnectOutcome =
+  | { ok: true; catalogId: CatalogProviderId; displayName: string; health: LlmSlotHealth; isDefault: boolean }
+  | { ok: false; catalogId: CatalogProviderId; displayName: string; error: string };
 
 /**
  * The answer to a parked approval or credential prompt. `errorCode: 'not-pending'` means main no
  * longer holds the request (answered elsewhere, withdrawn, timed out, or its socket dropped), so
  * the card can go.
  */
-export type HermesChatRespondResult = IpcResult<{ errorCode?: 'not-pending' }>;
-
-export interface HermesUndoProjectMovePayload {
-  moves: HermesProjectMove[];
-}
+export type HermesChatRespondResult = IpcResult<{
+  errorCode?: 'not-pending';
+  /** Set when a bound viewer capture was approved: how connecting its key went. */
+  signupConnect?: SignupConnectOutcome;
+}>;
 
 export interface HermesCreateHermesChatPayload {
   /** The project the chat starts in (the rail's project); null for No project. */
@@ -201,18 +140,6 @@ export type HermesHtmlPreviewResult = IpcResult<{ html?: string; name?: string }
 
 export type HermesChatBranchResult = HermesChatCreateThreadResult;
 
-/** Human-facing label for a gateway session source. */
-export function hermesSessionSourceLabel(source?: string | null): string | null {
-  const raw = (source ?? '').trim().toLowerCase();
-  if (!raw) return null;
-  if (raw === 'webui') return 'WebUI';
-  if (raw === 'boundary' || raw === 'tui' || raw === 'cli' || raw === 'desktop') {
-    return 'App';
-  }
-  if (raw === 'api_server' || raw === 'api-server') return 'API';
-  return raw.charAt(0).toUpperCase() + raw.slice(1);
-}
-
 /** How a channel user line entered the room (0009). */
 export type HermesChatDelivery = 'posted' | 'woke';
 
@@ -231,6 +158,11 @@ export interface HermesChatMessage {
   files?: string[];
   /** Assistant turns: how many tools ran in the whole turn. Omitted when unknown. */
   toolCount?: number;
+  /**
+   * Assistant turns: what the turn's tools sent past the inside, as kinds, counts and hosts
+   * (boundary zones decision 7). On the turn's last reply only.
+   */
+  crossings?: import('../boundaryCrossings').ToolCrossing[];
   /** Assistant turns: kanban tasks the turn filed (`kanban_create`), in call order. */
   tasksFiled?: import('./hermesKanban').KanbanFiledTask[];
   /** Assistant turns cut short: how the reply ended (Boundary's note; Hermes keeps only the text). */
@@ -313,45 +245,6 @@ export interface HermesHeldTurn {
   limit: number;
   /** A session id for each turn running on the server, for the chat names the line links. */
   runningSessionIds: string[];
-}
-
-/**
- * One @ you sent an agent in a room, with that agent's reply (ADR 0023 §6). Built from the
- * room's posts and Hermes's transcript; nothing new is stored but a cache. Channels only.
- */
-export interface HermesMentionRecord {
-  /** Post id + agent slug: one record per mentioned agent. */
-  id: string;
-  channelId: string;
-  channelSlug: string;
-  /** The room's stored session id. */
-  sessionId: string;
-  agentSlug: string;
-  /** Your message, as sent. */
-  text: string;
-  /** When you sent it (ISO). */
-  at: string;
-  /** `replied` once the agent answered; `waiting` until then. "Replied later" is future (0009). */
-  status: 'replied' | 'waiting';
-  reply?: { text: string; at: string };
-  /** The reply arrived after Mentions was last opened. */
-  unseen: boolean;
-}
-
-export type HermesMentionsListResult = IpcResult<{
-  mentions: HermesMentionRecord[];
-}>;
-
-/** Local-first channel user line. Lives in the room overlay until a gateway append exists. */
-export interface ChannelPostRecord {
-  id: string;
-  content: string;
-  createdAt: string;
-  delivery: HermesChatDelivery;
-  /** Set when this post was included in a later wake prompt. */
-  consumedAt?: string | null;
-  /** Assistant turns that followed this wake (for history interleave). */
-  assistantCount?: number;
 }
 
 export interface HermesChatStartPayload {
@@ -501,104 +394,6 @@ export interface HermesOpenAgentDmResult extends HermesChatCreateThreadResult {
   created?: boolean;
 }
 
-export type HermesAgentsListResult = IpcResult<{
-  agents: AgentProfile[];
-  /** Standing DM session id per agent slug (may be null if none yet). */
-  standingDmByAgent: Record<string, string | null>;
-  /** The Orchestrator's slug once Boundary has created or adopted it, so the rail can show it before its first DM. */
-  orchestratorSlug?: string | null;
-}>;
-
-export interface HermesAgentCreatePayload {
-  displayName: string;
-  handle?: string;
-  role: string;
-}
-
-export type HermesAgentCreateResult = IpcResult<{
-  agent?: AgentProfile;
-}>;
-
-export interface HermesAgentUpdatePayload {
-  slug: string;
-  displayName: string;
-  handle?: string;
-  role: string;
-}
-
-export type HermesAgentUpdateResult = IpcResult<{
-  agent?: AgentProfile;
-  /** SOUL.md had been edited by hand, so the new name and role weren't written into it. */
-  soulKept?: boolean;
-  /** Saved, but Hermes didn't take the change; or why nothing was saved. */
-  error?: string;
-}>;
-
-export interface HermesAgentSoulPayload {
-  slug: string;
-}
-
-export type HermesAgentSoulResult = IpcResult<{
-  excerpt?: string | null;
-  canOpen?: boolean;
-}>;
-
-export type HermesChannelsListResult = IpcResult<{
-  channels: ChannelRecord[];
-  lastOpened?: HermesLastOpened | null;
-}>;
-
-export interface HermesChannelCreatePayload {
-  title: string;
-  slug?: string;
-  /** Initial member agent slugs. */
-  memberSlugs?: string[];
-  /** The project the room starts in (the rail's project); null for No project. */
-  projectId?: string | null;
-}
-
-export type HermesChannelCreateResult = IpcResult<{
-  channel?: ChannelRecord;
-  thread?: HermesChatThreadSummary;
-}>;
-
-export interface HermesChannelAddMemberPayload {
-  channelId: string;
-  agentSlug: string;
-}
-
-export type HermesChannelAddMemberResult = IpcResult<{ channel?: ChannelRecord }>;
-
-export interface HermesChannelRenamePayload {
-  channelId: string;
-  /** The new name; a leading # is dropped. */
-  title: string;
-  /** Defaults to one made from the name; kept unique among rooms. */
-  slug?: string;
-}
-
-export type HermesChannelRenameResult = HermesChannelAddMemberResult;
-
-export interface HermesChannelDeletePayload {
-  channelId: string;
-}
-
-export type HermesChannelDeleteResult = IpcResult<{
-  /** The room's sessions, now Hermes chats in its project. */
-  sessionIds?: string[];
-  /** The project they were filed in, or null for No project. */
-  projectId?: string | null;
-}>;
-
-export interface HermesMakeChannelFromChatPayload {
-  sessionId: string;
-  title: string;
-  slug?: string;
-  memberSlugs?: string[];
-}
-
-export type HermesMakeChannelFromChatResult = HermesChannelCreateResult;
-
 export interface HermesSetLastOpenedPayload {
   kind: HermesLastOpened['kind'];
   id: string;
@@ -607,13 +402,6 @@ export interface HermesSetLastOpenedPayload {
 export type HermesSetLastOpenedResult = IpcResult<{
   lastOpened?: HermesLastOpened | null;
 }>;
-
-/** Proposed agent card from a fenced agent-draft block (0008 draft-from-chat). */
-export interface AgentDraftProposal {
-  displayName: string;
-  handle: string;
-  role: string;
-}
 
 export interface HermesChatHistoryPayload {
   sessionId: string;
@@ -638,38 +426,6 @@ export type HermesChatPhase =
   | 'generating'
   | 'done';
 
-/** Chat override may only name a visible provider (Phase 2): local, OpenRouter or a catalog slot. */
-export type ChatInferenceProvider = 'local' | 'openrouter' | CatalogSlotId;
-
-export type InferenceProvenance =
-  | 'chat-override'
-  | 'project-default'
-  | 'app-default';
-
-/** Project pin: inherit app default, or pin a visible provider (+ optional model). */
-export type ProjectInferenceMode = 'inherit' | ChatInferenceProvider;
-
-export interface ProjectInferencePin {
-  mode: ProjectInferenceMode;
-  modelId?: string;
-  /** The project is private: every chat in it obeys the privacy lock (ADR 0033 §4). */
-  privacyLocalOnly?: boolean;
-  /**
-   * The private project lets its pools use level B providers, below Pool settings' private
-   * minimum (confidential inference spec decision 10). Only meaningful while `privacyLocalOnly`.
-   */
-  allowConfidentialLevelB?: boolean;
-  /** Tried in order when the pinned provider doesn't answer (ADR 0033). Ignored while inheriting. */
-  fallbacks?: import('./inferenceChain').InferenceChainEntry[];
-}
-
-export interface SessionInferenceOverride {
-  provider: ChatInferenceProvider;
-  modelId: string;
-  /** Tried in order when the override doesn't answer (ADR 0033). */
-  fallbacks?: import('./inferenceChain').InferenceChainEntry[];
-}
-
 /** A chat's kept writing voice changed (ADR 0056 §6); the transcript shows a line for it. */
 export interface WritingVoiceMark {
   id: string;
@@ -686,108 +442,6 @@ export interface HermesSessionWritingVoice {
   voiceName: string | null;
   marks: WritingVoiceMark[];
 }
-
-export interface SessionInferenceMark {
-  id: string;
-  at: string;
-  /**
-   * `fell-back`: a turn was answered by a later entry of the inference chain (ADR 0033 §3).
-   * `recovered`: the chain's first entry answered again after a `fell-back`.
-   */
-  kind: 'switched' | 'fell-back' | 'recovered';
-  /** `peer`: a model shared in a Circle (ADR 0034). */
-  provider: ChatInferenceProvider | 'peer';
-  modelId: string;
-  /** Who shared the model, when `provider` is `peer` and they are still in the Circle. */
-  sharedBy?: { person: string; circle: string };
-}
-
-/**
- * A turn a confidential pool answered, and which provider (ADR 0047, confidential inference spec
- * decision 9). Dated from the turn's start. Ids, names and the level only: no message text.
- */
-export interface PoolServedTurn {
-  at: string;
-  /**
-   * The `startedAt` of the turn's `TurnWindow`, so a reply is matched to this record through its
-   * window, never by time alone. Null when the turn had no window.
-   */
-  windowStartedAt: string | null;
-  /** The pool's canonical model id. */
-  modelId: string;
-  providerId: string;
-  /** The provider's catalog name when the turn ran. */
-  providerName: string;
-  level: import('./confidential').TrustLevel;
-  /** Why the chat moved to this provider on this turn; null when it stayed. */
-  moved: import('./confidential').PoolMoveReason | null;
-  /**
-   * More than one provider answered the turn's requests (a room wake runs several agents), so
-   * the provider above is only the last request's.
-   */
-  mixedProviders: boolean;
-}
-
-/**
- * When one of a chat's turns ran: from the send reaching main to the turn ending (ISO). Times only.
- * `endedAt` is null while the turn runs. A send that never ran a turn ends at its start.
- */
-export interface TurnWindow {
-  startedAt: string;
-  endedAt: string | null;
-}
-
-export interface ResolvedSessionInference {
-  /** A confidential pool only as the app default's first entry; `modelId` is then its canonical id. */
-  slot: import('./inferenceChain').InferenceChainSlot;
-  modelId: string;
-  /** For `peer`, the shared model's own label (ADR 0036). */
-  providerDisplayName: string;
-  /** Which shared model, when `slot` is `peer`. */
-  peer?: import('@boundary/circles/shared').PeerModelRef;
-  provenance: InferenceProvenance;
-  configured: boolean;
-  health?: import('./onboarding').LlmSlotHealth;
-  needsRestart: boolean;
-  /** The fallbacks of the level that supplied this; levels are not merged (ADR 0033 §1). */
-  fallbacks?: import('./inferenceChain').InferenceChainEntry[];
-  /** The chat's project is private. Set on chat snapshots. */
-  privacyLocked?: boolean;
-  /** The chat's project is private and its chain has no private model, so a send is refused. */
-  privacyRefused?: boolean;
-  /**
-   * The lowest provider level the private project's pools may use, as main plans its chat. Set
-   * with `privacyLocked` while confidential pools are on, so the chip ranks pools the same way.
-   */
-  projectFloor?: import('./confidential').TrustLevel;
-  /**
-   * Set with `privacyRefused` when the chain lists a pool no added provider qualifies for at
-   * `projectFloor`: each one and why, for the chat's stop (confidential inference spec decision 10).
-   */
-  poolStop?: import('./confidentialState').PoolStop;
-}
-
-export interface HermesSessionInferencePayload {
-  sessionId: string;
-}
-
-export interface HermesSessionInferenceSetPayload {
-  sessionId: string;
-  provider: ChatInferenceProvider;
-  modelId: string;
-  /** Omitted keeps the chat's current fallbacks. */
-  fallbacks?: import('./inferenceChain').InferenceChainEntry[];
-}
-
-export type HermesSessionInferenceResult = IpcResult<{
-  override: SessionInferenceOverride | null;
-  resolved: ResolvedSessionInference | null;
-  marks: SessionInferenceMark[];
-  /** Turns a confidential pool answered, oldest first. */
-  poolTurns: PoolServedTurn[];
-  /** When each of the chat's turns ran, oldest first, whatever answered it. */
-  turnWindows: TurnWindow[];
-}>;
 
 export interface HermesChatUsageSnapshot {
   contextUsed?: number | null;
@@ -958,6 +612,10 @@ export interface HermesChatCredentialRequestEvent {
   last4?: string;
   /** vault.capture_secret: `env` would overwrite a value the agent already has. */
   replaces?: boolean;
+  /** vault.capture_secret, viewer: the capture is from a sign-up run and can be connected. */
+  signup?: { catalogId: CatalogProviderId; displayName: string; replaces: boolean };
+  /** vault.capture_secret, viewer: why it can't be connected. Absent when `signup` is set. */
+  signupRefusal?: string;
   replayed?: boolean;
 }
 
@@ -976,6 +634,38 @@ export interface HermesChatCredentialRespondPayload {
   approve?: true;
 }
 
+/** One question of a Hermes `clarify` request. */
+export interface HermesChatClarifyQuestion {
+  /** Hermes's id for the question (`q0`, `q1`, …); answers are keyed by it. */
+  qid: string;
+  question: string;
+  /** Up to four choices, best first. Empty: the question is open-ended. A typed answer is always allowed. */
+  choices: string[];
+  /** The choice Hermes marked recommended, without the label. */
+  recommended?: string;
+  /** Several choices may be picked. */
+  multiSelect: boolean;
+}
+
+/** The agent asks the person one to five questions and waits for the answers. */
+export interface HermesChatClarifyRequestEvent {
+  rpcRequestId: string;
+  sessionId: string;
+  questions: HermesChatClarifyQuestion[];
+  /** Answers Hermes already holds for this request, by qid (`null` = skipped), after a reconnect. */
+  answered?: Record<string, string | null>;
+  replayed?: boolean;
+}
+
+/**
+ * The person's answers by qid: a string, the picked choices for a multi-select question, or
+ * `null` to skip it. A question left out is skipped. Omit `answers` to skip every question.
+ */
+export interface HermesChatClarifyRespondPayload {
+  rpcRequestId: string;
+  answers?: Record<string, string | string[] | null>;
+}
+
 export interface HermesChatTurnStats {
   requestId: string;
   sessionId?: string;
@@ -990,120 +680,13 @@ export type HermesChatBreakdownResult = IpcResult<{
   breakdown?: HermesChatContextBreakdown;
 }>;
 
-/**
- * Project row for Workbench. `kind: 'empty'` is the AssistantData library
- * (`…/projects/<slug>`); `host-folder` is an out-of-tree Mac path bind-mounted
- * at the same container path. `hermesProjectId` may be a gateway UUID or a
- * synthetic `fs:/opt/projects/<slug>` id before lazy materialize.
- */
-export interface HermesProjectRecord {
-  id: string;
-  name: string;
-  hostPath: string;
-  containerPath: string;
-  slug: string;
-  hermesProjectId?: string | null;
-  kind: 'host-folder' | 'empty';
-  /** Pin or inherit; default `{ mode: 'inherit' }` on create/merge. */
-  inference?: ProjectInferencePin;
-  /** The coding agent may work in this project's folder (ADR 0028). Missing means off. */
-  codingEnabled?: boolean;
-  createdAt: string;
-  updatedAt: string;
+/** A chat's id, or null for a chat with no session yet. */
+export interface HermesChatToolsPayload {
+  sessionId: string | null;
 }
 
-export type HermesProjectsListResult = IpcResult<{
-  projects: HermesProjectRecord[];
-  activeId: string | null;
-  connecting?: boolean;
-  rpcAvailable?: boolean;
-}>;
-
-export interface HermesProjectCreateHostPayload {
-  hostPath: string;
-  name?: string;
-  /** Omitted ⇒ inherit (AC 17). */
-  inference?: ProjectInferencePin;
-  /** Main sends `hermes-projects:create-progress` events with this id while the create runs. */
-  runId?: string;
-  /** Let the coding agent work in the folder, in the same restart as the mount. */
-  coding?: boolean;
-  /**
-   * When `coding` is on and a coding task is running. Omitted ⇒ the create is refused with
-   * `codingBusy`, so the renderer can ask.
-   */
-  whenCodingBusy?: ProjectCreateWhenBusy;
-}
-
-export interface HermesProjectCreateEmptyPayload {
-  name: string;
-  /** Omitted ⇒ inherit (AC 17). */
-  inference?: ProjectInferencePin;
-}
-
-/** The project the rail shows. It never changes an open chat (ADR 0024 §3). */
-export interface HermesProjectSelectPayload {
-  projectId: string | null;
-}
-
-export interface HermesProjectChangeFolderPayload {
-  projectId: string;
-  hostPath: string;
-}
-
-export interface HermesProjectRemovePayload {
-  projectId: string;
-  /** The typed project name, when the review asks for it (ADR 0067 §3). */
-  confirmName?: string;
-  /** Stop a running coding task to turn the project's coding off (ADR 0067 §2.1). */
-  stopRunningTask?: boolean;
-}
-
-export interface HermesProjectRemoveResult extends HermesProjectsListResult {
-  /** The project's record is gone. */
-  removed?: boolean;
-  /** A Boundary-made project's folder went to the Trash. */
-  trashed?: boolean;
-  /** Set when the removal was refused because a coding task is running. */
-  busy?: CodingAgentBusy;
-}
-
-/** What the Remove project sheet shows before it asks (ADR 0067 §2, §3). */
-export type HermesProjectRemoveInspect = IpcResult<{
-  projectId: string;
-  name: string;
-  kind: 'host-folder' | 'empty';
-  hostPath: string;
-  /** Why removal isn't possible now: a running reply or a remote stack host. */
-  refusal?: string;
-  /** The folder's contents, for a Boundary-made project only. */
-  files?: number;
-  bytes?: number;
-  lastChanged?: string | null;
-  truncated?: boolean;
-  isGit?: boolean;
-  unpushed?: number;
-  onlyStartCommit?: boolean;
-  dirtyCount?: number;
-  requiresTypedName: boolean;
-}>;
-
-export interface HermesProjectPatchPayload {
-  projectId: string;
-  inference: ProjectInferencePin;
-}
-
-export type HermesProjectResult = IpcResult<{
-  project?: HermesProjectRecord;
-  projects?: HermesProjectRecord[];
-  activeId?: string | null;
-  connecting?: boolean;
-  rpcAvailable?: boolean;
-  /** Set when a create with coding was refused because a coding task is running. */
-  codingBusy?: CodingAgentBusy;
-  /** The project was made, but the coding agent can't open its folder. */
-  codingError?: string;
-}>;
+/** The tool names Hermes offers a chat, as it registers them (`tools.show`). */
+export type HermesChatToolsResult = IpcResult<{ tools: string[] }>;
 
 export interface HermesCompletePathPayload {
   word?: string;
@@ -1124,70 +707,3 @@ export type HermesCompletePathResult = IpcResult<{
   items: HermesCompletePathItem[];
 }>;
 
-/** Mount honesty for one sources.yaml row (0013). */
-export type HermesSourceVisibility = 'hub' | 'readonly' | 'writable' | 'unmounted';
-
-export type HermesSourceRetrieval = 'files' | 'lightrag' | 'both';
-
-export type HermesSourceNextTone = 'deny' | 'warn' | 'ok';
-
-export interface HermesSourceSpec {
-  id: string;
-  path: string;
-  retrieval: HermesSourceRetrieval;
-  include: string[];
-  exclude: string[];
-}
-
-export interface HermesSourceRow {
-  id: string;
-  path: string;
-  hostPath: string;
-  retrieval: HermesSourceRetrieval;
-  visibility: HermesSourceVisibility;
-  isHub: boolean;
-}
-
-export interface HermesSourceNextStep {
-  tone: HermesSourceNextTone;
-  title: string;
-  body: string;
-  commands?: string;
-}
-
-export interface HermesProjectSourcesInspect {
-  projectId: string;
-  stale: boolean;
-  sources: HermesSourceRow[];
-  nextStep?: HermesSourceNextStep;
-}
-
-export type HermesProjectSourcesResult = IpcResult<{
-  inspect?: HermesProjectSourcesInspect;
-  canceled?: boolean;
-}>;
-
-export interface HermesProjectSourcesInspectPayload {
-  projectId: string;
-}
-
-/** Add an extra folder. With `hostPath`, skip the picker (the add sheet already chose it). */
-export interface HermesProjectSourcesAddPayload {
-  projectId: string;
-  hostPath?: string;
-}
-
-export interface HermesProjectSourcesRemovePayload {
-  projectId: string;
-  sourceId: string;
-}
-
-export interface HermesProjectSourcesRevealPayload {
-  projectId: string;
-  sourceId?: string;
-}
-
-/** Slugify a display name into a Hermes profile name (a-z, 0-9, _, -). */
-export function agentSlugFromDisplayName(displayName: string): string {
-  return slugify(displayName, { max: 48, fallback: 'agent' });
-}

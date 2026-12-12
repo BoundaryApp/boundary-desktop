@@ -1,7 +1,8 @@
 /**
  * What the call service writes to the Circles diagnostics log: one `call.connect` when a
  * connection connects and a `call.candidates` with what ICE had to choose from, a `call.sample` every few seconds while it's connected, a
- * `call.path-switch` when ICE moves it to another candidate pair, and one `call.end` when a
+ * `call.path-switch` (with candidate types and this device's adapter) when ICE moves it to another
+ * candidate pair, and one `call.end` when a
  * connected one ends. Metadata only, with no addresses, ports, interface names, hostnames or room
  * names: short session and identity prefixes, the path, candidate types and address classes, a
  * short hash of the pair, and numbers.
@@ -67,6 +68,10 @@ export interface CallLogInput {
   localVpn?: (typeof YES_NO)[number];
   /** Every local candidate's address class, comma-joined. */
   localClasses?: string;
+  /** This device's host candidates as `network/class:count`, comma-joined. */
+  localHosts?: string;
+  /** Whether host candidates on two adapters share an IPv4 /24 prefix. */
+  sharedV4Prefix?: (typeof YES_NO)[number];
   pairs?: number;
   pairsSucceeded?: number;
   ms?: number;
@@ -101,6 +106,24 @@ const EVENTS: Record<CallLogInput['kind'], CallLogEvent> = {
 };
 
 const round = (value: number) => Math.round(value * 10) / 10;
+
+/** At most this many `network/class:count` parts, so the candidates line stays under the probe's cut. */
+const MAX_LOCAL_HOSTS = 5;
+
+function cleanLocalHosts(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const parts = value.split(',');
+  if (parts.length > MAX_LOCAL_HOSTS) return undefined;
+  const ok = parts.every((part) => {
+    const match = /^([a-z]+)\/([a-z0-9-]+):[1-9]$/.exec(part);
+    return (
+      match !== null &&
+      (NETWORKS as readonly string[]).includes(match[1]) &&
+      (ADDRESS_CLASSES as readonly string[]).includes(match[2])
+    );
+  });
+  return ok ? value : undefined;
+}
 
 /** The event name and its fields, or null when the input isn't a call log event. */
 export function cleanCallLog(input: unknown): { ev: CallLogEvent; fields: Record<string, string | number> } | null {
@@ -140,13 +163,19 @@ export function cleanCallLog(input: unknown): { ev: CallLogEvent; fields: Record
     if (typeof classes === 'string' && classes.split(',').every((part) => (ADDRESS_CLASSES as readonly string[]).includes(part))) {
       fields.localClasses = classes;
     }
+    const hosts = cleanLocalHosts(raw.localHosts);
+    if (hosts !== undefined) fields.localHosts = hosts;
+    word('sharedV4Prefix', YES_NO);
     CANDIDATE_NUMBERS.forEach(number);
   } else if (kind === 'sample') {
     SAMPLE_NUMBERS.forEach(number);
     word('limitation', LIMITATIONS);
     pair();
   } else if (kind === 'path-switch') {
+    word('localType', CANDIDATES);
+    word('remoteType', CANDIDATES);
     shape();
+    word('localNetwork', NETWORKS);
     pair();
   } else {
     word('path', PATHS);

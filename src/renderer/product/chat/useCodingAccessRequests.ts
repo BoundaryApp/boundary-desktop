@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SameChat } from './chatIdentity';
 import type { CodingAccessRequestEvent } from '../../../shared/types/codingFolders';
 
 /**
@@ -9,7 +10,7 @@ import type { CodingAccessRequestEvent } from '../../../shared/types/codingFolde
  */
 export function useCodingAccessRequests(
   sessionId: string | null,
-  sameChat: (a: string, b: string) => boolean = (a, b) => a === b,
+  sameChat: SameChat,
   knownProjectIds?: ReadonlySet<string>
 ) {
   // An empty set before the first list isn't "every project is gone".

@@ -70,7 +70,7 @@ export function isReply(value: JsonRpcRequest | McpReply): value is McpReply {
 export async function handleMcpMessage(
   msg: JsonRpcRequest,
   callTool: CallTool,
-  listTools: ListTools = () => listedHostTools({ offerCalendarSetup: false, agentAppAccess: false }),
+  listTools: ListTools = () => listedHostTools({ offerCalendarSetup: false, agentAppAccess: false, providerSignup: false, hostRun: false }),
   /** Names refused here, before main sees them. The calendar route leaves this to main. */
   isKnownTool: (name: string) => boolean = isHostToolName
 ): Promise<McpReply> {

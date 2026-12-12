@@ -6,10 +6,16 @@
  * account values (host, user, address, mailboxes), so only the `schema` object leaves
  * `readSchema`; the instances, the settings values and the whole entry are never passed to
  * `expect`, a log or an error message.
+ *
+ * With Email on and a stack that has the `status` command (v0.3.19, CR 0031 R1), it also runs
+ * `addon.sh run email status` in a one-off email-indexer container that opens the index
+ * read-only, and checks only that the output parses: account ids, counts and skip reasons never
+ * reach `expect`.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { runAddonScriptPlain } from '../../addons/addonScript';
-import { emailAvailable } from '../../addons/emailAddon';
+import { emailAvailable, emailStatusAvailable, readEmailFlags } from '../../addons/emailAddon';
+import { emailStatusError, parseEmailStatus } from '../../addons/emailStatus';
 import { probeStack, skipNote } from './stackHarness';
 import { isRecord } from '../../../../shared/utils/isRecord';
 import { localRunScript } from '../../stackHost/localScript';
@@ -17,7 +23,9 @@ import { localStackFiles } from '../../stackHost/localStackHost';
 
 const probe = await probeStack();
 const root = probe.ok ? probe.target.root : '';
-const ready = probe.ok && (await emailAvailable(localStackFiles({ stackRoot: root, userContentRoot: () => `${root}/data` })));
+const files = localStackFiles({ stackRoot: root, userContentRoot: () => `${root}/data` });
+const ready = probe.ok && (await emailAvailable(files));
+const statusReady = ready && (await emailStatusAvailable(files)) && (await readEmailFlags(files)).enabled;
 const note = probe.ok && !ready ? ' (skipped: the stack tree does not offer the email add-on)' : skipNote(probe);
 
 type Spec = Record<string, unknown>;
@@ -72,4 +80,19 @@ describe.skipIf(!ready)(`Email add-on schema${note}`, () => {
     expect(s.attachments, 'setting attachments').toBeDefined();
     expect(s.drafts?.flag).toBe('EMAIL_DRAFTS_ENABLED');
   });
+});
+
+describe.skipIf(!statusReady)(`Email add-on status${statusReady || !ready ? note : ' (skipped: Email is off or the stack has no status command)'}`, () => {
+  it('prints one status object that parses', async () => {
+    const outcome = await runAddonScriptPlain({
+      runScript: localRunScript(root),
+      env: process.env,
+      script: 'addon.sh',
+      args: ['run', 'email', 'status'],
+      timeoutMs: 120_000,
+    });
+    // Only the exit code, the error name and whether it parsed leave this test.
+    expect({ code: outcome.code, error: emailStatusError(outcome.stdout) }).toEqual({ code: 0, error: null });
+    expect(parseEmailStatus(outcome.stdout) !== null).toBe(true);
+  }, 180_000);
 });

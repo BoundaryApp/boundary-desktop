@@ -1,6 +1,7 @@
 declare const __BOUNDARY_APP_ID__: string | undefined;
 declare const __BOUNDARY_APP_NAME__: string | undefined;
 declare const __BOUNDARY_INSTANCE__: string | undefined;
+declare const __BOUNDARY_SENTRY_DSN__: string | undefined;
 
 /** This build's bundle ID. `BOUNDARY_APP_ID` sets it for a build. */
 export const APP_ID =
@@ -19,3 +20,7 @@ export const INSTANCE_NAME =
 
 /** True for a build meant to install beside the default one. */
 export const IS_SEPARATE_INSTANCE = INSTANCE_NAME !== 'boundary';
+
+/** This build's Sentry DSN, from `SENTRY_DSN` at build time. Empty means no crash reports. */
+export const SENTRY_DSN = (typeof __BOUNDARY_SENTRY_DSN__ === 'string' && __BOUNDARY_SENTRY_DSN__) || '';
+

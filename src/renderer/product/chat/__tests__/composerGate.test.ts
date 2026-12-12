@@ -8,8 +8,16 @@ describe('composerBlockFor', () => {
     expect(composerBlockFor(none)).toBeNull();
     expect(composerBlockFor({ ...none, offline: true, approval: true })).toBe('approval');
     expect(composerBlockFor({ ...none, approval: true, credential: true })).toBe('credential');
+    expect(composerBlockFor({ ...none, question: true, approval: true })).toBe('approval');
+    expect(composerBlockFor({ ...none, question: true, offline: true })).toBe('question');
     expect(composerBlockFor({ ...none, credential: true, restarting: true })).toBe('restarting');
     expect(composerBlockFor({ ...none, restarting: true, connecting: true })).toBe('connecting');
+    expect(composerBlockFor({ ...none, connecting: true, cron: true })).toBe('cron');
+  });
+
+  it('holds a cron job\'s chat for good: locked, no Run button, and says to start a new chat', () => {
+    expect(composerGate('cron')).toMatchObject({ canSend: false, inputLocked: true, hideIdleRunButton: true });
+    expect(composerGate('cron').placeholder).toMatch(/Start a new chat/);
   });
 });
 
@@ -25,6 +33,12 @@ describe('composerGate', () => {
     expect(composerGate('connecting')).toMatchObject({ inputLocked: true });
     expect(composerGate('restarting')).toMatchObject({ inputLocked: true });
     expect(composerGate('approval')).toMatchObject({ inputLocked: true });
+    expect(composerGate('question')).toMatchObject({
+      inputLocked: true,
+      canSend: false,
+      hideIdleRunButton: false,
+      placeholder: 'Answer the question above to continue…',
+    });
     // The offline prompt keeps the text editable so it can be sent another way.
     expect(composerGate('offline')).toMatchObject({ inputLocked: false });
     expect(composerGate(null)).toMatchObject({ inputLocked: false });

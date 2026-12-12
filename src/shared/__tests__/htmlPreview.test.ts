@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   PREVIEW_CSP,
   PREVIEW_MAX_BYTES,
-  PROJECTS_CONTAINER_ROOT,
   isPreviewablePath,
   previewSrcdoc,
   previewablePathsOf,
 } from '../htmlPreview';
+import { PROJECTS_CONTAINER_ROOT } from '../assistantStackConstants';
 
 const META = `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">`;
 

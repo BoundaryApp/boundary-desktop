@@ -2,11 +2,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import type { HostResourceSnapshot } from '../../../../shared/types/hostResources';
 import { captureIpcHandlers } from '../../__tests__/captureIpcHandlers';
 
-vi.mock('../../containerRuntime', () => ({
-  dockerodeOptionsFromApiEndpoint: vi.fn(),
-  getContainerRuntime: vi.fn(),
-  runCompose: vi.fn(),
-}));
+const docker = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock('../../containerRuntime/dockerClient', () => ({ dockerClient: vi.fn(async () => docker.client) }));
 vi.mock('../HostResourceAttribution', () => ({
   createDefaultResourceProbes: vi.fn(() => ({})),
   sampleHostResources: vi.fn(),
@@ -36,17 +33,15 @@ beforeAll(async () => {
   ({ handler } = captureIpcHandlers());
   const { dockerService } = await import('../../dockerService');
   // An already-connected client, so ensureReady starts no event stream or interval.
-  Object.assign(dockerService as unknown as Record<string, unknown>, {
-    docker: {
-      ping: vi.fn(async () => 'OK'),
-      listContainers: vi.fn(async () => {
-        listCalls++;
-        await new Promise((resolve) => setTimeout(resolve, 1));
-        return [];
-      }),
-    },
-    isConnected: true,
-  });
+  docker.client = {
+    ping: vi.fn(async () => 'OK'),
+    listContainers: vi.fn(async () => {
+      listCalls++;
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return [];
+    }),
+  };
+  Object.assign(dockerService as unknown as Record<string, unknown>, { docker: docker.client, isConnected: true });
   const { registerResourceHandlers } = await import('../ipcHandlers');
   registerResourceHandlers();
 });

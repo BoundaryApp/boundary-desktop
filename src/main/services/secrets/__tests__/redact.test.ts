@@ -11,4 +11,12 @@ describe('redactSecrets', () => {
   it('takes any iterable of secrets', () => {
     expect(redactSecrets('a pw b tok', new Set(['pw', 'tok']))).toBe('a «redacted» b «redacted»');
   });
+
+  it('redacts a secret of four characters or fewer', () => {
+    expect(redactSecrets('pin 1234 and ab', ['1234', 'ab'])).toBe('pin «redacted» and «redacted»');
+  });
+
+  it('writes the given marker instead', () => {
+    expect(redactSecrets('key sk-1', ['sk-1'], '[key]')).toBe('key [key]');
+  });
 });

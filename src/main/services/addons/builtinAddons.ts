@@ -4,7 +4,6 @@ import { enableAddon, flagOn, readStackFile, type AddonScriptLine, type AddonScr
 import { SCRIPT_STEP_OF, createEnableRemoveInstaller, type EnableRemoveInstaller, type ScriptAddonDeps } from './scriptAddonInstaller';
 import { stackFilesAt } from '../stackHost/activeStack';
 import { moveFlagsToEnv, type EnvMoveRecord } from './envFlagMove';
-import { ADDON_ENABLE_TIMEOUT_MS } from './addonInstaller';
 
 // n8n and LightRAG ship in the stack as built-in add-ons (CR 0020 R10, stack 0.3.13): each has an
 // `addons/<id>/addon.json` with a `builtin` block naming the `.env` flag `addon.sh enable` and
@@ -102,7 +101,7 @@ export function createBuiltinAddonService(
   deps: Pick<ScriptAddonDeps<unknown>, 'paths' | 'run' | 'log'>
 ): BuiltinAddonService {
   return {
-    enable: (options = {}) => enableAddon(deps, id, { timeoutMs: ADDON_ENABLE_TIMEOUT_MS, onLine: options.onLine }),
+    enable: (options = {}) => enableAddon(deps, id, { onLine: options.onLine }),
     refresh: async () => ({ enabled: await readBuiltinEnabled(stackFilesAt(deps.paths().root), id) }),
   };
 }

@@ -1,40 +1,10 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { attributes, renderer, root, sources, ui } from './jsxScan';
 
 // A text field, text area or select written as a raw element instead of rendering Input,
 // Textarea or NativeSelect from components/ui (ADR 0063). No file may have one.
-const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, '../../..');
-const renderer = join(root, 'src/renderer');
-const ui = join(renderer, 'components/ui');
-
-function sources(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) return entry.name === '__tests__' || path === ui ? [] : sources(path);
-    return entry.name.endsWith('.tsx') ? [path] : [];
-  });
-}
-
-/** The attributes of the JSX tag opening at `start`: up to its `>` outside any `{…}`, string or comment. */
-function attributes(source: string, start: number): string {
-  let depth = 0;
-  let quote = '';
-  for (let i = start; i < source.length; i += 1) {
-    const char = source[i];
-    if (quote) {
-      if (char === quote) quote = '';
-    } else if (depth > 0 && source.startsWith('//', i)) i = source.indexOf('\n', i);
-    else if (depth > 0 && source.startsWith('/*', i)) i = source.indexOf('*/', i) + 1;
-    else if (char === '"' || char === "'" || char === '`') quote = char;
-    else if (char === '{') depth += 1;
-    else if (char === '}') depth -= 1;
-    else if (char === '>' && depth === 0) return source.slice(start, i);
-  }
-  return source.slice(start);
-}
 
 // Inputs that aren't text fields: choice controls (rawChoiceControls.test.ts), the range slider,
 // hidden and file inputs. A dynamic type={…} counts as a text field.
@@ -50,7 +20,7 @@ function countRaw(source: string): number {
 }
 
 const counts = new Map(
-  sources(renderer)
+  sources(renderer, ui)
     .map((path) => [relative(root, path), countRaw(readFileSync(path, 'utf8'))] as const)
     .filter(([, count]) => count > 0),
 );

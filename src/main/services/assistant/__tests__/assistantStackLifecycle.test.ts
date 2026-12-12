@@ -1,16 +1,29 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createLifecycleSnapshot, seedServiceProgress } from '../../../../shared/assistantStackLifecycle';
 import {
   applyComposeProgressEvent,
-  createLifecycleSnapshot,
   parseComposeProgressLine,
   progressFromComposeText,
   resolveContainerFromImageRef,
   resolveContainerFromProgressId,
-  seedServiceProgress,
-} from '../../../../shared/assistantStackLifecycle';
+} from '../composeEvents';
 import { __test } from '../AssistantStackService';
 
 describe('assistantStackLifecycle', () => {
+  it('maps a separate instance’s Compose container names onto the shared ids', async () => {
+    vi.resetModules();
+    vi.stubGlobal('__BOUNDARY_INSTANCE__', 'boundary-beta');
+    try {
+      const events = await import('../composeEvents');
+      expect(events.resolveContainerFromProgressId('Container boundary-beta-hermes-webui')).toBe(
+        'boundary-hermes-webui'
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it('maps the proxy and OpenCode MCP images to their own cards', () => {
     expect(resolveContainerFromImageRef('boundary-assistant-opencode-mcp:local')).toBe(
       'boundary-opencode-mcp'
@@ -100,7 +113,7 @@ describe('assistantStackLifecycle', () => {
 
   it('marks local images as Image cached from docker images listing', async () => {
     const { applyLocalImageListing } = await import(
-      '../../../../shared/assistantStackLifecycle'
+      '../composeEvents'
     );
     const primed = applyLocalImageListing(seedServiceProgress(), [
       'nousresearch/hermes-agent:v2026.8.3',
@@ -270,7 +283,7 @@ describe('assistantStackLifecycle', () => {
 
   it('markStackReadyAfterEnsure sets Hermes healthy and Started cards Ready', async () => {
     const { markStackReadyAfterEnsure } = await import(
-      '../../../../shared/assistantStackLifecycle'
+      '../composeEvents'
     );
     const services = seedServiceProgress().map((s) => {
       if (s.containerName === 'boundary-hermes') {
@@ -400,7 +413,7 @@ describe('assistantStackLifecycle', () => {
     vi.useFakeTimers();
     try {
       const { startElapsedHeartbeat } = await import(
-        '../../../../shared/assistantStackLifecycle'
+        '../composeEvents'
       );
       const ticks: string[] = [];
       const stop = startElapsedHeartbeat((message) => ticks.push(message), 'Initializing Hermes', 1000);

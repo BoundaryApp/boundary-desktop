@@ -1,6 +1,6 @@
 import type { ActualBudget, ActualBudgetState, ActualOverview } from '../../../shared/types/addons';
-import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
-import { lineFromIpc, useWhenStackReady } from './addonPageActions';
+import { hostOf } from '../../../shared/utils/endpointUrl';
+import { createOverviewStore, lineFromIpc } from './addonPageActions';
 import { ADDON_SLUG_RULE } from './addonCopy';
 
 // Actual Budget's connected budgets, shared by the detail page, the store card and the Services
@@ -8,37 +8,16 @@ import { ADDON_SLUG_RULE } from './addonCopy';
 // states the last `budget.sh status` run reported. Status runs when the stack becomes ready and
 // when Actual's page opens (spec decision 22); nothing polls.
 
-const overview = createIpcStore<ActualOverview | null>({
-  initial: null,
-  start: () => void reloadActual(),
+const overview = createOverviewStore<ActualOverview>({
+  name: 'actual',
+  read: () => window.electronAPI.addons.actual.overview(),
+  refresh: () => window.electronAPI.addons.actual.refresh(),
 });
 
-/** Reads the index rows again, without checking any sign-in. */
-async function reloadActual(): Promise<void> {
-  try {
-    overview.set(await window.electronAPI.addons.actual.overview());
-  } catch {
-    /* keep the last overview */
-  }
-}
-
 /** Checks every stored sign-in with `budget.sh status`, then shows the result. */
-export async function refreshActual(): Promise<void> {
-  try {
-    overview.set(await window.electronAPI.addons.actual.refresh());
-  } catch {
-    /* keep the last overview */
-  }
-}
+export const refreshActual = overview.refresh;
 
-export function useActualOverview(): ActualOverview | null {
-  return useIpcStore(overview);
-}
-
-/** Runs `status` each time the stack becomes ready, while this stack has the Actual add-on. */
-export function useRefreshActualWhenReady(phase: string, available: boolean): void {
-  useWhenStackReady(phase, available, refreshActual);
-}
+export const useActualOverview = overview.useOverview;
 
 export const budgetName = (b: Pick<ActualBudget, 'slug'>): string => `budget-${b.slug}`;
 
@@ -71,7 +50,7 @@ export function stateMessage(b: Pick<ActualBudget, 'state' | 'server'>): string 
     case 'encryption_password':
       return 'This budget is encrypted, and the saved encryption password doesn’t open it. Sign in again with it.';
     case 'server_unreachable':
-      return `Couldn’t reach ${hostOf(b.server)}. Check that the server is running.`;
+      return `Couldn’t reach ${serverHost(b.server)}. Check that the server is running.`;
     case 'timeout':
       return 'The server didn’t answer within 45 seconds.';
     case 'server_off':
@@ -82,14 +61,7 @@ export function stateMessage(b: Pick<ActualBudget, 'state' | 'server'>): string 
 }
 
 /** The server's host for a message: `this Mac’s server` for `local`. */
-export function hostOf(server: string): string {
-  if (server === 'local') return 'this Mac’s server';
-  try {
-    return new URL(server).host || server;
-  } catch {
-    return server;
-  }
-}
+const serverHost = (server: string): string => (server === 'local' ? 'this Mac’s server' : hostOf(server));
 
 /**
  * What the connect sheet says for each `connect` error (spec, phase 7). An error this build
@@ -110,7 +82,7 @@ export function connectErrorText(error: string, slug: string, server: string): s
     case 'encryption_password':
       return 'This budget is encrypted. Enter its encryption password.';
     case 'server_unreachable':
-      return `Couldn’t reach ${hostOf(server)}. Check the address and that the server is running.`;
+      return `Couldn’t reach ${serverHost(server)}. Check the address and that the server is running.`;
     case 'timeout':
       return 'The server didn’t answer within 45 seconds. Try again.';
     default:

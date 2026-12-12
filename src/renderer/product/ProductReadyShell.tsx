@@ -16,7 +16,7 @@ import {
 import { AddonStoppedAlerts } from './addons/AddonStoppedAlert';
 import { StackLinkCallout } from './StackLinkCallout';
 import { useOpenInferenceRequests } from './inference/inferenceNavigation';
-import { useTwentyRequest } from './addons/twentyNavigation';
+import { useAddonPageRequest } from './addons/addonNavigation';
 import { ChatRuntimeHost } from './chat/chatRuntimeHost';
 import { WhatsNewScreen } from './whatsNew/WhatsNewScreen';
 import { GuideScreen } from './whatsNew/GuideScreen';
@@ -105,15 +105,15 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
     onNavigate('inference');
   });
 
-  // A link to Twenty's page, such as from a Circle's Shared section: the Services screen opens it.
+  // A link to an add-on's page, such as from a Circle's Shared section: the Services screen opens it.
   // Only a request made while this shell is mounted moves it, not one from before a remount.
-  const { seq: twentyRequest } = useTwentyRequest();
-  const twentySeen = useRef(twentyRequest);
+  const { seq: addonRequest } = useAddonPageRequest();
+  const addonSeen = useRef(addonRequest);
   useEffect(() => {
-    if (twentyRequest === twentySeen.current) return;
-    twentySeen.current = twentyRequest;
+    if (addonRequest === addonSeen.current) return;
+    addonSeen.current = addonRequest;
     onNavigate('services');
-  }, [twentyRequest]);
+  }, [addonRequest]);
 
   useAppCommand((command) => {
     // The report sheet sits above this shell and takes this one itself (BugReportHost).
@@ -170,8 +170,7 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
     main = (
       <ProductSettingsScreen
         key={settingsRequest?.seq ?? 0}
-        initialTab={settingsRequest?.tab}
-        initialAgentSlug={settingsRequest?.agentSlug}
+        request={settingsRequest ?? undefined}
         onBack={() => onNavigate('chat')}
       />
     );

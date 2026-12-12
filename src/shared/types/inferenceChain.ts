@@ -1,4 +1,4 @@
-import type { InferenceProvenance } from './hermesChat';
+import type { InferenceProvenance } from './inference';
 import type { PeerModelRef } from '@boundary/circles/shared';
 import type { InferenceSlotId } from './onboarding';
 

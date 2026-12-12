@@ -100,6 +100,36 @@ describe('compose ps polling during a streamed run', () => {
     expect(runCompose.mock.calls.filter(([, args]) => (args as string[]).includes('stop'))).toHaveLength(0);
   });
 
+  it('names the container still coming up when a run times out, with its last log lines', async () => {
+    let onLine: ((line: string) => void) | undefined;
+    let resolve!: (value: unknown) => void;
+    runComposeStreaming.mockImplementationOnce((_runtime: unknown, _args: string[], options: { onStdoutLine?: (l: string) => void }) => {
+      onLine = options.onStdoutLine;
+      return new Promise((r) => {
+        resolve = r;
+      });
+    });
+    runCompose.mockImplementation(async (_runtime: unknown, args: string[]) =>
+      args.includes('logs') && args.at(-1) === 'hermes'
+        ? { stdout: 'gateway refused: owner has not answered', stderr: '' }
+        : { stdout: '', stderr: '' }
+    );
+
+    const stopping = stopAssistantStack();
+    await vi.advanceTimersByTimeAsync(100);
+    onLine?.(JSON.stringify({ id: 'Container boundary-vikunja', status: 'Done', text: 'Healthy' }));
+    onLine?.(JSON.stringify({ id: 'Container boundary-hermes', status: 'Working', text: 'Waiting' }));
+    resolve({ code: null, stdout: '{"error":true}', stderr: '', timedOut: true });
+    const result = await stopping;
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Still waiting on: Hermes API (boundary-hermes, last status "Waiting"');
+    expect(result.error).toContain('--- hermes logs, last lines ---\ngateway refused: owner has not answered');
+    expect(result.error).not.toContain('{"error":true}');
+    const logsCall = runCompose.mock.calls.find(([, args]) => (args as string[]).includes('logs'));
+    expect(logsCall?.[1]).toEqual(expect.arrayContaining(['--tail', '40', '--no-log-prefix', 'hermes']));
+  });
+
   it('leaves no poll running after the run ends', async () => {
     const stream = heldStream();
     const stopping = stopAssistantStack();

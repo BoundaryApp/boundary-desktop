@@ -1,4 +1,4 @@
-import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from '../../../../shared/types/hermesChat';
+import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import { broadcast } from '../../windows';
 
 type NameSource = () => string | null;

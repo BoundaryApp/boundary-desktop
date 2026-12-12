@@ -67,4 +67,53 @@ describe('CaptureSecretInterrupt', () => {
       expect((button as HTMLButtonElement).disabled).toBe(true);
     }
   });
+
+  describe('a key from a sign-up run', () => {
+    const bound = (replaces = false) =>
+      event({ destination: 'viewer', signup: { catalogId: 'huggingface', displayName: 'Hugging Face', replaces } });
+
+    it('offers Connect, from the button and from Enter', () => {
+      const onRespond = vi.fn();
+      render(<CaptureSecretInterrupt request={bound()} queueSize={1} onRespond={onRespond} />);
+      expect(
+        screen.getByText(
+          'The agent created a key ending in a1b2 on dash.example.com and wants to hand it to Boundary to connect Hugging Face.'
+        )
+      ).toBeTruthy();
+      expect(
+        screen.getByText('Boundary stores it encrypted on this computer. The model never sees the key.')
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: /Connect/ }));
+      expect(onRespond).toHaveBeenLastCalledWith({ approve: true });
+      fireEvent.submit(screen.getByRole('button', { name: 'Decline' }).closest('form')!);
+      expect(onRespond).toHaveBeenCalledTimes(2);
+    });
+
+    it('says when it replaces the key Boundary has', () => {
+      render(<CaptureSecretInterrupt request={bound(true)} queueSize={1} onRespond={vi.fn()} />);
+      expect(
+        screen.getByText('Replaces the Hugging Face key Boundary already has. The model never sees the key.')
+      ).toBeTruthy();
+    });
+
+    it('offers only Decline, with the reason, when main refused it', () => {
+      const onRespond = vi.fn();
+      render(
+        <CaptureSecretInterrupt
+          request={event({ destination: 'viewer', signupRefusal: 'It came from evil.example, not hf.co.' })}
+          queueSize={1}
+          onRespond={onRespond}
+        />
+      );
+      expect(
+        screen.getByText(
+          'The agent wants to hand a key ending in a1b2 from dash.example.com to Boundary. It came from evil.example, not hf.co.'
+        )
+      ).toBeTruthy();
+      expect(screen.getByText('Nothing is saved. The model never sees the key.')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /Connect/ })).toBeNull();
+      fireEvent.submit(screen.getByRole('button', { name: 'Decline' }).closest('form')!);
+      expect(onRespond).not.toHaveBeenCalled();
+    });
+  });
 });

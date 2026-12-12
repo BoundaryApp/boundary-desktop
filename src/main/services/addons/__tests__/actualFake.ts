@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AddonScript, AddonScriptLine, AddonScriptOutcome } from '../addonScript';
+import type { AddonScript, AddonScriptLine, AddonScriptOutcome, PlainOutcome } from '../addonScript';
+import { addonDone, addonRemoveRefusal, scriptDone, scriptError } from './addonShOutput';
 import { localStackFiles } from '../../stackHost/localStackHost';
 import type { StackFiles } from '../../stackHost/types';
 
@@ -18,12 +19,22 @@ import type { StackFiles } from '../../stackHost/types';
 // - addon.sh enable actual [--reinit] --json: ACTUAL_MCP_ENABLED=1 (and ACTUAL_LOCAL_ENABLED
 //   from the stored `local` setting), `pull` and `setup` lines, `done`.
 // - addon.sh disable actual --json: both flags 0. configure actual: no JSON, exit 0.
+// - Host ports (v0.3.20 tag): configure actual {"host_ports": bool} stores the setting and, while
+//   the add-on is enabled, writes ACTUAL_HOST_PORTS_ENABLED; enable writes it from the stored
+//   setting. list --json prints one array whose Actual entry has `hostPorts` (`{ro, rw}` of
+//   `{port, tokenFile}`) while that flag is on, else null (`addon_store.host_ports_view`).
 // - addon.sh remove actual --delete-data --json: `bad_input` while enabled, else deletes the store.
 // - budget.sh budgets --json: `budget` lines with sync_id, name, encrypted, then `done`.
 // - budget.sh status --json: one `budget` line per index row with `access` (write when
 //   `bind.default` is rw) and its state, then `done`.
 // - budget.sh access S read|write --json: stores the bind (`ro` everywhere, or default and
 //   browser `rw`), `done` with `mcp` (`budget-S`).
+//
+// From stack 0.3.21 (tag 3690a8a, scripts/budget.sh cmd_budgets/cmd_status/cmd_access,
+// scripts/lib/json-lines.sh), with `jsonLines` on (the default): budgets prints one line,
+// `{"phase":"done","budgets":[{sync_id,name,encrypted}]}`; status prints
+// `{"phase":"done","instances":[{slug,access,state}]}`; an access other than read or write and
+// stdin that isn't an object are `bad_input` (were `bad_access` and `not_found`).
 
 export interface FakeServer {
   password: string;
@@ -40,6 +51,8 @@ export interface ActualFakeStack {
   servers: Record<string, FakeServer>;
   /** `status` states by slug; `ok` when absent. */
   states: Record<string, string>;
+  /** Stack 0.3.21's one-line replies and error names; false for the per-row lines of 0.3.20 and older. */
+  jsonLines: boolean;
   /** The next call that matches answers with this outcome instead. */
   override: ((script: AddonScript, args: string[]) => AddonScriptOutcome | null) | null;
   run(
@@ -47,6 +60,8 @@ export interface ActualFakeStack {
     args: string[],
     options?: { input?: Record<string, unknown>; onLine?: (line: AddonScriptLine) => void }
   ): Promise<AddonScriptOutcome>;
+  /** `configure` and `list --json`, whose output isn't phase lines. Calls land in `calls` too. */
+  runPlain(script: AddonScript, args: string[], options?: { input?: Record<string, unknown> }): Promise<PlainOutcome>;
   env(): Record<string, string>;
   setEnv(values: Record<string, string>): void;
   addRow(slug: string, row: Record<string, unknown>): void;
@@ -54,19 +69,6 @@ export interface ActualFakeStack {
   cleanup(): void;
 }
 
-const done = (fields: Record<string, unknown> = {}, lines: AddonScriptLine[] = []): AddonScriptOutcome => ({
-  kind: 'done',
-  done: { phase: 'done', ...fields },
-  lines,
-});
-const error = (name: string, message: string, step: string | null = null): AddonScriptOutcome => ({
-  kind: 'error',
-  error: name,
-  message,
-  step,
-  logTail: [],
-  lines: [],
-});
 
 /** `instances.settings` in Actual's manifest, plus the stack's own `bind`. */
 const CONNECT_KEYS = new Set(['server', 'sync_id', 'session_token', 'password', 'encryption_password', 'bind']);
@@ -92,6 +94,15 @@ export function createActualFakeStack(): ActualFakeStack {
   fs.mkdirSync(path.join(store, 'secrets'), { recursive: true });
   fs.writeFileSync(path.join(root, '.env'), 'ACTUAL_PORT=5006\n');
   let storedLocal = false;
+  let storedHostPorts = false;
+  /** `addon.sh configure actual`: stores the settings, and writes their flags while enabled. */
+  const configure = (input: Record<string, unknown> | undefined) => {
+    if (typeof input?.local === 'boolean') storedLocal = input.local;
+    if (typeof input?.host_ports === 'boolean') {
+      storedHostPorts = input.host_ports;
+      if (stack.env().ACTUAL_MCP_ENABLED === '1') stack.setEnv({ ACTUAL_HOST_PORTS_ENABLED: storedHostPorts ? '1' : '0' });
+    }
+  };
 
   const stack: ActualFakeStack = {
     root,
@@ -109,6 +120,7 @@ export function createActualFakeStack(): ActualFakeStack {
       },
     },
     states: {},
+    jsonLines: true,
     override: null,
     env() {
       const out: Record<string, string> = {};
@@ -139,47 +151,52 @@ export function createActualFakeStack(): ActualFakeStack {
       const [cmd] = args;
       const signIn = (server: string): FakeServer | AddonScriptOutcome => {
         const known = stack.servers[server];
-        if (!known) return error('server_unreachable', `no answer from ${server}`);
+        if (!known) return scriptError('server_unreachable', `no answer from ${server}`);
         if (server === 'local') return known;
         if (typeof input?.session_token === 'string') {
-          return input.session_token === 'good-token' ? known : error('token_expired', 'the session token has expired');
+          return input.session_token === 'good-token' ? known : scriptError('token_expired', 'the session token has expired');
         }
-        if (input?.password !== known.password) return error('login_refused', 'the server refused the password');
+        if (input?.password !== known.password) return scriptError('login_refused', 'the server refused the password');
         return known;
       };
       if (script === 'budget.sh' && cmd === 'budgets') {
-        if (!input) return error('not_found', 'stdin is not a JSON object');
+        if (!input) return scriptError(stack.jsonLines ? 'bad_input' : 'not_found', 'stdin is not a JSON object');
         const server = signIn(String(input.server));
         if ('kind' in server) return server;
-        const lines = server.budgets.map(
-          (b): AddonScriptLine => ({ phase: 'budget', sync_id: b.syncId, name: b.name, encrypted: Boolean(b.encrypted) })
-        );
+        const rows = server.budgets.map((b) => ({ sync_id: b.syncId, name: b.name, encrypted: Boolean(b.encrypted) }));
+        if (stack.jsonLines) return scriptDone({ budgets: rows });
+        const lines = rows.map((row): AddonScriptLine => ({ phase: 'budget', ...row }));
         for (const line of lines) options.onLine?.(line);
-        return done({}, lines);
+        return scriptDone({}, lines);
       }
       if (script === 'budget.sh' && cmd === 'status') {
-        const lines = stack.rows().map((slug): AddonScriptLine => {
+        const rows = stack.rows().map((slug) => {
           const row = JSON.parse(fs.readFileSync(path.join(store, 'instances', `${slug}.json`), 'utf8')) as Record<string, unknown>;
           const bind = row.bind as Record<string, unknown> | undefined;
-          return { phase: 'budget', slug, access: bind?.default === 'rw' ? 'write' : 'read', state: stack.states[slug] ?? 'ok' };
+          return { slug, access: bind?.default === 'rw' ? 'write' : 'read', state: stack.states[slug] ?? 'ok' };
         });
-        return done({}, lines);
+        if (stack.jsonLines) return scriptDone({ instances: rows });
+        return scriptDone({}, rows.map((row): AddonScriptLine => ({ phase: 'budget', ...row })));
       }
       if (script === 'budget.sh' && cmd === 'access') {
         const [, slug, access] = args;
-        if (access !== 'read' && access !== 'write') return error('bad_access', 'access must be read or write');
-        if (!stack.rows().includes(slug!)) return error('not_found', `no budget connected as ${slug}`);
+        if (access !== 'read' && access !== 'write') return scriptError(stack.jsonLines ? 'bad_input' : 'bad_access', 'access must be read or write');
+        if (!stack.rows().includes(slug!)) return scriptError('not_found', `no budget connected as ${slug}`);
         const rw = access === 'write' ? 'rw' : 'ro';
         const row = JSON.parse(fs.readFileSync(path.join(store, 'instances', `${slug}.json`), 'utf8')) as Record<string, unknown>;
         stack.addRow(slug!, { ...row, bind: { default: rw, browser: rw, 'api-server': 'ro' } });
-        return done({ mcp: [`budget-${slug}`] });
+        return scriptDone({ mcp: [`budget-${slug}`] });
       }
       if (script === 'addon.sh' && cmd === 'configure') {
-        if (typeof input?.local === 'boolean') storedLocal = input.local;
+        configure(input);
         return { kind: 'exited', code: 0, logTail: [], lines: [] };
       }
       if (script === 'addon.sh' && cmd === 'enable') {
-        stack.setEnv({ ACTUAL_MCP_ENABLED: '1', ACTUAL_LOCAL_ENABLED: storedLocal ? '1' : '0' });
+        stack.setEnv({
+          ACTUAL_MCP_ENABLED: '1',
+          ACTUAL_LOCAL_ENABLED: storedLocal ? '1' : '0',
+          ...(storedHostPorts || 'ACTUAL_HOST_PORTS_ENABLED' in stack.env() ? { ACTUAL_HOST_PORTS_ENABLED: storedHostPorts ? '1' : '0' } : {}),
+        });
         const lines: AddonScriptLine[] = [
           { phase: 'pull', service: 'actual-server', current: 50, total: 100 },
           { phase: 'pull', service: 'actual-server', current: 100, total: 100 },
@@ -194,44 +211,62 @@ export function createActualFakeStack(): ActualFakeStack {
         ];
         if (storedLocal) fs.writeFileSync(path.join(store, 'secrets', 'server_password'), 'generated-password');
         for (const line of lines) options.onLine?.(line);
-        return done({ id: 'actual', action: 'enable', restart: [], mcp: [] }, lines);
+        return addonDone('actual', 'enable', {}, lines);
       }
       if (script === 'addon.sh' && cmd === 'disable') {
         stack.setEnv({ ACTUAL_MCP_ENABLED: '0', ACTUAL_LOCAL_ENABLED: '0' });
-        return done({ id: 'actual', action: 'disable', restart: [], mcp: [] });
+        return addonDone('actual', 'disable');
       }
       if (script === 'addon.sh' && cmd === 'remove') {
-        if (stack.env().ACTUAL_MCP_ENABLED === '1') return error('bad_input', 'actual is enabled; disable it first');
+        if (stack.env().ACTUAL_MCP_ENABLED === '1') return addonRemoveRefusal('actual');
         fs.rmSync(store, { recursive: true, force: true });
-        return done({ id: 'actual', action: 'remove', restart: [], mcp: [] });
+        return addonDone('actual', 'remove');
       }
       if (script === 'addon.sh' && cmd === 'disconnect') {
         const slug = args[args.indexOf('--instance') + 1]!;
-        if (!stack.rows().includes(slug)) return error('not_found', `actual has no instance ${slug}`);
+        if (!stack.rows().includes(slug)) return scriptError('not_found', `actual has no instance ${slug}`);
         fs.rmSync(path.join(store, 'instances', `${slug}.json`));
-        return done({ id: 'actual', action: 'disconnect', restart: [], mcp: [] });
+        return addonDone('actual', 'disconnect');
       }
       if (script === 'addon.sh' && cmd === 'connect') {
         const slug = args[args.indexOf('--instance') + 1]!;
-        if (!input) return error('bad_input', 'stdin is not a JSON object');
+        if (!input) return scriptError('bad_input', 'stdin is not a JSON object');
         const unknown = Object.keys(input).find((k) => !CONNECT_KEYS.has(k));
-        if (unknown) return error('bad_input', `${unknown}: unknown setting`);
+        if (unknown) return scriptError('bad_input', `${unknown}: unknown setting`);
         const problem = input.bind === undefined ? null : bindProblem(input.bind);
-        if (problem) return error('bad_input', `bind: ${problem}`);
-        if (stack.rows().includes(slug)) return error('exists', `actual already has an instance ${slug}`);
-        if (!/^[a-z][a-z0-9-]{0,30}$/.test(slug)) return error('bad_slug', 'slug must be 1-31 characters', 'check');
-        if (!input.sync_id) return error('no_access', 'no budget sync id given', 'check');
+        if (problem) return scriptError('bad_input', `bind: ${problem}`);
+        if (stack.rows().includes(slug)) return scriptError('exists', `actual already has an instance ${slug}`);
+        if (!/^[a-z][a-z0-9-]{0,30}$/.test(slug)) return scriptError('bad_slug', 'slug must be 1-31 characters', { step: 'check' });
+        if (!input.sync_id) return scriptError('no_access', 'no budget sync id given', { step: 'check' });
         const server = signIn(String(input.server));
         if ('kind' in server) return { ...server, step: 'check' } as AddonScriptOutcome;
         const budget = server.budgets.find((b) => b.syncId === input.sync_id);
-        if (!budget) return error('no_access', 'this account can’t open that budget', 'check');
+        if (!budget) return scriptError('no_access', 'this account can’t open that budget', { step: 'check' });
         if (budget.encrypted && input.encryption_password !== budget.encrypted) {
-          return error('encryption_password', 'the budget’s encryption password is missing or wrong', 'check');
+          return scriptError('encryption_password', 'the budget’s encryption password is missing or wrong', { step: 'check' });
         }
         stack.addRow(slug, { server: input.server, sync_id: input.sync_id, ...(input.bind ? { bind: input.bind } : {}) });
-        return done({ id: 'actual', action: 'connect', restart: [], mcp: [`budget-${slug}`], account: slug });
+        return addonDone('actual', 'connect', { mcp: [`budget-${slug}`], account: slug });
       }
       return { kind: 'exited', code: 2, logTail: [`fake: no ${script} ${args.join(' ')}`], lines: [] };
+    },
+    async runPlain(script, args, options = {}) {
+      const input = options.input;
+      stack.calls.push({ script, args, ...(input ? { input } : {}) });
+      const [cmd] = args;
+      if (script === 'addon.sh' && cmd === 'configure') {
+        configure(input);
+        return { code: 0, stdout: '', stderrTail: [] };
+      }
+      if (script === 'addon.sh' && cmd === 'list') {
+        const on = stack.env().ACTUAL_HOST_PORTS_ENABLED === '1';
+        const share = path.join(store, 'share');
+        const hostPorts = on
+          ? { ro: { port: 5007, tokenFile: path.join(share, 'ro.token') }, rw: { port: 5008, tokenFile: path.join(share, 'rw.token') } }
+          : null;
+        return { code: 0, stdout: JSON.stringify([{ shortId: 'twenty' }, { shortId: 'actual', hostPorts }], null, 2), stderrTail: [] };
+      }
+      return { code: 2, stdout: '', stderrTail: [`fake: no ${script} ${args.join(' ')}`] };
     },
   };
   return stack;

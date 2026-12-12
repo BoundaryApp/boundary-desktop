@@ -51,6 +51,7 @@ describe('readPathShape', () => {
       pairs: 3,
       pairsSucceeded: 2,
       localClasses: ['v4-private', 'v6-link-local'],
+      localHosts: [],
     });
   });
 
@@ -68,7 +69,33 @@ describe('readPathShape', () => {
       { id: 't', type: 'transport', selectedCandidatePairId: 'p1' },
       { id: 'p1', type: 'candidate-pair', state: 'succeeded', localCandidateId: 'gone', remoteCandidateId: 'gone-too' },
     ];
-    expect(readPathShape(report)).toEqual({ pairs: 1, pairsSucceeded: 1, localClasses: [] });
+    expect(readPathShape(report)).toEqual({ pairs: 1, pairsSucceeded: 1, localClasses: [], localHosts: [] });
+  });
+
+  it('counts host candidates per adapter and class, and notices two adapters on one IPv4 prefix', () => {
+    const host = (id: string, address: string, networkAdapterType?: string) => ({
+      id,
+      type: 'local-candidate',
+      candidateType: 'host',
+      address,
+      ...(networkAdapterType ? { networkAdapterType } : {}),
+    });
+    const both: StatsList = [
+      host('e4', '192.168.1.20', 'ethernet'),
+      host('e6', 'fd00::20', 'ethernet'),
+      host('w4', '192.168.1.21', 'wifi'),
+      host('x', '10.0.0.5'),
+      { id: 's', type: 'local-candidate', candidateType: 'srflx', address: '203.0.113.9', networkAdapterType: 'wifi' },
+    ];
+    expect(readPathShape(both)).toMatchObject({
+      localHosts: ['ethernet/v4-private:1', 'unknown/v4-private:1', 'wifi/v4-private:1', 'ethernet/v6-ula:1'],
+      sharedV4Prefix: true,
+    });
+    const apart: StatsList = [host('e4', '192.168.1.20', 'ethernet'), host('w4', '192.168.7.21', 'wifi')];
+    expect(readPathShape(apart).sharedV4Prefix).toBe(false);
+    const one: StatsList = [host('w4', '192.168.1.21', 'wifi'), host('w6', 'fd00::21', 'wifi')];
+    expect(readPathShape(one).sharedV4Prefix).toBeUndefined();
+    expect(JSON.stringify(readPathShape(both))).not.toMatch(/192\.168|fd00|203\.0/);
   });
 
   it('never returns an address', () => {

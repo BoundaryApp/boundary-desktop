@@ -5,6 +5,41 @@ vi.mock('../hermesDashboardAuth', () => ({ mintDashboardWsTicket: vi.fn() }));
 import { mapTranscriptMessages } from '../hermesGatewaySession';
 
 describe('mapTranscriptMessages', () => {
+  it('puts what a turn sent outside on its last reply, as kinds, counts and hosts', () => {
+    const mapped = mapTranscriptMessages([
+      { role: 'user', text: 'plan a trip' },
+      { role: 'assistant', text: 'Looking.' },
+      { role: 'tool', name: 'mcp__searxng__searxng_web_search', args: { query: 'hotels in Lisbon' } },
+      { role: 'tool', name: 'mcp__searxng__web_url_read', args: { url: 'https://visit.example/lisbon' } },
+      { role: 'assistant', text: 'Here are three.' },
+      { role: 'tool', name: 'read_file', args: { path: 'notes.md' } },
+      { role: 'user', text: 'thanks' },
+      { role: 'tool', name: 'memory', args: { content: 'likes Lisbon' } },
+      { role: 'assistant', text: 'Saved.' },
+    ]);
+    expect(mapped.map((m) => m.crossings)).toEqual([
+      undefined,
+      undefined,
+      [
+        { kind: 'web-search', zone: 'outside', count: 1, hosts: [] },
+        { kind: 'page-read', zone: 'outside', count: 1, hosts: ['visit.example'] },
+      ],
+      undefined,
+      // A turn that stayed inside gets none.
+      undefined,
+    ]);
+    expect(JSON.stringify(mapped)).not.toContain('hotels in Lisbon');
+  });
+
+  it('counts tool rows stored after the turn’s last reply text', () => {
+    const mapped = mapTranscriptMessages([
+      { role: 'user', text: 'look it up' },
+      { role: 'assistant', text: 'Done.' },
+      { role: 'tool', name: 'web_search', args: { query: 'x' } },
+    ]);
+    expect(mapped[1].crossings).toEqual([{ kind: 'web-search', zone: 'outside', count: 1, hosts: [] }]);
+  });
+
   it('keeps the stored time and durable row id', () => {
     expect(
       mapTranscriptMessages([
@@ -109,6 +144,22 @@ describe('mapTranscriptMessages · kanban tasks filed', () => {
     expect(reply.tasksFiled).toEqual([
       { title: 'Audit dependency licenses', assignee: 'researcher' },
       { title: 'Draft release notes', assignee: 'writer' },
+    ]);
+  });
+
+  it('takes each filed task\'s id from the history row\'s result (stack v0.3.19, CR 0005 R3)', () => {
+    const [, reply] = mapTranscriptMessages([
+      { role: 'user', text: 'file two', row_id: 1 },
+      { role: 'tool', name: 'kanban_create', args: { title: 'Same title' }, result: { task_id: 't_0a1b2c3d' } },
+      { role: 'tool', name: 'kanban_create', args: { title: 'Same title' }, result: { task_id: 't_4e5f6a7b' } },
+      // A refused call has no result; it still matches by title, as before.
+      { role: 'tool', name: 'kanban_create', args: { title: 'No id' } },
+      { role: 'assistant', text: 'Filed.', row_id: 5 },
+    ]);
+    expect(reply.tasksFiled).toEqual([
+      { title: 'Same title', assignee: null, taskId: 't_0a1b2c3d' },
+      { title: 'Same title', assignee: null, taskId: 't_4e5f6a7b' },
+      { title: 'No id', assignee: null },
     ]);
   });
 

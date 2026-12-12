@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
 
 export interface DesktopAgentSwitch {
   /** Whether this platform has the desktop button (macOS, ADR 0058 §16). */
@@ -10,32 +10,26 @@ export interface DesktopAgentSwitch {
   shortcut: string | null;
 }
 
-/** **Keep the agent button on the desktop** and whether the button is hidden, kept current. Off until main answers. */
-export function useDesktopAgentSwitch(): DesktopAgentSwitch {
-  const [state, setState] = useState<DesktopAgentSwitch>({ available: false, on: false, hidden: false, shortcut: null });
-  useEffect(() => {
-    let live = true;
+/**
+ * **Keep the agent button on the desktop** and whether the button is hidden, shared by every screen
+ * that reads it. Asks main once, when first read, and follows its two events from then on. Off
+ * until main answers.
+ */
+const switchStore = createIpcStore<DesktopAgentSwitch>({
+  initial: { available: false, on: false, hidden: false, shortcut: null },
+  start: (store) => {
     const api = window.electronAPI.desktopAgent;
-    void Promise.resolve()
-      .then(() => api.get())
-      .then((next) => {
-        if (live && next) {
-          setState({
-            available: next.available,
-            on: next.on,
-            hidden: next.hidden === true,
-            shortcut: typeof next.shortcut === 'string' ? next.shortcut : null,
-          });
-        }
-      })
-      .catch((): void => undefined);
-    const stopOn = api.onChanged?.((on) => setState((was) => ({ ...was, on })));
-    const stopHidden = api.onHiddenChanged?.((hidden) => setState((was) => ({ ...was, hidden })));
-    return () => {
-      live = false;
-      stopOn?.();
-      stopHidden?.();
-    };
-  }, []);
-  return state;
+    api.onChanged((on) => store.update((was) => ({ ...was, on })));
+    api.onHiddenChanged((hidden) => store.update((was) => ({ ...was, hidden })));
+    api.get().then(store.set, (): void => undefined);
+  },
+});
+
+export function useDesktopAgentSwitch(): DesktopAgentSwitch {
+  return useIpcStore(switchStore);
+}
+
+/** Main sends no event for the shortcut, so Settings records the one it saved. */
+export function noteDesktopAgentShortcut(shortcut: string | null): void {
+  switchStore.update((was) => ({ ...was, shortcut }));
 }

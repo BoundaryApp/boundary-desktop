@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import type { KanbanTaskDetail, KanbanTaskRun, KanbanTaskSummary } from '../../../../shared/types/hermesKanban';
-import type { AgentProfile } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 
 const kanbanTask = vi.fn();
 const kanbanTaskLog = vi.fn();
@@ -302,10 +302,22 @@ describe('TaskPane controls', () => {
     await waitFor(() => expect(kanbanTaskAction).toHaveBeenCalledWith('t_1', { kind: 'stop', runId: 7 }));
     cleanup();
 
+    // A held stop (stack v0.3.19): the run ends blocked with operator_stop and the reason.
     const stopped = summary({ status: 'blocked' });
     show(stopped, {
-      runs: [{ ...run, outcome: 'reclaimed', endedAt: nowS - 30, error: 'manual_reclaim: stopped from Boundary' }],
-      events: [{ id: 9, kind: 'reclaimed', note: 'stopped from Boundary', trigger: null, createdAt: nowS - 30 }],
+      runs: [
+        {
+          ...run,
+          outcome: 'blocked',
+          endedAt: nowS - 30,
+          error: null,
+          operatorStop: true,
+          stopReason: 'stopped from Boundary',
+        },
+      ],
+      events: [
+        { id: 9, kind: 'blocked', note: 'stopped from Boundary', trigger: null, operatorStop: true, createdAt: nowS - 30 },
+      ],
     });
     const card = await screen.findByRole('region', { name: 'Stopped by you' });
     expect(screen.getByText('Stopped by you', { selector: '.wb-task-tl-label' })).toBeTruthy();

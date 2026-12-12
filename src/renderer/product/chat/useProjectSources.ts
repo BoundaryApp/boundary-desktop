@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   HermesProjectRecord,
   HermesProjectSourcesInspect,
-} from '../../../shared/types/hermesChat';
+} from '../../../shared/types/hermesProjectTypes';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
 import { grantFor } from './codingFolderView';
 import {

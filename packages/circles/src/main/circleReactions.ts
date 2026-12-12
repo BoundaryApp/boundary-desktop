@@ -5,13 +5,11 @@ import {
   REACTIONS_APP,
   type CircleMessageRef,
   type CircleReaction,
-  MESSAGE_ID_PATTERN,
+  isMessageId,
 } from '../shared';
 import { isRecordName } from './circleOps';
 import type { CircleRecordEntry } from './networkMessages';
-import { HEX_KEY_PATTERN } from '../shared';
-
-const MAX_NAME = 80;
+import { HEX_KEY_PATTERN, isName } from '../shared';
 
 export interface ReactionRecordValue {
   channel: string;
@@ -39,10 +37,10 @@ export const parseReactionRecord = (record: CircleRecordEntry): ReactionRecordVa
   if (!v || typeof v !== 'object') return null;
   const { channel, author, id, name, emoji } = v as Record<string, unknown>;
   if (typeof author !== 'string' || !HEX_KEY_PATTERN.test(author)) return null;
-  if (typeof id !== 'string' || !MESSAGE_ID_PATTERN.test(id)) return null;
+  if (!isMessageId(id)) return null;
   if (!isRecordName(channel)) return null;
   if (record.key !== reactionRecordKey(channel, author, id)) return null;
-  if (typeof name !== 'string' || !name || name.length > MAX_NAME) return null;
+  if (!isName(name)) return null;
   if (!Array.isArray(emoji) || emoji.length < 1 || emoji.length > MAX_REACTIONS_PER_MESSAGE) return null;
   const seen = new Set<string>();
   const entries: { e: string; at: number }[] = [];

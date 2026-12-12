@@ -1,13 +1,21 @@
-import type { ChatModelAdapter } from '@assistant-ui/react';
-import type { ServerEntry, ServerPath } from './serverPath';
+import type { ChatModelAdapter, ChatModelRunOptions, ChatModelRunResult, RunConfig } from '@assistant-ui/react';
+import type { RunPlan, ServerEntry, ServerPath } from './serverPath';
 import { writtenPathsOf } from '../../../shared/hermesToolPaths';
 import { filedTaskOf } from '../../../shared/hermesKanbanFiled';
 import type { KanbanFiledTask } from '../../../shared/types/hermesKanban';
-import type { HermesNoReply, HermesRunControl, SessionInferenceOverride } from '../../../shared/types/hermesChat';
+import type { HermesNoReply, HermesRunControl } from '../../../shared/types/hermesChat';
+import type { SessionInferenceOverride } from '../../../shared/types/inference';
 import { ownRunningTurn, releaseRunningTurn } from './runningTurns';
 import { appendSpeakerChunk, joinSpeakerSegments, type SpeakerSegment } from './speakerSegments';
 import type { HermesMessageCustom } from './messageCustom';
+import { turnCrossings, type TurnToolCall } from '../../../shared/boundaryCrossings';
 import { markReplyInterrupted, takeAbortReason } from './runInterrupts';
+
+/** The crossing line's data for a turn's tool calls; nothing when the turn stayed inside. */
+function crossingsCustom(calls: readonly TurnToolCall[]): Pick<HermesMessageCustom, 'crossings'> {
+  const crossings = turnCrossings(calls);
+  return crossings.length > 0 ? { crossings } : {};
+}
 
 export const DIVERGED_MESSAGE =
   'This is an earlier version, and Hermes only keeps the latest one. Switch back with ‹ › to continue.';
@@ -77,6 +85,285 @@ export interface InferenceSendHandlers {
   takeNewChatWritingVoice: () => string | null;
 }
 
+
+type StartResult = Awaited<ReturnType<typeof window.electronAPI.hermesChat.startChat>>;
+type StartRequest = Parameters<typeof window.electronAPI.hermesChat.startChat>[0];
+
+/** What the run asks of main, read from the runtime's run config and checked against the server path. */
+function planRun(
+  serverPath: ServerPath | null,
+  path: ServerEntry[],
+  runConfig: RunConfig | undefined
+): { plan: RunPlan; queued: boolean; via: HermesRunControl | undefined; writingVoiceId: string | null } {
+  const plan = serverPath?.plan(path) ?? { kind: 'append' as const };
+  const continuing = runConfig?.custom?.continue === true;
+  const queued = runConfig?.custom?.queued === true;
+  const via = runConfig?.custom?.via as HermesRunControl | undefined;
+  const writingVoiceId =
+    typeof runConfig?.custom?.writingVoiceId === 'string' ? runConfig.custom.writingVoiceId : null;
+  if (continuing && plan.kind !== 'continue') {
+    throw new Error(CONTINUE_LATEST_ONLY_MESSAGE);
+  }
+  if (plan.kind === 'diverged' || (plan.kind === 'continue' && !continuing)) {
+    throw new Error(DIVERGED_MESSAGE);
+  }
+  return { plan, queued, via, writingVoiceId };
+}
+
+function messagesForHermes(messages: ChatModelRunOptions['messages']) {
+  return messages
+    .map((message) => {
+      const role =
+        message.role === 'system' || message.role === 'assistant' || message.role === 'user'
+          ? message.role
+          : 'user';
+      return {
+        role,
+        content: messageText(message.content),
+      };
+    })
+    .filter((message) => message.content.trim().length > 0);
+}
+
+/** How the run ends when main did not start the turn. */
+export interface StartFailureOutcome {
+  /** The send handler that hears about it. */
+  effect: 'local-unreachable' | 'private-refused' | null;
+  /** The transcript note the run yields; its Retry sends the message again. */
+  note: ChatModelRunResult | null;
+  /** Thrown instead, when main's error has no note. */
+  error: string | null;
+}
+
+export function startFailureOutcome(start: StartResult): StartFailureOutcome {
+  const unreachableNote = {
+    content: [{ type: 'text' as const, text: '' }],
+    metadata: {
+      custom: {
+        noReply: { reason: 'unreachable', error: start.error, ...(start.provider ? { provider: start.provider } : {}) },
+      } satisfies HermesMessageCustom,
+    },
+  };
+  if (start.errorCode === 'local-unreachable') {
+    return { effect: 'local-unreachable', note: start.sharedUnavailable ? unreachableNote : null, error: null };
+  }
+  if (start.errorCode === 'provider-unreachable' || start.errorCode === 'apply-failed') {
+    return { effect: null, note: unreachableNote, error: null };
+  }
+  if (start.errorCode === 'private-refused') {
+    return { effect: 'private-refused', note: null, error: null };
+  }
+  return { effect: null, note: null, error: start.error ?? 'Failed to start chat' };
+}
+
+/** The turn's stream as the IPC events build it. */
+interface TurnState {
+  text: string;
+  finished: boolean;
+  error: string | null;
+  noReply: HermesNoReply | null;
+  /** When main saw the turn finish, for the reply's pool line before history reloads. */
+  endedAt: number | null;
+}
+
+/**
+ * Owns the turn and listens to its events. Made before startChat: main can send its first
+ * events (an inference restart, the first "Preparing…") before it replies.
+ */
+function createTurnListener(requestId: string) {
+  const state: TurnState = { text: '', finished: false, error: null, noReply: null, endedAt: null };
+  // A room wake streams several agents; each gets its own section (ADR 0010 §1).
+  const segments: SpeakerSegment[] = [];
+  // Each room speaker's writing voice, from the speaker event (ADR 0056 §7).
+  const voiceBySpeaker = new Map<string, string>();
+  const speakers = () => {
+    const first = segments[0]?.agentSlug;
+    const voiceOf = (slug: string | null) => (slug ? voiceBySpeaker.get(slug) : undefined);
+    const firstVoice = segments.length === 1 ? voiceOf(segments[0].agentSlug) : undefined;
+    return {
+      ...(first ? { agentSlug: first } : {}),
+      ...(segments.length > 1
+        ? {
+            segments: segments.map((s) => {
+              const voice = voiceOf(s.agentSlug);
+              return { ...s, ...(voice ? { writingVoiceName: voice } : {}) };
+            }),
+          }
+        : {}),
+      ...(firstVoice ? { writingVoiceName: firstVoice } : {}),
+    };
+  };
+  // Files this turn's write tools touched (the Files line under the reply), and how
+  // many tools ran ("No tools used").
+  const files: string[] = [];
+  const toolsRun = new Set<string>();
+  // Each tool the turn started, for the crossing line; args only for their URL host.
+  const toolCalls = new Map<string, TurnToolCall>();
+  // Kanban tasks the turn filed: task cards under the reply.
+  const tasksFiled: KanbanFiledTask[] = [];
+  // This screen shows the turn; a list of running turns must not reload it on end.
+  ownRunningTurn(requestId);
+
+  const waiters: Array<() => void> = [];
+  const wake = () => {
+    while (waiters.length > 0) {
+      waiters.shift()?.();
+    }
+  };
+  const finish = () => {
+    state.finished = true;
+    wake();
+  };
+
+  const unsubs = [
+    window.electronAPI.hermesChat.onChatSpeaker((event) => {
+      if (event.requestId !== requestId || !event.writingVoiceName) return;
+      voiceBySpeaker.set(event.agentSlug, event.writingVoiceName);
+    }),
+    window.electronAPI.hermesChat.onChatTool((event) => {
+      if (event.requestId !== requestId) return;
+      if (event.status !== 'generating') {
+        const seen = toolCalls.get(event.toolId);
+        // `tool.complete` may come without `args`; keep the ones `tool.start` brought.
+        toolCalls.set(event.toolId, { name: event.name, args: event.args ?? seen?.args ?? null });
+      }
+      if (event.status !== 'done') return;
+      toolsRun.add(event.toolId);
+      for (const path of writtenPathsOf(event.name, event.args ?? null)) {
+        if (!files.includes(path)) files.push(path);
+      }
+      // The result, not the summary: a prose summary of a refused call would file the task.
+      const filed = filedTaskOf(event.name, event.args ?? null, event.result ?? event.summary ?? null);
+      if (filed) tasksFiled.push(filed);
+    }),
+    window.electronAPI.hermesChat.onChatChunk((event) => {
+      if (event.requestId !== requestId) return;
+      appendSpeakerChunk(segments, event.delta, event.agentSlug);
+      state.text = segments.length > 1 ? joinSpeakerSegments(segments) : segments[0].text;
+      wake();
+    }),
+    window.electronAPI.hermesChat.onChatEnd((event) => {
+      if (event.requestId !== requestId) return;
+      state.noReply = event.noReply ?? null;
+      state.endedAt = typeof event.endedAt === 'number' ? event.endedAt : null;
+      finish();
+    }),
+    window.electronAPI.hermesChat.onChatError((event) => {
+      if (event.requestId !== requestId) return;
+      state.error = event.error;
+      finish();
+    }),
+  ];
+  const unsubscribe = () => {
+    for (const unsub of unsubs) unsub();
+  };
+
+  return {
+    state,
+    speakers,
+    /** What the final reply carries besides its text. */
+    replyCustom: (writingVoiceName: string | undefined) =>
+      ({
+        ...speakers(),
+        ...(files.length > 0 ? { files: [...files] } : {}),
+        ...(tasksFiled.length > 0 ? { tasksFiled: [...tasksFiled] } : {}),
+        toolCount: toolsRun.size,
+        ...crossingsCustom([...toolCalls.values()]),
+        ...(writingVoiceName ? { writingVoiceName } : {}),
+      }) satisfies HermesMessageCustom,
+    /** Ends the wait without an event (Stop or unmount). */
+    finish,
+    /** Resolves on the next chunk or the end, at once if the turn is over. */
+    changed: () =>
+      new Promise<void>((resolve) => {
+        if (state.finished) {
+          resolve();
+          return;
+        }
+        waiters.push(resolve);
+      }),
+    unsubscribe,
+    /**
+     * No turn streams to this screen (failed start, or a room post): stop listening and
+     * leave the request unowned, so the running-turns list reloads the chat as before.
+     */
+    stopListening: () => {
+      unsubscribe();
+      releaseRunningTurn(requestId);
+    },
+  };
+}
+
+type TurnListener = ReturnType<typeof createTurnListener>;
+
+/** Handles Stop and unmount, including one that landed while startChat was in flight. Returns the cleanup. */
+function watchAbort(
+  abortSignal: AbortSignal,
+  requestId: string,
+  assistantMessageId: string | undefined,
+  turn: TurnListener
+): () => void {
+  const onAbort = () => {
+    // Unmounting the runtime (leaving the chat or switching chats) detaches it. The
+    // turn keeps running in Hermes and its reply loads with the history; only Stop
+    // cancels it.
+    if (isDetachAbort(abortSignal.reason)) {
+      // Whichever screen shows this chat next reloads it when the turn ends.
+      releaseRunningTurn(requestId);
+    } else {
+      // Stop, or Send now (spec 2.3): main notes which once Hermes confirms the stop.
+      const { reason, via: cancelVia } = takeAbortReason();
+      if (reason === 'interrupted' && assistantMessageId) {
+        markReplyInterrupted(assistantMessageId);
+      }
+      void window.electronAPI.hermesChat.cancelChat({ requestId, reason, via: cancelVia });
+    }
+    turn.finish();
+  };
+  abortSignal.addEventListener('abort', onAbort);
+  // Stop (or unmount) can land while startChat is still in flight; the abort event
+  // has then already fired, so handle it now or Hermes keeps generating.
+  if (abortSignal.aborted) onAbort();
+  return () => abortSignal.removeEventListener('abort', onAbort);
+}
+
+/** Yields the text so far on each chunk, then the final reply unless the turn failed or stopped. */
+async function* streamTurn(
+  turn: TurnListener,
+  abortSignal: AbortSignal,
+  writingVoiceName: string | undefined
+): AsyncGenerator<ChatModelRunResult, void> {
+  const { state } = turn;
+  while (!state.finished) {
+    if (state.text.length > 0) {
+      yield {
+        content: [{ type: 'text' as const, text: state.text }],
+        metadata: { custom: turn.speakers() },
+      };
+    }
+    await turn.changed();
+  }
+
+  if (state.error) {
+    throw new Error(state.error);
+  }
+
+  if (abortSignal.aborted) {
+    return;
+  }
+
+  const ending =
+    state.noReply && !state.text.trim()
+      ? { noReply: state.noReply }
+      : state.endedAt !== null
+        ? { turnEndedAt: state.endedAt }
+        : {};
+  yield {
+    content: [{ type: 'text' as const, text: state.text }],
+    metadata: { custom: { ...turn.replyCustom(writingVoiceName), ...ending } satisfies HermesMessageCustom },
+  };
+}
+
 /**
  * Maps Hermes chat IPC deltas into LocalRuntime cumulative text yields.
  * Credentials and tickets never enter the renderer.
@@ -96,35 +383,36 @@ export function createHermesChatModelAdapter(
     getServerPath?: () => ServerPath | null;
   }
 ): ChatModelAdapter {
+  const startRequest = (
+    requestId: string,
+    messages: ChatModelRunOptions['messages'],
+    { plan, queued, via, writingVoiceId }: ReturnType<typeof planRun>
+  ): StartRequest => {
+    const sessionId = getSessionId();
+    const inference = sessionId ? null : (opts?.getSendHandlers?.()?.takeNewChatInference() ?? null);
+    const keptWritingVoiceId = sessionId ? null : (opts?.getSendHandlers?.()?.takeNewChatWritingVoice() ?? null);
+    return {
+      requestId,
+      sessionId: sessionId ?? undefined,
+      messages: messagesForHermes(messages),
+      toolsEnabled: opts?.getToolsEnabled?.() ?? true,
+      agentSlug: opts?.getAgentSlug?.() ?? undefined,
+      ...(plan.kind === 'rewind' ? { rewind: plan.request } : {}),
+      ...(plan.kind === 'continue' ? { continue: true } : {}),
+      ...(plan.kind === 'append' && plan.retry ? { retry: true } : {}),
+      ...(queued && plan.kind === 'append' ? { queued: true } : {}),
+      ...(via ? { via } : {}),
+      ...(inference ? { inference } : {}),
+      ...(writingVoiceId && plan.kind === 'append' ? { writingVoiceId } : {}),
+      ...(keptWritingVoiceId ? { keptWritingVoiceId } : {}),
+    };
+  };
+
   return {
     async *run({ messages, abortSignal, unstable_assistantMessageId, runConfig }) {
       const serverPath = opts?.getServerPath?.() ?? null;
       const path = messages.map(toServerEntry);
-      const plan = serverPath?.plan(path) ?? { kind: 'append' as const };
-      const continuing = runConfig?.custom?.continue === true;
-      const queued = runConfig?.custom?.queued === true;
-      const via = runConfig?.custom?.via as HermesRunControl | undefined;
-      const writingVoiceId =
-        typeof runConfig?.custom?.writingVoiceId === 'string' ? runConfig.custom.writingVoiceId : null;
-      if (continuing && plan.kind !== 'continue') {
-        throw new Error(CONTINUE_LATEST_ONLY_MESSAGE);
-      }
-      if (plan.kind === 'diverged' || (plan.kind === 'continue' && !continuing)) {
-        throw new Error(DIVERGED_MESSAGE);
-      }
-
-      const mapped = messages
-        .map((message) => {
-          const role =
-            message.role === 'system' || message.role === 'assistant' || message.role === 'user'
-              ? message.role
-              : 'user';
-          return {
-            role,
-            content: messageText(message.content),
-          };
-        })
-        .filter((message) => message.content.trim().length > 0);
+      const send = planRun(serverPath, path, runConfig);
 
       // However the run ends, the runtime now shows this turn and its reply, so the
       // server path follows it. If Hermes never received the turn, main treats a later
@@ -141,150 +429,30 @@ export function createHermesChatModelAdapter(
         }
       };
 
-      // The turn's id is made here so it is owned and listened to before startChat: main can
-      // send its first events (an inference restart, the first "Preparing…") before it replies.
       const requestId = crypto.randomUUID();
-      let text = '';
-      // A room wake streams several agents; each gets its own section (ADR 0010 §1).
-      const segments: SpeakerSegment[] = [];
-      // Each room speaker's writing voice, from the speaker event (ADR 0056 §7).
-      const voiceBySpeaker = new Map<string, string>();
-      const speakers = () => {
-        const first = segments[0]?.agentSlug;
-        const voiceOf = (slug: string | null) => (slug ? voiceBySpeaker.get(slug) : undefined);
-        const firstVoice = segments.length === 1 ? voiceOf(segments[0].agentSlug) : undefined;
-        return {
-          ...(first ? { agentSlug: first } : {}),
-          ...(segments.length > 1
-            ? {
-                segments: segments.map((s) => {
-                  const voice = voiceOf(s.agentSlug);
-                  return { ...s, ...(voice ? { writingVoiceName: voice } : {}) };
-                }),
-              }
-            : {}),
-          ...(firstVoice ? { writingVoiceName: firstVoice } : {}),
-        };
-      };
-      // Files this turn's write tools touched (the Files line under the reply), and how
-      // many tools ran ("No tools used").
-      const files: string[] = [];
-      const toolsRun = new Set<string>();
-      // Kanban tasks the turn filed: task cards under the reply.
-      const tasksFiled: KanbanFiledTask[] = [];
-      let finished = false;
-      let error: string | null = null;
-      let noReply: HermesNoReply | null = null;
-      // When main saw the turn finish, for the reply's pool line before history reloads.
-      let endedAt: number | null = null;
-      // This screen shows the turn; a list of running turns must not reload it on end.
-      ownRunningTurn(requestId);
+      const turn = createTurnListener(requestId);
 
-      const waiters: Array<() => void> = [];
-      const wake = () => {
-        while (waiters.length > 0) {
-          waiters.shift()?.();
-        }
-      };
-
-      const unsubs = [
-        window.electronAPI.hermesChat.onChatSpeaker((event) => {
-          if (event.requestId !== requestId || !event.writingVoiceName) return;
-          voiceBySpeaker.set(event.agentSlug, event.writingVoiceName);
-        }),
-        window.electronAPI.hermesChat.onChatTool((event) => {
-          if (event.requestId !== requestId || event.status !== 'done') return;
-          toolsRun.add(event.toolId);
-          for (const path of writtenPathsOf(event.name, event.args ?? null)) {
-            if (!files.includes(path)) files.push(path);
-          }
-          // The result, not the summary: a prose summary of a refused call would file the task.
-          const filed = filedTaskOf(event.name, event.args ?? null, event.result ?? event.summary ?? null);
-          if (filed) tasksFiled.push(filed);
-        }),
-        window.electronAPI.hermesChat.onChatChunk((event) => {
-          if (event.requestId !== requestId) return;
-          appendSpeakerChunk(segments, event.delta, event.agentSlug);
-          text = segments.length > 1 ? joinSpeakerSegments(segments) : segments[0].text;
-          wake();
-        }),
-        window.electronAPI.hermesChat.onChatEnd((event) => {
-          if (event.requestId !== requestId) return;
-          noReply = event.noReply ?? null;
-          endedAt = typeof event.endedAt === 'number' ? event.endedAt : null;
-          finished = true;
-          wake();
-        }),
-        window.electronAPI.hermesChat.onChatError((event) => {
-          if (event.requestId !== requestId) return;
-          error = event.error;
-          finished = true;
-          wake();
-        }),
-      ];
-
-      // No turn streams to this screen (failed start, or a room post): stop listening and
-      // leave the request unowned, so the running-turns list reloads the chat as before.
-      const stopListening = () => {
-        for (const unsub of unsubs) unsub();
-        releaseRunningTurn(requestId);
-      };
-
-      const sessionId = getSessionId();
-      const inference = sessionId ? null : (opts?.getSendHandlers?.()?.takeNewChatInference() ?? null);
-      const keptWritingVoiceId = sessionId ? null : (opts?.getSendHandlers?.()?.takeNewChatWritingVoice() ?? null);
-      let start: Awaited<ReturnType<typeof window.electronAPI.hermesChat.startChat>>;
+      let start: StartResult;
       try {
-        start = await window.electronAPI.hermesChat.startChat({
-          requestId,
-          sessionId: sessionId ?? undefined,
-          messages: mapped,
-          toolsEnabled: opts?.getToolsEnabled?.() ?? true,
-          agentSlug: opts?.getAgentSlug?.() ?? undefined,
-          ...(plan.kind === 'rewind' ? { rewind: plan.request } : {}),
-          ...(plan.kind === 'continue' ? { continue: true } : {}),
-          ...(plan.kind === 'append' && plan.retry ? { retry: true } : {}),
-          ...(queued && plan.kind === 'append' ? { queued: true } : {}),
-          ...(via ? { via } : {}),
-          ...(inference ? { inference } : {}),
-          ...(writingVoiceId && plan.kind === 'append' ? { writingVoiceId } : {}),
-          ...(keptWritingVoiceId ? { keptWritingVoiceId } : {}),
-        });
+        start = await window.electronAPI.hermesChat.startChat(startRequest(requestId, messages, send));
       } catch (err) {
-        stopListening();
+        turn.stopListening();
         settle('');
         throw err;
       }
 
       if (!start.success) {
-        stopListening();
+        turn.stopListening();
         settle('');
         // Main keeps a failed send as a chat, so a first send has an id here too.
         if (start.sessionId) opts?.onSessionResolved?.(start.sessionId, start.storedSessionId);
         if (start.errorCode === 'rewind-unsupported') serverPath?.setRewindable(false);
-        // The transcript says what happened; its Retry sends this message again.
-        const unreachableNote = {
-          content: [{ type: 'text' as const, text: '' }],
-          metadata: {
-            custom: {
-              noReply: { reason: 'unreachable', error: start.error, ...(start.provider ? { provider: start.provider } : {}) },
-            } satisfies HermesMessageCustom,
-          },
-        };
-        if (start.errorCode === 'local-unreachable') {
-          opts?.getSendHandlers?.()?.onLocalUnreachable();
-          if (start.sharedUnavailable) yield unreachableNote;
-          return;
-        }
-        if (start.errorCode === 'provider-unreachable' || start.errorCode === 'apply-failed') {
-          yield unreachableNote;
-          return;
-        }
-        if (start.errorCode === 'private-refused') {
-          opts?.getSendHandlers?.()?.onPrivateRefused();
-          return;
-        }
-        throw new Error(start.error ?? 'Failed to start chat');
+        const outcome = startFailureOutcome(start);
+        if (outcome.effect === 'local-unreachable') opts?.getSendHandlers?.()?.onLocalUnreachable();
+        if (outcome.effect === 'private-refused') opts?.getSendHandlers?.()?.onPrivateRefused();
+        if (outcome.error !== null) throw new Error(outcome.error);
+        if (outcome.note) yield outcome.note;
+        return;
       }
 
       if (start.sessionId) {
@@ -292,86 +460,20 @@ export function createHermesChatModelAdapter(
       }
 
       if (start.posted) {
-        stopListening();
+        turn.stopListening();
         settle('');
         // The runtime adds a reply for every run; mark it so the thread doesn't draw it.
         yield { content: [], metadata: { custom: { roomPost: true } satisfies HermesMessageCustom } };
         return;
       }
 
-      const turnMeta = () => ({
-        metadata: {
-          custom: {
-            ...speakers(),
-            ...(files.length > 0 ? { files: [...files] } : {}),
-            ...(tasksFiled.length > 0 ? { tasksFiled: [...tasksFiled] } : {}),
-            toolCount: toolsRun.size,
-            ...(start.writingVoiceName ? { writingVoiceName: start.writingVoiceName } : {}),
-          } satisfies HermesMessageCustom,
-        },
-      });
-
-      const onAbort = () => {
-        // Unmounting the runtime (leaving the chat or switching chats) detaches it. The
-        // turn keeps running in Hermes and its reply loads with the history; only Stop
-        // cancels it.
-        if (isDetachAbort(abortSignal.reason)) {
-          // Whichever screen shows this chat next reloads it when the turn ends.
-          releaseRunningTurn(requestId);
-        } else {
-          // Stop, or Send now (spec 2.3): main notes which once Hermes confirms the stop.
-          const { reason, via: cancelVia } = takeAbortReason();
-          if (reason === 'interrupted' && unstable_assistantMessageId) {
-            markReplyInterrupted(unstable_assistantMessageId);
-          }
-          void window.electronAPI.hermesChat.cancelChat({ requestId, reason, via: cancelVia });
-        }
-        finished = true;
-        wake();
-      };
-      abortSignal.addEventListener('abort', onAbort);
-      // Stop (or unmount) can land while startChat is still in flight; the abort event
-      // has then already fired, so handle it now or Hermes keeps generating.
-      if (abortSignal.aborted) onAbort();
-
+      const stopWatchingAbort = watchAbort(abortSignal, requestId, unstable_assistantMessageId, turn);
       try {
-        while (!finished) {
-          if (text.length > 0) {
-            yield {
-              content: [{ type: 'text' as const, text }],
-              metadata: { custom: speakers() },
-            };
-          }
-          await new Promise<void>((resolve) => {
-            if (finished) {
-              resolve();
-              return;
-            }
-            waiters.push(resolve);
-          });
-        }
-
-        if (error) {
-          throw new Error(error);
-        }
-
-        if (abortSignal.aborted) {
-          return;
-        }
-
-        const meta = turnMeta();
-        yield {
-          content: [{ type: 'text' as const, text }],
-          ...(noReply && !text.trim()
-            ? { metadata: { custom: { ...meta.metadata.custom, noReply } } }
-            : endedAt !== null
-              ? { metadata: { custom: { ...meta.metadata.custom, turnEndedAt: endedAt } } }
-              : meta),
-        };
+        yield* streamTurn(turn, abortSignal, start.writingVoiceName);
       } finally {
-        abortSignal.removeEventListener('abort', onAbort);
-        for (const unsub of unsubs) unsub();
-        settle(text);
+        stopWatchingAbort();
+        turn.unsubscribe();
+        settle(turn.state.text);
       }
     },
   };

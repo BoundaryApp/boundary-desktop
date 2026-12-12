@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type {
-  AgentProfile,
-  HermesChatThreadSummary,
   HermesProjectMove,
   HermesProjectRecord,
-  ProjectInferencePin,
   SessionProjectMark,
-} from '../../../shared/types/hermesChat';
+} from '../../../shared/types/hermesProjectTypes';
+import type { ProjectInferencePin } from '../../../shared/types/inference';
 import type { CodingAgentBusy, CodingFolderInspect } from '../../../shared/types/codingFolders';
 import type { NewProjectInput } from './NewProjectSheet';
 import { useProjectCreateSteps } from './useProjectCreateSteps';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
-import { errorText, useSheetAction } from '../../components/ui/use-sheet-action';
+import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { errorText } from '../../../shared/utils/errorText';
 import { useOptionalSetup } from '../../setup/SetupContext';
 import type { ChatScreenSnapshot } from './chatScreenCache';
 import { conversationTitle as conversationTitleFor } from './conversationKinds';

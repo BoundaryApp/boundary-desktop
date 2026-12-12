@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { shell } from 'electron';
+import type { HermesChatThreadSummary } from '../../../../shared/types/hermesChat';
 import type {
   AgentProfile,
   HermesAgentCreatePayload,
@@ -9,12 +10,14 @@ import type {
   HermesAgentUpdatePayload,
   HermesAgentUpdateResult,
   HermesAgentSoulResult,
-  HermesChatThreadSummary,
-} from '../../../../shared/types/hermesChat';
+  HermesAgentSoulTextResult,
+  HermesAgentSaveSoulPayload,
+  HermesAgentSaveSoulResult,
+} from '../../../../shared/types/hermesAgentTypes';
 import {
   agentSlugFromDisplayName,
   BUILTIN_ASSISTANT_SLUG,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesAgentTypes';
 import {
   builtinAgentName,
   clashesWithBuiltinAgent,
@@ -23,8 +26,19 @@ import { uniqueSlug } from '../../../../shared/utils/slug';
 import { newestFirst } from '../../../../shared/utils/sort';
 import { getStackFiles } from '../../stackHost/activeStack';
 import { resolveActiveAssistantDataRoot } from '../resolveAssistantRoot';
-import { excerptSoul, readSoulFile, resolveSoulFilePath, rewriteSoulIdentity } from './agentSoul';
+import { createHash } from 'node:crypto';
+import {
+  excerptSoul,
+  hasLegacyAppSections,
+  readSoulFile,
+  resolveSoulFilePath,
+  rewriteSoulIdentity,
+  soulFileRel,
+  soulForRole,
+} from './agentSoul';
+import { channelForSession } from './hermesChannels';
 import { getHermesGatewaySession } from './hermesGatewaySession';
+import { conversationKindFor } from './hermesSessionIds';
 import {
   getSessionAgentSlug,
   getSessionChannelId,
@@ -36,14 +50,14 @@ import {
   setSessionAgentSlug,
   setSessionChannelId,
   upsertStoredAgent,
-  getChannelBySessionId,
   getStoredChannel,
   listStoredChannels,
 } from './hermesAgentStore';
-import { APP_NAME } from '../../../../shared/buildIdentity';
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
 import { hasStackCapability, stackCapabilityRefusal } from '../../stackHost/capabilities';
 import { errorText } from '../../../../shared/utils/errorText';
+import { profileDirRel } from './hermesProfilePaths';
+import type { IpcResult } from '../../../../shared/ipc/result';
 
 const RESERVED_SLUGS = new Set([
   BUILTIN_ASSISTANT_SLUG,
@@ -183,83 +197,6 @@ async function uniqueAgentSlug(base: string): Promise<string> {
   return uniqueSlug(base, [...(await mergeAgents()).map((a) => a.slug), ...RESERVED_SLUGS]);
 }
 
-function soulForRole(displayName: string, role: string): string {
-  return [
-    `# ${displayName}`,
-    '',
-    role.trim() || 'Focus on your specialty; collaborate via project files and shared rooms.',
-    '',
-    '## Memory',
-    '- Private: your memories/ and session search. Siblings do not read them.',
-    '- Project: the bound host folder. Shared with every agent who can see it.',
-    '- Global: /opt/memory when mounted.',
-    '',
-    'Room posts without @ are for later reading. Do not reply in a channel unless you are @mentioned or added and addressed.',
-    '',
-    '## Signing in to websites',
-    '- Follow the browser-login skill. Logins come from one tool, browser_vault, with an action; there are no browser_vault_list or browser_vault_fill tools.',
-    '- Open the site’s sign-in page first, then call browser_vault with action="list". For a login marked sign_in_only, call action="sign_in" with its handle. Otherwise type the username and call action="fill".',
-    '- If there is no login, call action="save_login". The owner gets a form for it; do not ask for the login in chat.',
-    '- Never type or ask for a password yourself.',
-    '',
-    '## Calendars',
-    `- If you can read a calendar but have no tool to add, move or delete events, say you can only read it, and that the owner can give you Read and change in ${APP_NAME} under Settings → Calendars. Never say you changed an event you could not change.`,
-    '',
-    'When the owner asks you to draft a new specialist agent, reply with a fenced',
-    'agent-draft block and nothing else required for the card:',
-    '```agent-draft',
-    'displayName: Example Name',
-    'handle: example-name',
-    'role: One paragraph of standing instructions.',
-    '```',
-    'Nothing is live until the owner confirms Create. Do not invent profiles on your own.',
-  ].join('\n');
-}
-
-/** Both ids name the same Hermes session (the gateway knows a runtime and a stored id). */
-function sameSession(a: string | null | undefined, b: string | null | undefined): boolean {
-  if (!a || !b) return false;
-  if (a === b) return true;
-  try {
-    const gateway = getHermesGatewaySession();
-    return gateway.storedSessionId(a) === gateway.storedSessionId(b);
-  } catch {
-    return false;
-  }
-}
-
-/** The id to keep in Boundary's records: the stored id when the gateway knows it. */
-export function durableSessionId(sessionId: string): string {
-  try {
-    return getHermesGatewaySession().storedSessionId(sessionId);
-  } catch {
-    return sessionId;
-  }
-}
-
-/**
- * Tokens of history a DM sends each reply (ADR 0023 §7, CR 0002 R1). The stack trims or
- * summarises anything older; side chats and Hermes chats have no budget.
- */
-export const DM_HISTORY_BUDGET = 8_000;
-
-/** The budget to send when creating or resuming this session: DMs only. */
-export function historyBudgetFor(sessionId: string): number | undefined {
-  const slug = getSessionAgentSlug(sessionId);
-  if (!slug) return undefined;
-  return conversationKindFor(sessionId, slug) === 'dm' ? DM_HISTORY_BUDGET : undefined;
-}
-
-/** Kind of a non-channel session from its owner and the standing DM map (ADR 0023). */
-export function conversationKindFor(
-  sessionId: string,
-  agentSlug: string,
-  standing: Record<string, string | null> = getStandingDmMap()
-): 'hermes' | 'dm' | 'side' {
-  if (agentSlug === BUILTIN_ASSISTANT_SLUG) return 'hermes';
-  return sameSession(standing[agentSlug], sessionId) ? 'dm' : 'side';
-}
-
 /**
  * Annotate gateway/local threads with their owner and kind (ADR 0023).
  * Unmarked non-channel sessions (including Telegram, CLI and WebUI ones) are claimed for
@@ -294,12 +231,7 @@ export function annotateThreadsWithAgents(
   }
 
   return sorted.map((thread) => {
-    const channel =
-      getChannelBySessionId(thread.id) ??
-      (() => {
-        const cid = getSessionChannelId(thread.id);
-        return cid ? getStoredChannel(cid) : null;
-      })();
+    const channel = channelForSession(thread.id);
     if (channel) {
       return {
         ...thread,
@@ -374,7 +306,7 @@ async function createHermesAgentNow(
     await gateway.createProfile({
       name: slug,
       description: role,
-      soul: soulForRole(displayName, role),
+      soul: payload.soul?.trim() ? payload.soul : soulForRole(displayName, role),
       mirrorCredentials: true,
     });
   } catch (err) {
@@ -407,7 +339,7 @@ async function registerNewAgent(agent: AgentProfile): Promise<void> {
       console.warn(
         '[hermesAgents] new profile setup not written',
         slug,
-        err instanceof Error ? err.message : err
+        errorText(err)
       );
     });
 }
@@ -432,7 +364,7 @@ export function createHermesAgentFromExport(exported: AgentProfile, soul: string
     if (RESERVED_SLUGS.has(slug) || exported.builtIn) return { kind: 'failed', error: `“${slug}” is reserved here.` };
     const taken =
       (await mergeAgents()).some((a) => a.slug === slug) ||
-      (await getStackFiles().exists('data', `hermes/profiles/${slug}`));
+      (await getStackFiles().exists('data', profileDirRel(slug)));
     if (taken) return { kind: 'exists' };
     const agent: AgentProfile = {
       slug,
@@ -582,9 +514,58 @@ export async function readAgentSoul(slug: string): Promise<string | null> {
   return soul || null;
 }
 
+/** sha256 hex of a soul's UTF-8 text. A missing file is '' rather than a hash. */
+export function soulHash(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/** The built-in agent, or one Boundary created. */
+function isKnownAgent(slug: string): boolean {
+  return slug === BUILTIN_ASSISTANT_SLUG || Boolean(getStoredAgent(slug));
+}
+
+/** The whole SOUL.md of any agent, through the stack's files, so a remote stack works too. */
+export async function readAgentSoulText(payload: HermesAgentSoulPayload): Promise<HermesAgentSoulTextResult> {
+  const slug = payload.slug?.trim() ?? '';
+  if (!isKnownAgent(slug)) return { success: false, error: 'Unknown agent.' };
+  try {
+    const text = await getStackFiles().readText('data', soulFileRel(slug));
+    if (text === null) return { success: true, text: '', hash: '', missing: true, legacyRules: false };
+    return { success: true, text, hash: soulHash(text), missing: false, legacyRules: hasLegacyAppSections(text) };
+  } catch (err) {
+    return { success: false, error: errorText(err) };
+  }
+}
+
+/**
+ * Save a whole soul (ADR 0075 §4). Refuses empty text, since Hermes would fall back to its stock
+ * identity. When the file changed since it was read (`baseHash`), nothing is written unless
+ * `force` is set. Hermes reads SOUL.md when it builds a session's prompt, so new chats get it.
+ */
+export async function saveAgentSoul(payload: HermesAgentSaveSoulPayload): Promise<HermesAgentSaveSoulResult> {
+  const slug = payload.slug?.trim() ?? '';
+  if (!isKnownAgent(slug)) return { success: false, error: 'Unknown agent.' };
+  const text = payload.text ?? '';
+  if (!text.trim()) return { success: false, error: 'A soul can’t be empty.' };
+  try {
+    const files = getStackFiles();
+    const rel = soulFileRel(slug);
+    if (!payload.force) {
+      const current = await files.readText('data', rel);
+      const currentHash = current === null ? '' : soulHash(current);
+      if (currentHash !== payload.baseHash) return { success: true, conflict: true };
+    }
+    await files.writeText('data', rel, text);
+    console.log(`[hermesAgents] soul saved ${slug}`);
+    return { success: true, hash: soulHash(text) };
+  } catch (err) {
+    return { success: false, error: errorText(err) };
+  }
+}
+
 export function revealHermesAgentSoul(
   payload: HermesAgentSoulPayload
-): { success: boolean; error?: string } {
+): IpcResult {
   const hostFoldersRefusal = stackCapabilityRefusal('hostFolders');
   if (hostFoldersRefusal) return { success: false, error: hostFoldersRefusal };
   const slug = payload.slug.trim();

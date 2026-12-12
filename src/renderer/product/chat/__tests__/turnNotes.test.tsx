@@ -158,7 +158,7 @@ describe('a send refused because nothing answered', () => {
 describe('turn note copy', () => {
   it('names each way a reply can fail to arrive', () => {
     expect(noReplyText('stopped', 'Iris')).toBe('Stopped before Iris replied');
-    expect(noReplyText('timeout', 'Iris')).toBe('No reply after 3 minutes');
+    expect(noReplyText('timeout', 'Iris')).toBe('Iris went quiet before replying');
     expect(noReplyText('unknown', 'Iris')).toBe('No reply to this message');
   });
 });

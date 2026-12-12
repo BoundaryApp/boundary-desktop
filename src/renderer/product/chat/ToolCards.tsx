@@ -1,13 +1,17 @@
 import React from 'react';
-import type { HermesChatToolEvent, HermesProjectRecord } from '../../../shared/types/hermesChat';
+import type { HermesChatToolEvent } from '../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import {
   formatToolCardMeta,
   toHostRelativePath,
   uniquePreserveOrder,
+  type ProjectMountPaths,
 } from '../../../shared/hermesToolPaths';
+import { hostRunCommandOf, hostRunKeptOriginals, hostRunLabel } from '../../../shared/hostRunLabel';
+import { THIS_HOST } from '../thisHost';
 import { FileActions } from './MessageActions';
 import { projectPathsOf } from './projectPaths';
-import { keyLine, sharedToolSource } from '../addons/SharedTwenty';
+import { keyLine, sharedToolSource } from '../addons/SharedServices';
 import { useSharedServices } from '../addons/useSharedServices';
 
 export type ToolCardState = HermesChatToolEvent & {
@@ -25,7 +29,7 @@ export type ToolCardState = HermesChatToolEvent & {
 export function withToolEvent(
   cards: ToolCardState[],
   event: HermesChatToolEvent,
-  containerPath?: string | null
+  containerPath?: ProjectMountPaths
 ): ToolCardState[] {
   const next: ToolCardState = {
     ...event,
@@ -46,6 +50,8 @@ export function withToolEvent(
       ? {
           ...existing,
           ...next,
+          // `tool.complete` may come without `args`; keep the ones `tool.start` brought.
+          args: next.args ?? existing.args,
           paths: uniquePreserveOrder([...(existing.paths ?? []), ...(next.paths ?? [])]),
           projectPaths: uniquePreserveOrder([
             ...(existing.projectPaths ?? []),
@@ -64,7 +70,7 @@ export function withToolEvent(
 export function withContextFiles(
   cards: ToolCardState[],
   rawPaths: string[],
-  containerPath?: string | null
+  containerPath?: ProjectMountPaths
 ): ToolCardState[] {
   const paths = rawPaths.map((p) => toHostRelativePath(p, containerPath));
   if (paths.length === 0) return cards;
@@ -98,6 +104,16 @@ const ToolPath: React.FC<{
     </li>
   );
 
+/**
+ * Whether to say Boundary kept the original: main marks the result of a `host_run` call that kept
+ * originals with a fixed line (`hostRunKeptLine`), read from the tool's answer, `result` or
+ * `summary`. A command that only reads, was refused, or ran read-only has no such line.
+ */
+function keptOriginal(card: ToolCardState, command: string | null): boolean {
+  if (!command || card.status !== 'done') return false;
+  return hostRunKeptOriginals(card.result ?? card.summary ?? '');
+}
+
 export const ToolCard: React.FC<{
   card: ToolCardState;
   onToggle: () => void;
@@ -114,11 +130,14 @@ export const ToolCard: React.FC<{
       onNotice={onNotice}
     />
   );
+  // A command on this Mac gets Boundary's label for it, and its exact command when expanded.
+  const hostCommand = hostRunCommandOf(card.name, card.args);
   const meta = formatToolCardMeta({
     name: card.name,
     status: card.status,
     turn: card.turn,
     maxTurns: card.maxTurns,
+    label: hostCommand ? hostRunLabel(hostCommand, THIS_HOST) : undefined,
   });
   const running = card.status === 'running' || card.status === 'generating';
   const from = sharedToolSource(card.name, useSharedServices().offered);
@@ -132,6 +151,7 @@ export const ToolCard: React.FC<{
         <span className="label" title={meta}>
           {meta}
         </span>
+        {keptOriginal(card, hostCommand) ? <span className="kept">Kept original</span> : null}
         {card.durationSec != null && !running ? (
           <span className="dur">{card.durationSec.toFixed(1)}s</span>
         ) : null}
@@ -143,6 +163,7 @@ export const ToolCard: React.FC<{
       ) : null}
       {!collapsed ? (
         <div>
+          {hostCommand ? <pre className="command mono">{hostCommand}</pre> : null}
           {card.summary ? <p className="summary">{card.summary}</p> : null}
           {paths.length > 0 ? <ul>{paths.map(row)}</ul> : null}
         </div>

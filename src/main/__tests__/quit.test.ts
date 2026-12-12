@@ -11,13 +11,14 @@ const h = vi.hoisted(() => {
     processHandlers: {} as Record<string, Handler>,
     appReady: true,
     callLive: false,
+    warnings: [] as string[],
     mainWindow: undefined as undefined | { show: ReturnType<typeof vi.fn> },
     // Spies live here, not in the mock factories: loadQuit resets modules, which re-runs them.
     app: { quit: vi.fn(), exit: vi.fn() },
     persistDebugLog: vi.fn(),
     closeDesktopAgentWindowsForGood: vi.fn(),
     quitAndInstallUpdate: vi.fn(),
-    confirmQuitDuringCall: vi.fn(async () => true),
+    confirmQuit: vi.fn(async () => true),
     steps: {
       heldTurns: step('heldTurns'),
       hostBridge: step('hostBridge'),
@@ -54,7 +55,7 @@ vi.mock('../persistDebugLog', () => ({
 vi.mock('../callQuit', () => ({
   isCallLive: () => h.callLive,
   quitDialogOn: vi.fn(() => vi.fn()),
-  confirmQuitDuringCall: h.confirmQuitDuringCall,
+  confirmQuit: h.confirmQuit,
 }));
 vi.mock('../services/windows', () => ({ getMainWindow: () => h.mainWindow }));
 vi.mock('../services/desktopAgent/desktopAgentWindows', () => ({ closeDesktopAgentWindowsForGood: h.closeDesktopAgentWindowsForGood }));
@@ -67,7 +68,7 @@ vi.mock('../services/assistant/AssistantStackService', () => ({
 vi.mock('../services/assistant/hermes/workloadScheduler', () => ({ withdrawHeldTurnsForQuit: h.steps.heldTurns }));
 vi.mock('../services/hostBridge/hostBridgeService', () => ({ stopHostBridge: h.steps.hostBridge }));
 vi.mock('../services/assistant/calendar/macCalendarHelper', () => ({ stopMacCalendarHelper: h.steps.calendarHelper }));
-vi.mock('../experiments', () => ({ stopExperiments: h.steps.experiments }));
+vi.mock('../experiments', () => ({ stopExperiments: h.steps.experiments, experimentQuitWarnings: () => h.warnings }));
 vi.mock('../../../packages/circles/src/main/networkSpike', () => ({ stopCirclesNetworkSpike: h.steps.circlesNetwork }));
 vi.mock('../../../packages/circles/src/main/usedServicesRuntime', () => ({
   getUsedServices: () => ({ closeAll: h.steps.usedServices }),
@@ -105,6 +106,7 @@ beforeEach(() => {
   h.processHandlers = {};
   h.appReady = true;
   h.callLive = false;
+  h.warnings = [];
   h.mainWindow = { show: vi.fn() };
   exitSpy = vi.spyOn(process, 'exit').mockImplementation(((): void => undefined) as never);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -235,12 +237,45 @@ describe('before-quit', () => {
     const quit = await loadQuit();
     quit.registerQuitHandlers({ isDevelopment: false, saveDisplay: vi.fn() });
     h.callLive = true;
-    h.confirmQuitDuringCall.mockResolvedValueOnce(false);
+    h.confirmQuit.mockResolvedValueOnce(false);
     h.appHandlers['before-quit']({ preventDefault: vi.fn() });
     await vi.advanceTimersByTimeAsync(500);
-    expect(h.confirmQuitDuringCall).toHaveBeenCalled();
+    expect(h.confirmQuit).toHaveBeenCalled();
     expect(quit.isQuitting()).toBe(false);
     expect(h.steps.assistantStack).not.toHaveBeenCalled();
+  });
+});
+
+describe('before-quit with experiment warnings', () => {
+  it('asks before quitting while an experiment warns', async () => {
+    const quit = await loadQuit();
+    quit.registerQuitHandlers({ isDevelopment: false, saveDisplay: vi.fn() });
+    h.warnings = ['A run is going.'];
+    h.confirmQuit.mockResolvedValueOnce(false);
+    const e = { preventDefault: vi.fn() };
+    h.appHandlers['before-quit'](e);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.confirmQuit).toHaveBeenCalledWith(expect.any(Function), ['A run is going.']);
+    expect(quit.isQuitting()).toBe(false);
+  });
+
+  it('quits at once with no call and no warning', async () => {
+    const quit = await loadQuit();
+    quit.registerQuitHandlers({ isDevelopment: false, saveDisplay: vi.fn() });
+    h.appHandlers['before-quit']({ preventDefault: vi.fn() });
+    expect(h.confirmQuit).not.toHaveBeenCalled();
+    expect(quit.isQuitting()).toBe(true);
+  });
+
+  it('shows the call and the run warning together', async () => {
+    const quit = await loadQuit();
+    quit.registerQuitHandlers({ isDevelopment: false, saveDisplay: vi.fn() });
+    h.callLive = true;
+    h.warnings = ['A run is going.'];
+    h.appHandlers['before-quit']({ preventDefault: vi.fn() });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.confirmQuit).toHaveBeenCalledWith(expect.any(Function), ['A run is going.']);
+    expect(quit.isQuitting()).toBe(true);
   });
 });
 

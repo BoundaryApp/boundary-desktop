@@ -1,11 +1,14 @@
 import React from 'react';
 import { Button } from '../../components/ui/button';
-import type { HermesProjectRecord } from '../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { ApprovalInterrupt } from './ApprovalInterrupt';
 import { CodingAccessInterrupt } from './CodingAccessInterrupt';
+import { SkillWriteInterrupt } from './SkillWriteInterrupt';
 import { CaptureSecretInterrupt } from './CaptureSecretInterrupt';
 import { CreateLoginInterrupt } from './CreateLoginInterrupt';
 import { CredentialInterrupt } from './CredentialInterrupt';
+import { ClarifyInterrupt } from './ClarifyInterrupt';
+import { SignupConnectNotice } from './SignupConnectNotice';
 import { HostBridgeApproval } from './HostBridgeApproval';
 import { InfoTip } from '../../components/ui/info-tip';
 import { openSettings } from '../settingsNavigation';
@@ -15,8 +18,8 @@ import { useStackCapability } from '../stackCapabilities';
 
 /**
  * The one thing above the composer that waits on the user, most urgent first: a credential
- * prompt, a Hermes approval, a host bridge approval, coding-folder access; else the
- * saved-login note or the host-tools note.
+ * prompt, a Hermes approval, the agent's questions, a host bridge approval, coding-folder
+ * access, a skill the agent wants to save; else the saved-skill, saved-login or host-tools note.
  */
 export const ThreadInterrupts: React.FC<{
   interrupts: ChatInterrupts;
@@ -30,16 +33,30 @@ export const ThreadInterrupts: React.FC<{
   onOpenInWindow?: () => void;
   /** The text of that line's link. The in-window agent window opens Chat, so it says so. */
   openInWindowLabel?: string;
-}> = ({ interrupts, projects, onFollowUp, onOpenInWindow, openInWindowLabel = `Answer in ${APP_NAME}’s window` }) => {
+  /** Who is speaking in this chat, named on the agent's questions. */
+  askerName?: string;
+}> = ({
+  interrupts,
+  projects,
+  onFollowUp,
+  onOpenInWindow,
+  openInWindowLabel = `Answer in ${APP_NAME}’s window`,
+  askerName,
+}) => {
   const {
     approval,
     chatApprovals,
     credentialRequest,
     credentialRequests,
+    clarifyRequest,
+    chatClarifyRequests,
     savedLogin,
     hostApprovals,
     hostTools,
     codingAccess,
+    skillWrite,
+    chatSkillWrites,
+    skillWriteNote,
   } = interrupts;
   // Without hostCallbacks (a stack on another computer) the host bridge never starts, so the
   // tools stay off and a restart can't change that. Settings › Computer access says why.
@@ -54,7 +71,7 @@ export const ThreadInterrupts: React.FC<{
     return (
       <Card
         request={credentialRequest}
-        queueSize={credentialRequests.length + chatApprovals.length}
+        queueSize={credentialRequests.length + chatApprovals.length + chatClarifyRequests.length}
         busy={interrupts.credentialBusy}
         error={interrupts.credentialError}
         onRespond={(answer) => void interrupts.respondCredential(answer)}
@@ -65,10 +82,22 @@ export const ThreadInterrupts: React.FC<{
     return (
       <ApprovalInterrupt
         approval={approval}
-        queueSize={chatApprovals.length}
+        queueSize={chatApprovals.length + chatClarifyRequests.length}
         busy={interrupts.approvalBusy}
         error={interrupts.approvalError}
         onRespond={(choice) => void interrupts.respondApproval(choice)}
+      />
+    );
+  }
+  if (clarifyRequest) {
+    return (
+      <ClarifyInterrupt
+        request={clarifyRequest}
+        askerName={askerName}
+        queueSize={chatClarifyRequests.length}
+        busy={interrupts.clarifyBusy}
+        error={interrupts.clarifyError}
+        onRespond={(answers) => void interrupts.respondClarify(answers)}
       />
     );
   }
@@ -108,6 +137,55 @@ export const ThreadInterrupts: React.FC<{
       />
     );
   }
+  if (skillWrite && onOpenInWindow) {
+    // Its full text needs the app window's width.
+    return (
+      <div className="wb-host-tools-note" role="status">
+        This chat wants to save a skill.{' '}
+        <button type="button" className="wb-saved-login-link" onClick={onOpenInWindow}>
+          {openInWindowLabel}
+        </button>
+      </div>
+    );
+  }
+  if (skillWrite) {
+    return (
+      <SkillWriteInterrupt
+        write={skillWrite}
+        queueSize={chatSkillWrites.length}
+        busy={interrupts.skillWriteBusy}
+        error={interrupts.skillWriteError}
+        onRespond={(choice) => void interrupts.respondSkillWrite(choice)}
+      />
+    );
+  }
+  if (skillWriteNote) {
+    return (
+      <div className="wb-saved-login" role="status">
+        <span>
+          {skillWriteNote.kind === 'saved' ? (
+            <>
+              Saved {skillWriteNote.name}. Type <span className="mono">/{skillWriteNote.name}</span> in a
+              new chat to use it.
+            </>
+          ) : skillWriteNote.kind === 'saved-unnamed' ? (
+            'Saved the skill.'
+          ) : (
+            'That skill write is no longer waiting in Hermes, so there was nothing to save or discard.'
+          )}
+        </span>
+        <Button
+          type="button"
+          variant="quiet"
+          size="icon-xs"
+          aria-label="Dismiss"
+          onClick={interrupts.dismissSkillWriteNote}
+        >
+          ×
+        </Button>
+      </div>
+    );
+  }
   if (savedLogin) {
     return (
       <div className="wb-saved-login" role="status">
@@ -135,6 +213,16 @@ export const ThreadInterrupts: React.FC<{
           ×
         </Button>
       </div>
+    );
+  }
+  if (interrupts.signupConnect) {
+    return (
+      <SignupConnectNotice
+        outcome={interrupts.signupConnect}
+        makeDefaultError={interrupts.makeDefaultError}
+        onMakeDefault={() => void interrupts.makeSignupDefault()}
+        onDismiss={interrupts.dismissSignupConnect}
+      />
     );
   }
   if (hostTools === 'stopped') {

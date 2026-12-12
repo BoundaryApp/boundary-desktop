@@ -79,4 +79,14 @@ export const SCENES = {
     view: 'circles',
     steps: [{ clickLabel: 'Ask Hermes' }, { wait: 600 }],
   },
+  // The zone line above the message field, with Details open.
+  'zone-line': {
+    view: 'chat',
+    steps: [{ wait: 500 }, { clickText: 'Details' }, { wait: 500 }],
+  },
+  // The Project tab's files, with the details panel opened first.
+  'project-files': {
+    view: 'chat',
+    steps: [{ clickLabel: 'Show details' }, { wait: 300 }, { clickText: 'Project' }, { wait: 500 }],
+  },
 };

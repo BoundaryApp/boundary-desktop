@@ -6,6 +6,8 @@
 import type Hyperbee from 'hyperbee';
 import type { HyperbeeEntry } from 'hyperbee';
 import {
+  GENERAL_CHANNEL_ID,
+  GENERAL_CHANNEL_NAME,
   MENTIONS_FORMAT,
   mentionsMe,
   type CircleChatUpdate,
@@ -20,12 +22,10 @@ import { chatCountKey, chatIndexKey, chatMessageKey, type CircleMessageRecord } 
 import type { CircleRecordEntry } from './networkMessages';
 import { reactionsFor, unreadReactionCandidates, type ReactionIndex } from './circleReactions';
 
-/** Every Circle has this channel with no record (Circle chats spec, the public seam). */
-const DEFAULT_CHANNEL = 'general';
-/** Channels are Circle records of this app (ADR 0042 §1). */
-const CHAT_APP = 'chat';
-const DEFAULT_CHANNEL_NAME = 'General';
-const MAX_CHANNEL_NAME = 80;
+/** Channels are Circle records of this app, valued `{ name }` (ADR 0042 §1). */
+export const CHAT_APP = 'chat';
+/** The longest channel name `addCircleChannel` accepts and `chatChannels` shows. */
+export const MAX_CHANNEL_NAME = 80;
 /** How far back an unread count looks when the read message is gone. */
 const MAX_UNREAD_SCAN = 1_000;
 /** Every chat key; a scan diffs this range. */
@@ -56,13 +56,13 @@ function messagesRange(channel: string): { gte: string; lt: string } {
  * untrusted, so a channel whose name won't do shows its id.
  */
 export function chatChannels(records: Iterable<CircleRecordEntry>): Map<string, string> {
-  const channels = new Map([[DEFAULT_CHANNEL, DEFAULT_CHANNEL_NAME]]);
+  const channels = new Map([[GENERAL_CHANNEL_ID, GENERAL_CHANNEL_NAME]]);
   for (const record of records) {
     if (record.app !== CHAT_APP || record.scope !== 'circle') continue;
     const name = (record.value as { name?: unknown } | null)?.name;
     const fits = typeof name === 'string' && name.trim().length > 0 && name.length <= MAX_CHANNEL_NAME;
     if (fits) channels.set(record.key, name.trim());
-    else if (record.key !== DEFAULT_CHANNEL) channels.set(record.key, record.key);
+    else if (record.key !== GENERAL_CHANNEL_ID) channels.set(record.key, record.key);
   }
   return channels;
 }

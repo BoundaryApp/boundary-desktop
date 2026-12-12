@@ -22,6 +22,7 @@ stubElectronAPI({
 
 import { AddFolderSheet } from '../AddFolderSheet';
 import { setStackCapabilitiesForTests } from '../../stackCapabilities';
+import { CODING_COPY } from '../codingCopy';
 
 function folder(partial: Partial<CodingFolderInspect> = {}): CodingFolderInspect {
   return {
@@ -71,7 +72,10 @@ describe('AddFolderSheet', () => {
     expect((screen.getByRole('radio', { name: /Code in it/ }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(screen.getByText('Give the coding agent access to design-tokens?')).toBeTruthy();
-    expect(screen.getByText(/chats in other projects can reach it too/)).toBeTruthy();
+    for (const line of [CODING_COPY.commands, CODING_COPY.envHidden, CODING_COPY.everyProject]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    expect(screen.getByText(CODING_COPY.restart)).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'Give coding access' }));
     expect(onCode).toHaveBeenCalledWith('/Users/ada/Code/design-tokens', 'now');
   });

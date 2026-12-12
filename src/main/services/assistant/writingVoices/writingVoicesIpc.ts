@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { dialog, shell } from 'electron';
+import { shell } from 'electron';
 import type {
   WritingVoiceActionResult,
   WritingVoiceCreatePayload,
@@ -8,7 +8,7 @@ import type {
   WritingVoiceSource,
 } from '../../../../shared/types/writingVoices';
 import { handle, handleResult } from '../../../ipc';
-import { dialogStartFolder, rememberDialogPick } from '../../dialogFolders';
+import { pickPaths } from '../../openDialog';
 import { broadcast } from '../../windows';
 import { calibrateWritingVoice, isWritingVoiceCalibrating } from './writingVoiceCalibration';
 import { writingVoiceDir } from './writingVoicePaths';
@@ -36,23 +36,21 @@ import {
   listSessionsKeepingWritingVoice,
   moveSessionWritingVoice,
 } from '../hermes/hermesAgentStore';
-import { durableSessionId } from '../hermes/hermesAgents';
+import { storedIdFor } from '../hermes/hermesSessionIds';
 import { withBuiltinAgentName } from '../hermes/builtinAgentName';
 
 /** The create sheet's **Choose files…**: text types first, any file allowed so it can say why not. */
 export async function pickWritingVoiceSamples(): Promise<WritingVoicePickResult> {
-  const picked = await dialog.showOpenDialog({
+  const picked = await pickPaths(null, {
     properties: ['openFile', 'multiSelections'],
     title: 'Add writing samples',
-    defaultPath: dialogStartFolder(),
     filters: [
       { name: 'Writing', extensions: WRITING_VOICE_SAMPLE_EXTENSIONS.map((e) => e.slice(1)) },
       { name: 'All files', extensions: ['*'] },
     ],
   });
-  if (picked.canceled || picked.filePaths.length === 0) return { canceled: true };
-  rememberDialogPick(picked.filePaths[0]);
-  return { canceled: false, paths: picked.filePaths };
+  if (!picked) return { canceled: true };
+  return { canceled: false, paths: picked };
 }
 
 /** Start a calibration without waiting for it; progress goes to every window. */
@@ -84,7 +82,7 @@ function voicesChanged<T>(result: T): T {
 
 /** The id a chat's kept voice lives under: the stored one, which outlasts a stack restart. */
 function chatVoiceKey(sessionId: string): string {
-  const storedId = durableSessionId(sessionId);
+  const storedId = storedIdFor(sessionId);
   moveSessionWritingVoice(sessionId, storedId);
   return storedId;
 }

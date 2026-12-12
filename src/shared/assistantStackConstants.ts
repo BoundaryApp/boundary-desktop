@@ -1,4 +1,5 @@
 import { APP_NAME, INSTANCE_NAME } from './buildIdentity';
+import type { StartMilestone } from './startupTiming';
 import type { AssistantStackPorts } from './types/assistantStack';
 
 /** Compose project name Boundary always manages (never the developer's default project). */
@@ -45,8 +46,8 @@ const SOVEREIGN_AGENT_STACK_REPO = 'kaxline/sovereign-agent-stack';
  * so a moved tag can't change what installs get. Read the stack's CHANGELOG.md before
  * bumping; a minor version can add services, required keys, host requirements or mounts.
  */
-export const SOVEREIGN_AGENT_STACK_VERSION = 'v0.3.18';
-export const SOVEREIGN_AGENT_STACK_REF = 'b7149f467c8f1b983883c37a5018010a1a2c5b1c';
+export const SOVEREIGN_AGENT_STACK_VERSION = 'v0.3.21';
+export const SOVEREIGN_AGENT_STACK_REF = '3690a8a845230cbd64d184af0a9842663f7fec8e';
 
 /**
  * SHA-256 of the GitHub zip for SOVEREIGN_AGENT_STACK_REF; a download that doesn't match is
@@ -54,7 +55,7 @@ export const SOVEREIGN_AGENT_STACK_REF = 'b7149f467c8f1b983883c37a5018010a1a2c5b
  *   curl -sL https://github.com/kaxline/sovereign-agent-stack/archive/<ref>.zip | shasum -a 256
  */
 export const SOVEREIGN_AGENT_STACK_ARCHIVE_SHA256 =
-  '51b40f2b2f6acf2139e45381c09a6759ce1f774d964b7bffcc507c7b8136aee5';
+  '08498472e28d83ab121d4585048736261544043d663949548cf3577e0dceb79a';
 
 /**
  * SHA-256 of the release tarball for SOVEREIGN_AGENT_STACK_VERSION
@@ -62,7 +63,7 @@ export const SOVEREIGN_AGENT_STACK_ARCHIVE_SHA256 =
  * over SSH installs from. Bump it with the version, from the release's `.sha256` asset.
  */
 export const SOVEREIGN_AGENT_STACK_RELEASE_SHA256 =
-  'a4c227308986e2abf625ee90c734c96eaebd2f525f60a2885c7b669e485ee7e0';
+  '674cb946f07da5e33d5e8b0a765427bf818b9ecc4d9dbc2828dccad0a68ee363';
 
 /**
  * Second-copy settings from the stack's docs/extending.md, passed in the compose
@@ -77,6 +78,9 @@ export const BOUNDARY_ASSISTANT_IMAGE_PREFIX = `${INSTANCE_NAME}-assistant`;
  * holds no secrets and can't read data/hermes. Boundary always runs it.
  */
 export const BOUNDARY_HERMES_TERMINAL_BACKEND = 'ssh';
+
+/** Where `ASSISTANT_DATA_ROOT/projects` is mounted in the hermes containers. */
+export const PROJECTS_CONTAINER_ROOT = '/opt/projects';
 
 /**
  * Where the stack's search clients (mcp-searxng, GPT Researcher, gptr-mcp) send web searches.
@@ -145,27 +149,168 @@ export function portsForIsolationMode(
   ) as AssistantStackPorts;
 }
 
+/** One container of the stack, with everything Boundary keys on its id. */
+export interface BoundaryContainerEntry {
+  /** Boundary's id. The name on the runtime carries this build's prefix; see {@link runtimeContainerName}. */
+  id: string;
+  /** The service name in the stack's base compose file. */
+  composeService: string;
+  /** The container's name on its service card. */
+  title: string;
+  /**
+   * Fragments of image refs in Compose pull events. The longest fragment that matches, across all
+   * containers, decides which card the event lands on.
+   */
+  pullHints: readonly string[];
+  /** Fragments of `docker images` lines that mean this container's image is already local. */
+  localImageHints: readonly string[];
+  /**
+   * The milestone by which the container is typically up, for one this Mac hasn't timed: the stack's
+   * compose file makes Hermes wait for the tools' health checks. Left out, the estimate is `stackUp`.
+   */
+  startMilestone?: StartMilestone;
+}
+
+/** The stack's containers in card order. Add a container here and nowhere else. */
+export const BOUNDARY_CONTAINERS = [
+  {
+    id: 'boundary-hermes',
+    composeService: 'hermes',
+    title: 'Hermes API',
+    pullHints: ['nousresearch/hermes', 'hermes-agent'],
+    localImageHints: ['nousresearch/hermes-agent', 'hermes-agent'],
+    startMilestone: 'hermesStarted',
+  },
+  {
+    id: 'boundary-hermes-webui',
+    composeService: 'hermes-webui',
+    title: 'Hermes WebUI',
+    pullHints: ['hermes-webui', 'nesquena/hermes-webui'],
+    localImageHints: ['nesquena/hermes-webui', 'hermes-webui'],
+  },
+  {
+    id: 'boundary-searxng',
+    composeService: 'searxng',
+    title: 'SearXNG',
+    pullHints: ['searxng/searxng', 'searxng'],
+    localImageHints: ['searxng/searxng', 'searxng'],
+    startMilestone: 'apiBootstrapDone',
+  },
+  {
+    id: 'boundary-lightrag',
+    composeService: 'lightrag',
+    title: 'LightRAG',
+    pullHints: ['lightrag'],
+    localImageHints: ['assistant-lightrag', 'lightrag'],
+    startMilestone: 'browserBootstrapDone',
+  },
+  {
+    id: 'boundary-lightrag-neo4j',
+    composeService: 'neo4j',
+    title: 'Neo4j',
+    pullHints: ['neo4j'],
+    localImageHints: ['neo4j'],
+    startMilestone: 'apiBootstrapDone',
+  },
+  {
+    id: 'boundary-gpt-researcher',
+    composeService: 'gpt-researcher',
+    title: 'GPT Researcher',
+    pullHints: ['gpt-researcher', 'gptresearcher'],
+    localImageHints: ['gptresearcher/gpt-researcher', 'gpt-researcher'],
+    startMilestone: 'browserBootstrapDone',
+  },
+  {
+    id: 'boundary-gptr-mcp',
+    composeService: 'gptr-mcp',
+    title: 'GPT Researcher tools',
+    pullHints: ['assistant-gptr-mcp', 'gptr-mcp'],
+    localImageHints: ['assistant-gptr-mcp', 'gptr-mcp'],
+    startMilestone: 'browserBootstrapDone',
+  },
+  {
+    id: 'boundary-n8n',
+    composeService: 'n8n',
+    title: 'n8n',
+    pullHints: ['n8nio/n8n'],
+    localImageHints: ['n8nio/n8n'],
+    startMilestone: 'browserBootstrapDone',
+  },
+  {
+    id: 'boundary-opencode',
+    composeService: 'opencode',
+    title: 'OpenCode',
+    // The OpenCode MCP hints are longer, so they win over these, which they contain.
+    pullHints: ['assistant-opencode', 'opencode'],
+    localImageHints: ['assistant-opencode', 'opencode'],
+    startMilestone: 'browserBootstrapDone',
+  },
+  {
+    id: 'boundary-opencode-mcp',
+    composeService: 'opencode-mcp',
+    title: 'OpenCode MCP',
+    pullHints: ['assistant-opencode-mcp', 'opencode-mcp'],
+    localImageHints: ['boundary-assistant-opencode-mcp', 'opencode-mcp'],
+    startMilestone: 'browserBootstrapDone',
+  },
+  {
+    id: 'boundary-llm-proxy',
+    composeService: 'llm-proxy',
+    title: 'Model proxy',
+    pullHints: ['assistant-llm-proxy', 'llm-proxy'],
+    localImageHints: ['boundary-assistant-llm-proxy', 'llm-proxy'],
+    startMilestone: 'apiBootstrapDone',
+  },
+  {
+    id: 'boundary-hermes-worker',
+    composeService: 'hermes-worker',
+    title: 'Tool worker',
+    pullHints: ['assistant-hermes-worker', 'hermes-worker'],
+    localImageHints: ['boundary-assistant-hermes-worker', 'hermes-worker'],
+    startMilestone: 'browserBootstrapDone',
+  },
+  {
+    id: 'boundary-postgres-db',
+    composeService: 'postgres-db',
+    title: 'Shared database',
+    // n8n's postgres is postgres:16, so match the shared database's major version only.
+    pullHints: ['postgres:18'],
+    localImageHints: ['postgres:18'],
+    startMilestone: 'apiBootstrapDone',
+  },
+  {
+    id: 'boundary-sql-mcp-ro',
+    composeService: 'sql-mcp-ro',
+    title: 'SQL tools (read-only)',
+    // Both SQL sidecars run one image; pull progress lands on the read-only one.
+    pullHints: ['postgres-mcp'],
+    localImageHints: ['crystaldba/postgres-mcp'],
+    startMilestone: 'browserBootstrapDone',
+  },
+  {
+    id: 'boundary-sql-mcp-rw',
+    composeService: 'sql-mcp-rw',
+    title: 'SQL tools (read-write)',
+    pullHints: [],
+    localImageHints: ['crystaldba/postgres-mcp'],
+    startMilestone: 'browserBootstrapDone',
+  },
+] as const satisfies readonly BoundaryContainerEntry[];
+
+export type BoundaryContainerId = (typeof BOUNDARY_CONTAINERS)[number]['id'];
+
 /**
  * Boundary's ids for its containers. The names on the runtime carry this build's prefix: convert
  * with {@link runtimeContainerName} and {@link containerIdFromRuntimeName}.
  */
-export const BOUNDARY_ASSISTANT_CONTAINER_NAMES = [
-  'boundary-hermes',
-  'boundary-hermes-webui',
-  'boundary-searxng',
-  'boundary-lightrag',
-  'boundary-lightrag-neo4j',
-  'boundary-gpt-researcher',
-  'boundary-gptr-mcp',
-  'boundary-n8n',
-  'boundary-opencode',
-  'boundary-opencode-mcp',
-  'boundary-llm-proxy',
-  'boundary-hermes-worker',
-  'boundary-postgres-db',
-  'boundary-sql-mcp-ro',
-  'boundary-sql-mcp-rw',
-] as const;
+export const BOUNDARY_ASSISTANT_CONTAINER_NAMES: readonly BoundaryContainerId[] = BOUNDARY_CONTAINERS.map(
+  (container) => container.id
+);
+
+/** The catalog entry for a container id, or undefined for a name outside the stack. */
+export function boundaryContainer(id: string): BoundaryContainerEntry | undefined {
+  return BOUNDARY_CONTAINERS.find((container) => container.id === id);
+}
 
 const CONTAINER_ID_PREFIX = 'boundary-';
 

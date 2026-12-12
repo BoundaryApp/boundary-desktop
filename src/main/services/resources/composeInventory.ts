@@ -1,27 +1,15 @@
-import type {
-  ComposeInventoryProject,
-  ComposeInventorySnapshot,
-  ComposeProjectStatus,
-} from '../../../shared/types/composeInventory';
-import {
-  dockerService,
-  type DockerComposeConfig,
-  type DockerServiceInfo,
-} from '../dockerService';
-
-function asStatus(value: DockerComposeConfig['status'] | DockerServiceInfo['status']): ComposeProjectStatus {
-  return value;
-}
+import type { ComposeInventoryProject, ComposeInventorySnapshot } from '../../../shared/types/composeInventory';
+import { dockerService, type DockerComposeConfig } from '../dockerService';
 
 export function mapComposeInventory(configs: DockerComposeConfig[]): ComposeInventoryProject[] {
   return configs.map((config) => ({
     id: config.id,
     name: config.name,
-    status: asStatus(config.status),
+    status: config.status,
     path: config.path,
     services: config.services.map((service) => ({
       name: service.name,
-      status: asStatus(service.status),
+      status: service.status,
       ports: [...service.ports],
     })),
   }));

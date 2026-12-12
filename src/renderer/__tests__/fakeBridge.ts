@@ -18,9 +18,11 @@ import type {
   IpcReturn,
 } from '../../shared/ipc/channels';
 import { ALL_STACK_CAPABILITIES } from '../../shared/stackCapabilities';
+import type { HostAccessView, HostChangesListing, UndoResult } from '../../shared/types/hostBridge';
 import type { CirclesState } from '../../../packages/circles/src/shared/types';
 import type {
   HermesChatApprovalEvent,
+  HermesChatClarifyRequestEvent,
   HermesChatEndEvent,
   HermesChatMessage,
   HermesChatStartPayload,
@@ -70,6 +72,16 @@ const DEFAULT_LEAVES: Record<string, Record<string, unknown>> = {
     getCapabilities: async () => ({ ...ALL_STACK_CAPABILITIES }),
     // They never change unless a test fakes the event.
     onCapabilitiesChanged: () => (): void => undefined,
+  },
+  // The composer's access chip: commands on this Mac off behind the feature flag, as on a fresh install.
+  hostBridge: {
+    getHostAccess: async (): Promise<HostAccessView> => ({ available: false, level: 'off', unavailableReason: null, hidden: [] }),
+    onHostAccess: () => (): void => undefined,
+    // No changes to undo until a test says so.
+    listChanges: async (): Promise<HostChangesListing> => ({ entries: [], turns: [], copiedBytes: 0, capBytes: 10 * 1024 ** 3 }),
+    undoTurn: async (): Promise<UndoResult> => ({ restored: [], conflicts: [] }),
+    undoEntry: async (): Promise<UndoResult> => ({ restored: [], conflicts: [] }),
+    onChanges: () => (): void => undefined,
   },
 };
 
@@ -163,12 +175,18 @@ export interface FakeHermesChat {
   startChat: Mock<(payload: HermesChatStartPayload) => Promise<HermesChatStartResult>>;
   cancelChat: Mock<ElectronAPI['hermesChat']['cancelChat']>;
   respondApproval: Mock<ElectronAPI['hermesChat']['respondApproval']>;
+  respondClarifyRequest: Mock<ElectronAPI['hermesChat']['respondClarifyRequest']>;
   /** The request id of the latest `startChat`. */
   requestId(): string;
   /** Streams reply text into the latest run. */
   stream(delta: string, agentSlug?: string): Promise<void>;
   tool(event: Omit<HermesChatToolEvent, 'requestId'>): Promise<void>;
   approval(event: Omit<HermesChatApprovalEvent, 'sessionId'> & { sessionId?: string }): Promise<void>;
+  /** The agent asks questions (Hermes `clarify`). */
+  clarify(event: Omit<HermesChatClarifyRequestEvent, 'sessionId'> & { sessionId?: string }): Promise<void>;
+  /** Main withdrew a clarify request (timed out). */
+  clarifyCleared(rpcRequestId: string): Promise<void>;
+  approvalCleared(rpcRequestId: string): Promise<void>;
   finish(event?: Omit<HermesChatEndEvent, 'requestId'>): Promise<void>;
   fail(error: string): Promise<void>;
   /** The `hermesChat` leaves the chat thread calls. */
@@ -193,11 +211,15 @@ export function fakeHermesChat(bridge: FakeBridge, sessionId: string): FakeHerme
     }),
     cancelChat: vi.fn(async () => ({ success: true })),
     respondApproval: vi.fn(async () => ({ success: true })),
+    respondClarifyRequest: vi.fn(async () => ({ success: true })),
     requestId,
     stream: (delta, agentSlug) =>
       bridge.emit('hermes-chat:chunk', { requestId: requestId(), delta, ...(agentSlug ? { agentSlug } : {}) }),
     tool: (event) => bridge.emit('hermes-chat:tool', { requestId: requestId(), sessionId, ...event }),
     approval: (event) => bridge.emit('hermes-chat:approval', { sessionId, ...event }),
+    approvalCleared: (rpcRequestId) => bridge.emit('hermes-chat:approval-cleared', { rpcRequestId }),
+    clarify: (event) => bridge.emit('hermes-chat:clarify-request', { sessionId, ...event }),
+    clarifyCleared: (rpcRequestId) => bridge.emit('hermes-chat:clarify-cleared', { rpcRequestId }),
     finish: (event) => bridge.emit('hermes-chat:end', { requestId: requestId(), sessionId, ...event }),
     fail: (error) => bridge.emit('hermes-chat:error', { requestId: requestId(), error }),
     leaves: {},
@@ -210,7 +232,13 @@ export function fakeHermesChat(bridge: FakeBridge, sessionId: string): FakeHerme
     ackApproval: async () => ({ success: true }),
     listPendingApprovals: async () => [],
     listPendingCredentialRequests: async () => [],
+    listPendingClarifyRequests: async () => [],
+    listStagedSkillWrites: async () => [],
+    resolveSkillWrite: async () => 'saved' as const,
+    respondClarifyRequest: (payload) => chat.respondClarifyRequest(payload),
     listRunningTurns: async () => [],
+    // The built-in tools that stay in the stack, so the composer's zone line reads inside.
+    listTools: async () => ({ success: true, tools: ['read_file', 'memory'] }),
     getContextBreakdown: async () => ({
       success: true,
       // contextMax 0 reads as "max unknown", the same as a breakdown without one.
@@ -230,7 +258,12 @@ export function fakeHermesChat(bridge: FakeBridge, sessionId: string): FakeHerme
     onChatPhase: bridge.listen('hermes-chat:phase'),
     onChatSpeaker: bridge.listen('hermes-chat:speaker'),
     onChatApproval: bridge.listen('hermes-chat:approval'),
+    onChatApprovalCleared: bridge.listen('hermes-chat:approval-cleared'),
+    onSkillWrite: bridge.listen('hermes-chat:skill-write'),
+    onSkillWriteCleared: bridge.listen('hermes-chat:skill-write-cleared'),
     onChatCredentialRequest: bridge.listen('hermes-chat:credential-request'),
+    onChatClarifyRequest: bridge.listen('hermes-chat:clarify-request'),
+    onChatClarifyCleared: bridge.listen('hermes-chat:clarify-cleared'),
     onChatTurnStats: bridge.listen('hermes-chat:turn-stats'),
     onRunningTurns: bridge.listen('hermes-chat:running'),
     onInferenceNoted: bridge.listen('hermes-chat:inference-noted'),

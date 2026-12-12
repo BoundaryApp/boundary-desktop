@@ -16,6 +16,7 @@ import { liveProblem, rankPool, type ProviderLiveState } from './pool';
 import { effectivePrice, turnCost } from './prices';
 import { summarizeSpend, type SpendLog } from './spendLog';
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
+import { errorText } from '../../../../shared/utils/errorText';
 
 /**
  * Owns the confidential providers the user added, their live state and the pool ranking
@@ -252,7 +253,7 @@ export class ConfidentialService {
       await this.store.addProvider(id, apiKey);
     } catch (error) {
       // The store's message names the keychain, never the key.
-      const detail = error instanceof Error ? error.message : 'Boundary couldn’t store the key.';
+      const detail = errorText(error, 'Boundary couldn’t store the key.');
       checks.push({ step: 'key', ok: false, detail });
       return { added: false, checks };
     }

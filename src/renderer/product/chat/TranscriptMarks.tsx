@@ -13,6 +13,8 @@ export interface TranscriptMark {
   at: string;
   text: string;
   className: string;
+  /** Drawn in place of `text`, for a mark with controls (a turn's Undo line). */
+  node?: React.ReactNode;
 }
 
 export interface PlacedMarks {
@@ -89,7 +91,7 @@ const MarkLines: React.FC<{ marks: readonly TranscriptMark[] }> = ({ marks }) =>
   <>
     {marks.map((mark) => (
       <div key={mark.id} className={mark.className}>
-        {mark.text}
+        {mark.node ?? mark.text}
       </div>
     ))}
   </>

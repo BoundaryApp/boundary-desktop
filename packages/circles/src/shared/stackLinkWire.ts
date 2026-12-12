@@ -1,17 +1,5 @@
 /** Messages between main and the link process for reaching a stack host over HyperDHT. */
 
-/** Spike: open one stream to a listener, report the first bytes it sends, and exit. Hex strings. */
-export interface StackLinkSpikeRequest {
-  type: 'stack-link-spike';
-  listenerKey: string;
-  seed: string;
-}
-
-/** The spike's result: what the stream gave, or the DHT error code it failed with. */
-export type StackLinkSpikeResult =
-  | { type: 'stack-link-spike-done'; ok: true; ms: number; banner: string; rssMb: number; clientKey: string }
-  | { type: 'stack-link-spike-done'; ok: false; code: string; ms: number; clientKey: string };
-
 /** Largest `data` frame either side posts. */
 export const LINK_CHUNK_BYTES = 64 * 1024;
 /** Bytes each side may send before the other grants more. Both sides start with this much. */

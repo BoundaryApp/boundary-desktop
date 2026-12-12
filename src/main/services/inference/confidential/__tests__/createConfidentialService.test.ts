@@ -45,6 +45,7 @@ function serviceWithSpies(dir = resourcesDir) {
   const prem = vi.fn((_opts: { apiKey: string; models: string[] }) => standIn('prem'));
   const tinfoil = vi.fn((_opts: { apiKey: string; models: string[] }) => standIn('tinfoil'));
   const privatemode = vi.fn((_opts: { apiKey: string; models: string[] }) => standIn('privatemode'));
+  const venice = vi.fn((_opts: { apiKey: string; models: string[] }) => standIn('venice'));
   const data: StoredConfidential = { added: [], keys: {}, settings: { ...DEFAULT_POOL_SETTINGS } };
   const service = createConfidentialService({
     enabled: true,
@@ -52,9 +53,9 @@ function serviceWithSpies(dir = resourcesDir) {
     makeStore: () => new ConfidentialStore(memoryStore(data)),
     makeSpendLog: () => new SpendLog(memoryStore({ entries: [] }) as never),
     onChange: vi.fn(),
-    liveAdapters: { near: near as never, prem: prem as never, tinfoil: tinfoil as never, privatemode: privatemode as never },
+    liveAdapters: { near: near as never, prem: prem as never, tinfoil: tinfoil as never, privatemode: privatemode as never, venice: venice as never },
   });
-  return { service, near, prem, tinfoil, privatemode };
+  return { service, near, prem, tinfoil, privatemode, venice };
 }
 
 describe('createConfidentialService', () => {
@@ -62,7 +63,7 @@ describe('createConfidentialService', () => {
     const { service } = serviceWithSpies();
     expect(service.isDevStandIn('chutes')).toBe(true);
     expect(service.isDevStandIn('phala')).toBe(true);
-    for (const id of ['near', 'prem', 'tinfoil', 'privatemode', 'unknown']) expect(service.isDevStandIn(id)).toBe(false);
+    for (const id of ['near', 'prem', 'tinfoil', 'privatemode', 'venice', 'unknown']) expect(service.isDevStandIn(id)).toBe(false);
   });
 
   it('says no provider is a dev stand-in while the pool is off', () => {
@@ -134,6 +135,18 @@ describe('createConfidentialService', () => {
     }
   });
 
+  it('venice uses the live adapter', async () => {
+    const { service, venice } = serviceWithSpies();
+    expect((await service.addProvider('venice', 'sk-venice')).added).toBe(true);
+    expect(venice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        apiKey: 'sk-venice',
+        models: ['e2ee-qwen3-8-27b', 'e2ee-deepseek-v4-1-flash-1017', 'e2ee-glm-5-3-flash'],
+        log: expect.any(Function),
+      })
+    );
+  });
+
   it('passes the catalog’s provider model ids to each adapter', async () => {
     const { service, near, prem, tinfoil, privatemode } = serviceWithSpies();
     await service.addProvider('near', 'sk-near');
@@ -155,7 +168,7 @@ describe('createConfidentialService', () => {
       expect.objectContaining({
         apiKey: 'sk-privatemode',
         models: ['glm-5.3-flash'],
-        manifestSha256: ['d63eb5cf91cb3079fe25a848573a4d0e9d869f462dab4f71fd02bdb372f8e833'],
+        manifestSha256: ['28bf838e62995e6296828ef78ae82c4f7aa25a189d177ded1c362d943a815c6c'],
         log: expect.any(Function),
       })
     );

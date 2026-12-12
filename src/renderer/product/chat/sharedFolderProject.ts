@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { SharedFolderOnMac } from '@boundary/circles/shared';
 import { joinNames } from '../../../shared/utils/format';
+import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { folderKey } from './codingFolderView';
 
 /**
@@ -32,8 +33,15 @@ function managerLine(managers: string[]): string {
   return joinNames(managers);
 }
 
-/** The Folders row's tag and the line under it. `coding` is whether the coding agent may edit here. */
-export function sharedRowView(folder: SharedFolderOnMac, coding: boolean): { tag: string; line: string } {
+/**
+ * The Folders row's tag and the line under it. `coding` is whether the coding agent may edit here;
+ * `agentName` is the built-in agent's display name.
+ */
+export function sharedRowView(
+  folder: SharedFolderOnMac,
+  coding: boolean,
+  agentName: string = builtinAgentName()
+): { tag: string; line: string } {
   if (folder.ended !== null) {
     return {
       tag: 'No longer shared',
@@ -46,7 +54,7 @@ export function sharedRowView(folder: SharedFolderOnMac, coding: boolean): { tag
     const who = managerLine(folder.managers);
     return {
       tag,
-      line: `${who} ${folder.managers.length > 1 ? 'manage' : 'manages'} it. Hermes can read it; changes made here stay on this Mac.`,
+      line: `${who} ${folder.managers.length > 1 ? 'manage' : 'manages'} it. ${agentName} can read it; changes made here stay on this Mac.`,
     };
   }
   const reach =
@@ -55,7 +63,7 @@ export function sharedRowView(folder: SharedFolderOnMac, coding: boolean): { tag
       : `goes to everyone in ${folder.circleName} who adds it`;
   const everyone = folder.defaultRole === 'editor' ? `Everyone in ${folder.circleName} can edit. ` : '';
   const agent = coding ? ' The coding agent’s changes sync too.' : ' If you allow coding, the coding agent’s changes sync too.';
-  return { tag, line: `${everyone}Anything you or Hermes writes here ${reach}.${agent}` };
+  return { tag, line: `${everyone}Anything you or ${agentName} writes here ${reach}.${agent}` };
 }
 
 /** The composer's line for a chat whose project holds a shared folder this person can change. */

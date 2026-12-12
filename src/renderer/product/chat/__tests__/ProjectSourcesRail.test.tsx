@@ -1,43 +1,40 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
-import { EMPTY_RANKING, QWEN_RANKING, poolBridge } from '../../../__tests__/confidentialFixtures';
-import { resetIpcStoresForTests } from '../../../lib/ipcStore';
 import type {
   HermesProjectRecord,
   HermesProjectRemoveResult,
   HermesProjectSourcesInspect,
-} from '../../../../shared/types/hermesChat';
-import type { CirclesState } from '../../../../../packages/circles/src/shared/types';
+} from '../../../../shared/types/hermesProjectTypes';
 import { replied } from '../../../__tests__/mockReplies';
 import { ProjectSourcesRail } from '../ProjectSourcesRail';
-import { patchProjectInference } from '../useProjects';
 import { resetCodingFoldersStoreForTests } from '../codingFoldersStore';
 import { flushMenu, openMenu } from '../../../__tests__/openMenu';
-import { takeInferenceStatus } from '../../../onboarding/inferenceStatus';
 
 const getStatus = vi.fn();
-const patchProject = vi.fn();
 const listCodingFolders = vi.fn();
 const codingAgentBusy = vi.fn();
 const setProjectFolderCoding = vi.fn();
+const restartHermes = vi.fn();
 const inspectRemove = vi.fn();
 const removeProject = vi.fn();
+const listFolder = vi.fn();
 
 stubElectronAPI({
   onboarding: {
     getStatus: (...args: unknown[]) => getStatus(...args),
   },
   projects: {
-    patch: (...args: unknown[]) => patchProject(...args),
     inspectRemove: (...args: unknown[]) => inspectRemove(...args),
     remove: (...args: unknown[]) => removeProject(...args),
+    listFolder: (...args: unknown[]) => listFolder(...args),
   },
   codingFolders: {
     list: (...args: unknown[]) => listCodingFolders(...args),
     busy: (...args: unknown[]) => codingAgentBusy(...args),
     setProjectFolder: (...args: unknown[]) => setProjectFolderCoding(...args),
+    restartHermes: (...args: unknown[]) => restartHermes(...args),
     onProgress: () => () => {},
   },
 });
@@ -77,24 +74,24 @@ function inspect(
 const noop = () => {};
 
 /** The rail for `project` with only its hub, every handler a no-op; `props` overrides any. */
-const railElement = (props: Partial<React.ComponentProps<typeof ProjectSourcesRail>> = {}) => (
-  <ProjectSourcesRail
-    project={project}
-    inspect={inspect({})}
-    onChangeFolder={noop}
-    onChooseFolder={noop}
-    onRevealHub={noop}
-    onRevealSource={noop}
-    onRefreshIndex={noop}
-    onAddFolder={noop}
-    onRemoveSource={noop}
-    connecting={false}
-    rpcAvailable
-    role={null}
-    {...props}
-  />
-);
-const renderRail = (props: Partial<React.ComponentProps<typeof ProjectSourcesRail>> = {}) => render(railElement(props));
+const renderRail = (props: Partial<React.ComponentProps<typeof ProjectSourcesRail>> = {}) =>
+  render(
+    <ProjectSourcesRail
+      project={project}
+      inspect={inspect({})}
+      onChangeFolder={noop}
+      onChooseFolder={noop}
+      onRevealHub={noop}
+      onRevealSource={noop}
+      onRefreshIndex={noop}
+      onAddFolder={noop}
+      onRemoveSource={noop}
+      connecting={false}
+      rpcAvailable
+      role={null}
+      {...props}
+    />
+  );
 
 const bothConfigured = {
   configured: true,
@@ -128,14 +125,9 @@ describe('ProjectSourcesRail', () => {
     codingAgentBusy.mockResolvedValue({ busy: false, sessions: [] });
     setProjectFolderCoding.mockResolvedValue({ success: true, managed: true, grants: [] });
     getStatus.mockResolvedValue(bothConfigured);
-    patchProject.mockResolvedValue({
-      success: true,
-      project: { ...project, inference: { mode: 'local', modelId: 'qwen3:14b' } },
-      projects: [{ ...project, inference: { mode: 'local', modelId: 'qwen3:14b' } }],
-    });
   });
 
-  it('lists the hub source with Open and does not show files', () => {
+  it('lists the hub source with Open and no files until a folder is opened', () => {
     renderRail();
     expect(screen.getByText('project')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(1);
@@ -146,258 +138,71 @@ describe('ProjectSourcesRail', () => {
     expect(screen.queryByText('Opens under the hub')).toBeNull();
   });
 
-  it('lists the Chat stack it inherits, and saves its own stack from Edit stack', async () => {
-    const onProjectsUpdated = vi.fn();
-    renderRail({ patchInference: (id, pin) => patchProjectInference(id, pin, onProjectsUpdated) });
-    await waitFor(() => expect(stackRows()).toEqual(['1Local · qwen3:14bOn this Mac']));
-    expect(screen.getByText('Chats here use the Chat stack, in order')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Back to Chat stack' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit stack' }));
-    const sheet = await screen.findByRole('dialog', { name: 'Stack for this project' });
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Add model' }));
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Add' }));
-    await waitFor(() => {
-      expect(patchProject).toHaveBeenCalledWith({
-        projectId: 'p1',
-        inference: { mode: 'local', modelId: 'qwen3:14b', fallbacks: [{ slot: 'openrouter' }] },
-      });
+  it("opens a folder's files in place of the folder list, and Folders goes back (ADR 0078 §4)", async () => {
+    listFolder.mockResolvedValue({
+      success: true,
+      entries: [{ name: 'resume.md', kind: 'file', modifiedMs: null }],
+      hidden: 0,
+      truncated: false,
     });
-    expect(onProjectsUpdated).toHaveBeenCalled();
-  });
-
-  describe('Private (ADR 0033 §4)', () => {
-    const rail = (inference: HermesProjectRecord['inference']) =>
-      renderRail({ project: { ...project, inference } });
-
-    it('turns on from a switch that keeps the pin', async () => {
-      rail({ mode: 'local', modelId: 'qwen3:14b' });
-      await waitFor(() => expect(stackRows()[0]).toMatch(/Local · qwen3:14b/));
-      const toggle = screen.getByRole('switch', { name: /^Private/ });
-      expect(document.getElementById(toggle.getAttribute('aria-describedby')!)?.textContent).toMatch(/local model/);
-      expect(toggle.getAttribute('aria-checked')).toBe('false');
-      fireEvent.click(toggle);
-      await waitFor(() => {
-        expect(patchProject).toHaveBeenCalledWith({
-          projectId: 'p1',
-          inference: { mode: 'local', modelId: 'qwen3:14b', privacyLocalOnly: true },
-        });
-      });
-    });
-
-    it('shows an error when the switch’s pin call rejects, and can be pressed again', async () => {
-      patchProject.mockRejectedValueOnce(new Error('IPC gone'));
-      rail({ mode: 'local', modelId: 'qwen3:14b' });
-      await waitFor(() => expect(stackRows()[0]).toMatch(/Local · qwen3:14b/));
-      const toggle = screen.getByRole('switch', { name: /^Private/ });
-      fireEvent.click(toggle);
-      expect(await screen.findByText('Could not update the project.')).toBeTruthy();
-      expect(toggle.hasAttribute('disabled')).toBe(false);
-    });
-
-    it('lets a project’s stack start with a catalog provider', async () => {
-      getStatus.mockResolvedValue({
-        ...bothConfigured,
-        slots: {
-          ...bothConfigured.slots,
-          'provider:huggingface': { configured: true, modelId: 'Qwen/Qwen3-8B', health: 'reachable' as const },
-        },
-      });
-      rail({ mode: 'local', modelId: 'qwen3:14b', fallbacks: [{ slot: 'provider:huggingface' }] });
-      await waitFor(() => expect(stackRows()[1]).toMatch(/Hugging Face · Qwen3-8B/));
-      fireEvent.click(screen.getByRole('button', { name: 'Edit stack' }));
-      const sheet = await screen.findByRole('dialog', { name: 'Stack for this project' });
-      fireEvent.click(within(sheet).getByRole('button', { name: 'Move Hugging Face · Qwen3-8B up' }));
-      await waitFor(() => {
-        expect(patchProject).toHaveBeenCalledWith({
-          projectId: 'p1',
-          inference: {
-            mode: 'provider:huggingface',
-            modelId: 'Qwen/Qwen3-8B',
-            fallbacks: [{ slot: 'local', modelId: 'qwen3:14b' }],
-          },
-        });
-      });
-    });
-
-    it('says when the stack starts on the cloud, and lets only Local come first', async () => {
-      rail({
-        mode: 'openrouter',
-        modelId: 'anthropic/claude-sonnet-4',
-        privacyLocalOnly: true,
-        fallbacks: [{ slot: 'local' }],
-      });
-      expect(await screen.findByText(/OpenRouter · claude-sonnet-4 isn’t private, so chats here can’t send/)).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: 'Edit stack' }));
-      const sheet = await screen.findByRole('dialog', { name: 'Stack for this project' });
-      expect(within(sheet).getByText('This project is private, so the first model must be Local.')).toBeTruthy();
-      expect(within(sheet).getByText('No private model. Private projects can’t send.')).toBeTruthy();
-      fireEvent.click(within(sheet).getByRole('button', { name: 'Move Local · qwen3:14b up' }));
-      // The line moves with the order, in the same render (settings spec decision 3).
-      expect(within(sheet).getByText('Private projects stop here')).toBeTruthy();
-      await waitFor(() => {
-        expect(patchProject).toHaveBeenCalledWith({
-          projectId: 'p1',
-          inference: {
-            mode: 'local',
-            modelId: 'qwen3:14b',
-            privacyLocalOnly: true,
-            fallbacks: [{ slot: 'openrouter', modelId: 'anthropic/claude-sonnet-4' }],
-          },
-        });
-      });
-    });
-
-    describe('Allow level B (confidential inference spec decision 10)', () => {
-      const pool = { slot: 'confidential' as const, modelId: 'qwen' };
-      const allowedB = {
-        mode: 'local' as const,
-        modelId: 'qwen3:14b',
-        privacyLocalOnly: true,
-        allowConfidentialLevelB: true,
-        fallbacks: [pool],
-      };
-      /** Only level B providers serve qwen: a private project ranks it empty below floor B. */
-      const bridge = () => ({
-        ...poolBridge(),
-        rank: vi.fn(({ privateProject, projectFloor }: { privateProject: boolean; projectFloor?: string }) =>
-          Promise.resolve(privateProject && projectFloor !== 'B' ? EMPTY_RANKING : QWEN_RANKING)
-        ),
-      });
-
-      beforeEach(() => resetIpcStoresForTests());
-      afterEach(() => {
-        stubElectronAPI({ confidential: { getState: vi.fn(() => new Promise<never>(() => undefined)) } });
-        resetIpcStoresForTests();
-      });
-
-      it('shows the row with Don’t allow, which turns it off', async () => {
-        stubElectronAPI({ confidential: bridge() });
-        rail(allowedB);
-        expect(await screen.findByText('Level B providers allowed')).toBeTruthy();
-        expect(
-          screen.getByText('Chats here may use providers whose hardware is checked but whose code in the enclave isn’t.')
-        ).toBeTruthy();
-        fireEvent.click(screen.getByRole('button', { name: 'Don’t allow' }));
-        await waitFor(() => {
-          expect(patchProject).toHaveBeenCalledWith({
-            projectId: 'p1',
-            inference: { ...allowedB, allowConfidentialLevelB: false },
-          });
-        });
-      });
-
-      it('hides the row while pools are off', async () => {
-        rail(allowedB);
-        await waitFor(() => expect(stackRows()[0]).toMatch(/Local · qwen3:14b/));
-        expect(screen.queryByText('Level B providers allowed')).toBeNull();
-      });
-
-      it('clears it when Private turns off', async () => {
-        stubElectronAPI({ confidential: bridge() });
-        rail(allowedB);
-        fireEvent.click(await screen.findByRole('switch', { name: /^Private/ }));
-        await waitFor(() => {
-          expect(patchProject).toHaveBeenCalledWith({
-            projectId: 'p1',
-            inference: { ...allowedB, privacyLocalOnly: false, allowConfidentialLevelB: false },
-          });
-        });
-      });
-
-      it('uses a pool only level B serves, and puts it past the private cut after Don’t allow', async () => {
-        const confidential = bridge();
-        stubElectronAPI({ confidential });
-        const { rerender } = rail(allowedB);
-        await waitFor(() => expect(stackRows()[1]).toMatch(/Confidential · Qwen 3\.8 27B/));
-        await waitFor(() => expect(confidential.rank).toHaveBeenCalledWith({ modelId: 'qwen', privateProject: true, projectFloor: 'B' }));
-        expect(stackRows()[1]).not.toMatch(/Not used: this project is private/);
-
-        rerender(railElement({ project: { ...project, inference: { ...allowedB, allowConfidentialLevelB: false } } }));
-        await waitFor(() => expect(stackRows()[1]).toMatch(/Not used: this project is private/));
-        expect(confidential.rank).toHaveBeenCalledWith({ modelId: 'qwen', privateProject: true, projectFloor: 'A' });
-        expect(screen.queryByText('Level B providers allowed')).toBeNull();
-      });
-
-      it('sends from an inherited stack that starts with a pool while one serves it, as main does', async () => {
-        const confidential = bridge();
-        stubElectronAPI({ confidential });
-        getStatus.mockResolvedValue({ ...bothConfigured, appSharedModel: pool });
-        const inherits = { mode: 'inherit' as const, privacyLocalOnly: true, allowConfidentialLevelB: true };
-        const { rerender } = rail(inherits);
-        await waitFor(() => expect(confidential.rank).toHaveBeenCalledWith({ modelId: 'qwen', privateProject: true, projectFloor: 'B' }));
-        await waitFor(() => expect(stackRows()[0]).toMatch(/Confidential · Qwen 3\.8 27B/));
-        expect(stackRows()[0]).not.toMatch(/Not used: this project is private/);
-        expect(screen.queryByText(/isn’t private/)).toBeNull();
-
-        rerender(railElement({ project: { ...project, inference: { ...inherits, allowConfidentialLevelB: false } } }));
-        expect(await screen.findByText(/Confidential · Qwen 3\.8 27B isn’t private, so chats here can’t send/)).toBeTruthy();
-      });
-    });
-
-    it('sends from a shared model whose provider is marked private', async () => {
-      const peer = { slot: 'peer' as const, modelId: 'llama', peer: { circleId: 'c1', providerId: 'bo' } };
-      const circlesState: CirclesState = {
-        status: 'running',
-        displayName: 'Ada',
-        snapshot: { identity: 'ada', circles: [] },
-        providers: { bo: { private: true, trusted: true } },
-        sharing: { models: [], circles: [], paused: false, away: false },
-      };
-      stubElectronAPI({ circles: { getState: vi.fn().mockResolvedValue(circlesState), onState: () => () => {} } });
-      getStatus.mockResolvedValue({ ...bothConfigured, appSharedModel: peer });
-      rail({ mode: 'inherit', privacyLocalOnly: true });
-      await waitFor(() => expect(stackRows()[0]).toMatch(/llama/));
-      expect(screen.queryByText(/isn’t private/)).toBeNull();
-    });
-
-    it('shows a cloud fallback as not used', async () => {
-      rail({
-        mode: 'local',
-        modelId: 'qwen3:14b',
-        privacyLocalOnly: true,
-        fallbacks: [{ slot: 'openrouter' }],
-      });
-      expect(await screen.findByText('Not used: this project is private.')).toBeTruthy();
-      expect(screen.queryByText(/can’t send/)).toBeNull();
-    });
-  });
-
-  it("reorders a pinned project's own stack, and goes back to the Chat stack (ADR 0033 §1)", async () => {
-    renderRail({
-      project: { ...project, inference: { mode: 'local', modelId: 'qwen3:14b', fallbacks: [{ slot: 'openrouter' }] } },
-    });
-    await waitFor(() =>
-      expect(stackRows()).toEqual(['1Local · qwen3:14bOn this Mac', '2OpenRouter · claude-sonnet-4Cloud'])
-    );
-    expect(screen.getByText('This project’s stack, in order')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit stack' }));
-    const sheet = await screen.findByRole('dialog', { name: 'Stack for this project' });
-    // Outside a private project the privacy line means nothing here, so it isn't drawn.
-    expect(within(sheet).queryByText('Private projects stop here')).toBeNull();
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Move OpenRouter · claude-sonnet-4 up' }));
-    await waitFor(() => {
-      expect(patchProject).toHaveBeenCalledWith({
-        projectId: 'p1',
-        inference: { mode: 'openrouter', modelId: 'anthropic/claude-sonnet-4', fallbacks: [{ slot: 'local', modelId: 'qwen3:14b' }] },
-      });
-    });
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Done' }));
-    patchProject.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Chat stack' }));
-    await waitFor(() => {
-      expect(patchProject).toHaveBeenCalledWith({ projectId: 'p1', inference: { mode: 'inherit' } });
-    });
-  });
-
-  it('follows an app default changed elsewhere without a project change', async () => {
     renderRail();
-    await waitFor(() => expect(stackRows()[0]).toMatch(/Local · qwen3:14b/));
-    // Settings makes OpenRouter the app default and passes on the status main returned.
-    await act(async () =>
-      takeInferenceStatus({ status: { ...bothConfigured, appDefault: 'openrouter' } })
+
+    fireEvent.click(screen.getByTitle('Show files in project'));
+
+    expect(await screen.findByRole('button', { name: 'Open resume.md' })).toBeTruthy();
+    expect(listFolder).toHaveBeenCalledWith({
+      projectId: 'p1',
+      sourceId: 'project',
+      relPath: '',
+      includeHidden: false,
+    });
+    const crumbs = screen.getByRole('navigation', { name: 'Folder path' });
+    expect(within(crumbs).getByRole('button', { name: 'Job Search' }).getAttribute('aria-current')).toBe(
+      'location'
     );
-    expect(stackRows()[0]).toMatch(/OpenRouter · claude-sonnet-4/);
-    expect(getStatus).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
+
+    fireEvent.click(within(crumbs).getByRole('button', { name: 'Folders' }));
+    expect(screen.getByRole('button', { name: 'Open' })).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'Folder path' })).toBeNull();
+  });
+
+  it('closes the file list when the project changes', async () => {
+    listFolder.mockResolvedValue({ success: true, entries: [], hidden: 0, truncated: false });
+    const view = renderRail();
+    fireEvent.click(screen.getByTitle('Show files in project'));
+    expect(await screen.findByText('This folder is empty.')).toBeTruthy();
+
+    const rail = (shown: HermesProjectRecord) => (
+      <ProjectSourcesRail
+        project={shown}
+        inspect={inspect({ projectId: shown.id })}
+        onChangeFolder={noop}
+        onChooseFolder={noop}
+        onRevealHub={noop}
+        onRevealSource={noop}
+        onRefreshIndex={noop}
+        onAddFolder={noop}
+        onRemoveSource={noop}
+        connecting={false}
+        rpcAvailable
+        role={null}
+      />
+    );
+    view.rerender(rail({ ...project, id: 'p2', name: 'Taxes' }));
+    view.rerender(rail(project));
+    expect(screen.queryByRole('navigation', { name: 'Folder path' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open' })).toBeTruthy();
+  });
+
+  it('ends with the Inference footer, closed, which opens to the stack (ADR 0078 §8)', async () => {
+    renderRail();
+    const toggle = screen.getByRole('button', { name: /^Inference/ });
+    await waitFor(() => expect(toggle.textContent).toBe('InferenceLocal · qwen3:14b'));
+    const foot = screen.getByRole('region', { name: 'Inference' });
+    expect(foot.parentElement?.lastElementChild).toBe(foot);
+    fireEvent.click(toggle);
+    expect(stackRows()).toEqual(['1Local · qwen3:14bOn this Mac']);
   });
 
   it('shows a quiet pin on the glyph when the project is pinned', () => {
@@ -477,6 +282,48 @@ describe('ProjectSourcesRail', () => {
         'Everyone in Studio can edit. Anything you or Hermes writes here goes to all 4 people in it. If you allow coding, the coding agent’s changes sync too.'
       )
     ).toBeTruthy();
+  });
+
+  it('names a renamed built-in agent in the folder and shared-folder lines', async () => {
+    const changed = new Set<() => void>();
+    let name = 'Hermes';
+    stubElectronAPI({
+      agents: {
+        list: async () => ({
+          success: true,
+          agents: [{ slug: 'assistant', displayName: name, handle: name, role: '', builtIn: true, createdAt: '' }],
+        }),
+        onChanged: (listener: () => void) => {
+          changed.add(listener);
+          return () => changed.delete(listener);
+        },
+      },
+      circles: {
+        foldersOnMac: async () => ({
+          success: true,
+          folders: [
+            {
+              key: 'k',
+              circle: 'c',
+              circleName: 'Studio',
+              name: 'Job Search',
+              root: `${project.hostPath}/`,
+              role: 'reader',
+              defaultRole: 'reader',
+              people: 4,
+              managers: ['Maya'],
+              ended: null as number | null,
+            },
+          ],
+        }),
+      },
+    });
+    renderRail();
+    expect(await screen.findByText('Maya manages it. Hermes can read it; changes made here stay on this Mac.')).toBeTruthy();
+    name = 'Wren';
+    act(() => changed.forEach((listener) => listener()));
+    expect(await screen.findByText('Maya manages it. Wren can read it; changes made here stay on this Mac.')).toBeTruthy();
+    expect(screen.queryByText(/Hermes can/)).toBeNull();
   });
 
   it('offers Check a file… in the project menu when the screen can show a check', () => {
@@ -648,6 +495,48 @@ describe('ProjectSourcesRail', () => {
       expect(screen.getByRole('button', { name: 'Restart Hermes now' })).toBeTruthy();
       // The 0013 writable warning is for folders inside someone else's grant, not this one.
       expect(screen.queryByText('This extra folder is writable.')).toBeNull();
+    });
+
+    const pendingGrant = {
+      capability: 'coding' as const,
+      resource: tokens,
+      createdAt: '2026-10-07T00:00:00.000Z',
+      expiresAt: null as string | null,
+      projectId: 'p1',
+      origin: 'add' as const,
+      createdByBoundary: false,
+      state: 'ready' as const,
+      hermesPending: true,
+    };
+
+    it('shows the error when Restart Hermes now fails', async () => {
+      listCodingFolders.mockResolvedValue({ success: true, managed: true, grants: [pendingGrant] });
+      restartHermes.mockResolvedValue({
+        success: false,
+        managed: true,
+        grants: [pendingGrant],
+        error: 'Hermes didn’t restart.',
+      });
+      renderRail({ inspect: withTokens() });
+      fireEvent.click(await screen.findByRole('button', { name: 'Restart Hermes now' }));
+      expect((await screen.findByRole('alert')).textContent).toContain('Hermes didn’t restart.');
+      expect(screen.getByRole('button', { name: 'Restart Hermes now' })).toBeTruthy();
+    });
+
+    it('applies the grants a successful Hermes restart returns', async () => {
+      listCodingFolders.mockResolvedValue({ success: true, managed: true, grants: [pendingGrant] });
+      restartHermes.mockResolvedValue({
+        success: true,
+        managed: true,
+        grants: [{ ...pendingGrant, hermesPending: false }],
+      });
+      renderRail({ inspect: withTokens() });
+      fireEvent.click(await screen.findByRole('button', { name: 'Restart Hermes now' }));
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: /Restart Hermes now|Restarting…/ })).toBeNull()
+      );
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(restartHermes).toHaveBeenCalledTimes(1);
     });
 
     it('allows coding on the project folder from a popover', async () => {

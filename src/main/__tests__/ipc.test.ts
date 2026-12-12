@@ -5,7 +5,7 @@ const persistDebugLog = vi.hoisted(() => vi.fn());
 vi.mock('../persistDebugLog', () => ({ persistDebugLog }));
 
 import type { WebContents } from 'electron';
-import { handle, handleResult, sendEvent } from '../ipc';
+import { handle, handleResult, sendEvent, watchIpcPayloads } from '../ipc';
 
 type Registered = (event: unknown, ...args: unknown[]) => unknown;
 
@@ -103,5 +103,62 @@ describe('sendEvent', () => {
     const gone = contents(true);
     sendEvent(gone as unknown as WebContents, 'capability:progress', 'Pulling images');
     expect(gone.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('watchIpcPayloads', () => {
+  function contents() {
+    return { isDestroyed: () => false, send: vi.fn() };
+  }
+
+  it('sees handler results and event payloads on the prefix, and nothing after the stop', async () => {
+    const fn = vi.fn();
+    const stop = watchIpcPayloads('addons:', fn);
+    handleResult('addons:install', async () => ({ success: true }));
+    handle('addons:list', (): never[] => []);
+    await registered('addons:install')({}, 'twenty');
+    registered('addons:list')({});
+    sendEvent(contents() as unknown as WebContents, 'addons:progress', { id: 'twenty' } as never);
+    sendEvent(contents() as unknown as WebContents, 'hermes-kanban:open-task', 'secret');
+    handleResult('calendars:remove', async () => ({ success: true }));
+    await registered('calendars:remove')({}, { slug: 'a' });
+    expect(fn.mock.calls).toEqual([
+      ['addons:install', '{"success":true}'],
+      ['addons:list', '[]'],
+      ['addons:progress', '[{"id":"twenty"}]'],
+    ]);
+
+    stop();
+    sendEvent(contents() as unknown as WebContents, 'addons:progress', { id: 'x' } as never);
+    expect(fn).toHaveBeenCalledTimes(3);
+  });
+
+  it('sees the error result of a handler that throws', async () => {
+    const fn = vi.fn();
+    const stop = watchIpcPayloads('addons:', fn);
+    handleResult('addons:cancel', async () => {
+      throw new Error('failed with pw-1234567');
+    });
+    await registered('addons:cancel')({}, 'twenty');
+    stop();
+    expect(fn).toHaveBeenCalledWith('addons:cancel', '{"success":false,"error":"failed with pw-1234567"}');
+  });
+
+  it('returns the handler\'s own promise when nothing is watching', () => {
+    const promise = Promise.resolve(1);
+    handle('addons:list', (() => promise) as never);
+    expect(registered('addons:list')({})).toBe(promise);
+  });
+
+  it('survives an observer that throws', async () => {
+    const stop = watchIpcPayloads('addons:', () => {
+      throw new Error('boom');
+    });
+    handleResult('addons:undo', async () => ({ success: true }));
+    await expect(registered('addons:undo')({}, 'twenty')).resolves.toEqual({ success: true });
+    const live = contents();
+    sendEvent(live as unknown as WebContents, 'addons:progress', { id: 'x' } as never);
+    expect(live.send).toHaveBeenCalled();
+    stop();
   });
 });

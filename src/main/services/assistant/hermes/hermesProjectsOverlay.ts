@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { HermesProjectRecord } from '../../../../shared/types/hermesChat';
-import { BOUNDARY_HERMES_TERMINAL_BACKEND } from '../../../../shared/assistantStackConstants';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
+import { BOUNDARY_HERMES_TERMINAL_BACKEND, PROJECTS_CONTAINER_ROOT } from '../../../../shared/assistantStackConstants';
 import { slugify, uniqueSlug } from '../../../../shared/utils/slug';
 import { resolveAssistantStackHome } from '../assistantPaths';
 import { getStackFiles } from '../../stackHost/activeStack';
@@ -19,6 +19,7 @@ import {
 } from '../coding/codingMounts';
 import { stackDataMaskTargets } from '../coding/codingGrantRules';
 import { hasStackCapability } from '../../stackHost/capabilities';
+import { errorText } from '../../../../shared/utils/errorText';
 
 const HERMES_PROJECTS_OVERLAY_FILENAME = 'docker-compose.projects.yml';
 
@@ -31,7 +32,66 @@ export function slugifyProjectName(name: string): string {
 }
 
 export function containerPathForSlug(slug: string): string {
-  return `/opt/projects/${slug}`;
+  return `${PROJECTS_CONTAINER_ROOT}/${slug}`;
+}
+
+/**
+ * A library folder: an immediate, non-hidden child of `/opt/projects`, where Hermes's project
+ * library lists it.
+ */
+export function isLibraryContainerPath(containerPath: string): boolean {
+  const normalized = path.posix.normalize(containerPath.replace(/\\/g, '/'));
+  if (!normalized.startsWith(`${PROJECTS_CONTAINER_ROOT}/`)) return false;
+  const rest = normalized.slice(PROJECTS_CONTAINER_ROOT.length + 1);
+  return Boolean(rest) && !rest.includes('/') && !rest.startsWith('.');
+}
+
+/**
+ * Container paths a folder project can't be bound at: the folders the stack's services mount
+ * (`/opt`, `/bootstrap`, `/app`, `/data` in its docker-compose.yml), the homes of the worker's
+ * and the WebUI's users, and the Linux system tree. A bind there, or at a folder holding one of
+ * them, would cover the container's own files. Only a Linux host has such paths.
+ */
+const RESERVED_CONTAINER_ROOTS = [
+  '/opt',
+  '/bootstrap',
+  '/app',
+  '/data',
+  '/usr',
+  '/etc',
+  '/bin',
+  '/sbin',
+  '/lib',
+  '/lib64',
+  '/proc',
+  '/sys',
+  '/dev',
+  '/run',
+  '/tmp',
+  '/var',
+  '/root',
+  '/srv',
+  '/boot',
+  '/home/hermes',
+  '/home/hermeswebui',
+];
+
+/**
+ * Where a folder project appears in the containers (ADR 0080 §1): its own path, so the agent's
+ * paths are the user's, or `/opt/projects/<slug>` when that path is one the containers use.
+ */
+export function folderProjectContainerPath(
+  hostPath: string,
+  slug: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const target = stackPathForHost(hostPath, platform).replace(/\/+$/, '') || '/';
+  const reserved =
+    target === '/' ||
+    RESERVED_CONTAINER_ROOTS.some(
+      (root) => target === root || target.startsWith(`${root}/`) || root.startsWith(`${target}/`)
+    );
+  return reserved ? containerPathForSlug(slug) : target;
 }
 
 export function displayHostPath(hostPath: string): string {
@@ -45,6 +105,34 @@ export function displayHostPath(hostPath: string): string {
 
 function yamlQuote(value: string): string {
   return JSON.stringify(value);
+}
+
+interface Bind {
+  source: string;
+  target: string;
+  readOnly: boolean;
+}
+
+function bind(source: string, target: string, readOnly = false): Bind {
+  return { source, target, readOnly };
+}
+
+/**
+ * One line per container path (ADR 0080 §5): compose refuses two binds at one target, which a
+ * folder project at its own path that is also a coding or context root would make. The first
+ * bind keeps its place; it becomes read-write when any bind at that target is.
+ */
+function bindLines(binds: readonly Bind[]): string[] {
+  const byTarget = new Map<string, Bind>();
+  for (const item of binds) {
+    const seen = byTarget.get(item.target);
+    if (!seen) byTarget.set(item.target, { ...item });
+    else if (seen.readOnly && !item.readOnly) Object.assign(seen, item);
+  }
+  // Quote the whole bind: `"a b":/x` is not valid YAML, `"a b:/x"` is.
+  return [...byTarget.values()].map((item) =>
+    yamlQuote(`${item.source}:${item.target}${item.readOnly ? ':ro' : ''}`)
+  );
 }
 
 function volumeLine(hostToContainer: string): string {
@@ -80,14 +168,15 @@ function stackDataMaskLines(
 }
 
 /**
- * Build the compose overlay that adds one bind per host-folder project plus identity
- * :ro context roots. Compose merges `volumes` by container path, so this only lists
- * additions; the base and Boundary overlays keep every other mount. Empty projects live
- * under the existing data/projects bind.
+ * Build the compose overlay that adds one bind per host-folder project, at its
+ * `containerPath` (its own path, ADR 0080 §1), plus identity :ro context roots. Compose merges
+ * `volumes` by container path, so this only lists additions; the base and Boundary overlays
+ * keep every other mount. Empty projects live under the existing data/projects bind.
  *
  * Writes and shell commands run in hermes-worker (the ssh backend), so it gets the project
- * binds read-write and the context roots. hermes keeps read-only copies under its read-only
- * /opt/projects for projects.list / projects.tree. hermes-webui gets the project binds.
+ * binds read-write and the context roots. hermes gets read-only copies for projects.list /
+ * projects.tree. hermes-webui gets the project binds. A path bound more than once in one
+ * service gets one bind (§5).
  *
  * Coding grants (ADR 0028 §4) add identity read-write binds on `opencode` and the terminal
  * service, each with an empty read-only file over its top-level `.env` files (§6). Every
@@ -101,20 +190,22 @@ export function buildHermesProjectsOverlayYaml(
   masks: StackDataMasks | null = null
 ): string {
   const hostFolders = projects.filter((p) => p.kind === 'host-folder');
-  // Quote the whole bind: `"a b":/x` is not valid YAML, `"a b:/x"` is.
-  const projectBinds = hostFolders.map((p) => yamlQuote(`${p.hostPath}:${p.containerPath}`));
-  const readOnlyProjectBinds = hostFolders.map((p) =>
-    yamlQuote(`${p.hostPath}:${p.containerPath}:ro`)
-  );
+  const projectBinds = hostFolders.map((p) => bind(p.hostPath, p.containerPath));
   const extraPaths = extraBindPaths(extraRoots);
-  const extraBinds = extraPaths.map((resolved) => yamlQuote(`${resolved}:${stackPathForHost(resolved)}:ro`));
+  const extraBinds = extraPaths.map((resolved) => bind(resolved, stackPathForHost(resolved), true));
   const codingRoots = coding?.roots ?? [];
-  const codingBinds = [
-    ...codingRoots.map((root) => yamlQuote(`${root}:${stackPathForHost(root)}`)),
-    ...(coding?.shadows ?? []).map((target) =>
-      yamlQuote(`${coding?.shadowSource}:${stackPathForHost(target)}:ro`)
-    ),
-  ];
+  const rootBinds = codingRoots.map((root) => bind(root, stackPathForHost(root)));
+  const shadowBinds = (coding?.shadows ?? []).map((target) =>
+    bind(coding?.shadowSource ?? '', stackPathForHost(target), true)
+  );
+  const codingBinds = [...rootBinds, ...shadowBinds];
+  // The agent saw a project folder's `.env` files at /opt/projects/<slug> before the folder
+  // moved to its own path (ADR 0080), where a coding grant's shadows would now land too. The
+  // worker keeps them visible inside project folders; opencode still gets every shadow.
+  const projectTargets = hostFolders.map((p) => p.containerPath.replace(/\/+$/, ''));
+  const workerShadowBinds = shadowBinds.filter(
+    (item) => !projectTargets.some((root) => item.target.startsWith(`${root}/`))
+  );
 
   const projectPairs = hostFolders.map((p) => [p.hostPath, p.containerPath] as const);
   // The same folder inside the containers: its host path, or /mnt/<drive>/... on Windows.
@@ -130,10 +221,13 @@ export function buildHermesProjectsOverlayYaml(
   const service = (name: string, binds: string[]): string =>
     binds.length ? `  ${name}:\n    volumes:\n${binds.map(volumeLine).join('\n')}\n` : '';
   const services =
-    service('hermes', [...readOnlyProjectBinds, ...projectMasks]) +
-    service('hermes-worker', [...projectBinds, ...extraBinds, ...codingBinds, ...workerMasks]) +
-    service('hermes-webui', [...projectBinds, ...projectMasks]) +
-    service('opencode', [...codingBinds, ...codingMasks]);
+    service('hermes', [...bindLines(projectBinds.map((b) => ({ ...b, readOnly: true }))), ...projectMasks]) +
+    service('hermes-worker', [
+      ...bindLines([...projectBinds, ...extraBinds, ...rootBinds, ...workerShadowBinds]),
+      ...workerMasks,
+    ]) +
+    service('hermes-webui', [...bindLines(projectBinds), ...projectMasks]) +
+    service('opencode', [...bindLines(codingBinds), ...codingMasks]);
 
   return `# Generated by Boundary — do not edit by hand.
 # Host-folder project binds, identity :ro context roots and identity coding roots, merged
@@ -152,10 +246,40 @@ export async function ensureProjectMountPoints(
   files: StackFiles = getStackFiles()
 ): Promise<void> {
   for (const p of projects) {
-    if (p.kind !== 'host-folder') continue;
-    const slug = p.containerPath.replace(/^\/opt\/projects\//, '');
-    if (!slug || slug.includes('/') || slug === '..') continue;
-    await files.mkdir('userContent', `projects/${slug}`);
+    if (p.kind !== 'host-folder' || !isLibraryContainerPath(p.containerPath)) continue;
+    await files.mkdir('userContent', `projects/${path.posix.basename(p.containerPath)}`);
+  }
+}
+
+/** Files Finder and macOS write into any folder the user opens; they don't make it hold anything. */
+function isFinderFile(name: string): boolean {
+  return name === '.DS_Store' || name === '.localized' || name.startsWith('._');
+}
+
+/**
+ * Delete a library path's empty placeholder `projects/<slug>`; leave one that has anything in
+ * it (ADR 0067 §2.4). A placeholder left behind is listed by the stack and comes back as a
+ * Boundary-made project, so Finder's own files don't count. Does nothing for a path outside
+ * the library. Failures are logged, never thrown.
+ */
+export async function removeProjectMountPoint(
+  containerPath: string,
+  files: StackFiles = getStackFiles(),
+  logContext = ''
+): Promise<void> {
+  if (!isLibraryContainerPath(containerPath)) return;
+  const slug = path.posix.basename(containerPath);
+  const rel = `projects/${slug}`;
+  try {
+    const entries = await files.list('userContent', rel);
+    if (entries === null) return;
+    if (entries.some((name) => !isFinderFile(name))) {
+      console.warn(`[projects] ${logContext}placeholder not empty, left ${slug}`);
+      return;
+    }
+    await files.remove('userContent', rel);
+  } catch (error) {
+    console.warn(`[projects] ${logContext}placeholder ${slug} not removed:`, errorText(error));
   }
 }
 
@@ -186,6 +310,21 @@ export async function writeHermesProjectsOverlay(
   const yaml = buildHermesProjectsOverlayYaml(projects, extras, coding, masks);
   fs.writeFileSync(overlayPath, yaml, 'utf8');
   return overlayPath;
+}
+
+/**
+ * {@link writeHermesProjectsOverlay}, saying whether the file's content changed. A stack that is
+ * already running when Boundary starts never sees a new overlay until its services are
+ * recreated, which the caller does when this is true (ADR 0080 §8).
+ */
+export async function rewriteHermesProjectsOverlay(
+  projects: readonly HermesProjectRecord[]
+): Promise<{ changed: boolean }> {
+  const overlayPath = resolveHermesProjectsOverlayPath();
+  const read = (): string | null => (fs.existsSync(overlayPath) ? fs.readFileSync(overlayPath, 'utf8') : null);
+  const before = read();
+  await writeHermesProjectsOverlay(projects);
+  return { changed: read() !== before };
 }
 
 export function hermesProjectsOverlayExists(): boolean {

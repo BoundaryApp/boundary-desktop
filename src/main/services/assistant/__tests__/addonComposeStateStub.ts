@@ -1,4 +1,4 @@
-import { BOUNDARY_ASSISTANT_COMPOSE_PROFILES, buildComposeProfileArgs } from '../../../../shared/assistantStackConstants';
+import { buildComposeProfileArgs } from '../../../../shared/assistantStackConstants';
 import type { AddonId } from '../../../../shared/types/addons';
 
 /**
@@ -12,6 +12,6 @@ export async function addonComposeStateStub() {
     installedAddonsHere: async (): Promise<AddonId[]> => [],
     installedAddonsAt: async (): Promise<AddonId[]> => [],
     addonComposeProfiles: async (): Promise<string[]> => [],
-    boundaryComposeProfileArgs: async () => buildComposeProfileArgs([...BOUNDARY_ASSISTANT_COMPOSE_PROFILES]),
+    boundaryComposeProfileArgs: async () => buildComposeProfileArgs(actual.boundaryComposeProfileList([])),
   };
 }

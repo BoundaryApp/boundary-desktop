@@ -2,22 +2,25 @@ import React from 'react';
 import { Cpu, Users } from 'lucide-react';
 import {
   LOCAL_TWENTY_SERVICE,
+  serviceKindOf,
   type CircleProviderSettings,
   type CircleSnapshot,
   type SharedServicesView,
 } from '@boundary/circles/shared';
 import { Callout } from '../../../components/ui/alert';
 import { openInference } from '../../inference/inferenceNavigation';
-import { openTwenty, sharedRowId } from '../../addons/twentyNavigation';
+import { openAddonPage, openTwenty, sharedRowId } from '../../addons/addonNavigation';
+import type { ShareWords } from '../../addons/SharedServices';
+import { isAddonId, type AddonId } from '../../../../shared/types/addons';
 import { OnlineDot } from './onlineDot';
 
-/** Where a row opens: Twenty's page at a row, or Inference, at a person when one is named. */
-type SharedTarget = { kind: 'twenty'; row: string } | { kind: 'inference'; person?: string };
+/** Where a row opens: an add-on's page at a row, or Inference, at a person when one is named. */
+type SharedTarget = { kind: 'addon'; addon: AddonId; title: string; row: string } | { kind: 'inference'; person?: string };
 
 /** One thing shared in a Circle, as its **Shared** section and a person's view list it. */
 export interface SharedRow {
   key: string;
-  kind: 'twenty' | 'model';
+  kind: 'addon' | 'model';
   /** The provider's identity; null for what this user shares. */
   owner: string | null;
   ownerName: string;
@@ -28,33 +31,49 @@ export interface SharedRow {
   /** The provider's presence; null for this user's own rows. */
   online: boolean | null;
   target: SharedTarget;
-  /** This user's workspace only: members of the Circle with no access, and where to give it. */
-  noAccess?: { names: string[]; share: { service: string; circle: string } };
+  /** This user's instances only: members of the Circle with no access, and where to give it. */
+  noAccess?: { names: string[]; addon: AddonId; share: { service: string; circle: string } };
 }
 
-const KIND_ORDER = { twenty: 0, model: 1 } as const;
+const KIND_ORDER = { addon: 0, model: 1 } as const;
 
 function allows(levels: string[]): string {
   return levels.includes('write') ? 'Changes allowed' : 'Look things up only';
 }
 
+/** The add-on a service id belongs to and its words; null for one the catalog doesn't word. */
+function addonOf(service: string, words: Record<string, ShareWords>): { id: AddonId; words: ShareWords; slug: string } | null {
+  const parsed = serviceKindOf(service);
+  if (!parsed || !isAddonId(parsed.kind) || !words[parsed.kind]) return null;
+  return { id: parsed.kind, words: words[parsed.kind], slug: parsed.slug };
+}
+
+/** This user's instance: Twenty as before, another add-on's `main` by its name, others by noun and slug. */
+function ownTitle(service: string, addon: { id: AddonId; words: ShareWords; slug: string }): string {
+  if (addon.id === 'twenty') return service === LOCAL_TWENTY_SERVICE ? 'Your Twenty' : `Your Twenty (${addon.slug})`;
+  return addon.slug === 'main' ? `Your ${addon.words.title}` : `Your ${addon.words.noun} (${addon.slug})`;
+}
+
 /**
  * What people share in one Circle (ADR 0048 §6, ADR 0043 §5): this user's own first, then by
- * person, Twenty before models. Read-only; each row opens the page where it is shared or used.
- * A member sees the level the provider allows in the Circle, not their own grant: the offer
- * record carries only that.
+ * person, add-ons before models. Read-only; each row opens the page where it is shared or used,
+ * the add-on's own page for any add-on with a `share` block (ADR 0076). `words` holds the
+ * catalog's words per add-on; shares of an add-on it lacks are left out. A member sees the level
+ * the provider allows in the Circle, not their own grant: the offer record carries only that.
  */
 export function sharedRows(
   circle: CircleSnapshot,
   view: SharedServicesView,
   providers: Record<string, CircleProviderSettings>,
+  words: Record<string, ShareWords>,
 ): SharedRow[] {
   const rows: SharedRow[] = [];
 
   for (const sharing of view.sharing) {
     if (sharing.circle !== circle.key || !sharing.offer) continue;
+    const addon = addonOf(sharing.service, words);
+    if (!addon) continue;
     const offer = sharing.offer;
-    const slug = sharing.service === LOCAL_TWENTY_SERVICE ? null : sharing.service.slice('twenty.'.length);
     const withAccess = sharing.members.filter((member) => member.level);
     const calls = sharing.members.reduce((sum, member) => sum + member.callsToday, 0);
     const without = sharing.members.filter((member) => !member.level).map((member) => member.name);
@@ -67,20 +86,24 @@ export function sharedRows(
           ...(sharing.credential === 'instance' ? ['under your key'] : []),
         ].join(' · ');
     rows.push({
-      key: `twenty:${sharing.service}`,
-      kind: 'twenty',
+      key: `${addon.id}:${sharing.service}`,
+      kind: 'addon',
       owner: null,
       ownerName: '',
-      title: slug ? `Your Twenty (${slug})` : 'Your Twenty',
+      title: ownTitle(sharing.service, addon),
       line,
       online: null,
-      target: { kind: 'twenty', row: sharedRowId.sharing(sharing.service, circle.key) },
-      ...(without.length ? { noAccess: { names: without, share: { service: sharing.service, circle: circle.key } } } : {}),
+      target: { kind: 'addon', addon: addon.id, title: addon.words.title, row: sharedRowId.sharing(sharing.service, circle.key) },
+      ...(without.length
+        ? { noAccess: { names: without, addon: addon.id, share: { service: sharing.service, circle: circle.key } } }
+        : {}),
     });
   }
 
   for (const offer of view.offered) {
     if (offer.circle !== circle.key) continue;
+    const addon = addonOf(offer.service, words);
+    if (!addon) continue;
     const who = offer.providerName;
     const line = !offer.online
       ? `${who}’s Mac is offline`
@@ -92,14 +115,14 @@ export function sharedRows(
             ...(offer.credential === 'instance' ? [`under ${who}’s key`] : []),
           ].join(' · ');
     rows.push({
-      key: `twenty:${offer.provider}:${offer.service}`,
-      kind: 'twenty',
+      key: `${addon.id}:${offer.provider}:${offer.service}`,
+      kind: 'addon',
       owner: offer.provider,
       ownerName: who,
       title: `${who}’s ${offer.name}`,
       line,
       online: offer.online,
-      target: { kind: 'twenty', row: sharedRowId.offered(offer) },
+      target: { kind: 'addon', addon: addon.id, title: addon.words.title, row: sharedRowId.offered(offer) },
     });
   }
 
@@ -152,7 +175,7 @@ export function sharedRows(
 }
 
 function open(target: SharedTarget): void {
-  if (target.kind === 'twenty') openTwenty({ row: target.row });
+  if (target.kind === 'addon') openAddonPage(target.addon, { row: target.row });
   else openInference(target.person ? { person: target.person } : {});
 }
 
@@ -166,7 +189,7 @@ export const SharedRowList: React.FC<{ rows: SharedRow[]; label: string }> = ({ 
   <ul className="wb-circle-insp-list" aria-label={label}>
     {rows.map((row) => {
       const Icon = row.kind === 'model' ? Cpu : Users;
-      const where = row.target.kind === 'twenty' ? 'on Twenty’s page' : 'in Inference';
+      const where = row.target.kind === 'addon' ? `on ${row.target.title}’s page` : 'in Inference';
       return (
         <li key={row.key}>
           <button type="button" className="wb-circle-insp-row" onClick={() => open(row.target)}>
@@ -193,7 +216,7 @@ export const SharedRowList: React.FC<{ rows: SharedRow[]; label: string }> = ({ 
                 type="button"
                 className="cursor-pointer text-brand hover:underline"
                 aria-describedby={`${row.key}-no-access`}
-                onClick={() => openTwenty({ share: row.noAccess!.share })}
+                onClick={() => openAddonPage(row.noAccess!.addon, { share: row.noAccess!.share })}
               >
                 Give access…
               </button>
@@ -213,8 +236,9 @@ export const CircleSharedSection: React.FC<{
   circle: CircleSnapshot;
   view: SharedServicesView;
   providers: Record<string, CircleProviderSettings>;
-}> = ({ circle, view, providers }) => {
-  const rows = sharedRows(circle, view, providers);
+  words: Record<string, ShareWords>;
+}> = ({ circle, view, providers, words }) => {
+  const rows = sharedRows(circle, view, providers, words);
   if (!rows.length) {
     const canShare = view.sharing.some((sharing) => sharing.circle === circle.key && sharing.service === LOCAL_TWENTY_SERVICE);
     if (!canShare) return null;

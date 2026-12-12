@@ -38,7 +38,9 @@ stubElectronAPI({
 
 import { CodingAccessInterrupt, followUpFor } from '../CodingAccessInterrupt';
 import { useCodingAccessRequests } from '../useCodingAccessRequests';
+import { identitySameChat } from '../chatIdentity';
 import { resetCodingFoldersStoreForTests } from '../codingFoldersStore';
+import { CODING_COPY } from '../codingCopy';
 
 const repo = '/Users/ada/Code/contact-api';
 
@@ -100,6 +102,10 @@ describe('CodingAccessInterrupt', () => {
     const { onResolved } = renderCard();
     expect(screen.getByText('Let the coding agent work in contact-api?')).toBeTruthy();
     expect(screen.queryByText(/make coding-root-add/)).toBeNull();
+    for (const line of [CODING_COPY.summary, CODING_COPY.envHidden, CODING_COPY.everyProject]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    expect(screen.getByText(`${CODING_COPY.restart}.`)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Add to Portfolio for coding' }));
     await waitFor(() => expect(onResolved).toHaveBeenCalledWith(followUpFor(repo, false)));
     expect(grantCodingFolder).toHaveBeenCalledWith({
@@ -220,7 +226,7 @@ describe('CodingAccessInterrupt', () => {
 
 describe('useCodingAccessRequests', () => {
   it('shows requests for this chat once, and not again after an answer', () => {
-    const { result } = renderHook(() => useCodingAccessRequests('s1'));
+    const { result } = renderHook(() => useCodingAccessRequests('s1', identitySameChat));
     act(() => {
       accessListener?.(request());
       accessListener?.(request({ id: 'a2' }));
@@ -241,7 +247,7 @@ describe('useCodingAccessRequests', () => {
 
   it('drops a request whose project is no longer known (ADR 0067 §7)', () => {
     const { result } = renderHook(() =>
-      useCodingAccessRequests('s1', undefined, new Set(['p1']))
+      useCodingAccessRequests('s1', identitySameChat, new Set(['p1']))
     );
     act(() => {
       accessListener?.(request({ projectId: 'gone' }));
@@ -251,7 +257,7 @@ describe('useCodingAccessRequests', () => {
 
   it('keeps a request with no project, and one whose project is still known', () => {
     const { result } = renderHook(() =>
-      useCodingAccessRequests('s1', undefined, new Set(['p1']))
+      useCodingAccessRequests('s1', identitySameChat, new Set(['p1']))
     );
     act(() => {
       accessListener?.(request({ id: 'a1', projectId: null }));
@@ -263,7 +269,7 @@ describe('useCodingAccessRequests', () => {
 
   it('drops nothing until the project list has loaded, then drops a removed project', () => {
     const { result, rerender } = renderHook(
-      ({ known }: { known: ReadonlySet<string> }) => useCodingAccessRequests('s1', undefined, known),
+      ({ known }: { known: ReadonlySet<string> }) => useCodingAccessRequests('s1', identitySameChat, known),
       { initialProps: { known: new Set<string>() } }
     );
     act(() => {

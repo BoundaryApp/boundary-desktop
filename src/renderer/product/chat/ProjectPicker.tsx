@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { HermesProjectRecord } from '../../../shared/types/hermesChat';
+import { abbreviateHome } from '../../../shared/utils/format';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { newestFirst } from '../../../shared/utils/sort';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
-import { displayHostPath } from './chatTelemetryFormat';
 import { ProjectGlyph } from './ProjectGlyph';
 import { StackCapabilityNote, useStackCapability } from '../stackCapabilities';
 import { Input } from '../../components/ui/input';
@@ -71,7 +71,7 @@ export const ProjectPicker: React.FC<ProjectPickerProps> = ({
       (p) =>
         p.name.toLowerCase().includes(q) ||
         p.hostPath.toLowerCase().includes(q) ||
-        displayHostPath(p.hostPath).toLowerCase().includes(q)
+        abbreviateHome(p.hostPath).toLowerCase().includes(q)
     );
   }, [recentProjects, query]);
 
@@ -188,9 +188,9 @@ export const ProjectPicker: React.FC<ProjectPickerProps> = ({
             selected={project.id === activeProjectId}
             active={active === i + 1}
             onPick={() => pickProject(project.id)}
-            title={`${project.name} · ${displayHostPath(project.hostPath)}`}
+            title={`${project.name} · ${abbreviateHome(project.hostPath)}`}
             icon={<ProjectGlyph project={project} inline pin />}
-            description={<span className="mono">{displayHostPath(project.hostPath)}</span>}
+            description={<span className="mono">{abbreviateHome(project.hostPath)}</span>}
             hint={counts ? String(counts[project.id] ?? 0) : undefined}
           >
             {project.name}
@@ -233,7 +233,7 @@ export const ProjectPicker: React.FC<ProjectPickerProps> = ({
               title={
                 triggerLabel ??
                 (activeProject
-                  ? `${activeProject.name} · ${displayHostPath(activeProject.hostPath)}`
+                  ? `${activeProject.name} · ${abbreviateHome(activeProject.hostPath)}`
                   : 'No project')
               }
             >
@@ -241,7 +241,7 @@ export const ProjectPicker: React.FC<ProjectPickerProps> = ({
               {activeProject ? (
                 <>
                   <b>{activeProject.name}</b>
-                  <span className="mono">{displayHostPath(activeProject.hostPath)}</span>
+                  <span className="mono">{abbreviateHome(activeProject.hostPath)}</span>
                 </>
               ) : (
                 'No project'
@@ -267,7 +267,7 @@ export const ProjectPicker: React.FC<ProjectPickerProps> = ({
             disabled={connecting}
             title={
               activeProject
-                ? `${activeProject.name} · ${displayHostPath(activeProject.hostPath)}`
+                ? `${activeProject.name} · ${abbreviateHome(activeProject.hostPath)}`
                 : 'No project'
             }
           >
@@ -275,7 +275,7 @@ export const ProjectPicker: React.FC<ProjectPickerProps> = ({
             <span className="wb-proj-copy">
               <span className="name">{activeProject?.name ?? 'No project'}</span>
               {activeProject ? (
-                <span className="path mono">{displayHostPath(activeProject.hostPath)}</span>
+                <span className="path mono">{abbreviateHome(activeProject.hostPath)}</span>
               ) : null}
             </span>
             <span className="wb-proj-chev" aria-hidden="true">

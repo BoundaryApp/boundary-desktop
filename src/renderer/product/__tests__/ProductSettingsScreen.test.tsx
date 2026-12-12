@@ -46,7 +46,7 @@ describe('ProductSettingsScreen', () => {
   });
   it('shows General for a tab it does not know', async () => {
     stubElectronAPI({ onboarding: { getStatus: vi.fn().mockResolvedValue({ configured: false, encryptionAvailable: true, appDefault: null, slots: {} }) } });
-    render(<ProductSettingsScreen onBack={() => undefined} initialTab={'no-such-tab' as unknown as 'updates'} />);
+    render(<ProductSettingsScreen onBack={() => undefined} request={{ tab: 'no-such-tab' as unknown as 'updates' }} />);
     expect(await screen.findByRole('button', { name: 'Open Inference' })).toBeTruthy();
   });
 
@@ -88,7 +88,7 @@ describe('ProductSettingsScreen', () => {
     stubElectronAPI({
       onboarding: status,
       desktopAgent: {
-        get: vi.fn().mockResolvedValue({ available: true, on: false, hidden: false }),
+        get: vi.fn().mockResolvedValue({ available: true, on: false, hidden: false, shortcut: null }),
         set,
         onChanged: vi.fn((handler: (on: boolean) => void): (() => void) => {
           changed = handler;
@@ -107,7 +107,7 @@ describe('ProductSettingsScreen', () => {
   });
 
   it('has no desktop button switch where the platform lacks it', async () => {
-    const get = vi.fn().mockResolvedValue({ available: false, on: false, hidden: false });
+    const get = vi.fn().mockResolvedValue({ available: false, on: false, hidden: false, shortcut: null });
     stubElectronAPI({ onboarding: status, desktopAgent: { get } });
     render(<ProductSettingsScreen onBack={() => undefined} />);
     await act(async () => undefined);
@@ -121,7 +121,7 @@ describe('ProductSettingsScreen', () => {
     stubElectronAPI({
       onboarding: status,
       desktopAgent: {
-        get: vi.fn().mockResolvedValue({ available: true, on: true, hidden: true }),
+        get: vi.fn().mockResolvedValue({ available: true, on: true, hidden: true, shortcut: null }),
         setHidden,
         onHiddenChanged: vi.fn((handler: (hidden: boolean) => void): (() => void) => {
           hiddenChanged = handler;
@@ -139,7 +139,7 @@ describe('ProductSettingsScreen', () => {
   });
 
   it('has no Show the agent button switch while the desktop button is off', async () => {
-    stubElectronAPI({ onboarding: status, desktopAgent: { get: vi.fn().mockResolvedValue({ available: true, on: false, hidden: true }) } });
+    stubElectronAPI({ onboarding: status, desktopAgent: { get: vi.fn().mockResolvedValue({ available: true, on: false, hidden: true, shortcut: null }) } });
     render(<ProductSettingsScreen onBack={() => undefined} />);
     await screen.findByRole('switch', { name: 'Keep the agent button on the desktop' });
     expect(screen.queryByRole('switch', { name: 'Show the agent button' })).toBeNull();

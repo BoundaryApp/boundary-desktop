@@ -68,6 +68,14 @@ describe('parseStackStatus and parseStackCredentials', () => {
     expect(down?.engine).toBe(false);
   });
 
+  it("reads host.engine_kind (stack v0.3.20), and unknown when it's missing or not a known engine", () => {
+    expect(parseStackStatus([STATUS_SAMPLE])?.engineKind).toBe('unknown');
+    const withKind = (kind: string) => STATUS_SAMPLE.replace('"arch":"x86_64"}', `"arch":"x86_64","engine_kind":"${kind}"}`);
+    expect(parseStackStatus([withKind('podman-rootless')])?.engineKind).toBe('podman-rootless');
+    expect(parseStackStatus([withKind('docker-engine')])?.engineKind).toBe('docker-engine');
+    expect(parseStackStatus([withKind('lxc')])?.engineKind).toBe('unknown');
+  });
+
   it('refuses output that is not the status shape', () => {
     expect(parseStackStatus(['not json'])).toBeNull();
     expect(parseStackStatus(['{"version":"v0.3.16"}'])).toBeNull();

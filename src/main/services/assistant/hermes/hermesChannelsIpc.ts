@@ -1,12 +1,12 @@
 import { handleResult } from '../../../ipc';
+import type { HermesSetLastOpenedPayload } from '../../../../shared/types/hermesChat';
 import type {
   HermesChannelAddMemberPayload,
   HermesChannelCreatePayload,
   HermesChannelDeletePayload,
   HermesChannelRenamePayload,
   HermesMakeChannelFromChatPayload,
-  HermesSetLastOpenedPayload,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesChannelTypes';
 import {
   addHermesChannelMember,
   createHermesChannel,

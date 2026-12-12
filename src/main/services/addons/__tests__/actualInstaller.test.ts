@@ -14,6 +14,14 @@ let installer: ActualInstaller;
 let snapshots: AddonInstallSnapshot[];
 let fit: AddonFit;
 let localStack: boolean;
+const COMPOSE_CONFIG = JSON.stringify({
+  services: {
+    'actual-server': { image: 'actualbudget/actual-server:26.11.0' },
+    'actual-mcp-rw': { image: 'boundary-actual-mcp:local' },
+    'actual-mcp-ro': { image: 'boundary-actual-mcp:local' },
+  },
+});
+let composeConfig: () => Promise<string>;
 const removeImages = vi.fn(async (images: string[]) => ({ removed: images, kept: [] as string[] }));
 
 beforeEach(() => {
@@ -22,11 +30,13 @@ beforeEach(() => {
   fit = FITS;
   localStack = false;
   removeImages.mockClear();
+  composeConfig = async () => COMPOSE_CONFIG;
   const run = (...args: Parameters<ActualFakeStack['run']>) => stack.run(...args);
   const service = createActualService({
     paths: () => ({ root: stack.root, dataRoot: stack.dataRoot }),
     files: stack.files,
     run,
+    runPlain: (...args) => stack.runPlain(...args),
     exclusive: (work) => work(),
     log: () => undefined,
   });
@@ -37,7 +47,7 @@ beforeEach(() => {
     files: stack.files,
     checkFit: async () => fit,
     isLocalStack: () => localStack,
-    images: async () => ['actualbudget/actual-server:26.11.0', 'boundary-actual-mcp:local'],
+    composeConfig: () => composeConfig(),
     removeImages,
     deleteDir: (dir) => fs.promises.rm(dir, { recursive: true, force: true }),
     exclusive: (work) => work(),
@@ -236,6 +246,23 @@ describe('Remove and delete data', () => {
     expect(s.done).toBe(true);
     expect(args()).toEqual(['addon.sh disable actual --json', 'addon.sh remove actual --delete-data --json']);
     expect(removeImages).toHaveBeenCalledWith(['actualbudget/actual-server:26.11.0', 'boundary-actual-mcp:local']);
+  });
+
+  it('fails delete-images with compose config’s stderr only, after deleting the data', async () => {
+    stack.setEnv({ ACTUAL_MCP_ENABLED: '1', ACTUAL_LOCAL_ENABLED: '1' });
+    stack.addRow('home', { server: 'local', sync_id: 'local-1' });
+    composeConfig = async () => {
+      throw Object.assign(new Error('Command failed: compose config\nACTUAL_SERVER_PASSWORD=hunter2'), {
+        stderr: 'service "actual-server" refers to undefined volume\n',
+        stdout: 'ACTUAL_SERVER_PASSWORD=hunter2',
+      });
+    };
+    await installer.remove({ deleteImages: true }).catch((): void => undefined);
+    const s = installer.snapshot()!;
+    expect(statuses(s)).toEqual(['stop:done', 'delete-data:done', 'delete-images:error']);
+    expect(s.error?.logTail).toEqual(['service "actual-server" refers to undefined volume']);
+    expect(JSON.stringify(s)).not.toContain('hunter2');
+    expect(removeImages).not.toHaveBeenCalled();
   });
 
   it('keeps other servers’ budgets: disconnects this Mac’s, stops the server, deletes its folder', async () => {

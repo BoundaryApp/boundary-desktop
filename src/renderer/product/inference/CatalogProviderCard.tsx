@@ -1,19 +1,27 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MANUAL_LLM_CAPABILITIES } from '../../../shared/llmConnectionDefaults';
 import { catalogSlotId, type CatalogEntry } from '../../../shared/providerCatalog';
 import type { LlmSlotHealth, LlmSlotStatus } from '../../../shared/types/onboarding';
+import type { SignupProfile } from '../../../shared/types/providerSignup';
 import { Callout } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
 import { Field } from '../../components/ui/field';
 import { PasswordField } from '../../components/ui/password-field';
 import { takeInferenceStatus } from '../../onboarding/inferenceStatus';
+import { SIGNUP_START_GRACE_MS, signupRunView, type SignupRunRecord } from '../../../shared/providerSignupRuns';
 import { cloudInferenceNotice } from '../cloudInferenceCopy';
+import { requestChatOpen, requestChatSend } from '../chat/chatOpenRequests';
+import { useRunningTurns } from '../chat/runningTurns';
+import { SignupStartSheet } from './SignupStartSheet';
+import { signupRunLines } from './signupRunCopy';
+import { slotHealthLabel } from './slotHealthLabel';
+import { useSignupFlag } from './useSignupFlag';
 
 function pill(connected: boolean, health: LlmSlotHealth | undefined): { label: string; tone: string } {
   if (!connected) return { label: 'Not connected', tone: '' };
-  if (health === 'unauthorized') return { label: 'Unauthorized', tone: 'is-bad' };
-  if (health === 'unreachable') return { label: 'Unreachable', tone: 'is-warn' };
-  return { label: 'Connected', tone: 'is-ok' };
+  if (health === 'unauthorized') return { label: slotHealthLabel(health), tone: 'is-bad' };
+  if (health === 'unreachable') return { label: slotHealthLabel(health), tone: 'is-warn' };
+  return { label: slotHealthLabel(undefined), tone: 'is-ok' };
 }
 
 /** The header dot, toned like the pill; `is-off` while not connected. */
@@ -36,14 +44,23 @@ export const CatalogProviderCard: React.FC<{
   status?: LlmSlotStatus;
   /** The slot is the app default, so Make default is hidden. */
   isDefault?: boolean;
-}> = ({ entry, status, isDefault = false }) => {
+  /** The newest sign-up run for this provider, from `useSignupRuns`. */
+  run?: SignupRunRecord;
+}> = ({ entry, status, isDefault = false, run }) => {
   const slot = catalogSlotId(entry.id);
   const [pasting, setPasting] = useState(false);
   const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A run whose chat exists but whose first message wasn't sent; the next click sends it again.
+  const unsentRun = useRef<{ chatId: string; text: string } | null>(null);
+  const [signupError, setSignupError] = useState<string | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetError, setSheetError] = useState<string | null>(null);
+  const runningTurns = useRunningTurns();
   const [probed, setProbed] = useState<LlmSlotHealth | null>(null);
 
+  const signupOn = useSignupFlag();
   const connected = Boolean(status?.configured);
   const health = probed ?? status?.health;
   const problem = healthLine(entry.displayName, health);
@@ -111,6 +128,82 @@ export const CatalogProviderCard: React.FC<{
     }
   };
 
+  const runView = run
+    ? signupRunView(
+        run,
+        runningTurns.flatMap((turn) => turn.sessionIds),
+        Date.now()
+      )
+    : null;
+  const runLines = runView ? signupRunLines(entry, runView) : null;
+  // A run with no report reads as running for two minutes after it starts; re-render when that ends.
+  const [, setGraceTick] = useState(0);
+  const inStartWindow =
+    run !== undefined &&
+    runView?.state === 'running' &&
+    !run.lastReport &&
+    !runningTurns.some((turn) => turn.sessionIds.includes(run.sessionId));
+  const startedAt = run?.startedAt;
+  useEffect(() => {
+    if (!inStartWindow || !startedAt) return undefined;
+    const remaining = Date.parse(startedAt) + SIGNUP_START_GRACE_MS - Date.now();
+    const timer = setTimeout(() => setGraceTick((n) => n + 1), Math.max(remaining, 0) + 1);
+    return () => clearTimeout(timer);
+  }, [inStartWindow, startedAt]);
+  const runConnected = runView?.state === 'connected';
+  const runNeedsChat = runView?.state === 'waiting' || runView?.state === 'stopped';
+
+  const signUp = async (profile?: SignupProfile) => {
+    setBusy(true);
+    setError(null);
+    setSignupError(null);
+    setSheetError(null);
+    try {
+      let run = unsentRun.current;
+      if (!run) {
+        if (!profile) return;
+        const started = await window.electronAPI.providerSignup.start({ catalogId: entry.id, profile });
+        if (!started.success || !started.threadId || !started.prompt) {
+          setSheetError(started.error ?? `Unable to start the ${entry.displayName} sign-up.`);
+          return;
+        }
+        run = { chatId: started.threadId, text: started.prompt };
+      }
+      const sent = await requestChatSend(run);
+      setSheetOpen(false);
+      if ('error' in sent) {
+        unsentRun.current = run;
+        setSignupError(
+          "The chat was created but the request wasn't sent. Open the chat and send it again, or try once more."
+        );
+      } else {
+        unsentRun.current = null;
+      }
+    } catch {
+      setSheetError(`Unable to start the ${entry.displayName} sign-up.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const signUpButton = signupOn ? (
+    <Button
+      variant="secondary"
+      type="button"
+      disabled={busy}
+      onClick={() => {
+        // A run whose first message didn't send goes out again without the sheet.
+        if (unsentRun.current) void signUp();
+        else {
+          setSheetError(null);
+          setSheetOpen(true);
+        }
+      }}
+    >
+      Have the agent sign me up
+    </Button>
+  ) : null;
+
   const disconnect = async () => {
     setBusy(true);
     setError(null);
@@ -137,6 +230,43 @@ export const CatalogProviderCard: React.FC<{
       role={undefined}
     >
       <p>{problem}</p>
+    </Callout>
+  ) : null;
+
+  const runCalloutVariant = { ok: 'ok', warn: 'warn', bad: 'destructive', '': 'info' } as const;
+  // A key pasted in by hand makes a waiting or stopped sign-up line stale.
+  const runCallout = runLines && !(connected && runNeedsChat) ? (
+    <Callout
+      variant={runCalloutVariant[runLines.tone]}
+      layout="stacked"
+      size="sm"
+      className="wb-inference-callout"
+      role="status"
+    >
+      <p>{runLines.text}</p>
+      {runLines.next ? <p>{runLines.next}</p> : null}
+      {run && runNeedsChat ? (
+        <Button variant="secondary" type="button" onClick={() => requestChatOpen(run.sessionId)}>
+          Open the chat
+        </Button>
+      ) : null}
+    </Callout>
+  ) : null;
+
+  const signupSheet = (
+    <SignupStartSheet
+      entry={entry}
+      open={sheetOpen}
+      busy={busy}
+      error={sheetError}
+      onStart={(profile) => void signUp(profile)}
+      onClose={() => setSheetOpen(false)}
+    />
+  );
+
+  const signupCallout = signupError ? (
+    <Callout variant="destructive" layout="row" size="sm" className="wb-inference-callout" role="alert">
+      <p>{signupError}</p>
     </Callout>
   ) : null;
 
@@ -199,6 +329,8 @@ export const CatalogProviderCard: React.FC<{
             </div>
           </dl>
           {problemCallout}
+          {runCallout}
+          {signupCallout}
           {pasting ? (
             keyForm
           ) : (
@@ -223,6 +355,7 @@ export const CatalogProviderCard: React.FC<{
                   Make default
                 </Button>
               )}
+              {signUpButton}
               <Button variant="secondary" type="button" disabled={busy} onClick={() => void disconnect()}>
                 Disconnect
               </Button>
@@ -232,9 +365,11 @@ export const CatalogProviderCard: React.FC<{
       ) : (
         <div className="wb-inference-empty">
           <p>{entry.summary}</p>
-          {!entry.verified && <p>Not tried yet.</p>}
+          {entry.verified?.outcome !== 'passed' && !runConnected && <p>Not tried yet.</p>}
           <p className="wb-inference-cloud">{cloudInferenceNotice(entry.displayName)}</p>
           {problemCallout}
+          {runCallout}
+          {signupCallout}
           {pasting ? (
             keyForm
           ) : (
@@ -242,10 +377,12 @@ export const CatalogProviderCard: React.FC<{
               <Button variant="secondary" type="button" disabled={busy} onClick={() => setPasting(true)}>
                 Paste a key
               </Button>
+              {signUpButton}
             </div>
           )}
         </div>
       )}
+      {signupSheet}
       {error && (
         <p role="alert" className="wb-inference-note is-bad">
           {error}

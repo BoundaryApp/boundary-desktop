@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HermesProjectRecord } from '../../../../../shared/types/hermesChat';
+import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 
 const setSessionCwd = vi.fn().mockResolvedValue(undefined);
 const getDefaultCwd = vi.fn().mockResolvedValue('/opt/data');
@@ -74,6 +74,13 @@ describe('chats belong to projects (ADR 0024)', () => {
       expect(projectForCwd('/opt/projects/job-2/notes', all)?.id).toBe('p-job2');
       expect(projectForCwd('/opt/data', all)).toBeNull();
       expect(projectForCwd(undefined, all)).toBeNull();
+    });
+
+    it('matches a moved project by its old library path too (ADR 0080 §9)', () => {
+      const moved = { ...job, containerPath: '/Users/me/job', legacyContainerPath: '/opt/projects/job' };
+      expect(projectForCwd('/opt/projects/job/src', [moved, job2])?.id).toBe('p-job');
+      expect(projectForCwd('/Users/me/job', [moved, job2])?.id).toBe('p-job');
+      expect(projectForCwd('/opt/projects/job-2', [moved, job2])?.id).toBe('p-job2');
     });
   });
 

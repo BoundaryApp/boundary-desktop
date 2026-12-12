@@ -1,5 +1,7 @@
-import type { AgentProfile, ChannelRecord, HermesProjectRecord } from '../../../../shared/types/hermesChat';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
+import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import type { WritingVoiceRecord } from '../../../../shared/types/writingVoices';
 import type { HermesAgentsStoreShape, SessionMeta } from '../hermes/hermesAgentStore';
 import type { BoundaryHistoryFile, ExportedSession } from './boundaryHistory';

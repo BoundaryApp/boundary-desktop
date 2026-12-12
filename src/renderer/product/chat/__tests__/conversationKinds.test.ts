@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentProfile, HermesChatThreadSummary } from '../../../../shared/types/hermesChat';
+import type { HermesChatThreadSummary } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import { conversationMeta, conversationTitle, headKindLine, kindLabel } from '../conversationKinds';
 
 const hermes: AgentProfile = {

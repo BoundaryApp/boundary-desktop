@@ -9,14 +9,18 @@ import { runAddonScript, runAddonScriptPlain, runScriptJson, type AddonScript, t
 export function runOnStack(
   script: AddonScript,
   args: string[],
-  options: { input?: Record<string, unknown>; timeoutMs?: number; onLine?: (line: AddonScriptLine) => void } = {}
+  options: { input?: Record<string, unknown>; secretKeys?: readonly string[]; timeoutMs?: number; onLine?: (line: AddonScriptLine) => void } = {}
 ): Promise<AddonScriptOutcome> {
   const access = getAssistantStackAccess();
   return access.scriptEnv([]).then((env) => runAddonScript({ runScript: access.runScript, env, script, args, ...options }));
 }
 
 /** A script whose output is not phase lines: `addon.sh configure` and `run` (the email service). */
-export function runPlainOnStack(script: AddonScript, args: string[], options: { input?: Record<string, unknown>; timeoutMs?: number } = {}): Promise<PlainOutcome> {
+export function runPlainOnStack(
+  script: AddonScript,
+  args: string[],
+  options: { input?: Record<string, unknown>; secretKeys?: readonly string[]; timeoutMs?: number } = {}
+): Promise<PlainOutcome> {
   const access = getAssistantStackAccess();
   return access.scriptEnv([]).then((env) => runAddonScriptPlain({ runScript: access.runScript, env, script, args, ...options }));
 }

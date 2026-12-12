@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ChannelRecord } from '../../../../shared/types/hermesChat';
+import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import { roomForChat } from '../useRoomSheets';
 
 const room: ChannelRecord = {

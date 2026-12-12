@@ -1,0 +1,10 @@
+{
+  "models": [
+    "e2ee-qwen3-8-27b",
+    "e2ee-deepseek-v4-1-flash-1017",
+    "e2ee-glm-5-3-flash"
+  ],
+  "nonce": "0692243bd99c12c3d816dd0a0f0eea9ce192b0b0ad153ec7c5499e3b999795d9",
+  "recordedAt": "2026-12-09T13:26:38.969Z",
+  "recordedAtSecs": 1796822798
+}

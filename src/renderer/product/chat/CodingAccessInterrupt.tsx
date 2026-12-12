@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { abbreviateHome } from '../../../shared/utils/format';
+import { useBuiltinAgentName } from '../useBuiltinAgentName';
 import type {
   CodingAccessRequestEvent,
   CodingFoldersResult,
 } from '../../../shared/types/codingFolders';
 import { InterruptCard } from '../../components/ui/interrupt-card';
-import { displayHostPath } from './chatTelemetryFormat';
 import {
   createAndList,
   grantAndList,
@@ -15,6 +16,7 @@ import { useCodingGrant } from './useCodingGrant';
 import { CodingBusyButtons, CodingBusyWarning } from './CodingBusyChoice';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { Checkbox } from '../../components/ui/checkbox';
+import { CODING_COPY } from './codingCopy';
 
 /**
  * Coding-access card (ADR 0028 §9, mock flow 3). A coding task asked for a folder outside the
@@ -48,6 +50,7 @@ export const CodingAccessInterrupt: React.FC<CodingAccessInterruptProps> = ({
   onResolved,
 }) => {
   const [target, setTarget] = useState(request.hostPath);
+  const agentName = useBuiltinAgentName();
   const [initGit, setInitGit] = useState(true);
   const [gitAvailable, setGitAvailable] = useState(true);
   const { agent, check, apply, reset } = useCodingGrant();
@@ -172,8 +175,8 @@ export const CodingAccessInterrupt: React.FC<CodingAccessInterruptProps> = ({
 
       {request.refuseMessage ? (
         <>
-          <h3 id="wb-coding-access-title">Hermes asked for a folder {APP_NAME} won’t share</h3>
-          <pre className="cmd mono">{displayHostPath(request.hostPath)}</pre>
+          <h3 id="wb-coding-access-title">{agentName} asked for a folder {APP_NAME} won’t share</h3>
+          <pre className="cmd mono">{abbreviateHome(request.hostPath)}</pre>
           <p className="why">{request.refuseMessage}</p>
           <div className="wb-approve-actions">
             <button
@@ -197,7 +200,7 @@ export const CodingAccessInterrupt: React.FC<CodingAccessInterruptProps> = ({
           </h3>
           <div className="wb-coding-access-path">
             <pre className="cmd mono">
-              {displayHostPath(target)}
+              {abbreviateHome(target)}
               {!create && request.isGit ? ' · git' : ''}
             </pre>
             {create ? (
@@ -229,13 +232,11 @@ export const CodingAccessInterrupt: React.FC<CodingAccessInterruptProps> = ({
                 {APP_NAME} creates the folder{projectName ? ` and adds it to ${projectName}` : ''}.
               </li>
             ) : null}
-            <li>
-              The coding agent can edit files and run commands there, such as npm install and
-              tests, without asking first.
-            </li>
-            {!create && request.isGit ? <li>Git keeps every change reversible.</li> : null}
-            <li>Secrets in top-level .env files stay hidden from it.</li>
-            <li>Adding it restarts the coding agent, which takes about 10 seconds.</li>
+            <li>{CODING_COPY.summary}</li>
+            {!create && request.isGit ? <li>{CODING_COPY.gitReversible}</li> : null}
+            <li>{CODING_COPY.envHidden}</li>
+            <li>{CODING_COPY.everyProject}</li>
+            <li>{CODING_COPY.restart}.</li>
           </ul>
           {agent?.busy ? <CodingBusyWarning agent={agent} verb="add" look="interrupt" /> : null}
           {error ? <p className="why is-warn">{error}</p> : null}

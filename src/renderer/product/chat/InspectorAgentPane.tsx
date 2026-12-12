@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { AgentProfile } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import { AgentMark } from './ConversationMark';
 import type { AgentWritingVoices } from '../../../shared/types/writingVoices';
 import { WritingVoicePicker } from '../writingVoices/WritingVoicePicker';
@@ -85,10 +85,16 @@ export function AgentPane({
   agent,
   onAddToChannel,
   onEdit,
+  onEditSoul,
+  soulSeq = 0,
 }: {
   agent: AgentProfile;
   onAddToChannel: () => void;
   onEdit?: () => void;
+  /** Every agent's soul is editable in the app, the built-in one's included (ADR 0075 §4). */
+  onEditSoul?: () => void;
+  /** Changes after a soul is saved, so the excerpt reloads. */
+  soulSeq?: number;
 }) {
   const [canOpen, setCanOpen] = useState(false);
   const [soulExcerpt, setSoulExcerpt] = useState<string | null>(null);
@@ -108,8 +114,8 @@ export function AgentPane({
     return () => {
       cancelled = true;
     };
-    // An edit rewrites the soul, so a new name or role reloads it.
-  }, [agent.slug, agent.displayName, agent.role]);
+    // An edit rewrites the soul, so a new name or role reloads it, as does a saved soul.
+  }, [agent.slug, agent.displayName, agent.role, soulSeq]);
 
   useLayoutEffect(() => setRoleOpen(false), [agent.slug]);
 
@@ -170,6 +176,11 @@ export function AgentPane({
         {onEdit ? (
           <Button variant="secondary" size="sm" type="button" onClick={onEdit}>
             Edit
+          </Button>
+        ) : null}
+        {onEditSoul ? (
+          <Button variant="secondary" size="sm" type="button" onClick={onEditSoul}>
+            Edit soul
           </Button>
         ) : null}
         {canOpen ? (

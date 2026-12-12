@@ -118,7 +118,10 @@ function rotateIfNeeded(filePath: string): void {
       const start = Math.max(0, stat.size - KEEP_BYTES);
       const buf = Buffer.alloc(stat.size - start);
       fs.readSync(fd, buf, 0, buf.length, start);
-      fs.writeFileSync(filePath, buf);
+      // Keep whole lines: the cut usually lands inside one, and a log reader would take the rest
+      // of it for a line with no time.
+      const newline = buf.indexOf(0x0a);
+      fs.writeFileSync(filePath, newline < 0 ? buf : buf.subarray(newline + 1));
     } finally {
       fs.closeSync(fd);
     }
@@ -153,6 +156,29 @@ function ensureSessionHeader(filePath: string): void {
   fs.appendFileSync(filePath, line, 'utf8');
 }
 
+type DebugLogListener = (line: string) => void;
+const listeners = new Set<DebugLogListener>();
+
+/**
+ * Calls `listener` with each line this process appends after now, without its newline, and
+ * returns a function that stops the calls. The file keeps only its last 1 MB once it passes 2 MB,
+ * so a reader that needs every line of a long stretch records them here instead of reading the file.
+ */
+export function watchDebugLog(listener: DebugLogListener): () => void {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+function notify(line: string): void {
+  for (const listener of listeners) {
+    try {
+      listener(line);
+    } catch {
+      /* a listener must never take down logging */
+    }
+  }
+}
+
 /**
  * Append one JSONL event. Never throws.
  */
@@ -180,6 +206,7 @@ export function persistDebugLog(
       rotateIfNeeded(filePath);
     }
     fs.appendFileSync(filePath, line, 'utf8');
+    if (listeners.size > 0) notify(line.slice(0, -1));
   } catch {
     /* logging must never take down the app */
   }

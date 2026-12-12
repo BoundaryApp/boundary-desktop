@@ -83,8 +83,11 @@ export function removeEnvLines(contents: string, keys: readonly string[]): strin
 /**
  * Keys the stack's `.env.example` gave a trailing ` # comment` before v0.3.17. Compose drops the
  * comment, but the stack's `env_get` keeps it, so its host scripts (n8n credential sync, corpus)
- * read `NEO4J_USERNAME` as `neo4j   # …`. Its `upgrades/v0.3.17.sh` removes them, and Boundary
- * doesn't run upgrade hooks on a stack it manages.
+ * read `NEO4J_USERNAME` as `neo4j   # …`. Its `upgrades/v0.3.17.sh` removes them. Boundary has
+ * run upgrade hooks on a local pin move since its v0.3.18 pin, but a stack that moved to v0.3.17
+ * before then skipped that hook, and later moves start from v0.3.17 so they don't run it either.
+ * The strip covers that stack. It can go once no install can still be on a `.env` that reached
+ * v0.3.17 without the hook.
  */
 export const STACK_INLINE_COMMENT_KEYS = [
   'LLM_BINDING_API_KEY',

@@ -1,4 +1,5 @@
 import type { AddonFit, AddonHostFacts } from '../addonFit';
+import { APP_NAME } from '../buildIdentity';
 
 /** Add-ons this build knows. A store or IPC call can carry an id from another build. */
 export const ADDON_IDS = ['twenty', 'actual', 'bitwarden', 'email', 'vikunja', 'n8n', 'lightrag'] as const;
@@ -31,6 +32,29 @@ export interface AddonCatalogEntry {
   port: { envKey: string; default: number } | null;
   restartsHermes: boolean;
   account: { username: string } | null;
+  /**
+   * The words for sharing its instances with a Circle (ADR 0076 §2), for an add-on whose stack
+   * manifest has a `share` block. Everything else about sharing comes from the manifest.
+   */
+  share?: AddonShareWords;
+}
+
+/** What Boundary's catalog keeps per shareable add-on (ADR 0076 §2). */
+export interface AddonShareWords {
+  /** One instance, in lower case: `workspace`, `budget`, `list`. */
+  noun: string;
+  /** A panel title for several: `Workspaces`, `Budgets`, `Lists`. */
+  nouns: string;
+  /**
+   * The owner's sign-in a remote instance with member keys needs before Boundary can make keys
+   * there. Left out when Boundary never makes member keys on a remote instance.
+   */
+  ownerFields?: readonly ['email' | 'username', 'password'];
+  /**
+   * The add-on setting that turns its share listeners on (`addon.sh configure <id>`), for an
+   * add-on whose `share` has `listen`, until the stack names it (change request 0053).
+   */
+  listenersSetting?: string;
 }
 
 export type AddonStepId =
@@ -54,6 +78,76 @@ export interface AddonStep {
   status: 'pending' | 'running' | 'done' | 'error' | 'waiting' | 'cancelled';
   detail?: string;
   bytes?: { done: number; total: number };
+  /** On a done `delete-images` step: the images left because another container uses them. */
+  kept?: string[];
+}
+
+/**
+ * An install's steps, in order. Main begins each run with these, and the renderer shows them
+ * before main's first snapshot arrives, so the bar doesn't jump.
+ */
+export function installStepIds(id: AddonId, input: { remote?: boolean } = {}): AddonStepId[] {
+  switch (id) {
+    case 'twenty':
+      return ['check', 'download', 'start', 'answer', 'setup', 'restart'];
+    case 'actual':
+      // A first budget on another server has no setup step: this Mac's server stays off.
+      return input.remote ? ['check', 'download', 'start', 'connect'] : ['check', 'download', 'start', 'setup', 'connect'];
+    case 'bitwarden':
+    case 'email':
+    case 'vikunja':
+    case 'n8n':
+    case 'lightrag':
+      // Through `addon.sh enable`: nothing to download and nothing to connect.
+      return ['check', 'start', 'setup'];
+  }
+}
+
+/** What decides a removal's steps beyond the add-on. */
+export interface RemovalStepsInput {
+  /** Twenty: the add-on was installed when the run started, so it ends with a restart. */
+  installed?: boolean;
+  /** Twenty and Actual: the user asked to delete the downloaded images too. */
+  deleteImages?: boolean;
+  /**
+   * Actual: a remote budget is connected. Bitwarden: an account Boundary can disconnect. Main
+   * knows; the renderer's first snapshot leaves it out and assumes Bitwarden has one.
+   */
+  disconnect?: boolean;
+}
+
+/**
+ * A removal's steps, in order. Main begins each run with these, and the renderer shows them
+ * before main's first snapshot arrives, so the bar doesn't jump.
+ */
+export function removalStepIds(id: AddonId, input: RemovalStepsInput): AddonStepId[] {
+  const images: AddonStepId[] = input.deleteImages ? ['delete-images'] : [];
+  switch (id) {
+    case 'twenty':
+      // Every run stops and removes the containers before it deletes data: after an app
+      // relaunch a resumed run can't tell whether an earlier one stopped them. Only a run that
+      // starts while the add-on is installed ends with a restart, so agents drop its tools.
+      return [
+        'stop',
+        'remove-containers',
+        'delete-data',
+        'delete-keys',
+        ...images,
+        ...(input.installed ? (['restart'] as const) : []),
+      ];
+    case 'actual':
+      // Through addon.sh, with no restart: the stack reloads Hermes in place.
+      return [...(input.disconnect ? (['disconnect'] as const) : []), 'stop', 'delete-data', ...images];
+    case 'bitwarden':
+      // Its image is built from the stack's tree, so its removal deletes no images.
+      return [...((input.disconnect ?? true) ? (['disconnect'] as const) : []), 'stop', 'delete-data'];
+    case 'email':
+    case 'vikunja':
+    case 'n8n':
+    case 'lightrag':
+      // `disable`, then `remove <id> --delete-data`.
+      return ['stop', 'delete-data'];
+  }
 }
 
 /** An install or a removal, which share the installer's snapshot and its progress events. */
@@ -97,7 +191,7 @@ export function cancelledSnapshot(s: AddonInstallSnapshot): AddonInstallSnapshot
 
 /** Why Remove and delete data is unavailable when Boundary runs the developer's own stack checkout. */
 export const ADDON_LOCAL_REMOVE_MESSAGE =
-  "Remove the add-on's data from the stack checkout instead; Boundary doesn't delete files in a local stack.";
+  `Remove the add-on's data from the stack checkout instead; ${APP_NAME} doesn't delete files in a local stack.`;
 
 export interface AddonListing {
   entry: AddonCatalogEntry;
@@ -121,9 +215,82 @@ export interface AddonListing {
    * too. n8n: it's off and its `n8n_storage` volume is still there. Remove deletes them.
    */
   dataLeft?: boolean;
+  /**
+   * Todo lists: on with this Mac's server off and at least one remote list store connected.
+   * `installed` is false then, since nothing runs here.
+   */
+  remoteOnly?: boolean;
+  /** Todo lists: the stack keeps Vikunja as list stores (its manifest has `instances`). */
+  listStores?: boolean;
   fit: AddonFit;
   facts: AddonHostFacts;
 }
+
+/** What agents may do in a Vikunja list store: read lists (`read`) or change them (`write`). */
+export type VikunjaAccess = 'read' | 'write';
+
+/** One Vikunja instance (list store) from the add-on's store, without its tokens. Main only: the renderer gets VikunjaStoreView. */
+export interface VikunjaInstance {
+  /** The agent sees it as `todos-<slug>`. `main` is the bundled server on this Mac. */
+  slug: string;
+  /** The instance file's `local` is true: the bundled server. */
+  local: boolean;
+  /** As stored; '' when missing. */
+  url: string;
+  /** Stored value; the manifest default is write. */
+  access: VikunjaAccess;
+  /** `secrets/<slug>.token_ro` is non-empty. */
+  hasReadToken: boolean;
+  /** `secrets/<slug>.token_rw` is non-empty. */
+  hasWriteToken: boolean;
+}
+
+/** What the renderer sees of a list store: the host to show, never the stored URL or its path. */
+export interface VikunjaStoreView {
+  slug: string;
+  local: boolean;
+  /** The remote server's host (and port); '' for this Mac's server or an address that doesn't parse. */
+  host: string;
+  access: VikunjaAccess;
+  /** What agents see it as, from the manifest's entry name, such as `todos-main`. */
+  entry: string;
+}
+
+/** What the renderer sends to connect a list store. The tokens go to `addon.sh`'s stdin only. */
+export interface VikunjaConnectInput {
+  slug: string;
+  url: string;
+  access: VikunjaAccess;
+  tokenRo: string;
+  tokenRw: string;
+  /** Replace a store of the same name (`addon.sh connect --force`). */
+  replace: boolean;
+}
+
+/**
+ * The stack's connect error codes (todo.sh connect, addon.sh), or `failed` for anything else.
+ * Stack v0.3.21 renamed `bad_value` to `bad_input`; both are kept for older trees.
+ */
+export type VikunjaConnectError =
+  | 'bad_input'
+  | 'bad_value'
+  | 'local_mismatch'
+  | 'local_off'
+  | 'missing_token'
+  | 'login_refused'
+  | 'no_mcp'
+  | 'server_unreachable'
+  | 'timeout'
+  | 'ro_can_write'
+  | 'rw_cant_write'
+  | 'exists'
+  | 'failed';
+
+/**
+ * `saved` on a failure: the list store is stored although the connect failed, because the stack
+ * stored it (step `register` or `reload`) and no undo removed it. Agents see it after a restart.
+ */
+export type VikunjaConnectResult = { ok: true } | { ok: false; reason: VikunjaConnectError; message: string; saved: boolean };
 
 /** What the agent may do in a Twenty workspace: look things up (`read`) or make changes (`write`). */
 export type TwentyAccess = 'read' | 'write';
@@ -137,6 +304,12 @@ export interface TwentyConnectInput {
   access: TwentyAccess;
   replace: boolean;
 }
+
+/**
+ * The outcome of making a hosted workspace's read-only key from its owner's sign-in. `leftKey`
+ * names a key Boundary made in Twenty and couldn't revoke after the stack refused to store it.
+ */
+export type TwentyReadKeyResult = { ok: true } | { ok: false; message: string; leftKey?: string };
 
 export type TwentyConnectResult =
   | { ok: true; checks: string[] }
@@ -235,18 +408,21 @@ export interface ActualServerBudget {
 }
 
 /** A named error from `budget.sh` or `addon.sh`, keyed on the name, never the exit code. */
-export interface ActualScriptFailure {
+export interface AddonScriptFailure {
   ok: false;
   error: string;
   message: string;
 }
 
 /** True for a failed script result. */
-export function isActualFailure(result: { ok: boolean }): result is ActualScriptFailure {
+export function isAddonScriptFailure(result: { ok: boolean }): result is AddonScriptFailure {
   return result.ok === false;
 }
 
-export type ActualBudgetsResult = { ok: true; budgets: ActualServerBudget[] } | ActualScriptFailure;
+/** A script result: `T`'s fields when the script succeeded, its named error when it failed. */
+export type AddonScriptResult<T extends object = object> = ({ ok: true } & T) | AddonScriptFailure;
+
+export type ActualBudgetsResult = AddonScriptResult<{ budgets: ActualServerBudget[] }>;
 
 export interface ActualConnectInput extends ActualServerInput {
   slug: string;
@@ -260,7 +436,7 @@ export interface ActualConnectInput extends ActualServerInput {
   replace: boolean;
 }
 
-export type ActualConnectResult = { ok: true; mcp: string[] } | ActualScriptFailure;
+export type ActualConnectResult = AddonScriptResult<{ mcp: string[] }>;
 
 /**
  * A Bitwarden account's state, from `vault.sh status --json` (CR 0028 R2). `refused` is an
@@ -343,13 +519,13 @@ export interface BitwardenConnectInput {
 }
 
 /** `connect`'s `done` message names the manual accounts its broker restart locked. */
-export type BitwardenConnectResult = { ok: true; message: string } | (ActualScriptFailure & { retryAfter?: number | null });
+export type BitwardenConnectResult = { ok: true; message: string } | (AddonScriptFailure & { retryAfter?: number | null });
 
 /**
  * `vault.sh sync --json` (CR 0028 R4). `recent`: the reply is the last sync's, from within 30
  * seconds. Another sync running is the failure `busy`; the broker down is `broker_down`.
  */
-export type BitwardenSyncResult = { ok: true; synced: string[]; recent: boolean } | ActualScriptFailure;
+export type BitwardenSyncResult = AddonScriptResult<{ synced: string[]; recent: boolean }>;
 
 export type EmailSecurity = 'tls' | 'starttls' | 'plain';
 
@@ -373,7 +549,7 @@ export interface EmailMailbox {
   specialUse: string[];
 }
 
-export type EmailMailboxesResult = { ok: true; mailboxes: EmailMailbox[] } | ActualScriptFailure;
+export type EmailMailboxesResult = AddonScriptResult<{ mailboxes: EmailMailbox[] }>;
 
 export interface EmailSettingsInput {
   /** `YYYY-MM-DD`; `1970-01-01` is everything. */
@@ -396,6 +572,8 @@ export interface EmailAccount {
   state: EmailAccountState;
   detail: string | null;
   indexedAt: string | null;
+  /** The account's messages in the index, from the stack's `run email status`; null when unknown. */
+  messages: number | null;
 }
 
 export interface EmailOverview {
@@ -425,4 +603,8 @@ export interface AddonInstallOptions {
    * engine at a size that fits before installing (ADR 0055 §3).
    */
   makeRoom?: boolean;
+  /**
+   * Main only, for test runs: fails this step as it starts. The IPC handler never sets it.
+   */
+  failAt?: AddonStepId;
 }

@@ -1,5 +1,7 @@
 import { STACK_CAPABILITY_FEATURES, type StackCapability } from '../stackCapabilities';
 import type { ListenerVia, SshKeyRef, SshStackHostLocation, StackHostLocation } from './stackHostLocation';
+import { joinNames } from '../utils/format';
+import type { IpcOutcome } from '../ipc/result';
 
 /**
  * What the stack location form holds before a check (remote stack plan, phase 5). The host key
@@ -107,7 +109,13 @@ export interface StackLocationState {
   job: StackInstallJobState | null;
 }
 
-export type StackLocationSwitchResult = { ok: true } | { ok: false; error: string };
+export type StackLocationSwitchResult = IpcOutcome;
+
+/** Starting or following a stack install: the job as it started. */
+export type StackInstallStartResult = IpcOutcome<{ job: StackInstallJobState }>;
+
+/** This install's public link key and the command that lets it in on the stack's computer. */
+export type StackLinkKeyResult = IpcOutcome<{ publicKey: string; allowCommand: string }>;
 
 const INSTALL_STEP_LABELS: Record<string, string> = {
   check: 'Check that computer',
@@ -151,8 +159,7 @@ export function remoteStackMissingFeatures(): string {
   const features = (Object.keys(STACK_CAPABILITY_FEATURES) as StackCapability[]).flatMap(
     (capability) => STACK_CAPABILITY_FEATURES[capability]
   );
-  const phrase =
-    features.length > 1 ? `${features.slice(0, -1).join(', ')} and ${features.at(-1)}` : (features[0] ?? '');
+  const phrase = joinNames(features);
   return phrase.charAt(0).toUpperCase() + phrase.slice(1);
 }
 

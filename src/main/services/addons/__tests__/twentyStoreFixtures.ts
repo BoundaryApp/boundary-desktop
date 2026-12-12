@@ -20,6 +20,9 @@ export interface TwentyStoreSettings {
   local?: boolean;
   workspace_url?: string;
   workspace_id?: string;
+  trust?: string;
+  share?: string;
+  bind?: Record<string, string>;
 }
 
 /** This Mac's workspace. */

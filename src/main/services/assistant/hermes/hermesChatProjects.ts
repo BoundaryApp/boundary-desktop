@@ -1,13 +1,13 @@
+import type { HermesChatThreadSummary } from '../../../../shared/types/hermesChat';
+import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import type {
-  ChannelRecord,
-  HermesChatThreadSummary,
   HermesMoveToProjectPayload,
   HermesMoveToProjectResult,
   HermesProjectMove,
   HermesProjectRecord,
   HermesUndoProjectMovePayload,
   SessionProjectMark,
-} from '../../../../shared/types/hermesChat';
+} from '../../../../shared/types/hermesProjectTypes';
 import {
   appendSessionProjectMark,
   getSessionProjectId,
@@ -20,24 +20,20 @@ import {
   upsertStoredChannel,
 } from './hermesAgentStore';
 import { channelForSession } from './hermesChannels';
-import { durableSessionId } from './hermesAgents';
+import { chatIdsFor, distinctIds, storedIdFor } from './hermesSessionIds';
 import { getHermesGatewaySession } from './hermesGatewaySession';
 import { getStoredHermesProject, listStoredHermesProjects } from './hermesProjectStore';
 import { listRunningTurns } from './hermesRunningTurns';
+import { projectContainerPaths } from '../../../../shared/hermesToolPaths';
 
 // ADR 0024: every conversation stores its project, and that project is the only one that
 // applies to it. The rail's project (the store's activeId) is navigation and never reaches
 // a chat. A DM stores the folder it works in the same way, but is never filed under it.
 
-/** The ids a session may be known by: as given, and its stored id. */
-function idsFor(sessionId: string): string[] {
-  return [...new Set([sessionId, durableSessionId(sessionId)])];
-}
-
 function storedProjectId(sessionId: string): string | null | undefined {
   const room = channelForSession(sessionId);
   if (room) return 'projectId' in room ? (room.projectId ?? null) : undefined;
-  for (const id of idsFor(sessionId)) {
+  for (const id of chatIdsFor(sessionId)) {
     const stored = getSessionProjectId(id);
     if (stored !== undefined) return stored;
   }
@@ -57,9 +53,7 @@ export function setConversationProjectId(
   projectId: string | null
 ): void {
   // A runtime id's stored id gets the same folder, so the chat keeps it once it is listed.
-  const ids = [
-    ...new Set(sessionIds.filter((id): id is string => Boolean(id)).flatMap(idsFor)),
-  ];
+  const ids = distinctIds(distinctIds(sessionIds).flatMap((id) => chatIdsFor(id)));
   if (ids.length === 0) return;
   const room = ids.map((id) => channelForSession(id)).find(Boolean);
   if (room) {
@@ -76,16 +70,12 @@ export function projectForCwd(
 ): HermesProjectRecord | null {
   if (!cwd) return null;
   const clean = cwd.replace(/\/+$/, '');
-  // Longest path wins when one project's folder sits inside another's.
-  return (
-    [...projects]
-      .filter((p) => p.containerPath)
-      .sort((a, b) => b.containerPath.length - a.containerPath.length)
-      .find((p) => {
-        const root = p.containerPath.replace(/\/+$/, '');
-        return clean === root || clean.startsWith(`${root}/`);
-      }) ?? null
-  );
+  // Each folder a project has had (ADR 0080 §9). Longest path wins when one project's folder
+  // sits inside another's.
+  const roots = projects
+    .flatMap((project) => projectContainerPaths(project).map((root) => ({ project, root: root.replace(/\/+$/, '') })))
+    .sort((a, b) => b.root.length - a.root.length);
+  return roots.find(({ root }) => clean === root || clean.startsWith(`${root}/`))?.project ?? null;
 }
 
 /**
@@ -149,18 +139,18 @@ export function fileChannels(channels: ChannelRecord[]): ChannelRecord[] {
 }
 
 function isStandingDm(sessionId: string): boolean {
-  const ids = new Set(idsFor(sessionId));
+  const ids = new Set(chatIdsFor(sessionId));
   return Object.values(getStandingDmMap()).some((id) => Boolean(id && ids.has(id)));
 }
 
 function isRunning(sessionId: string): boolean {
-  const ids = new Set(idsFor(sessionId));
+  const ids = new Set(chatIdsFor(sessionId));
   return listRunningTurns().some((turn) => turn.sessionIds.some((id) => ids.has(id)));
 }
 
 /** Where a conversation's marks are kept: the room's session for a channel. */
 function markKey(sessionId: string): string {
-  return channelForSession(sessionId)?.sessionId ?? durableSessionId(sessionId);
+  return channelForSession(sessionId)?.sessionId ?? storedIdFor(sessionId);
 }
 
 /**
@@ -189,7 +179,7 @@ export function moveConversationsToProject(
     const fromProjectId = conversationProjectId(sessionId);
     if (fromProjectId === (target?.id ?? null)) continue;
     const from = fromProjectId ? getStoredHermesProject(fromProjectId) : null;
-    setConversationProjectId(idsFor(sessionId), target?.id ?? null);
+    setConversationProjectId(chatIdsFor(sessionId), target?.id ?? null);
     const mark = payload.quiet
       ? null
       : appendSessionProjectMark(markKey(sessionId), {
@@ -223,7 +213,7 @@ export function undoProjectMove(payload: HermesUndoProjectMovePayload): HermesMo
   for (const move of payload.moves) {
     const back =
       move.fromProjectId && getStoredHermesProject(move.fromProjectId) ? move.fromProjectId : null;
-    setConversationProjectId(idsFor(move.sessionId), back);
+    setConversationProjectId(chatIdsFor(move.sessionId), back);
     if (move.markId) removeSessionProjectMark(move.markId);
     forgetAppliedFolder(move.sessionId);
   }
@@ -232,7 +222,7 @@ export function undoProjectMove(payload: HermesUndoProjectMovePayload): HermesMo
 
 export function listConversationProjectMarks(sessionId: string): SessionProjectMark[] {
   const seen = new Set<string>();
-  const keys = [...new Set([markKey(sessionId), ...idsFor(sessionId)])];
+  const keys = distinctIds([markKey(sessionId), ...chatIdsFor(sessionId)]);
   return keys
     .flatMap((key) => listSessionProjectMarks(key))
     .filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)))
@@ -244,7 +234,7 @@ const appliedFolder = new Map<string, string>();
 let defaultCwd: string | null = null;
 
 function forgetAppliedFolder(sessionId: string): void {
-  for (const id of idsFor(sessionId)) appliedFolder.delete(id);
+  for (const id of chatIdsFor(sessionId)) appliedFolder.delete(id);
 }
 
 /**
@@ -256,7 +246,7 @@ export async function applyConversationFolder(
   sessionId: string,
   aliases: Array<string | null | undefined> = []
 ): Promise<void> {
-  const known = [sessionId, ...aliases].filter((id): id is string => Boolean(id));
+  const known = distinctIds([sessionId, ...aliases]);
   const projectId =
     known.map((id) => storedProjectId(id)).find((id) => id !== undefined) ?? null;
   const project = projectId ? getStoredHermesProject(projectId) : null;

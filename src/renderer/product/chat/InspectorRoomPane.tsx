@@ -1,9 +1,7 @@
-import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesProjectRecord,
-} from '../../../shared/types/hermesChat';
-import { displayHostPath } from './chatTelemetryFormat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
+import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
+import { abbreviateHome } from '../../../shared/utils/format';
 import { ProjectGlyph } from './ProjectGlyph';
 import { AgentMark } from './ConversationMark';
 import { InfoTip } from '../../components/ui/info-tip';
@@ -104,13 +102,13 @@ export function RoomPane({
         <button
           type="button"
           className="wb-insp-bind"
-          title={`${project.name} · ${displayHostPath(project.hostPath)}`}
+          title={`${project.name} · ${abbreviateHome(project.hostPath)}`}
           onClick={onOpenProject}
         >
           <ProjectGlyph project={project} />
           <span>
             <span className="name">{project.name}</span>
-            <span className="path mono">{displayHostPath(project.hostPath)}</span>
+            <span className="path mono">{abbreviateHome(project.hostPath)}</span>
           </span>
           <span className="go">Project →</span>
         </button>

@@ -1,17 +1,8 @@
 import React, { useState } from 'react';
 import { Button } from '../../components/ui/button';
 import type { AddonListing, TwentyAccess } from '../../../shared/types/addons';
-import { ACCESS_LABEL, hereFacts, SETUP_WAYS } from './addonCopy';
-import { Facts, SETUP_WAY_TITLE, SetupPath } from './addonFormParts';
-import { ChoiceGroup } from '../../components/ui/choice-group';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Radio } from '../../components/ui/radio';
-
-export const ACCESS_HELP: Record<TwentyAccess, string> = {
-  read: 'Search people, companies and deals. Agents can still link a note to a record, but can’t create or change people, companies, deals or notes.',
-  write:
-    'Agents create, update and archive records. They can’t delete records for good or change workspace settings.',
-};
+import { hereFacts, SETUP_WAYS, TWENTY_INSTALL_ACCESS_HELP } from './addonCopy';
+import { AccessRadios, Facts, SETUP_WAY_TITLE, SetupPath } from './addonFormParts';
 
 /** The two ways to get Twenty: run it here, or connect one that runs elsewhere. */
 export const TwentySetupPaths: React.FC<{
@@ -32,16 +23,7 @@ export const TwentySetupPaths: React.FC<{
           {SETUP_WAYS.twenty.here}
         </p>
         <Facts items={[...hereFacts(entry), `${entry.services.length} containers`]} />
-        <ChoiceGroup label="What agents may do" kind="radio" className="mb-0">
-          {(['read', 'write'] as const).map((value) => (
-            <ChoiceRow
-              key={value}
-              control={<Radio name="twenty-install-access" checked={access === value} onChange={() => setAccess(value)} />}
-              title={ACCESS_LABEL[value]}
-              description={ACCESS_HELP[value]}
-            />
-          ))}
-        </ChoiceGroup>
+        <AccessRadios name="twenty-install-access" value={access} help={TWENTY_INSTALL_ACCESS_HELP} onChange={setAccess} />
         <div>
           <Button type="button" disabled={!canInstall} onClick={() => onInstall(access)}>
             {installLabel}

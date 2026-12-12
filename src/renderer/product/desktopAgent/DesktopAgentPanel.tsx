@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesChat';
+import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
 import { Button } from '../../components/ui/button';
 import { useOwnerDocument, useOwnerWindow } from '../../components/ui/ownerDocument';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';

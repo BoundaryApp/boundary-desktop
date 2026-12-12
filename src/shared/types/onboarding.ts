@@ -1,7 +1,7 @@
 import type { InferenceChainEntry } from './inferenceChain';
 import type { SecretPreview } from './secrets';
 import type { IpcResult } from '../ipc/result';
-import type { CatalogSlotId } from '../providerCatalog';
+import type { CatalogSlotId, ConfidentialMarker } from '../providerCatalog';
 
 export type LlmConnectionKind = 'manual' | 'local-llm' | 'oauth' | 'infrastructure';
 export type LlmModelChangePolicy = 'fixed' | 'selectable';
@@ -106,14 +106,23 @@ export interface SaveLlmConnectionInput {
 /** A change to the inference connections, with the status after it. */
 export type InferenceStatusResult = IpcResult<{ status?: InferenceProvidersStatus }>;
 
-export type SaveLlmConnectionResult = InferenceStatusResult;
+/**
+ * A change to a connection, which moves the assistant along when it is the app default.
+ * `deferred`: saved, but a reply is running and the change would restart the assistant, so it
+ * moves on the next message.
+ */
+export interface ConnectionChangeResult extends InferenceStatusResult {
+  deferred?: boolean;
+}
+
+export type SaveLlmConnectionResult = ConnectionChangeResult;
 
 export interface UpdateLlmModelInput {
   modelId: string;
   slot?: InferenceSlotId;
 }
 
-export type UpdateLlmModelResult = InferenceStatusResult;
+export type UpdateLlmModelResult = ConnectionChangeResult;
 
 export interface SendLlmTestMessageInput {
   message: string;
@@ -195,6 +204,12 @@ export interface ListEndpointModelsInput {
   authScheme?: 'bearer' | 'api-key';
   provider?: string;
   extraHeaders?: Record<string, string>;
+  /**
+   * Raw `/models` items whose value at `path` is `value` (or `true` without one) are left out. A
+   * catalog entry's `confidentialMarker`, so a cloud slot doesn't offer models the provider
+   * serves confidentially, which this route would send without Boundary's checks.
+   */
+  hideFlagged?: ConfidentialMarker;
 }
 
 export type ListEndpointModelsResult = IpcResult<{
@@ -260,7 +275,7 @@ export interface AdoptLocalLlmInput {
   modelId?: string;
 }
 
-export type AdoptLocalLlmResult = InferenceStatusResult;
+export type AdoptLocalLlmResult = ConnectionChangeResult;
 
 export interface LocalLlmChangedPayload {
   endpoints: DiscoveredLocalLlm[];

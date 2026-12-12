@@ -697,12 +697,13 @@ describe.skipIf(!enabled)('SSH stack host against a real sshd', () => {
             return { stdout: '', stderr: err.join('\n'), code, cancelled: false };
           },
         },
+        status: () => ({ engineKind: 'docker-engine' }),
       };
     };
 
     it.each([
       ['reach', { state: 'on' }],
-      ['nowhere', { state: 'off', reason: 'containers_cannot_reach' }],
+      ['nowhere', { state: 'off', reason: 'containers_cannot_reach', engineKind: 'docker-engine' }],
       ['stopped', { state: 'pending' }],
     ] as const)('through a stand-in docker that %s gives %o and withdraws its forward', async (name, expected) => {
       const conn = await connectToSshd();

@@ -16,6 +16,7 @@ import {
 } from '../../../../shared/assistantUiServices';
 import { __test } from '../AssistantStackService';
 import { buildEngineOverlayYaml } from '../engineOverlay';
+import { resolveHermesProjectsOverlayPath } from '../hermes/hermesProjectsOverlay';
 import { V0317_COMPOSE } from './engineOverlayFixture';
 import { localStackEndpoints, localStackFiles } from '../../stackHost/localStackHost';
 
@@ -132,6 +133,8 @@ describe('AssistantStackService helpers', () => {
   });
 
   it('always includes project name and both compose files in argv prefix', () => {
+    // Other files in this worker can leave a projects overlay in the shared test userdata folder.
+    fs.rmSync(resolveHermesProjectsOverlayPath(), { force: true });
     const args = __test.buildProjectArgs('/tmp/docker-compose.boundary.yml');
     expect(args).toEqual([
       '-p',
@@ -292,10 +295,31 @@ describe('desiredHermesConfig and the Mac calendar entry', () => {
     expect(macUrl(writer)).toBeUndefined();
   });
 
-  it('gives agent profiles the stack skills folder and leaves the default profile to the stack', () => {
+  it('gives agent profiles the stack skills folder and pins boundary-app on the default profile and agents', () => {
     const [main, researcher] = desired(47011);
-    expect(main.listIncludes ?? []).toEqual([]);
-    expect(researcher.listIncludes).toEqual([['skills.external_dirs', '/opt/skills']]);
+    expect(main.listIncludes).toEqual([
+      ['skills.external_dirs', '/opt/data/boundary-skills'],
+      ['skills.auto_load', 'boundary-app'],
+    ]);
+    expect(researcher.listIncludes).toEqual([
+      ['skills.external_dirs', '/opt/skills'],
+      ['skills.external_dirs', '/opt/data/boundary-skills'],
+      ['skills.auto_load', 'boundary-app'],
+    ]);
+  });
+
+  it('leaves other profiles without the skill', () => {
+    const plan = __test.desiredHermesConfig({
+      profiles: ['', 'api-server', 'browser', 'scout'],
+      agents: ['scout'],
+      limits: null,
+      defaultConfig: null,
+      bridge: null,
+    });
+    const by = Object.fromEntries(plan.map((p) => [p.profile, p.listIncludes ?? []]));
+    expect(by['api-server']).toEqual([]);
+    expect(by['browser']).toEqual([]);
+    expect(by['scout']).toContainEqual(['skills.auto_load', 'boundary-app']);
   });
 
   it('leaves calendar-mac alone while no bridge runs', () => {
@@ -322,5 +346,15 @@ describe('the calendar compose profile', () => {
   it('is included once a CalDAV account is connected', async () => {
     calDav.connected = true;
     expect(await profiles()).toContain('calendar');
+  });
+
+  // Compose ignores COMPOSE_PROFILES when a call passes --profile, so the flags every up, stop
+  // and ps carries must name the same profiles, calendar included.
+  it.each([false, true])('is in the --profile args exactly when it is in COMPOSE_PROFILES (CalDAV %s)', async (connected) => {
+    calDav.connected = connected;
+    const { boundaryComposeProfileArgs } = await import('../../addons/addonComposeState');
+    const args = await boundaryComposeProfileArgs();
+    const flagged = args.filter((_, i) => args[i - 1] === '--profile');
+    expect(flagged).toEqual(await profiles());
   });
 });

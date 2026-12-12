@@ -3,7 +3,7 @@ import { Button } from '../../components/ui/button';
 import { Callout } from '../../components/ui/alert';
 import { Pill } from '../../components/ui/badge';
 import {
-  isActualFailure,
+  isAddonScriptFailure,
   type AddonId,
   type BitwardenAccount,
   type BitwardenRequest,
@@ -189,7 +189,7 @@ export const BitwardenDetail: React.FC<{
     act(async () => {
       const reply = await callIpc(() => window.electronAPI.addons.bitwarden.disconnect(account.slug!), 'Couldn’t disconnect the account.');
       if (typeof reply === 'string') return reply;
-      if (isActualFailure(reply.result)) return `Couldn’t disconnect ${account.slug} (${reply.result.error}). Press Disconnect again to finish.`;
+      if (isAddonScriptFailure(reply.result)) return `Couldn’t disconnect ${account.slug} (${reply.result.error}). Press Disconnect again to finish.`;
       setNote(`${account.slug} is disconnected. ${reply.result.message}`.trim());
       return null;
     });
@@ -198,7 +198,7 @@ export const BitwardenDetail: React.FC<{
     act(async () => {
       const reply = await callIpc(() => window.electronAPI.addons.bitwarden.lock(account.slug!), 'Couldn’t lock the account.');
       if (typeof reply === 'string') return reply;
-      return isActualFailure(reply.result) ? `Couldn’t lock ${account.slug} (${reply.result.error}).` : null;
+      return isAddonScriptFailure(reply.result) ? `Couldn’t lock ${account.slug} (${reply.result.error}).` : null;
     });
 
   const checkNow = async () => {
@@ -208,7 +208,7 @@ export const BitwardenDetail: React.FC<{
     setChecking(false);
     if (typeof reply === 'string') return setSyncLine(reply);
     const result = reply.result;
-    if (isActualFailure(result)) {
+    if (isAddonScriptFailure(result)) {
       setSyncLine(
         result.error === 'busy'
           ? 'Bitwarden is already checking. Try again in a moment.'

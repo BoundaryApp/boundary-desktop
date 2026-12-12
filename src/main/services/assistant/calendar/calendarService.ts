@@ -32,9 +32,12 @@ import {
   broadcastProgress,
   CalendarInputError,
   cleanAccess,
+  cleanScheduledJobs,
   connectFailure,
   errorText,
+  fenceCronAfterCalendarChanges,
   reloadMcp,
+  scheduledJobsAvailable,
   serial,
 } from './calendarCommon';
 import { checkMacAccess } from './macCalendarAccount';
@@ -51,6 +54,7 @@ import {
   type StoredCalendarAccount,
 } from './calendarStore';
 import { APP_NAME } from '../../../../shared/buildIdentity';
+import { errorName } from '../../../../shared/utils/errorText';
 
 /**
  * Settings → Calendars (docs/calendar-ux-study/spec.md, Phases 1 and 2). Boundary writes each calendar
@@ -99,7 +103,7 @@ function broadcastChanged(): void {
 export function syncMacCalendarTokensAtLaunch(sync: () => Promise<void> = syncMacCalendarTokens): Promise<void> {
   return serial(sync).catch((error: unknown) => {
     persistDebugLog('calendars', 'mac calendar token sync failed at launch', {
-      error: error instanceof Error ? error.name : 'unknown',
+      error: errorName(error),
     });
   });
 }
@@ -177,7 +181,9 @@ export async function testCalendarSignIn(payload: CalendarTestPayload): Promise<
 
 export async function listCalendars(): Promise<CalendarListResult> {
   try {
-    return { success: true, accounts: await Promise.all(listCalendarAccounts().map(toCalendarAccountView)) };
+    const accounts = await Promise.all(listCalendarAccounts().map(toCalendarAccountView));
+    const offer = accounts.some((a) => a.provider !== 'mac') && (await scheduledJobsAvailable());
+    return { success: true, accounts, ...(offer ? { scheduledJobsAvailable: true } : {}) };
   } catch (error) {
     return { success: false, accounts: [], error: errorText(error) };
   }
@@ -250,11 +256,22 @@ export function setCalendarAccess(payload: CalendarAccessPayload): Promise<Calen
       const pw = mac ? '' : await decryptCalendarPassword(account);
       if (!mac && !pw) throw new CalendarInputError(`${APP_NAME} can’t read this calendar’s password any more. Remove it and connect it again.`);
       const previous = account.access;
-      const next: StoredCalendarAccount = { ...account, access: cleanAccess(payload.access) };
+      const access = cleanAccess(payload.access);
+      const next: StoredCalendarAccount = { ...account, access };
+      if (!mac) {
+        const scheduledJobs = cleanScheduledJobs(payload.scheduledJobs ?? account.scheduledJobs, access);
+        if (scheduledJobs.length) next.scheduledJobs = scheduledJobs;
+        else delete next.scheduledJobs;
+      }
       saveCalendarAccount(next);
       const progress = (step: CalendarProgressStep) => broadcastProgress({ slug: next.slug, step });
       const warning = await applyAccess(next, previous, pw, progress);
       progress('done');
+      persistDebugLog('calendars', 'calendar access changed', {
+        slug: next.slug,
+        agents: Object.entries(access).filter(([, v]) => v !== 'off').map(([k]) => k),
+        ...(mac ? {} : { scheduledJobs: next.scheduledJobs ?? [] }),
+      });
       return { success: true, account: await toCalendarAccountView(next), ...(warning ? { error: warning } : {}) };
     } catch (error) {
       return { success: false, error: errorText(error) };
@@ -269,9 +286,13 @@ export function removeCalendar(payload: CalendarSlugPayload): Promise<CalendarAc
       if (!account) return { success: true };
       const mac = account.provider === 'mac';
       // Every agent, not only those with access now: an earlier failure may have left one behind.
-      for (const agent of listStoredAgents()) {
-        if (mac) await revokeMac(agent.slug);
-        else await revoke(account.slug, agent.slug);
+      try {
+        for (const agent of listStoredAgents()) {
+          if (mac) await revokeMac(agent.slug);
+          else await revoke(account.slug, agent.slug);
+        }
+      } finally {
+        await fenceCronAfterCalendarChanges();
       }
       deleteCalendarAccount(account.slug);
       if (mac) await syncMacCalendarTokens();

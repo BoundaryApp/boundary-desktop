@@ -1,3 +1,4 @@
+import { APP_NAME } from './buildIdentity';
 /**
  * Bug reports (bug report spec): what a report holds and how it becomes a pre-filled GitHub
  * issue link. Main collects the errors and app details; the renderer composes and opens.
@@ -94,7 +95,7 @@ export function composeReportBody(input: ReportDraftInput): string {
   if (input.expected.trim()) sections.push(`## What I expected\n${input.expected.trim()}`);
   if (input.includeApp && input.context) {
     const { appVersion, os, chip } = input.context.environment;
-    sections.push(`## Environment\nBoundary ${appVersion} · ${os} · ${chip} · ${input.screen} screen`);
+    sections.push(`## Environment\n${APP_NAME} ${appVersion} · ${os} · ${chip} · ${input.screen} screen`);
   }
   if (input.includeErrors && input.context) {
     const errors = input.context.errors;
@@ -126,8 +127,8 @@ export interface ReportLink {
   moved: 'none' | 'errors' | 'all';
 }
 
-export const ERRORS_ON_CLIPBOARD = 'Boundary copied the errors to the clipboard. Paste them here.';
-export const REPORT_ON_CLIPBOARD = 'Boundary copied the report to the clipboard. Paste it here.';
+export const ERRORS_ON_CLIPBOARD = `${APP_NAME} copied the errors to the clipboard. Paste them here.`;
+export const REPORT_ON_CLIPBOARD = `${APP_NAME} copied the report to the clipboard. Paste it here.`;
 
 /** The errors section of `body`: from its heading to the next heading or the end. */
 function errorsSection(body: string): { start: number; end: number } | null {

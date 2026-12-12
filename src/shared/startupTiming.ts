@@ -1,3 +1,5 @@
+import { boundaryContainer } from './assistantStackConstants';
+
 /**
  * Start-up timing (ADR 0029): the milestones a stack start passes, how long earlier starts took
  * to reach each, and the bar position and loose estimate that follow from them. Milestones are
@@ -28,7 +30,7 @@ export interface StartTiming {
   startedAt: number;
   kind: StartKind;
   expected: Record<StartMilestone, number>;
-  /** Containers earlier starts timed; any other falls back to SERVICE_MILESTONE. */
+  /** Containers earlier starts timed; any other falls back to its catalog `startMilestone`. */
   expectedServices: ServiceOffsets;
   reached: StartOffsets;
   /** False until this Mac has finished a start of this kind; the defaults are only a guess. */
@@ -111,31 +113,10 @@ export function expectedServiceOffsets(runs: StartOffsets[]): ServiceOffsets {
   return Object.fromEntries([...seen].map(([container, offsets]) => [container, median(offsets)]));
 }
 
-/**
- * The milestone by which a container is typically up, for one this Mac hasn't timed: the stack's
- * compose file makes Hermes wait for the tools' health checks, and the WebUI for Hermes.
- */
-const SERVICE_MILESTONE: Partial<Record<string, StartMilestone>> = {
-  'boundary-llm-proxy': 'apiBootstrapDone',
-  'boundary-searxng': 'apiBootstrapDone',
-  'boundary-postgres-db': 'apiBootstrapDone',
-  'boundary-lightrag-neo4j': 'apiBootstrapDone',
-  'boundary-lightrag': 'browserBootstrapDone',
-  'boundary-gpt-researcher': 'browserBootstrapDone',
-  'boundary-gptr-mcp': 'browserBootstrapDone',
-  'boundary-n8n': 'browserBootstrapDone',
-  'boundary-opencode': 'browserBootstrapDone',
-  'boundary-opencode-mcp': 'browserBootstrapDone',
-  'boundary-sql-mcp-ro': 'browserBootstrapDone',
-  'boundary-sql-mcp-rw': 'browserBootstrapDone',
-  'boundary-hermes-worker': 'browserBootstrapDone',
-  'boundary-hermes': 'hermesStarted',
-};
-
 export function expectedServiceOffset(timing: StartTiming, container: string): number {
   return (
     timing.expectedServices[container] ??
-    timing.expected[SERVICE_MILESTONE[container] ?? 'stackUp']
+    timing.expected[boundaryContainer(container)?.startMilestone ?? 'stackUp']
   );
 }
 

@@ -250,3 +250,18 @@ describe('readHtmlPreview', () => {
     expect(await readHtmlPreview({ containerPath: '/etc/x.html' })).toEqual(OUTSIDE);
   });
 });
+
+describe('previewHostPath for a moved project (ADR 0080 §9)', () => {
+  it('opens an old /opt/projects path from the project folder', async () => {
+    const { defaultPreviewRootsFor } = await import('../htmlPreviewFiles');
+    const roots = defaultPreviewRootsFor('/data/projects', [
+      {
+        id: 'b1', name: 'Site', slug: 'site', kind: 'host-folder', hostPath: '/Users/ada/Site',
+        containerPath: '/Users/ada/Site', legacyContainerPath: '/opt/projects/site',
+        createdAt: '', updatedAt: '',
+      },
+    ]);
+    expect(previewHostPath('/opt/projects/site/a.html', roots)).toBe('/Users/ada/Site/a.html');
+    expect(previewHostPath('/Users/ada/Site/b.html', roots)).toBe('/Users/ada/Site/b.html');
+  });
+});

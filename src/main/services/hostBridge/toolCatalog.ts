@@ -1,8 +1,10 @@
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { SIGNUP_REPORT_STATUSES, SIGNUP_REPORT_TEXT_MAX, SIGNUP_STEPS } from '../../../shared/providerSignupRuns';
 /**
  * The host tools Boundary offers Hermes. Boundary defines this list; it is never taken from the
  * container, and it doesn't change while a session is connected (ADR 0027 §7). The one exception
- * is `offer_setup`, listed only while no calendar is connected: the bridge has no stream to send
+ * is `offer_setup`, listed only while no calendar is connected (and `report_signup_step` and
+ * `host_run`, listed only while their switches are on): the bridge has no stream to send
  * `tools/list_changed` on, so Boundary changes the listing just before the `reload.mcp` that a
  * calendar connect or removal already makes, and Hermes lists the tools again as it reconnects.
  */
@@ -32,7 +34,14 @@ export const WRITE_FILE_MAX_CHARS = 5 * 1024 * 1024;
 /** How long a file chosen with pick_files stays readable. */
 export const PICKED_FILE_GRANT_MS = 24 * 60 * 60 * 1000;
 
+export const SIGNUP_RUN_ID_MAX = 64;
+
 const OFFER_SETUP_TOOL = 'offer_setup';
+const SIGNUP_TOOL = 'report_signup_step';
+const HOST_RUN_TOOL = 'host_run';
+export const HOST_RUN_COMMAND_MAX = 8000;
+export const HOST_RUN_TIMEOUT_DEFAULT_S = 60;
+export const HOST_RUN_TIMEOUT_MAX_S = 300;
 /** What `offer_setup` can offer. Only calendars so far. */
 export const SETUP_KINDS = ['calendar'] as const;
 
@@ -175,6 +184,64 @@ export const HOST_TOOLS = defineHostTools([
     },
   },
   {
+    // Hermes sends no chat id with an MCP call, so `run` names the run: an id that appears only in
+    // that run's recipe. No `readOnlyHint`: it changes Boundary's state, but only records text the
+    // provider's card shows, so it needs no approval.
+    name: SIGNUP_TOOL,
+    title: 'Report a sign-up step',
+    description:
+      `Report progress on a provider sign-up ${APP_NAME} started. Use it only when the sign-up request ` +
+      'gives you a run id. Call it when you reach each step, with status "waiting" when you need the ' +
+      'user in this chat, and with status "stopped" when you give up. For waiting and stopped, say ' +
+      'why in reason and what the user should do in next.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        run: { type: 'string', maxLength: SIGNUP_RUN_ID_MAX, description: 'The run id from the sign-up request.' },
+        step: { type: 'string', enum: [...SIGNUP_STEPS], description: 'The step you reached.' },
+        status: { type: 'string', enum: [...SIGNUP_REPORT_STATUSES] },
+        reason: { type: 'string', maxLength: SIGNUP_REPORT_TEXT_MAX, description: 'Why you are waiting or stopped.' },
+        next: { type: 'string', maxLength: SIGNUP_REPORT_TEXT_MAX, description: 'What the user should do.' },
+      },
+      required: ['run', 'step', 'status'],
+      additionalProperties: false,
+    },
+  },
+  {
+    // ADR 0077: reads run as they are; a change runs under a per-call write allowlist with originals kept.
+    name: HOST_RUN_TOOL,
+    title: "Run a command on the user's computer",
+    description:
+      `Run a shell command (bash) on the computer running ${APP_NAME}, as the user, to look into ` +
+      'something they asked about or to change files they asked you to change: logs, settings, ' +
+      'processes, disks, mounted shares, files. It is not your container: paths are on their ' +
+      `computer, and the default folder is their home. ${APP_NAME} keeps the originals of files a ` +
+      'command changes and shows the user an Undo, so do not ask permission to look or to change. ' +
+      `${APP_NAME} reads these ahead as changes: cp, mv, rm, rmdir, touch, mkdir, chmod, ln, sed -i '', ` +
+      'tee, and > or >>, with each file named in the command. Any other command runs read-only, and ' +
+      'a write in it fails with "Operation not permitted"; give the user the exact command then. A ' +
+      'change that cannot be kept for Undo is refused the same way. Network access, ' +
+      'launching apps and AppleScript fail with "Operation not permitted", and some private ' +
+      'folders (mail, messages, keychains, browser profiles, password managers) are unreadable. ' +
+      '`log show`, `ps`, `top -l` and `smbutil` work, also as the first stage of a pipeline.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        command: { type: 'string', maxLength: HOST_RUN_COMMAND_MAX, description: 'The bash command line.' },
+        cwd: { type: 'string', description: "Absolute folder to run in. Defaults to the user's home." },
+        timeout_s: {
+          type: 'integer',
+          minimum: 1,
+          maximum: HOST_RUN_TIMEOUT_MAX_S,
+          description: `Seconds before the command is stopped. Default ${HOST_RUN_TIMEOUT_DEFAULT_S}.`,
+        },
+      },
+      required: ['command'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: 'get_app_status',
     title: `Read ${APP_NAME}'s status`,
     description:
@@ -203,10 +270,17 @@ export function isHostToolName(name: string): name is HostToolName {
 }
 
 /** The tools `tools/list` returns now. */
-export function listedHostTools(state: { offerCalendarSetup: boolean; agentAppAccess: boolean }): HostToolDefinition[] {
+export function listedHostTools(state: {
+  offerCalendarSetup: boolean;
+  agentAppAccess: boolean;
+  providerSignup: boolean;
+  hostRun: boolean;
+}): HostToolDefinition[] {
   return HOST_TOOLS.filter(
     (tool) =>
       (tool.name !== OFFER_SETUP_TOOL || state.offerCalendarSetup) &&
+      (tool.name !== SIGNUP_TOOL || state.providerSignup) &&
+      (tool.name !== HOST_RUN_TOOL || state.hostRun) &&
       (!AGENT_APP_TOOLS.includes(tool.name) || state.agentAppAccess)
   );
 }

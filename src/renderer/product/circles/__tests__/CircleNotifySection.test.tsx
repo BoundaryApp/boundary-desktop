@@ -1,10 +1,10 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CircleMemberView } from '../../../../../packages/circles/src/shared/types';
 import { circleMember, circleSnapshot } from '../../../__tests__/circleFixtures';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
-import { CircleNotifySection } from '../CircleNotifySection';
+import { CircleNotifySection, useCircleNotifyPrefs } from '../CircleNotifySection';
 
 const notifyPrefs = vi.fn();
 const setNotifyPrefs = vi.fn();
@@ -102,5 +102,18 @@ describe('CircleNotifySection', () => {
     rerender(<CircleNotifySection circle={{ ...circle, members: people(7) }} />);
     expect(await screen.findByText(/mentions only, because this Circle has 7 people/)).toBeTruthy();
     expect(notifyPrefs).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a level saved from another view, such as the row menu', async () => {
+    notifyPrefs.mockResolvedValue(answer(5));
+    const circle = circleSnapshot({ members: people(5) });
+    render(<CircleNotifySection circle={circle} />);
+    await screen.findByText('Default: all messages, because this Circle has 5 people.');
+    const menu = renderHook(() => useCircleNotifyPrefs(circle));
+    await waitFor(() => expect(menu.result.current.state).not.toBeNull());
+    act(() => menu.result.current.save({ level: 'nothing', channelMentions: true }));
+    await waitFor(() => expect(screen.queryByText(/Default: all messages/)).toBeNull());
+    // Both views read the saved value back; the menu's own read can land after the section's.
+    await waitFor(() => expect(menu.result.current.state?.prefs.level).toBe('nothing'));
   });
 });

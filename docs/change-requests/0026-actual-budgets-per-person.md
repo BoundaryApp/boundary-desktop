@@ -1,7 +1,7 @@
 # 0026 · Actual Budget: budgets per person, the credential that signs in, and read-only runs
 
 **Serves:** Actual Budget in the stack (the `budget` and `budget-local` profiles), which Boundary doesn't turn on yet, and later [ADR 0048](../adr/0048-sharing-a-service-with-a-circle.md) when a budget is shared with a Circle.
-**Status:** R1, R2, R4 and R5 merged on the stack's `main` for 0.3.13 · `budget.sh` is the Actual hooks for `addon.sh` (CR 0020) · ended-session fix merged, unreleased · round 8 accepted, R3 moved to Wanted, Boundary's answers sent under 0044 · round 7 (three follow-ups from Boundary's build) accepted, planned, not built; Boundary keeps its fallbacks until a release has them
+**Status:** R1, R2, R4 and R5 merged on the stack's `main` for 0.3.13 · `budget.sh` is the Actual hooks for `addon.sh` (CR 0020) · ended-session fix merged, unreleased · round 8 (R3, the MCP servers on the host) released in v0.3.20 · round 7 (three follow-ups from Boundary's build) accepted, planned, not built; Boundary keeps its fallbacks until a release has them
 
 ## Background
 
@@ -355,6 +355,49 @@ It checks that the credential opens that budget before writing anything, keeps t
 > entry for Actual (ADR 0048 §12) is written only after these answers.
 
 > **Stack reply (accepted, waiting on Boundary's answers):** R3 moves to Wanted, and everything agreed in rounds 1 to 3 stays. Expected scope: `ACTUAL_MCP_RO_PORT` and `ACTUAL_MCP_RW_PORT` on `127.0.0.1`, both servers with `--enable-bearer` when either is set, one generated token per server in a mode-600 file; `addon.sh configure actual {"host_ports": true}` picks free ports and writes the tokens, and `enable` applies it, as `local` works; `addon.sh list actual --json` reports each server's host port and token file path; Actual's `share` block with a `share.auth` for the server token ([CR 0044](0044-shareable-addon-instances.md) R1) and `forward` keeping `Mcp-Session-Id` on `GET` and `DELETE`. Token rotation stays Later. The stack plans it once Boundary answers questions 2 and 3 under CR 0044; until then Actual has no `share` block.
+
+> **Stack reply, round 8 (accepted, in v0.3.20):**
+>
+> - **Turning it on:** `addon.sh configure actual '{"host_ports": true}'`,
+>   then `addon.sh enable actual`. Before services start, `enable` writes one
+>   token per server (64 hex characters, mode 600, under
+>   `<data root>/addons/actual/share/`) if there is none, and for
+>   `ACTUAL_MCP_RO_PORT` and `ACTUAL_MCP_RW_PORT` that `.env` doesn't set,
+>   picks the first free loopback port from 5007 and 5008 and writes it. It
+>   never changes an existing token or port. On Linux the stack must run as
+>   uid 1000, as for the budgets' own secrets.
+> - **What listens:** one listener per server on `127.0.0.1`. A request
+>   without `Authorization: Bearer <that server's token>` gets 401. The rest
+>   goes to the server unchanged, without the `Authorization` header:
+>   `POST`, `GET` and `DELETE` on `/<slug>/mcp`, `Mcp-Session-Id` both ways,
+>   and 404 for an unknown session. One difference from round 1: the
+>   listeners are two small front services that check the token, rather than
+>   `--enable-bearer` on the servers themselves. The servers stay as they
+>   are on the internal network, so the provider's own Actual entries don't
+>   change. On the host port you see what round 1 described.
+> - **Turning it off:** `configure actual '{"host_ports": false}'` reports the
+>   listeners as off at once (`hostPorts: null`, `urls` null), but they keep
+>   running until the next `addon.sh enable actual` or `disable`, which stop
+>   them. Run `enable` again after switching it off.
+> - **Reporting:** `addon.sh list actual --json` carries `hostPorts: {"ro":
+>   {"port": N, "tokenFile": "<absolute path>"}, "rw": {...}}` while host
+>   ports are on, and `null` otherwise. `addon.sh secret actual --instance
+>   <slug> --level ro|rw` prints that server's token; for `rw` it refuses a
+>   budget that isn't served read-write.
+> - **One token per server.** The rw token reaches every budget the rw
+>   server serves, by path. Your gateway holds it and picks the path per
+>   grant.
+> - **Actual's `share` block:** levels `read`→`ro` and `write`→`rw`; a new
+>   `share.auth` (`{"header", "scheme", "tokens"}`) naming each level's token
+>   file, for add-ons whose credential isn't per instance; a new
+>   `share.listen` naming the service that publishes each level; `forward`
+>   with `POST`, `GET` and `DELETE` and `Mcp-Session-Id` kept both ways; no
+>   `memberKeys`, `handout: false`. Your gateway's Actual entry can come from
+>   this block.
+> - **Upgrade:** the `share: "rw"` rule and the listeners live in the
+>   actual-mcp image, so an existing install rebuilds it (`docker compose up
+>   -d --build actual-mcp-rw actual-mcp-ro`); the CHANGELOG says so.
+> - **Rotation** stays Later.
 
 ## R4 · List the budgets on a server (Wanted)
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ResolvedSessionInference } from '../../../../shared/types/hermesChat';
+import type { ResolvedSessionInference } from '../../../../shared/types/inference';
 import type { LlmConnection } from '../../onboarding/OpenAiOnboardingStore';
 import type { ChainPlan } from '../inferenceChainService';
 import type { RouterChain } from '../router/chainRouter';

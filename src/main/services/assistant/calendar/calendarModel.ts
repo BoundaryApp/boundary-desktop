@@ -1,6 +1,7 @@
 import type { CalendarAccess, CalendarProvider, MacCalendarSummary } from '../../../../shared/types/calendars';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import { MAC_CHANGE_TOOLS, MAC_READ_TOOLS } from './macCalendarTools';
+import type { CronFenceMark } from '../hermesCronFence';
 import {
   HERMES_BRIDGE_CONNECT_TIMEOUT_S,
   HERMES_BRIDGE_KEEPALIVE_S,
@@ -100,18 +101,23 @@ export function toolsForAccess(access: CalendarAccess): string[] {
 /**
  * The `mcp_servers.calendar-<slug>` entry. The password header names the env key, which Hermes
  * resolves from the profile's `.env` when it connects, so the value is never in `config.yaml`.
+ * `cronFence` is `allowed` when the person turned on scheduled jobs for this agent (CR 0036 R3);
+ * the stack honours it at caldav-mcp's address because the CalDAV add-on sets
+ * `permissions.cronClientAllow`. Every write carries it, since a write replaces the whole entry.
  */
 export function calendarMcpEntry(opts: {
   slug: string;
   url: string;
   username: string;
   access: CalendarAccess;
+  cronFence: CronFenceMark;
 }): Record<string, unknown> {
   return {
     url: CALDAV_MCP_URL,
     timeout: 60,
     connect_timeout: 30,
     trust: 'untrusted',
+    cron_fence: opts.cronFence,
     headers: {
       'X-Caldav-Url': opts.url,
       'X-Caldav-Username': opts.username,
@@ -166,7 +172,8 @@ export function macToolsForAccess(access: CalendarAccess): string[] {
 
 /**
  * The `mcp_servers.calendar-mac` entry. The header names the agent's token env key, which Hermes
- * resolves from the profile's `.env`, so the token is never in `config.yaml`.
+ * resolves from the profile's `.env`, so the token is never in `config.yaml`. It is always
+ * `cron_fence: fenced` (CR 0036 R2): the grant is for chats, which the person watches.
  */
 export function macCalendarMcpEntry(opts: { mcpPort: number; access: CalendarAccess }): Record<string, unknown> {
   return {
@@ -177,6 +184,7 @@ export function macCalendarMcpEntry(opts: { mcpPort: number; access: CalendarAcc
     keepalive_interval: HERMES_BRIDGE_KEEPALIVE_S,
     parked_retry_interval: HERMES_BRIDGE_PARKED_RETRY_S,
     trust: 'untrusted',
+    cron_fence: 'fenced' satisfies CronFenceMark,
     headers: { Authorization: `Bearer \${${MAC_TOKEN_ENV}}` },
     tools: { include: macToolsForAccess(opts.access) },
   };
@@ -187,7 +195,8 @@ export const MAC_CALENDAR_SERVER = calendarServerName(MAC_ACCOUNT_SLUG);
 
 /**
  * `hermes config set` pairs that point a profile's existing `calendar-mac` entry at the bridge,
- * with the reconnect settings, so entries written before those settings existed get them too.
+ * with the reconnect settings and the cron fence mark, so entries written before those existed
+ * get them too.
  */
 export function macCalendarUrlSets(mcpPort: number): Array<[string, string]> {
   const base = `mcp_servers.${MAC_CALENDAR_SERVER}`;
@@ -196,6 +205,7 @@ export function macCalendarUrlSets(mcpPort: number): Array<[string, string]> {
     [`${base}.connect_timeout`, String(HERMES_BRIDGE_CONNECT_TIMEOUT_S)],
     [`${base}.keepalive_interval`, String(HERMES_BRIDGE_KEEPALIVE_S)],
     [`${base}.parked_retry_interval`, String(HERMES_BRIDGE_PARKED_RETRY_S)],
+    [`${base}.cron_fence`, 'fenced'],
   ];
 }
 

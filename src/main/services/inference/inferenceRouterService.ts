@@ -5,6 +5,7 @@ import { diag, fetchSharedModel } from '@boundary/circles/main';
 import type { PoolMoveReason } from '../../../shared/types/confidential';
 import type { PoolSender } from './confidential/poolSender';
 import { startChainRouter, type ChainRouter, type RouterChain, type RouterServed } from './router/chainRouter';
+import { ONCE_SESSION_PREFIX, ROUTER_SESSION_HEADER_NAME } from './router/routerWire';
 
 /**
  * The one inference router Boundary runs while it is open (ADR 0033 §5). It starts the first
@@ -14,7 +15,7 @@ import { startChainRouter, type ChainRouter, type RouterChain, type RouterServed
 
 /** Hermes's `providers.<name>` entry that asks it to send the session header to llm-proxy. */
 export const HERMES_ROUTER_PROVIDER_KEY = 'providers.boundary-chain';
-export const HERMES_ROUTER_SESSION_HEADER = 'X-Boundary-Session';
+export const HERMES_ROUTER_SESSION_HEADER = ROUTER_SESSION_HEADER_NAME;
 
 let router: ChainRouter | null = null;
 let starting: Promise<ChainRouter> | null = null;
@@ -101,7 +102,7 @@ function setNewest<V>(map: Map<string, V>, key: string, value: V): void {
 
 function noteServed(served: RouterServed): void {
   // A once request its caller already released (timed out or cancelled) records nothing.
-  if (served.sessionKey?.startsWith('once-') && !onceChains.has(served.sessionKey)) return;
+  if (served.sessionKey?.startsWith(ONCE_SESSION_PREFIX) && !onceChains.has(served.sessionKey)) return;
   // A chat whose own record is missing falls back to the latest answer, which a once request
   // must not be.
   if (!served.sessionKey || !onceChains.has(served.sessionKey)) lastServed = served;

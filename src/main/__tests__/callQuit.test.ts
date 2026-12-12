@@ -8,21 +8,21 @@ vi.mock('../ipc', () => ({
   },
 }));
 
-import { confirmQuitDuringCall, isCallLive, quitDialogOn, registerCallHandlers, setCallLive, type QuitWindow } from '../callQuit';
+import { confirmQuit, isCallLive, quitDialogOn, registerCallHandlers, setCallLive, type QuitWindow } from '../callQuit';
 
-describe('confirmQuitDuringCall', () => {
+describe('confirmQuit', () => {
   beforeEach(() => setCallLive(false));
 
   it('quits at once with no call', async () => {
     const show = vi.fn();
-    expect(await confirmQuitDuringCall(show)).toBe(true);
+    expect(await confirmQuit(show, [])).toBe(true);
     expect(show).not.toHaveBeenCalled();
   });
 
   it('asks during a call and quits on Quit', async () => {
     setCallLive(true);
     const show = vi.fn().mockResolvedValue({ response: 0 });
-    expect(await confirmQuitDuringCall(show)).toBe(true);
+    expect(await confirmQuit(show, [])).toBe(true);
     expect(show).toHaveBeenCalledWith(
       expect.objectContaining({
         message: "You're in a call",
@@ -34,30 +34,47 @@ describe('confirmQuitDuringCall', () => {
     );
   });
 
+  it('asks with no call when an experiment warns, and joins warnings with a blank line', async () => {
+    const show = vi.fn().mockResolvedValue({ response: 0 });
+    expect(await confirmQuit(show, ['One.', 'Two.'])).toBe(true);
+    expect(show).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Quit Boundary?', detail: 'One.\n\nTwo.', buttons: ['Quit', 'Cancel'], defaultId: 0, cancelId: 1 })
+    );
+  });
+
+  it('shows the call and the run warning together', async () => {
+    setCallLive(true);
+    const show = vi.fn().mockResolvedValue({ response: 0 });
+    await confirmQuit(show, ['Run.']);
+    expect(show).toHaveBeenCalledWith(
+      expect.objectContaining({ message: "You're in a call", detail: 'Quitting leaves it.\n\nRun.' })
+    );
+  });
+
   it('stays on Cancel', async () => {
     setCallLive(true);
-    expect(await confirmQuitDuringCall(vi.fn().mockResolvedValue({ response: 1 }))).toBe(false);
+    expect(await confirmQuit(vi.fn().mockResolvedValue({ response: 1 }), [])).toBe(false);
   });
 
   it("a second quit while asking doesn't ask twice", async () => {
     setCallLive(true);
     let answer!: (r: { response: number }) => void;
     const show = vi.fn(() => new Promise<{ response: number }>((resolve) => (answer = resolve)));
-    const first = confirmQuitDuringCall(show);
-    expect(await confirmQuitDuringCall(show)).toBe(false);
+    const first = confirmQuit(show, []);
+    expect(await confirmQuit(show, [])).toBe(false);
     expect(show).toHaveBeenCalledTimes(1);
     answer({ response: 0 });
     expect(await first).toBe(true);
     // The dialog is closed again, so a later quit asks anew.
-    await confirmQuitDuringCall(vi.fn().mockResolvedValue({ response: 1 }));
+    await confirmQuit(vi.fn().mockResolvedValue({ response: 1 }), []);
   });
 
   it('a dialog that fails counts as Cancel', async () => {
     setCallLive(true);
-    expect(await confirmQuitDuringCall(vi.fn().mockRejectedValue(new Error('no window')))).toBe(false);
+    expect(await confirmQuit(vi.fn().mockRejectedValue(new Error('no window')), [])).toBe(false);
     // Not stuck asking: the next quit asks again.
     const show = vi.fn().mockResolvedValue({ response: 0 });
-    expect(await confirmQuitDuringCall(show)).toBe(true);
+    expect(await confirmQuit(show, [])).toBe(true);
     expect(show).toHaveBeenCalledTimes(1);
   });
 });
@@ -155,6 +172,18 @@ describe('calls:live', () => {
     expect(isCallLive()).toBe(true);
     second.emit('destroyed');
     expect(isCallLive()).toBe(false);
+  });
+
+  // The ring cards' watcher usually registers on the page first (calls:rings on mount).
+  it('clears when another caller watched the page first', async () => {
+    const { onPageGone } = await import('../services/windows');
+    const sender = new EventEmitter();
+    const ringClear = vi.fn();
+    onPageGone(sender, ringClear);
+    live(sender, true);
+    sender.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+    expect(isCallLive()).toBe(false);
+    expect(ringClear).toHaveBeenCalledTimes(1);
   });
 
   it('the live flag follows calls:live', () => {

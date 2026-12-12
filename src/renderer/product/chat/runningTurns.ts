@@ -1,4 +1,5 @@
 import type { HermesRunningTurn } from '../../../shared/types/hermesChat';
+import { identitySameChat, type SameChat } from './chatIdentity';
 import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
 
 // Turns running on Hermes, from main (hermesRunningTurns). One subscription for the whole
@@ -34,7 +35,7 @@ export function useRunningTurns(): HermesRunningTurn[] {
 export function findRunningTurn(
   running: readonly HermesRunningTurn[],
   chatId: string | null | undefined,
-  sameChat: (a: string, b: string) => boolean = (a, b) => a === b
+  sameChat: SameChat = identitySameChat
 ): HermesRunningTurn | null {
   if (!chatId) return null;
   return running.find((t) => t.sessionIds.some((id) => sameChat(id, chatId))) ?? null;

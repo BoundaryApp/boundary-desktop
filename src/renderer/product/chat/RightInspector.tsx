@@ -1,10 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesConversationKind,
-} from '../../../shared/types/hermesChat';
-import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
+import type { HermesConversationKind } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import {
   conversationInspectorKey,
   defaultInspectorTab,
@@ -19,6 +16,7 @@ import {
 import type { CenterMode } from './centerMode';
 import { RoomPane } from './InspectorRoomPane';
 import { AgentPane } from './InspectorAgentPane';
+import { CrossingsPane } from './InspectorCrossingsPane';
 import { WritingCheckPane, type CheckedFile, type WritingCheckRequest } from './WritingCheckPane';
 import { Button } from '../../components/ui/button';
 
@@ -30,12 +28,17 @@ interface RightInspectorProps {
   activeAgent: AgentProfile | null;
   agents: AgentProfile[];
   threadId?: string | null;
+  /** When the open chat began, for What left's note on turns it doesn't count. */
+  chatStartedAt?: string | null;
   /** The Project tab, passed through to ProjectSourcesRail; the inspector adds the role. */
   projectTab: Omit<ProjectSourcesRailProps, 'role'>;
-  onMakeChannel: () => void;
   onAddToChannel: (agent: AgentProfile) => void;
   /** Agent tab: edit a personality (ADR 0010 §4). */
   onEditAgent?: (agent: AgentProfile) => void;
+  /** Agent tab: edit any agent's whole soul (ADR 0075 §4). */
+  onEditSoul?: (agent: AgentProfile) => void;
+  /** Changes after a soul is saved, so the Agent tab's excerpt reloads. */
+  soulSeq?: number;
   /** Room tab membership (0008); Hermes is an ordinary member (ADR 0023 §9). */
   onAddMember?: (channelId: string, agentSlug: string) => void;
   onRemoveMember?: (channelId: string, agentSlug: string) => void;
@@ -63,10 +66,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   activeAgent,
   agents,
   threadId,
+  chatStartedAt = null,
   projectTab,
-  onMakeChannel,
   onAddToChannel,
   onEditAgent,
+  onEditSoul,
+  soulSeq,
   onAddMember,
   onRemoveMember,
   projectRole = null,
@@ -156,10 +161,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               ? 'Room'
               : id === 'agent'
                 ? 'Agent'
-                : id === 'session'
-                  ? 'Session'
-                  : id === 'check'
-                    ? 'Check'
+                : id === 'check'
+                  ? 'Check'
+                  : id === 'left'
+                    ? 'What left'
                     : 'Project'}
           </button>
         ))}
@@ -200,24 +205,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           onEdit={
             onEditAgent && !activeAgent.builtIn ? () => onEditAgent(activeAgent) : undefined
           }
+          onEditSoul={onEditSoul ? () => onEditSoul(activeAgent) : undefined}
+          soulSeq={soulSeq}
         />
       ) : null}
 
-      {resolvedTab === 'session' ? (
-        <div className="wb-insp-pane">
-          <div className="wb-insp-ident">
-            <span>
-              <span className="who-name">{builtinAgentName(agents)} chat</span>
-              <span className="who-meta">One of many chats with {builtinAgentName(agents)}</span>
-            </span>
-          </div>
-          <div className="wb-insp-actions">
-            <Button variant="secondary" size="sm" type="button" onClick={onMakeChannel}>
-              Make channel
-            </Button>
-          </div>
-        </div>
-      ) : null}
+      {resolvedTab === 'left' ? <CrossingsPane sessionId={threadId ?? null} startedAt={chatStartedAt} /> : null}
 
       {resolvedTab === 'check' && writingCheck ? (
         <WritingCheckPane

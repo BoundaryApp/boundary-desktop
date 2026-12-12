@@ -1,3 +1,4 @@
+import { APP_NAME } from './buildIdentity';
 /**
  * The listener's command on the stack's computer. `ssh-listener.sh setup` copies itself there
  * (`COMMAND_COPY` in the stack's `scripts/ssh-listener.sh`; CR 0045 R2).
@@ -12,10 +13,10 @@ export const STACK_LISTENER_STATUS_COMMAND = `${STACK_LISTENER_COMMAND} status`;
 
 /**
  * The command the user runs on the stack's computer to let this install in: `allow <key>`, named
- * `Boundary on <computer name>`. The name is single-quoted for a POSIX shell, so `$`, backticks
+ * `<app name> on <computer name>`. The name is single-quoted for a POSIX shell, so `$`, backticks
  * and `"` stay literal and each `'` becomes `'\''`.
  */
 export function allowCommand(publicKey: string, computerName: string): string {
-  const name = `Boundary on ${computerName}`.replace(/'/g, `'\\''`);
+  const name = `${APP_NAME} on ${computerName}`.replace(/'/g, `'\\''`);
   return `${STACK_LISTENER_COMMAND} allow ${publicKey} --name '${name}'`;
 }

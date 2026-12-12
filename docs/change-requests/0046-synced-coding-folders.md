@@ -1,7 +1,7 @@
 # 0046 · Coding folders a client syncs to a remote host: roots at another container path, and the changes since a cursor
 
 **Serves:** [ADR 0073](../adr/0073-folders-on-a-remote-stack.md), [remote stack plan](../remote-stack-plan.md); follows [CR 0037](0037-remote-stack-host.md) and [CR 0003](0003-coding-folders.md).
-**Status:** R1–R5 delivered (unreleased) · R4 answer drafted, not sent
+**Status:** R1–R5 released in v0.3.19 · R4 answer drafted, not sent
 
 ## Background
 

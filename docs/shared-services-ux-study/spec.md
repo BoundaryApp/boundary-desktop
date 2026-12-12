@@ -3,10 +3,10 @@
 | | |
 | --- | --- |
 | Status | Proposed |
-| Visuals | [Phase 4 click-through](phase4.html) |
-| Stack requests | [0025 Twenty keys for one person](../change-requests/0025-twenty-member-keys.md), [0023 R3 asking before writes](../change-requests/0023-twenty-workspaces-access-sign-in.md), [0044 shareable add-on instances](../change-requests/0044-shareable-addon-instances.md) |
+| Visuals | [Phase 4 click-through](phase4.html), [shared add-ons click-through](shared-add-ons.html) |
+| Stack requests | [0025 Twenty keys for one person](../change-requests/0025-twenty-member-keys.md), [0023 R3 asking before writes](../change-requests/0023-twenty-workspaces-access-sign-in.md), [0044 shareable add-on instances](../change-requests/0044-shareable-addon-instances.md), [0052 a shared Actual budget by its endpoint](../change-requests/0052-shared-actual-budget-endpoint.md) |
 | Started | 8 Nov 2026 |
-| Builds on | [ADR 0048](../adr/0048-sharing-a-service-with-a-circle.md), [ADR 0072](../adr/0072-sharing-connected-instances.md), [ADR 0034](../adr/0034-shared-models.md), [add-ons spec](../addons-ux-study/spec.md), [circles plan](../circles-plan.md) (peer signals, Circle records) |
+| Builds on | [ADR 0048](../adr/0048-sharing-a-service-with-a-circle.md), [ADR 0072](../adr/0072-sharing-connected-instances.md), [ADR 0076](../adr/0076-any-shareable-add-on.md), [ADR 0034](../adr/0034-shared-models.md), [add-ons spec](../addons-ux-study/spec.md), [circles plan](../circles-plan.md) (peer signals, Circle records) |
 
 ## Progress
 
@@ -15,10 +15,12 @@
 | 1 Member keys and the service gateway | Built: unit tests only | — |
 | 2 Offers, grants and the `service` channel | Built: unit tests and `test:circles` | 1 |
 | 3 The consumer's listener and **Use in my agent** | Built: unit tests and `test:stack` | 2 |
-| 4 Sharing and using from the add-on page and the Circle | Partly built: Twenty's page, provenance and the Circle's **Shared** section, unit tests. Trusted is not built | 3, a click-through first |
-| 5 Revoking on removal, and sharing a hosted workspace | Built: unit tests | 4 |
+| 4 Sharing and using from the add-on page and the Circle | Built: Twenty's page, provenance, the Circle's **Shared** section and Trusted for services (with phase 7), unit tests | 3, a click-through first |
+| 5 Revoking on removal, and sharing a hosted workspace | Built: unit tests. The member's side (a used service stops when its Circle goes, and endpoint instances nobody uses are removed at launch): unit tests, two-Mac check pending | 4 |
+| 5a A hosted workspace's read-only key made from its owner's sign-in | Built: unit tests. Test package written, not run; in-app check pending | 5, agent stack v0.3.20 |
 | 6 Two-Mac check | Checklist written ([shared-services.md](../testing/shared-services.md)), not run | 5 |
-| 7 Member keys for a hosted workspace, and **Works while I'm offline** | Not started | 6, change request 0025 R3 or its fallback |
+| 7 Member keys for a hosted workspace, and **Works while I'm offline** | Built: sharing reads instances, keys and member keys from the stack; a used service registers by endpoint, untrusted unless the provider is Trusted (unit tests and `test:stack`); member keys for a hosted workspace (unit tests); **Works while I'm offline** (unit and network tests). In-app and two-Mac checks pending | 6, change request 0025 R3, change request 0044 |
+| 8 Any add-on with a `share` block: Actual budgets and Todo lists ([ADR 0076](../adr/0076-any-shareable-add-on.md)) | Built: one panel on each add-on page, sharing and using from the manifest, members keep write when the provider lowers their own access, a Circle's **Shared** section lists them and opens their page, and a list store on another server is shared once its owner signs in on the share sheet (unit tests and `test:circles`). Test package written, not run; `test:stack`, two-Mac and in-app checks pending | 7, change requests 0052 and 0053 |
 
 ## Goal
 
@@ -28,7 +30,7 @@ A member who runs Twenty can let chosen people in a Circle look things up in it,
 
 ADR 0048 holds the transport, trust and key decisions. These are the build's.
 
-1. **Twenty is the only kind for now.** The gateway and the offer record carry a `kind` so another add-on can join through its manifest's `share` block (ADR 0072 §6, change request 0044 R1), but nothing else is shareable until one declares it and the stack can register it by endpoint (0044 R3).
+1. **Twenty was the only kind until phase 8.** The gateway and the offer record carry a `kind` so another add-on can join through its manifest's `share` block (ADR 0072 §6, change request 0044 R1). Since phase 8 ([ADR 0076](../adr/0076-any-shareable-add-on.md)), any add-on whose manifest has one is shareable, read from the manifest.
 2. **Key names say who and where.** A member's key is named `<member name> · <Circle name>`, the text Twenty shows as a record's creator. Boundary keeps each key's id with the grant, so it revokes by id, not by name.
 3. **Levels map to the stack's roles.** `read` uses the role labelled `Hermes read-only` and `write` the one labelled `Hermes read-write`, the roles `crm init` makes. A write grant mints both keys, so the member's unattended runs still use a read key.
 4. **No queue.** MCP calls are short and Twenty serves them in parallel, so the gateway forwards each request as it arrives, up to four at a time per member. A fifth gets 429 with a sentence the member's agent shows.
@@ -49,7 +51,7 @@ ADR 0048 holds the transport, trust and key decisions. These are the build's.
 
 **6 Two-Mac check.** A checklist in [`docs/testing/shared-services.md`](../testing/shared-services.md) covering look up, change, attribution, revoke, offline and remove.
 
-**7 Member keys for a hosted workspace, and Works while I'm offline.** The share sheet asks whether the provider can sign in to the hosted workspace as an owner with a password. If so, member keys are minted and revoked through `crm.sh key` (0025 R3) or Boundary's fallback against the workspace's `/metadata`, with the sign-in kept encrypted for retried revokes. **Works while I'm offline** per grant sends that member's keys in a peer signal and connects the workspace on their Mac directly (ADR 0072 §7).
+**7 Member keys for a hosted workspace, and Works while I'm offline.** The share sheet asks whether the provider can sign in to the hosted workspace as an owner with a password. If so, the sign-in is checked with `crm.sh key list`, kept encrypted on the provider's Mac, and used to mint and revoke member keys through `crm.sh key --slug` (0025 R3); grants already on the workspace's own keys move to member keys. This is offered only while the stack runs on the provider's Mac, because `crm.sh` takes the password from its environment (0025 R4 asks for stdin). A kept sign-in that Twenty later refuses leaves revokes queued, and the shared line offers **Sign in again**. **Works while I'm offline** per grant sends that member's keys in a peer signal and connects the workspace on their Mac directly (ADR 0072 §7).
 
 ## Non-goals
 

@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
   storeData: {} as Record<string, unknown>,
   /** `listing:<calendars stored>` when the bridge listing is synced, `reload` for reload.mcp. */
   events: [] as string[],
+  /** Cron fence marks (`owed:<profile>`), fence runs (`fence`) and `reload`, in order. */
+  fence: [] as string[],
 }));
 
 vi.mock('electron', () => ({
@@ -57,6 +59,7 @@ vi.mock('../../AssistantStackService', () => ({
 }));
 
 vi.mock('../../hermes/hermesAgentStore', () => ({
+  builtinAgentDisplayName: () => 'Hermes',
   listStoredAgents: () => [
     { slug: 'assistant', displayName: 'Hermes', builtIn: true },
     { slug: 'researcher', displayName: 'Researcher', builtIn: false },
@@ -71,12 +74,20 @@ vi.mock('../../../hostBridge/hostBridgeService', () => ({
   syncHostToolListing: () => h.events.push(`listing:${(h.storeData.accounts as unknown[]).length}`),
 }));
 
+vi.mock('../../hermesCronFence', () => ({
+  noteCronFenceOwed: (profile: string) => h.fence.push(`owed:${profile}`),
+  runOwedCronFence: async () => {
+    h.fence.push('fence');
+  },
+}));
+
 vi.mock('../../hermes/hermesGatewaySession', () => ({
   getHermesGatewaySession: () => ({ requestMcp: h.requestMcp }),
 }));
 
 import {
   connectCalendar,
+  listCalendars,
   recheckAllCalendars,
   recheckCalendar,
   removeCalendar,
@@ -132,8 +143,10 @@ beforeEach(() => {
   h.writeHermesEntries.mockReset().mockResolvedValue(undefined);
   h.composeWithInput.mockReset().mockResolvedValue({ stdout: OK_PROBE, stderr: '', code: 0 });
   h.events = [];
+  h.fence = [];
   h.requestMcp.mockReset().mockImplementation(async (method: string) => {
     if (method === 'reload.mcp') h.events.push('reload');
+    if (method === 'reload.mcp') h.fence.push('reload');
     return method === 'mcp.servers.status'
       ? { servers: [{ name: 'calendar-personal', connected: true, status: 'connected', tools: 18 }] }
       : {};
@@ -263,6 +276,75 @@ describe('setCalendarAccess', () => {
     expect(envOf('researcher')).not.toContain('BOUNDARY_CALENDAR');
     expect(envOf('')).toContain('BOUNDARY_CALENDAR_PERSONAL_PASSWORD');
   });
+
+  it('pins the cron list again on the agent that lost its entry, before the reload (CR 0036)', async () => {
+    await connect({ assistant: 'read', researcher: 'read' });
+    h.fence = [];
+    await setCalendarAccess({ slug: 'personal', access: { assistant: 'read', researcher: 'off' } });
+    expect(h.fence).toEqual(['owed:researcher', 'fence', 'reload']);
+  });
+
+  it('still fences when a grant fails partway', async () => {
+    await connect({ assistant: 'read' });
+    h.fence = [];
+    h.writeHermesEntries.mockRejectedValueOnce(new Error('apply failed'));
+    const result = await setCalendarAccess({ slug: 'personal', access: { assistant: 'read', researcher: 'read' } });
+    expect(result.success).toBe(false);
+    expect(h.fence).toEqual(['fence']);
+  });
+});
+
+describe('scheduled jobs (CR 0036 R3)', () => {
+  function caldavManifest(permissions: Record<string, unknown>): void {
+    const dir = path.join(path.dirname(h.dataRoot), 'addons', 'caldav');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'addon.json'), JSON.stringify({ name: 'caldav', permissions }));
+  }
+
+  function fenceMarks(): Record<string, unknown> {
+    return Object.fromEntries(configSets().map(({ profile, entry }) => [profile || 'default', entry.cron_fence]));
+  }
+
+  it('writes allowed for an agent turned on and fenced for the rest', async () => {
+    await connect({ assistant: 'read', researcher: 'read' });
+    expect(fenceMarks()).toEqual({ default: 'fenced', researcher: 'fenced' });
+    h.writeHermesEntries.mockClear();
+    const result = await setCalendarAccess({
+      slug: 'personal',
+      access: { assistant: 'read', researcher: 'read' },
+      scheduledJobs: ['researcher'],
+    });
+    expect(result.success).toBe(true);
+    expect(result.account?.scheduledJobs).toEqual(['researcher']);
+    expect(fenceMarks()).toEqual({ default: 'fenced', researcher: 'allowed' });
+  });
+
+  it('keeps the saved list on a change that leaves it out, so a rewrite keeps the mark', async () => {
+    await connect({ assistant: 'read', researcher: 'read' });
+    await setCalendarAccess({ slug: 'personal', access: { assistant: 'read', researcher: 'read' }, scheduledJobs: ['researcher'] });
+    h.writeHermesEntries.mockClear();
+    await setCalendarAccess({ slug: 'personal', access: { assistant: 'change', researcher: 'read' } });
+    expect(fenceMarks()).toEqual({ default: 'fenced', researcher: 'allowed' });
+  });
+
+  it('drops an agent whose access goes off, and agents it doesn\'t know', async () => {
+    await connect({ assistant: 'read', researcher: 'read' });
+    const result = await setCalendarAccess({
+      slug: 'personal',
+      access: { assistant: 'read', researcher: 'off' },
+      scheduledJobs: ['researcher', 'stranger', 'assistant'],
+    });
+    expect(result.account?.scheduledJobs).toEqual(['assistant']);
+  });
+
+  it('is offered only when the stack\'s CalDAV add-on lets clients allow it in cron', async () => {
+    await connect({ assistant: 'read' });
+    expect((await listCalendars()).scheduledJobsAvailable).toBeUndefined();
+    caldavManifest({ cron: false });
+    expect((await listCalendars()).scheduledJobsAvailable).toBeUndefined();
+    caldavManifest({ cron: false, cronClientAllow: true });
+    expect((await listCalendars()).scheduledJobsAvailable).toBe(true);
+  });
 });
 
 describe('removeCalendar', () => {
@@ -287,6 +369,21 @@ describe('removeCalendar', () => {
     h.events = [];
     await removeCalendar({ slug: 'personal' });
     expect(h.events).toEqual(['listing:0', 'reload']);
+  });
+
+  it('fences the profiles whose entry went, but not one that had none, before the reload', async () => {
+    await connect({ assistant: 'read' });
+    h.fence = [];
+    h.requestMcp.mockImplementation(async (method: string, params: { profile?: string }) => {
+      if (method === 'reload.mcp') h.fence.push('reload');
+      if (method === 'mcp.servers.remove' && params.profile === 'researcher') {
+        const { JsonRpcGatewayError } = await import('../../hermes/vendor/json-rpc-channel');
+        throw new JsonRpcGatewayError("server 'calendar-personal' not found", { code: 4064 });
+      }
+      return {};
+    });
+    await removeCalendar({ slug: 'personal' });
+    expect(h.fence).toEqual(['owed:', 'fence', 'reload']);
   });
 });
 

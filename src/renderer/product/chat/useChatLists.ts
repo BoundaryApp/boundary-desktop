@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type {
-  AgentProfile,
-  ChannelRecord,
-  HermesChatThreadSummary,
-  HermesMentionRecord,
-} from '../../../shared/types/hermesChat';
-import { errorText } from '../../components/ui/use-sheet-action';
+import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord, HermesMentionRecord } from '../../../shared/types/hermesChannelTypes';
+import { errorText } from '../../../shared/utils/errorText';
 import { useChatListRefresh } from './chatListRefresh';
 import type { ChatScreenSnapshot } from './chatScreenCache';
 import type { ChatIds } from './useChatIds';
-import type { SameChat } from './useOpenChatIds';
+import { identitySameChat, type SameChat } from './chatIdentity';
 
 /**
  * IPC always hands back fresh objects, so a refresh with unchanged data would
@@ -30,7 +27,7 @@ export function keepOpenThread(
   next: HermesChatThreadSummary[],
   prev: HermesChatThreadSummary[],
   openId: string | null,
-  sameChat: SameChat = (a, b) => a === b
+  sameChat: SameChat = identitySameChat
 ): HermesChatThreadSummary[] {
   if (!openId || next.some((t) => sameChat(t.id, openId))) return next;
   const open = prev.find((t) => t.id === openId);

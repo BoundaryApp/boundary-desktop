@@ -9,7 +9,9 @@ import {
   type FakeBridge,
   type FakeHermesChat,
 } from '../../../__tests__/fakeBridge';
-import type { AgentProfile, HermesChatThreadSummary, HermesProjectRecord } from '../../../../shared/types/hermesChat';
+import type { HermesChatThreadSummary } from '../../../../shared/types/hermesChat';
+import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 
 /**
  * The desktop panel's Agent tab (ADR 0058 §7, agent window spec decisions 5 and 6): the real

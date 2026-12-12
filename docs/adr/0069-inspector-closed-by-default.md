@@ -3,6 +3,7 @@
 - Date: 2026-11-19
 - Status: Proposed
 - Amends: [0014](0014-tabbed-inspector.md) (adds open and closed states to the tabbed inspector)
+- Amended by: [0078](0078-files-in-the-project-tab.md) (§6: the Session tab goes)
 - Related: [0013](0013-project-sources-inspector.md), [0020](0020-centered-transcript-column.md), [0023](0023-chat-types-and-hermes-home.md), [0030](0030-board-is-a-view-of-tasks.md)
 - Mock: [`docs/inspector-ux-study/01-closed-by-default.html`](../inspector-ux-study/01-closed-by-default.html)
 
