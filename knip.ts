@@ -63,6 +63,17 @@ function withoutExperiments(): Allowance[] {
     { type: 'files', file: 'src/preloadHost.ts', reason },
     { type: 'files', file: 'src/renderer/host/agent.ts', reason },
     { type: 'exports', file: 'src/main/host/log.ts', symbol: 'fileStatForLog', reason },
+    { type: 'exports', file: 'src/main/host/ipc.ts', symbol: 'watchIpcPayloads', reason },
+    { type: 'exports', file: 'src/main/host/log.ts', symbol: 'watchDebugLog', reason },
+    { type: 'exports', file: 'src/main/services/addons/ipcHandlers.ts', symbol: 'readListings', reason },
+    { type: 'exports', file: 'src/main/services/assistant/hermes/workloadLimits.ts', symbol: 'getRepliesAtOnceOverride', reason },
+    { type: 'exports', file: 'src/main/services/hostBridge/auditLog.ts', symbol: 'getAuditLogPath', reason },
+    { type: 'exports', file: 'src/renderer/host/navigation.ts', symbol: 'openSettings', reason },
+    { type: 'exports', file: 'src/renderer/host/navigation.ts', symbol: 'dispatchAppCommand', reason },
+    { type: 'exports', file: 'src/renderer/host/navigation.ts', symbol: 'isMacPlatform', reason },
+    { type: 'exports', file: 'src/renderer/host/navigation.ts', symbol: 'openChatScreen', reason },
+    { type: 'exports', file: 'src/renderer/host/navigation.ts', symbol: 'openStorePage', reason },
+    { type: 'exports', file: 'src/renderer/host/navigation.ts', symbol: 'reloadAddons', reason },
     { type: 'exports', file: 'src/main/host/log.ts', symbol: 'serializeError', reason },
     { type: 'exports', file: 'src/main/host/storage.ts', symbol: 'decryptFromBase64', reason },
     { type: 'exports', file: 'src/main/host/storage.ts', symbol: 'replaceCiphertext', reason },
@@ -124,7 +135,7 @@ export default {
         // Used only by experiments; unused in a tree without them.
         ...(hasExperiments
           ? []
-          : ['better-sqlite3', 'drizzle-orm', 'zod', '@types/better-sqlite3', 'phaser']),
+          : ['better-sqlite3', 'drizzle-orm', 'zod', '@types/better-sqlite3', 'phaser', 'socket.io-client']),
       ],
     },
     // The Circles package (ADR 0071 point 11); its package.json `exports` are its entries.
