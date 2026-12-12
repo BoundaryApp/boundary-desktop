@@ -10,6 +10,11 @@ import { setRunningTurnsForTests } from '../../chat/runningTurns';
 import type { InferenceProvidersStatus, LlmSlotStatus } from '../../../../shared/types/onboarding';
 import { CatalogProviderCard } from '../CatalogProviderCard';
 
+// The Feature flags bridge is not part of the ElectronAPI type; useSignupFlag reads it untyped.
+type Stubs = Parameters<typeof stubElectronAPI>[0];
+const stubWithFlags = (stubs: Stubs & { featureFlags?: unknown }) => stubElectronAPI(stubs as Stubs);
+const flagsGet = (): Mock => (window.electronAPI as unknown as { featureFlags: { get: Mock } }).featureFlags.get;
+
 const chatSend = vi.hoisted(() => ({ requestChatSend: vi.fn(), requestChatOpen: vi.fn() }));
 vi.mock('../../chat/chatOpenRequests', () => chatSend);
 
@@ -229,15 +234,15 @@ describe('CatalogProviderCard', () => {
     });
 
     it('has no start button while the flag is off', async () => {
-      stubElectronAPI({ featureFlags: flags(false), providerSignup: { start } });
+      stubWithFlags({ featureFlags: flags(false), providerSignup: { start } });
       render(<CatalogProviderCard entry={entry} />);
-      await waitFor(() => expect(window.electronAPI.featureFlags.get).toHaveBeenCalled());
+      await waitFor(() => expect(flagsGet()).toHaveBeenCalled());
       expect(screen.queryByRole('button', { name: 'Have the agent sign me up' })).toBeNull();
     });
 
     it('starts a run and sends its prompt in the new thread when the flag is on', async () => {
       start.mockResolvedValue({ success: true, threadId: 'thread-1', prompt: 'Sign me up.' });
-      stubElectronAPI({ featureFlags: flags(true), providerSignup: { start } });
+      stubWithFlags({ featureFlags: flags(true), providerSignup: { start } });
       render(<CatalogProviderCard entry={entry} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Have the agent sign me up' }));
       expect(start).not.toHaveBeenCalled();
@@ -252,14 +257,14 @@ describe('CatalogProviderCard', () => {
     });
 
     it('shows the start button for a connected provider too', async () => {
-      stubElectronAPI({ featureFlags: flags(true), providerSignup: { start } });
+      stubWithFlags({ featureFlags: flags(true), providerSignup: { start } });
       render(<CatalogProviderCard entry={entry} status={connected()} />);
       expect(await screen.findByRole('button', { name: 'Have the agent sign me up' })).toBeTruthy();
     });
 
     it('shows a start error and sends nothing', async () => {
       start.mockResolvedValue({ success: false, error: 'No agent is available.' });
-      stubElectronAPI({ featureFlags: flags(true), providerSignup: { start } });
+      stubWithFlags({ featureFlags: flags(true), providerSignup: { start } });
       render(<CatalogProviderCard entry={entry} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Have the agent sign me up' }));
       fillProfile();
@@ -272,7 +277,7 @@ describe('CatalogProviderCard', () => {
     it('shows the error when the send is refused', async () => {
       start.mockResolvedValue({ success: true, threadId: 'thread-1', prompt: 'Sign me up.' });
       chatSend.requestChatSend.mockResolvedValue({ error: 'Another message is being sent.' });
-      stubElectronAPI({ featureFlags: flags(true), providerSignup: { start } });
+      stubWithFlags({ featureFlags: flags(true), providerSignup: { start } });
       render(<CatalogProviderCard entry={entry} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Have the agent sign me up' }));
       fillProfile();
@@ -319,7 +324,7 @@ describe('CatalogProviderCard', () => {
       beforeEach(() => setRunningTurnsForTests([]));
 
       it('shows a waiting run with its next step and opens the chat', async () => {
-        stubElectronAPI({
+        stubWithFlags({
           featureFlags: flags(true),
           providerSignup: { start },
         });
@@ -372,12 +377,12 @@ describe('CatalogProviderCard', () => {
       });
 
       it('shows run lines but no start button while the flag is off', async () => {
-        stubElectronAPI({
+        stubWithFlags({
           featureFlags: flags(false),
           providerSignup: { start },
         });
         render(<CatalogProviderCard entry={entry} run={waiting('It needs a code.')} />);
-        await waitFor(() => expect(window.electronAPI.featureFlags.get).toHaveBeenCalled());
+        await waitFor(() => expect(flagsGet()).toHaveBeenCalled());
         expect(screen.getByText('The agent needs you in the sign-up chat: It needs a code.')).toBeTruthy();
         expect(screen.queryByRole('button', { name: 'Have the agent sign me up' })).toBeNull();
       });
@@ -403,10 +408,10 @@ describe('CatalogProviderCard', () => {
       const get = vi.fn(() => {
         throw new Error('no bridge');
       });
-      stubElectronAPI({ featureFlags: { get, onChanged: undefined }, providerSignup: { start } });
+      stubWithFlags({ featureFlags: { get, onChanged: undefined }, providerSignup: { start } });
       render(<CatalogProviderCard entry={entry} />);
       expect(screen.queryByRole('button', { name: 'Have the agent sign me up' })).toBeNull();
-      stubElectronAPI({ featureFlags: { get, onChanged: vi.fn((): (() => void) => () => undefined) } });
+      stubWithFlags({ featureFlags: { get, onChanged: vi.fn((): (() => void) => () => undefined) } });
       render(<CatalogProviderCard entry={entry} />);
       expect(screen.queryByRole('button', { name: 'Have the agent sign me up' })).toBeNull();
     });
