@@ -119,6 +119,22 @@
         "z32": "1.1.0",
       },
     },
+    "packages/test-runs": {
+      "name": "@boundaryapp/test-runs",
+      "version": "0.1.0",
+      "dependencies": {
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
+        "playwright-core": "1.64.1",
+      },
+      "peerDependencies": {
+        "playwright-core": ">=1.40.0",
+      },
+      "optionalPeers": [
+        "playwright-core",
+      ],
+    },
   },
   "overrides": {
     "node-abi": "^3.101.0",
@@ -147,6 +163,8 @@
     "@balena/dockerignore": ["@balena/dockerignore@1.0.2", "", {}, "sha512-wMue2Sy4GAVTk6Ic4tJVcnfdau+gx2EnG7S+uAEe+TWJFqE4YoWN4/H8MSLj4eYJKxGg26lZwboEniNiNwZQ6Q=="],
 
     "@boundary/circles": ["@boundary/circles@workspace:packages/circles"],
+
+    "@boundaryapp/test-runs": ["@boundaryapp/test-runs@workspace:packages/test-runs"],
 
     "@bramus/specificity": ["@bramus/specificity@2.4.3", "", { "dependencies": { "css-tree": "^3.2.1" }, "bin": { "specificity": "bin/cli.js" } }, "sha512-0GEz8qJWokkUVYQYRukmkSHIFNoBH8QTreeHrAFbvz1XFYc3Y+puhMs8PQ5x8GNugiC2l5jvDBXKLbBIByeSBw=="],
 
