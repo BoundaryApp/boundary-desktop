@@ -142,6 +142,12 @@ export default {
     'packages/circles': {
       project: ['src/**/*.ts'],
     },
+    // The test runs package: its `exports` are entries, and so are the web-host example's
+    // scripts and page, which Bun runs directly.
+    'packages/test-runs': {
+      entry: ['examples/web-host/{relay,conductor,page}.ts'],
+      project: ['src/**/*.ts', 'examples/**/*.ts'],
+    },
   },
   ignoreWorkspaces: vendoredWorkspaces,
   ignoreIssues: {
