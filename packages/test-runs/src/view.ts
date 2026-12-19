@@ -80,6 +80,18 @@ export interface TesterRunInfo {
   channelName: string;
   /** The tester allowed the run's approval steps on its start card and hasn't taken it back. */
   allowSteps: boolean;
+  /** The questions this machine answered, in the order asked, for Change answer. */
+  answers: TesterAnswer[];
+}
+
+/** A question this tester answered: the package's text, the answer it holds and the answers on offer. */
+export interface TesterAnswer {
+  step: string;
+  ask: string;
+  answer: string;
+  offered: string[];
+  /** The answer was changed after the card. */
+  corrected: boolean;
 }
 
 export interface TesterRunSummary {

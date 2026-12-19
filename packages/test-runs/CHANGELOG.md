@@ -11,3 +11,4 @@ First version.
 - When the conductor's own transport drops, the run stops with `HostText.connectionLost` instead of naming a tester's machine.
 - A destructive card's `backup` says `everything` or `only`, from the new `RunKeeps.copies`.
 - `examples/web-host`: a counter page as a tester host, with a relay and a conductor script.
+- `TesterRunInfo.answers` lists the questions the tester answered, for a Change answer control, and `TesterHostDeps.changed` reports when that list changes. `TesterHost.correctAnswer` refuses a question the tester hasn't answered and a correction the transport couldn't take, instead of returning `ok`.

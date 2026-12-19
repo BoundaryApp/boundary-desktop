@@ -1,4 +1,4 @@
-import { findPackage, offeredAnswers, type BundledPackage } from '../core';
+import { findPackage, offeredAnswers, type BundledPackage, type HumanStep } from '../core';
 import { errorName, type DriverResult, type HostDriver } from '../driver';
 import { hostText, type HostPolicy, type HostText, type TesterPolicy } from '../host';
 import {
@@ -50,6 +50,8 @@ export interface TesterHostDeps {
   channelName(channel: string): string;
   /** The app window's focus, and a request for the tester's attention (a Dock bounce or a flashing frame). */
   attention?: { focused(): boolean; request(): void };
+  /** What `current()` returns has changed: a question was answered or an answer changed. */
+  changed?(): void;
 }
 
 type CorrectResult = { ok: true } | { ok: false; error: string };
@@ -74,6 +76,8 @@ interface Bound {
   offlineUntil: number;
   /** Approvals are answered without a card: the tester allowed the listed steps at start. */
   allowSteps: boolean;
+  /** This machine's answer to each question step it answered, in the order asked. */
+  answers: Map<string, { answer: string; corrected: boolean }>;
 }
 
 /**
@@ -155,9 +159,28 @@ export class TesterHost {
 
   current(): TesterRunInfo | null {
     const b = this.bound;
-    return b
-      ? { run: b.run, title: b.entry.pkg.title, developer: b.developerName, channel: b.channel, channelName: b.channelName, allowSteps: b.allowSteps }
-      : null;
+    if (!b) return null;
+    const answers: TesterRunInfo['answers'] = [];
+    for (const [step, given] of b.answers) {
+      const human = this.questionOf(b, step);
+      // Recorded only for the package's own question steps, so the text is this build's, not the peer's.
+      if (human) answers.push({ step, ask: human.ask, answer: given.answer, offered: offeredAnswers(human), corrected: given.corrected });
+    }
+    return {
+      run: b.run,
+      title: b.entry.pkg.title,
+      developer: b.developerName,
+      channel: b.channel,
+      channelName: b.channelName,
+      allowSteps: b.allowSteps,
+      answers,
+    };
+  }
+
+  /** The bound role's question step `step`, from this machine's copy of the package. */
+  private questionOf(b: Bound, step: string): HumanStep['human'] | null {
+    const found = b.entry.pkg.steps.find((s) => s.id === step);
+    return found && 'human' in found && found.role === b.role ? found.human : null;
   }
 
   /** Ask me for each step: later approvals in the bound run show cards again. False when there's no run. */
@@ -169,8 +192,9 @@ export class TesterHost {
     return true;
   }
 
-  private send(to: PeerRef, payload: ToConductor): void {
-    this.deps.transport.send(to, payload);
+  /** False when the transport couldn't take the message. */
+  private send(to: PeerRef, payload: ToConductor): boolean {
+    return this.deps.transport.send(to, payload);
   }
 
   private async start(from: PeerRef, msg: StartMsg): Promise<void> {
@@ -260,6 +284,7 @@ export class TesterHost {
       replies: new Map(),
       offlineUntil: 0,
       allowSteps: answer === 'allowed-steps',
+      answers: new Map(),
     };
     this.remember(key, { t: 'started', run: msg.run, ok: true });
     this.armSilence();
@@ -395,12 +420,18 @@ export class TesterHost {
       },
     );
     if (card.kind === 'approval') b.gate.approved(card.action, answer);
+    if (card.kind === 'question' && answer !== null && this.bound === b && this.questionOf(b, card.step)) {
+      b.answers.delete(card.step);
+      b.answers.set(card.step, { answer, corrected: false });
+      this.deps.changed?.();
+    }
     return { ok: true, data: { answer, ...(note !== undefined ? { note } : {}) } };
   }
 
   /**
-   * Sends the developer a changed answer to a question step of this machine's role. The developer's
-   * machine takes it until the run's report is written.
+   * Sends the developer a changed answer to a question step this machine answered. The developer's
+   * machine takes it until the run's report is written; it sends nothing back, so `ok` means the
+   * correction went out, not that the report took it.
    */
   correctAnswer(step: string, answer: string): CorrectResult {
     const b = this.bound;
@@ -409,11 +440,18 @@ export class TesterHost {
       return { ok: false, error };
     };
     if (!b) return refuse('no run', this.text.notInRun);
-    const found = b.entry.pkg.steps.find((s) => s.id === step);
-    if (!found || !('human' in found) || found.role !== b.role) return refuse('not a question', 'That step isn’t one of your questions.');
-    if (!offeredAnswers(found.human).includes(answer)) return refuse('unknown answer', 'That isn’t one of the question’s answers.');
-    this.send(this.developerOf(b), { t: 'correct', run: b.run, step, answer });
+    const human = this.questionOf(b, step);
+    if (!human) return refuse('not a question', 'That step isn’t one of your questions.');
+    const given = b.answers.get(step);
+    // The developer's machine refuses an unanswered step without a reply, so it is refused here.
+    if (!given) return refuse('not answered', 'You haven’t answered that question yet.');
+    if (!offeredAnswers(human).includes(answer)) return refuse('unknown answer', 'That isn’t one of the question’s answers.');
+    if (!this.send(this.developerOf(b), { t: 'correct', run: b.run, step, answer })) {
+      return refuse('not sent', `Your change didn’t reach ${b.developerName}. Try again.`);
+    }
+    b.answers.set(step, { answer, corrected: true });
     this.deps.log('test run correction sent', { run: b.run, step });
+    this.deps.changed?.();
     return { ok: true };
   }
 
