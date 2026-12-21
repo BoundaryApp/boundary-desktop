@@ -24,6 +24,10 @@ export interface DriverPart<A extends string = string, Q extends string = string
   leftovers?(): Promise<Partial<L>>;
   /** Removes what `leftovers` found. A failure is reported by key, not thrown. */
   clearLeftovers?(): Promise<ClearedLeftovers>;
+  /** The part's state for `run` as JSON, so a run can go on in the next process. Synchronous. */
+  saveRun?(run: string): unknown;
+  /** Takes back what `saveRun` returned in an earlier process. */
+  loadRun?(run: string, state: unknown): void;
 }
 
 export interface DriverEvent {
@@ -41,6 +45,10 @@ export interface HostDriver<A extends string = string, Q extends string = string
   /** Called once the run's testers have been told to end, before the conductor's own cleanup. */
   testersEnded?(run: string): void;
   endRun(run: string): Promise<{ removed: string[]; failed: F[] }>;
+  /** The driver's state for `run` as JSON, so a run can go on in the next process. Synchronous. */
+  saveRun?(run: string): unknown;
+  /** Takes back what `saveRun` returned in an earlier process. */
+  loadRun?(run: string, state: unknown): void;
 }
 
 const ENDED = 'The run ended.';
@@ -54,6 +62,9 @@ const ENDED = 'The run ended.';
  * part that can't read its area adds nothing). With `clearLeftoversAction`, that action runs
  * every part's `clearLeftovers` and answers `{ removed, failed }`, with `part:<index>` for a part
  * that rejects. Both take precedence over a part's own handler of the same name.
+ *
+ * `saveRun` gives each part's `saveRun` state keyed by part index; `loadRun` hands each part its
+ * own back. A part whose `loadRun` throws doesn't stop the others; the first error is rethrown.
  */
 export function createHostDriver<A extends string, Q extends string>(o: {
   parts: readonly DriverPart<A, Q>[];
@@ -123,6 +134,24 @@ export function createHostDriver<A extends string, Q extends string>(o: {
       const log = events.get(run) ?? [];
       events.set(run, log);
       log.push({ seq: (log.at(-1)?.seq ?? 0) + 1, at: o.now(), kind, data });
+    },
+    saveRun(run) {
+      const state: Record<string, unknown> = {};
+      for (const [i, part] of o.parts.entries()) if (part.saveRun) state[i] = part.saveRun(run);
+      return state;
+    },
+    loadRun(run, state) {
+      if (typeof state !== 'object' || state === null) return;
+      let first: unknown = null;
+      for (const [i, part] of o.parts.entries()) {
+        if (!part.loadRun || !Object.hasOwn(state, String(i))) continue;
+        try {
+          part.loadRun(run, (state as Record<string, unknown>)[String(i)]);
+        } catch (error) {
+          first ??= error;
+        }
+      }
+      if (first !== null) throw first;
     },
     async endRun(run) {
       ended.add(run);

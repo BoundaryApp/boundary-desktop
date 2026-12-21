@@ -2,4 +2,5 @@
 export * from './capped';
 export * from './conductor';
 export * from './peerCaller';
+export * from './runCheckpoints';
 export * from './runConfirmations';

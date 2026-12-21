@@ -1,5 +1,6 @@
 import { runPackage, stepApprovers, type CardAsk, type Clock, type ExecResult, type RoleExecutor, type RunOptions } from '../runner';
 import type { StepReport } from '../report';
+import type { RunCheckpoint } from '../checkpoint';
 // Boundary's own floors, for the tests that check the runner applies them.
 import type { TestPackage, TestStep } from '../testPackage';
 
@@ -1843,5 +1844,185 @@ describe('runPackage', () => {
     );
     expect(report.steps[0]).toMatchObject({ start: 1000, duration: 250 });
     expect(report).toMatchObject({ start: 1000, stop: 1250 });
+  });
+});
+
+describe('runPackage checkpoints and resume', () => {
+  const step = (id: string, extra: Partial<TestStep> = {}): TestStep => ({ id, role: 'dev', action: id, ...extra }) as TestStep;
+  const relaunch = step('quit-now', { action: 'app.relaunch', args: { end: 'quit' } } as Partial<TestStep>);
+  const base = { relaunchAction: 'app.relaunch' };
+
+  /** A checkpoint as a first process leaves it just before `ending`, built by running one. */
+  async function firstProcess(steps: TestStep[], extra: Partial<RunOptions> = {}): Promise<RunCheckpoint[]> {
+    const saved: RunCheckpoint[] = [];
+    await runPackage(
+      options(steps, async () => ok({ id: 'C1' }), {
+        ...base,
+        onCheckpoint: (c) => void saved.push(c),
+        ...extra,
+      }),
+    );
+    return saved;
+  }
+
+  it('onCheckpoint is called after every main-loop step with next, vars and the report so far', async () => {
+    const saved: RunCheckpoint[] = [];
+    await runPackage(
+      options([make, step('b'), step('c')], async () => ok({ id: 'C9' }), { onCheckpoint: (c) => void saved.push(c) }),
+    );
+    expect(saved.map((c) => c.next)).toEqual([1, 2, 3]);
+    expect(saved[0].vars).toMatchObject({ run: 'r1', circle: 'C9' });
+    expect(saved[1].report.steps.map((s) => s.id)).toEqual(['make', 'b']);
+    expect(saved[0].report.steps).toHaveLength(1);
+    expect(saved[0].ran).toEqual(['make']);
+  });
+
+  it('before a relaunch step the checkpoint carries ending, then the act runs, and a passing act leaves that checkpoint on file', async () => {
+    const order: string[] = [];
+    await runPackage(
+      options(
+        [step('a'), relaunch],
+        async (name) => {
+          order.push(`act:${name}`);
+          return ok();
+        },
+        {
+          ...base,
+          onCheckpoint: (c) => void order.push(`cp:${c.next}:${c.ending ?? '-'}`),
+        },
+      ),
+    );
+    expect(order).toEqual(['act:a', 'cp:1:-', 'cp:1:quit-now', 'act:app.relaunch']);
+  });
+
+  it('a resume whose checkpoint ends at a step the package lacks throws', async () => {
+    const [, atEnd] = await firstProcess([make, relaunch, step('after'), cleanup]);
+    await expect(
+      runPackage(
+        options([make, step('after'), cleanup], async () => ok(), {
+          ...base,
+          resume: { checkpoint: atEnd, ended: { status: 'passed' } },
+        }),
+      ),
+    ).rejects.toThrow(/quit-now/);
+  });
+
+  it('resume skips the steps before next, records the relaunch step from ended and continues', async () => {
+    const [, atEnd] = await firstProcess([make, relaunch, step('after'), cleanup]);
+    expect(atEnd.ending).toBe('quit-now');
+    const acts: string[] = [];
+    let statusQueries = 0;
+    const clock = fakeClock();
+    const relaunchRecord = { step: 'quit-now', end: 'quit' as const, endedAt: 1100, backAt: 6100, downMs: 5000 };
+    const report = await runPackage(
+      options(
+        [make, relaunch, step('after'), cleanup],
+        async (name, args) => {
+          if (name === 'status') statusQueries++;
+          else acts.push(`${name}:${JSON.stringify(args)}`);
+          return ok();
+        },
+        {
+          ...base,
+          clock,
+          statusAction: 'status',
+          resume: {
+            checkpoint: atEnd,
+            ended: { status: 'passed', observed: { end: 'quit', downMs: 5000 }, relaunch: relaunchRecord },
+          },
+        },
+      ),
+    );
+    expect(acts).toEqual(['after:{}', 'drop:{"circle":"C1"}']);
+    expect(report.steps.map((s) => [s.id, s.status])).toEqual([
+      ['make', 'passed'],
+      ['quit-now', 'passed'],
+      ['after', 'passed'],
+      ['drop', 'passed'],
+    ]);
+    expect(report.steps[1]).toMatchObject({ observed: { end: 'quit', downMs: 5000 }, start: 6100, duration: 0 });
+    expect(report.relaunches).toEqual([relaunchRecord]);
+    // Only the end status is taken again; the start status came from the first process.
+    expect(statusQueries).toBe(1);
+    expect(report.status).toBe('passed');
+  });
+
+  it('resume keeps vars, skippingFrom, halted and the cleanup pass', async () => {
+    const steps = [step('x'), step('part2', { skipPart: true } as Partial<TestStep>), step('y'), step('z'), cleanup];
+    const first = (await firstProcess(steps))[1];
+    const acts: string[] = [];
+    const run = (checkpoint: RunCheckpoint) =>
+      runPackage(
+        options(steps, async (name) => (acts.push(name), ok()), {
+          resume: { checkpoint, ended: { status: 'passed' } },
+        }),
+      );
+    // skippingFrom: steps until the next ready are skipped.
+    const skipping = await run({ ...first, next: 2, skippingFrom: 'part2', vars: { run: 'r1', circle: 'C7' } });
+    expect(skipping.steps.slice(-3).map((s) => [s.id, s.status, s.error])).toEqual([
+      ['y', 'skipped', 'Skipped: part2 failed'],
+      ['z', 'skipped', 'Skipped: part2 failed'],
+      ['drop', 'passed', undefined],
+    ]);
+    expect(acts).toEqual(['drop']);
+    // halted: only always steps run, and the saved variable resolves.
+    acts.length = 0;
+    const halted = await run({ ...first, next: 2, halted: true, vars: { run: 'r1', circle: 'C7' } });
+    expect(acts).toEqual(['drop']);
+    expect(halted.steps.map((s) => s.id)).toEqual(['x', 'part2', 'y', 'z', 'drop']);
+    expect(halted.steps.find((s) => s.id === 'y')).toMatchObject({ status: 'skipped', error: 'Not run' });
+  });
+
+  it('resume with an aborted signal runs only the cleanup pass and reports stopped', async () => {
+    const steps = [make, relaunch, step('after'), cleanup];
+    const [, atEnd] = await firstProcess(steps);
+    const acts: string[] = [];
+    const stop = new AbortController();
+    stop.abort();
+    const report = await runPackage(
+      options(steps, async (name) => (acts.push(name), ok()), {
+        ...base,
+        signal: stop.signal,
+        resume: { checkpoint: atEnd, ended: { status: 'passed' } },
+      }),
+    );
+    expect(acts).toEqual(['drop']);
+    expect(report.status).toBe('stopped');
+    expect(report.steps.find((s) => s.id === 'after')).toMatchObject({ status: 'skipped' });
+  });
+
+  it('a relaunch step whose act fails is recorded like any failed action and the next checkpoint has no ending', async () => {
+    const saved: RunCheckpoint[] = [];
+    const report = await runPackage(
+      options(
+        [step('a'), relaunch, step('b')],
+        async (name) => (name === 'app.relaunch' ? { ok: false, error: 'no relauncher' } : ok()),
+        { ...base, onCheckpoint: (c) => void saved.push(c) },
+      ),
+    );
+    expect(report.steps[1]).toMatchObject({ id: 'quit-now', status: 'failed', error: 'no relauncher' });
+    expect(saved.at(-1)?.ending).toBeUndefined();
+    expect(saved.at(-1)?.next).toBe(2);
+  });
+
+  it('a throwing onCheckpoint before a relaunch fails the step, halts, and the app is not ended', async () => {
+    const acts: string[] = [];
+    const report = await runPackage(
+      options([relaunch, step('b')], async (name) => (acts.push(name), ok()), {
+        ...base,
+        onCheckpoint: (c) => {
+          if (c.ending !== undefined) throw new Error('disk full');
+        },
+      }),
+    );
+    expect(acts).toEqual([]);
+    expect(report.steps[0]).toMatchObject({ id: 'quit-now', status: 'failed', error: 'Couldn’t save the run: disk full' });
+    expect(report.status).toBe('failed');
+  });
+
+  it('without onCheckpoint the runner behaves as today', async () => {
+    const report = await runPackage(options([step('a'), relaunch], async () => ok(), base));
+    expect(report.steps.map((s) => s.status)).toEqual(['passed', 'passed']);
+    expect(report.relaunches).toBeUndefined();
   });
 });

@@ -38,6 +38,14 @@ Each host picks its own format string, named `<host>-test-package/<version>` by 
 
 `examples/web-host/host.ts` has a complete set for a web page with a counter.
 
+## Runs that end the app
+
+A package can end the host app partway and carry on in its next launch. The host names the action that does it in `vocabulary.relaunchAction`, gives the conductor a `RunCheckpointStore` in `ConductorDeps.checkpoints` and its version in `appVersion`, and adds `saveRun` and `loadRun` to each `DriverPart` (and `RunKeeps`) that holds state for a run. The runner saves a checkpoint after each step and another, naming the step, before the relaunch action runs.
+
+The host's handler for that action checks `conductor.relaunchAllowed(run)`, calls `conductor.saveForEnd(run)`, writes an `EndRecord` and only then ends the app; when `saveForEnd` returns false it ends nothing and fails the step. A quit after that save keeps the stored run, and any other quit or a Stop ends the run as usual. `ConductorDeps.onAbort` tells the host when a run is aborted, so anything it armed to end the app later can be dropped.
+
+At the next launch, call `conductor.resumeAtLaunch(now)` before the app is ready for steps and `conductor.continueResumed()` once it is. The run continues when the end record matches (`decideResume`); otherwise it fails the step the app ended during, runs its cleanup pass and ends stopped.
+
 ## A run over the relay
 
 The relay forwards messages between peers in a room and stores nothing. On Bun:

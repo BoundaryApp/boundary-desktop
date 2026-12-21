@@ -1,4 +1,4 @@
-import { parseTestPackage } from '../testPackage';
+import { parseTestPackage, usesRelaunch } from '../testPackage';
 import { FIXTURE_VOCABULARY } from './fixtureVocabulary';
 
 const PACKAGE = {
@@ -71,5 +71,47 @@ describe('parseTestPackage with a host vocabulary', () => {
     const p = pkg();
     steps(p)[0].args = {};
     expect(errors(p).join('\n')).toMatch(/thing/);
+  });
+});
+
+describe('parseTestPackage with a relaunch action', () => {
+  const relaunchPackage = (step: Json = {}): Json => ({
+    format: 'fixture-package/1',
+    id: 'p',
+    title: 'P',
+    roles: { lead: { who: 'developer' } },
+    logs: [],
+    steps: [
+      { id: 'do', role: 'lead', action: 'app.do', args: { thing: 'x' } },
+      { id: 'quit-now', role: 'lead', action: 'app.relaunch', args: {}, ...step },
+    ],
+  });
+
+  it('a relaunch step in a package with a tester role is refused', () => {
+    const p = relaunchPackage();
+    (p.roles as Json).peer = { who: 'tester', count: 1 };
+    expect(errors(p)).toEqual(['steps[1] (quit-now): app.relaunch runs only in packages whose roles are all developer']);
+  });
+
+  it('a relaunch step can’t be always', () => {
+    expect(errors(relaunchPackage({ always: true })).join('\n')).toMatch(/steps\[1\] \(quit-now\)\.always: app\.relaunch can’t be always/);
+  });
+
+  it('a relaunch step can’t take skipPart', () => {
+    expect(errors(relaunchPackage({ skipPart: true })).join('\n')).toMatch(/skipPart: app\.relaunch can’t take skipPart/);
+  });
+
+  it('a relaunch step can’t ask for approval other than none', () => {
+    expect(errors(relaunchPackage({ approval: 'host' })).join('\n')).toMatch(/approval: app\.relaunch can’t ask for approval other than none/);
+    expect(errors(relaunchPackage({ approval: 'none' }))).toEqual([]);
+  });
+
+  it('a relaunch package with only developer roles parses', () => {
+    const r = parseTestPackage(relaunchPackage(), FIXTURE_VOCABULARY);
+    expect(r).toMatchObject({ ok: true });
+    if (r.ok) {
+      expect(usesRelaunch(r.pkg, FIXTURE_VOCABULARY)).toBe(true);
+      expect(usesRelaunch({ steps: [r.pkg.steps[0]] }, FIXTURE_VOCABULARY)).toBe(false);
+    }
   });
 });

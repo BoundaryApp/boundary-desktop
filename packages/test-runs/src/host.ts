@@ -60,6 +60,10 @@ export interface HostText {
   notThisRole: string;
   /** The card's name for a scope a role keeps. */
   keepScope(scope: string): string;
+  /** A run that couldn't go on after the app ended: the step it ended during. */
+  endedDuring(step: string): string;
+  /** A package that ends the app, on a host that can't store a run between processes. */
+  noCheckpoints: string;
 }
 
 export const MACHINE_TEXT: HostText = {
@@ -98,6 +102,8 @@ export const MACHINE_TEXT: HostText = {
   notInRun: 'This machine isn’t in a test run.',
   notThisRole: 'That step isn’t one of this machine’s questions.',
   keepScope: (scope) => scope,
+  endedDuring: (step) => `The app ended during ${step}.`,
+  noCheckpoints: 'This build can’t carry a run across a restart.',
 };
 
 /**
