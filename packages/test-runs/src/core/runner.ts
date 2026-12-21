@@ -13,6 +13,7 @@ import {
   type TestPackage,
   type TestStep,
 } from './testPackage';
+import type { ResumeEnded, RunCheckpoint } from './checkpoint';
 import { extractSaved, substitute } from './variables';
 import { LATE_ACT_CAP_MS, type TimeoutFloor } from './actionFloors';
 
@@ -104,6 +105,8 @@ export interface RunOptions {
   statusAction?: string;
   /** Action whose result data carries `bundles`, copied into the report's logs. */
   logsAction?: string;
+  /** The action that ends the app; a step with it gets a checkpoint saved before it runs. */
+  relaunchAction?: string;
   onStep?(step: StepReport): void;
   /** Called as each step starts, with the same start time its report will carry. */
   onStepStart?(step: { id: string; role: string; kind: StepReport['kind'] }, start: number): void;
@@ -126,6 +129,17 @@ export interface RunOptions {
    * still run, in package order, until this aborts. Without it every abort counts as a stop.
    */
   stopSignal?: AbortSignal;
+  /**
+   * Called with the runner's state after every main-loop step, and before a step that runs the
+   * package's relaunch action, with `ending` set. A rejection before a relaunch step fails that step
+   * and halts the run: the app must not end without a checkpoint to continue from.
+   */
+  onCheckpoint?(checkpoint: RunCheckpoint): void | Promise<void>;
+  /**
+   * Continues a run the app ended in: state comes from `checkpoint`, the start status isn't taken
+   * again, and the step in `checkpoint.ending` is recorded from `ended` instead of being run.
+   */
+  resume?: { checkpoint: RunCheckpoint; ended: ResumeEnded };
 }
 
 type Late = NonNullable<StepReport['late']>;
@@ -520,32 +534,66 @@ export function settleRunStatus(pkg: TestPackage, report: RunReport, stopped: bo
   report.status = anyDeclined ? 'declined' : anyNoAnswer ? 'no-answer' : stopped ? 'stopped' : anyBad ? 'failed' : 'passed';
 }
 
+/** Ids of the trailing log steps: log steps not marked always with only log and always steps after them. */
+function trailingLogIds(pkg: TestPackage, logsAction: string | undefined): Set<string> {
+  const trailing = new Set<string>();
+  for (let i = pkg.steps.length - 1; i >= 0; i--) {
+    const step = pkg.steps[i];
+    if (step.always === true) continue;
+    if (logsAction === undefined || !('action' in step) || step.action !== logsAction) break;
+    trailing.add(step.id);
+  }
+  return trailing;
+}
+
+/**
+ * The step the main loop runs next after `checkpoint`, which a resumed run names as the step the
+ * app ended during. Undefined when the main loop has nothing left (it halted, or only always and
+ * trailing log steps remain): the app then ended in the cleanup pass, which runs those steps.
+ */
+export function nextMainStep(pkg: TestPackage, checkpoint: RunCheckpoint, logsAction?: string): TestStep | undefined {
+  if (checkpoint.halted) return undefined;
+  const trailing = trailingLogIds(pkg, logsAction);
+  const ran = new Set(checkpoint.ran);
+  return pkg.steps.slice(checkpoint.next).find((step) => step.always !== true && !trailing.has(step.id) && !ran.has(step.id));
+}
+
 export async function runPackage(options: RunOptions): Promise<RunReport> {
   const { pkg, clock, signal } = options;
   if (pkg.steps.some((step) => stepKind(step) === 'agent')) {
     throw new Error('Agent steps need guest agents (test runs T5).');
   }
-  const report: RunReport = {
-    format: options.format,
-    package: { id: pkg.id, title: pkg.title, hash: options.hash },
-    run: options.run,
-    start: clock.now(),
-    stop: 0,
-    status: 'passed',
-    roles: Object.fromEntries(
-      Object.entries(options.roles).map(([name, r]) => [name, { identity: r.identity, name: r.name }]),
-    ),
-    steps: [],
-    appStatus: {},
-    logs: {},
+  const resumed = options.resume?.checkpoint;
+  const report: RunReport = resumed
+    ? structuredClone(resumed.report)
+    : {
+        format: options.format,
+        package: { id: pkg.id, title: pkg.title, hash: options.hash },
+        run: options.run,
+        start: clock.now(),
+        stop: 0,
+        status: 'passed',
+        roles: Object.fromEntries(
+          Object.entries(options.roles).map(([name, r]) => [name, { identity: r.identity, name: r.name }]),
+        ),
+        steps: [],
+        appStatus: {},
+        logs: {},
+      };
+  const ctx: Ctx = {
+    options,
+    vars: resumed ? { ...resumed.vars } : { run: options.run },
+    report,
+    cursors: resumed ? { ...resumed.cursors } : {},
+    notReady: new Set(resumed?.notReady),
+    signal,
   };
-  const ctx: Ctx = { options, vars: { run: options.run }, report, cursors: {}, notReady: new Set(), signal };
   /** Steps' acts that outlived their timeout; the cleanup pass waits for them first. */
   const lateActs: Promise<void>[] = [];
   /** Set when the report is returned; a late act that settles after that changes the report no more. */
   let written = false;
 
-  await collectStatus(ctx, 'start');
+  if (!resumed) await collectStatus(ctx, 'start');
 
   const execute = async (step: TestStep): Promise<void> => {
     const start = clock.now();
@@ -597,19 +645,66 @@ export async function runPackage(options: RunOptions): Promise<RunReport> {
   // A trailing log step is a log step not marked always with only log and always steps after it. It
   // runs in the cleanup pass, after the testers' always steps, so it sees what their leave-time
   // cleanup changed. A log step marked always is an always step and runs among them.
-  const trailing = new Set<string>();
-  for (let i = pkg.steps.length - 1; i >= 0; i--) {
-    const step = pkg.steps[i];
-    if (step.always === true) continue;
-    if (!isLogs(step)) break;
-    trailing.add(step.id);
-  }
+  const trailing = trailingLogIds(pkg, options.logsAction);
 
-  const ran = new Set<string>();
-  let halted = false;
+  const ran = new Set<string>(resumed?.ran);
+  let halted = resumed?.halted ?? false;
   /** The failed skipPart step whose part the loop is skipping; a ready step starts the next part. */
-  let skippingFrom: string | null = null;
-  for (const step of pkg.steps) {
+  let skippingFrom: string | null = resumed?.skippingFrom ?? null;
+
+  const snapshot = (next: number, ending?: string): RunCheckpoint =>
+    structuredClone({
+      format: 1,
+      next,
+      vars: ctx.vars,
+      report,
+      ran: [...ran],
+      halted,
+      skippingFrom,
+      cursors: ctx.cursors,
+      notReady: [...ctx.notReady],
+      ...(ending !== undefined ? { ending } : {}),
+    });
+  const checkpoint = async (next: number): Promise<void> => {
+    if (!options.onCheckpoint) return;
+    try {
+      await options.onCheckpoint(snapshot(next));
+    } catch {
+      // A relaunch step saves its own checkpoint first and fails without one, so a failure here
+      // only costs the later resume point.
+    }
+  };
+
+  let first = 0;
+  const ending = resumed?.ending;
+  if (resumed) {
+    first = resumed.next;
+    const endedIndex = ending !== undefined ? pkg.steps.findIndex((s) => s.id === ending) : -1;
+    if (ending !== undefined && endedIndex < 0) throw new Error(`The checkpoint ends at a step this package doesn’t have: ${ending}`);
+    const endedStep = endedIndex >= 0 ? pkg.steps[endedIndex] : undefined;
+    if (endedStep && options.resume) {
+      const { ended } = options.resume;
+      const entry: StepReport = {
+        id: endedStep.id,
+        role: endedStep.role,
+        kind: stepKind(endedStep),
+        status: ended.status,
+        start: ended.relaunch?.backAt ?? clock.now(),
+        duration: 0,
+        ...(ended.observed !== undefined ? { observed: ended.observed } : {}),
+        ...(ended.error !== undefined ? { error: ended.error } : {}),
+      };
+      report.steps.push(entry);
+      options.onStep?.(entry);
+      if (ended.relaunch) (report.relaunches ??= []).push(ended.relaunch);
+      ran.add(endedStep.id);
+      if (halts(endedStep, ended.status)) halted = true;
+      first = endedIndex + 1;
+      if (options.onCheckpoint) await checkpoint(first);
+    }
+  }
+  for (let i = first; i < pkg.steps.length; i++) {
+    const step = pkg.steps[i];
     if (signal.aborted) break;
     // Always steps, trailing log steps and, after a halt, the other log steps run in the cleanup pass below.
     if (halted || step.always === true || trailing.has(step.id)) continue;
@@ -620,14 +715,39 @@ export async function runPackage(options: RunOptions): Promise<RunReport> {
         const entry = unreachedStep(step, clock.now(), partSkippedText(skippingFrom));
         report.steps.push(entry);
         options.onStep?.(entry);
+        if (options.onCheckpoint) await checkpoint(i + 1);
         continue;
       }
     }
     ran.add(step.id);
+    const relaunching = options.onCheckpoint !== undefined && options.relaunchAction !== undefined && 'action' in step && step.action === options.relaunchAction;
+    if (relaunching && options.onCheckpoint) {
+      try {
+        await options.onCheckpoint(snapshot(i, step.id));
+      } catch (err) {
+        const entry: StepReport = {
+          id: step.id,
+          role: step.role,
+          kind: stepKind(step),
+          status: 'failed',
+          start: clock.now(),
+          duration: 0,
+          error: `Couldn’t save the run: ${errorText(err)}`,
+        };
+        report.steps.push(entry);
+        options.onStep?.(entry);
+        halted = true;
+        continue;
+      }
+    }
     await execute(step);
     const status = report.steps[report.steps.length - 1].status;
     if (step.skipPart === true && (status === 'failed' || status === 'skipped')) skippingFrom = step.id;
     else if (halts(step, status)) halted = true;
+    // A relaunch act that passed has ended the app, or is ending it: the checkpoint that names the
+    // ending stays the one on file, so the next launch records the step from the end record.
+    if (relaunching && status === 'passed') continue;
+    if (options.onCheckpoint) await checkpoint(i + 1);
   }
 
   // Acts that outlived their timeout may still be changing things (a service use, an added

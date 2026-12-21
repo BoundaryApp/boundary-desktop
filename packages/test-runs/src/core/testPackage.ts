@@ -20,6 +20,12 @@ export interface PackageVocabulary {
    * doesn't count that tester's silence as leaving the run.
    */
   offlineAction?: string;
+  /**
+   * An action that ends the app's process and brings it back. A step with it ends a run's first
+   * process, so the runner saves a checkpoint first. Only packages whose roles are all developer
+   * may use it, and the step can't be `always` or ask for approval.
+   */
+  relaunchAction?: string;
   /** Argument keys each action needs. Only presence is checked, not the value. */
   requiredArgs: Readonly<Record<string, readonly string[]>>;
   /** Feature flags a package may name in `requiresFlag`; none when absent. */
@@ -33,6 +39,12 @@ export interface PackageVocabulary {
   packageRules?(steps: readonly TestStep[], prefixes: readonly string[]): string[];
   /** The least time each slow action needs; a step's `timeout` below it is refused. None when absent. */
   timeoutFloor?: TimeoutFloor;
+}
+
+/** Whether any step runs the vocabulary's relaunch action. */
+export function usesRelaunch(pkg: Pick<TestPackage, 'steps'>, vocabulary: Pick<PackageVocabulary, 'relaunchAction'>): boolean {
+  const action = vocabulary.relaunchAction;
+  return action !== undefined && pkg.steps.some((s) => 'action' in s && s.action === action);
 }
 
 export type Approval = 'none' | 'tester' | 'host' | 'both';
@@ -392,6 +404,14 @@ export function parseTestPackage(input: unknown, vocabulary: PackageVocabulary):
       const floorMs = vocabulary.timeoutFloor?.(s.action, s.args ?? {}) ?? null;
       if (timeoutMs !== null && floorMs !== null && timeoutMs < floorMs) {
         fail('timeout', `"${s.timeout}" is below the ${floorMs / 1000} s ${s.action} needs`);
+      }
+      if (vocabulary.relaunchAction !== undefined && s.action === vocabulary.relaunchAction) {
+        if (Object.values(data.roles).some((r) => r.who !== 'developer')) {
+          fail('', `${s.action} runs only in packages whose roles are all developer`);
+        }
+        if (s.always === true) fail('always', `${s.action} can’t be always`);
+        if (s.skipPart !== undefined) fail('skipPart', `${s.action} can’t take skipPart`);
+        if (s.approval !== undefined && s.approval !== 'none') fail('approval', `${s.action} can’t ask for approval other than none`);
       }
       if (s.action === vocabulary.logsAction) {
         const list = s.args?.probes;

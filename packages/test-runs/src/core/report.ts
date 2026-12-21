@@ -45,6 +45,17 @@ export interface RunReportBackup {
   error?: string;
 }
 
+/** One end and restart of the app during a run. Times are from the runner's clock, in milliseconds. */
+export interface RelaunchRecord {
+  step: string;
+  end: 'quit' | 'kill';
+  /** Where a cut-off hook ended the process, as the host described it. */
+  cut?: Record<string, string>;
+  endedAt: number;
+  backAt: number;
+  downMs: number;
+}
+
 export interface RunReport {
   format: string;
   package: { id: string; title: string; hash: string };
@@ -56,6 +67,8 @@ export interface RunReport {
   steps: StepReport[];
   appStatus: Record<string, { start?: unknown; end?: unknown }>;
   logs: Record<string, unknown[]>;
+  /** Set when the app ended and restarted during the run, one record per restart. */
+  relaunches?: RelaunchRecord[];
   /** How many steps ended `not-observed`; set only when there are any. */
   notObserved?: number;
   /** Set when the run's destroys warning was confirmed, with the time of the answer. */

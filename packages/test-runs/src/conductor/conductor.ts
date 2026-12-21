@@ -2,6 +2,7 @@ import {
   answerStatus,
   isDestructive,
   keptScopes,
+  nextMainStep,
   NOT_RUN,
   offeredAnswers,
   runPackage,
@@ -9,11 +10,14 @@ import {
   STOPPED,
   stepKind,
   unreachedStep,
+  usesRelaunch,
   type BundledPackage,
   type CardAsk,
   type Clock,
   type ExecResult,
   type RoleExecutor,
+  type RunCheckpoint,
+  type RunOptions,
   type RunReport,
   type StepReport,
 } from '../core';
@@ -38,6 +42,7 @@ import { cardInput, countAsks, outlineOf, runMinutes, type CardHost } from '../t
 import type { ConductorState, ReportEntry, StartInput, StartResult, Waiting } from '../view';
 import { capped } from './capped';
 import { PeerCaller, type PeerClock } from './peerCaller';
+import { decideResume, readEndRecord, readStoredRun, type ResumeDecision, type RunCheckpointStore, type StoredRun } from './runCheckpoints';
 import type { RunConfirmations } from './runConfirmations';
 
 /** What a run's keeps backup does; a package that keeps anything doesn't start without one. */
@@ -54,6 +59,10 @@ export interface RunKeeps {
    * `keepsData` is whether the package keeps anything. Worded by the host.
    */
   startRefusal?(keepsData: boolean): string | null;
+  /** The backup's state for `run` as JSON, so it can be put back by the next process. Synchronous. */
+  saveRun?(run: string): unknown;
+  /** Takes back what `saveRun` returned in an earlier process. */
+  loadRun?(run: string, state: unknown): void;
 }
 
 export interface ConductorDeps<L = unknown, F extends CleanupFailure = CleanupFailure> {
@@ -75,6 +84,18 @@ export interface ConductorDeps<L = unknown, F extends CleanupFailure = CleanupFa
   /** 16 lowercase hex characters; also used for call ids. */
   newRunId(): string;
   transportRunning(): boolean;
+  /**
+   * Where a run whose package ends the app is stored between processes. Without it such a
+   * package doesn't start.
+   */
+  checkpoints?: RunCheckpointStore;
+  /** This build's version; a stored run continues only in the same version. */
+  appVersion?: string;
+  /**
+   * Called when a run is aborted (a Stop, a quit or a tester leaving), so the host can drop
+   * anything it armed to end the app for that run. Synchronous; a throw is logged.
+   */
+  onAbort?(run: string): void;
 }
 
 interface Tester {
@@ -140,12 +161,47 @@ interface Active {
   /** Cards open on testers' machines; `state.waiting` is the oldest. */
   waits: Set<Waiting>;
   state: NonNullable<ConductorState>;
+  /** The package ends the app and the host stores checkpoints. */
+  checkpointing: boolean;
+  /** The runner's last checkpoint, and how its `ending` step ends the app. */
+  relaunch: { checkpoint: RunCheckpoint; end: 'quit' | 'kill' | null } | null;
+  /** A quit the run expected: the stored run stays for the next launch and nothing more is done. */
+  kept: boolean;
+  /** `saveForEnd` saved the run just now, so the host is ending the app for its relaunch step. */
+  endingNow: boolean;
+  /** A run found at launch, until `continueResumed` starts it. */
+  resume: { stored: StoredRun; decision: ResumeDecision; step: string } | null;
+  /** A resumed run that died outside any step it can name: the text the run ends with. */
+  endedNote: string | null;
 }
+
+/** A new run's abort controllers and counters, the part of `Active` every run starts the same. */
+function runControls(): Pick<Active, 'abort' | 'userStop' | 'aborted' | 'inFlight' | 'localAsks'> {
+  const abort = new AbortController();
+  return {
+    abort,
+    userStop: new AbortController(),
+    aborted: new Promise((resolve) => abort.signal.addEventListener('abort', () => resolve(), { once: true })),
+    inFlight: 0,
+    localAsks: 0,
+  };
+}
+
 
 interface Saved {
   reportPath?: string;
   error?: string;
 }
+
+/**
+ * How long a run kept for an expected quit waits for the process to end. After that the quit
+ * didn't happen as expected, and the run ends as any quit does, which clears the stored run and
+ * runs cleanup. A host calls `stopForQuit` from its quit teardown, and the teardown's later steps
+ * (stopping services, containers, a VM) can take minutes with no overall deadline, so this is far
+ * longer than any teardown: firing while the process is still exiting would undo the relaunch.
+ * It stays well inside `RESUME_LIMIT_MS`.
+ */
+export const QUIT_KEEP_MS = 10 * 60_000;
 
 /** Offline samples in a row before a tester counts as gone; one can be a blip in the member list. */
 const OFFLINE_SAMPLES = 2;
@@ -206,9 +262,213 @@ export class Conductor<L = unknown, F extends CleanupFailure = CleanupFailure> {
   stopForQuit(capMs: number): Promise<void> {
     const a = this.active;
     if (!a) return Promise.resolve();
+    if (this.expectsQuit(a)) {
+      // From here the runner's calls never settle, so nothing more runs in this process.
+      a.kept = true;
+      this.deps.log('test run relaunch kept for quit', { run: a.run, step: a.relaunch?.checkpoint.ending });
+      this.deps.clock.setTimeout(() => {
+        if (this.active !== a || !a.kept) return;
+        this.deps.log('test run relaunch quit didn’t end', { run: a.run });
+        a.kept = false;
+        a.quitting = true;
+        void this.quitRun(a);
+      }, QUIT_KEEP_MS);
+      return Promise.resolve();
+    }
+    // First, so nothing armed for the run ends the app while the quit's own end runs.
+    this.notifyAbort(a);
     a.quitting = true;
     const work = a.ending && a.conducting ? a.conducting : this.quitRun(a);
     return capped(work, capMs, this.deps.clock);
+  }
+
+  /**
+   * The host is ending the app by quitting for the run's relaunch step: `saveForEnd` saved the run,
+   * the last checkpoint names a step that quits, and nothing aborted the run since.
+   */
+  private expectsQuit(a: Active): boolean {
+    return (
+      a.checkpointing &&
+      a.endingNow &&
+      !a.sealed &&
+      !a.abort.signal.aborted &&
+      a.relaunch?.checkpoint.ending !== undefined &&
+      a.relaunch.end === 'quit'
+    );
+  }
+
+  /** True only while `run` is the active, running package on this machine alone that ends the app. */
+  relaunchAllowed(run: string): boolean {
+    const a = this.active;
+    return a !== null && a.run === run && a.checkpointing && a.state.status === 'running' && a.testers.length === 0 && !a.abort.signal.aborted && !a.ending && !a.sealed && !a.kept;
+  }
+
+  /**
+   * Rewrites the stored run from the runner's last checkpoint with the driver's and backup's state
+   * as of now, just before the app ends, and marks the run as ending, which a quit from then on
+   * keeps for the next launch. False when `run` isn't an active run that may end the app now (see
+   * `relaunchAllowed`) or the write failed; the host then doesn't end the app.
+   */
+  saveForEnd(run: string): boolean {
+    const a = this.active;
+    if (!a || a.run !== run || a.relaunch?.checkpoint.ending === undefined || !this.relaunchAllowed(run)) return false;
+    try {
+      this.writeStored(a, a.relaunch.checkpoint);
+      a.endingNow = true;
+      return true;
+    } catch (err) {
+      this.deps.log('test run relaunch not saved', { run, error: errorName(err) });
+      return false;
+    }
+  }
+
+  /**
+   * Reads a run stored by an earlier process and takes it up as this machine's run, without
+   * running a step: `continueResumed` does that once the host is ready. A stored run that can't be
+   * read, or whose package this build lacks, is cleared. Null when there is none to take up.
+   */
+  resumeAtLaunch(now: number): { pending: true; run: string } | null {
+    const store = this.deps.checkpoints;
+    if (!store || this.active) return null;
+    const raw = store.read();
+    if (raw === null || raw === undefined) return null;
+    const stored = readStoredRun(raw);
+    if (!stored) {
+      this.deps.log('test run relaunch unreadable', {});
+      store.clear();
+      return null;
+    }
+    const { run } = stored;
+    const entry = this.deps.packages.find((p) => p.pkg.id === stored.packageId);
+    if (!entry) {
+      // Nothing can run its cleanup pass; the next start's leftovers check finds what it left.
+      this.deps.log('test run relaunch ended', { run, step: stored.checkpoint.ending ?? null, reason: 'package' });
+      store.clear();
+      return null;
+    }
+    const { pkg } = entry;
+    const decision = decideResume(stored, readEndRecord(store.readEnd()), { at: now, appVersion: this.deps.appVersion ?? '', hash: entry.hash });
+    // The step that ended the app, or the main-loop step the app ended during. None when it ended
+    // in the cleanup pass (or names a step the package lacks): the runner then goes straight to
+    // that pass, which runs every always step the stored run hasn't recorded as run.
+    const id = stored.checkpoint.ending ?? nextMainStep(pkg, stored.checkpoint, this.deps.policy.vocabulary.logsAction)?.id;
+    const known = id !== undefined && pkg.steps.some((s) => s.id === id);
+    const step = known ? id : 'cleanup';
+    if (!decision.continue) {
+      if (known) stored.checkpoint.ending = id;
+      else delete stored.checkpoint.ending;
+    }
+    if (decision.continue === false) this.deps.log('test run relaunch ended', { run, step, reason: decision.reason });
+    else this.deps.log('test run relaunch continued', { run, step });
+    // The end record is used up: clear both, then put the run back, so a later end can't match it.
+    store.clear();
+    store.write(stored);
+
+    const outline = outlineOf(pkg, this.deps.policy.describeAction);
+    const a: Active = {
+      run,
+      channel: null,
+      entry,
+      testers: [],
+      ...runControls(),
+      askOwnSteps: stored.askOwnSteps === true,
+      stopNote: null,
+      unsubscribe: [],
+      tagged: false,
+      quit: false,
+      quitting: false,
+      startedAt: stored.startedAt,
+      players: {},
+      conducting: null,
+      ending: false,
+      corrections: new Map(),
+      sealed: false,
+      waits: new Set(),
+      checkpointing: true,
+      // Set by the runner's first checkpoint; until then a quit isn't one the run expects.
+      relaunch: null,
+      kept: false,
+      endingNow: false,
+      endedNote: null,
+      resume: { stored, decision, step },
+      state: {
+        run,
+        packageId: pkg.id,
+        title: pkg.title,
+        steps: stored.checkpoint.report.steps.map((s) => ({ ...s })),
+        total: pkg.steps.length,
+        status: 'running',
+        outline: outline.steps,
+        parts: outline.parts,
+        active: null,
+        waiting: null,
+        continued: true,
+      },
+    };
+    if (stored.confirmedAt !== null) this.deps.confirmations.confirm(run, stored.confirmedAt);
+    try {
+      this.deps.driver.loadRun?.(run, stored.driver);
+    } catch (err) {
+      this.deps.log('test run relaunch state not loaded', { run, part: 'driver', error: errorName(err) });
+    }
+    try {
+      this.deps.keeps?.loadRun?.(run, stored.keeps);
+    } catch (err) {
+      this.deps.log('test run relaunch state not loaded', { run, part: 'keeps', error: errorName(err) });
+    }
+    this.active = a;
+    this.publish();
+    return { pending: true, run };
+  }
+
+  /**
+   * Runs the run `resumeAtLaunch` took up: from the step after the relaunch when it continues, or
+   * only the cleanup pass, as a stopped run, when it doesn't. The host calls it once its main
+   * window has loaded; a Stop before then calls it, and the run ends stopped.
+   */
+  continueResumed(): void {
+    const a = this.active;
+    if (!a?.resume || a.conducting) return;
+    const { stored, decision, step } = a.resume;
+    a.resume = null;
+    let ended: NonNullable<RunOptions['resume']>['ended'];
+    if (decision.continue) {
+      const { end, downMs, cut } = decision.relaunch;
+      ended = { status: 'passed', observed: { end, downMs, ...(cut ? { cut } : {}) }, relaunch: decision.relaunch };
+    } else {
+      this.abort(a, 'user');
+      ended = { status: 'failed', error: this.text.endedDuring(step) };
+      // No step carries the text, so the run's state does.
+      if (stored.checkpoint.ending === undefined) a.endedNote = this.text.endedDuring(step);
+    }
+    a.conducting = this.conduct(a, { checkpoint: stored.checkpoint, ended });
+  }
+
+  /** Stores the runner's checkpoint with the host's state for the run. Throws when it can't. */
+  private storeCheckpoint(a: Active, checkpoint: RunCheckpoint): void {
+    // After the report or an expected quit, a late step changes nothing on file.
+    if (this.active !== a || a.sealed || a.kept || a.quit) return;
+    const step = checkpoint.ending === undefined ? undefined : a.entry.pkg.steps.find((s) => s.id === checkpoint.ending);
+    const end = step && 'action' in step ? step.args?.end : undefined;
+    this.writeStored(a, checkpoint);
+    a.relaunch = { checkpoint, end: end === 'quit' || end === 'kill' ? end : null };
+  }
+
+  private writeStored(a: Active, checkpoint: RunCheckpoint): void {
+    const store = this.deps.checkpoints;
+    if (!store) return;
+    store.write({
+      checkpoint,
+      run: a.run,
+      packageId: a.entry.pkg.id,
+      hash: a.entry.hash,
+      appVersion: this.deps.appVersion ?? '',
+      startedAt: a.startedAt,
+      driver: this.deps.driver.saveRun?.(a.run) ?? null,
+      keeps: this.deps.keeps?.saveRun?.(a.run) ?? null,
+      confirmedAt: this.deps.confirmations.at(a.run),
+      ...(a.askOwnSteps ? { askOwnSteps: true as const } : {}),
+    });
   }
 
   /** This machine's changed answer to a question step of a developer role, until the report is written. */
@@ -285,6 +545,8 @@ export class Conductor<L = unknown, F extends CleanupFailure = CleanupFailure> {
     if (!a || a.userStop.signal.aborted) return;
     this.deps.log('test run stop asked', { run: a.run });
     this.abort(a, 'user');
+    // A run taken up at launch but not yet going: its cleanup pass runs now.
+    if (a.resume) this.continueResumed();
   }
 
   async start(input: StartInput): Promise<StartResult<L>> {
@@ -295,6 +557,8 @@ export class Conductor<L = unknown, F extends CleanupFailure = CleanupFailure> {
     const { pkg } = entry;
     const flagOff = this.deps.policy.flagRefusal(pkg);
     if (flagOff !== null) return fail(flagOff);
+    const checkpointing = usesRelaunch(pkg, this.deps.policy.vocabulary);
+    if (checkpointing && !this.deps.checkpoints) return fail(this.text.noCheckpoints);
     const keepsRefusal = this.deps.keeps?.startRefusal?.(keptScopes(pkg).length > 0) ?? null;
     if (keepsRefusal !== null) return fail(keepsRefusal);
     const roles = Object.entries(pkg.roles);
@@ -317,17 +581,12 @@ export class Conductor<L = unknown, F extends CleanupFailure = CleanupFailure> {
 
     const run = this.deps.newRunId();
     const outline = outlineOf(pkg, this.deps.policy.describeAction);
-    const abort = new AbortController();
     const a: Active = {
       run,
       channel: alone ? null : channel,
       entry,
       testers: testerRoles.map((role) => this.tester(channel, run, role, input.assignments[role], pkg.minAppVersion)),
-      abort,
-      userStop: new AbortController(),
-      aborted: new Promise((resolve) => abort.signal.addEventListener('abort', () => resolve(), { once: true })),
-      inFlight: 0,
-      localAsks: 0,
+      ...runControls(),
       askOwnSteps: input.askOwnSteps === true,
       stopNote: null,
       unsubscribe: [],
@@ -341,6 +600,12 @@ export class Conductor<L = unknown, F extends CleanupFailure = CleanupFailure> {
       corrections: new Map(),
       sealed: false,
       waits: new Set(),
+      checkpointing,
+      relaunch: null,
+      kept: false,
+      endingNow: false,
+      endedNote: null,
+      resume: null,
       state: { run, packageId: pkg.id, title: pkg.title, steps: [], total: pkg.steps.length, status: 'starting', outline: outline.steps, parts: outline.parts, active: null, waiting: null },
     };
     this.active = a;
@@ -636,7 +901,7 @@ export class Conductor<L = unknown, F extends CleanupFailure = CleanupFailure> {
     return t;
   }
 
-  private async conduct(a: Active): Promise<void> {
+  private async conduct(a: Active, resume?: RunOptions['resume']): Promise<void> {
     const { clock } = this.deps;
     const { pkg, hash } = a.entry;
     const heartbeats = a.testers.map((t) => t.caller.heartbeat());
@@ -676,11 +941,15 @@ export class Conductor<L = unknown, F extends CleanupFailure = CleanupFailure> {
         timeoutFloor: this.deps.policy.vocabulary.timeoutFloor,
         statusAction: this.deps.policy.vocabulary.statusAction,
         logsAction: this.deps.policy.vocabulary.logsAction,
+        relaunchAction: this.deps.policy.vocabulary.relaunchAction,
+        ...(a.checkpointing ? { onCheckpoint: (c: RunCheckpoint) => this.storeCheckpoint(a, c) } : {}),
+        ...(resume ? { resume } : {}),
         pollMs: EXPECT_POLL_MS,
         onStepStart: (step, start) => this.onStepStart(a, step.id, start),
         onStep: (step) => this.onStep(a, step),
         onLateAct: (step, ok, afterMs) => this.deps.log('test run late act', { run: a.run, step, ok, afterMs }),
         endTesters: async () => {
+          if (a.kept) return;
           await this.endTestersOnce(a);
         },
         signal: a.abort.signal,
@@ -695,8 +964,8 @@ export class Conductor<L = unknown, F extends CleanupFailure = CleanupFailure> {
       for (const stop of a.unsubscribe) stop();
       clock.clearInterval(presence);
     }
-    // stopForQuit has ended the run and saved the report.
-    if (a.quit) return;
+    // stopForQuit has ended the run and saved the report, or kept it for the next launch.
+    if (a.quit || a.kept) return;
     a.ending = true;
 
     // The runner ends testers in its cleanup pass; this covers a runner that threw first.
@@ -724,7 +993,7 @@ export class Conductor<L = unknown, F extends CleanupFailure = CleanupFailure> {
       steps: report?.steps.length ?? 0,
       ms: report ? report.stop - report.start : 0,
     });
-    this.finish(a, { ...saved, ...this.untaggedStop(a, error ?? saved.error ?? local?.error), ...(report ? { outcome: report.status } : {}) });
+    this.finish(a, { ...saved, ...this.untaggedStop(a, error ?? saved.error ?? local?.error ?? a.endedNote ?? undefined), ...(report ? { outcome: report.status } : {}) });
   }
 
   /** A tester's stop that landed on no step goes on the state, unless another error does. */
@@ -735,6 +1004,8 @@ export class Conductor<L = unknown, F extends CleanupFailure = CleanupFailure> {
 
   private async quitRun(a: Active): Promise<void> {
     a.quit = true;
+    // First, so an ending that fires during cleanup leaves no run to continue at the next launch.
+    if (a.checkpointing) this.clearStored(a);
     this.deps.log('test run stopped for quit', { run: a.run });
     this.abort(a, 'user');
     for (const t of a.testers) this.send(a, t, { t: 'stop', run: a.run });
@@ -910,12 +1181,24 @@ export class Conductor<L = unknown, F extends CleanupFailure = CleanupFailure> {
     if (by === 'user') a.userStop.abort();
     if (a.abort.signal.aborted) return;
     a.abort.abort();
+    this.notifyAbort(a);
     // An open card on this machine would otherwise hold the run for up to five minutes.
     if (a.localAsks > 0) this.deps.cards.cancelOwned('conductor');
   }
 
+  /** Tells the host the run was aborted, so nothing it armed for the run ends the app. */
+  private notifyAbort(a: Active): void {
+    try {
+      this.deps.onAbort?.(a.run);
+    } catch (err) {
+      this.deps.log('test run abort hook failed', { run: a.run, error: errorName(err) });
+    }
+  }
+
   /** Counts a call as in flight for as long as it runs. */
   private async track<T>(a: Active, work: () => Promise<T>): Promise<T> {
+    // A run kept for an expected quit does nothing more in this process.
+    if (a.kept) return new Promise<T>(() => undefined);
     a.inFlight += 1;
     try {
       return await work();
@@ -1094,11 +1377,21 @@ export class Conductor<L = unknown, F extends CleanupFailure = CleanupFailure> {
 
   private finish(a: Active, extra: { reportPath?: string; error?: string; outcome?: RunReport['status'] }): void {
     if (this.active !== a) return;
+    // The run is over, with or without a report: nothing is left to continue at the next launch.
+    if (a.checkpointing) this.clearStored(a);
     this.deps.confirmations.drop(a.run);
     this.deps.keeps?.forget(a.run);
     this.last = { ...a.state, status: 'done', active: null, waiting: null, ...extra };
     this.active = null;
     this.publish();
+  }
+
+  private clearStored(a: Active): void {
+    try {
+      this.deps.checkpoints?.clear();
+    } catch (err) {
+      this.deps.log('test run relaunch not cleared', { run: a.run, error: errorName(err) });
+    }
   }
 
   private publish(): void {

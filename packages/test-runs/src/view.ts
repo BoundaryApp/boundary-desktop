@@ -27,6 +27,8 @@ export type ConductorState = {
    * Null when none is, and always once the run is done. Cards on this machine don't count.
    */
   waiting: Waiting | null;
+  /** Set when the run went on in this process after the app ended and started again. */
+  continued?: true;
   /** Set while the backup of what the package keeps is taken or put back. */
   backup?: { doing: 'taking' | 'restoring'; since: number };
 } | null;
