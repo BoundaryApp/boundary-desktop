@@ -6,9 +6,12 @@ import type { HostAccessLevel, HostAccessView } from '../../../shared/types/host
 import { HostAccessSection } from '../HostAccessSection';
 
 function view(overrides: Partial<HostAccessView> = {}): HostAccessView {
+  const level = overrides.level ?? 'off';
   return {
     available: true,
-    level: 'off',
+    level,
+    effective: level,
+    fullDiskAccess: null,
     unavailableReason: null,
     hidden: [
       { label: 'Keychains and credentials', paths: ['~/.ssh', '~/Library/Keychains'] },
@@ -26,6 +29,7 @@ beforeEach(() => {
   hostBridge = {
     getHostAccess: vi.fn(async () => view()),
     setHostAccess: vi.fn(async (level: HostAccessLevel) => view({ level })),
+    openFullDiskAccess: vi.fn(async () => undefined),
     onHostAccess: vi.fn((listener: (next: HostAccessView) => void): (() => void) => {
       pushChange = listener;
       return () => undefined;
@@ -46,12 +50,54 @@ describe('HostAccessSection', () => {
     render(<HostAccessSection />);
     const standard = await screen.findByRole('radio', { name: 'Standard' });
     expect(screen.getByRole('radio', { name: 'Off' }).getAttribute('aria-checked')).toBe('true');
-    expect(screen.queryByRole('radio', { name: /Full access/ })).toBeNull();
     fireEvent.click(standard);
     await act(async () => undefined);
     expect(hostBridge.setHostAccess).toHaveBeenCalledWith('standard');
     expect(standard.getAttribute('aria-checked')).toBe('true');
     expect(screen.getByText(/runs commands without asking. Changes to files keep the originals for 7 days/)).toBeTruthy();
+  });
+
+  it('offers Off, Standard and Full access', async () => {
+    render(<HostAccessSection />);
+    await screen.findByRole('radio', { name: 'Off' });
+    expect(screen.getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['Off', 'Standard', 'Full access']);
+  });
+
+  it('waits for Full Disk Access at Full and opens System Settings', async () => {
+    hostBridge.getHostAccess.mockImplementation(async () => view({ level: 'full', effective: 'standard', fullDiskAccess: 'missing' }));
+    render(<HostAccessSection />);
+    expect(await screen.findByText(/Full access starts once Boundary has Full Disk Access\./)).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Full access' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(/can’t see at Standard/)).toBeTruthy();
+    // The hint describes the level in effect, so it doesn't promise Full's reach above the Standard list.
+    expect(screen.queryByText(/can read what you can/)).toBeNull();
+    expect(screen.getByText(/can’t use the network or open the folders below/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Open System Settings' }));
+    expect(hostBridge.openFullDiskAccess).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists the floor only while Full access is in effect', async () => {
+    const floor = [{ label: 'Boundary’s own data and the agent stack’s settings', paths: ['~/Library/Application Support/Boundary'] }];
+    hostBridge.getHostAccess.mockImplementation(async () =>
+      view({ level: 'full', effective: 'full', fullDiskAccess: 'granted', hidden: floor })
+    );
+    render(<HostAccessSection />);
+    expect(await screen.findByText(/can’t see at Full access\./)).toBeTruthy();
+    expect(screen.queryByText(/Full access starts once/)).toBeNull();
+    expect(screen.queryByText('Keychains and credentials')).toBeNull();
+    expect(screen.getByText(/can read what you can/)).toBeTruthy();
+  });
+
+  it('checks the grant again when the window regains focus', async () => {
+    render(<HostAccessSection />);
+    await screen.findByRole('radio', { name: 'Off' });
+    expect(hostBridge.getHostAccess).toHaveBeenCalledTimes(1);
+    hostBridge.getHostAccess.mockImplementation(async () => view({ level: 'full', effective: 'full', fullDiskAccess: 'granted' }));
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(hostBridge.getHostAccess).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/can’t see at Full access\./)).toBeTruthy();
   });
 
   it('lists what the agent can’t see, read-only', async () => {

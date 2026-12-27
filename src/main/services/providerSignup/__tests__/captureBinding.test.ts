@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { bindCapture } from '../captureBinding';
-import type { SignupRun } from '../signupRuns';
+import type { CatalogProviderId } from '../../../../shared/providerCatalog';
 
 const CAPTURE_ID = `capture_${'0123456789abcdef'.repeat(2)}`;
-const RUN: SignupRun = { sessionId: 'stored-1', catalogId: 'huggingface', startedAt: '2026-11-25T10:00:00.000Z' };
+type SignupRun = { sessionId: string; catalogId: CatalogProviderId };
+const RUN: SignupRun = { sessionId: 'stored-1', catalogId: 'huggingface' };
 
 const NO_RUN = "This chat isn't a sign-up Boundary started, so the key can't be connected from here.";
 const NO_ID = "Hermes didn't say where it stored the key. Update the agent stack and try again.";
@@ -12,7 +13,10 @@ const hostRefusal = (host: string) =>
 
 function deps(runs: SignupRun[] = [RUN], stored: Record<string, string> = {}) {
   return {
-    runFor: (ids: string[]) => runs.find((run) => ids.includes(run.sessionId)) ?? null,
+    runFor: (ids: string[]) => {
+      const run = runs.find((r) => ids.includes(r.sessionId));
+      return run ? { catalogId: run.catalogId } : null;
+    },
     durableId: (id: string) => stored[id] ?? id,
   };
 }

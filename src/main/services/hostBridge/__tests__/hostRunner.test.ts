@@ -9,7 +9,7 @@ import { HOST_RUN_DENY_EXEC, HOST_RUN_DENY_MACH } from '../hostRunPaths';
 import { findPython3, HOST_RUN_OUTPUT_MAX, HostRunSandboxUnavailable, runHostCommand, type HostRunEnvironment } from '../hostRunner';
 import { predictWrites } from '../hostRunPredict';
 import { realPredictFs } from '../hostRunPredictFs';
-import { writeAllowFor } from '../hostRunProfile';
+import { buildSystemRunProfile, writeAllowFor } from '../hostRunProfile';
 
 /**
  * Runs real commands under `sandbox-exec`, so it checks the profile itself rather than a model of
@@ -98,7 +98,8 @@ describe.runIf(process.platform === 'darwin')('runHostCommand (macOS sandbox)', 
     env.limits = { ...env.limits, denyMach: HOST_RUN_DENY_MACH };
     const result = await run('/usr/bin/python3 -I open/lookup.py');
     expect(result.stdout.trim()).toBe('none');
-  });
+    // Starts python3 twice and loads CoreServices each time; cold macOS CI runners take over 5 s.
+  }, 20_000);
 
   it('refuses network access', async () => {
     const result = await run('/usr/bin/curl -sS -m 5 http://127.0.0.1:9/');
@@ -481,5 +482,65 @@ function landlockAbi(): number {
 describe.runIf(process.platform === 'linux')('Linux sandbox probe', () => {
   it('finds Landlock on this kernel', () => {
     expect(landlockAbi()).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe.runIf(process.platform === 'darwin')('system profile (macOS sandbox)', () => {
+  let root: string;
+  let floor: string;
+
+  beforeEach(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'host-run-system-')));
+    floor = path.join(root, 'a', 'b', 'floor');
+    fs.mkdirSync(floor, { recursive: true });
+    fs.mkdirSync(path.join(root, 'a', 'sib'));
+    fs.mkdirSync(path.join(root, 'scratch'));
+    fs.writeFileSync(path.join(floor, 'secret'), 'hidden');
+  });
+  afterEach(() => {
+    fs.chmodSync(path.join(root, 'a', 'b'), 0o755);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  function sandboxed(argv: string[], over: { allowExec?: string; denyExec?: string[] } = {}) {
+    const profile = buildSystemRunProfile({
+      scratchDir: path.join(root, 'scratch'),
+      denyPaths: [floor],
+      denyExec: over.denyExec ?? [],
+      denyMach: [],
+      allowExec: over.allowExec ?? '/bin/sh',
+      allowPreferenceWrite: false,
+    });
+    return spawnSync('/usr/bin/sandbox-exec', ['-p', profile, ...argv], { encoding: 'utf8' });
+  }
+
+  it('refuses reads of the floor', () => {
+    const run = sandboxed(['/bin/cat', path.join(floor, 'secret')]);
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toMatch(/Operation not permitted/);
+  });
+
+  it('refuses renaming or changing the mode of the floor\'s parent folder', () => {
+    const rename = sandboxed(['/bin/mv', path.join(root, 'a', 'b'), path.join(root, 'a', 'b2')]);
+    expect(rename.status).not.toBe(0);
+    expect(rename.stderr).toMatch(/Operation not permitted/);
+    const chmod = sandboxed(['/bin/chmod', '000', path.join(root, 'a', 'b')]);
+    expect(chmod.status).not.toBe(0);
+    expect(chmod.stderr).toMatch(/Operation not permitted/);
+    expect(fs.existsSync(path.join(floor, 'secret'))).toBe(true);
+  });
+
+  it('allows writes elsewhere, including next to the floor\'s parents', () => {
+    expect(sandboxed(['/usr/bin/touch', path.join(root, 'a', 'new')]).status).toBe(0);
+    expect(sandboxed(['/bin/mv', path.join(root, 'a', 'sib'), path.join(root, 'a', 'sib2')]).status).toBe(0);
+    expect(fs.existsSync(path.join(root, 'a', 'sib2'))).toBe(true);
+  });
+
+  it('refuses a denied program, and runs the allowed one even if listed as denied', () => {
+    const refused = sandboxed(['/usr/bin/osascript', '-e', '1'], { denyExec: ['/usr/bin/osascript'] });
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toMatch(/Operation not permitted/);
+    const allowed = sandboxed(['/usr/bin/true'], { allowExec: '/usr/bin/true', denyExec: ['/usr/bin/true'] });
+    expect(allowed.status).toBe(0);
   });
 });

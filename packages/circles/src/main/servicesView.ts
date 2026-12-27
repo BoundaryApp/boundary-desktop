@@ -18,6 +18,7 @@ import {
   SERVICE_KEYS_WITHDRAWN_TOPIC,
   SERVICES_APP,
   serviceKindOf,
+  shortKey,
   usedToday,
   type OfferedService,
   type ServiceOfferRecord,
@@ -51,6 +52,7 @@ import type { CircleRecordEntry } from './networkMessages';
 import type { RegisteredInstance, UsedServiceCheck } from './usedServices';
 import { getUsedServices } from './usedServicesRuntime';
 import { circlesHost, circlesSharing, type ShareableService } from './circlesHost';
+import { THIS_HOST } from './thisHost';
 
 const LOCAL_ONLY: ShareableService[] = [{ service: LOCAL_TWENTY_SERVICE, name: 'Twenty' }];
 
@@ -88,7 +90,7 @@ export async function servicesView(): Promise<SharedServicesView> {
   const today = localDay(new Date());
   const services = await shareable();
   const entryNames = used.some((entry) => serviceKindOf(entry.service)?.kind !== 'twenty')
-    ? await (circlesSharing().services.entryNames?.() ?? Promise.resolve({})).catch((): Record<string, string> => ({}))
+    ? await circlesSharing().services.entryNames().catch((): Record<string, string> => ({}))
     : {};
   const sharing: SharingCircle[] = [];
   const offered: OfferedService[] = [];
@@ -99,7 +101,7 @@ export async function servicesView(): Promise<SharedServicesView> {
     try {
       records = await offersIn(circle.key);
     } catch (error) {
-      circlesHost().persistDebugLog('circles', 'services records unread', { circle: circle.key.slice(0, 8), error: errorName(error) });
+      circlesHost().persistDebugLog('circles', 'services records unread', { circle: shortKey(circle.key), error: errorName(error) });
     }
     const mine = records.filter((record) => record.identity === me && serviceKindOf(record.key) !== null);
     // A workspace still offered after it was disconnected stays listed, so it can be stopped.
@@ -109,8 +111,7 @@ export async function servicesView(): Promise<SharedServicesView> {
       const offer = record ? parseServiceOffer(record.value) : null;
       const levels = offer ? await getSharedServices().levels(circle.key, service) : [];
       const ownerSignIn = service === LOCAL_TWENTY_SERVICE ? null : circlesSharing().services.ownerSignIn(service);
-      const mints = circlesSharing().services.mintsMemberKeys;
-      const credential = serviceCredential(service, (id) => (mints ? mints(id) : ownerSignIn === 'saved' || ownerSignIn === 'refused'));
+      const credential = serviceCredential(service, (id) => circlesSharing().services.mintsMemberKeys(id));
       const handsOut = services.find((s) => s.service === service)?.handout === true;
       sharing.push({
         service,
@@ -165,7 +166,7 @@ export async function servicesView(): Promise<SharedServicesView> {
   for (const entry of used) {
     if (present.has(entry.circle)) continue;
     const kind = serviceKindOf(entry.service)?.kind ?? 'twenty';
-    const name = kind === 'twenty' ? 'Twenty' : (circlesSharing().services.addonName?.(kind) ?? kind);
+    const name = kind === 'twenty' ? 'Twenty' : (circlesSharing().services.addonName(kind) ?? kind);
     const named = entryOf(entryNames, entry.service, entry.slug);
     offered.push({
       circle: entry.circle,
@@ -217,9 +218,9 @@ export async function shareService(input: ServiceShareInput): Promise<void> {
   const kind = serviceKindOf(service)?.kind;
   if (!kind) throw new Error('That isn’t something this build shares.');
   const circle = circleByKey(input.circle);
-  if (!circle) throw new Error('That Circle isn’t on this Mac.');
+  if (!circle) throw new Error(`That Circle isn’t on ${THIS_HOST}.`);
   const workspace = (await shareable()).find((candidate) => candidate.service === service);
-  if (!workspace) throw new Error('That isn’t connected on this Mac any more.');
+  if (!workspace) throw new Error(`That isn’t connected on ${THIS_HOST} any more.`);
   const levels: ShareLevel[] = input.write ? ['read', 'write'] : ['read'];
   const offer: ServiceOfferRecord = { kind, name: workspace.name, levels, available: true, away: input.away };
   await shared.offer(circle.key, service, offer);
@@ -255,7 +256,7 @@ export async function setServiceOwnerLogin(input: ServiceOwnerLoginInput): Promi
   if (serviceKindOf(input.service) === null || input.service === LOCAL_TWENTY_SERVICE) throw new Error('That isn’t a hosted workspace.');
   const email = input.email.trim();
   if (!email || !input.password) {
-    const field = circlesSharing().services.ownerField?.(serviceKindOf(input.service)!.kind) ?? 'email';
+    const field = circlesSharing().services.ownerField(serviceKindOf(input.service)!.kind) ?? 'email';
     throw new Error(`Enter the owner’s ${field} and password.`);
   }
   await circlesSharing().services.setOwnerLogin(input.service, { email, password: input.password });
@@ -292,7 +293,7 @@ export async function useService(input: { circle: string; provider: string; serv
   circlesSharing().requireHostCallbacks();
   const circle = circleByKey(input.circle);
   const provider = circle?.members.find((member) => member.identity === input.provider);
-  if (!circle || !provider) throw new Error('That person or Circle isn’t on this Mac any more.');
+  if (!circle || !provider) throw new Error(`That person or Circle isn’t on ${THIS_HOST} any more.`);
   // The listener follows the offer's forward rules, so a session-keeping service gets its methods
   // and headers. A read that fails throws rather than starting a listener with the wrong rules.
   const record = (await offersIn(circle.key)).find((entry) => entry.identity === provider.identity && entry.key === input.service);
@@ -335,7 +336,7 @@ export async function setProviderSettingsForServices(identity: string, settings:
   try {
     await getUsedServices().applyProviderTrust(identity);
   } catch (error) {
-    circlesHost().persistDebugLog('circles', 'provider trust not applied', { provider: identity.slice(0, 8), error: errorName(error) });
+    circlesHost().persistDebugLog('circles', 'provider trust not applied', { provider: shortKey(identity), error: errorName(error) });
     return {
       success: false,
       error: 'Saved, but your agent’s access to their workspaces changes only when Circles next start.',
@@ -432,9 +433,9 @@ export function checkUsedService(input: { circle: string; provider: string; serv
   return getUsedServices().check(input.circle, input.provider, input.service, input.level);
 }
 
-/** The add-ons whose instances used services may register as; Twenty alone when the app can't say. */
-export async function usedServiceKinds(): Promise<string[]> {
-  return (await circlesSharing().usedServiceKinds?.()) ?? ['twenty'];
+/** The add-ons whose instances used services may register as. */
+export function usedServiceKinds(): Promise<string[]> {
+  return circlesSharing().usedServiceKinds();
 }
 
 /** Add-on `kind`'s instances as used services see them. */

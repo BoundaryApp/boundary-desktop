@@ -1,7 +1,7 @@
 # 0026 · Actual Budget: budgets per person, the credential that signs in, and read-only runs
 
 **Serves:** Actual Budget in the stack (the `budget` and `budget-local` profiles), which Boundary doesn't turn on yet, and later [ADR 0048](../adr/0048-sharing-a-service-with-a-circle.md) when a budget is shared with a Circle.
-**Status:** R1, R2, R4 and R5 merged on the stack's `main` for 0.3.13 · `budget.sh` is the Actual hooks for `addon.sh` (CR 0020) · ended-session fix merged, unreleased · round 8 (R3, the MCP servers on the host) released in v0.3.20 · round 7 (three follow-ups from Boundary's build) accepted, planned, not built; Boundary keeps its fallbacks until a release has them
+**Status:** R1, R2, R4, R5 and the ended-session fix released in v0.3.13 · `budget.sh` is the Actual hooks for `addon.sh` (CR 0020) · round 8 (R3, the MCP servers on the host) released in v0.3.20 · round 7: R7a and R7b released in v0.3.13; R7c too, but from v0.3.14 a local budget stays registered while the local server is off
 
 ## Background
 

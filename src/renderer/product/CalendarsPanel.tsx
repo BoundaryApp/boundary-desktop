@@ -1,30 +1,30 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Check, Lock, Plus } from 'lucide-react';
-import type { AgentProfile } from '../../shared/types/hermesAgentTypes';
-import { BUILTIN_ASSISTANT_SLUG } from '../../shared/types/hermesAgentTypes';
+import { type AgentProfile, BUILTIN_ASSISTANT_SLUG } from '../../shared/types/hermesAgentTypes';
 import { builtinAgent, builtinAgentName } from '../../shared/hermesAgentIdentity';
 import { useToast } from './settingsPanelHooks';
 import { useBuiltinAgentName, useStoredAgents } from './useBuiltinAgentName';
-import type {
-  CalendarAccess,
-  CalendarAccountView,
-  CalendarInfo,
-  CalendarProgressStep,
-  CalendarProvider,
-  CalendarTestResult,
-  MacCalendarSummary,
+import {
+  type CalendarAccess,
+  type CalendarAccountView,
+  type CalendarInfo,
+  type CalendarProgressStep,
+  type CalendarProvider,
+  type CalendarTestResult,
+  type MacCalendarSummary,
+  calendarSlug,
+  defaultTickedCalendarIds,
 } from '../../shared/types/calendars';
-import { calendarSlug } from '../../shared/types/calendars';
 import { cloudInferenceNotice } from './cloudInferenceCopy';
 import { useCalendarAccountList, useMacStatus } from './useCalendarAccounts';
 import { Sheet } from '../components/ui/sheet';
 import { AppPasswordWalkthrough } from './calendar/AppPasswordWalkthrough';
+import { accountHealth } from './calendar/accountHealth';
 import {
   MacAllowStep,
   MacCalendarsSheet,
   MacCardDetails,
   MacChooseStep,
-  defaultTicked,
   macCardState,
 } from './calendar/MacCalendarSteps';
 import { APP_SPECIFIC, APP_SPECIFIC_FORMAT_WARNING } from './calendar/appSpecificPassword';
@@ -43,6 +43,7 @@ import { InlineConfirm } from '../components/ui/inline-confirm';
 import { PasswordField } from '../components/ui/password-field';
 import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
 import { Input } from '../components/ui/input';
+import { HAS_MAC_CALENDARS, THIS_HOST } from './thisHost';
 
 /** Settings → Calendars (docs/calendar-ux-study/spec.md, Phases 1 and 2). */
 
@@ -166,7 +167,14 @@ export const CalendarsPanel: React.FC<{
   onConnectFromChatClosed?: () => void;
 }> = ({ cloudProvider, connectFromChat = false, onConnectFromChatClosed }) => {
   const agents = useStoredAgents();
-  const { accounts: loaded, error: loadError, scheduledJobsAvailable, reload: refresh, replace } = useCalendarAccountList();
+  const {
+    accounts: loaded,
+    error: loadError,
+    scheduledJobsAvailable,
+    readsWithoutAsking,
+    reload: refresh,
+    replace,
+  } = useCalendarAccountList();
   const accounts = loaded ?? [];
   const loading = loaded === null && !loadError;
   const [sheet, setSheet] = useState<SheetState | null>(() =>
@@ -283,6 +291,7 @@ export const CalendarsPanel: React.FC<{
           takenSlugs={accounts.map((a) => a.slug)}
           cloudProvider={cloudProvider ?? null}
           scheduledJobsAvailable={scheduledJobsAvailable}
+          readsWithoutAsking={readsWithoutAsking}
           working={working?.step ?? null}
           onCancel={() => {
             setSheet(null);
@@ -333,26 +342,9 @@ function AccountCard({
   // The Mac card follows the helper's live answer (re-checked on focus) once it has one.
   const live = isMac ? macCardState(mac.status) : null;
   const check = account.lastCheck;
-  const tone = working
-    ? 'is-busy'
-    : live
-      ? live.tone
-      : check?.status === 'rejected'
-        ? 'is-bad'
-        : check?.status === 'unreachable'
-          ? 'is-warn'
-          : 'is-ok';
-  const pill = working
-    ? 'Connecting'
-    : live
-      ? live.pill
-      : check?.status === 'rejected'
-      ? isMac
-        ? 'Access off'
-        : 'Sign-in failed'
-      : check?.status === 'unreachable'
-        ? 'Unreachable'
-        : 'Connected';
+  const health = accountHealth(account, live);
+  const tone = working ? 'is-busy' : `is-${health.tone}`;
+  const pill = working ? 'Connecting' : health.word;
   const withAccess = agents.filter((a) => (account.access[a.slug] ?? 'off') !== 'off');
   const broken = !isMac && check?.status === 'rejected' && !working;
   const subline = working
@@ -529,10 +521,17 @@ function CalendarTags({ calendars }: { calendars: CalendarInfo[] }) {
   );
 }
 
-/** What a new account's saved message says about the built-in agent's access. */
-function accessSentence(access: CalendarAccess | undefined, agentName: string): string {
-  if (access === 'change') return `. ${agentName} can read it and asks before changes.`;
-  if (access === 'read') return `. ${agentName} can read it.`;
+/**
+ * What a new account's saved message says about the built-in agent's access. `readsAsk` is true
+ * on a stack before v0.3.24, where Hermes asks before every calendar tool, reads included.
+ */
+function accessSentence(access: CalendarAccess | undefined, agentName: string, readsAsk: boolean): string {
+  if (access === 'change') {
+    return readsAsk
+      ? `. ${agentName} can read and change it, and asks you first.`
+      : `. ${agentName} can read and change it, and asks you before each change.`;
+  }
+  if (access === 'read') return readsAsk ? `. ${agentName} can read it, and asks you first.` : `. ${agentName} can read it.`;
   return '.';
 }
 
@@ -565,6 +564,7 @@ function ConnectSheet({
   takenSlugs,
   cloudProvider,
   scheduledJobsAvailable,
+  readsWithoutAsking,
   working,
   onCancel,
   onDone,
@@ -574,6 +574,7 @@ function ConnectSheet({
   takenSlugs: string[];
   cloudProvider: string | null;
   scheduledJobsAvailable: boolean;
+  readsWithoutAsking: boolean;
   working: CalendarProgressStep | null;
   onCancel: () => void;
   onDone: (account: CalendarAccountView | undefined, message: string, note?: string) => void;
@@ -585,8 +586,8 @@ function ConnectSheet({
   const agentName = builtinAgentName(agents);
   const [step, setStep] = useState<1 | 2 | 3>(editing ? 3 : replacing ? 2 : 1);
   const hostCallbacks = useStackCapability('hostCallbacks');
-  // Taken, or out of reach: the stack's containers can't call the Mac calendar helper here.
-  const macUnavailable = takenSlugs.includes('mac') || !hostCallbacks;
+  // Not a Mac, taken, or out of reach: the stack's containers can't call the Mac calendar helper here.
+  const macUnavailable = !HAS_MAC_CALENDARS || takenSlugs.includes('mac') || !hostCallbacks;
   // Calendars on this Mac needs no password, so it is the default until a Mac account exists.
   const [provider, setProvider] = useState<CalendarProvider>(replacing?.provider ?? (macUnavailable ? 'icloud' : 'mac'));
   const [server, setServer] = useState(replacing?.url ?? '');
@@ -597,7 +598,7 @@ function ConnectSheet({
   const [ticked, setTicked] = useState<string[]>([]);
   const grantedMac = useCallback((calendars: MacCalendarSummary[]) => {
     setMacCalendars(calendars);
-    setTicked(defaultTicked(calendars));
+    setTicked(defaultTickedCalendarIds(calendars));
   }, []);
   const [name, setName] = useState(() => providerOf(provider).defaultName);
   const [nameTouched, setNameTouched] = useState(false);
@@ -692,7 +693,7 @@ function ConnectSheet({
         onDone(
           result.account,
           result.success
-            ? `This Mac connected${accessSentence(agentAccess, agentName)}`
+            ? `This Mac connected${accessSentence(agentAccess, agentName, !readsWithoutAsking)}`
             : 'This Mac saved',
           result.error
         );
@@ -746,7 +747,7 @@ function ConnectSheet({
       onDone(
         result.account,
         `${name.trim()} connected${
-          accessSentence(agentAccess, agentName)
+          accessSentence(agentAccess, agentName, !readsWithoutAsking)
         }`,
         result.error
       );
@@ -816,7 +817,7 @@ function ConnectSheet({
               />
             ))}
           </ChoiceGroup>
-          {hostCallbacks ? null : <StackCapabilityNote capability="hostCallbacks" size="sm" />}
+          {hostCallbacks || !HAS_MAC_CALENDARS ? null : <StackCapabilityNote capability="hostCallbacks" size="sm" />}
           <h3 className="wb-vault-label">Not supported yet</h3>
           <ul className="wb-cal-unsupported">
             <li>
@@ -975,7 +976,7 @@ function ConnectSheet({
 
           <p className="wb-vault-lockline">
             <Lock size={13} aria-hidden="true" />
-            The password stays on this Mac and goes only to {option.label}. The model never sees it;
+            The password stays on {THIS_HOST} and goes only to {option.label}. The model never sees it;
             agents reach your calendar through calendar tools.
           </p>
           {service.kind === 'failed' ? <p className="wb-sheet-error">{service.error}</p> : null}
@@ -1007,7 +1008,9 @@ function ConnectSheet({
         <>
           <h2 id="wb-cal-sheet-title">Who can use {shownName}?</h2>
           <p className="wb-sheet-lede">
-            Each agent gets its own access. With Read and change, it asks you before every change.
+            {readsWithoutAsking
+              ? 'Each agent gets its own access. It reads the calendar without asking, and asks you before each change.'
+              : 'Each agent gets its own access, and asks you before it reads or changes the calendar. Always allow on a read stops that kind of ask.'}
           </p>
           <ul className="wb-cal-agents" aria-label="Agents">
             {agents.map((a) => (
@@ -1044,8 +1047,10 @@ function ConnectSheet({
           </ul>
           {offerScheduled && anyAccess ? (
             <p className="wb-settings-hint">
-              Scheduled jobs run while you’re away. An agent with this on can read {shownName} in
-              them, but can’t change it there, because nobody is there to approve the change.
+              Scheduled jobs run while you’re away, with nobody to approve.{' '}
+              {readsWithoutAsking
+                ? `An agent with this on can read ${shownName} in them, and can’t change it there.`
+                : `An agent with this on can read ${shownName} in them only where you chose Always allow for that kind of read, and can’t change it there.`}
             </p>
           ) : null}
           {cloudProvider && anyAccess ? (

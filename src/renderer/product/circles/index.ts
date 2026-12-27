@@ -26,13 +26,16 @@ export {
   directSlot,
   openCircle,
   rememberChannel,
+  rereadCirclesOpen,
   useCirclesOpen,
 } from './circlesNavigation';
 export { useCallCheck } from './useCallCheck';
+export { circleDraftCount } from './chat/threadParts';
 // Test runs read a shared folder's state through these.
 export { folderState, personName } from './chat/sharedFolderView';
 export { useCircleChannels, useCircleChat } from './useCircleChat';
 export { useCircleNotificationClicks, useCircleViewing } from './useCircleViewing';
 export { useCirclesState } from './useCircles';
 export { useCirclesUnread } from './useCirclesUnread';
-export { useDirectChat, useDirectConversations, useDirectUnread } from './useDirectChat';
+export { useDirectChat, useDirectUnread } from './useDirectChat';
+export { useOpenSlot } from './useOpenSlot';

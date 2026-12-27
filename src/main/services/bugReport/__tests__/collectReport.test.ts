@@ -7,7 +7,7 @@ const NOW = Date.parse('2026-11-08T09:20:00.000Z');
 const identity: ReportIdentity = { home: '/Users/sam', host: 'Sams-MacBook-Pro.local', user: 'sam' };
 
 const CHAT = 'Pull the train times out of my trip notes';
-const SECRET = 'sk-or-v1-0123456789abcdef0123456789abcdef';
+const SECRET = 'sk-or-v1-0123456789abcdef0123456789abcdef'; // gitleaks:allow
 
 const line = (ts: string, area: string, message: string, data: Record<string, unknown> = {}) =>
   JSON.stringify({ ts, sessionId: 's', pid: 1, area, message, data });

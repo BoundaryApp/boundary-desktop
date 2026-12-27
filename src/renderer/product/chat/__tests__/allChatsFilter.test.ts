@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HermesChatThreadSummary } from '../../../../shared/types/hermesChat';
+import { conversationScope } from '../conversationScope';
 import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import {
@@ -28,7 +29,11 @@ const threads: HermesChatThreadSummary[] = [
   { id: 'ben-dm', title: 'DM · Ben', kind: 'dm', agentSlug: 'ben' },
 ];
 const ids = (filter: Partial<AllChatsFilter>) =>
-  filterAllChats(threads, { ...EMPTY_ALL_CHATS_FILTER, ...filter }, { agents, channels }).map((t) => t.id);
+  filterAllChats(threads, { ...EMPTY_ALL_CHATS_FILTER, ...filter }, {
+    agents,
+    channels,
+    scopeOf: (t) => conversationScope(t, { threads, standingDmByAgent: {} }),
+  }).map((t) => t.id);
 
 describe('allChatsFilter (ADR 0023)', () => {
   it('shows everything with no filter', () => {

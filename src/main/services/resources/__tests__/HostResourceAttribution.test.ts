@@ -34,7 +34,7 @@ describe('isAssistantStackContainer', () => {
     expect(
       isAssistantStackContainer(
         { 'com.docker.compose.project': BOUNDARY_ASSISTANT_PROJECT_NAME },
-        'boundary-n8n-postgres',
+        'boundary-twenty-db',
         { localMode: false, assistantRoot: null }
       )
     ).toBe(true);

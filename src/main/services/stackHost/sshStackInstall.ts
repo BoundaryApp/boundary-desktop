@@ -5,7 +5,8 @@ import { remoteCommand, shellQuote, type SshExec } from './sshStackCommands';
 import { isSftpMissing, type SftpOps } from './sshStackFiles';
 import type { StackRelease } from './stackRelease';
 import { isRecord } from '../../../shared/utils/isRecord';
-import { parseJsonObjectLine, str, strings } from './jsonLine';
+import { parseJsonObjectLine, strings } from './jsonLine';
+import { textOr } from '../../../shared/utils/coerce';
 
 const posix = path.posix;
 
@@ -175,24 +176,24 @@ export function parseInstallLine(line: string): InstallLine | null {
       phase: 'done',
       result: {
         version: raw.version,
-        previousVersion: str(raw.previous_version),
+        previousVersion: textOr(raw.previous_version, null),
         fresh: raw.fresh === true,
-        backup: str(raw.backup),
-        needsUser: needsUser.map((n) => ({ id: str(n.id) ?? '', message: str(n.message) ?? '', version: str(n.version) ?? '' })),
-        notices: notices.map((n) => ({ message: str(n.message) ?? '', version: str(n.version) ?? '' })),
+        backup: textOr(raw.backup, null),
+        needsUser: needsUser.map((n) => ({ id: textOr(n.id, ''), message: textOr(n.message, ''), version: textOr(n.version, '') })),
+        notices: notices.map((n) => ({ message: textOr(n.message, ''), version: textOr(n.version, '') })),
       },
     };
   }
   if (raw.phase === 'error') {
-    const reason = str(raw.error) as StackInstallErrorCode | null;
+    const reason = textOr(raw.error, null) as StackInstallErrorCode | null;
     return {
       phase: 'error',
       code: reason && INSTALL_REASONS.has(reason) ? reason : 'command_failed',
-      message: str(raw.message) ?? 'The agent stack install failed.',
-      step: str(raw.step),
+      message: textOr(raw.message, 'The agent stack install failed.'),
+      step: textOr(raw.step, null),
       logTail: strings(raw.logTail),
       rolledBack: raw.rolledBack === true,
-      backup: str(raw.backup),
+      backup: textOr(raw.backup, null),
     };
   }
   return null;
@@ -252,34 +253,47 @@ export const STACK_INSTALL_TIMEOUT_MS = 4 * 60 * 60_000;
 const DEFAULT_TIMEOUT_MS = STACK_INSTALL_TIMEOUT_MS;
 
 /** Removes an install's run folder on the host; a failure leaves it there. */
-const removeRunFolderOn = (exec: SshExec, runFolder: string): Promise<void> =>
-  runOnHost(exec, remoteCommand('/', ['rm', '-rf', runFolder])).then(
+export const removeRunFolder = (connection: Pick<SshConnection, 'exec'>, runFolder: string): Promise<void> =>
+  runOnHost(connection.exec, remoteCommand('/', ['rm', '-rf', runFolder])).then(
     (): void => undefined,
     (): void => undefined
   );
 const DEFAULT_POLL_MS = 2_000;
 
+async function existsOnHost(sftp: SftpOps, file: string): Promise<boolean> {
+  try {
+    await sftp.stat(file);
+    return true;
+  } catch (error) {
+    if (isSftpMissing(error)) return false;
+    throw error;
+  }
+}
+
+/** Whether the run's `install.log` is on the host; other errors are rethrown. */
+export const hasInstallLog = (connection: Pick<SshConnection, 'sftp'>, runFolder: string): Promise<boolean> =>
+  existsOnHost(connection.sftp, posix.join(runFolder, 'install.log'));
+
+/** Whether the run folder is on the host; other errors are rethrown. */
+export const runFolderExists = (connection: Pick<SshConnection, 'sftp'>, runFolder: string): Promise<boolean> =>
+  existsOnHost(connection.sftp, runFolder);
+
+export interface LaunchStackInstallDeps extends Omit<StackInstallDeps, 'onStep' | 'onStarted' | 'timeoutMs' | 'pollMs'> {
+  /** Awaited after the run folder is made and before the upload, so the caller can journal it. */
+  onRunFolder?(runFolder: string): Promise<void>;
+}
+
 /**
- * Installs the stack on a host reached over SSH, or upgrades the install there (remote stack
- * plan, step 4c; CR 0037 R1). Uploads the checked release tarball and its `install.sh` over SFTP
- * into a fresh run folder on the host, starts `install.sh --tarball … --sha256 … --json` there
- * detached from the connection, and follows its output until it ends. `install.sh` checks the
- * checksum again on the host, refuses a downgrade, a checkout and a folder it didn't make, backs
- * up before an upgrade (the backup stays on the host) and rolls the files back when a later step
- * fails.
- *
- * Resolves with the `done` line; its `needsUser` entries are for the user. Rejects with
- * {@link StackInstallError}. The run folder is removed once `install.sh` has ended, and left on
- * the host otherwise, named in the error.
+ * Uploads the checked release and starts `install.sh` detached on the host, without following it.
+ * Rejects with {@link StackInstallError} (`bad_input`, `not_started`); the run folder is removed
+ * when the upload or the launch fails. A signal abort during the upload is the caller's to act on.
  */
-export async function installStackOverSsh(deps: StackInstallDeps): Promise<StackInstallResult> {
+export async function launchStackInstall(deps: LaunchStackInstallDeps): Promise<{ runFolder: string; startedAt: number }> {
   const { connection, stackRoot, hostLabel, release } = deps;
   const { exec, sftp } = connection;
   if (!posix.isAbsolute(stackRoot)) {
     throw new StackInstallError('bad_input', `The stack folder on ${hostLabel} must be an absolute path: ${stackRoot}`);
   }
-  const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const pollMs = deps.pollMs ?? DEFAULT_POLL_MS;
 
   type HostRun = Awaited<ReturnType<typeof runOnHost>>;
   const made = await runOnHost(exec, RUN_FOLDER_COMMAND).catch((error: unknown): HostRun => ({
@@ -292,7 +306,6 @@ export async function installStackOverSsh(deps: StackInstallDeps): Promise<Stack
     throw new StackInstallError('not_started', `Couldn’t make a folder for the install on ${hostLabel}: ${lastLine(made.stderr) || 'mktemp failed'}`);
   }
   const inRun = (name: string) => posix.join(runFolder, name);
-  const removeRunFolder = () => removeRunFolderOn(exec, runFolder);
 
   const tarball = inRun(`${release.name}.tar.gz`);
   const args = [
@@ -309,17 +322,35 @@ export async function installStackOverSsh(deps: StackInstallDeps): Promise<Stack
     ...(deps.setupArgs?.length ? ['--', ...deps.setupArgs] : []),
   ];
   try {
+    await deps.onRunFolder?.(runFolder);
     await sftp.writeFile(tarball, release.tarball, 0o600);
     await sftp.writeFile(inRun('install.sh'), release.installScript, 0o600);
     const launched = await runOnHost(exec, remoteCommand(runFolder, ['sh', '-c', DETACHED_LAUNCHER, 'sh', 'bash', 'install.sh', ...args]));
     if (launched.code !== 0) throw new Error(lastLine(launched.stderr) || `exited with ${launched.code}`);
   } catch (error) {
-    await removeRunFolder();
+    await removeRunFolder(connection, runFolder);
     const message = errorText(error);
     throw new StackInstallError('not_started', `Couldn’t start the agent stack install on ${hostLabel}: ${message}`);
   }
+  return { runFolder, startedAt: Date.now() };
+}
 
-  const startedAt = Date.now();
+/**
+ * Installs the stack on a host reached over SSH, or upgrades the install there (remote stack
+ * plan, step 4c; CR 0037 R1). {@link launchStackInstall} uploads the checked release tarball and
+ * its `install.sh` over SFTP into a fresh run folder and starts `install.sh --tarball … --sha256
+ * … --json` there detached from the connection; {@link followStackInstall} follows its output
+ * until it ends. `install.sh` checks the checksum again on the host, refuses a downgrade, a
+ * checkout and a folder it didn't make, backs up before an upgrade (the backup stays on the host)
+ * and rolls the files back when a later step fails.
+ *
+ * Resolves with the `done` line; its `needsUser` entries are for the user. Rejects with
+ * {@link StackInstallError}. The run folder is removed once `install.sh` has ended, and left on
+ * the host otherwise, named in the error.
+ */
+export async function installStackOverSsh(deps: StackInstallDeps): Promise<StackInstallResult> {
+  const { connection, hostLabel } = deps;
+  const { runFolder, startedAt } = await launchStackInstall(deps);
   deps.onStarted?.({ runFolder, startedAt });
   return followStackInstall({
     connection,
@@ -329,8 +360,8 @@ export async function installStackOverSsh(deps: StackInstallDeps): Promise<Stack
     startedAt,
     signal: deps.signal,
     onStep: deps.onStep,
-    timeoutMs,
-    pollMs,
+    timeoutMs: deps.timeoutMs,
+    pollMs: deps.pollMs,
   });
 }
 
@@ -349,6 +380,8 @@ export interface FollowStackInstallDeps {
   onLines?: (seen: number) => void;
   timeoutMs?: number;
   pollMs?: number;
+  /** When true the run folder is never removed; the caller decides, after journaling the result. */
+  keepRunFolder?: boolean;
 }
 
 /**
@@ -363,7 +396,7 @@ export async function followStackInstall(deps: FollowStackInstallDeps): Promise<
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const pollMs = deps.pollMs ?? DEFAULT_POLL_MS;
   const inRun = (name: string) => posix.join(runFolder, name);
-  const removeRunFolder = () => removeRunFolderOn(exec, runFolder);
+  const cleanUp = () => (deps.keepRunFolder ? Promise.resolve() : removeRunFolder(connection, runFolder));
 
   let seen = deps.seenLines;
   let outcome: InstallLine | null = null;
@@ -424,15 +457,15 @@ export async function followStackInstall(deps: FollowStackInstallDeps): Promise<
 
   const result = outcome as InstallLine | null;
   if (result?.phase === 'done') {
-    await removeRunFolder();
+    await cleanUp();
     return result.result;
   }
   if (result?.phase === 'error') {
-    await removeRunFolder();
+    await cleanUp();
     throw new StackInstallError(result.code, result.message, result);
   }
   const stderr = ((await readOrNull(sftp, inRun('install.err')).catch((): null => null)) ?? '').trim();
-  await removeRunFolder();
+  await cleanUp();
   throw new StackInstallError(
     'no_result',
     `The agent stack install on ${hostLabel} exited with ${exitText?.trim() || 'no status'} without a result${stderr ? `: ${lastLine(stderr)}` : ''}`,

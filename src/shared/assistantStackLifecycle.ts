@@ -3,6 +3,7 @@ import {
   BOUNDARY_CONTAINERS,
   type BoundaryContainerId,
 } from './assistantStackConstants';
+import type { AddonId } from './types/addons';
 import type {
   AssistantStackErrorKind,
   AssistantStackLifecyclePhase,
@@ -11,16 +12,35 @@ import type {
   AssistantStackServicePhase,
   AssistantStackServiceProgress,
 } from './types/assistantStack';
+import { isOneOf } from './utils/isOneOf';
 
 /** A card's state, phase, text and fill, written together so the phase never goes stale. */
 export type ServiceCardStatus = Pick<AssistantStackServiceProgress, 'state' | 'phase' | 'statusText' | 'progress'>;
 
 export type BoundaryAssistantContainerName = BoundaryContainerId;
 
+/** Cards for containers that run only while an add-on is installed, by add-on. */
+const ADDON_ONLY_CONTAINERS: Partial<Record<AddonId, ReadonlySet<string>>> = {
+  // The `automation` profile, which comes from the n8n add-on.
+  n8n: new Set(['boundary-n8n']),
+  // The `rag` profile (see LIGHTRAG_COMPOSE_SERVICES; the MCP sidecar has no card).
+  lightrag: new Set(['boundary-lightrag', 'boundary-lightrag-neo4j']),
+};
+
+/**
+ * One card per container the stack runs with `installedAddons` on, all showing `status`. With
+ * no add-ons it gives the core containers only, which is what a snapshot shows before main has
+ * read which add-ons are installed.
+ */
 export function seedServiceProgress(
+  installedAddons: readonly AddonId[],
   status: ServiceCardStatus = { state: 'pending', phase: 'queued', statusText: 'Queued…', progress: 0.05 }
 ): AssistantStackServiceProgress[] {
-  return BOUNDARY_CONTAINERS.map(({ id, title }) => ({
+  const hidden = new Set<string>();
+  for (const [addon, containers] of Object.entries(ADDON_ONLY_CONTAINERS)) {
+    if (!isOneOf(installedAddons, addon)) for (const id of containers) hidden.add(id);
+  }
+  return BOUNDARY_CONTAINERS.filter(({ id }) => !hidden.has(id)).map(({ id, title }) => ({
     id,
     containerName: id,
     title,
@@ -69,9 +89,8 @@ export function createLifecycleSnapshot(
     message: options?.message,
     error: options?.error,
     ...(options?.errorKind ? { errorKind: options.errorKind } : {}),
-    services:
-      options?.services ??
-      seedServiceProgress(PHASE_DEFAULTS[phase]),
+    // Core cards only: main passes its own cards once it knows which add-ons are installed.
+    services: options?.services ?? seedServiceProgress([], PHASE_DEFAULTS[phase]),
   };
 }
 

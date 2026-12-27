@@ -17,7 +17,7 @@ describe('app default fallbacks', () => {
   beforeEach(async () => {
     await clearOpenAiConfig();
     // clearOpenAiConfig keeps the fallback list; each test starts from none.
-    restoreAppInferenceChoice({ appDefault: null, shared: null, fallbacks: [] });
+    restoreAppInferenceChoice({ appDefault: null, appDefaultModel: null, shared: null, fallbacks: [] });
     await saveLocalLlmEndpoint({
       runtime: 'ollama',
       endpointUrl: 'http://127.0.0.1:11434/v1/',

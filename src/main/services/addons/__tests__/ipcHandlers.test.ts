@@ -5,7 +5,9 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddonInstallSnapshot } from '../../../../shared/types/addons';
 import { ACTUAL_ENTRY, BITWARDEN_ENTRY, EMAIL_ENTRY, TWENTY_ENTRY, VIKUNJA_ENTRY } from '../addonCatalog';
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
+import { hostOf, resetRunHostsForTests, runViews } from '../../runs/runHosts';
 import { captureIpcHandlers } from '../../__tests__/captureIpcHandlers';
+import { THIS_HOST } from '../../../thisHost';
 
 const h = vi.hoisted(() => ({
   files: null as unknown,
@@ -34,6 +36,12 @@ const h = vi.hoisted(() => ({
     await reload();
   }),
   exclusive: vi.fn(<T,>(work: () => Promise<T>) => work()),
+  runViews: [] as unknown[],
+  stopRun: vi.fn((_runId: string): void => undefined),
+  retryRun: vi.fn(async (_runId: string) => undefined),
+  giveUpRun: vi.fn(async (_runId: string) => undefined),
+  /** What registerAddonHandlers did, in order, before clearAllMocks runs. */
+  registered: [] as string[],
   open: vi.fn(async (_url: string) => undefined),
   link: vi.fn(async (_deps: unknown) => ({ url: 'http://localhost:3000/verify?loginToken=TOK', signedIn: true }) as { url: string; signedIn: boolean; warning?: string }),
   copy: vi.fn((_deps: unknown) => true),
@@ -62,7 +70,21 @@ const h = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('../addonInstaller', () => ({ getAddonInstaller: () => h.installer }));
+vi.mock('../addonRouter', () => ({
+  getAddonInstaller: () => {
+    h.registered.push('installers');
+    return h.installer;
+  },
+}));
+vi.mock('../addonRuns', () => ({
+  getAddonRuns: () => ({
+    open: (): void => void h.registered.push('runs open'),
+    progress: () => ({ list: () => h.runViews, view: (id: string) => (h.runViews as Array<{ runId: string }>).find((v) => v.runId === id) ?? null, subscribe: () => (): void => undefined }),
+    stopRun: h.stopRun,
+    retryRun: h.retryRun,
+    giveUpRun: h.giveUpRun,
+  }),
+}));
 vi.mock('../addonLock', () => ({
   runExclusive: (work: () => Promise<unknown>) => h.exclusive(work),
 }));
@@ -75,7 +97,6 @@ vi.mock('electron', async (importOriginal) => ({
 }));
 vi.mock('../twentySignIn', () => ({
   twentyLoginLink: (deps: unknown) => h.link(deps),
-  twentyPort: async () => 3456,
   copyOwnerPassword: (deps: unknown) => h.copy(deps),
 }));
 vi.mock('../../stackHost/activeStack', async () => {
@@ -108,6 +129,23 @@ vi.mock('../addonCatalog', async (importOriginal) => ({
   availableAddons: (...a: unknown[]) => h.available(...a),
 }));
 vi.mock('../addonHostFacts', () => ({ readAddonHostFacts: h.readFacts }));
+// For the test that runs the real readAddonHostFacts: no engine, disk or port probes.
+vi.mock('../../stackHost/capabilities', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../stackHost/capabilities')>()),
+  hasStackCapability: () => true,
+}));
+vi.mock('../../containerRuntime/resolveContainerRuntime', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../containerRuntime/resolveContainerRuntime')>()),
+  getContainerRuntime: async () => {
+    throw new Error('no engine in tests');
+  },
+}));
+vi.mock('../../resources/HostResourceAttribution', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../resources/HostResourceAttribution')>()),
+  sampleStackContainersMemoryBytes: async () => 0,
+}));
+vi.mock('../../userDataVolume', () => ({ userDataVolumeStats: async () => ({ bavail: 0, bsize: 0 }) }));
+vi.mock('../../../portInUse', () => ({ portInUse: async () => false }));
 vi.mock('../../assistant/AssistantStackService', () => ({
   getAssistantStackAccess: () => ({ compose: h.ps }),
   getLocalStackPaths: () => ({ root: '/stack', dataRoot: '/stack/data' }),
@@ -154,9 +192,13 @@ const readFacts = async (_entry: unknown, _deps: unknown, options?: { leftover?:
 let onChange: (s: unknown) => void;
 let onEmailChange: (o: unknown) => void;
 
+/** What the first registerAddonHandlers did, before a test registers again. */
+let firstRegistration: string[] = [];
+
 beforeAll(async () => {
   const { registerAddonHandlers } = await import('../ipcHandlers');
   registerAddonHandlers();
+  firstRegistration = [...h.registered];
   onChange = h.installer.onChange.mock.calls[0]![0];
   onEmailChange = h.email.onChange.mock.calls[0]![0];
 });
@@ -172,7 +214,28 @@ beforeEach(() => {
   h.ps.mockResolvedValue({ stdout: '', stderr: '' });
 });
 
+describe('run host', () => {
+  it('registers the add-on host with the runs registry', async () => {
+    h.runViews = [{ runId: 'r1', createdAt: 1 }];
+    expect(runViews()).toEqual([{ runId: 'r1', createdAt: 1 }]);
+    expect(hostOf('r1')).not.toBeNull();
+  });
+});
+
 describe('addon handlers', () => {
+  it('opens the add-on run journal once the installers have registered their runners', () => {
+    expect(firstRegistration).toEqual(['installers', 'runs open']);
+  });
+
+  it('leaves the run journal closed when told this is not the primary instance', async () => {
+    h.registered.length = 0;
+    // Registering again adds a second run host; keep one, as the other tests expect.
+    resetRunHostsForTests();
+    const { registerAddonHandlers } = await import('../ipcHandlers');
+    registerAddonHandlers({ openRuns: false });
+    expect(h.registered).not.toContain('runs open');
+  });
+
   it('lists nothing for a stack without add-ons', async () => {
     expect(await call('addons:list')).toEqual([]);
   });
@@ -272,6 +335,21 @@ describe('addon handlers', () => {
     expect(listing.canRemoveData).toBe(true);
     expect(listing.leftover).toBe(false);
     expect(listing.stopped).toBe(true);
+  });
+
+  it('reads the installed add-ons once per listing, and counts their reservations from that read', async () => {
+    // Each scan of the installed add-ons reads the store once. Before, every entry's fit check
+    // scanned twice more: for its installed flag and for engine reservations.
+    const actual = await vi.importActual<typeof import('../addonHostFacts')>('../addonHostFacts');
+    h.readFacts.mockImplementation(actual.readAddonHostFacts);
+    h.available.mockReturnValue([TWENTY_ENTRY, ACTUAL_ENTRY, VIKUNJA_ENTRY]);
+    h.installed.mockReturnValue(['twenty']);
+    const listings = (await call('addons:list')) as Array<{ entry: { id: string }; facts: { reservedMiB?: number } }>;
+    expect(h.installed).toHaveBeenCalledTimes(1);
+    const actualListing = listings.find((l) => l.entry.id === 'actual')!;
+    expect(actualListing.facts.reservedMiB).toBe(TWENTY_ENTRY.reserveMiB);
+    // Twenty's own reservation isn't counted against itself.
+    expect(listings.find((l) => l.entry.id === 'twenty')!.facts.reservedMiB).toBe(0);
   });
 
   it('lists an installed add-on with a running server as not stopped', async () => {
@@ -574,7 +652,7 @@ describe('addon handlers', () => {
     const input = { slug: 'main', url: 'https://x', keyRw: 'a', keyRo: '', access: 'write', replace: true };
     expect(await call('addons:twenty-connect', input)).toEqual({
       success: false,
-      error: 'crm-main is this Mac’s Twenty. Pick another name.',
+      error: `crm-main is ${THIS_HOST}’s Twenty. Pick another name.`,
     });
     expect(h.twenty.connect).not.toHaveBeenCalled();
   });
@@ -609,8 +687,10 @@ describe('addon handlers', () => {
     expect(h.accessChanged).not.toHaveBeenCalled();
   });
 
-  it('opens Twenty at the login link without returning it', async () => {
+  it('opens Twenty at the login link without returning it, on the port the stack .env sets', async () => {
+    h.files = createFakeStackFiles({ 'stack:.env': 'TWENTY_PORT=3456\n' });
     const result = await call('addons:twenty-open');
+    h.files = null;
     expect(result).toEqual({ success: true });
     expect(h.link).toHaveBeenCalledWith({ runCrm: expect.any(Function), port: 3456, endpoints: expect.anything(), files: expect.anything() });
     expect(h.open).toHaveBeenCalledWith('http://localhost:3000/verify?loginToken=TOK');
@@ -681,6 +761,13 @@ describe('addon handlers', () => {
     expect(await call('addons:vikunja-copy-password')).toEqual({
       success: false,
       error: 'This stack has no saved Todo lists login. Turn Todo lists on first.',
+    });
+  });
+
+  it('refuses to copy a LightRAG password when the stack has none', async () => {
+    expect(await call('addons:lightrag-copy-password')).toEqual({
+      success: false,
+      error: 'This stack has no LightRAG WebUI password. Update the agent stack, then try again.',
     });
   });
 

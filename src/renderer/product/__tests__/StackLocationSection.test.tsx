@@ -11,6 +11,7 @@ import type {
 } from '../../../shared/types/stackLocation';
 import type { RunningWorkItem } from '../../../shared/types/updates';
 import { stubElectronAPI } from '../../__tests__/electronApiFake';
+import { loadOn } from '../../__tests__/loadOn';
 import { SWITCH_NOTE, StackLocationSection } from '../StackLocationSection';
 
 const location: SshStackHostLocation = {
@@ -30,8 +31,8 @@ const getState = vi.fn<() => Promise<StackLocationState>>();
 const check = vi.fn<(p: { draft: unknown; confirmedFingerprint?: string }) => Promise<StackLocationCheck>>();
 const startInstall = vi.fn();
 const stopInstall = vi.fn();
-const followInstall = vi.fn();
-const forgetInstall = vi.fn();
+const giveUpInstall = vi.fn();
+const retryInstall = vi.fn();
 const switchTo = vi.fn();
 const pickKeyFile = vi.fn<() => Promise<string | null>>();
 const linkKey = vi.fn<() => Promise<StackLinkKeyResult>>();
@@ -43,8 +44,8 @@ stubElectronAPI({
     check: (p: { draft: unknown; confirmedFingerprint?: string }) => check(p),
     startInstall: (p: unknown) => startInstall(p),
     stopInstall: () => stopInstall(),
-    followInstall: () => followInstall(),
-    forgetInstall: () => forgetInstall(),
+    giveUpInstall: () => giveUpInstall(),
+    retryInstall: () => retryInstall(),
     switch: (l: unknown) => switchTo(l),
     pickKeyFile: () => pickKeyFile(),
     linkKey: () => linkKey(),
@@ -66,8 +67,8 @@ beforeEach(() => {
   check.mockReset();
   startInstall.mockReset().mockResolvedValue({ success: true, job: runningJob() });
   stopInstall.mockReset().mockResolvedValue(true);
-  followInstall.mockReset().mockResolvedValue({ success: true, job: runningJob() });
-  forgetInstall.mockReset().mockResolvedValue(true);
+  giveUpInstall.mockReset().mockResolvedValue(true);
+  retryInstall.mockReset().mockResolvedValue(true);
   switchTo.mockReset().mockResolvedValue({ success: true });
   pickKeyFile.mockReset();
   linkKey.mockReset().mockResolvedValue({ success: true, publicKey: 'ab'.repeat(32), allowCommand: 'make allow-key KEY=' + 'ab'.repeat(32) });
@@ -77,7 +78,6 @@ beforeEach(() => {
 function runningJob(change: Partial<StackInstallJobState> = {}): StackInstallJobState {
   return {
     key: JSON.stringify(location),
-    hostLabel: 'sam@homeserver.local',
     host: 'homeserver.local',
     kind: 'upgrade',
     version: 'v0.3.17',
@@ -110,8 +110,15 @@ describe('StackLocationSection', () => {
   it('shows this computer running, and the form with the note when another computer is picked', async () => {
     await openForm();
     expect(screen.getByText(SWITCH_NOTE)).toBeTruthy();
-    expect(SWITCH_NOTE).toContain('Shared folders, coding folders, calendars on this Mac and the agent browser don’t work');
     expect((screen.getByLabelText('Port') as HTMLInputElement).value).toBe('22');
+  });
+
+  it.each([
+    ['mac', 'Shared folders, coding folders, calendars on this Mac and the agent browser don’t work'],
+    ['windows', 'Shared folders, coding folders and the agent browser don’t work'],
+  ] as const)('names what a remote stack can’t do on %s', async (os, features) => {
+    const section = await loadOn(os, () => import('../StackLocationSection'));
+    expect(section.SWITCH_NOTE).toContain(features);
   });
 
   it('confirms an offered host key and checks again with it', async () => {
@@ -217,6 +224,103 @@ describe('StackLocationSection', () => {
     expect(screen.getByText('/tmp/run')).toBeTruthy();
   });
 
+  it('shows the reconnect attempt and Give up while waiting for the connection', async () => {
+    getState.mockResolvedValue({
+      ...localState,
+      job: runningJob({ waiting: 'connection', reconnecting: { since: 1, attempts: 2 } }),
+    });
+    render(<StackLocationSection />);
+    expect(await screen.findByText('Reconnecting to homeserver.local (attempt 3)…')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Give up' }));
+    expect(giveUpInstall).toHaveBeenCalled();
+  });
+
+  it('offers Give up without a reconnecting line on the first connect', async () => {
+    getState.mockResolvedValue({ ...localState, job: runningJob({ waiting: 'connection' }) });
+    render(<StackLocationSection />);
+    expect(await screen.findByRole('button', { name: 'Give up' })).toBeTruthy();
+    expect(screen.queryByText(/Reconnecting to/)).toBeNull();
+  });
+
+  it('offers no Give up while the run just runs', async () => {
+    getState.mockResolvedValue({ ...localState, job: runningJob() });
+    render(<StackLocationSection />);
+    await screen.findByText('Upgrading the stack on homeserver.local');
+    expect(screen.queryByRole('button', { name: 'Give up' })).toBeNull();
+  });
+
+  it('shows a running step’s detail under its row', async () => {
+    getState.mockResolvedValue({
+      ...localState,
+      job: runningJob({
+        steps: [{ id: 'backup', label: 'Back up', status: 'running', detail: 'Copying the database' }],
+      }),
+    });
+    render(<StackLocationSection />);
+    expect(await screen.findByText('Copying the database')).toBeTruthy();
+  });
+
+  it('offers Try again and Give up on a failure that waits for an answer', async () => {
+    getState.mockResolvedValue({
+      ...localState,
+      job: runningJob({
+        phase: 'failed',
+        waiting: 'answer',
+        error: { code: 'connection_lost', message: 'Lost the connection', step: null, logTail: [], rolledBack: false, backup: null, runFolder: null },
+      }),
+    });
+    render(<StackLocationSection />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(retryInstall).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Give up' }));
+    expect(giveUpInstall).toHaveBeenCalled();
+  });
+
+  it('keeps a job that waits for an answer when a check runs', async () => {
+    getState.mockResolvedValue({
+      ...localState,
+      job: runningJob({
+        phase: 'failed',
+        waiting: 'answer',
+        error: { code: 'connection_lost', message: 'Lost the connection', step: null, logTail: [], rolledBack: false, backup: null, runFolder: null },
+      }),
+    });
+    render(<StackLocationSection />);
+    await screen.findByRole('button', { name: 'Try again' });
+    fireEvent.click(screen.getByRole('radio', { name: /Another computer/ }));
+    fireEvent.change(screen.getByLabelText('Host'), { target: { value: 'homeserver.local' } });
+    fireEvent.change(screen.getByLabelText('User'), { target: { value: 'sam' } });
+    fireEvent.change(screen.getByLabelText('Stack folder on that computer'), { target: { value: '/home/sam/agent-stack' } });
+    check.mockResolvedValueOnce({ kind: 'not_answering', label: 'x', host: 'x' } as StackLocationCheck);
+    fireEvent.click(screen.getByRole('button', { name: 'Check connection' }));
+    await waitFor(() => expect(check).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Give up' })).toBeTruthy();
+  });
+
+  it('offers neither on a plain failure', async () => {
+    getState.mockResolvedValue({
+      ...localState,
+      job: runningJob({
+        phase: 'failed',
+        error: { code: 'x', message: 'boom', step: null, logTail: [], rolledBack: false, backup: null, runFolder: null },
+      }),
+    });
+    render(<StackLocationSection />);
+    await screen.findByText('boom');
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Give up' })).toBeNull();
+  });
+
+  it('shows the result note on a done run', async () => {
+    getState.mockResolvedValue({
+      ...localState,
+      job: runningJob({ phase: 'done', result: { version: 'v0.3.17', needsUser: [], notices: [], note: 'Finished, but its report is gone.' } }),
+    });
+    render(<StackLocationSection />);
+    expect(await screen.findByText('Finished, but its report is gone.')).toBeTruthy();
+  });
+
   it('shows a running job read on mount, with its waiting steps', async () => {
     getState.mockResolvedValue({
       ...localState,
@@ -232,31 +336,6 @@ describe('StackLocationSection', () => {
     expect(await screen.findByText('Upgrading the stack on homeserver.local')).toBeTruthy();
     const looks = [...container.querySelectorAll('[data-look]')].map((row) => row.getAttribute('data-look'));
     expect(looks).toEqual(['done', 'run', 'pending']);
-  });
-
-  it('offers to follow an install that was running when Boundary closed', async () => {
-    getState.mockResolvedValue({ ...localState, job: runningJob({ phase: 'interrupted', steps: [] }) });
-    render(<StackLocationSection />);
-    expect(await screen.findByText('An install was running on homeserver.local when Boundary closed')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Follow it' }));
-    await waitFor(() => expect(followInstall).toHaveBeenCalledTimes(1));
-    expect(await screen.findByText('Upgrading the stack on homeserver.local')).toBeTruthy();
-  });
-
-  it('forgets an install that was running when Boundary closed', async () => {
-    getState.mockResolvedValue({ ...localState, job: runningJob({ phase: 'interrupted', steps: [] }) });
-    render(<StackLocationSection />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Forget it' }));
-    await waitFor(() => expect(forgetInstall).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.queryByText('An install was running on homeserver.local when Boundary closed')).toBeNull());
-  });
-
-  it('shows why following a stored install didn’t start', async () => {
-    getState.mockResolvedValue({ ...localState, job: runningJob({ phase: 'interrupted', steps: [] }) });
-    followInstall.mockResolvedValue({ success: false, error: 'An install is already running on sam@other.local.' });
-    render(<StackLocationSection />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Follow it' }));
-    expect(await screen.findByText('An install is already running on sam@other.local.')).toBeTruthy();
   });
 
   it('restores the form from a job read on mount and checks it when the job finishes', async () => {
@@ -326,7 +405,6 @@ describe('StackLocationSection', () => {
       reason: 'host_failed',
       label: 'sam@homeserver.local',
       message: 'The container engine on sam@homeserver.local isn’t running, so the agent stack at sam@homeserver.local:/s is stopped. Start Docker or Podman there and connect again.',
-      hostError: 'engine_down',
     });
     expect(await screen.findByText('The agent stack on sam@homeserver.local didn’t open')).toBeTruthy();
     expect(screen.getByText(/Start Docker or Podman there/)).toBeTruthy();

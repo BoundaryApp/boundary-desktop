@@ -8,6 +8,7 @@ import {
   type BitwardenAccount,
   type BitwardenRequest,
 } from '../../../shared/types/addons';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { AddonPageColumns, AddonPageTop, AddonSwitchPanel, ConfirmSheet, RemoveDataSheet } from './AddonDetailParts';
 import { addonPageState, callIpc, switchAddon, useAddonActions, useRefreshOnOpen } from './addonPageActions';
 import { Panel } from './AddonPanel';
@@ -32,6 +33,7 @@ import {
   useAddonInstall,
   useAddonListing,
 } from './useAddons';
+import { THIS_HOST } from '../thisHost';
 
 // Bitwarden's page (spec decisions 26–32): one row per account from `vault.sh status`, the
 // agent's pending requests from `requests --json` with Check now, and the logins it handed back
@@ -249,7 +251,7 @@ export const BitwardenDetail: React.FC<{
       >
 
           {requests.length ? (
-            <Panel title="The agent is asking for logins" lead="Bitwarden decides: Boundary never says whether a matching login exists.">
+            <Panel title="The agent is asking for logins" lead={`Bitwarden decides: ${APP_NAME} never says whether a matching login exists.`}>
               <ul className="flex flex-col">
                 {requests.map((r) => (
                   <RequestRow key={r.requestId} request={r} folderOf={folderOf} />
@@ -312,7 +314,7 @@ export const BitwardenDetail: React.FC<{
           {on || accounts.length ? (
             <AddonSwitchPanel
               listing={listing}
-              title="Bitwarden on this Mac"
+              title={`Bitwarden on ${THIS_HOST}`}
               lead={
                 on
                   ? 'Turning it off stops the broker. Accounts stay connected and work again when you turn it on. Chats you start afterwards don’t get the logins.'

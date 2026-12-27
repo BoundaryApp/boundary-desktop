@@ -3,6 +3,7 @@
  * service another member shares, such as their Twenty. A protocol of its own beside `inference`,
  * so peers on builds without it turn the channel down and nothing else changes for them.
  */
+import { shortKey } from '../shared';
 import { isId, isString, linkHeaders, type GatewayLink, type LinkSpec } from './gatewayLink';
 import type { ServiceRequest } from './serviceGateway';
 
@@ -34,7 +35,7 @@ export const SERVICE_LINK: LinkSpec<ServiceRequest> = {
   },
   events: { link: 'service-link', call: 'service-call' },
   describe: (request) => ({
-    circle: request.circle.slice(0, 8),
+    circle: shortKey(request.circle),
     service: request.service,
     level: request.level,
     method: request.method,

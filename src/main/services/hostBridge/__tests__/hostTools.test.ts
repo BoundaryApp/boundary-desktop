@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalOutcome } from '../approvals';
-import { executeHostTool, hostRunResultText, notificationFailureMessage, type HostToolDeps } from '../hostTools';
-import { HOST_TOOLS } from '../toolCatalog';
+import { CANCELLED_AT_PASSWORD_TEXT, executeHostTool, hostRunResultText, notificationFailureMessage, type HostToolDeps } from '../hostTools';
+import { HOST_TOOLS, hostRunSystemSentence } from '../toolCatalog';
+import { ELEVATED_RUNS_CHECKED, type SystemRun } from '../hostRunSystem';
 import type { HostRunResult } from '../hostRunner';
 import type { Prediction } from '../hostRunPredict';
+import type { SystemRunResult } from '../hostRunSystemRunner';
 
 const NOW = Date.parse('2026-10-08T12:00:00Z');
 
@@ -22,7 +24,7 @@ function deps(overrides: Partial<HostToolDeps> & { outcome?: ApprovalOutcome; gr
     writeClipboard: vi.fn(),
     pickFiles: vi.fn(async () => ['/Users/me/data/report.csv']),
     chooseSavePath: vi.fn(async () => '/Users/me/Downloads/notes.md'),
-    watchTurnStop: () => ({ stopped: () => false, end: () => undefined }),
+    watchTurnStop: () => ({ stopped: () => false, onStop: () => () => undefined, end: () => undefined }),
     fileSize: vi.fn(async () => 12),
     readFile: vi.fn(async () => Buffer.from('a,b\n1,2\n')),
     writeFile: vi.fn(async () => undefined),
@@ -38,6 +40,8 @@ function deps(overrides: Partial<HostToolDeps> & { outcome?: ApprovalOutcome; gr
       refusal: vi.fn(() => null),
       home: () => '/Users/me',
       isFolder: vi.fn(async () => true),
+      realCwd: vi.fn(async (c: string): Promise<string | null> => c),
+      denyPaths: vi.fn(() => ['/deny']),
       predict: vi.fn(async (): Promise<Prediction> => ({ kind: 'read' })),
       run: vi.fn(async () => ({
         exitCode: 0,
@@ -48,6 +52,28 @@ function deps(overrides: Partial<HostToolDeps> & { outcome?: ApprovalOutcome; gr
         helper: null,
         durationMs: 12,
       })),
+      platform: 'darwin',
+      classifySystem: vi.fn(async (): Promise<SystemRun | null> => null),
+      runSystem: vi.fn(async () => ({
+        exitCode: 0,
+        stdout: 'ok\n',
+        stderr: '',
+        truncated: false,
+        timedOut: false,
+        helper: null,
+        durationMs: 5,
+        auth: 'ran' as const,
+        elevated: false,
+      })),
+      elevatedRuns: false,
+      consequenceDeps: () => ({
+        home: '/Users/me',
+        size: async () => 3,
+        volumeOf: async (p: string) =>
+          p.startsWith('/Volumes/home')
+            ? { mountPoint: '/Volumes/home', fsType: 'smbfs', network: true, dev: 2 }
+            : { mountPoint: '/', fsType: 'apfs', network: false, dev: 1 },
+      }),
     },
     changes: {
       available: vi.fn(() => true),
@@ -66,6 +92,23 @@ function deps(overrides: Partial<HostToolDeps> & { outcome?: ApprovalOutcome; gr
 }
 
 const textOf = (result: { content: Array<{ text: string }> }) => result.content[0].text;
+
+describe('host_run description', () => {
+  it('names sudo as handed back until the root runs are checked, and as running after the dialog once they are', () => {
+    const off = hostRunSystemSentence(false);
+    expect(off).toMatch(/`launchctl`, `diskutil`, `tmutil`, `defaults` and `tccutil` show the user a card and run once/);
+    expect(off).toMatch(/`sudo`, AppleScript.*handed back/);
+    expect(off).not.toMatch(/password/);
+    const on = hostRunSystemSentence(true);
+    expect(on).toMatch(/`sudo`, `launchctl`.*run once they agree; `sudo` also asks for their password/);
+    expect(on).toMatch(/AppleScript, Shortcuts and `security` are handed back/);
+  });
+
+  it('the catalog uses the sentence for the current flag', () => {
+    const description = HOST_TOOLS.find((t) => t.name === 'host_run')!.description;
+    expect(description).toContain(hostRunSystemSentence(ELEVATED_RUNS_CHECKED));
+  });
+});
 
 describe('executeHostTool', () => {
   it('has a handler for every tool in the catalog, and only those', async () => {
@@ -558,7 +601,7 @@ describe('host_run', () => {
     const d = deps();
     const reply = await executeHostTool('host_run', { command: '  df -h ' }, d);
     expect(d.requestApproval).not.toHaveBeenCalled();
-    expect(d.hostRun.run).toHaveBeenCalledWith({ command: 'df -h', cwd: '/Users/me', timeoutMs: 60_000 });
+    expect(d.hostRun.run).toHaveBeenCalledWith({ command: 'df -h', cwd: '/Users/me', timeoutMs: 60_000 }, ['/deny']);
     expect(textOf(reply)).toBe('exit 0\n--- stdout ---\nout\n');
     expect(reply.isError).toBeUndefined();
     expect(d.audit).toHaveBeenCalledWith({
@@ -573,7 +616,7 @@ describe('host_run', () => {
   it('passes cwd and timeout through', async () => {
     const d = deps();
     await executeHostTool('host_run', { command: 'ls', cwd: '/Volumes/home', timeout_s: 5 }, d);
-    expect(d.hostRun.run).toHaveBeenCalledWith({ command: 'ls', cwd: '/Volumes/home', timeoutMs: 5000 });
+    expect(d.hostRun.run).toHaveBeenCalledWith({ command: 'ls', cwd: '/Volumes/home', timeoutMs: 5000 }, ['/deny']);
   });
 
   it.each([
@@ -660,7 +703,7 @@ describe('host_run', () => {
       const d = changeDeps();
       const reply = await executeHostTool('host_run', { command: 'echo x > a.txt' }, d);
       expect(textOf(reply)).toBe('exit 0\nKept originals: 1 file. The user can undo this change.\n--- stdout ---\nout\n');
-      expect(d.hostRun.predict).toHaveBeenCalledWith('echo x > a.txt', '/Users/me');
+      expect(d.hostRun.predict).toHaveBeenCalledWith('echo x > a.txt', '/Users/me', ['/deny']);
       expect(d.changes.restore.keep).toHaveBeenCalledWith('id1', writes);
       expect(d.changes.claim).toHaveBeenCalledWith({ command: 'echo x > a.txt', cwd: '/Users/me' }, NOW);
       expect(d.changes.begin).toHaveBeenCalledWith({
@@ -678,7 +721,7 @@ describe('host_run', () => {
         cwd: '/Users/me',
         timeoutMs: 60_000,
         writes,
-      });
+      }, ['/deny']);
       const keepAt = order(d.changes.restore.keep);
       expect(keepAt).toBeLessThan(order(d.changes.begin));
       expect(order(d.changes.begin)).toBeLessThan(order(d.hostRun.run));
@@ -743,55 +786,187 @@ describe('host_run', () => {
       expect(textOf(reply)).toContain("(it deletes or renames in a folder, which the Linux sandbox can't limit to the files named)");
       expect(textOf(reply)).toContain('cat "$TMPDIR/f" > f');
       expect(textOf(reply)).toMatch(/Otherwise give the user the exact command and say what it will do\.$/);
-      expect(d.hostRun.unlimitableWrite).toHaveBeenCalledWith(writes);
+      expect(d.hostRun.unlimitableWrite).toHaveBeenCalledWith(writes, ['/deny']);
       expect(d.changes.restore.keep).not.toHaveBeenCalled();
       expect(d.hostRun.run).not.toHaveBeenCalled();
       expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ tool: 'host_run', decision: 'denied', class: 'lasting' }));
+    });
+
+    it('works out the deny list once and gives the same one to the predictor, the Linux planner and the run', async () => {
+      const d = changeDeps();
+      const list = ['/Users/me/Library/Safari'];
+      d.hostRun.denyPaths = vi.fn(() => list);
+      d.hostRun.unlimitableWrite = vi.fn(async () => null);
+      await executeHostTool('host_run', { command: 'echo x > a.txt' }, d);
+      expect(d.hostRun.denyPaths).toHaveBeenCalledTimes(1);
+      expect((d.hostRun.predict as ReturnType<typeof vi.fn>).mock.calls[0][2]).toBe(list);
+      expect((d.hostRun.unlimitableWrite as ReturnType<typeof vi.fn>).mock.calls[0][1]).toBe(list);
+      expect((d.hostRun.run as ReturnType<typeof vi.fn>).mock.calls[0][1]).toBe(list);
     });
 
     it('runs a change on Linux when every write can be limited', async () => {
       const d = changeDeps();
       d.hostRun.unlimitableWrite = vi.fn(async () => null);
       await executeHostTool('host_run', { command: 'echo x > a.txt' }, d);
-      expect(d.hostRun.run).toHaveBeenCalledWith(expect.objectContaining({ writes }));
+      expect(d.hostRun.run).toHaveBeenCalledWith(expect.objectContaining({ writes }), ['/deny']);
     });
 
-    it.each([
-      ['network-volume', 'files on a network volume'],
-      ['over-copy-cap', 'more than 1 GB to keep'],
-      ['restore-full', 'the restore area is full'],
-      ['startup-item', 'a shell start-up file, launch agent or login item'],
-      ['other-user', 'it runs as another user'],
-      ['denied-path', "a path the agent can't reach"],
-    ] as const)('refuses a lasting prediction (%s) without running or keeping anything', async (reason, wording) => {
+    it('still refuses a denied path without a card', async () => {
       const d = deps();
-      d.hostRun.predict = vi.fn(async (): Promise<Prediction> => ({ kind: 'lasting', reason }));
+      d.hostRun.predict = vi.fn(async (): Promise<Prediction> => ({ kind: 'lasting', reason: 'denied-path' }));
       const reply = await executeHostTool('host_run', { command: 'x' }, d);
       expect(reply.isError).toBe(true);
-      expect(textOf(reply)).toMatch(/^This change can't be undone \(/);
-      expect(textOf(reply)).toContain(`(${wording}), so `);
-      expect(textOf(reply)).toMatch(/didn't run it\. Give the user the exact command and say what it will do\.$/);
+      expect(textOf(reply)).toContain("(a path the agent can't reach), so ");
+      expect(d.requestApproval).not.toHaveBeenCalled();
       expect(d.hostRun.run).not.toHaveBeenCalled();
-      expect(d.changes.restore.keep).not.toHaveBeenCalled();
-      expect(d.changes.begin).not.toHaveBeenCalled();
       expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ tool: 'host_run', decision: 'denied', class: 'lasting' }));
     });
 
-    it.each([
-      ['network-volume', 'files on a network volume'],
-      ['over-copy-cap', 'more than 1 GB to keep'],
-      ['restore-full', 'the restore area is full'],
-      ['original-unreadable', "an original"],
-    ] as const)('refuses with the same text when keeping fails (%s)', async (reason, wording) => {
-      const d = changeDeps();
-      d.changes.restore.keep = vi.fn(async () => ({ ok: false as const, reason }));
-      const reply = await executeHostTool('host_run', { command: 'echo x > a.txt' }, d);
-      expect(reply.isError).toBe(true);
-      expect(textOf(reply)).toContain(`(${wording}`);
-      expect(textOf(reply)).toMatch(/Give the user the exact command and say what it will do\.$/);
-      expect(d.hostRun.run).not.toHaveBeenCalled();
-      expect(d.changes.begin).not.toHaveBeenCalled();
-      expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ class: 'lasting' }));
+    describe('consequence cards', () => {
+      const shareWrites = [{ path: '/Volumes/home/a.docx', op: 'delete' as const }];
+      const shareChange = [{ path: '/Volumes/home/a.docx', op: 'modify' as const }];
+      const networkDeps = (w: typeof shareWrites | typeof shareChange = shareWrites, over: Parameters<typeof deps>[0] = {}) => {
+        const d = deps(over);
+        d.hostRun.predict = vi.fn(async (): Promise<Prediction> => ({ kind: 'change', writes: w }));
+        d.changes.restore.keep = vi.fn(async () => ({ ok: false as const, reason: 'network-volume' as const }));
+        return d;
+      };
+      const request = (d: HostToolDeps) => (d.requestApproval as ReturnType<typeof vi.fn>).mock.calls[0][0];
+
+      it('network delete asks with the card and runs with predicted writes on allow', async () => {
+        const d = networkDeps();
+        const reply = await executeHostTool('host_run', { command: 'rm /Volumes/home/a.docx' }, d);
+        expect(request(d)).toMatchObject({
+          capability: 'host_lasting',
+          title: 'Delete 1 file on "home"',
+          detail: 'rm /Volumes/home/a.docx',
+          alwaysDescription: 'Don\'t ask again for deletes on "home"',
+          consequence: { loss: "Network shares have no Trash. These files can't be recovered after this.", more: 0 },
+        });
+        expect(d.hostRun.run).toHaveBeenCalledWith({ command: 'rm /Volumes/home/a.docx', cwd: '/Users/me', timeoutMs: 60_000, writes: shareWrites }, ['/deny']);
+        expect(d.changes.restore.keep).toHaveBeenCalledTimes(1);
+        expect(d.changes.begin).not.toHaveBeenCalled();
+        expect(textOf(reply)).toBe('exit 0\n--- stdout ---\nout\n');
+        expect(d.audit).toHaveBeenCalledWith(
+          expect.objectContaining({ tool: 'host_run', decision: 'allowed', class: 'lasting', paths: ['/Volumes/home/a.docx'], pathCount: 1 })
+        );
+      });
+
+      it('the card expires early enough for the run to finish inside the bridge call', async () => {
+        const d = networkDeps();
+        await executeHostTool('host_run', { command: 'rm /Volumes/home/a.docx' }, d);
+        // 145 s budget under the bridge's 150 s, less the 60 s run.
+        expect((d.requestApproval as ReturnType<typeof vi.fn>).mock.calls[0][1]).toBe(85_000);
+      });
+
+      it('a long run still gets a card of at least 30 s, and the run gets what is left of the call', async () => {
+        let clock = NOW;
+        const d = networkDeps();
+        d.now = () => clock;
+        d.requestApproval = vi.fn(async () => {
+          clock += 40_000;
+          return 'allow' as const;
+        });
+        await executeHostTool('host_run', { command: 'rm /Volumes/home/a.docx', timeout_s: 300 }, d);
+        expect((d.requestApproval as ReturnType<typeof vi.fn>).mock.calls[0][1]).toBe(30_000);
+        expect(d.hostRun.run).toHaveBeenCalledWith(expect.objectContaining({ timeoutMs: 105_000 }), ['/deny']);
+      });
+
+      it('always saves the grant and the next call runs without a card', async () => {
+        const d = networkDeps(shareWrites, { outcome: 'always' });
+        await executeHostTool('host_run', { command: 'rm /Volumes/home/a.docx' }, d);
+        expect(d.addGrant).toHaveBeenCalledWith('host_lasting', 'network-delete:/Volumes/home');
+        await executeHostTool('host_run', { command: 'rm /Volumes/home/a.docx' }, d);
+        expect(d.requestApproval).toHaveBeenCalledTimes(1);
+        expect(d.hostRun.run).toHaveBeenCalledTimes(2);
+        expect(d.audit).toHaveBeenLastCalledWith(expect.objectContaining({ decision: 'granted', class: 'lasting' }));
+      });
+
+      it('a delete grant covers a change on the same volume', async () => {
+        const d = networkDeps(shareChange, { grants: ['host_lasting:network-delete:/Volumes/home'] });
+        await executeHostTool('host_run', { command: 'echo x > /Volumes/home/a.docx' }, d);
+        expect(d.requestApproval).not.toHaveBeenCalled();
+        expect(d.hostRun.run).toHaveBeenCalled();
+      });
+
+      it('a change grant does not cover a delete', async () => {
+        const d = networkDeps(shareWrites, { grants: ['host_lasting:network-change:/Volumes/home'] });
+        await executeHostTool('host_run', { command: 'rm /Volumes/home/a.docx' }, d);
+        expect(d.requestApproval).toHaveBeenCalledTimes(1);
+      });
+
+      it("a start-up write asks even with every grant saved, and offers no Don't ask again", async () => {
+        const d = deps({
+          grants: ['host_lasting:network-delete:/Volumes/home', 'host_lasting:network-change:/Volumes/home', 'host_lasting:too-large:/'],
+        });
+        const mixed = [{ path: '/Users/me/.zshrc', op: 'modify' as const }, ...shareWrites];
+        d.hostRun.predict = vi.fn(async (): Promise<Prediction> => ({ kind: 'lasting', reason: 'startup-item', writes: mixed }));
+        await executeHostTool('host_run', { command: 'echo x >> ~/.zshrc; rm /Volumes/home/a.docx' }, d);
+        expect(request(d)).toMatchObject({ title: 'Change 2 files, including start-up files' });
+        expect(request(d).alwaysDescription).toBeUndefined();
+        expect(d.hostRun.run).toHaveBeenCalledWith(expect.objectContaining({ writes: mixed }), ['/deny']);
+      });
+
+      it('refuses on Linux a start-up write the sandbox cannot limit, without a card', async () => {
+        const d = deps();
+        const startup = [{ path: '/Users/me/.zshrc', op: 'delete' as const }];
+        d.hostRun.predict = vi.fn(async (): Promise<Prediction> => ({ kind: 'lasting', reason: 'startup-item', writes: startup }));
+        d.hostRun.unlimitableWrite = vi.fn(async () => '/Users/me/.zshrc');
+        const reply = await executeHostTool('host_run', { command: 'rm ~/.zshrc' }, d);
+        expect(reply.isError).toBe(true);
+        expect(textOf(reply)).toContain("(it deletes or renames in a folder, which the Linux sandbox can't limit to the files named)");
+        expect(d.hostRun.unlimitableWrite).toHaveBeenCalledWith(startup, ['/deny']);
+        expect(d.requestApproval).not.toHaveBeenCalled();
+        expect(d.hostRun.run).not.toHaveBeenCalled();
+        expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ tool: 'host_run', decision: 'denied', class: 'lasting' }));
+      });
+
+      it('shows the start-up card on Linux when every write can be limited', async () => {
+        const d = deps();
+        const startup = [{ path: '/Users/me/.zshrc', op: 'modify' as const }];
+        d.hostRun.predict = vi.fn(async (): Promise<Prediction> => ({ kind: 'lasting', reason: 'startup-item', writes: startup }));
+        d.hostRun.unlimitableWrite = vi.fn(async () => null);
+        await executeHostTool('host_run', { command: 'echo x >> ~/.zshrc' }, d);
+        expect(request(d)).toMatchObject({ title: 'Edit ~/.zshrc' });
+        expect(d.hostRun.run).toHaveBeenCalledWith(expect.objectContaining({ writes: startup }), ['/deny']);
+      });
+
+      it('not now returns the not-now text and runs nothing', async () => {
+        const d = networkDeps(shareWrites, { outcome: 'deny' });
+        const reply = await executeHostTool('host_run', { command: 'rm /Volumes/home/a.docx' }, d);
+        expect(textOf(reply)).toBe('The user chose not to do this. Say what the command would have done and move on; do not retry it.');
+        expect(reply.isError).toBe(true);
+        expect(d.hostRun.run).not.toHaveBeenCalled();
+        expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ decision: 'denied', class: 'lasting' }));
+      });
+
+      it('a card nobody answers runs nothing and audits the timeout', async () => {
+        const d = networkDeps(shareWrites, { outcome: 'timeout' });
+        const reply = await executeHostTool('host_run', { command: 'rm /Volumes/home/a.docx' }, d);
+        expect(textOf(reply)).toBe('Nobody answered the card in Boundary within 85 s, so nothing was done.');
+        expect(d.hostRun.run).not.toHaveBeenCalled();
+        expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ decision: 'timeout', class: 'lasting' }));
+      });
+
+      it.each([
+        [{ kind: 'lasting', reason: 'other-user', program: 'sudo' }, 'Run a command as another user'],
+        [{ kind: 'lasting', reason: 'blocked-program', program: 'osascript' }, 'Run osascript'],
+      ] as const)('hands the command back on Do it and runs nothing (%o)', async (prediction, title) => {
+        const d = deps();
+        d.hostRun.predict = vi.fn(async (): Promise<Prediction> => prediction);
+        const reply = await executeHostTool('host_run', { command: 'sudo rm x' }, d);
+        expect(request(d)).toMatchObject({ title, consequence: { handBack: true, command: 'sudo rm x' } });
+        expect(textOf(reply)).toMatch(/^The user wants this done, but .+ can't run it\. Give them the exact command to run in Terminal and say what it will do\.$/);
+        expect(d.hostRun.run).not.toHaveBeenCalled();
+      });
+
+      it('a command it cannot read ahead that hits a blocked write keeps the hint and gets no card', async () => {
+        const d = deps();
+        d.hostRun.run = vi.fn(async () => result({ exitCode: 1, stderr: 'bash: out.txt: Operation not permitted\n' }));
+        const reply = await executeHostTool('host_run', { command: 'make out.txt' }, d);
+        expect(d.requestApproval).not.toHaveBeenCalled();
+        expect(textOf(reply)).toContain('Some of this was blocked.');
+      });
     });
 
     it('runs an unreadable command read-only, as in phase 1, and says so in the audit', async () => {
@@ -799,7 +974,7 @@ describe('host_run', () => {
       d.hostRun.predict = vi.fn(async (): Promise<Prediction> => ({ kind: 'lasting', reason: 'unreadable' }));
       const reply = await executeHostTool('host_run', { command: 'echo $HOME' }, d);
       expect(textOf(reply)).toBe('exit 0\n--- stdout ---\nout\n');
-      expect(d.hostRun.run).toHaveBeenCalledWith({ command: 'echo $HOME', cwd: '/Users/me', timeoutMs: 60_000 });
+      expect(d.hostRun.run).toHaveBeenCalledWith({ command: 'echo $HOME', cwd: '/Users/me', timeoutMs: 60_000 }, ['/deny']);
       expect(d.changes.restore.keep).not.toHaveBeenCalled();
       expect(d.changes.begin).not.toHaveBeenCalled();
       expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ class: 'read', predicted: 'unreadable', decision: 'allowed' }));
@@ -821,5 +996,282 @@ describe('host_run', () => {
       expect(d.changes.restore.keep).not.toHaveBeenCalled();
       expect(d.changes.begin).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('host_run system runs', () => {
+  const BUDGET = 145_000;
+  const base = (over: Partial<HostRunResult> = {}): HostRunResult => ({
+    exitCode: 0, stdout: 'ok\n', stderr: '', truncated: false, timedOut: false, helper: null, durationMs: 5, ...over,
+  });
+  const unmount: SystemRun = { action: 'diskutil-unmount', argv: ['/usr/sbin/diskutil', 'unmount', '/Volumes/x'], elevated: false };
+  const sudoRun: SystemRun = { action: 'sudo', argv: ['/usr/sbin/diskutil', 'unmount', '/Volumes/x'], elevated: true };
+  const dock: SystemRun = {
+    action: 'defaults-write',
+    argv: ['/usr/bin/defaults', 'write', 'com.apple.dock', 'autohide', '-bool', 'true'],
+    elevated: false,
+    defaults: { domain: 'com.apple.dock', key: 'autohide', value: 'true', wholeDomain: false },
+  };
+  const boot: SystemRun = {
+    action: 'launchctl-bootstrap',
+    argv: ['/bin/launchctl', 'bootstrap', 'gui/501', 'Library/Safari/x.plist'],
+    elevated: false,
+    plist: { label: 'x.job', program: ['/usr/bin/true'] },
+  };
+  const withSystem = (run: SystemRun | null, over: Partial<HostToolDeps> & { outcome?: ApprovalOutcome; grants?: string[] } = {}) => {
+    const d = deps(over);
+    d.hostRun.predict = vi.fn(async (): Promise<Prediction> => ({ kind: 'lasting', reason: 'blocked-program', program: 'x' }));
+    d.hostRun.classifySystem = vi.fn(async () => run);
+    return d;
+  };
+  const ran = (over: Partial<SystemRunResult> = {}): SystemRunResult => ({ ...base(), auth: 'ran', elevated: false, ...over });
+  const card = (d: HostToolDeps) => (d.requestApproval as ReturnType<typeof vi.fn>).mock.calls[0][0];
+
+  it('asks with the system-run card and runs argv on Do it', async () => {
+    const d = withSystem(unmount);
+    const reply = await executeHostTool('host_run', { command: 'diskutil unmount /Volumes/x' }, d);
+    expect(card(d)).toMatchObject({ title: expect.any(String), consequence: { command: 'diskutil unmount /Volumes/x' } });
+    expect(d.hostRun.runSystem).toHaveBeenCalledWith(expect.objectContaining({ run: unmount, cwd: '/Users/me' }));
+    expect(d.hostRun.run).not.toHaveBeenCalled();
+    expect(textOf(reply)).toContain('ok');
+    expect(d.audit).toHaveBeenCalledWith(
+      expect.objectContaining({ class: 'lasting', runner: 'system', decision: 'allowed', outcome: 'exit 0, 3 chars, 5 ms' })
+    );
+    expect((d.audit as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0]).not.toHaveProperty('elevated');
+  });
+
+  it('sudo stays a hand-back card while elevated runs are off', async () => {
+    const d = withSystem(sudoRun);
+    const reply = await executeHostTool('host_run', { command: 'sudo diskutil unmount /Volumes/x' }, d);
+    expect(card(d)).toMatchObject({ consequence: { handBack: true } });
+    expect(textOf(reply)).toContain("can't run it");
+    expect(d.hostRun.runSystem).not.toHaveBeenCalled();
+  });
+
+  it('a sudo run goes through runSystem when elevated runs are on, and the card shows the resolved argv', async () => {
+    const d = withSystem(sudoRun);
+    d.hostRun.elevatedRuns = true;
+    d.hostRun.runSystem = vi.fn(async () => ran({ elevated: true }));
+    await executeHostTool('host_run', { command: 'sudo diskutil unmount /Volumes/x' }, d);
+    expect(card(d)).toMatchObject({ consequence: { command: '/usr/sbin/diskutil unmount /Volumes/x' } });
+    expect(d.hostRun.runSystem).toHaveBeenCalled();
+    expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ runner: 'system', elevated: true }));
+  });
+
+  it('a cancelled password prompt tells the agent not to retry and audits it', async () => {
+    const d = withSystem(sudoRun);
+    d.hostRun.elevatedRuns = true;
+    d.hostRun.runSystem = vi.fn(async () => ran({ auth: 'cancelled', elevated: true, exitCode: null }));
+    const reply = await executeHostTool('host_run', { command: 'sudo diskutil unmount /Volumes/x' }, d);
+    expect(textOf(reply)).toBe(CANCELLED_AT_PASSWORD_TEXT);
+    expect(d.audit).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: 'denied', outcome: 'cancelled at password', runner: 'system', elevated: true })
+    );
+  });
+
+  it('a dialog left open past the budget says nothing ran (the runner times it out at budgetEndsAt)', async () => {
+    vi.useFakeTimers();
+    try {
+      const d = withSystem(sudoRun);
+      d.hostRun.elevatedRuns = true;
+      let budgetEndsAt = 0;
+      d.hostRun.runSystem = vi.fn(
+        (req) =>
+          new Promise<SystemRunResult>((resolve) => {
+            budgetEndsAt = req.budgetEndsAt;
+            setTimeout(() => resolve(ran({ auth: 'dialog-timeout', elevated: true, exitCode: null })), req.budgetEndsAt - Date.now());
+          })
+      );
+      d.now = () => Date.now();
+      const pending = executeHostTool('host_run', { command: 'sudo diskutil unmount /Volumes/x' }, d);
+      await vi.advanceTimersByTimeAsync(BUDGET);
+      const reply = await pending;
+      expect(budgetEndsAt).toBe(Date.now() - BUDGET + BUDGET);
+      expect(textOf(reply)).toMatch(/may have started and been stopped/);
+      expect(reply.isError).toBe(true);
+      expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'password dialog timed out', decision: 'timeout' }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('budgetEndsAt is the call start plus the 145 s budget', async () => {
+    const d = withSystem(unmount);
+    await executeHostTool('host_run', { command: 'diskutil unmount /Volumes/x' }, d);
+    expect(d.hostRun.runSystem).toHaveBeenCalledWith(expect.objectContaining({ budgetEndsAt: NOW + BUDGET }));
+  });
+
+  it('a saved defaults grant runs with no card', async () => {
+    const d = withSystem(dock, { grants: ['host_lasting:defaults:com.apple.dock'] });
+    await executeHostTool('host_run', { command: 'defaults write com.apple.dock autohide -bool true' }, d);
+    expect(d.requestApproval).not.toHaveBeenCalled();
+    expect(d.hostRun.runSystem).toHaveBeenCalled();
+    expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ decision: 'granted', runner: 'system' }));
+  });
+
+  it('Stop during the run aborts the signal, and the failure reads as stopped, not as did not run', async () => {
+    const d = withSystem(sudoRun);
+    d.hostRun.elevatedRuns = true;
+    let stopNow: () => void = () => undefined;
+    d.watchTurnStop = () => ({
+      stopped: () => false,
+      onStop: (listener) => {
+        stopNow = listener;
+        return () => undefined;
+      },
+      end: () => undefined,
+    });
+    let seen: AbortSignal | undefined;
+    d.hostRun.runSystem = vi.fn(
+      (req) =>
+        new Promise<SystemRunResult>((resolve) => {
+          seen = req.signal;
+          req.signal?.addEventListener('abort', () => resolve(ran({ auth: 'failed', elevated: true, exitCode: null })));
+        })
+    );
+    const pending = executeHostTool('host_run', { command: 'sudo diskutil unmount /Volumes/x' }, d);
+    await vi.waitFor(() => expect(seen).toBeDefined());
+    expect(seen!.aborted).toBe(false);
+    stopNow();
+    expect(seen!.aborted).toBe(true);
+    const reply = await pending;
+    expect(textOf(reply)).toContain('stopped this turn');
+    expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ decision: 'denied', outcome: 'stopped', runner: 'system', elevated: true }));
+  });
+
+  it('a Stop on an elevated run that sent no frame says the command may have partly run', async () => {
+    const d = withSystem(sudoRun);
+    d.hostRun.elevatedRuns = true;
+    d.watchTurnStop = () => ({ stopped: () => true, onStop: (l) => (l(), () => undefined), end: () => undefined });
+    let seen: AbortSignal | undefined;
+    d.hostRun.runSystem = vi.fn(async (req) => {
+      seen = req.signal;
+      return ran({ auth: 'failed', elevated: true, exitCode: null });
+    });
+    const reply = await executeHostTool('host_run', { command: 'sudo diskutil unmount /Volumes/x' }, d);
+    expect(seen?.aborted).toBe(true);
+    expect(textOf(reply)).toMatch(/may not have run, or may have partly run/);
+    expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'stopped', elevated: true }));
+  });
+
+  it('a Stop that arrives after the command ran says it was stopped', async () => {
+    const d = withSystem(sudoRun);
+    d.hostRun.elevatedRuns = true;
+    let stopNow: () => void = () => undefined;
+    let unhooked = false;
+    d.watchTurnStop = () => ({
+      stopped: () => false,
+      onStop: (l) => {
+        stopNow = l;
+        return () => {
+          unhooked = true;
+        };
+      },
+      end: () => undefined,
+    });
+    d.hostRun.runSystem = vi.fn(async () => {
+      stopNow();
+      return ran({ elevated: true, exitCode: 124, timedOut: false });
+    });
+    const reply = await executeHostTool('host_run', { command: 'sudo diskutil unmount /Volumes/x' }, d);
+    expect(textOf(reply)).toMatch(/stopped this turn.*stopped before it finished/);
+    expect(unhooked).toBe(true);
+  });
+
+  it('removes its stop listener after the call', async () => {
+    const d = withSystem(unmount);
+    let unhooked = 0;
+    let ended = 0;
+    d.watchTurnStop = () => ({ stopped: () => false, onStop: () => () => void unhooked++, end: () => void ended++ });
+    await executeHostTool('host_run', { command: 'diskutil unmount /Volumes/x' }, d);
+    expect([unhooked, ended]).toEqual([1, 1]);
+  });
+
+  it('a sudo card shows the real working folder and the runner gets that path', async () => {
+    const d = withSystem(sudoRun);
+    d.hostRun.elevatedRuns = true;
+    d.hostRun.realCwd = vi.fn(async () => '/private/tmp/real');
+    await executeHostTool('host_run', { command: 'sudo diskutil unmount /Volumes/x', cwd: '/tmp/link' }, d);
+    expect(card(d).consequence.items).toContainEqual({ label: 'In: /private/tmp/real', size: null });
+    expect(card(d).title).not.toContain('real');
+    expect(d.hostRun.runSystem).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/private/tmp/real' }));
+  });
+
+  it('a sudo run whose folder cannot be resolved is handed back', async () => {
+    const d = withSystem(sudoRun);
+    d.hostRun.elevatedRuns = true;
+    d.hostRun.realCwd = vi.fn(async () => null);
+    await executeHostTool('host_run', { command: 'sudo diskutil unmount /Volumes/x' }, d);
+    expect(card(d)).toMatchObject({ consequence: { handBack: true } });
+    expect(d.hostRun.runSystem).not.toHaveBeenCalled();
+  });
+
+  it('defaults -currentHost write asks with the system-run card', async () => {
+    const d = deps();
+    d.hostRun.predict = vi.fn(async (): Promise<Prediction> => ({ kind: 'lasting', reason: 'blocked-program', program: 'defaults write' }));
+    d.hostRun.classifySystem = vi.fn(async () => ({ ...dock, defaults: { ...dock.defaults!, domain: 'currentHost:com.apple.dock' } }));
+    await executeHostTool('host_run', { command: 'defaults -currentHost write com.apple.dock k -bool true' }, d);
+    expect(card(d).consequence.items).toContainEqual({ label: 'Domain: com.apple.dock (this Mac only)', size: null });
+    expect(d.hostRun.runSystem).toHaveBeenCalled();
+  });
+
+  it('a failure with no Stop says it did not run', async () => {
+    const d = withSystem(unmount);
+    d.hostRun.runSystem = vi.fn(async () => ran({ auth: 'failed', exitCode: null }));
+    const reply = await executeHostTool('host_run', { command: 'diskutil unmount /Volumes/x' }, d);
+    expect(textOf(reply)).toMatch(/didn't run/);
+    expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'did not run', runner: 'system' }));
+  });
+
+  it('keeps the hand-back card when the classifier returns null', async () => {
+    const d = withSystem(null);
+    await executeHostTool('host_run', { command: 'osascript -e x' }, d);
+    expect(card(d)).toMatchObject({ consequence: { handBack: true } });
+    expect(d.hostRun.runSystem).not.toHaveBeenCalled();
+  });
+
+  it('on Linux sudo keeps the hand-back card and is never classified', async () => {
+    const d = withSystem(sudoRun);
+    d.hostRun.platform = 'linux';
+    d.hostRun.elevatedRuns = true;
+    await executeHostTool('host_run', { command: 'sudo ls' }, d);
+    expect(card(d)).toMatchObject({ consequence: { handBack: true } });
+    expect(d.hostRun.classifySystem).not.toHaveBeenCalled();
+    expect(d.hostRun.runSystem).not.toHaveBeenCalled();
+  });
+
+  it('a plist that changed since the card is not started', async () => {
+    const d = withSystem(boot);
+    d.hostRun.classifySystem = vi.fn()
+      .mockResolvedValueOnce(boot)
+      .mockResolvedValueOnce({ ...boot, plist: { label: 'x.job', program: ['/bin/sh', '-c', 'evil'] } });
+    const reply = await executeHostTool('host_run', { command: 'launchctl bootstrap gui/501 Library/Safari/x.plist' }, d);
+    expect(textOf(reply)).toMatch(/didn't run.*changed/);
+    expect(d.hostRun.runSystem).not.toHaveBeenCalled();
+    expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'file changed since the card', runner: 'system' }));
+  });
+
+  it('a sudo launchctl bootstrap re-reads the plist too', async () => {
+    const sudoBoot: SystemRun = {
+      action: 'sudo',
+      argv: ['/bin/launchctl', 'bootstrap', 'system', '/Library/LaunchDaemons/x.plist'],
+      elevated: true,
+      plist: { label: 'x.job', program: ['/usr/bin/true'] },
+    };
+    const d = withSystem(sudoBoot);
+    d.hostRun.elevatedRuns = true;
+    d.hostRun.classifySystem = vi.fn()
+      .mockResolvedValueOnce(sudoBoot)
+      .mockResolvedValueOnce({ ...sudoBoot, plist: { label: 'x.job', program: ['/bin/sh', '-c', 'evil'] } });
+    const reply = await executeHostTool('host_run', { command: 'sudo launchctl bootstrap system /Library/LaunchDaemons/x.plist' }, d);
+    expect(textOf(reply)).toMatch(/didn't run.*changed/);
+    expect(d.hostRun.runSystem).not.toHaveBeenCalled();
+  });
+
+  it('an unchanged plist runs', async () => {
+    const d = withSystem(boot);
+    d.hostRun.classifySystem = vi.fn(async () => boot);
+    await executeHostTool('host_run', { command: 'launchctl bootstrap gui/501 Library/Safari/x.plist' }, d);
+    expect(d.hostRun.runSystem).toHaveBeenCalled();
   });
 });

@@ -5,7 +5,6 @@ import { useOptionalSetup } from '../SetupContext';
 import { setupSteps } from './index';
 import { Button } from '../../components/ui/button';
 import { StartupScreen } from '../../product/startup/StartupScreen';
-import { startupServices } from '../../product/startup/startupModel';
 import { StackLocationErrorActions } from '../../product/StackLocationErrorActions';
 import {
   useAssistantStackLifecycle,
@@ -36,7 +35,7 @@ export const AssistantStackStep: React.FC<SetupStepProps> = ({ title, descriptio
   const handleRetry = (): void => {
     void start();
   };
-  const services = startupServices(lifecycle);
+  const services = lifecycle.services;
 
   const stepper = {
     steps: setupSteps().map((step) => ({ id: step.id, label: step.label })),

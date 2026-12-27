@@ -1,5 +1,6 @@
 import React from 'react';
 import { Button } from '../../components/ui/button';
+import { FILE_MANAGER } from '../thisHost';
 
 const dayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const yearFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -109,8 +110,8 @@ export function ProjectFileRow({ name, where, meta, onPreview, onAddToChat, onOp
           type="button"
           variant="quiet"
           size="icon-xs"
-          aria-label={`Show ${name} in Finder`}
-          title="Show in Finder"
+          aria-label={`Show ${name} in ${FILE_MANAGER}`}
+          title={`Show in ${FILE_MANAGER}`}
           onClick={onReveal}
         >
           <RevealIcon />

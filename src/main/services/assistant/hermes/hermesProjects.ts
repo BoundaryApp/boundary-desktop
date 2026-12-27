@@ -28,6 +28,7 @@ import { getProjectEnv, recreateHermesForProjectMounts } from '../AssistantStack
 import { resolveAssistantUserContentRoot } from '../assistantPaths';
 import { resolveActiveAssistantRoot } from '../resolveAssistantRoot';
 import { isLocalAssistantStackMode } from '../localStackMode';
+import { THIS_HOST } from '../../../thisHost';
 import { conversationProjectId } from './hermesChatProjects';
 import { getHermesGatewaySession } from './hermesGatewaySession';
 import { listRunningTurns } from './hermesRunningTurns';
@@ -58,8 +59,13 @@ import {
   isFolderRemountBusy,
   recordMountedProjectFolders,
 } from './projectMountState';
-import { ProjectCreateSteps } from './projectCreateSteps';
-import type { ProjectCreateStepId } from '../../../../shared/types/projectCreate';
+import { createProjectCreateRuns, type ProjectCreateRuns } from './projectCreateRuns';
+import type { ProjectCreateRunDeps, ProjectCreateRunInput } from './projectCreateRunKind';
+import { getRunJournal } from '../../runs/runJournal';
+import { stackLocationScope } from '../stackLocationScope';
+import { getAssistantStackLifecycle, onAssistantStackLifecycle } from '../stackLifecycle';
+import { broadcast } from '../../windows';
+import { persistDebugLog } from '../../../persistDebugLog';
 import { samePath } from '../../hostPaths';
 import {
   codingFoldersBusy,
@@ -68,13 +74,13 @@ import {
   projectFolderCodingRefusal,
   scheduleCodingRemount,
 } from '../coding/codingGrants';
-import { persistCodingStackEnv } from '../coding/codingMounts';
+import { persistFolderStackEnv } from '../coding/codingMounts';
 import { pickPaths } from '../../openDialog';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import { stackCapabilityRefusal } from '../../stackHost/capabilities';
 import { hostFolderProject } from './hostFolderProject';
 import { errorText } from '../../../../shared/utils/errorText';
-import type { IpcResult } from '../../../../shared/ipc/result';
+import type { IpcOutcome, IpcResult } from '../../../../shared/ipc/result';
 
 let connecting = false;
 
@@ -100,7 +106,7 @@ function localStackHostFolderError(): string | null {
   if (!isLocalAssistantStackMode()) return null;
   return (
     `${APP_NAME} is running against a local agent stack, which doesn’t read ${APP_NAME}’s project ` +
-    'folder mounts, so a folder from this Mac can’t be added as a project. Create an empty ' +
+    `folder mounts, so a folder from ${THIS_HOST} can’t be added as a project. Create an empty ` +
     `project instead, or switch back to ${APP_NAME}’s own agent stack.`
   );
 }
@@ -118,7 +124,7 @@ async function writeStoredProjectsOverlay(extraRoots?: readonly string[]): Promi
   if (!isLocalAssistantStackMode()) {
     await ensureProjectMountPoints(projects);
     // Project aliases follow the project list (change request 0003 R2).
-    await persistCodingStackEnv(getProjectEnv());
+    await persistFolderStackEnv(getProjectEnv());
   }
 }
 
@@ -361,7 +367,7 @@ export async function pickHermesProjectFolder(): Promise<
   const picked = await pickPaths(null, {
     properties: ['openDirectory', 'createDirectory'],
     title: 'Choose project folder',
-    message: 'Select a folder on this Mac for the assistant to work in',
+    message: `Select a folder on ${THIS_HOST} for the assistant to work in`,
   });
   if (!picked) return { success: false, canceled: true };
   return { success: true, hostPath: picked[0] };
@@ -371,14 +377,15 @@ function hostFolderRecord(
   hostPath: string,
   name?: string,
   inference?: ProjectInferencePin,
-  coding = false
+  coding = false,
+  id: string = randomUUID()
 ): HermesProjectRecord {
   const projectName = (name?.trim() || defaultProjectNameFromHostPath(hostPath)).trim();
   const slug = uniqueProjectSlug(projectName, listStoredHermesProjects());
   const now = new Date().toISOString();
   const containerPath = folderProjectContainerPath(hostPath, slug);
   return {
-    id: randomUUID(),
+    id,
     name: projectName,
     hostPath,
     containerPath,
@@ -394,13 +401,123 @@ function hostFolderRecord(
   };
 }
 
-/** How often a create that waits for a coding task asks whether it has finished. */
-export const CODING_TASK_POLL_MS = 5_000;
+/** Resolves after `ms`, or rejects when `signal` aborts. */
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason ?? new Error('aborted'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new Error('aborted'));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
-async function waitForCodingTask(): Promise<void> {
-  while ((await codingFoldersBusy()).busy) {
-    await new Promise((resolve) => setTimeout(resolve, CODING_TASK_POLL_MS));
+/**
+ * The remount of a folder create: the record (a stored one keeps its slug), the active project,
+ * the overlay and the recreate, in the remount queue. A failed recreate takes the record out and
+ * puts `previousActiveId` back only while the active project is still this one, unless quit has
+ * suspended the create host.
+ */
+async function mountFolderProject(
+  input: ProjectCreateRunInput,
+  hooks: { onTurn(): void; onHealthWait(): void; suspended(): boolean }
+): Promise<IpcOutcome<{ slug: string }>> {
+  // The record is made when the remount's turn starts, so its slug sees projects saved by
+  // remounts queued ahead of it.
+  let project: HermesProjectRecord | null = null;
+  const mount = await syncOverlayAndRecreate({
+    mountLabel: input.hostPath,
+    codingAgent: input.codingAgent,
+    prepare: () => {
+      hooks.onTurn();
+      project =
+        getStoredHermesProject(input.projectId) ??
+        hostFolderRecord(input.hostPath, input.name, input.inference, input.coding, input.projectId);
+      upsertStoredHermesProject(project);
+      setActiveHermesProjectId(project.id);
+    },
+    onHealthWait: hooks.onHealthWait,
+    rollback: () => {
+      // A recreate the quit's stack stop broke: the run resumes, and the next launch's hold-back drops the record.
+      if (!project || hooks.suspended()) return;
+      removeStoredHermesProject(project.id);
+      if (getActiveHermesProjectId() === project.id) setActiveHermesProjectId(input.previousActiveId);
+    },
+  });
+  const stored: HermesProjectRecord | null = project;
+  if (!mount.success || !stored) {
+    const error = mount.error ?? 'failed';
+    if (input.coding && stored && !hooks.suspended()) await finishProjectFolderGrant(stored, error);
+    return { success: false, error };
   }
+  return { success: true, slug: stored.slug };
+}
+
+/** `rpcAvailable` of the last gateway activation, by project id, for the create call that waits on it. */
+const openRpc = new Map<string, boolean | undefined>();
+
+const projectCreateDeps: Omit<ProjectCreateRunDeps, 'report' | 'suspended'> = {
+  codingBusy: async () => (await codingFoldersBusy()).busy,
+  queueBusy: isFolderRemountBusy,
+  sleep: abortableSleep,
+  mount: mountFolderProject,
+  checkCoding: async (projectId) => {
+    const project = getStoredHermesProject(projectId);
+    return project ? finishProjectFolderGrant(project) : null;
+  },
+  open: async (projectId) => {
+    try {
+      const project = getStoredHermesProject(projectId);
+      if (!project) return;
+      const withRow = await ensureRowOnGateway(project);
+      const rpc = await activateAndRecord(withRow);
+      openRpc.set(projectId, rpc.rpcAvailable);
+    } catch (error) {
+      persistDebugLog('projects', 'open failed', { projectId, error: errorText(error) });
+    }
+  },
+};
+
+/**
+ * Takes a create's record out of the store when its mount never finished, and puts the active
+ * project back if the record was the active one. A record already gone is left alone.
+ */
+function dropProjectCreateRecord(projectId: string, previousActiveId: string | null): void {
+  if (!getStoredHermesProject(projectId)) return;
+  removeStoredHermesProject(projectId);
+  if (getActiveHermesProjectId() === projectId) setActiveHermesProjectId(previousActiveId);
+}
+
+let projectCreateRuns: ProjectCreateRuns | null = null;
+
+/** The app's folder project create host (ADR 0085): the shared journal, scoped to the stack location. */
+export function getProjectCreateRuns(): ProjectCreateRuns {
+  projectCreateRuns ??= createProjectCreateRuns({
+    store: getRunJournal(),
+    deps: projectCreateDeps,
+    dropRecord: dropProjectCreateRecord,
+    scope: () => `projects:${stackLocationScope()}`,
+    stackReady: () => getAssistantStackLifecycle().phase === 'ready',
+    onStackChange: onAssistantStackLifecycle,
+    enqueueRemount: enqueueFolderRemount,
+    emit: (event) => broadcast('hermes-projects:create-progress', event),
+    log: (message, data) => persistDebugLog('projects', message, data),
+  });
+  return projectCreateRuns;
+}
+
+/** Test-only: the next call builds a new host over the current journal. */
+export function resetProjectCreateRunsForTests(): void {
+  projectCreateRuns = null;
+  openRpc.clear();
 }
 
 export async function createHostFolderHermesProject(
@@ -422,85 +539,40 @@ export async function createHostFolderHermesProject(
   // The coding agent restarts only when no granted folder's mount already holds this one,
   // and only that restart stops a running coding task.
   const codingAgent = coding && !isCodingMounted(hostPath);
-  let waitForTask = false;
-  if (codingAgent) {
+  if (codingAgent && !payload.whenCodingBusy) {
     const busy = await codingFoldersBusy();
     if (busy.busy) {
-      if (!payload.whenCodingBusy) {
-        return { ...listResult(), success: false, error: 'A coding task is running.', codingBusy: busy };
-      }
-      waitForTask = payload.whenCodingBusy === 'wait';
+      return { ...listResult(), success: false, error: 'A coding task is running.', codingBusy: busy };
     }
   }
 
-  const ids: ProjectCreateStepId[] = [];
-  if (waitForTask) ids.push('task');
-  if (waitForTask || isFolderRemountBusy()) ids.push('queue');
-  ids.push('mount', 'health');
-  if (coding) ids.push('check');
-  ids.push('open');
-  const steps = new ProjectCreateSteps(payload.runId, ids);
-
-  if (waitForTask) {
-    steps.wait('task');
-    await waitForCodingTask();
-    steps.done('task');
-  }
-  if (steps.has('queue')) steps.wait('queue');
-
-  // The record is made when the remount's turn starts, so its slug sees projects saved by
-  // remounts queued ahead of it.
-  let project: HermesProjectRecord | null = null;
-  let previousActiveId: string | null = null;
-  const mount = await syncOverlayAndRecreate({
-    mountLabel: hostPath,
+  const input: ProjectCreateRunInput = {
+    projectId: randomUUID(),
+    hostPath,
+    ...(payload.name !== undefined ? { name: payload.name } : {}),
+    ...(payload.inference ? { inference: payload.inference } : {}),
+    coding,
     codingAgent,
-    prepare: () => {
-      steps.done('queue');
-      steps.start('mount');
-      previousActiveId = getActiveHermesProjectId();
-      project = hostFolderRecord(hostPath, payload.name, payload.inference, coding);
-      upsertStoredHermesProject(project);
-      setActiveHermesProjectId(project.id);
-    },
-    onHealthWait: () => {
-      steps.done('mount');
-      steps.start('health');
-    },
-    rollback: () => {
-      if (!project) return;
-      removeStoredHermesProject(project.id);
-      if (getActiveHermesProjectId() === project.id) setActiveHermesProjectId(previousActiveId);
-    },
-  });
-  if (!mount.success || !project) {
-    steps.fail();
-    if (coding && project) await finishProjectFolderGrant(project, mount.error ?? 'failed');
-    return { ...listResult(), success: false, error: mount.error };
-  }
-  // TS loses the narrowing made inside the callbacks.
-  const created: HermesProjectRecord = project;
-  steps.done('mount');
-  steps.done('health');
-
-  let codingError: string | undefined;
-  if (coding) {
-    steps.start('check');
-    codingError = (await finishProjectFolderGrant(created)) ?? undefined;
-    if (codingError) steps.failStep('check');
-    else steps.done('check');
+    ...(payload.whenCodingBusy ? { whenCodingBusy: payload.whenCodingBusy } : {}),
+    previousActiveId: getActiveHermesProjectId(),
+    ...(payload.runId ? { requestId: payload.runId } : {}),
+  };
+  const outcome = await getProjectCreateRuns().create(input);
+  if ('error' in outcome) {
+    openRpc.delete(input.projectId);
+    return { ...listResult(), success: false, error: outcome.error, ...(outcome.gaveUp ? { gaveUp: true } : {}) };
   }
 
-  steps.start('open');
-  const withRow = await ensureRowOnGateway(created);
-  const rpc = await activateAndRecord(withRow);
-  steps.done('open');
-
+  // A second create of the same folder joins the first run, so the project is the first one's.
+  const project = getStoredHermesProject(outcome.projectId);
+  const rpcAvailable = openRpc.get(outcome.projectId);
+  openRpc.delete(outcome.projectId);
+  if (!project) return { ...listResult(), success: false, error: 'The project was removed before it opened.' };
   return {
-    ...listResult({ rpcAvailable: rpc.rpcAvailable }),
-    project: withRow,
-    activeId: withRow.id,
-    ...(codingError ? { codingError } : {}),
+    ...listResult({ rpcAvailable }),
+    project,
+    activeId: project.id,
+    ...(outcome.codingError ? { codingError: outcome.codingError } : {}),
   };
 }
 

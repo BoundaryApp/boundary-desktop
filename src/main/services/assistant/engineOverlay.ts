@@ -29,6 +29,11 @@ import type { RuntimeKind } from '../containerRuntime/types';
 // capability (common/pkg/capabilities MergeCapabilities), effective for the non-root user too
 // (pkg/specgen/generate/security_linux.go); no-new-privileges and the read-only root stay.
 
+// From stack v0.3.24 (compose split, AS-0161), each add-on's services, volumes
+// and security options live in `addons/<id>/compose.yml`, which `docker-compose.yml` names under
+// `include:`. bitwarden-signin and the bitwarden_signin volume moved there; web-browser stayed.
+// So the overlay reads the base file and every file its include list names (`composeIncludePaths`).
+
 /** The engine overlay's file name, beside the pinned stack under userData. */
 export const ENGINE_OVERLAY_FILENAME = 'docker-compose.engine.yml';
 
@@ -37,6 +42,41 @@ const TMPFS_VOLUMES = ['bitwarden_signin'] as const;
 
 /** The services whose security options get rewritten on Podman. */
 const SECURITY_OPT_SERVICES = ['bitwarden-signin', 'web-browser'] as const;
+
+/** The stack's compose text: the base file alone, or the base file then each file it includes. */
+export type ComposeTexts = string | readonly string[];
+
+function textsOf(composeTexts: ComposeTexts): readonly string[] {
+  return typeof composeTexts === 'string' ? [composeTexts] : composeTexts;
+}
+
+/** `${NAME:-default}` and `${NAME-default}` become their default; null for any other `${...}`. */
+function expandDefaults(value: string): string | null {
+  const expanded = value.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}/g, '$1');
+  return expanded.includes('${') ? null : expanded;
+}
+
+/**
+ * The paths under the base compose file's top-level `include:`, relative to the stack root, read
+ * as text like `readServiceList`. Takes `- path: <file>` and the short `- <file>` form; a path
+ * whose variable has no default is skipped. Empty for a stack from before the compose split.
+ */
+export function composeIncludePaths(baseText: string): string[] {
+  const lines = baseText.split('\n');
+  const start = lines.indexOf('include:');
+  if (start < 0) return [];
+  const paths: string[] = [];
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.trim() === '' || line.trimStart().startsWith('#')) continue;
+    if (!/^\s/.test(line)) break;
+    const item = /^ {2}- (?:path: )?(.+)$/.exec(line);
+    if (!item) continue;
+    const value = expandDefaults(unquote(item[1].replace(/\s+#.*$/, '').trim()));
+    if (value && !value.includes(':') && !value.startsWith('[')) paths.push(value.replace(/^\.\//, ''));
+  }
+  return paths;
+}
 
 /**
  * The block list under `key` in `service` of the stack's compose file, read as text: the file
@@ -122,13 +162,22 @@ export function readVolumeMountOptions(composeText: string, volume: string): str
  * once the stack's options need no change. `removeStaleSignerVolume` compares a volume Podman
  * already holds against this.
  */
-export function podmanVolumeOverrides(composeText: string): Map<string, string> {
+export function podmanVolumeOverrides(composeTexts: ComposeTexts): Map<string, string> {
   const overrides = new Map<string, string>();
   for (const volume of TMPFS_VOLUMES) {
-    const options = readVolumeMountOptions(composeText, volume);
+    const options = firstFound(composeTexts, (text) => readVolumeMountOptions(text, volume));
     if (options && podmanVolumeOptions(options) !== options) overrides.set(volume, podmanVolumeOptions(options));
   }
   return overrides;
+}
+
+/** The first non-null answer of `read` across the compose texts. */
+function firstFound<T>(composeTexts: ComposeTexts, read: (text: string) => T | null): T | null {
+  for (const text of textsOf(composeTexts)) {
+    const found = read(text);
+    if (found !== null) return found;
+  }
+  return null;
 }
 
 /** True for a `seccomp=` option naming a profile file, which Podman can't take from compose. */
@@ -150,8 +199,8 @@ function overrideList(key: string, entries: string[]): string {
  * A service's `security_opt` without its seccomp profile file, plus the capability Podman's
  * default profile needs for Chromium's sandbox; null when no entry names a profile file.
  */
-function podmanSeccompBlock(composeText: string, service: string): string | null {
-  const entries = readServiceList(composeText, service, 'security_opt');
+function podmanSeccompBlock(composeTexts: ComposeTexts, service: string): string | null {
+  const entries = firstFound(composeTexts, (text) => readServiceList(text, service, 'security_opt'));
   if (!entries?.some(isSeccompProfileFile)) return null;
   const kept = entries.filter((entry) => !isSeccompProfileFile(entry));
   return `${overrideList('security_opt', kept)}    cap_add:\n      - ${JSON.stringify(PODMAN_SANDBOX_CAP)}\n`;
@@ -162,14 +211,14 @@ function podmanSeccompBlock(composeText: string, service: string): string | null
  * service whose `security_opt` names a seccomp profile file gets the list again without it, and
  * each listed tmpfs volume whose options Podman mounts wrongly gets them rewritten.
  */
-export function buildEngineOverlayYaml(kind: RuntimeKind, composeText: string): string | null {
+export function buildEngineOverlayYaml(kind: RuntimeKind, composeTexts: ComposeTexts): string | null {
   if (kind !== 'podman') return null;
   const blocks = new Map<string, string[]>();
   const add = (service: string, block: string | null) => {
     if (block) blocks.set(service, [...(blocks.get(service) ?? []), block]);
   };
-  for (const service of SECURITY_OPT_SERVICES) add(service, podmanSeccompBlock(composeText, service));
-  const volumes = [...podmanVolumeOverrides(composeText)].map(
+  for (const service of SECURITY_OPT_SERVICES) add(service, podmanSeccompBlock(composeTexts, service));
+  const volumes = [...podmanVolumeOverrides(composeTexts)].map(
     ([volume, o]) => `  ${volume}:\n    driver_opts:\n      o: ${JSON.stringify(o)}\n`
   );
   if (!blocks.size && !volumes.length) return null;

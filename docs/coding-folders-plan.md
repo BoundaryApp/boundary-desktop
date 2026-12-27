@@ -197,6 +197,7 @@ The plumbing, behind IPC, so the rest is UI.
 - **Detection:** `codingAccessRequests.ts` matches the tool name by a `coding_(start|continue)_task` suffix and reads `needs_access` from the result JSON. When the result is truncated it falls back to field matching, then to the call's `directory` argument. It skips folders already covered by a grant, other tools, relative paths, and developer stacks.
 - **Refusals:** a missing folder is judged by the parent it would be created in, so `~/new-repo` is allowed while `~` itself is refused. A refused folder gets an explanation and Dismiss only.
 - **Placement:** the card sits in the composer slot, after Hermes's and the host bridge's approvals, using the 0006 styles, not inline in the transcript as the mock drew it. A path is shown once per turn, and not again that turn once answered.
+- **Changing views:** Boundary's main process holds each request until it is answered, and Chat, the agent window and the desktop panel list the open chat's when they mount. **Answer in Chat** therefore opens the card in Chat, and an answer clears it everywhere. Requests are kept in memory only. One whose project was removed, or whose folder has been given access since, isn't listed.
 - **On grant:** the folder is added to the chat's project Folders list, and the thread sends one visible follow-up turn through its own composer: "Coding access to `<path>` is ready."
 - **Not now:** it closes the card and sends nothing. Hermes's own reply has already ended the turn.
 - **Until Boundary pins the stack tag after v0.3.1:** Hermes's reply still includes the skill's `make coding-root-add` hint above the card. R1 is delivered upstream as `CODING_ROOTS_APP_MANAGED`, which Boundary already sets.
@@ -264,7 +265,7 @@ Written up in [change request 0003](change-requests/0003-coding-folders.md), ope
 ### Stack R1 and R2 adoption (2026-10-08)
 
 The agent stack delivered R1 and R2 on its main, for the tag after v0.3.1 (see change request 0003).
-- **Variables:** `CODING_ROOTS_APP_MANAGED=1`, `CONTEXT_ROOTS_APP_MANAGED=1` and `CODING_PATH_ALIASES` are written by `codingStackEnv()` / `persistCodingStackEnv()` in `codingMounts.ts`. They go into the stack `.env` (alias values single-quoted when they contain spaces) and the compose environment.
+- **Variables:** `CODING_ROOTS_APP_MANAGED=1`, `CONTEXT_ROOTS_APP_MANAGED=1` and `CODING_PATH_ALIASES` are written by `folderStackEnv()` / `persistFolderStackEnv()` in `codingMounts.ts`. They go into the stack `.env` (alias values single-quoted when they contain spaces) and the compose environment.
 - **Aliases:** one pair per host-folder project. Paths containing `;`, `=`, a quote or a line break are left out.
 - **Restarts:** `recreateHermesForProjectMounts()` adds `opencode-mcp` only when the alias list differs from the one it last started with (`appliedAliases` in the grant store). Coding-agent recreates and full stack starts record the list.
 - **In-chat card:** `/opt/projects/<slug>` paths map back to host paths. A project's own folder turns on that project's coding switch rather than adding a grant.

@@ -84,6 +84,12 @@ describe('CircleNotifySection', () => {
     await waitFor(() => expect(screen.getByRole('radio', { name: 'Mentions' }).getAttribute('aria-checked')).toBe('true'));
   });
 
+  it('writes the mention as @channel in the switch’s help', async () => {
+    notifyPrefs.mockResolvedValue(answer(5));
+    render(<CircleNotifySection circle={circleSnapshot({ members: people(5) })} />);
+    expect(await screen.findByText('When someone mentions @channel, treat it as a mention of you.')).toBeTruthy();
+  });
+
   it('saves @channel off with the level kept', async () => {
     notifyPrefs.mockResolvedValue(answer(5, { level: 'all', channelMentions: true }));
     const circle = circleSnapshot({ members: people(5) });

@@ -1,6 +1,7 @@
 import { app, BrowserWindow } from 'electron';
 import { showWindowNotification } from '../notifications';
 import { describeStartupError } from '../../../shared/startupErrors';
+import { hostNoun } from '../../../shared/hostRunLabel';
 import type { AssistantStackLifecycleSnapshot } from '../../../shared/types/assistantStack';
 import { APP_NAME } from '../../../shared/buildIdentity';
 
@@ -27,7 +28,7 @@ function startupNoticeFor(
     return { title: 'Your assistant is ready', body: `Your tools are running. Open ${APP_NAME} to start chatting.` };
   }
   if (next.phase === 'error') {
-    const failure = describeStartupError(next.error ?? next.message);
+    const failure = describeStartupError(next.error ?? next.message, hostNoun(process.platform === 'darwin'));
     return { title: 'Your assistant didn’t start', body: failure.title };
   }
   return null;

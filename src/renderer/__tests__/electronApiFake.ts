@@ -24,7 +24,11 @@ export type ElectronAPIStubs = {
 
 const isSubscription = (leaf: string) => /^(on|subscribe)[A-Z]/.test(leaf);
 
-function defaultLeaf(leaf: string): Mock {
+/** Leaves that are themselves a set of leaves (`addons.bitwarden`). */
+const NESTED = new Set(['bitwarden']);
+
+function defaultLeaf(leaf: string): unknown {
+  if (NESTED.has(leaf)) return fakeNamespace();
   return isSubscription(leaf)
     ? vi.fn<() => () => void>(() => () => undefined)
     : vi.fn<() => Promise<never>>(() => new Promise<never>(() => undefined));

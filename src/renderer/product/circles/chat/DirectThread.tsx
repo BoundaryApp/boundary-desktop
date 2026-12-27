@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
   ActionBarPrimitive,
   AssistantRuntimeProvider,
@@ -12,7 +12,6 @@ import {
   type CircleMessageRef,
   type CircleSnapshot,
   type DirectMessage,
-  messageRowSelector,
   refKey,
   sameRef,
   MAX_DIRECT_TEXT_BYTES,
@@ -23,36 +22,34 @@ import { useOwnerDocument } from '../../../components/ui/ownerDocument';
 import type { DirectChatView } from '../useDirectChat';
 import { directSlot, takeMessageFocus, useMessageFocusVersion } from '../circlesNavigation';
 import { CopyAction, DayDivider, EditIcon } from '../../chat/MessageActions';
-import { RunButton } from '../../chat/RunButton';
 import {
   Bubble,
   composerKey,
   DeleteIcon,
   DeleteSheet,
+  ComposerTools,
   EditBox,
-  HIGHLIGHT_MS,
   NO_IMAGES,
   ReplyIcon,
   ThreadLog,
   isGrouped,
   rememberedStore,
   useComposerDraft,
+  useHighlight,
   useReadWhileFocused,
   useRemembered,
   useTextRuntime,
   timeLabel,
-  whenRow,
 } from './threadParts';
 import { CIRCLE_LINK_SAFETY } from './LinkConfirmSheet';
 import { Button } from '../../../components/ui/button';
 import { useSheetAction } from '../../../components/ui/use-sheet-action';
+import { presenceWord } from './onlineDot';
 import { ReplyQuote, ReplyStrip } from './ReplyQuote';
 import { Textarea } from '../../../components/ui/textarea';
 import './circleChat.css';
 import './direct.css';
-
-/** The byte countdown shows once this little is left. */
-const COUNTDOWN_FROM = 512;
+import { THIS_HOST, THIS_HOST_TITLE } from '../../thisHost';
 
 const LockMark: React.FC<{ size?: number }> = ({ size = 14 }) => (
   <svg className="wb-direct-lock" width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -87,7 +84,7 @@ function deliveryLine(message: DirectMessage, name: string): string | null {
   }
 }
 
-const WAITING_TIP = 'Kept on this Mac until their Mac connects. If they are online and this doesn’t change, they may need to update.';
+const WAITING_TIP = `Kept on ${THIS_HOST} until their Mac connects. If they are online and this doesn’t change, they may need to update.`;
 
 interface ContextValue {
   name: string;
@@ -101,7 +98,7 @@ interface ContextValue {
   onDelete: (message: DirectMessage) => void;
   onReply: (message: DirectMessage) => void;
   onGoTo: (ref: CircleMessageRef) => void;
-  highlight: string | null;
+  highlighted: string | null;
 }
 
 const Context = createContext<ContextValue | null>(null);
@@ -186,12 +183,12 @@ const Actions: React.FC<{ message: DirectMessage }> = ({ message }) => {
 };
 
 const MessageRow: React.FC = () => {
-  const { name, ended, newestMine, editing, highlight } = useDirect();
+  const { name, ended, newestMine, editing, highlighted } = useDirect();
   const message = useAuiState((s) => directOf(s.message));
   const previous = useAuiState((s) => directOf(s.thread.messages[s.message.index - 1]));
   if (!message) return null;
   const key = refKey(message);
-  const lit = highlight === key ? ' is-highlighted' : '';
+  const lit = highlighted === key ? ' is-highlighted' : '';
   const grouped = isGrouped(previous, message);
   const time = (
     <time className="wb-circle-time" dateTime={isoTime(message.at)}>
@@ -303,7 +300,7 @@ const Composer: React.FC<{
           rows={1}
           value={text}
           disabled={locked}
-          placeholder={locked ? 'This Mac is still joining this Circle' : `Message ${name} · only ${name} sees this`}
+          placeholder={locked ? `${THIS_HOST_TITLE} is still joining this Circle` : `Message ${name} · only ${name} sees this`}
           onChange={(event) => {
             const value = event.target.value;
             setText(value);
@@ -313,18 +310,17 @@ const Composer: React.FC<{
             composerKey(event, replyTo ? onCancelReply : null, () => void send());
           }}
         />
-        <div className="wb-circle-tools">
-          <span className="wb-chip wb-direct-audience">
-            <LockMark size={12} />
-            Only {name}
-          </span>
-          {left < COUNTDOWN_FROM ? (
-            <span className={`wb-direct-bytes${left < 0 ? ' is-over' : ''}`} role="status">
-              {left < 0 ? `${(-left).toLocaleString()} bytes over` : `${left.toLocaleString()} bytes left`}
+        <ComposerTools
+          audience={
+            <span className="wb-chip wb-direct-audience">
+              <LockMark size={12} />
+              Only {name}
             </span>
-          ) : null}
-          <RunButton running={false} held={false} canSend={canSend} onSend={() => void send()} onStop={() => undefined} />
-        </div>
+          }
+          left={left}
+          canSend={canSend}
+          onSend={() => void send()}
+        />
       </div>
       <p className="wb-circle-hint">Delivered when you’re both online. Nobody else in {circleName} sees it.</p>
     </div>
@@ -350,7 +346,8 @@ export interface DirectThreadProps {
 /**
  * A direct conversation in a Circle (ADR 0054 §5–§9): the same message rows, day dividers and
  * hover toolbar as a channel, with a lock instead of the Circle mark, delivery lines instead of
- * the unconfirmed clock, and none of the channel's mentions, reactions, GIFs or sharing.
+ * the unconfirmed clock, and none of the channel's mentions, reactions, GIFs or sharing. Key it by
+ * Circle and peer: its state is one conversation's.
  */
 export const DirectThread: React.FC<DirectThreadProps> = ({ circle, peer, name, ended, chat, headerEnd }) => {
   const [editing, setEditing] = useState<string | null>(null);
@@ -358,41 +355,20 @@ export const DirectThread: React.FC<DirectThreadProps> = ({ circle, peer, name, 
   const { busy: deleteBusy, error: deleteError, setError: setDeleteError, run: runDelete } = useSheetAction();
   const [notice, setNotice] = useState<string | null>(null);
   const [replies, setReply] = useRemembered(replyTargets);
-  const [highlight, setHighlight] = useState<string | null>(null);
   const draftKey = `${circle.key}/${peer}`;
   const member = circle.members.find((item) => item.identity === peer);
   const online = !ended && Boolean(member?.online);
 
   const runtime = useTextRuntime(chat.messages, toThreadMessage, (text) => chat.send(text));
 
-  useEffect(() => {
-    setEditing(null);
-    setNotice(null);
-    setHighlight(null);
-  }, [draftKey]);
-  useEffect(() => {
-    if (!highlight) return;
-    const timer = setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
-    return () => clearTimeout(timer);
-  }, [highlight]);
-
   // A clicked notification names a message: once it is loaded, scroll to it and light it up.
   const focusVersion = useMessageFocusVersion();
-  const doc = useOwnerDocument();
-  const pendingFocus = useRef<CircleMessageRef | null>(null);
+  const { highlighted, highlight } = useHighlight(useOwnerDocument());
   useEffect(() => {
     if (chat.loading) return;
-    pendingFocus.current = takeMessageFocus(circle.key, directSlot(peer)) ?? pendingFocus.current;
-    const ref = pendingFocus.current;
-    if (!ref) return;
-    pendingFocus.current = null;
-    if (chat.messages.some((item) => sameRef(item, ref))) setHighlight(refKey(ref));
-  }, [focusVersion, chat.loading, chat.messages, circle.key, peer]);
-  // The highlighted row may render a beat after the state that names it.
-  useEffect(() => {
-    if (!highlight) return;
-    return whenRow(doc, messageRowSelector(highlight), (row) => row.scrollIntoView({ block: 'center' }));
-  }, [highlight, doc]);
+    const ref = takeMessageFocus(circle.key, directSlot(peer));
+    if (ref && chat.messages.some((item) => sameRef(item, ref))) highlight(refKey(ref));
+  }, [focusVersion, chat.loading, chat.messages, circle.key, peer, highlight]);
 
   const replyRef = replies[draftKey];
   const replyTo = replyRef ? (chat.messages.find((item) => sameRef(item, replyRef) && !item.deleted) ?? null) : null;
@@ -415,10 +391,10 @@ export const DirectThread: React.FC<DirectThreadProps> = ({ circle, peer, name, 
         setDeleting(message);
       },
       onReply: (message) => setReply(draftKey, { author: message.author, id: message.id }),
-      onGoTo: (ref) => setHighlight(refKey(ref)),
-      highlight,
+      onGoTo: (ref) => highlight(refKey(ref)),
+      highlighted,
     }),
-    [name, ended, chat, newestMine, editing, draftKey, highlight]
+    [name, ended, chat, newestMine, editing, draftKey, highlight, highlighted]
   );
 
   const neverSent = deleting?.neverSent === true;
@@ -462,7 +438,7 @@ export const DirectThread: React.FC<DirectThreadProps> = ({ circle, peer, name, 
                   ) : (
                     <>
                       <i className={`wb-online-dot${online ? '' : ' is-off'}`} aria-hidden="true" />
-                      {online ? 'Online' : 'Away'}
+                      {presenceWord(online)}
                     </>
                   )}
                 </span>
@@ -512,7 +488,7 @@ export const DirectThread: React.FC<DirectThreadProps> = ({ circle, peer, name, 
 
           {ended ? (
             <div className="wb-composer wb-direct-ended" role="note">
-              {name} left {circle.name}. This conversation stays on this Mac, read-only, until you leave too.
+              {name} left {circle.name}. This conversation stays on {THIS_HOST}, read-only, until you leave too.
             </div>
           ) : (
             <Composer
@@ -538,7 +514,7 @@ export const DirectThread: React.FC<DirectThreadProps> = ({ circle, peer, name, 
           onConfirm={() => void confirmDelete()}
         >
           {neverSent
-            ? 'It hasn’t left this Mac, so it is removed and never sent.'
+            ? `It hasn’t left ${THIS_HOST}, so it is removed and never sent.`
             : `It disappears from ${name}’s Mac the next time you’re both online. Anything ${name} copied stays with ${name}.`}
         </DeleteSheet>
       </Context.Provider>

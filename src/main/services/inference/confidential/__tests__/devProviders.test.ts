@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { parseCatalog } from '../catalog';
 import { createDevAdapter, loadDevCatalog } from '../devProviders';
 import { turnCost } from '../prices';
+import { hardwareSha256Of } from '../privatemode/privatemodeAttestation';
 import { confidentialPoolEnabled } from '../featureFlag';
 
 const signal = new AbortController().signal;
@@ -58,12 +59,20 @@ describe('loadDevCatalog', () => {
     expect(Object.values(prem?.offers ?? {}).map((o) => o.providerModelId)).toEqual(['qwen38-27b', 'deepseek-v4.1-flash-1017']);
   });
 
-  it('lists Privatemode at level A, pinned to the recorded v1.66.0 manifest', () => {
+  it('lists Privatemode at level A, pinned to the recorded v1.70.0 manifest and its hardware settings', () => {
     const privatemode = catalog().providers.find((p) => p.id === 'privatemode');
     expect(privatemode?.level).toBe('A');
     const recorded = fs.readFileSync(path.join(__dirname, '..', 'privatemode', '__tests__', 'fixtures', 'manifest.json'));
     expect(privatemode?.manifestSha256).toEqual([createHash('sha256').update(recorded).digest('hex')]);
+    expect(privatemode?.hardwareSha256).toEqual([hardwareSha256Of(JSON.parse(recorded.toString('utf8')))]);
     expect(privatemode?.levelReason).toContain('only a release Boundary’s list names by its fingerprint');
+  });
+
+  it('lists Tinfoil at level A', () => {
+    const tinfoil = catalog().providers.find((p) => p.id === 'tinfoil');
+    expect(tinfoil?.level).toBe('A');
+    expect(tinfoil?.levelReason).toContain('published, reproducible build');
+    expect(tinfoil?.levelReason).not.toMatch(/beta/i);
   });
 
   it('lists NEAR’s models by their NEAR ids, at fp8, with cached prices', () => {

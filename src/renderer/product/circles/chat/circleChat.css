@@ -835,6 +835,15 @@ button.wb-circle-quote:focus-visible {
   padding: var(--space-1-5) var(--space-2) var(--space-2) var(--space-2-5);
 }
 
+.wb-chat-bytes {
+  color: var(--text-faint);
+  font-size: var(--size-2xs);
+}
+
+.wb-chat-bytes.is-over {
+  color: var(--danger);
+}
+
 .wb-circle-tools .wb-run {
   position: static;
   width: 30px;
@@ -1217,31 +1226,6 @@ button.wb-circle-insp-row:hover {
 .wb-msg.is-user .wb-react-pills {
   justify-content: flex-end;
   max-width: 100%;
-}
-
-.wb-react-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-0-5) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--surface-1);
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--size-xs);
-  cursor: pointer;
-}
-
-.wb-react-pill:hover {
-  background: var(--surface-hover);
-}
-
-.wb-react-pill.is-mine {
-  border-color: var(--brand);
-  background: var(--brand-dim);
-  color: var(--text);
 }
 
 .wb-react-count {

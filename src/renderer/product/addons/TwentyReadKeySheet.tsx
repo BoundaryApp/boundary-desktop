@@ -3,13 +3,14 @@ import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
 import { OwnerLoginFields, type OwnerLoginDraft } from './SharedServices';
 import { reloadTwenty } from './useTwenty';
+import { APP_NAME } from '../../../shared/buildIdentity';
 
-const NO_SERVICE = 'Couldn’t reach Boundary’s add-on service.';
+const NO_SERVICE = `Couldn’t reach ${APP_NAME}’s add-on service.`;
 
 /** The sheet's line for a refusal, with how to revoke a key Boundary made and couldn't remove. */
 function failureLine(message: string, leftKey?: string): string {
   return leftKey
-    ? `${message} Boundary couldn’t remove the key it made. Revoke “${leftKey}” in Twenty under Settings, then APIs & Webhooks.`
+    ? `${message} ${APP_NAME} couldn’t remove the key it made. Revoke “${leftKey}” in Twenty under Settings, then APIs & Webhooks.`
     : message;
 }
 
@@ -62,7 +63,7 @@ export const TwentyReadKeySheet: React.FC<{
       }
     >
       <p className="wb-sheet-lede">
-        {`Boundary signs in to this workspace as its owner once, makes a key named “Boundary read-only key (crm-${slug})” with a role that can only read records, and stores it on the workspace. Agents get it after the next restart. The sign-in isn’t kept.`}
+        {`${APP_NAME} signs in to this workspace as its owner once, makes a key named “Boundary read-only key (crm-${slug})” with a role that can only read records, and stores it on the workspace. Agents get it after the next restart. The sign-in isn’t kept.`}
       </p>
       <OwnerLoginFields
         idPrefix="twenty-read-key-owner"
@@ -75,7 +76,7 @@ export const TwentyReadKeySheet: React.FC<{
         }}
       />
       <p className="text-xs text-fg-muted">
-        Owners who sign in with Google, Microsoft or single sign-on have no password Boundary can use. Create a read-only key in
+        Owners who sign in with Google, Microsoft or single sign-on have no password {APP_NAME} can use. Create a read-only key in
         Twenty instead and paste it.{' '}
         {onPaste ? (
           <button type="button" className="cursor-pointer text-brand hover:underline" disabled={busy} onClick={onPaste}>

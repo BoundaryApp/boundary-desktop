@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import '../../__tests__/macWindow';
 import { CalendarsPanel } from '../CalendarsPanel';
 import { setStackCapabilitiesForTests } from '../stackCapabilities';
 import { calendarsApi, macAccount, macCalendars, openMacAllow, openSignIn, stubCalendars, urlsApi } from './calendarsHarness';
@@ -132,6 +133,15 @@ describe('CalendarsPanel', () => {
     fireEvent.click(within(dialog).getByRole('checkbox', { name: /Moon phases/ }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calendarsApi.macSetCalendars).toHaveBeenCalledWith({ allowedCalendarIds: ['c1', 'c3', 'c4'] }));
+  });
+
+  it('reads a rejected Mac account as Access off until the helper answers', async () => {
+    const rejected = { ...macAccount, lastCheck: { at: '2026-11-08T10:00:00Z', status: 'rejected' as const } };
+    calendarsApi.list.mockResolvedValue({ success: true, accounts: [rejected] });
+    calendarsApi.macStatus.mockReturnValue(new Promise(() => undefined));
+    render(<CalendarsPanel />);
+    const card = await screen.findByRole('article', { name: 'This Mac' });
+    expect(within(card).getByText('Access off').className).toContain('is-bad');
   });
 
   it('re-checks status when the window regains focus and turns the card red with Open Privacy Settings on denied', async () => {

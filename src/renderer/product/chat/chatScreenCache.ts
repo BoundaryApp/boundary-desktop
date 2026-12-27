@@ -2,6 +2,7 @@ import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
 import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord, HermesMentionRecord } from '../../../shared/types/hermesChannelTypes';
 import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
+import type { ProjectAgentMembership } from '../../../shared/projectAgents';
 
 /**
  * The chat screen's lists as they were when it last rendered. Settings, Services and
@@ -15,7 +16,11 @@ export interface ChatScreenSnapshot {
   idAliases: Record<string, string>;
   agents: AgentProfile[];
   standingDmByAgent: Record<string, string | null>;
+  /** Absent in a snapshot saved before per-scope agent threads. */
+  projectThreadsByAgent?: Record<string, Record<string, string | null>>;
   orchestratorSlug: string | null;
+  /** Absent in a snapshot saved before main answered. */
+  projectAgents?: ProjectAgentMembership | null;
   channels: ChannelRecord[];
   mentions: HermesMentionRecord[];
   projects: HermesProjectRecord[];

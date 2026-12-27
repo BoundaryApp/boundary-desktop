@@ -9,6 +9,7 @@ import { useSetup } from '../SetupContext';
 import type { SetupStepProps } from '../types';
 import { DebugLogCopy } from '../../components/settings/DebugLogCopy';
 import { errorText } from '../../../shared/utils/errorText';
+import { THIS_HOST, THIS_HOST_TITLE } from '../../product/thisHost';
 
 export const CapabilityStep: React.FC<SetupStepProps> = ({ title, description }) => {
   const {
@@ -78,7 +79,7 @@ export const CapabilityStep: React.FC<SetupStepProps> = ({ title, description })
     return (
       <SetupShell title={title} description={description} centered>
         <SetupSpinner
-          label="Checking this Mac…"
+          label={`Checking ${THIS_HOST}…`}
           detail={provisionProgress ?? 'Container runtime, memory, CPU, and free disk'}
         />
       </SetupShell>
@@ -124,7 +125,7 @@ export const CapabilityStep: React.FC<SetupStepProps> = ({ title, description })
   if (!capabilityAssessment.passed) {
     return (
       <SetupShell
-        title="This Mac is below the recommended specs"
+        title={`${THIS_HOST_TITLE} is below the recommended specs`}
         description="You can continue. Some assistant services may start slowly or fail until the items marked below are fixed."
         actions={
           <>

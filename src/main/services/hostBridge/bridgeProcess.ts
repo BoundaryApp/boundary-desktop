@@ -9,6 +9,7 @@ import { BrowserRelay } from './browserRelay';
 import { LiveHermesSessions } from './hermesSessions';
 import type { ToolCallResult } from './mcpProtocol';
 import { listedHostTools, type HostToolDefinition } from './toolCatalog';
+import type { IntegrationKeyBinding } from '../../../shared/types/integrationKeys';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { errorText } from '../../../shared/utils/errorText';
 
@@ -25,6 +26,8 @@ const pendingCalendarLists = new Map<number, (tools: HostToolDefinition[]) => vo
 let calendarTokens: Record<string, string> = {};
 /** The credential client's accepted tokens (ADR 0065); main replaces them on rotation. */
 let credentialTokens: string[] = [];
+/** Integration keys (ADR 0082); main sends the whole list whenever it changes. */
+let keyBindings: IntegrationKeyBinding[] = [];
 
 function post(message: BridgeToMain): void {
   port.postMessage(message);
@@ -128,6 +131,7 @@ port.on('message', (event: { data: MainToBridge }) => {
         onMcpMethod: (method, sessionId) => postHermesClients(hermesSessions?.seen(method, sessionId)),
         onSessionClosed: (sessionId) => postHermesClients(hermesSessions?.closed(sessionId)),
         calendar: { tokens: () => calendarTokens, callTool: callCalendarTool, listTools: listCalendarTools },
+        keys: { bindings: () => keyBindings, onRequest: (line) => post({ type: 'keys-request', line }) },
       })
         .then((started) => {
           servers = started;
@@ -148,6 +152,9 @@ port.on('message', (event: { data: MainToBridge }) => {
       return;
     case 'credential-tokens':
       credentialTokens = message.tokens;
+      return;
+    case 'integration-keys':
+      keyBindings = message.bindings;
       return;
     case 'calendar-tool-list-result': {
       const resolve = pendingCalendarLists.get(message.id);

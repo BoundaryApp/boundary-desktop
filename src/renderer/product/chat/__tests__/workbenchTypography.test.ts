@@ -38,7 +38,9 @@ describe('workbench transcript type', () => {
 
   it('puts create on 28px section plus buttons', () => {
     const rail = readFileSync(join(here, '../ChatRail.tsx'), 'utf8');
-    expect(rail.match(/size="icon-sm"/g)?.length).toBe(3);
+    expect(rail.match(/size="icon-sm"/g)?.length).toBe(1);
+    const whosHere = readFileSync(join(here, '../WhosHere.tsx'), 'utf8');
+    expect(whosHere.match(/size="icon-sm"/g)?.length).toBe(1);
     expect(tokens).toContain('--control-height-sm: 28px;');
   });
 
@@ -50,8 +52,9 @@ describe('workbench transcript type', () => {
     expect(css).toContain('.wb-prose {\n  color: var(--text);');
   });
 
-  it('styles the current-project picker trigger and menu', () => {
-    expect(css).toContain('.wb-proj-trigger {');
+  it('styles the scope switcher, its triggers and its menu', () => {
+    expect(css).toContain('.wb-scope-btn,');
+    expect(css).toContain('.wb-scope-chip {');
     expect(css).toContain('.wb-proj-menu {');
     expect(css).toContain('.wb-proj-menu-list {');
     expect(css).toContain('.wb-proj-menu-action {');

@@ -133,28 +133,28 @@ describe('the chip across a run of turns', () => {
   it('follows the answering model, and the transcript says when it changed', async () => {
     getSessionInference.mockResolvedValue(snapshot([]));
     render(<Harness />);
-    await screen.findByRole('button', { name: /Inference · OpenRouter · primary/ });
+    await screen.findByRole('button', { name: /Inference · x\/primary · OpenRouter/ });
 
     getSessionInference.mockResolvedValue(snapshot([fellBack]));
     await sendTurn('first');
-    await screen.findByRole('button', { name: /Inference · Ada's qwen3:14b · fallback for OpenRouter · primary/ });
+    await screen.findByRole('button', { name: /Inference · qwen3:14b · A member · fallback for x\/primary/ });
     expect(await screen.findByText('Using qwen3:14b from here, shared by Ada in Friends, a fallback')).toBeTruthy();
 
     // A run on the same fallback adds no mark; the chip stays on it.
     await sendTurn('second');
-    await screen.findByRole('button', { name: /Inference · Ada's qwen3:14b/ });
+    await screen.findByRole('button', { name: /Inference · qwen3:14b · A member/ });
 
     getSessionInference.mockResolvedValue(snapshot([fellBack, recovered]));
     await sendTurn('third');
-    const chip = await screen.findByRole('button', { name: /Inference · OpenRouter · primary/ });
-    expect(chip.textContent).toBe('OpenRouter · primary');
+    const chip = await screen.findByRole('button', { name: /Inference · x\/primary · OpenRouter/ });
+    expect(chip.querySelector('b')?.textContent).toBe('x/primary');
     expect(await screen.findByText('Back on OpenRouter · primary')).toBeTruthy();
   });
 
   it('fetches the turn’s record when main says it is written, not when the reply ends', async () => {
     getSessionInference.mockResolvedValue(snapshot([]));
     render(<Harness />);
-    await screen.findByRole('button', { name: /Inference · OpenRouter · primary/ });
+    await screen.findByRole('button', { name: /Inference · x\/primary · OpenRouter/ });
     const calls = getSessionInference.mock.calls.length;
 
     getSessionInference.mockResolvedValue(snapshot([fellBack]));
@@ -172,6 +172,53 @@ describe('the chip across a run of turns', () => {
     expect(getSessionInference.mock.calls.length).toBe(calls);
 
     await act(async () => noted.emit(['s1']));
-    await screen.findByRole('button', { name: /Inference · Ada's qwen3:14b · fallback for OpenRouter · primary/ });
+    await screen.findByRole('button', { name: /Inference · qwen3:14b · A member · fallback for x\/primary/ });
+  });
+
+  it('shows the private stop once main notes a turn that found the pool below the project’s level', async () => {
+    const privateChat = (refused: boolean): HermesSessionInferenceResult => {
+      const base = snapshot([]);
+      return {
+        ...base,
+        resolved: {
+          ...base.resolved!,
+          slot: 'confidential',
+          modelId: 'glmflash',
+          fallbacks: [],
+          privacyLocked: true,
+          privacyRefused: refused,
+          projectFloor: 'A',
+          ...(refused
+            ? {
+                poolStop: {
+                  modelId: 'glmflash',
+                  floor: 'A' as const,
+                  lowestPrecision: 'fp8' as const,
+                  providers: [
+                    {
+                      providerId: 'privatemode',
+                      name: 'Privatemode',
+                      level: 'B' as const,
+                      precision: null,
+                      reason: 'below-level' as const,
+                      levelCapReason: 'unreviewed-release' as const,
+                    },
+                  ],
+                },
+              }
+            : {}),
+        },
+      };
+    };
+    getSessionInference.mockResolvedValue(privateChat(false));
+    render(<Harness />);
+    await waitFor(() => expect(getSessionInference).toHaveBeenCalled());
+    expect(screen.queryByText('No provider you’ve added meets this project’s level A.')).toBeNull();
+
+    // The turn found Privatemode at level B and failed; main notes it, and the chat asks again.
+    getSessionInference.mockResolvedValue(privateChat(true));
+    await sendTurn('first');
+    expect(await screen.findByText('No provider you’ve added meets this project’s level A.')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('running an update Boundary hasn’t reviewed');
   });
 });

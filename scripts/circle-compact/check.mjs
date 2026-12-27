@@ -4,17 +4,12 @@
  * toolbar covers the next message, or if your own bubble loses contrast with the page. Run with
  * `bun run check:circle-compact`; screenshots land in a temp folder it prints.
  */
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serveHarness } from '../lib/serveHarness.mjs';
+import { runHarness } from '../lib/harnessRun.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const outDir = mkdtempSync(path.join(tmpdir(), 'circle-compact-'));
 const WIDTH = 320;
-
-const { url, browser, close } = await serveHarness({ root, outDir: path.join(outDir, 'site') });
 
 /**
  * Whether the page scrolls sideways, and the elements that pass the viewport's right edge with
@@ -138,94 +133,82 @@ const bubbleContrast = (bubble) => {
   return { fill: ratio(fill, page), text: ratio(rgb(style.color), fill) };
 };
 
-let failed = false;
-try {
-  for (const theme of ['dark', 'light']) {
-    // Reduced motion turns off the toolbar's fade, so a hover shows it at once.
-    const page = await browser.newPage({ viewport: { width: WIDTH, height: 720 }, reducedMotion: 'reduce' });
-    await page.goto(`${url}?theme=${theme}`);
-    await page.waitForSelector('.wb-circle-thread.is-compact');
-    const states = { closed: await page.evaluate(overflow) };
-    const lines = page.locator('.wb-circle-line');
-    for (let i = 0; i < (await lines.count()); i++) {
-      await lines.nth(i).hover();
-      const problem = await lines.nth(i).evaluate(toolbarProblem);
-      if (problem) {
-        failed = true;
-        console.log(`${theme} toolbar on message ${i + 1}: ${problem}`);
-      }
+await runHarness({ root, name: 'circle-compact', pageOptions: { reducedMotion: 'reduce' } }, async ({ url, theme, outDir, newPage, fail }) => {
+  // Reduced motion turns off the toolbar's fade, so a hover shows it at once.
+  const page = await newPage({ viewport: { width: WIDTH, height: 720 } });
+  await page.goto(`${url}?theme=${theme}`);
+  await page.waitForSelector('.wb-circle-thread.is-compact');
+  const states = { closed: await page.evaluate(overflow) };
+  const lines = page.locator('.wb-circle-line');
+  for (let i = 0; i < (await lines.count()); i++) {
+    await lines.nth(i).hover();
+    const problem = await lines.nth(i).evaluate(toolbarProblem);
+    if (problem) {
+      fail(`${theme} toolbar on message ${i + 1}: ${problem}`);
     }
-    states.hovered = await page.evaluate(overflow);
-
-    const pills = await page.evaluate(pillProblems);
-    for (const problem of pills.problems) {
-      failed = true;
-      console.log(`${theme} reactions: ${problem}`);
-    }
-    console.log(`${theme} reactions: ${pills.pills} pills in ${pills.rows} rows, ${pills.problems.length ? 'problems above' : 'inside the thread, text 4.5:1 or better'}`);
-
-    // The popover opens from the first message's toolbar (the one with five emoji on it).
-    await lines.nth(0).hover();
-    await lines.nth(0).locator('button[aria-label="React"]').click();
-    const pop = await page.evaluate(popoverProblems);
-    if (pop.items !== 7) pop.problems.push(`expected 7 items with +, found ${pop.items}`);
-    for (const problem of pop.problems) {
-      failed = true;
-      console.log(`${theme} react popover: ${problem}`);
-    }
-    states.popover = await page.evaluate(overflow);
-    console.log(`${theme} react popover: ${pop.items} items, ${pop.problems.length ? 'problems above' : 'inside the thread'}`);
-    await page.screenshot({ path: path.join(outDir, `compact-${theme}-popover.png`), fullPage: true });
-    console.log(`${theme} popover screenshot: ${path.join(outDir, `compact-${theme}-popover.png`)}`);
-
-    // The full picker, from "+": fits the window, and loads its data without leaving the site.
-    const requests = [];
-    const onRequest = (request) => requests.push(request.url());
-    page.on('request', onRequest);
-    await page.locator('.wb-react-wrap [data-slot="menu-content"] [role="menuitem"]:has-text("More emoji")').click();
-    await page.waitForSelector('.wb-emoji-item', { state: 'attached' });
-    const sheet = await page.$eval('.wb-emoji-sheet', (el) => {
-      const r = el.getBoundingClientRect();
-      return { left: r.left, right: r.right, width: document.documentElement.clientWidth };
-    });
-    if (sheet.left < -0.5 || sheet.right > sheet.width + 0.5) {
-      failed = true;
-      console.log(`${theme} emoji picker passes the window (${Math.round(sheet.left)}-${Math.round(sheet.right)} in ${sheet.width})`);
-    }
-    const foreign = requests.filter((u) => !u.startsWith(url) && !u.startsWith('data:'));
-    if (foreign.length) {
-      failed = true;
-      console.log(`${theme} emoji picker made ${foreign.length} request(s) off the site`);
-    }
-    page.off('request', onRequest);
-    // The first theme must load the emoji data chunk; the second may find it cached.
-    if (theme === 'dark' && !requests.some((u) => /\/assets\/data-[^/]+\.js$/.test(new URL(u).pathname))) {
-      failed = true;
-      console.log(`${theme} emoji picker: no request for the emoji data chunk was seen`);
-    }
-    console.log(`${theme} emoji picker: ${Math.round(sheet.left)}-${Math.round(sheet.right)} of ${sheet.width}px, ${requests.length} requests, ${foreign.length} off the site`);
-    await page.screenshot({ path: path.join(outDir, `compact-${theme}-picker.png`) });
-    await page.keyboard.press('Escape');
-    await page.mouse.move(0, 0);
-    const bubble = await page.$eval('.wb-msg.is-user .wb-bubble:not(.is-gone)', bubbleContrast);
-    const bubbleOk = bubble.fill >= 3 && bubble.text >= 4.5;
-    if (!bubbleOk) failed = true;
-    console.log(`${theme} own bubble: fill ${bubble.fill.toFixed(2)}:1 on the page, text ${bubble.text.toFixed(2)}:1${bubbleOk ? '' : ' (needs 3 and 4.5)'}`);
-    await page.fill('textarea[aria-label^="Message"]', Array.from({ length: 9 }, (_, i) => `Line ${i + 1}`).join('\n'));
-    states.typed = await page.evaluate(overflow);
-    const composerHeight = await page.$eval('textarea[aria-label^="Message"]', (box) => box.getBoundingClientRect().height);
-    const shot = path.join(outDir, `compact-${theme}.png`);
-    await page.screenshot({ path: shot, fullPage: true });
-    for (const [state, result] of Object.entries(states)) {
-      const ok = !result.scrolls && result.wide.length === 0;
-      if (!ok) failed = true;
-      console.log(`${theme} ${state}: ${ok ? 'no sideways scroll' : `scrolls=${result.scrolls} wide=${result.wide.join(', ')}`}`);
-    }
-    console.log(`${theme} composer height with 9 lines: ${Math.round(composerHeight)}px`);
-    console.log(`${theme} screenshot: ${shot}`);
-    await page.close();
   }
-} finally {
-  await close();
-}
-process.exit(failed ? 1 : 0);
+  states.hovered = await page.evaluate(overflow);
+
+  const pills = await page.evaluate(pillProblems);
+  for (const problem of pills.problems) {
+    fail(`${theme} reactions: ${problem}`);
+  }
+  console.log(`${theme} reactions: ${pills.pills} pills in ${pills.rows} rows, ${pills.problems.length ? 'problems above' : 'inside the thread, text 4.5:1 or better'}`);
+
+  // The popover opens from the first message's toolbar (the one with five emoji on it).
+  await lines.nth(0).hover();
+  await lines.nth(0).locator('button[aria-label="React"]').click();
+  const pop = await page.evaluate(popoverProblems);
+  if (pop.items !== 7) pop.problems.push(`expected 7 items with +, found ${pop.items}`);
+  for (const problem of pop.problems) {
+    fail(`${theme} react popover: ${problem}`);
+  }
+  states.popover = await page.evaluate(overflow);
+  console.log(`${theme} react popover: ${pop.items} items, ${pop.problems.length ? 'problems above' : 'inside the thread'}`);
+  await page.screenshot({ path: path.join(outDir, `compact-${theme}-popover.png`), fullPage: true });
+  console.log(`${theme} popover screenshot: ${path.join(outDir, `compact-${theme}-popover.png`)}`);
+
+  // The full picker, from "+": fits the window, and loads its data without leaving the site.
+  const requests = [];
+  const onRequest = (request) => requests.push(request.url());
+  page.on('request', onRequest);
+  await page.locator('.wb-react-wrap [data-slot="menu-content"] [role="menuitem"]:has-text("More emoji")').click();
+  await page.waitForSelector('.wb-emoji-item', { state: 'attached' });
+  const sheet = await page.$eval('.wb-emoji-sheet', (el) => {
+    const r = el.getBoundingClientRect();
+    return { left: r.left, right: r.right, width: document.documentElement.clientWidth };
+  });
+  if (sheet.left < -0.5 || sheet.right > sheet.width + 0.5) {
+    fail(`${theme} emoji picker passes the window (${Math.round(sheet.left)}-${Math.round(sheet.right)} in ${sheet.width})`);
+  }
+  const foreign = requests.filter((u) => !u.startsWith(url) && !u.startsWith('data:'));
+  if (foreign.length) {
+    fail(`${theme} emoji picker made ${foreign.length} request(s) off the site`);
+  }
+  page.off('request', onRequest);
+  // The first theme must load the emoji data chunk; the second may find it cached.
+  if (theme === 'dark' && !requests.some((u) => /\/assets\/data-[^/]+\.js$/.test(new URL(u).pathname))) {
+    fail(`${theme} emoji picker: no request for the emoji data chunk was seen`);
+  }
+  console.log(`${theme} emoji picker: ${Math.round(sheet.left)}-${Math.round(sheet.right)} of ${sheet.width}px, ${requests.length} requests, ${foreign.length} off the site`);
+  await page.screenshot({ path: path.join(outDir, `compact-${theme}-picker.png`) });
+  await page.keyboard.press('Escape');
+  await page.mouse.move(0, 0);
+  const bubble = await page.$eval('.wb-msg.is-user .wb-bubble:not(.is-gone)', bubbleContrast);
+  const bubbleOk = bubble.fill >= 3 && bubble.text >= 4.5;
+  if (!bubbleOk) fail();
+  console.log(`${theme} own bubble: fill ${bubble.fill.toFixed(2)}:1 on the page, text ${bubble.text.toFixed(2)}:1${bubbleOk ? '' : ' (needs 3 and 4.5)'}`);
+  await page.fill('textarea[aria-label^="Message"]', Array.from({ length: 9 }, (_, i) => `Line ${i + 1}`).join('\n'));
+  states.typed = await page.evaluate(overflow);
+  const composerHeight = await page.$eval('textarea[aria-label^="Message"]', (box) => box.getBoundingClientRect().height);
+  const shot = path.join(outDir, `compact-${theme}.png`);
+  await page.screenshot({ path: shot, fullPage: true });
+  for (const [state, result] of Object.entries(states)) {
+    const ok = !result.scrolls && result.wide.length === 0;
+    if (!ok) fail();
+    console.log(`${theme} ${state}: ${ok ? 'no sideways scroll' : `scrolls=${result.scrolls} wide=${result.wide.join(', ')}`}`);
+  }
+  console.log(`${theme} composer height with 9 lines: ${Math.round(composerHeight)}px`);
+  console.log(`${theme} screenshot: ${shot}`);
+  await page.close();
+});

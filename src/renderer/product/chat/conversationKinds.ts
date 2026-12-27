@@ -2,8 +2,7 @@ import type {
   HermesChatThreadSummary,
   HermesConversationKind,
 } from '../../../shared/types/hermesChat';
-import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
+import { type AgentProfile, BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
 import { hermesSessionSourceLabel } from '../../../shared/types/hermesSessionSource';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { formatDayLabel, formatMessageTime, formatShortDate } from '../../../shared/messageTime';
@@ -34,13 +33,13 @@ export function kindLabel(
   }
 }
 
-/** What a conversation is called in lists and headers. */
+/** What a conversation is called in lists and headers. Main titles a new chat "New chat" too. */
 export function conversationTitle(
   thread: HermesChatThreadSummary,
   agents: readonly AgentProfile[]
 ): string {
   if (thread.kind === 'channel') return `#${thread.channelSlug ?? 'channel'}`;
-  if (thread.kind === 'hermes' || thread.kind === 'side') return thread.title || 'Untitled';
+  if (thread.kind === 'hermes' || thread.kind === 'side') return thread.title || 'New chat';
   return conversationAgent(thread, agents)?.displayName || thread.title || builtinAgentName(agents);
 }
 

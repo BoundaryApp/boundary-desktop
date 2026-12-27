@@ -5,6 +5,7 @@ import type {
   AddProviderResult,
   ConfidentialProviderView,
 } from '../../../shared/types/confidentialState';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { Callout } from '../../components/ui/alert';
 import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
@@ -17,6 +18,7 @@ import { StepListRow, type StepLook } from '../../components/ui/step-list';
 import { Stepper } from '../../components/ui/stepper';
 import { CONFIDENTIAL_COPY, formatTurnCost } from './confidentialCopy';
 import { LevelBadge } from './LevelBadge';
+import { HOST_KEYCHAIN, THIS_HOST } from '../thisHost';
 
 type Step = 'pick' | 'agree' | 'key' | 'check';
 
@@ -102,7 +104,7 @@ export const AddConfidentialProviderSheet: React.FC<AddConfidentialProviderSheet
         setStep('check');
       }
     } catch {
-      setKeyError(`Boundary couldn’t check ${chosen.name}. Try again.`);
+      setKeyError(`${APP_NAME} couldn’t check ${chosen.name}. Try again.`);
       setStep('key');
     } finally {
       setBusy(false);
@@ -160,7 +162,7 @@ export const AddConfidentialProviderSheet: React.FC<AddConfidentialProviderSheet
           ))}
         </ChoiceGroup>
         <p className="wb-conf-note">
-          Boundary’s provider list sets each level and says why. Adding a provider is the only way it joins your pools.
+          {APP_NAME}’s provider list sets each level and says why. Adding a provider is the only way it joins your pools.
         </p>
       </>
     );
@@ -214,7 +216,7 @@ export const AddConfidentialProviderSheet: React.FC<AddConfidentialProviderSheet
           >
             {chosen.keyUrl.replace(/^https?:\/\//, '')}
           </Button>
-          , and add some balance there. Boundary stores the key on this Mac with your Mac’s keychain and never sends it
+          , and add some balance there. {APP_NAME} stores the key on {THIS_HOST} with {HOST_KEYCHAIN} and never sends it
           anywhere but {chosen.name}.
         </p>
         <Field

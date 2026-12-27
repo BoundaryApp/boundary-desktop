@@ -1,12 +1,12 @@
-import type { CalendarAccess, CalendarProvider, MacCalendarSummary } from '../../../../shared/types/calendars';
+import type { CalendarAccess, CalendarProvider } from '../../../../shared/types/calendars';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import { MAC_CHANGE_TOOLS, MAC_READ_TOOLS } from './macCalendarTools';
 import type { CronFenceMark } from '../hermesCronFence';
 import {
-  HERMES_BRIDGE_CONNECT_TIMEOUT_S,
   HERMES_BRIDGE_KEEPALIVE_S,
   HERMES_BRIDGE_PARKED_RETRY_S,
 } from '../../hostBridge/hermesProvision';
+import { isRecord } from '../../../../shared/utils/isRecord';
 
 /**
  * What Boundary writes into Hermes for a connected calendar (docs/calendar-ux-study/spec.md,
@@ -92,6 +92,28 @@ export function normalizeCalendarUrl(provider: CalendarProvider, input: string):
   }
 }
 
+/**
+ * The stack overlay that reads `mcp_servers.<name>.read_tools` (stack v0.3.24, CR 0059 R1). Its
+ * presence in the stack checkout says the running Hermes honours the key; Hermes v1.0.0 without
+ * it ignores the key, since `mcp_servers` entries are free-form.
+ */
+export const MCP_READ_TOOLS_OVERLAY = 'compose/hermes/patch-mcp-read-tools.py';
+
+/**
+ * Hermes v1.0.0 asks before every tool on a `trust: untrusted` entry, reads included, and ignores
+ * `readOnlyHint` there. `read_tools` names the ones Boundary knows only read, which then run
+ * without the prompt in chats and cron; the change tools still ask. The list is Boundary's, not
+ * the server's, so it stays the fixed set below whatever the server reports.
+ */
+function calendarReadTools(slug: string): string[] {
+  return slug === MAC_ACCOUNT_SLUG ? [...MAC_READ_TOOLS] : [...CALDAV_READ_TOOLS];
+}
+
+/** `read_tools` for an entry, or nothing on a stack without the overlay. */
+function readToolsField(slug: string, readTools: boolean): { read_tools?: string[] } {
+  return readTools ? { read_tools: calendarReadTools(slug) } : {};
+}
+
 export function toolsForAccess(access: CalendarAccess): string[] {
   if (access === 'change') return [...CALDAV_READ_TOOLS, ...CALDAV_CHANGE_TOOLS];
   if (access === 'read') return [...CALDAV_READ_TOOLS];
@@ -104,6 +126,7 @@ export function toolsForAccess(access: CalendarAccess): string[] {
  * `cronFence` is `allowed` when the person turned on scheduled jobs for this agent (CR 0036 R3);
  * the stack honours it at caldav-mcp's address because the CalDAV add-on sets
  * `permissions.cronClientAllow`. Every write carries it, since a write replaces the whole entry.
+ * `readTools` is true on a stack with {@link MCP_READ_TOOLS_OVERLAY}.
  */
 export function calendarMcpEntry(opts: {
   slug: string;
@@ -111,11 +134,11 @@ export function calendarMcpEntry(opts: {
   username: string;
   access: CalendarAccess;
   cronFence: CronFenceMark;
+  readTools: boolean;
 }): Record<string, unknown> {
   return {
     url: CALDAV_MCP_URL,
     timeout: 60,
-    connect_timeout: 30,
     trust: 'untrusted',
     cron_fence: opts.cronFence,
     headers: {
@@ -124,6 +147,7 @@ export function calendarMcpEntry(opts: {
       'X-Caldav-Password': `\${${calendarPasswordEnvKey(opts.slug)}}`,
     },
     tools: { include: toolsForAccess(opts.access) },
+    ...readToolsField(opts.slug, opts.readTools),
   };
 }
 
@@ -156,6 +180,12 @@ export function calendarPasswordProblem(password: string): string | null {
 /** The one Mac account's slug. A CalDAV account may not take it. */
 export const MAC_ACCOUNT_SLUG = 'mac';
 export const MAC_ACCOUNT_NAME = 'This Mac';
+
+/** Whether this computer can have the Mac account: the calendar helper is Swift and EventKit. */
+export function macCalendarsSupported(): boolean {
+  return process.platform === 'darwin';
+}
+
 /** Each granted agent's own token for the bridge's `/calendar` route, in that agent's `.env`. */
 export const MAC_TOKEN_ENV = 'BOUNDARY_CALENDAR_MAC_TOKEN';
 
@@ -175,18 +205,22 @@ export function macToolsForAccess(access: CalendarAccess): string[] {
  * resolves from the profile's `.env`, so the token is never in `config.yaml`. It is always
  * `cron_fence: fenced` (CR 0036 R2): the grant is for chats, which the person watches.
  */
-export function macCalendarMcpEntry(opts: { mcpPort: number; access: CalendarAccess }): Record<string, unknown> {
+export function macCalendarMcpEntry(opts: {
+  mcpPort: number;
+  access: CalendarAccess;
+  readTools: boolean;
+}): Record<string, unknown> {
   return {
     url: macCalendarUrl(opts.mcpPort),
     timeout: 60,
     // The host bridge's own reconnect settings: the stack's guidance for a server an app hosts.
-    connect_timeout: HERMES_BRIDGE_CONNECT_TIMEOUT_S,
     keepalive_interval: HERMES_BRIDGE_KEEPALIVE_S,
     parked_retry_interval: HERMES_BRIDGE_PARKED_RETRY_S,
     trust: 'untrusted',
     cron_fence: 'fenced' satisfies CronFenceMark,
     headers: { Authorization: `Bearer \${${MAC_TOKEN_ENV}}` },
     tools: { include: macToolsForAccess(opts.access) },
+    ...readToolsField(MAC_ACCOUNT_SLUG, opts.readTools),
   };
 }
 
@@ -202,14 +236,29 @@ export function macCalendarUrlSets(mcpPort: number): Array<[string, string]> {
   const base = `mcp_servers.${MAC_CALENDAR_SERVER}`;
   return [
     [`${base}.url`, macCalendarUrl(mcpPort)],
-    [`${base}.connect_timeout`, String(HERMES_BRIDGE_CONNECT_TIMEOUT_S)],
     [`${base}.keepalive_interval`, String(HERMES_BRIDGE_KEEPALIVE_S)],
     [`${base}.parked_retry_interval`, String(HERMES_BRIDGE_PARKED_RETRY_S)],
     [`${base}.cron_fence`, 'fenced'],
   ];
 }
 
-/** The choose step's starting ticks: every calendar except Birthdays and subscribed ones. */
-export function defaultAllowedCalendarIds(calendars: readonly MacCalendarSummary[]): string[] {
-  return calendars.filter((c) => c.kind !== 'birthdays' && c.kind !== 'subscribed').map((c) => c.id);
+/** Boundary's calendar entries in a profile's `mcp_servers`: every `calendar-<slug>` name. */
+function calendarServerSlugs(mcpServers: unknown): string[] {
+  if (!isRecord(mcpServers)) return [];
+  return Object.entries(mcpServers)
+    .filter(([name, entry]) => name.startsWith(CALENDAR_SERVER_PREFIX) && entry && typeof entry === 'object')
+    .map(([name]) => name.slice(CALENDAR_SERVER_PREFIX.length))
+    .filter((slug) => slug.length > 0);
+}
+
+/**
+ * `read_tools` for each calendar entry a profile already has, so entries written before Boundary
+ * wrote the key get it at the next settings apply. Only names entries present in `mcpServers`:
+ * writing the key under a missing entry would leave Hermes a server with no URL.
+ */
+export function calendarReadToolsEntries(mcpServers: unknown): Array<[string, string[]]> {
+  return calendarServerSlugs(mcpServers).map((slug) => [
+    `mcp_servers.${calendarServerName(slug)}.read_tools`,
+    calendarReadTools(slug),
+  ]);
 }

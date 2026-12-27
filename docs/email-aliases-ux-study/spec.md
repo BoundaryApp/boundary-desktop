@@ -1,6 +1,6 @@
 # Email aliases: a new address for each account the agent creates
 
-**Status:** proposed (study; nothing built)
+**Status:** building (approach accepted; connecting a service is the first phase)
 
 When the agent signs a person up for a site (see the
 [provider sign-up spec](../provider-signup-ux-study/spec.md)), it registers with an email
@@ -51,8 +51,8 @@ Checked against the stack at v0.3.19 (`main` at e423a00) and against public docu
 - The `browser-signup` skill asks the person which email address or username to register
   before opening anything, and for a verification link it asks the person to open it.
 - The Bitwarden broker's routes are read and fill only: `/accounts`, `/items`, `/fill`, `/sync`,
-  `/requests`, `/release`, `/health` and the `/signin/*` routes (`server.py`). Nothing writes a
-  login into a Bitwarden vault, so saving there needs a stack change.
+  `/requests`, `/release`, `/health` and the `/signin/*` routes (`server.py`). From stack v0.3.25
+  `vault.sh save-login`, run on the host, writes a login over the broker's Unix socket.
 - The email add-on's mail MCP is read-only and indexes every `interval` seconds (default 900,
   minimum 300). A verification email can take that long to become searchable.
 - Bitwarden's own username generator can create a forwarded alias with SimpleLogin, addy.io,
@@ -159,18 +159,36 @@ Three places hold the same pairing, each for a different reader:
 - a Bitwarden login item, when an account is connected: URI = the site's origin, username = the
   alias, password = the generated one, in the folder the agent's account is scoped to.
 
-The Bitwarden save is offered on the same approval card as `create_login`, as a second choice
-that defaults on when an account is connected.
+The Bitwarden save is offered on the same approval card as `create_login`, as a second choice,
+**Also save to Bitwarden**, when an account is connected. It starts off, then follows the choice
+made on the last card. Boundary saves the login once Hermes reports it stored, before the site has
+accepted the sign-up, so neither the card nor the note in the chat says the account exists. A
+locked account doesn't hold up the card: the login is created, and the note offers **Unlock**. A
+login the person already had in Bitwarden is never overwritten.
 
 ### Turning an alias off
 
 Boundary lists the agent's aliases (from the service, filtered to those with the agent's note)
-with the site, the date and the matching login. **Turn off** disables the alias on the service;
-**Delete** removes it there. Neither touches the logins; the list says so.
+with the site, the address, the date and whether it is on. **Turn off** disables the alias on the
+service and **Turn on** enables it again. **Delete** shows on an alias that is off, asks first, and
+removes it there. None of them touches the logins; the delete confirm says so.
 
 ## Decided
 
-Nothing yet. This is a proposal for the person to accept or change.
+2026-12-22:
+
+- **Approach A.** The person connects a SimpleLogin or addy.io account by API key. B can follow on
+  top of it, and C stays out.
+- **Connecting ships before the sign-up skill uses aliases (CR 0049 R2).** Until then the agent
+  makes an alias when the person asks for one in the chat, and the add-on's text says so.
+- **The alias list is part of the first phase**, with **Turn off**, **Turn on** and **Delete**.
+  Delete shows only on an alias that is off. The list doesn't name the matching login, because
+  Boundary has no record of which login used which alias.
+- **No second mailbox yet.** Both services document delivering one alias to several mailboxes, on
+  paid plans only. The connect sheet leaves the setting out until the agent can read a
+  verification mailbox (R2 and R4).
+- **No approval card for making an alias.** The add-on's page says that agents can make them
+  without asking.
 
 ## Open questions
 
@@ -189,16 +207,21 @@ Nothing yet. This is a proposal for the person to accept or change.
 
 ## Change requests
 
-[CR 0049](../change-requests/0049-email-aliases.md) (draft) asks the stack for the alias tool,
-the skill change, a Bitwarden write route and a faster path for verification mail.
+[CR 0049](../change-requests/0049-email-aliases.md) asks the stack for the alias tool,
+the skill change, a Bitwarden write route and a faster path for verification mail. The stack
+accepted R1 as the add-on `email-alias`. It can't build R3 as asked, because agent code can read
+the broker's token; it proposes that Boundary call the write route itself after the card is
+answered, with a broker credential the agent doesn't hold. Boundary agreed and asked for a
+`vault.sh` command it runs on the host, with the stored item's handle sent to Boundary. Stack
+v0.3.25 has both, as `vault.sh save-login` and the `vault.login_created` event.
 
 ## Progress
 
 | Phase | Status | Depends on |
 |-------|--------|------------|
 | Study and change request | proposed | none |
-| Connect an alias service (Boundary sheet, add-on instance) | not started | CR 0049 R1 |
+| Connect an alias service (Boundary sheet, add-on instance) | built; live check pending | CR 0049 R1 |
 | Alias in sign-up runs, verification mailbox | not started | CR 0049 R1–R2, provider sign-up email phase |
-| Save to Bitwarden | not started | CR 0049 R3 |
-| Alias list with Turn off and Delete | not started | CR 0049 R1 |
+| Save to Bitwarden | built; in-app check pending | CR 0049 R3 |
+| Alias list with Turn off and Delete | built; live check pending | CR 0049 R1 |
 | Self-hosted alias service on a remote stack host | not started | all of the above, CR 0049 R5 |

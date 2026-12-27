@@ -6,6 +6,7 @@ import { StackLocationSection } from './StackLocationSection';
 import { CalendarsPanel } from './CalendarsPanel';
 import { CodingFoldersPanel } from './CodingFoldersPanel';
 import { ComputerAccessPanel } from './ComputerAccessPanel';
+import { IntegrationKeysSection } from './IntegrationKeysSection';
 import { HostAccessSection } from './HostAccessSection';
 import { HostChangesSection } from './HostChangesSection';
 import { PasswordsLoginsPanel } from './PasswordsLoginsPanel';
@@ -48,6 +49,7 @@ export const SETTINGS_PANELS: Record<SettingsPanelTab, (context: SettingsPanelCo
       <HostAccessSection />
       <HostChangesSection />
       <ComputerAccessPanel />
+      <IntegrationKeysSection />
     </>
   ),
   updates: () => <UpdatesPanel />,

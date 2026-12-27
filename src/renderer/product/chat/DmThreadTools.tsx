@@ -14,6 +14,8 @@ import { dmDays, matchOffsets, stepMatch } from './dmThreadIndex';
 import { formatTokenCount } from '../../../shared/utils/format';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { formatModKey } from '../../../shared/appCommands';
+import { isMacPlatform } from '../useAppShortcuts';
 
 /** Message text the find bar searches: prompts and replies, not times or action rows. */
 const SEARCHABLE = '.wb-log .wb-msg .wb-bubble-body, .wb-log .wb-msg .wb-prose';
@@ -97,7 +99,7 @@ export const DmLogHead: React.FC<{ startedAt?: string | null; onSearch: () => vo
           </>
         ) : null}
         {' · '}
-        <button type="button" className="wb-link" onClick={onSearch} title="Search this DM (⌘F)">
+        <button type="button" className="wb-link" onClick={onSearch} title={`Search this DM (${formatModKey('F', isMacPlatform())})`}>
           Search this DM
       </button>
         <MenuContent

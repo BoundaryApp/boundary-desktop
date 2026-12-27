@@ -15,12 +15,13 @@ import { Radio } from '../components/ui/radio';
 import { RunningNotice, useRestartWhenIdle } from './assistantRestart';
 import { useAssistantStackLifecycle } from './assistantStack';
 import { CheckCallout, CopyCommand, InstallJobCallout, shownVersion } from './stackLocationCallouts';
+import { HAS_MAC_CALENDARS } from './thisHost';
 import { useStackLocation } from './useStackLocation';
 
 /** The note under the form: what switching keeps, and what a remote stack can't do yet. */
 export const SWITCH_NOTE =
   'Switching doesn’t move chats, memory, agents or add-on data. Each computer keeps its own, and switching back ' +
-  `finds this computer’s as you left them. ${remoteStackMissingFeatures()} don’t work with a stack on another ` +
+  `finds this computer’s as you left them. ${remoteStackMissingFeatures(HAS_MAC_CALENDARS)} don’t work with a stack on another ` +
   'computer yet.';
 
 const PHASE_WORDS: Record<AssistantStackLifecyclePhase, string> = {
@@ -299,9 +300,15 @@ export const StackLocationSection: React.FC<{ initialChoice?: 'local' | 'ssh' }>
         </form>
       ) : null}
 
-      {job ? <InstallJobCallout job={job} onStop={model.stopInstall} onCheck={() => model.runCheck()} onFollow={model.followInstall}
-          onForget={model.forgetInstall}
-        /> : null}
+      {job ? (
+        <InstallJobCallout
+          job={job}
+          onStop={model.stopInstall}
+          onCheck={() => model.runCheck()}
+          onGiveUp={model.giveUpInstall}
+          onRetry={model.retryInstall}
+        />
+      ) : null}
       {model.jobError ? <Callout variant="destructive">{model.jobError}</Callout> : null}
       {choice === 'ssh' && check ? (
         <CheckCallout

@@ -18,9 +18,9 @@ import {
 import type { PoolServedTurn } from '../../../shared/types/inference';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
 import type { TrustLevel } from '../../../shared/types/confidential';
-import { inferenceSlotLabel } from '../../../shared/inferenceDisplay';
-import { isLoopbackUrl } from '../../../shared/utils/endpointUrl';
-import { describeChainEntry, peerMemberName, type ChainContext } from '../inference/entries';
+import { describeChainEntry, type ChainContext } from '../inference/entries';
+import { entryRoute } from '../inference/stackRow';
+import { THIS_HOST } from '../thisHost';
 
 export interface ZoneContext extends ChainContext {
   /** The lowest level this chat's pools may use: the project floor in a private project, else Pool settings' chat floor. */
@@ -37,40 +37,21 @@ export interface WordsRoute extends ZoneVerdict {
   level?: TrustLevel;
 }
 
-/**
- * A local slot runs on this Mac when Boundary's router reaches it on loopback: main's router
- * fetches the slot's stored `endpointUrl` itself (inferenceChainService). Any other host is a
- * machine Boundary can't place, which ADR 0081 §3 counts as another machine until the user can
- * say it's theirs.
- */
-function localMachine(ctx: ZoneContext): 'this-mac' | 'other-machine' {
-  return isLoopbackUrl(ctx.slots.local?.endpointUrl) ? 'this-mac' : 'other-machine';
-}
-
 function modelRoute(
   entry: InferenceChainEntry,
   ctx: ZoneContext,
   servingPool: PoolServedTurn | null
 ): ModelRoute {
-  if (entry.slot === 'local') return { kind: 'local', machine: localMachine(ctx) };
-  if (entry.slot === 'peer') return { kind: 'peer', member: peerMemberName(entry, ctx) };
-  if (entry.slot === 'confidential') {
-    const modelId = entry.modelId?.trim() ?? '';
-    const provider =
-      servingPool && servingPool.modelId === modelId
-        ? { name: servingPool.providerName, level: servingPool.level }
-        : null;
-    const addedLevels = ctx.pools?.providers
-      .filter((candidate) => candidate.added && candidate.models.includes(modelId))
-      .map((candidate) => candidate.level);
-    return { kind: 'pool', provider, floor: ctx.poolFloor, ...(addedLevels ? { addedLevels } : {}) };
-  }
-  // OpenRouter and every catalog slot run at a company (ADR 0081 §3).
-  return { kind: 'cloud', name: inferenceSlotLabel(entry.slot) };
+  const modelId = entry.modelId?.trim() ?? '';
+  const provider =
+    entry.slot === 'confidential' && servingPool && servingPool.modelId === modelId
+      ? { name: servingPool.providerName, level: servingPool.level }
+      : null;
+  return entryRoute(entry, ctx, ctx.poolFloor, provider);
 }
 
 const MACHINE_SHORT = {
-  'this-mac': 'on this Mac',
+  'this-mac': `on ${THIS_HOST}`,
   'own-machine': 'on your own machine',
   'other-machine': 'on another machine',
 } as const;
@@ -94,7 +75,7 @@ function wordsRoute(
   servingPool: PoolServedTurn | null
 ): WordsRoute {
   const route = modelRoute(entry, ctx, servingPool);
-  const verdict = modelRouteZone(route);
+  const verdict = modelRouteZone(route, THIS_HOST);
   // Before the pool has a provider, the level it may fall to (study decision 5).
   const level =
     route.kind === 'pool' ? (route.provider?.level ?? poolLowestLevel(route.floor, route.addedLevels)) : undefined;
@@ -202,7 +183,7 @@ function joinUnique(values: string[], separator: string): string {
 export function toolRoutes(names: readonly string[]): ToolRoute[] {
   const groups = new Map<string, ToolRoute & { reasons: string[]; destinations: string[] }>();
   for (const name of names) {
-    const verdict = toolZone(name);
+    const verdict = toolZone(name, undefined, THIS_HOST);
     const group =
       verdict.zone === 'inside'
         ? { key: INSIDE_KEY, name: 'Other tools' }
@@ -253,37 +234,44 @@ export function zoneName(zone: Zone): string {
   return zone === 'inside' ? 'Inside' : zone === 'edge' ? 'At the edge' : 'Outside';
 }
 
+const ZONE_ORDER: readonly Zone[] = ['outside', 'edge', 'inside'];
+
+/** How many of the chat's tools are in each zone, counted by tool rather than by group. */
+export function toolZoneCounts(tools: readonly ToolRoute[]): Record<Zone, number> {
+  const counts: Record<Zone, number> = { inside: 0, edge: 0, outside: 0 };
+  for (const route of tools) counts[route.zone] += route.tools.length;
+  return counts;
+}
+
 /**
- * The line's parts (spec decision 4): the words, then each outside or edge tool group, then
- * "Other tools: inside" when there are any. With every route inside it collapses to one part,
- * **Inside the boundary**. `tools` null means Boundary couldn't read the chat's tools, which
- * counts as outside (ADR 0081 §6), so the line never collapses on a list it doesn't have.
+ * The line's parts (spec decision 4): one for the words and one summing up the tools ("Tools: 41
+ * outside, 12 inside"), whose ring takes the lowest zone among them. The popover lists each group.
+ * With every route inside it collapses to one part, **Inside the boundary**. `tools` null means
+ * Boundary couldn't read the chat's tools, which counts as outside (ADR 0081 §6), so the line never
+ * collapses on a list it doesn't have.
  */
 export function zoneLineParts(words: WordsRoute, tools: readonly ToolRoute[] | null): ZoneLinePart[] {
-  const outward = (tools ?? []).filter((route) => route.zone !== 'inside');
-  const inside = (tools ?? []).filter((route) => route.zone === 'inside');
-  if (tools && words.zone === 'inside' && outward.length === 0) {
+  const counts = toolZoneCounts(tools ?? []);
+  if (tools && words.zone === 'inside' && counts.outside + counts.edge === 0) {
     return [{ key: 'all', zone: 'inside', onThisMac: words.onThisMac, name: 'Inside the boundary', value: '' }];
   }
+  const wordsPart: ZoneLinePart = {
+    key: 'words',
+    zone: words.zone,
+    onThisMac: words.onThisMac,
+    name: 'Words',
+    value: `${ZONE_WORD[words.zone]}, ${words.short}`,
+  };
+  if (tools === null) {
+    return [wordsPart, { key: 'tools', zone: 'outside', onThisMac: false, name: 'Tools', value: 'not known' }];
+  }
+  if (!tools.length) return [wordsPart];
+  const lowest = ZONE_ORDER.find((zone) => counts[zone] > 0) ?? 'inside';
+  const value = ZONE_ORDER.filter((zone) => counts[zone] > 0)
+    .map((zone) => `${counts[zone]} ${ZONE_WORD[zone]}`)
+    .join(', ');
   return [
-    {
-      key: 'words',
-      zone: words.zone,
-      onThisMac: words.onThisMac,
-      name: 'Words',
-      value: `${ZONE_WORD[words.zone]}, ${words.short}`,
-    },
-    ...(tools === null
-      ? [{ key: 'tools', zone: 'outside' as const, onThisMac: false, name: 'Tools', value: 'not known' }]
-      : outward.map((route) => ({
-          key: route.key,
-          zone: route.zone,
-          onThisMac: route.onThisMac,
-          name: route.name,
-          value: ZONE_WORD[route.zone],
-        }))),
-    ...(inside.length
-      ? [{ key: 'inside', zone: 'inside' as const, onThisMac: false, name: 'Other tools', value: 'inside' }]
-      : []),
+    wordsPart,
+    { key: 'tools', zone: lowest, onThisMac: tools.every((route) => route.onThisMac), name: 'Tools', value },
   ];
 }

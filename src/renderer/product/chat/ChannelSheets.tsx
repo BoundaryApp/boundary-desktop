@@ -320,7 +320,7 @@ export const FailedChatDeleteSheet: React.FC<{
 interface ChannelDeleteSheetProps {
   open: boolean;
   channel: ChannelRecord | null;
-  /** Where the transcript is filed afterwards: the room's project, or No project. */
+  /** Where the transcript is filed afterwards: the room's project, or Home. */
   projectName: string;
   busy?: boolean;
   error?: string | null;

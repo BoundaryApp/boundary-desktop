@@ -135,6 +135,30 @@ describe('bridgeStreamToPort', () => {
     expect(stream.destroyed).toBe(true);
   });
 
+  it.each([
+    ['an oversized data frame', { t: 'data', b: new Uint8Array(LINK_CHUNK_BYTES + 1) }],
+    ['a bad credit frame', { t: 'credit', n: 0 }],
+    ['an unknown frame', { t: 'pause' }],
+    ['no frame', null],
+  ])('answers %s with LINK_PROTOCOL and destroys the stream', async (_name, message) => {
+    const { stream, mainEnd, received } = setup();
+    mainEnd.postMessage(message as LinkFrame);
+    await settle();
+    expect(received).toContainEqual({ t: 'error', code: 'LINK_PROTOCOL' });
+    expect(stream.destroyed).toBe(true);
+  });
+
+  it('ignores any data frame after main’s end, even a malformed one', async () => {
+    const { stream, mainEnd, received } = setup();
+    // Keeps the stream open past its end, as a socket with bytes still to write is.
+    stream.write(Buffer.from('held'));
+    mainEnd.postMessage({ t: 'end' });
+    mainEnd.postMessage({ t: 'data', b: 'late' } as unknown as LinkFrame);
+    await settle();
+    expect(received).toEqual([]);
+    expect(stream.destroyed).toBe(false);
+  });
+
   it('sends end at zero credit', async () => {
     const { stream, received } = setup();
     for (let i = 0; i < 16; i++) stream.feed(Buffer.alloc(LINK_CHUNK_BYTES, 1));

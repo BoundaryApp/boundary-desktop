@@ -13,6 +13,7 @@ import {
   type FolderRole,
   type FolderView,
 } from '../folderOps';
+import { THIS_HOST } from '../thisHost';
 
 const hex = (char: string, length = 64) => char.repeat(length);
 const intro = (identity: string, writer: string, blobs: string, name: string): FolderDeviceIntro => ({
@@ -392,7 +393,7 @@ describe('as a reader', () => {
     await folder.remotePut('contract.pdf', 'v2', 1);
     await m.viewChanged();
     expect(await disk('contract.pdf')).toBe('v2');
-    expect(await disk('contract (conflict, this Mac).pdf')).toBe('my notes');
+    expect(await disk(`contract (conflict, ${THIS_HOST}).pdf`)).toBe('my notes');
     expect(folder.sent).toEqual([]);
   });
 });

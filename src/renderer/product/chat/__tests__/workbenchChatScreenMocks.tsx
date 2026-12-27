@@ -1,10 +1,12 @@
 import React, { useEffect } from 'react';
 import { InspectorToggle } from '../InspectorToggle';
+import { ScopeChip } from '../ScopeSwitcher';
+import { AgentScopeNote } from '../AgentScopeNote';
 
 /**
  * Stand-ins for the chat runtime and thread under WorkbenchChatScreen's tests: the thread shows
  * its title, kind, handed-down draft, quote and focus as text, and a button for each callback
- * the screen passes it, and the real inspector toggle its header draws. Load each with `vi.mock('../WorkbenchThread', () => import('./workbenchChatScreenMocks'))`.
+ * the screen passes it, and the real inspector toggle and scope chip its header draws. Load each with `vi.mock('../WorkbenchThread', () => import('./workbenchChatScreenMocks'))`.
  */
 export const HermesChatRuntimeProvider = ({ children }: { children: React.ReactNode }) => (
   <>{children}</>
@@ -41,6 +43,8 @@ export const WorkbenchThread = ({
   onChatFilesChange,
   threadTitle,
   kind,
+  agent = null,
+  agentScope = null,
   initialDraft,
   initialQuote,
   draftKey,
@@ -50,6 +54,7 @@ export const WorkbenchThread = ({
   onRenameChannel,
   onDeleteChannel,
   onDeleteChat,
+  onOpenAgentDm,
   toolsEnabled,
   onToolsEnabledChange,
   onCheckReply,
@@ -66,6 +71,8 @@ export const WorkbenchThread = ({
   onToolsEnabledChange?: (enabled: boolean) => void;
   threadTitle: string;
   kind?: string | null;
+  agent?: { displayName: string } | null;
+  agentScope?: { projectName: string | null } | null;
   initialDraft?: string | null;
   initialQuote?: string | null;
   draftKey?: number | null;
@@ -75,13 +82,19 @@ export const WorkbenchThread = ({
   onRenameChannel?: () => void;
   onDeleteChannel?: () => void;
   onDeleteChat?: () => void;
+  onOpenAgentDm?: () => void;
 }) => (
   <div>
     <ReportChatFiles sessionId={sessionId} projectId={activeProject?.id ?? null} onChatFilesChange={onChatFilesChange} />
     <InspectorToggle />
-    thread:{threadTitle}
-    {kind === 'side' ? ' side' : ''}
-    {kind === 'channel' ? ' channel' : ''}
+    <span data-testid="thread-title">
+      thread:{threadTitle}
+      {kind === 'side' ? ' side' : ''}
+      {kind === 'channel' ? ' channel' : ''}
+    </span>
+    <ScopeChip />
+    {sessionId ? <p data-testid="thread-session">session:{sessionId}</p> : null}
+    {kind === 'dm' && agent && agentScope ? <AgentScopeNote agentName={agent.displayName} scope={agentScope} /> : null}
     {initialDraft ? <p>draft:{initialDraft}</p> : null}
     {draftKey != null ? <p data-testid="draft-key">{draftKey}</p> : null}
     {initialQuote ? <p>quote:{initialQuote}</p> : null}
@@ -116,6 +129,11 @@ export const WorkbenchThread = ({
     {onDeleteChat ? (
       <button type="button" onClick={onDeleteChat}>
         Delete chat…
+      </button>
+    ) : null}
+    {kind === 'side' && agent && onOpenAgentDm ? (
+      <button type="button" onClick={onOpenAgentDm}>
+        Open DM with {agent.displayName}
       </button>
     ) : null}
     {onCreateAgentFromDraft ? (

@@ -1,0 +1,136 @@
+/* The project's left panel (quiet start decision 4): Chats, Files, the project warnings and
+   Folders, with the model footer under the scroll area. Section labels are the rail's .wb-sect. */
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+.wb-pp {
+  --inspector-gutter: var(--space-2);
+  display: flex;
+  flex-direction: column;
+}
+
+.wb-pp-label-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.wb-pp-label .wb-sect-kbd {
+  margin-right: var(--space-1);
+}
+
+.wb-pp-search {
+  margin: var(--space-0-5) var(--space-2) var(--space-1-5);
+}
+
+.wb-pp-search .wb-files-search-input {
+  padding-right: var(--space-2);
+}
+
+.wb-pp-views {
+  margin: 0 var(--space-2) var(--space-1);
+}
+
+.wb-pp .wb-browse {
+  padding: 0 var(--space-1) var(--space-2);
+}
+
+.wb-pp > .wb-sect + .wb-browse-list,
+.wb-pp .wb-browse-list {
+  padding: 0 var(--space-1);
+}
+
+/* A folder at All files' root, and a row in Folders. */
+.wb-pp-file,
+.wb-pp-folder {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: calc(100% - 2 * var(--space-1));
+  margin: 0 var(--space-1);
+  min-height: 28px;
+  padding: 0 var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--size-xs);
+  text-align: left;
+}
+
+.wb-pp-file {
+  cursor: pointer;
+}
+
+.wb-pp-file:hover,
+.wb-pp-folder:hover,
+.wb-pp-folder:focus-within {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.wb-pp-icon {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.wb-pp-file-name,
+.wb-pp-folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-pp-chev {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.wb-pp-tags {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+}
+
+/* The row's ⋯ takes no room until the row is hovered or focused, so the tags stay right-aligned. */
+.wb-pp-folder .wb-pp-row-more {
+  display: none;
+}
+
+.wb-pp-folder:hover .wb-pp-row-more,
+.wb-pp-folder:focus-within .wb-pp-row-more,
+.wb-pp-folder .wb-pp-row-more[data-state='open'] {
+  display: inline-flex;
+}
+
+.wb-pp-folder-note {
+  display: grid;
+  gap: var(--space-0-5);
+  margin: 0 var(--space-1) var(--space-1);
+  /* Lines up with the folder name: the row inset, the 14px icon and the gap. */
+  padding: 0 var(--space-1-5) 0 calc(var(--space-6) + var(--space-1));
+  font-size: var(--size-2xs);
+  line-height: 1.4;
+  color: var(--text-faint);
+}
+
+.wb-pp .wb-popover {
+  margin: var(--space-1) var(--space-2);
+}
+
+/* The model footer, under the panel's scroll area (ADR 0078 §8). */
+.wb-pp-foot {
+  flex: none;
+  border-top: 1px solid var(--line);
+}
+
+/* .wb-inf-foot's negative margins fit a padded, scrolling pane. Here they would push the row past
+   the window's bottom edge, and the footer already draws the line. */
+.wb-pp-foot .wb-inf-foot {
+  position: static;
+  margin: 0;
+  border-top: 0;
+}
+}

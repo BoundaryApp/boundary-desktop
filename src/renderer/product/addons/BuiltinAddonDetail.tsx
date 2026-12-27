@@ -3,10 +3,12 @@ import { ExternalLink } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { useAssistantStackStatus } from '../assistantStack';
 import { AddonPageColumns, AddonPageTop, AddonSwitchPanel, GetPanel, RemoveDataSheet } from './AddonDetailParts';
-import { addonPageState, switchAddon, useAddonActions, useRefreshOnOpen } from './addonPageActions';
+import { addonPageState, lineFromIpc, switchAddon, useAddonActions, useRefreshOnOpen } from './addonPageActions';
+import { PASSWORD_COPIED } from './addonCopy';
 import { Panel } from './AddonPanel';
 import { reloadAddons, useAddonInstall, useAddonListing } from './useAddons';
 import { builtinOpens, openServiceUrl } from './useStoreItems';
+import { THIS_HOST } from '../thisHost';
 
 // n8n and LightRAG (CR 0020 R10, stack 0.3.13): built into the stack, and turned on and off with
 // `addon.sh enable` and `disable` like the other add-ons. Their web apps open on the ports
@@ -29,14 +31,14 @@ const COPY: Record<
   }
 > = {
   n8n: {
-    title: 'Workflows on this Mac',
+    title: `Workflows on ${THIS_HOST}`,
     lead: 'n8n runs workflows on a schedule or from a webhook. It comes with starter workflows for LightRAG, Neo4j, web search and GPT Researcher. Agents don’t reach it; you build workflows in its editor.',
     openTitle: 'Your workflows',
     openLead: 'The editor opens in your browser. The first time, create the owner account.',
     onLead: 'Turning it off stops n8n. Your workflows and credentials stay and come back when you turn it on.',
-    offLead: 'Off. Your workflows and credentials are still on this Mac.',
+    offLead: `Off. Your workflows and credentials are still on ${THIS_HOST}.`,
     offText: 'n8n stops, and scheduled workflows don’t run. Your workflows, credentials and run history stay.',
-    offNote: 'n8n is off. Your workflows stay on this Mac.',
+    offNote: `n8n is off. Your workflows stay on ${THIS_HOST}.`,
     onNote: 'n8n is on.',
   },
   lightrag: {
@@ -47,7 +49,7 @@ const COPY: Record<
     onLead: 'Turning it off stops LightRAG and Neo4j. The index and the graph stay and come back when you turn it on.',
     offLead: 'Off.',
     offText: 'LightRAG and Neo4j stop, and chats you start afterwards don’t get the knowledge base tools. The index and the graph stay.',
-    offNote: 'LightRAG is off. The index and the graph stay on this Mac.',
+    offNote: `LightRAG is off. The index and the graph stay on ${THIS_HOST}.`,
     onNote: 'LightRAG is on. Chats you start now can use it.',
   },
 };
@@ -75,6 +77,13 @@ export const BuiltinAddonDetail: React.FC<{
   const dataLeft = id === 'n8n' && Boolean(listing.dataLeft);
   const opens = on && !listing.stopped && status?.ready ? builtinOpens(id, status) : [];
 
+  // LightRAG v1.5.8 (stack v0.3.22) signs its WebUI in as `admin` with the password setup.sh wrote.
+  const copyPassword = () =>
+    act(async () => {
+      const failure = await lineFromIpc(() => window.electronAPI.addons.lightrag.copyPassword(), 'Couldn’t copy the password.');
+      if (!failure) setNote(PASSWORD_COPIED);
+      return failure;
+    });
   const turn = (next: boolean) => act(switchAddon(id, entry.name, next, () => setNote(next ? copy.onNote : copy.offNote)));
   const showGet = !on && !dataLeft && !running;
 
@@ -106,6 +115,20 @@ export const BuiltinAddonDetail: React.FC<{
                   {`Open ${o.title}`}
                 </Button>
               ))}
+              {id === 'lightrag' ? (
+                <span className="ml-auto flex flex-wrap items-center gap-1.5">
+                  LightRAG signs in as
+                  <span className="font-mono">admin</span>
+                  <button
+                    type="button"
+                    className="cursor-pointer text-brand hover:underline"
+                    disabled={busy || running}
+                    onClick={() => void copyPassword()}
+                  >
+                    Copy password
+                  </button>
+                </span>
+              ) : null}
             </div>
           </Panel>
         ) : null}
@@ -113,7 +136,7 @@ export const BuiltinAddonDetail: React.FC<{
         {on || dataLeft ? (
           <AddonSwitchPanel
             listing={listing}
-            title={`${entry.name} on this Mac`}
+            title={`${entry.name} on ${THIS_HOST}`}
             lead={on ? copy.onLead : copy.offLead}
             locked={busy || running}
             canTurnOn={canGet}

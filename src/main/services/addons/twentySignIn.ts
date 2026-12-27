@@ -1,24 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { relativeInside } from '../hostPaths';
 import { readStackEnv } from '../assistant/stackEnv';
 import { stackFilesAt } from '../stackHost/activeStack';
 import { localWorkspaceId } from './twentyWorkspaces';
 import type { StackEndpoints, StackFiles } from '../stackHost/types';
 import { copyThenClear, type SecretClipboard } from './secretClipboard';
-
-const DEFAULT_PORT = 3000;
+import { APP_NAME } from '../../../shared/buildIdentity';
 
 /** `crm.sh login-link` waits for a starting twenty-server; past this, open without signing in. */
 export const LOGIN_LINK_TIMEOUT_MS = 60_000;
 
-const WARN_NOT_SIGNED_IN = 'Boundary couldn’t sign you in to Twenty, so it opens at its sign-in page.';
+const WARN_NOT_SIGNED_IN = `${APP_NAME} couldn’t sign you in to Twenty, so it opens at its sign-in page.`;
 const WARN_TIMED_OUT = 'Twenty took too long to answer, so it opens without signing in.';
-
-/** The port Twenty publishes on: `TWENTY_PORT` from the stack's `.env`, 3000 when unset or invalid. */
-export async function twentyPort(files: StackFiles): Promise<number> {
-  const port = Number((await readStackEnv(files, 'stack', '.env')).TWENTY_PORT);
-  return Number.isInteger(port) && port > 0 && port < 65536 ? port : DEFAULT_PORT;
-}
 
 /**
  * The owner account the stack generated: `TWENTY_USERNAME` and the password from
@@ -49,8 +43,9 @@ export async function readOwnerLogin(
  */
 async function readPasswordFile(files: StackFiles, root: string, file: string): Promise<string> {
   const resolved = path.resolve(root, file);
-  const rel = path.relative(root, resolved);
-  if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return fs.promises.readFile(resolved, 'utf8');
+  // The root itself isn't a file in the stack folder, so it is read like a path outside it.
+  const rel = relativeInside(root, resolved);
+  if (!rel) return fs.promises.readFile(resolved, 'utf8');
   const text = await files.readText('stack', rel);
   if (text === null) throw new Error('The password file is missing.');
   return text;

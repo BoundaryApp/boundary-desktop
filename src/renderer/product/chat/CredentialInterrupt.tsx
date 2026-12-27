@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type {
   HermesChatCredentialRequestEvent,
   HermesChatCredentialRespondPayload,
@@ -9,8 +9,24 @@ import {
   credentialNote,
   credentialValueLabel,
   credentialWhy,
+  integrationKeyNote,
+  KEYS_NOT_HERE_WARNING,
+  savedKeyLine,
+  USED_FOR_HINT,
 } from './credentialCopy';
 import { Input } from '../../components/ui/input';
+import { Field } from '../../components/ui/field';
+import { Segmented, type SegmentedOption } from '../../components/ui/segmented';
+import type { KeyPlacement } from '../../../shared/types/integrationKeys';
+import { parseKeyHost, validPlacementName } from '../../../shared/integrationKeyHost';
+
+type PlacementKind = KeyPlacement['kind'];
+
+const PLACEMENT_OPTIONS: SegmentedOption<PlacementKind>[] = [
+  { value: 'bearer', label: 'Bearer token' },
+  { value: 'header', label: 'Header' },
+  { value: 'query', label: 'Query' },
+];
 
 interface CredentialInterruptProps {
   request: HermesChatCredentialRequestEvent;
@@ -54,23 +70,50 @@ export const CredentialInterrupt: React.FC<CredentialInterruptProps> = ({
   const isLogin = request.kind === 'vault.save_login';
   const [identifier, setIdentifier] = useState('');
   const [value, setValue] = useState('');
+  // Integration keys (ADR 0082 §2): the site the key is bound to and where it goes.
+  const keysHere = request.kind === 'secret' && request.keysHere === true;
+  const keysNotHere = request.kind === 'secret' && request.keysHere === false;
+  const [host, setHost] = useState(request.helpHost ?? '');
+  const [placementKind, setPlacementKind] = useState<PlacementKind>('bearer');
+  const [placementName, setPlacementName] = useState('');
   const firstRef = useRef<HTMLInputElement | null>(null);
+  const ids = { host: useId(), placement: useId(), name: useId() };
 
   useEffect(() => {
     setIdentifier('');
     setValue('');
+    setHost(request.helpHost ?? '');
+    setPlacementKind('bearer');
+    setPlacementName('');
     firstRef.current?.focus();
-  }, [request.rpcRequestId]);
+  }, [request.rpcRequestId, request.helpHost]);
 
-  const canSave = value.length > 0 && !busy;
+  const boundHost = keysHere ? parseKeyHost(host) : null;
+  const placement: KeyPlacement | null =
+    placementKind === 'bearer'
+      ? { kind: 'bearer' }
+      : validPlacementName(placementName.trim())
+        ? { kind: placementKind, name: placementName.trim() }
+        : null;
+  const canSave = value.length > 0 && !busy && (!keysHere || (boundHost !== null && placement !== null));
 
   const save = useCallback(() => {
     if (!canSave) return;
-    const answer = isLogin ? { login: { identifier, password: value } } : { value };
+    const answer = isLogin
+      ? { login: { identifier, password: value } }
+      : keysHere && boundHost && placement
+        ? { value, integrationKey: { host: boundHost, placement } }
+        : { value };
     setValue('');
     setIdentifier('');
     onRespond(answer);
-  }, [canSave, identifier, isLogin, onRespond, value]);
+  }, [boundHost, canSave, identifier, isLogin, keysHere, onRespond, placement, value]);
+
+  const useSaved = useCallback(() => {
+    if (busy) return;
+    setValue('');
+    onRespond({ integrationKey: { useSaved: true } });
+  }, [busy, onRespond]);
 
   const skip = useCallback(() => {
     if (busy) return;
@@ -130,12 +173,69 @@ export const CredentialInterrupt: React.FC<CredentialInterruptProps> = ({
             onChange={(event) => setValue(event.target.value)}
           />
         </label>
+        {keysHere ? (
+          <>
+            <Field label="Used for" htmlFor={ids.host} hint={USED_FOR_HINT}>
+              <Input
+                id={ids.host}
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="api.example.com"
+                value={host}
+                disabled={busy}
+                onChange={(event) => setHost(event.target.value)}
+              />
+            </Field>
+            <div className="wb-field">
+              <span className="wb-field-label" id={ids.placement}>
+                Key goes in
+              </span>
+              <Segmented<PlacementKind>
+                aria-labelledby={ids.placement}
+                options={PLACEMENT_OPTIONS}
+                value={placementKind}
+                onChange={setPlacementKind}
+                size="sm"
+                disabled={busy}
+              />
+            </div>
+            {placementKind !== 'bearer' ? (
+              <Field label={placementKind === 'header' ? 'Header name' : 'Parameter name'} htmlFor={ids.name}>
+                <Input
+                  id={ids.name}
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="font-mono"
+                  placeholder={placementKind === 'header' ? 'X-Api-Key' : 'api_key'}
+                  value={placementName}
+                  disabled={busy}
+                  onChange={(event) => setPlacementName(event.target.value)}
+                />
+              </Field>
+            ) : null}
+          </>
+        ) : null}
       </div>
-      <CredentialNote id="wb-credential-note" note={credentialNote(request)} error={error} />
+      {keysHere && request.savedKey ? (
+        <p className="wb-credential-note">{savedKeyLine(request.envVar, request.savedKey.host)}</p>
+      ) : null}
+      {keysNotHere ? <p className="wb-credential-note">{KEYS_NOT_HERE_WARNING}</p> : null}
+      <CredentialNote
+        id="wb-credential-note"
+        note={keysHere ? integrationKeyNote(boundHost ?? '') : credentialNote(request)}
+        error={error}
+      />
       <div className="wb-approve-actions">
         <button type="submit" className="run" disabled={!canSave}>
-          Save <kbd>↵</kbd>
+          {keysHere && request.savedKey ? 'Replace' : 'Save'} <kbd>↵</kbd>
         </button>
+        {keysHere && request.savedKey ? (
+          <button type="button" className="run" disabled={busy} onClick={useSaved}>
+            Use saved key
+          </button>
+        ) : null}
         <button type="button" className="reject" disabled={busy} onClick={skip}>
           Skip
         </button>

@@ -25,6 +25,11 @@ describe('signupRunView', () => {
     });
   });
 
+  it('reads unsent for an unsent run with no running turn, running while a turn runs', () => {
+    expect(signupRunView(run({ unsent: true }), [], NOW)).toEqual({ state: 'unsent' });
+    expect(signupRunView(run({ unsent: true }), ['chat-1'], NOW)).toEqual({ state: 'running' });
+  });
+
   it('reads running with the last report step while a turn runs in the chat', () => {
     expect(signupRunView(run({ lastReport: report() }), ['x', 'chat-1'], NOW)).toEqual({
       state: 'running',

@@ -3,6 +3,7 @@ import { rewriteLlmUrlForContainer } from './rewriteLlmUrlForContainer';
 import { LLM_PROXY_CLIENT_BASE_URL, LLM_PROXY_PLACEHOLDER_KEY } from './llmProxyAdmin';
 import type { ProjectEnv } from './projectEnv';
 import { parseEnv, removeEnvLines, writeStackEnvValues } from './stackEnv';
+import { recordOf } from '../../../shared/utils/isRecord';
 
 export interface LlmConnectionForProject {
   endpointUrl: string;
@@ -101,9 +102,9 @@ async function updateOpenCodeLocalConfig(
   const config = JSON.parse(raw) as Record<string, unknown>;
 
   config.model = `local/${llm.modelId}`;
-  const provider = (config.provider ?? {}) as Record<string, unknown>;
-  const local = (provider.local ?? {}) as Record<string, unknown>;
-  const options = (local.options ?? {}) as Record<string, unknown>;
+  const provider = recordOf(config.provider);
+  const local = recordOf(provider.local);
+  const options = recordOf(local.options);
   options.baseURL = llm.baseUrl;
   if (llm.apiKey) {
     options.apiKey = llm.apiKey;

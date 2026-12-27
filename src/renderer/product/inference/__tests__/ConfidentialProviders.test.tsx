@@ -7,6 +7,7 @@ import type {
   ConfidentialProviderView,
   ConfidentialSpend,
   ConfidentialState,
+  WithdrawnProviderView,
 } from '../../../../shared/types/confidentialState';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { resetIpcStoresForTests } from '../../../lib/ipcStore';
@@ -26,6 +27,7 @@ function provider(overrides: Partial<ConfidentialProviderView>): ConfidentialPro
     id: 'prem',
     name: 'Prem',
     level: 'B',
+    catalogLevel: overrides.level ?? 'B',
     levelReason: 'Encrypts on your Mac to the enclave.',
     keyUrl: 'https://dashboard.prem.io/api-keys',
     billing: 'Prepaid by card',
@@ -48,6 +50,8 @@ function live(balance: number | null): NonNullable<ConfidentialProviderView['liv
     keyUnavailable: false,
     toolsWork: true,
     medianTtfbMs: null,
+    levelCap: null,
+    levelCapReason: null,
     livePrices: { qwen: { inputPerM: 0.3, cachedInputPerM: 0, outputPerM: 2.4 } },
   };
 }
@@ -70,7 +74,7 @@ const privatemode = provider({
   models: ['glmflash'],
 });
 
-function enabled(providers: ConfidentialProviderView[], catalog = {}): ConfidentialState {
+function enabled(providers: ConfidentialProviderView[], catalog = {}, withdrawn: WithdrawnProviderView[] = []): ConfidentialState {
   return {
     enabled: true,
     catalog: { available: true, publishedAt: '2026-11-08T00:00:00Z', stale: false, signatureFailed: false, ...catalog },
@@ -80,6 +84,7 @@ function enabled(providers: ConfidentialProviderView[], catalog = {}): Confident
       { id: 'glmflash', name: 'GLM 5.3 Flash' },
     ],
     providers,
+    withdrawn,
     settings: DEFAULT_POOL_SETTINGS,
   };
 }
@@ -100,6 +105,7 @@ async function mount(
       addProvider,
       removeProvider: vi.fn().mockResolvedValue(state),
       refresh: vi.fn().mockResolvedValue(state),
+      retestTools: vi.fn().mockResolvedValue(state),
       getSpend: vi.fn().mockResolvedValue(spend),
     },
     urls: { openUrl: vi.fn().mockResolvedValue({ success: true }) },
@@ -130,6 +136,31 @@ describe('ConfidentialProviders', () => {
   beforeEach(() => resetIpcStoresForTests());
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('says a provider whose tool test failed serves no agent chats, and runs the test again', async () => {
+    const failed = provider({
+      ...privatemode,
+      added: true,
+      level: 'B',
+      catalogLevel: 'A',
+      keyPreview: { configured: true, preview: 'pm-…9c' },
+      live: { ...live(null), toolsWork: false, levelCap: 'B', levelCapReason: 'unreviewed-release' },
+    });
+    await mount(enabled([failed]));
+    const row = within(card()).getByRole('listitem', { name: 'Privatemode' });
+    expect(within(row).getByText('No agent chats')).toBeTruthy();
+    expect(within(card()).getByText(/Privatemode failed its tool test, so pools skip it for agent chats/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole('button', { name: 'Test again' }));
+    });
+    expect(api.confidential.retestTools).toHaveBeenCalledWith({ id: 'privatemode' });
+  });
+
+  it('shows no tool callout for a provider whose test passed', async () => {
+    await mount(enabled([prem]));
+    expect(within(card()).queryByRole('button', { name: 'Test again' })).toBeNull();
+    expect(within(card()).getByText('Ready')).toBeTruthy();
   });
 
   it('renders nothing when disabled', async () => {
@@ -241,6 +272,27 @@ describe('ConfidentialProviders', () => {
     expect(screen.getByRole('dialog', { name: 'Pool settings' })).toBeTruthy();
   });
 
+  it('shows a provider running below its catalog level with its level and why, and other rows without', async () => {
+    const capped = provider({
+      id: 'privatemode',
+      name: 'Privatemode',
+      level: 'B',
+      catalogLevel: 'A',
+      models: ['glmflash'],
+      added: true,
+      live: { ...live(12), levelCap: 'B', levelCapReason: 'unreviewed-release' },
+    });
+    await mount(enabled([prem, capped]));
+    const row = within(card()).getByRole('listitem', { name: 'Privatemode' });
+    expect(row.querySelector('.wb-conf-level')?.textContent).toBe('B');
+    expect(row.textContent).toContain(
+      'Running an update Boundary hasn’t reviewed yet. Hardware checked; the code inside isn’t. Back to level A once Boundary reviews it.'
+    );
+    expect(within(card()).getByRole('listitem', { name: 'Prem' }).textContent).not.toContain('Running an update');
+    fireEvent.click(within(row).getByRole('button', { name: 'Details' }));
+    expect(dialog().textContent).toContain('Back to level A once Boundary reviews it.');
+  });
+
   it('lists added providers with balance and a Low balance pill under $5', async () => {
     await mount(enabled([prem, near, chutes]));
     expect(within(card()).getByText('2 added')).toBeTruthy();
@@ -281,6 +333,18 @@ describe('ConfidentialProviders', () => {
       fireEvent.click(within(card()).getByRole('button', { name: 'Check again' }));
     });
     expect(api.confidential.refresh).toHaveBeenCalled();
+  });
+
+  it('says a provider refused for an unpinned release waits for review, on its row, callout and details', async () => {
+    const waiting = { ...prem, problem: 'attestation-failed' as const, live: { ...live(18.4), attestation: 'failed' as const, unpinned: true as const } };
+    await mount(enabled([waiting]));
+    const text = /running an update that changed its hardware settings/;
+    expect(within(card()).getByText('Waiting for review')).toBeTruthy();
+    expect(within(card()).getByText(text)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(card()).getByRole('button', { name: /details/i }));
+    });
+    expect(within(await screen.findByRole('dialog')).getByText(text)).toBeTruthy();
   });
 
   it('shows the stale and signature callouts', async () => {
@@ -391,6 +455,46 @@ describe('ConfidentialProviders', () => {
     });
     expect(api.confidential.removeProvider).toHaveBeenCalledWith({ id: 'prem' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  describe('a withdrawn provider', () => {
+    const gone: WithdrawnProviderView = { id: 'near', name: 'NEAR AI Cloud', keyPreview: { configured: true, preview: 'nr-…77' } };
+    const row = () => within(card()).getByRole('listitem', { name: 'NEAR AI Cloud' });
+
+    it('stays on the card, marked withdrawn, also as the only one added', async () => {
+      await mount(enabled([prem], {}, [gone]));
+      expect(within(card()).getByText('2 added')).toBeTruthy();
+      expect(within(row()).getByText('Withdrawn')).toBeTruthy();
+      expect(row().textContent).toContain('No longer in Boundary’s provider list, so no chat uses it.');
+      expect(row().querySelector('.wb-conf-level')).toBeNull();
+      cleanup();
+      resetIpcStoresForTests();
+      await mount(enabled([chutes], {}, [gone]));
+      expect(within(card()).getByText('1 added')).toBeTruthy();
+      expect(row()).toBeTruthy();
+    });
+
+    it('is removed from its details after confirming', async () => {
+      await mount(enabled([prem], {}, [gone]));
+      fireEvent.click(within(row()).getByRole('button', { name: 'Details' }));
+      expect(dialog().textContent).toContain('No longer in Boundary’s provider list, so no chat uses it.');
+      expect(within(dialog()).getByText('nr-…77')).toBeTruthy();
+      expect(within(dialog()).queryByText('Trust level')).toBeNull();
+      fireEvent.click(within(dialog()).getByRole('button', { name: 'Remove NEAR AI Cloud' }));
+      expect(api.confidential.removeProvider).not.toHaveBeenCalled();
+      expect(dialog().textContent).toMatch(/Boundary deletes its key from/);
+      await act(async () => {
+        fireEvent.click(within(dialog()).getAllByRole('button', { name: 'Remove NEAR AI Cloud' }).at(-1)!);
+      });
+      expect(api.confidential.removeProvider).toHaveBeenCalledWith({ id: 'near' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('says when its key can’t be read', async () => {
+      await mount(enabled([], {}, [{ ...gone, keyPreview: { configured: false } }]));
+      fireEvent.click(within(row()).getByRole('button', { name: 'Details' }));
+      expect(within(dialog()).getByText('Can’t be read')).toBeTruthy();
+    });
   });
 
   it('shows a cost per turn for each model on Choose and the provider note on Key', async () => {

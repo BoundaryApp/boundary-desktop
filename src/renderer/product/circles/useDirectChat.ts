@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useConversationScope } from './useConversationScope';
 import { usePerCircle } from './usePerCircle';
 import {
   type CircleMessageRef,
@@ -7,7 +8,6 @@ import {
   type DirectEvent,
   type DirectMessage,
   sameRef,
-  withOlder,
   TYPING_SHOWN_MS,
 } from '@boundary/circles/shared';
 
@@ -57,15 +57,9 @@ export function useDirectChat(circleKey: string, peer: string): DirectChatView {
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [typing, setTyping] = useState(false);
-  // Which conversation the state holds: until the first effect for a new one runs, the old one's
-  // messages are still in state and must not show under the new name.
-  const key = `${circleKey}/${peer}`;
-  const [shownKey, setShownKey] = useState(key);
-  const current = shownKey === key;
+  const { current, opened, addOlder } = useConversationScope(`${circleKey}/${peer}`);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const keyRef = useRef(key);
-  keyRef.current = key;
 
   useEffect(() => {
     // No conversation is open: nothing to read or listen for.
@@ -82,7 +76,7 @@ export function useDirectChat(circleKey: string, peer: string): DirectChatView {
     setError(null);
     setLoading(true);
     setTyping(false);
-    setShownKey(`${circleKey}/${peer}`);
+    opened();
     // Unsent while the first read was out: the read may still hold them.
     const unsentDuringRead = new Set<string>();
     let reading = true;
@@ -122,22 +116,13 @@ export function useDirectChat(circleKey: string, peer: string): DirectChatView {
       off();
       if (typingTimer) clearTimeout(typingTimer);
     };
-  }, [circleKey, peer]);
+  }, [circleKey, peer, opened]);
 
   const loadOlder = useCallback(async () => {
     const first = messagesRef.current[0];
     if (!first) return;
-    const asked = `${circleKey}/${peer}`;
-    const result = await api().dmMessages({ key: circleKey, peer, before: first.id, limit: PAGE });
-    // Another conversation opened while this page was read: it belongs to neither.
-    if (keyRef.current !== asked) return;
-    if (result.success === false) {
-      setError(result.error);
-      return;
-    }
-    setMessages((loaded) => withOlder(loaded, result.messages));
-    setMore(result.more);
-  }, [circleKey, peer]);
+    await addOlder(api().dmMessages({ key: circleKey, peer, before: first.id, limit: PAGE }), { setMessages, setMore, setError });
+  }, [circleKey, peer, addOlder]);
 
   const send = useCallback(
     async (text: string, reply?: CircleMessageRef) => errorOf(await api().dmSend({ key: circleKey, peer, text, ...(reply ? { reply } : {}) })),

@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import { DEFAULT_POOL_SETTINGS, type CatalogOffer, type ModelPrice } from '../../shared/types/confidential';
+import { DEFAULT_POOL_SETTINGS, type CatalogOffer, type ModelPrice, type PoolSettings } from '../../shared/types/confidential';
 import type { ConfidentialProviderView, ConfidentialState, PoolRanking } from '../../shared/types/confidentialState';
 
 /**
@@ -19,6 +19,7 @@ function provider(overrides: Partial<ConfidentialProviderView>): ConfidentialPro
     id: 'prem',
     name: 'Prem',
     level: 'B',
+    catalogLevel: overrides.level ?? 'B',
     levelReason: 'Encrypts on your Mac to the enclave.',
     keyUrl: 'https://dashboard.prem.io/api-keys',
     billing: 'Prepaid by card',
@@ -51,6 +52,7 @@ export function poolState(providers = Object.values(POOL_PROVIDERS)): Confidenti
       { id: 'dsflash', name: 'DeepSeek V4.1 Flash' },
     ],
     providers,
+    withdrawn: [],
     settings: DEFAULT_POOL_SETTINGS,
   };
 }
@@ -73,5 +75,39 @@ export function poolBridge(state: ConfidentialState = poolState()) {
     getState: vi.fn().mockResolvedValue(state),
     setSettings: vi.fn().mockResolvedValue(state),
     rank: vi.fn(({ modelId }: { modelId: string }) => Promise.resolve(modelId === 'qwen' ? QWEN_RANKING : EMPTY_RANKING)),
+  };
+}
+
+/**
+ * A bridge that behaves like main for Pool settings' exclusions (ADR 0083 decision 3): saving
+ * settings sends the new state, and Qwen's ranking moves an excluded provider to can't serve with
+ * `excluded`, right after not added, as main's `rankPool` orders reasons.
+ */
+export function excludingPoolBridge(initial: ConfidentialState = poolState()) {
+  let state = initial;
+  let listener: ((next: ConfidentialState) => void) | null = null;
+  const rankQwen = (): PoolRanking => {
+    const excluded = state.enabled ? (state.settings.excludedProviders?.qwen ?? []) : [];
+    return {
+      ...QWEN_RANKING,
+      serving: QWEN_RANKING.serving.filter((candidate) => !excluded.includes(candidate.providerId)),
+      excluded: [
+        ...QWEN_RANKING.excluded,
+        ...excluded.map((providerId) => ({ providerId, reason: 'excluded' as const })),
+      ],
+    };
+  };
+  return {
+    getState: vi.fn((): Promise<ConfidentialState> => Promise.resolve(state)),
+    onState: vi.fn((callback: (next: ConfidentialState) => void): (() => void) => {
+      listener = callback;
+      return () => undefined;
+    }),
+    setSettings: vi.fn((settings: PoolSettings): Promise<ConfidentialState> => {
+      if (state.enabled) state = { ...state, settings };
+      listener?.(state);
+      return Promise.resolve(state);
+    }),
+    rank: vi.fn(({ modelId }: { modelId: string }) => Promise.resolve(modelId === 'qwen' ? rankQwen() : EMPTY_RANKING)),
   };
 }

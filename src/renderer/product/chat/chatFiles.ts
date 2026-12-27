@@ -18,6 +18,11 @@ export function chatFilesOf(messages: readonly ThreadMessage[], containerPath?: 
   return projectPathsOf(newestFirst, containerPath);
 }
 
+/** `chatFilesOf` as one string, for a store selector that stays equal while a reply streams. */
+export function chatFilesKeyOf(messages: readonly ThreadMessage[], containerPath?: ProjectMountPaths): string {
+  return chatFilesOf(messages, containerPath).join('\n');
+}
+
 /** What the thread tells the screen: the open chat's changed files, in its project. */
 export interface ChatFiles {
   sessionId: string | null;

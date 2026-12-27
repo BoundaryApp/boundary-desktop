@@ -89,4 +89,20 @@ export const SCENES = {
     view: 'chat',
     steps: [{ clickLabel: 'Show details' }, { wait: 300 }, { clickText: 'Project' }, { wait: 500 }],
   },
+  // 0.0.2-rc.2. The harness is an existing install, so the left panel starts pinned; hiding it
+  // and pressing the button shows it over the chat.
+  'left-panel': {
+    view: 'chat',
+    steps: [{ clickLabel: 'Hide sidebar' }, { wait: 400 }, { clickLabel: 'Show sidebar' }, { wait: 500 }],
+  },
+  // The project's panel on the left and Who's here on the right.
+  'whos-here': { view: 'chat', query: 'members=1', steps: [{ clickLabel: 'Show details' }, { wait: 500 }] },
+  // Editor is in the project, so the menu offers Researcher and says what it would reach.
+  'add-agent': {
+    view: 'chat',
+    query: 'members=1',
+    steps: [{ clickLabel: 'Show details' }, { wait: 300 }, { clickText: 'Add an agent…' }, { wait: 500 }],
+  },
+  // Models from a connected OpenRouter account beside the one on this Mac.
+  'inference-models': { view: 'inference', steps: [{ clickText: 'Models' }, { wait: 500 }] },
 };

@@ -40,6 +40,19 @@
   min-height: 0;
 }
 
+/* A request's card can be taller than the room above the composer; it scrolls, so its buttons
+   stay in reach. The card and not its host, whose confirmation opens upwards over the thread. */
+.wb-agent-panel .wb-approve-host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.wb-agent-panel .wb-approve {
+  min-height: 0;
+  overflow-y: auto;
+}
+
 /* Chat hangs a message's hover row 6px into its gutter so the icons line up with the text. In
    this gutter that would put the row nearer the edge than everything else, so it stays inside. */
 .wb-agent-panel .wb-acts {

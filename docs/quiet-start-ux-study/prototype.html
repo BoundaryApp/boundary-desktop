@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quiet start: the chat screen on first launch</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: shipped product, quiet, the app's own chrome.
+   IDEA: the first screen is a chat; projects, channels and agents appear when the user goes looking or makes one.
+   COLOUR and TYPE: Boundary tokens (ADR 0014 contrast), IBM Plex Sans/Mono.
+   LAYOUT: tour strip on top, window below, notes under it. */
+:root{color-scheme:dark;
+--bg:#0d0d0f;--rail:#111113;--panel:#161618;--hover:#1d1d22;--line:#2a2a30;--text:#f5f5f7;--muted:#c4c4cc;--faint:#9e9ea8;
+--accent:#8b87f8;--accent-dim:#26244a;--ok:#86c089;--warn:#e0b36a;--warn-dim:#2a2214;
+--shadow:0 12px 40px rgba(0,0,0,.5);
+--ui:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+:root[data-theme=light]{color-scheme:light;
+--bg:#f3f1ea;--rail:#fffcf6;--panel:#fffcf6;--hover:#ece8dc;--line:#e3dfd3;--text:#1c1b17;--muted:#5c594f;--faint:#7a766c;
+--accent:#4b47c9;--accent-dim:#e6e4f7;--ok:#3d6b40;--warn:#8a5a1a;--warn-dim:#f5ecdc;--shadow:0 12px 40px rgba(28,27,23,.18)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:13px/1.45 var(--ui);-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:left}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:4px}
+.mono{font-family:var(--mono);font-size:11.5px}
+[hidden]{display:none!important}
+
+/* Tour strip */
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:14px max(2vw,16px) 10px}
+.bar h1{font-size:15px;font-weight:600;margin:0 8px 0 0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;padding:2px;background:var(--rail)}
+.seg button{padding:5px 10px;border-radius:5px;color:var(--muted);white-space:nowrap}
+.seg button.on{background:var(--hover);color:var(--text)}
+.tour{display:flex;align-items:center;gap:10px;padding:0 max(2vw,16px) 12px;flex-wrap:wrap}
+.steps{display:flex;gap:4px}
+.steps button{width:28px;height:28px;border-radius:50%;border:1px solid var(--line);color:var(--muted);font-weight:500;text-align:center}
+.steps button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.cap{flex:1 1 320px;color:var(--muted);min-height:20px}
+.cap b{color:var(--text);font-weight:600}
+.spacer{flex:1}
+
+/* Window */
+.win{margin:0 max(2vw,16px);border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:var(--shadow);display:grid;grid-template-columns:52px auto minmax(0,1fr);height:min(720px,calc(100vh - 130px));min-height:560px;position:relative}
+.icons{background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0}
+.lights{display:flex;gap:4px;margin-bottom:14px}.lights i{width:8px;height:8px;border-radius:50%;background:var(--line)}
+.ib{width:32px;height:32px;border-radius:7px;display:grid;place-items:center;color:var(--faint)}
+.ib.on{background:var(--hover);color:var(--text)}
+.ib svg{width:17px;height:17px}
+.icons .grow{flex:1}
+
+/* Chat rail */
+.rail{width:236px;background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;transition:width .18s}
+.rail.tucked{width:0;border-right:0}
+.rail .in{flex:1;overflow:auto;padding:10px 8px 8px}
+.rail .foot{border-top:1px solid var(--line);padding:6px 8px;display:flex;gap:4px;align-items:center;position:relative}
+.row{display:flex;align-items:center;gap:8px;width:100%;padding:5px 8px;border-radius:6px;color:var(--muted);white-space:nowrap;min-height:28px}
+.row:hover{background:var(--hover);color:var(--text)}
+.row.on{background:var(--hover);color:var(--text)}
+.row .t{flex:1;overflow:hidden;text-overflow:ellipsis}
+.row .k{color:var(--faint);font-size:11px}
+.row .n{font-size:11px;background:var(--accent);color:#fff;border-radius:9px;padding:0 6px;font-weight:500}
+.row .hint{color:var(--faint);font-size:11.5px}
+.row.sub{padding-left:26px}
+.row.pri{color:var(--text);font-weight:500}
+.sect{display:flex;align-items:center;gap:6px;padding:14px 8px 4px;color:var(--faint);font-size:11.5px;font-weight:500}
+.sect .t{flex:1}
+.sect .add{width:20px;height:20px;border-radius:4px;display:grid;place-items:center;color:var(--faint)}
+.sect .add:hover{background:var(--hover);color:var(--text)}
+.chev{display:inline-block;width:10px;color:var(--faint);font-size:10px}
+.empty{color:var(--faint);font-size:12px;padding:4px 8px 6px}
+.empty button{color:var(--accent)}
+.box{border:1px dashed var(--line);border-radius:8px;padding:10px;color:var(--muted);font-size:12px;margin:2px 0 6px}
+.box .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
+.mini{white-space:nowrap;height:24px;padding:0 9px;border-radius:5px;border:1px solid var(--line);background:var(--panel);font-size:12px;color:var(--text)}
+.mini.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.link{color:var(--accent);font-size:12px}
+.mk{width:16px;height:16px;flex:none;display:grid;place-items:center;font-size:11px;font-weight:600}
+.mk.chat{color:var(--accent)}
+.mk.chan{color:var(--faint);font-family:var(--mono)}
+.mk.av{border-radius:50%;background:var(--hover);color:var(--muted);font-size:9px;border:1px solid var(--line)}
+.mk.face{color:var(--accent)}
+.mk.dir{color:var(--faint)}
+.dm{display:flex;flex-direction:column;line-height:1.2;overflow:hidden}
+.dm small{color:var(--faint);font-size:11px}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.tabs{display:flex;gap:2px;background:var(--hover);border-radius:7px;padding:2px;margin:0 0 8px}
+.tabs button{flex:1;text-align:center;padding:4px 0;border-radius:5px;color:var(--muted);font-size:12px}
+.tabs button.on{background:var(--panel);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.back{color:var(--faint);font-size:12px;padding:2px 8px 6px;display:block}
+.phead{padding:2px 8px 8px;font-weight:600;font-size:14px;display:flex;gap:8px;align-items:center}
+.phead small{display:block;font-weight:400;color:var(--faint);font-size:11.5px}
+
+/* Main */
+.main{display:flex;flex-direction:column;min-height:0;position:relative}
+.top{height:44px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--line)}
+.top.clear{border-bottom-color:transparent}
+.top .title{font-weight:500}
+.crumb{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:12px;border:1px solid var(--line);color:var(--muted);font-size:12px}
+.crumb:hover{background:var(--hover);color:var(--text)}
+.tog{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;color:var(--faint)}
+.tog:hover{background:var(--hover);color:var(--text)}
+.thread{flex:1;overflow:auto;padding:24px 0}
+.col{max-width:640px;margin:0 auto;padding:0 24px}
+.me{margin:0 0 18px auto;max-width:78%;background:var(--hover);border-radius:12px;padding:9px 12px;width:fit-content}
+.bot{margin:0 0 18px;color:var(--text)}
+.bot .who{display:flex;gap:6px;align-items:center;color:var(--faint);font-size:12px;margin-bottom:4px}
+.bot p{margin:0 0 8px;color:var(--muted)}
+.composer{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:10px 12px 8px}
+.composer .ph{color:var(--faint);min-height:22px;padding:2px 2px 10px}
+.composer .ph.typed{color:var(--text)}
+.composer .bar2{display:flex;align-items:center;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:12px;border:1px solid var(--line);color:var(--muted);font-size:12px;white-space:nowrap}
+.chip:hover{background:var(--hover);color:var(--text)}
+.send{width:28px;height:28px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;margin-left:auto}
+.dock{padding:10px 0 16px}
+.welcome{flex:1;display:flex;flex-direction:column;justify-content:center;padding-bottom:8vh}
+.welcome h2{font-size:24px;font-weight:500;margin:0 0 18px;text-align:center;letter-spacing:-.01em}
+.welcome h2 .mk{display:inline-grid;width:26px;height:26px;font-size:20px;vertical-align:-4px;margin-right:6px}
+.starts{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+.starts .chip{height:28px;padding:0 12px;border-radius:14px}
+
+/* Menus and overlays */
+.menu{position:absolute;z-index:20;background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow);padding:5px;width:280px}
+.menu .mi{display:flex;gap:10px;align-items:flex-start;width:100%;padding:7px 9px;border-radius:6px}
+.menu .mi:hover{background:var(--hover)}
+.menu .mi b{font-weight:500;display:block}
+.menu .mi small{color:var(--faint);font-size:11.5px;display:block}
+.menu .mi .k{margin-left:auto;color:var(--faint);font-size:11px}
+.menu .sep{border-top:1px solid var(--line);margin:5px 0}
+.menu .lab{color:var(--faint);font-size:11px;padding:6px 9px 3px}
+.menu .note{color:var(--faint);font-size:11.5px;padding:6px 9px}
+.peek{position:absolute;top:0;bottom:0;left:52px;z-index:15;box-shadow:var(--shadow)}
+.edge{position:absolute;top:0;bottom:0;left:52px;width:8px;z-index:5}
+.pal{position:absolute;left:50%;top:70px;transform:translateX(-50%);width:440px;z-index:25}
+.pal input{width:100%;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 11px;outline:none}
+
+/* The element the tour wants clicked next */
+.go{position:relative}
+.go::after{content:"";position:absolute;inset:-3px;border-radius:9px;border:2px solid var(--accent);animation:pulse 1.6s ease-in-out infinite;pointer-events:none}
+@keyframes pulse{0%,100%{opacity:.25}50%{opacity:1}}
+.hide-hints .go::after{display:none}
+
+.ph2{display:flex;gap:4px;align-items:center}
+.grp{color:var(--faint);font-size:11px;font-weight:500;padding:10px 8px 3px;text-transform:uppercase;letter-spacing:.04em}
+.tdot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);vertical-align:2px}
+.tip{position:absolute;z-index:30;width:210px;background:var(--accent);color:#fff;border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:var(--shadow)}
+.tip::before{content:"";position:absolute;top:14px;left:-5px;width:10px;height:10px;background:var(--accent);transform:rotate(45deg)}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.lcard{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:12px 12px 10px}
+.lcard h4{margin:0;font-size:13.5px;font-weight:600}
+.lcard p{margin:2px 0 8px;color:var(--faint);font-size:12px}
+.litem{display:flex;align-items:center;gap:8px;padding:5px 2px;border-top:1px solid var(--line)}
+.litem .dm{flex:1}
+.lcard .link{display:block;margin-top:8px}
+.rail{position:relative}
+.peek>.rail{height:100%}
+.rail .menu{width:220px}
+/* Notes */
+.notes{max-width:900px;margin:22px auto 60px;padding:0 max(2vw,16px);color:var(--muted)}
+.notes h3{color:var(--text);font-size:14px;margin:22px 0 6px}
+.notes p{margin:0 0 10px}
+.notes ul{margin:0 0 10px;padding-left:20px}.notes li{margin:0 0 6px}
+.notes table{border-collapse:collapse;width:100%;font-size:12.5px;margin:6px 0 10px}
+.notes td,.notes th{border-top:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}
+.notes th{color:var(--faint);font-weight:500}
+.rec{display:inline-block;font-size:11px;color:var(--ok);border:1px solid var(--ok);border-radius:9px;padding:0 6px;margin-left:6px}
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1>Quiet start</h1>
+  <div class="seg" id="opts">
+    <button data-o="today">Today</button>
+    <button data-o="a">A · Sections appear when used</button>
+    <button data-o="b">B · Tucked rail</button>
+    <button data-o="c">C · One list at a time</button>
+    <button data-o="d">D · Tucked panel, tabs when needed</button>
+    <button data-o="e">E · Chats and a Library</button>
+  </div>
+  <span class="spacer"></span>
+  <div class="seg" id="hints"><button data-h="on" class="on">Hints</button><button data-h="off">No hints</button></div>
+  <div class="seg" id="theme"><button data-t="dark" class="on">Dark</button><button data-t="light">Light</button></div>
+</div>
+<div class="tour"><div class="steps" id="steps"></div><div class="cap" id="cap"></div></div>
+<div class="win" id="win"></div>
+
+<div class="notes">
+  <h3>What each option changes</h3>
+  <table>
+    <tr><th></th><th>First launch shows</th><th>Projects, channels, agents</th><th>Cost to build</th></tr>
+    <tr><td>Today</td><td>Project box, four nav rows, three sections with empty lines, composer at the bottom of an empty thread</td><td>Always in the rail</td><td>None</td></tr>
+    <tr><td>A</td><td>New chat, Search and a centred composer</td><td>A section appears once it holds something; <b>New</b> menu and the composer's project chip are the ways in</td><td>Rail sections become conditional, the project picker moves to the composer and chat header, new empty-thread layout</td></tr>
+    <tr><td>B</td><td>The icon rail and a centred composer; the chat rail is hidden</td><td>Unchanged, behind a toggle or a hover at the left edge</td><td>Small: a collapse state and a peek overlay</td></tr>
+    <tr><td>C</td><td>Chats tab with New chat and a centred composer</td><td>Projects and Agents tabs; a project opens as its own list with a back row</td><td>Medium: the rail becomes three lists and a drill-in</td></tr>
+    <tr><td>D <span class="rec">recommended</span></td><td>The icon rail and a centred composer; the panel is tucked</td><td>Projects tab once a project exists, Agents tab once there's a second agent; <b>+ New</b> is the way in before then</td><td>Medium: B's collapse and peek, C's tabs and drill-in, plus a Needs you group and group chats in the chat list</td></tr>
+    <tr><td>E</td><td>As D, with the panel listing chats only</td><td>A <b>Library</b> page with a card per kind; the user pins what they want in the panel</td><td>Medium: a new Library page and pinning; the panel gets simpler than today's</td></tr>
+  </table>
+  <h3>Why D</h3>
+  <p>The rail today is a map of every kind of conversation Boundary has, drawn before the user has had one. A fixed that by drawing only what exists, but sections arriving one at a time as things are made means the rail keeps changing shape. D keeps B's tucked panel and pin, and uses C's tabs as the one place things can appear. A tab only arrives when there's something to put in it, always in the same position (Chats, Projects, Agents), and a one-time note says why it arrived. With one kind of thing there is no tab bar at all.</p>
+  <p>D also cuts the vocabulary a new user meets from five words to one:</p>
+  <ul>
+    <li><b>Channels become group chats.</b> A channel is listed with the other chats, marked <span class="mono">#</span> with the agents in it underneath. It's started by adding an agent to a chat, so <b>+ New</b> has no Channel entry.</li>
+    <li><b>Mentions and Tasks become Needs you.</b> A group at the top of Chats lists questions and approvals waiting on the user, and disappears when it's empty. Full Mentions history is a row in the Agents tab, and the task board stays one row away.</li>
+    <li><b>Direct messages become the Agents tab.</b> Each agent opens its own thread. The tab appears with the second agent, because with one agent New chat already talks to it.</li>
+  </ul>
+  <p>E is the most predictable of all: the panel lists chats, and nothing else reaches it unless the user pins it from <b>Library</b>. It costs one more click to reach a project, and the Library page becomes the place where new kinds of thing get explained. It could also be added to D later as the destination for the Projects and Agents tabs' "See all" links.</p>
+  <p>Earlier rounds: B on its own hides the noise but the first look at the panel is the same nine rows. C on its own makes the user pick a list before seeing anything.</p>
+  <h3>Other ideas, not mocked</h3>
+  <p><b>A scope switcher</b> in the panel's header ("All chats ▾", then a project or an agent), as Slack does with workspaces. It keeps one list but hides the scope behind a menu, which is what today's project picker does and users don't read. <b>Search as the finder</b>: ⌘K matches kinds of thing as well as names, so typing "channel" or "project" offers to create one when none exist. That fits any option and costs little.</p>
+  <h3>Patterns this draws on</h3>
+  <p>The new-chat screens in ChatGPT, Claude and Gemini put a greeting and the composer in the middle of the window, with projects one click away in the sidebar or the composer. Slack and Linear let sidebar sections collapse and remember it. Progressive disclosure, the general rule behind all three: show what the user needs now and keep the rest one step away, without hiding anything that needs attention (in D, Needs you appears the moment something waits on the user).</p>
+</div>
+
+<script>
+const AGENT='Mira';
+const I={
+  chat:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5h12v8H9l-4 3v-3H4z"/></svg>',
+  inf:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="12" height="12" rx="2"/><path d="M8 8h4v4H8z"/></svg>',
+  svc:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="11" y="3" width="6" height="6" rx="1"/><rect x="3" y="11" width="6" height="6" rx="1"/><rect x="11" y="11" width="6" height="6" rx="1"/></svg>',
+  res:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 16V9M10 16V4M16 16v-5"/></svg>',
+  gear:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="2.5"/><path d="M10 3v2M10 15v2M3 10h2M15 10h2M5 5l1.4 1.4M13.6 13.6L15 15M5 15l1.4-1.4M13.6 6.4L15 5"/></svg>',
+  side:'<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M8 4v12"/></svg>',
+  up:'<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 15V5M5 10l5-5 5 5"/></svg>',
+  pin:'<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 3h6l-1 5 3 3H5l3-3zM10 11v6"/></svg>',
+};
+const mk={
+  chat:'<span class="mk chat">●</span>'.replace('●','<svg viewBox="0 0 16 16" width="14" height="14"><path fill="currentColor" d="M2 3h12v8H7l-3 3v-3H2z"/></svg>'),
+  face:'<span class="mk face"><svg viewBox="0 0 16 16" width="15" height="15"><circle cx="8" cy="8" r="7" fill="currentColor"/><circle cx="5.6" cy="7" r="1.1" fill="var(--rail)"/><circle cx="10.4" cy="7" r="1.1" fill="var(--rail)"/></svg></span>',
+  chan:'<span class="mk chan">#</span>',
+  dir:'<span class="mk dir"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4h4l1.5 1.5H14v7H2z"/></svg></span>',
+  av:(l)=>`<span class="mk av">${l}</span>`,
+};
+const g=(n)=>`data-go="${n}"`;
+const r=(o)=>`<button class="row ${o.cls||''}" ${o.go!=null?g(o.go):''}>${o.mk||''}<span class="t">${o.t}</span>${o.end||''}</button>`;
+
+function icons(){return `<nav class="icons"><div class="lights"><i></i><i></i><i></i></div>
+<span class="ib on">${I.chat}</span><span class="ib">${I.inf}</span><span class="ib">${I.svc}</span><span class="ib">${I.res}</span><span class="grow"></span><span class="ib">${I.gear}</span></nav>`}
+
+/* ---------- Today ---------- */
+function railToday(full){
+  const top= full
+    ? `<button class="crumb" style="margin:0 0 8px;width:100%;justify-content:space-between;border-radius:6px;height:30px">${mk.dir}<span style="flex:1">boundary-site</span>▾</button>`
+    : `<div class="box">Choose a folder on this Mac, or chat without one.<div class="acts"><button class="mini pri">Choose folder…</button><button class="link">Create empty project</button></div></div>`;
+  const nav=(full?r({t:'Project page'}):'')+r({t:'All chats',end:full?'<span class="hint">every project</span>':''})+r({t:'Mentions',end:full?'<span class="n">2</span>':''})+r({t:'Tasks',end:full?'<span class="hint" style="color:var(--warn)">1 needs you</span>':''});
+  const chats= full
+    ? r({mk:mk.chat,t:'Launch email draft',cls:'on'})+r({mk:mk.chat,t:'Homepage copy review'})+r({mk:mk.chat,t:'Fix the RSS feed'})+`<button class="row hint" style="font-size:12px">All chats in boundary-site…</button>`
+    : `<div class="empty"><button>Start a chat with ${AGENT}</button> · ⌘N</div>`;
+  const chans= full ? r({mk:mk.chan,t:'launch'})+r({mk:mk.chan,t:'research',end:'<span class="dot"></span>'}) : `<div class="empty">No channels yet.</div>`;
+  const dms= full ? `<button class="row">${mk.av('A')}<span class="dm"><span>Ada</span><small>Researcher · in boundary-site</small></span></button><button class="row">${mk.av('T')}<span class="dm"><span>Theo</span><small>Editor · no folder</small></span></button>` : `<div class="empty">No agents yet. <button>Create one</button></div>`;
+  return `<aside class="rail"><div class="in">${top}${nav}
+  <div class="sect">${mk.face}<span class="t">${AGENT}</span><span class="k">⌘N</span><span class="add">+</span></div>${chats}
+  <div class="sect">${mk.chan}<span class="t">Channels</span><span class="add">+</span></div>${chans}
+  <div class="sect">${mk.av('')}<span class="t">Direct messages</span><span class="add">+</span></div>${dms}
+  <button class="row hint" style="font-size:12px">All agents…</button></div></aside>`;
+}
+function threadEmptyToday(){return `<div class="main"><div class="top"><span class="title">New chat</span><span class="crumb">${mk.dir} No project ▾</span></div>
+<div class="thread"></div><div class="dock"><div class="col">${composer({ph:`Message ${AGENT}…`})}</div></div></div>`}
+
+/* ---------- Shared main views ---------- */
+function composer(o={}){
+  return `<div class="composer ${o.go!=null?'go':''}" ${o.go!=null?g(o.go):''}>
+  <div class="ph ${o.typed?'typed':''}">${o.ph}</div>
+  <div class="bar2">${o.chips||''}<span class="chip">Auto ▾</span><span class="send">${I.up}</span></div></div>`;
+}
+function welcome(o={}){
+  return `<div class="main">${o.top||''}<div class="welcome"><div class="col">
+  <h2>${mk.face}Good morning. What are we working on?</h2>
+  ${composer({ph:o.ph||`Message ${AGENT}…`,go:o.go,typed:o.typed,chips:o.chips})}
+  ${o.starts===false?'':`<div class="starts"><span class="chip">Plan something</span><span class="chip">Write a draft</span><span class="chip">Work in a folder…</span><span class="chip">Summarise a file</span></div>`}
+  </div></div>${o.over||''}</div>`;
+}
+function thread(o){
+  return `<div class="main"><div class="top">${o.lead||''}<span class="title">${o.title}</span>${o.crumb||''}</div>
+  <div class="thread"><div class="col">
+    <div class="me">Help me plan the launch email for the new site. It goes out on the 18th.</div>
+    <div class="bot"><div class="who">${mk.face} ${AGENT}</div>
+      <p>Here's an outline: a subject line under 50 characters, one paragraph on what changed, three screenshots, and a single button to the site.</p>
+      <p>If you point me at the site's folder I can pull the real headings and image names.</p></div>
+  </div></div><div class="dock"><div class="col">${composer({ph:'Reply…',chips:o.chips})}</div></div>${o.over||''}</div>`;
+}
+
+/* ---------- Option A ---------- */
+function railA(o){
+  const foot=`<div class="foot"><button class="row pri ${o.newGo!=null?'go':''}" ${o.newGo!=null?g(o.newGo):''} style="width:auto;flex:1">+ New</button><button class="tog" title="Hide sidebar ⌘\\">${I.side}</button></div>`;
+  let body=r({mk:mk.chat,t:'New chat',end:'<span class="k">⌘N</span>',cls:'pri'})+r({t:'Search',mk:'<span class="mk" style="color:var(--faint)">⌕</span>',end:'<span class="k">⌘K</span>'});
+  if(o.inbox) body+=r({t:'Mentions',mk:'<span class="mk" style="color:var(--faint)">@</span>',end:'<span class="n">2</span>'})+r({t:'Tasks',mk:'<span class="mk" style="color:var(--faint)">☐</span>',end:'<span class="hint" style="color:var(--warn)">1 needs you</span>'});
+  if(o.recent&&o.recent.length){
+    body+=`<div class="sect"><span class="chev">▾</span><span class="t">Recent</span></div>`+o.recent.map(c=>r({mk:mk.chat,t:c[0],cls:c[1]?'on':''})).join('');
+  } else if(o.recent){
+    body+=`<div class="empty" style="padding-top:14px">Chats you start appear here.</div>`;
+  }
+  if(o.projects){
+    body+=`<div class="sect"><span class="chev">▾</span><span class="t">Projects</span><span class="add">+</span></div>`+o.projects;
+  }
+  if(o.agents){
+    body+=`<div class="sect"><span class="chev">▾</span><span class="t">Agents</span><span class="add">+</span></div>`+o.agents;
+  }
+  return `<aside class="rail"><div class="in">${body}</div>${foot}${o.menu||''}</aside>`;
+}
+const projChip=(name,go)=>`<button class="crumb ${go!=null?'go':''}" ${go!=null?g(go):''}>${mk.dir} ${name} ▾</button>`;
+const projMenu=(go)=>`<div class="menu" style="top:40px;left:200px">
+  <div class="lab">Work in a project</div>
+  <button class="mi go" ${g(go)}>${mk.dir}<span><b>Choose a folder…</b><small>${AGENT} can read and edit files in it</small></span></button>
+  <button class="mi">${mk.dir}<span><b>Create empty project</b><small>A place to keep related chats together</small></span></button>
+  <div class="sep"></div>
+  <div class="note">A project keeps chats, channels and files together. This chat moves into the one you pick.</div></div>`;
+const newMenu=(go)=>`<div class="menu" style="bottom:46px;left:8px">
+  <button class="mi">${mk.chat}<span><b>Chat</b><small>Ask ${AGENT} anything</small></span><span class="k">⌘N</span></button>
+  <button class="mi">${mk.dir}<span><b>Project…</b><small>Chats and files around a folder</small></span></button>
+  <button class="mi go" ${g(go)}>${mk.chan}<span><b>Channel…</b><small>A room where several agents work together</small></span></button>
+  <button class="mi">${mk.av('+')}<span><b>Agent…</b><small>A specialist with its own ongoing thread</small></span></button>
+  <div class="sep"></div>
+  <button class="mi"><span class="mk"></span><span><b>Browse all agents</b></span></button></div>`;
+const projOne=(open)=>r({mk:'<span class="chev">'+(open?'▾':'▸')+'</span>',t:'boundary-site'})+(open?r({mk:mk.chat,t:'Launch email draft',cls:'sub on'}):'');
+
+/* ---------- Option C ---------- */
+function railC(o){
+  const tabs=`<div class="tabs">${['Chats','Projects','Agents'].map((t,i)=>`<button class="${o.tab===i?'on':''} ${o.tabGo&&o.tabGo[i]!=null?'go':''}" ${o.tabGo&&o.tabGo[i]!=null?g(o.tabGo[i]):''}>${t}</button>`).join('')}</div>`;
+  return `<aside class="rail"><div class="in">${tabs}${o.body}</div></aside>`;
+}
+
+/* ---------- Option D: tucked, pinnable panel with tabs that appear when needed ---------- */
+const needs=`<div class="grp">Needs you</div>`
+  +`<button class="row"><span class="mk av">A</span><span class="dm"><span>Ada asked you</span><small>Which logo for the header? · #launch</small></span></button>`
+  +`<button class="row"><span class="mk" style="color:var(--warn)">●</span><span class="dm"><span>Approve homepage copy</span><small>Theo is waiting · boundary-site</small></span></button>`;
+const chatRows=(list,on)=>list.map(c=>`<button class="row ${c[0]===on?'on':''}">${c[1]==='ch'?mk.chan:mk.chat}<span class="dm"><span>${c[0]}</span>${c[2]?`<small>${c[2]}</small>`:''}</span></button>`).join('');
+const FEW=[['Launch email draft'],['Compare two laptops'],['Weekend plan']];
+const MANY=[['launch','ch','Ada, Theo and Mira · boundary-site'],['Launch email draft','','boundary-site'],['Compare two laptops'],['research','ch','Ada and Mira · boundary-site'],['Weekend plan'],['Receipts for March','','Taxes 2026']];
+function panelD(o){
+  const head=`<div class="ph2">
+    <button class="row pri" style="flex:1">${mk.chat}<span class="t">New chat</span><span class="k">⌘N</span></button>
+    <button class="tog ${o.pinGo!=null?'go':''}" ${o.pinGo!=null?g(o.pinGo):''} title="${o.pinned?'Hide sidebar ⌘\\':'Keep sidebar open'}">${o.pinned?I.side:I.pin}</button></div>`
+    +r({t:'Search',mk:'<span class="mk" style="color:var(--faint)">⌕</span>',end:'<span class="k">⌘K</span>'});
+  const names=['Chats','Projects','Agents'];
+  const tabs=o.tabs&&o.tabs.length>1?`<div class="tabs" style="margin-top:8px">${o.tabs.map(i=>`<button class="${o.tab===i?'on':''} ${o.tabGo&&o.tabGo[i]!=null?'go':''}" ${o.tabGo&&o.tabGo[i]!=null?g(o.tabGo[i]):''}>${names[i]}${o.dot===i?' <span class="tdot"></span>':''}</button>`).join('')}</div>`:'<div style="height:8px"></div>';
+  const foot=`<div class="foot"><button class="row pri ${o.newGo!=null?'go':''}" ${o.newGo!=null?g(o.newGo):''} style="width:auto;flex:1">+ New</button></div>`;
+  return `<aside class="rail ${o.pinned?'':'tucked'}">${o.pinned?`<div class="in">${head}${tabs}${o.body}</div>${foot}${o.menu||''}`:''}</aside>${o.tip||''}`
+    +(o.pinned||!o.peek?'':`<div class="peek"><aside class="rail"><div class="in">${head}${tabs}${o.body}</div>${foot}</aside></div>`);
+}
+const tuckTop=(go)=>`<div class="top clear"><button class="tog ${go!=null?'go':''}" ${go!=null?g(go):''} title="Show sidebar ⌘\\">${I.side}</button></div>`;
+const newMenuD=(go)=>`<div class="menu" style="bottom:46px;left:8px">
+  <button class="mi">${mk.chat}<span><b>Chat</b><small>Ask ${AGENT} anything</small></span><span class="k">⌘N</span></button>
+  <button class="mi go" ${g(go)}>${mk.dir}<span><b>Project…</b><small>Keep chats and files about one thing together</small></span></button>
+  <button class="mi">${mk.av('+')}<span><b>Agent…</b><small>A specialist you can message or bring into a chat</small></span></button></div>`;
+const tipD=`<div class="tip" style="left:300px;top:96px"><b>Projects have a tab now.</b> Chats in a project also stay under Chats.</div>`;
+const projList=(go)=>r({mk:mk.dir,t:'boundary-site',end:'<span class="hint">4</span>',cls:go!=null?'go':'',go})+r({mk:mk.dir,t:'Taxes 2026',end:'<span class="hint">1</span>'});
+const insideProj=`<button class="back">‹ Projects</button><div class="phead">${mk.dir}<span>boundary-site<small>~/Sites/boundary-site</small></span></div>`
+  +chatRows([['Launch email draft'],['launch','ch','Ada, Theo and Mira'],['Homepage copy review'],['research','ch','Ada and Mira']],'Launch email draft')
+  +`<button class="row hint" style="font-size:12px">Files and settings…</button>`;
+const agentsTab=`<div class="grp">Your agents</div>`
+  +`<button class="row">${mk.face}<span class="dm"><span>${AGENT}</span><small>Main agent · answers New chat</small></span></button>`
+  +`<button class="row">${mk.av('A')}<span class="dm"><span>Ada</span><small>Researcher · 1 waiting for you</small></span><span class="n">1</span></button>`
+  +`<button class="row">${mk.av('T')}<span class="dm"><span>Theo</span><small>Editor</small></span></button>`
+  +`<div class="grp">Mentions</div><button class="row"><span class="mk" style="color:var(--faint)">@</span><span class="dm"><span>Where agents mentioned you</span><small>2 replies you haven't seen</small></span></button>`;
+
+/* ---------- Option E: chats-only panel, everything else in a Library page ---------- */
+function panelE(o){
+  const body=(o.pinnedItems||'')+chatRows(o.list||FEW,o.on);
+  return `<aside class="rail"><div class="in"><div class="ph2"><button class="row pri" style="flex:1">${mk.chat}<span class="t">New chat</span><span class="k">⌘N</span></button><button class="tog" title="Hide sidebar ⌘\\">${I.side}</button></div>`
+  +r({t:'Search',mk:'<span class="mk" style="color:var(--faint)">⌕</span>',end:'<span class="k">⌘K</span>'})
+  +`<div style="height:8px"></div>${body}</div>`
+  +`<div class="foot"><button class="row ${o.libGo!=null?'go':''} ${o.libOn?'on':''}" ${o.libGo!=null?g(o.libGo):''} style="flex:1"><span class="mk" style="color:var(--faint)">▦</span><span class="t">Library</span>${o.badge?'<span class="n">2</span>':''}</button></div>${o.tip||''}</aside>`;
+}
+function library(pinGo,pinnedProj){
+  const card=(title,why,items,act)=>`<section class="lcard"><h4>${title}</h4><p>${why}</p>${items}<button class="link">${act}</button></section>`;
+  const it=(m,t,sub,go,pinned)=>`<div class="litem">${m}<span class="dm"><span>${t}</span><small>${sub}</small></span><button class="tog ${go!=null?'go':''}" ${go!=null?g(go):''} title="Pin to sidebar" style="${pinned?'color:var(--accent)':''}">${I.pin}</button></div>`;
+  return `<div class="main"><div class="top"><span class="title">Library</span></div><div class="thread"><div class="col" style="max-width:760px">
+  <div class="lgrid">
+  ${card('Needs you','Questions and approvals agents are waiting on.',it('<span class="mk av">A</span>','Ada asked you','Which logo for the header? · #launch')+it('<span class="mk" style="color:var(--warn)">●</span>','Approve homepage copy','Theo · boundary-site'),'Open all tasks')}
+  ${card('Projects','A folder or topic, with the chats and files about it.',it(mk.dir,'boundary-site','4 chats · ~/Sites/boundary-site',pinGo,pinnedProj)+it(mk.dir,'Taxes 2026','1 chat'),'+ New project…')}
+  ${card('Agents','Specialists you can message, or bring into a chat together.',it(mk.face,AGENT,'Main agent')+it('<span class="mk av">A</span>','Ada','Researcher')+it('<span class="mk av">T</span>','Theo','Editor'),'+ New agent…')}
+  ${card('Group chats','Chats with several agents in them. Start one by adding an agent to any chat.',it(mk.chan,'launch','Ada, Theo and Mira')+it(mk.chan,'research','Ada and Mira'),'All chats…')}
+  </div></div></div></div>`;
+}
+
+/* ---------- The tour ---------- */
+const OPTS={
+  today:[
+    {cap:`<b>First launch today.</b> Before the user types, the rail shows a project box, four navigation rows and three sections, two of them saying there's nothing in them.`,
+     view:()=>icons()+railToday(false)+threadEmptyToday()},
+    {cap:`<b>Today, a month in.</b> This is the rail working as designed: a project picker, its chats, its channels and the agents. A user who never needs channels still sees the section.`,
+     view:()=>icons()+railToday(true)+thread({title:'Launch email draft',crumb:projChip('boundary-site')})},
+  ],
+  a:[
+    {cap:`<b>First launch.</b> The rail has New chat and Search, and nothing else until there's something to list. The composer sits in the middle with a few starters. Click the composer.`,
+     view:()=>icons()+railA({recent:[],}) + welcome({go:1})},
+    {cap:`<b>The first chat.</b> It's listed under Recent. The header carries <b>No project</b>, which is where a user who wants a folder looks first. Click it.`,
+     view:()=>icons()+railA({recent:[['Launch email draft',1]]})+thread({title:'Launch email draft',crumb:projChip('No project',2)})},
+    {cap:`<b>Projects are one click from the chat.</b> The menu says what a project is in a line, and choosing one moves this chat into it. Choose a folder.`,
+     view:()=>icons()+railA({recent:[['Launch email draft',1]]})+thread({title:'Launch email draft',crumb:projChip('No project'),over:projMenu(3)})},
+    {cap:`<b>The Projects section appears</b> now that one exists, with this chat inside it. Chats with no project stay under Recent. Click <b>+ New</b> to see the other ways in.`,
+     view:()=>icons()+railA({projects:projOne(true),newGo:4})+thread({title:'Launch email draft',crumb:projChip('boundary-site')})},
+    {cap:`<b>+ New</b> names every kind of thing the user can make, with one line on each. Channels and agents are found here, not by scanning empty sections. Pick Channel to jump a month ahead.`,
+     view:()=>icons()+railA({projects:projOne(true),menu:newMenu(5)})+thread({title:'Launch email draft',crumb:projChip('boundary-site')})},
+    {cap:`<b>A month in.</b> Mentions and Tasks appear while they have something waiting. Projects hold their own chats and channels; agents have a section once there are any. Every section collapses and remembers it.`,
+     view:()=>icons()+railA({inbox:1,recent:[['Compare two laptops',0],['Weekend plan',0]],
+       projects:r({mk:'<span class="chev">▾</span>',t:'boundary-site'})+r({mk:mk.chat,t:'Launch email draft',cls:'sub on'})+r({mk:mk.chat,t:'Homepage copy review',cls:'sub'})+r({mk:mk.chan,t:'launch',cls:'sub'})+r({mk:mk.chan,t:'research',cls:'sub',end:'<span class="dot"></span>'})+r({mk:'<span class="chev">▸</span>',t:'Taxes 2026',end:'<span class="hint">3</span>'}),
+       agents:`<button class="row">${mk.av('A')}<span class="dm"><span>Ada</span><small>Researcher</small></span></button><button class="row">${mk.av('T')}<span class="dm"><span>Theo</span><small>Editor</small></span></button>`})
+       +thread({title:'Launch email draft',crumb:projChip('boundary-site')})},
+  ],
+  b:[
+    {cap:`<b>First launch with the rail tucked away.</b> Only the icon rail and the composer. Click the sidebar button, or hover the left edge.`,
+     view:()=>icons()+`<aside class="rail tucked"></aside>`+welcome({top:`<div class="top clear"><button class="tog go" ${g(1)} title="Show sidebar ⌘\\">${I.side}</button></div>`})},
+    {cap:`<b>The rail peeks over the chat.</b> It is today's rail, so the first look is the same nine rows. Pin it to keep it open.`,
+     view:()=>icons()+`<aside class="rail tucked"></aside>`+welcome({top:`<div class="top clear"><button class="tog">${I.side}</button></div>`})
+       +`<div class="peek">${railToday(false).replace('<div class="in">',`<div class="in"><div style="display:flex;justify-content:flex-end"><button class="tog go" ${g(2)} title="Keep sidebar open">${I.pin}</button></div>`)}</div>`},
+    {cap:`<b>Pinned.</b> Back to today's layout. B is cheap and still useful as <b>Hide sidebar</b> (⌘\\) in any option, but on its own it postpones the problem rather than fixing it.`,
+     view:()=>icons()+railToday(false)+threadEmptyToday()},
+  ],
+  c:[
+    {cap:`<b>First launch with one list at a time.</b> The rail opens on Chats, which is empty until the first chat. Click <b>Projects</b>.`,
+     view:()=>icons()+railC({tab:0,tabGo:[null,1,null],body:r({mk:mk.chat,t:'New chat',end:'<span class="k">⌘N</span>',cls:'pri'})+`<div class="empty" style="padding-top:10px">Chats you start appear here.</div>`})+welcome({})},
+    {cap:`<b>Projects tab.</b> Each project is a row with its chat count. Click <b>boundary-site</b> to open it.`,
+     view:()=>icons()+railC({tab:1,body:r({mk:mk.dir,t:'+ New project…',cls:'pri'})+`<div style="height:6px"></div>`+r({mk:mk.dir,t:'boundary-site',end:'<span class="hint">4</span>',cls:'go',go:2})+r({mk:mk.dir,t:'Taxes 2026',end:'<span class="hint">3</span>'})})+welcome({})},
+    {cap:`<b>Inside a project</b> the rail shows only its chats and channels, with a row back to the list. Click <b>Agents</b>.`,
+     view:()=>icons()+railC({tab:1,tabGo:[null,null,3],body:`<button class="back">‹ Projects</button><div class="phead">${mk.dir}<span>boundary-site<small>~/Sites/boundary-site</small></span></div>`
+       +`<div class="sect"><span class="t">Chats</span><span class="add">+</span></div>`+r({mk:mk.chat,t:'Launch email draft',cls:'on'})+r({mk:mk.chat,t:'Homepage copy review'})
+       +`<div class="sect"><span class="t">Channels</span><span class="add">+</span></div>`+r({mk:mk.chan,t:'launch'})+r({mk:mk.chan,t:'research'})})
+       +thread({title:'Launch email draft',crumb:projChip('boundary-site')})},
+    {cap:`<b>Agents tab.</b> Direct messages and Mentions. Channels live under their project, so a channel with Ada in it is two tabs away from her DM.`,
+     view:()=>icons()+railC({tab:2,body:r({t:'Mentions',mk:'<span class="mk" style="color:var(--faint)">@</span>',end:'<span class="n">2</span>'})
+       +`<div class="sect"><span class="t">Direct messages</span><span class="add">+</span></div><button class="row">${mk.av('A')}<span class="dm"><span>Ada</span><small>Researcher</small></span></button><button class="row">${mk.av('T')}<span class="dm"><span>Theo</span><small>Editor</small></span></button>`
+       +`<button class="row hint" style="font-size:12px">All agents…</button>`})
+       +thread({title:'Launch email draft',crumb:projChip('boundary-site')})},
+  ],
+  d:[
+    {cap:`<b>First launch.</b> The panel is tucked away; the window is the icon rail and a centred composer. Click the sidebar button, hover the left edge, or press ⌘\\.`,
+     view:()=>icons()+panelD({body:''})+welcome({top:tuckTop(1)})},
+    {cap:`<b>A few days in, the panel peeks over the chat.</b> New chat, Search and a list of chats. No tabs and no section headings, because there is only one kind of thing to show. Pin it to keep it open.`,
+     view:()=>icons()+panelD({peek:1,body:chatRows(FEW),pinGo:2})+welcome({top:tuckTop()})},
+    {cap:`<b>Pinned.</b> The panel takes its place beside the chat and stays open across launches. The same button tucks it again. Click <b>+ New</b>.`,
+     view:()=>icons()+panelD({pinned:1,body:chatRows(FEW,'Launch email draft'),newGo:3})+thread({title:'Launch email draft',crumb:projChip('No project')})},
+    {cap:`<b>+ New is where the other kinds of thing are found</b>, each with one line on what it is. There is no channel entry: a chat with several agents in it is a group chat, started by adding an agent to any chat. Pick Project.`,
+     view:()=>icons()+panelD({pinned:1,body:chatRows(FEW,'Launch email draft'),menu:newMenuD(4)})+thread({title:'Launch email draft',crumb:projChip('No project')})},
+    {cap:`<b>The first project adds a tab bar.</b> Tabs always appear in the same order and place, so the panel gains one row rather than a new section. A note says why it changed, once. Click <b>Projects</b>.`,
+     view:()=>icons()+panelD({pinned:1,tabs:[0,1],tab:0,dot:1,tabGo:[null,5],body:chatRows([['Launch email draft','','boundary-site'],...FEW.slice(1)],'Launch email draft'),tip:tipD})+thread({title:'Launch email draft',crumb:projChip('boundary-site')})},
+    {cap:`<b>Projects tab.</b> One row per project with its chat count. Click <b>boundary-site</b>.`,
+     view:()=>icons()+panelD({pinned:1,tabs:[0,1],tab:1,body:projList(6)+r({mk:mk.dir,t:'+ New project…',cls:'hint'})})+thread({title:'Launch email draft',crumb:projChip('boundary-site')})},
+    {cap:`<b>Inside a project</b> the list is that project's chats, group chats included, with a row back. Jump a month ahead with the Chats tab.`,
+     view:()=>icons()+panelD({pinned:1,tabs:[0,1],tab:1,tabGo:[7,null],body:insideProj})+thread({title:'Launch email draft',crumb:projChip('boundary-site')})},
+    {cap:`<b>A month in.</b> The Agents tab appeared when a second agent was added. Mentions and Tasks don't have rows: anything waiting on the user sits under <b>Needs you</b> at the top of Chats, and the group disappears when it's empty. Click <b>Agents</b>.`,
+     view:()=>icons()+panelD({pinned:1,tabs:[0,1,2],tab:0,tabGo:[null,null,8],body:needs+`<div class="grp">Recent</div>`+chatRows(MANY,'launch')})+thread({title:'#launch',crumb:projChip('boundary-site')})},
+    {cap:`<b>Agents tab.</b> Each agent opens its own ongoing thread (today's direct messages). The main agent is listed first and says it answers New chat. Mentions is a row here for the full history.`,
+     view:()=>icons()+panelD({pinned:1,tabs:[0,1,2],tab:2,body:agentsTab})+thread({title:'Launch email draft',crumb:projChip('boundary-site')})},
+  ],
+  e:[
+    {cap:`<b>The panel only lists chats</b>, of every kind, newest first. Everything else is one place: <b>Library</b>, at the foot. It tucks and pins like D. Click <b>Library</b>.`,
+     view:()=>icons()+panelE({list:MANY,on:'Launch email draft',libGo:1,badge:1})+thread({title:'Launch email draft',crumb:projChip('boundary-site')})},
+    {cap:`<b>Library</b> is a page, not a panel, so each kind of thing gets a sentence saying what it is. Cards for kinds the user has none of show only that sentence and a create button. Pin <b>boundary-site</b>.`,
+     view:()=>icons()+panelE({list:MANY,libOn:1,badge:1})+library(2)},
+    {cap:`<b>Pinned items sit above the chats.</b> Nothing reaches the panel unless the user puts it there, so it never changes on its own.`,
+     view:()=>icons()+panelE({list:MANY,libOn:1,badge:1,pinnedItems:`<div class="grp">Pinned</div>`+r({mk:mk.dir,t:'boundary-site',end:'<span class="hint">4</span>'})+`<div class="grp">Chats</div>`})+library(null,true)},
+  ],
+};
+
+let opt='d', step=0;
+const win=document.getElementById('win');
+function render(){
+  const steps=OPTS[opt];
+  document.querySelectorAll('#opts button').forEach(b=>b.classList.toggle('on',b.dataset.o===opt));
+  document.getElementById('steps').innerHTML=steps.map((_,i)=>`<button class="${i===step?'on':''}" data-s="${i}">${i+1}</button>`).join('');
+  document.getElementById('cap').innerHTML=steps[step].cap;
+  win.innerHTML=steps[step].view();
+  location.hash=`${opt}-${step+1}`;
+}
+document.getElementById('opts').onclick=e=>{const b=e.target.closest('button');if(!b)return;opt=b.dataset.o;step=0;render()};
+document.getElementById('steps').onclick=e=>{const b=e.target.closest('button');if(!b)return;step=+b.dataset.s;render()};
+win.onclick=e=>{const t=e.target.closest('[data-go]');if(!t)return;step=+t.dataset.go;render()};
+document.getElementById('theme').onclick=e=>{const b=e.target.closest('button');if(!b)return;document.documentElement.dataset.theme=b.dataset.t;document.querySelectorAll('#theme button').forEach(x=>x.classList.toggle('on',x===b))};
+document.getElementById('hints').onclick=e=>{const b=e.target.closest('button');if(!b)return;document.body.classList.toggle('hide-hints',b.dataset.h==='off');document.querySelectorAll('#hints button').forEach(x=>x.classList.toggle('on',x===b))};
+document.addEventListener('keydown',e=>{const n=OPTS[opt].length;if(e.key==='ArrowRight'&&step<n-1){step++;render()}if(e.key==='ArrowLeft'&&step>0){step--;render()}});
+const m=location.hash.match(/^#(today|a|b|c|d|e)-(\d+)$/);if(m){opt=m[1];step=Math.min(+m[2]-1,OPTS[opt].length-1)}
+render();
+</script>
+</body>
+</html>

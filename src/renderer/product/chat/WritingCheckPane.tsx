@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import { Button } from '../../components/ui/button';
 import { Chip } from '../../components/ui/chip';
 import { ChipGroup } from '../../components/ui/chip-group';
 import type { Category } from '../../../shared/writingCheck/rules';
@@ -15,7 +14,7 @@ export interface CheckedFile {
   modifiedAt: string;
 }
 
-/** Text sent to the inspector's Check tab: a reply, a selection or a project file. */
+/** Text sent to the writing check: a reply, a selection or a project file. */
 export interface WritingCheckRequest {
   /** Increases with every Check press, so a new press reopens the tab. */
   seq: number;
@@ -52,10 +51,9 @@ function rateLabel(perHundredWords: number | null, words: number): string {
 
 export const WritingCheckPane: React.FC<{
   check: WritingCheckRequest;
-  onClose: () => void;
   onShowReply: (messageId: string) => void;
   onRecheckFile: (file: CheckedFile) => void;
-}> = ({ check, onClose, onShowReply, onRecheckFile }) => {
+}> = ({ check, onShowReply, onRecheckFile }) => {
   const result = useMemo(() => cachedCheck(check.markdown), [check.markdown]);
   return (
     <div className="wb-insp-pane wb-check">
@@ -94,9 +92,6 @@ export const WritingCheckPane: React.FC<{
             )}
           </span>
         </span>
-        <Button type="button" variant="quiet" size="icon-xs" className="shrink-0" aria-label="Close check" onClick={onClose}>
-          ×
-        </Button>
       </div>
 
       {check.error ? (

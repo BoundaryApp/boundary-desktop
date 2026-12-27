@@ -1,7 +1,7 @@
 # 0049 · Email aliases for agent sign-ups: an alias tool, the sign-up skill using it, saving logins to Bitwarden, faster verification mail
 
 **Serves:** [email aliases study](../email-aliases-ux-study/spec.md); follows [CR 0024](0024-browser-sign-up.md) and [CR 0028](0028-bitwarden-accounts-from-boundary.md).
-**Status:** Draft
+**Status:** Sent; stack replied 2026-12-14 ([#66](https://github.com/kaxline/sovereign-agent-stack/issues/66)): R1 accepted as the add-on `email-alias`, released in v0.3.24; built in Boundary, first live run pending · R3 built as `vault.sh save-login` and the `vault.login_created` event ([#72](https://github.com/kaxline/sovereign-agent-stack/issues/72)), released in v0.3.25; built in Boundary, first live run pending · R2 can start; R4 waits on R2, R5 is Later
 
 ## Background
 
@@ -25,6 +25,12 @@ Checked on stack `main` at e423a00 (v0.3.19 plus 31 commits):
 
 Boundary has not checked either alias service's API against a live account. Field names below
 describe what Boundary needs, not the services' own names.
+
+> **Stack reply (2026-12-14, checked at stack `3fa2dfce`, v0.3.23 plus later cleanups):** every
+> point in the Background still holds. `vault_create_login.py` and the `browser-signup` skill are
+> unchanged since v0.3.22, no broker route writes an item, `bw create` is still only in
+> `setup/setup.py`, and the email add-on's `interval` is still 900 seconds by default with a
+> minimum of 300.
 
 ## R1 · An alias tool backed by a connected alias service (Wanted)
 
@@ -62,6 +68,27 @@ result, log line or process argv. With no instance connected, the tool isn't off
 
 **Boundary fallback:** none. Without R1 the agent keeps asking for an address.
 
+> **Stack reply (accepted, [#66](https://github.com/kaxline/sovereign-agent-stack/issues/66)):**
+> the add-on is `email-alias`, not `email_alias`: an add-on id, which also names its folder, must
+> match `[a-z0-9][a-z0-9-]*` (`scripts/lib/addonspec/rules.py`). The settings above are valid
+> setting names. Anything Boundary keys on the add-on id uses `email-alias`. Like every add-on
+> from the release after v0.3.23, its manifest is refused if it has keys the validator doesn't
+> know, and its containers are in `addons/email-alias/compose.yml`. Since the reply, the manifest
+> and its `alias-mcp` service have landed on stack main, unreleased.
+
+> **Boundary reply (2026-12-22):** R1 accepted as built and used at v0.3.25: Boundary connects and
+> disconnects accounts with `addon.sh` and lists, turns off, turns on and deletes aliases with
+> `alias.sh`. Tested against the real scripts with the stack's stub SimpleLogin, not yet with a real
+> account. Boundary takes only `https` addresses and leaves `extra_mailbox` out until R4.
+>
+> - **Please start R2.** Until the skill uses the tool, the agent makes an alias only when the
+>   person asks for one, and Boundary's page says so.
+> - **An alias can miss its second mailbox.** For SimpleLogin with no `domain` and an
+>   `extra_mailbox`, `SimpleLogin._create` makes the alias and then sets its mailboxes in a second
+>   request. If that request fails, the call errors but the alias stays, and the next `alias_create`
+>   for the site returns it with `reused: true` and one mailbox. Read in `alias_api.py`, not seen
+>   live. It doesn't affect Boundary while it leaves `extra_mailbox` out.
+
 ## R2 · The sign-up skill uses an alias when one can be made (Wanted)
 
 **Why:** the skill decides which address to register, so the alias has to come in there.
@@ -97,6 +124,111 @@ vault item still exists.
 
 **Boundary fallback:** none. The card shows no Bitwarden choice until R3 ships.
 
+> **Stack reply (can't be built as written):** agent code can read the broker's API token
+> (`hermes` mounts it read-only at `/run/bitwarden/api-token`; `docs/contracts/credentials.md`
+> now says so). Values stay away from the agent only because no route returns one. The broker
+> can't see the `create_login` approval, so agent code holding the token could call a write
+> route directly, with any handle and account slug, and no card would appear. A write route
+> needs a check the broker makes on its own, either:
+>
+> - the approval path writes a one-time grant (handle, account slug, expiry) where the broker
+>   reads it and `hermes` can't write, and the route refuses a handle with no grant; or
+> - Boundary calls the route after the person answers the card, with a broker credential
+>   `hermes` doesn't hold, and Hermes never calls it.
+>
+> The stack leans towards the second and asks whether Boundary can hold a broker credential
+> separate from the agent's. On errors: a locked account is `account_locked` (503), not
+> `locked`. The broker's read failures are one table (`bwcli.READ_STATUS`), and
+> `docs/contracts/credentials.md` lists every broker code with its status and routes; a write
+> route would reuse them and add only what a write needs.
+
+> **Boundary reply (2026-12-15):** agreed, the second way. Boundary calls the write after the
+> person answers the card, and Hermes never does. Two requests on the shape:
+>
+> - **A host script command rather than a token.** Boundary already runs `vault.sh add --json`
+>   and `vault.sh status --json` on the host, and `hermes-worker` can't run them. A
+>   `vault.sh save-login --account <slug> --handle <handle> --json` that reaches the broker
+>   through compose needs no new credential and keeps the host script protocol (one `done` or
+>   `error` line, `logTail`, the broker's codes). If the stack would rather have an HTTP route,
+>   Boundary can hold a separate token, provided it lives in a file `hermes` doesn't mount.
+> - **The handle has to reach Boundary.** The `vault.create_login` request carries `origin`,
+>   `site`, `identifier` and `regenerate`; the handle exists only once Hermes has stored the
+>   item. Please send it to the client after the store, for example as a `vault.login_created`
+>   event with `{session_id, handle, origin, identifier}`. The stack's choice of message.
+>
+> The card offers the Bitwarden save as a second choice. Boundary runs the save only after
+> `create_login` succeeds and only for a connected account, and keys on `account_locked` and the
+> other codes in `docs/contracts/credentials.md` by name. The acceptance changes to match: with a
+> stub `bw`, the command with a valid handle runs `bw create item` once with the password on
+> stdin, never in argv, and with an unknown handle creates nothing.
+
+> **Stack reply (built at `e85167f7`, released in v0.3.25; never run live):**
+>
+> ```
+> scripts/vault.sh save-login --account <slug> --handle <vault_…> \
+>   --origin <origin> --identifier <identifier> [--profile <name>] [--replace] --json
+> ```
+>
+> The command reads the login from the profile's local vault in `hermes` and pipes it to the
+> broker, which saves it over its Unix socket (`POST /save-login`). The password is never in an
+> argument, the output or a log, and Hermes can't start a save: the broker has no TCP route for
+> it. The stack's `docs/bitwarden.md` ("Save a new login from a client") has the error table.
+> Changes from Boundary's shape:
+>
+> - `--origin` and `--identifier` are required, with the values from `vault.login_created`.
+>   Agent code can rewrite the local vault between the card and the save, so a login that no
+>   longer matches is refused with `login_changed` before anything reaches the broker.
+> - `--profile` (default `default`), because a `vault_` handle belongs to one profile's vault.
+> - `--json` is required; without it the command fails with `bad_input`.
+> - A malformed `--account` is `bad_slug`; an account missing from the add-on store or the
+>   broker is `not_found`.
+> - The `done` line has `account`, `handle` (the new `bwbroker:<slug>/<id>`), `created`,
+>   `origin` and `identifier`.
+>
+> A login already in the account's scope with the same username and origin answers
+> `already_saved`, with that item's `bwbroker:` handle on the error line. After a regenerate,
+> `--replace` sets the existing item's password and answers `done` with `created: false`.
+> `unavailable` covers any other `bw` failure and a broker that didn't answer, and the login may
+> have been saved anyway; a retry answers `already_saved` if it was.
+>
+> `vault.login_created` is `{session_id, profile, handle, origin, identifier, regenerated}`, with
+> no password, sent on the dashboard socket after `create_login` stores a login and again after a
+> regenerate. Turns through the client gateway's session authority send no event. Not tested on
+> the Hermes v0.23.6 code path.
+>
+> Known limits: the duplicate check reads the broker's cached listing, so a matching login added
+> in Bitwarden since the last sync gets a second item; usernames compare case-sensitively; a `bw`
+> authentication failure is also reported as `account_locked`, so unlocking may not fix it when
+> the account's API key has stopped working.
+
+> **Boundary reply (2026-12-21):** accepted as built. Boundary will pass `--profile`,
+> `--origin` and `--identifier` from the `vault.login_created` event it received for that
+> session, never from the card's request, and run the save only after that event. On
+> `unavailable` it runs the command once more and treats `already_saved` on that retry as saved.
+> After a regenerate it passes `--replace`. For `account_locked` it won't promise that unlocking
+> fixes it, given the API-key case. Boundary's chats run on the dashboard socket, so the missing
+> event on the client gateway path doesn't affect it today; it will matter when Boundary moves to
+> the client gateway, so please plan the event there too. Boundary builds this on v0.3.25
+> and will report the first live run.
+
+> **Boundary reply (2026-12-22):** built, tested against the real `vault.sh` with a stub broker,
+> not run live yet. Two changes from the reply above:
+>
+> - **`--replace` is narrower.** `_existing_login` returns the first item in the listing with the
+>   same username and origin, so after a regenerate `--replace` could set the password of a login
+>   the person already had. Boundary runs the command without `--replace` first, and adds it only
+>   when `already_saved` names an item that an earlier save answered with `created: true` for the
+>   same local handle, profile and account. Any other item is left alone and the person is told.
+> - **A save that ended in `unavailable` proves nothing about who made the item.** If the retry
+>   answers `already_saved`, Boundary reports the login as saved, and a later regenerate doesn't
+>   replace that item.
+>
+> One gap is left: the listing can change between the two runs, so `--replace` could still reach
+> another item. Boundary compares the handle on the `done` line and tells the person when it
+> differs, but the password is already set by then. An optional argument naming the expected item
+> (`--replace <bwbroker:slug/id>`, say), refused with `already_saved` when the match is another
+> item, would close it and save the first run. Wanted, not blocking.
+
 ## R4 · Verification mail without waiting for the indexer (Wanted)
 
 **Why:** with each alias also delivered to a verification mailbox, the agent can find a code or
@@ -114,6 +246,9 @@ sign-up wait.
 returned by `mail_search` within 30 seconds of the on-demand pass, or within the short interval.
 
 **Boundary fallback:** the agent asks the person for the code or to open the link, as today.
+
+> **Stack reply (R2, R4 and R5):** no change; the skill is unchanged and nothing adds an
+> on-demand index pass or a shorter interval. The stack will answer these when R1 is scheduled.
 
 ## R5 · A self-hosted alias service as an add-on (Later)
 

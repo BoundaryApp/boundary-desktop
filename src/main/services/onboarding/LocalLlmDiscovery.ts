@@ -5,6 +5,7 @@ import type {
   LocalLlmRuntime,
 } from '../../../shared/types/onboarding';
 import { errorText } from '../../../shared/utils/errorText';
+import { isRecord } from '../../../shared/utils/isRecord';
 
 const LOCAL_LLM_PROBE_TIMEOUT_MS = 400;
 
@@ -57,8 +58,7 @@ async function probeJson(
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  return value as Record<string, unknown>;
+  return isRecord(value) ? value : null;
 }
 
 function ollamaModelId(value: unknown): string | null {

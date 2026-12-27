@@ -5,7 +5,7 @@ import {
   type StackHostCapabilities,
 } from '../../shared/stackCapabilities';
 import { Callout } from '../components/ui/alert';
-import { createIpcStore, useIpcStore } from '../lib/ipcStore';
+import { createIpcStore, followMain, useIpcStore } from '../lib/ipcStore';
 
 /**
  * What the stack host can do (ADR 0062 §4), asked of main once and then kept from main's change
@@ -15,18 +15,13 @@ import { createIpcStore, useIpcStore } from '../lib/ipcStore';
  */
 const capabilitiesStore = createIpcStore<StackHostCapabilities>({
   initial: ALL_STACK_CAPABILITIES,
-  start: (store) => {
-    const onChanged = window.electronAPI?.assistantStack?.onCapabilitiesChanged;
-    if (typeof onChanged === 'function') onChanged((capabilities) => store.set(capabilities));
-    const ask = window.electronAPI?.assistantStack?.getCapabilities;
-    if (typeof ask !== 'function') return;
-    void Promise.resolve()
-      .then(() => ask())
-      .then((capabilities) => {
-        if (capabilities) store.set(capabilities);
-      })
-      .catch((): void => undefined);
-  },
+  start: (store) =>
+    followMain(store, {
+      read: () => window.electronAPI?.assistantStack?.getCapabilities?.(),
+      // A missing call answers nothing.
+      accept: Boolean,
+      onChange: (apply) => window.electronAPI?.assistantStack?.onCapabilitiesChanged?.(apply),
+    }),
 });
 
 export function useStackCapability(capability: StackCapability): boolean {

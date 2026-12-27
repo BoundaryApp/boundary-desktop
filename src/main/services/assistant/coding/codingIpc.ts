@@ -31,6 +31,7 @@ import {
   pickCodingFolder,
   pickCodingParent,
 } from './codingNewFolder';
+import { listCodingAccessRequests, settleCodingAccessRequest } from './pendingCodingAccess';
 
 /** Coding folders (ADR 0028). */
 export function registerCodingFolderHandlers(): void {
@@ -66,6 +67,12 @@ export function registerCodingFolderHandlers(): void {
   handleResult(
     'coding-folders:delete',
     async (_event, payload: CodingDeleteFolderPayload) => deleteCodingFolder(payload)
+  );
+  handle('coding-folders:access-pending', async (_event, sessionId: string) =>
+    listCodingAccessRequests(sessionId)
+  );
+  handle('coding-folders:access-settle', async (_event, payload: { id: string }) =>
+    settleCodingAccessRequest(payload.id)
   );
   handle('coding-folders:show-trash', async () => showTrash());
   handle('coding-folders:new-folder-defaults', async () => newCodingFolderDefaults());

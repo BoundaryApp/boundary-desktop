@@ -9,7 +9,7 @@
  * half (2); the low six bits number split packets so halves of different packets don't join.
  */
 import dgram from 'node:dgram';
-import type { CallTunnelStats } from '../shared';
+import { shortKey, type CallTunnelStats } from '../shared';
 
 export type { CallTunnelStats };
 
@@ -43,6 +43,8 @@ const MAX_TUNNEL_ID = 0xffffff;
 const PART_WHOLE = 0;
 const PART_FIRST = 1;
 const PART_SECOND = 2;
+/** How often tunnels are sampled while open. */
+const TUNNEL_SAMPLE_MS = 5_000;
 /** Split packets waiting for their other half, per tunnel. */
 const MAX_PENDING = 16;
 
@@ -86,8 +88,14 @@ interface Peer {
 
 export class CallTunnels {
   private peers = new Map<string, Peer>();
+  /** Samples tunnels and the process every few seconds while any tunnel is open. */
+  private sampler: NodeJS.Timeout | null = null;
 
-  constructor(private readonly host = '127.0.0.1') {}
+  /** Samples go to `diag`; without it, none are taken. */
+  constructor(
+    private readonly diag?: (event: string, data: Record<string, unknown>) => void,
+    private readonly host = '127.0.0.1'
+  ) {}
 
   /** Route a peer's tunnel messages. A newer connection replaces the old one; its tunnels carry on. */
   attach(device: string, channel: TunnelChannel): void {
@@ -136,6 +144,7 @@ export class CallTunnels {
     }
     peer.endpoints.set(id, endpoint);
     socket.on('message', (payload, from) => this.send(device, endpoint, payload, from));
+    this.startSampler();
     return endpoint.port;
   }
 
@@ -160,6 +169,7 @@ export class CallTunnels {
   }
 
   closeAll(): void {
+    this.stopSampler();
     for (const device of [...this.peers.keys()]) this.closeDevice(device);
   }
 
@@ -187,6 +197,35 @@ export class CallTunnels {
     let open = 0;
     for (const peer of this.peers.values()) open += peer.endpoints.size;
     return open;
+  }
+
+  /**
+   * While tunnels are open, every `TUNNEL_SAMPLE_MS`: how late the timer fired, the process's CPU
+   * and memory, and per peer the Circles connection and its tunnels' counts. Metadata only.
+   */
+  private startSampler(): void {
+    const { diag } = this;
+    if (this.sampler || !diag) return;
+    let expected = Date.now() + TUNNEL_SAMPLE_MS;
+    let cpu = process.cpuUsage();
+    this.sampler = setInterval(() => {
+      const peers = this.summary();
+      if (peers.length === 0) {
+        this.stopSampler();
+        return;
+      }
+      const now = Date.now();
+      const used = process.cpuUsage(cpu);
+      cpu = process.cpuUsage();
+      diag('call.tunnel-sample', tunnelSample(peers, Math.max(0, now - expected), used, process.memoryUsage(), TUNNEL_SAMPLE_MS));
+      expected = now + TUNNEL_SAMPLE_MS;
+    }, TUNNEL_SAMPLE_MS);
+    this.sampler.unref();
+  }
+
+  private stopSampler(): void {
+    if (this.sampler) clearInterval(this.sampler);
+    this.sampler = null;
   }
 
   private closeDevice(device: string): void {
@@ -279,7 +318,7 @@ export function tunnelSample(
     peers: peers.map(({ device, channel, tunnels, totals }) => {
       const raw = channel.rawStream as { rtt?: number; retransmits?: number } | null | undefined;
       return {
-        device: device.slice(0, 8),
+        device: shortKey(device),
         tunnels,
         rttMs: raw?.rtt ?? null,
         retransmits: raw?.retransmits ?? null,

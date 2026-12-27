@@ -1,6 +1,6 @@
 # Host access: the agent works on the computer, Boundary keeps it reversible
 
-**Status:** building (phases 1 and 2 built, in-app checks pending)
+**Status:** building (phases 1 to 4 built, in-app checks pending)
 
 Decision: [ADR 0077](../adr/0077-host-access-by-consequence.md). Builds on the host bridge ([0027](../adr/0027-host-bridge.md)) and its approval card ([0006](../adr/0006-tool-approval-interrupt.md)).
 
@@ -99,7 +99,7 @@ Phase 1 alone answers most "what's going on with my computer" requests.
 - [ ] Reads of the Standard deny list and of the floor fail at both levels as ADR 0077 says, checked by tests per path.
 - [x] A reversible change keeps every original it touches, and Undo restores them byte for byte.
 - [x] A write the predictor missed fails with `EPERM` and changes nothing.
-- [ ] A delete on a volume without Trash, or over the copy cap, raises a card naming the files.
+- [x] A delete on a volume without Trash, or over the copy cap, raises a card naming the files.
 - [ ] `sudo`, `osascript`, launch-agent and shell start-up writes raise a card even with every Don't ask again saved.
 - [ ] No card or label shows agent-written text.
 - [ ] `api-server`, cron runs and Circle guests have no `host_run`.
@@ -145,9 +145,9 @@ never runs without the sandbox.
 | Phase | Status | Dependencies |
 | --- | --- | --- |
 | 1 | built behind the `BOUNDARY_HOST_RUN` feature flag: `host_run`, Settings level Off/Standard, transcript labels, composer chip with the level (per-chat off waits on CR 0054); in-app check pending | — |
-| 2 | built behind the `BOUNDARY_HOST_RUN` feature flag: write predictor, restore area (APFS clones, 1 GB / 10 GB copy caps), per-call write allowlist, Undo line and marker, Recent changes in Settings; lasting changes are refused until phase 3; in-app check pending | 1 |
+| 2 | built behind the `BOUNDARY_HOST_RUN` feature flag: write predictor, restore area (APFS clones, 1 GB / 10 GB copy caps), per-call write allowlist, Undo line and marker, Recent changes in Settings; lasting changes are refused until phase 3; in-app test run passed except the command rows' labels and Kept original mark (re-run pending); quitting mid-copy and reopening, Recent changes → Open chat, and the conflict prompt's Restore anyway / Keep it still need a check by hand | 1 |
 | Linux | phases 1 and 2 built on Linux under Landlock and seccomp (see Linux above); live sandbox tests not yet run on Linux | 2 |
-| 3 | not started | 2 |
-| 4 | not started | 1 |
+| 3 | built behind the `BOUNDARY_HOST_RUN` feature flag: consequence cards for network shares, changes too large to keep, a full restore area and start-up items; Don't ask again per volume, listed in Settings; `launchctl`, `diskutil`, `tmutil`, `defaults` and `tccutil` verbs run after the card on macOS; `sudo` (allow-listed programs) runs as root after the card and the macOS password dialog, which asks every time; the rest hand the command back; in-app check pending | 2 |
+| 4 | built behind the `BOUNDARY_HOST_RUN` feature flag: Full access level, in effect on macOS while Boundary has Full Disk Access (calls run as Standard until then, and Settings links to the System Settings pane); in effect at once on Linux; the floor stays hidden at every level; in-app check pending | 1 |
 | 5 | not started | 3 |
 | 6 | not started | 0062 callbacks |

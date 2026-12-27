@@ -174,6 +174,38 @@ describe('portDuplex', () => {
     await settle();
   });
 
+  it('ignores any data frame after the peer\'s end, even a malformed one', async () => {
+    const { duplex, peer, received } = setup();
+    // Unread bytes keep the duplex open past the peer's end.
+    peer.postMessage({ t: 'data', b: new Uint8Array([1]) });
+    peer.postMessage({ t: 'end' });
+    peer.postMessage({ t: 'data', b: 'late' } as unknown as LinkFrame);
+    await settle();
+    expect(duplex.destroyed).toBe(false);
+    expect(received).toEqual([]);
+  });
+
+  it.each([
+    ['an oversized data frame', { t: 'data', b: new Uint8Array(LINK_CHUNK_BYTES + 1) }],
+    ['a bad credit frame', { t: 'credit', n: 0 }],
+    ['an unknown frame', { t: 'pause' }],
+    ['no frame', null],
+  ])('destroys with LINK_PROTOCOL on %s', async (_name, message) => {
+    const { duplex, peer, received } = setup();
+    const err = errorOf(duplex);
+    peer.postMessage(message as LinkFrame);
+    expect(await err).toMatchObject({ code: 'LINK_PROTOCOL', message: 'The peer sent a malformed frame' });
+    await settle();
+    expect(received).toContainEqual({ t: 'error', code: 'LINK_PROTOCOL' });
+  });
+
+  it('destroys with ERR when the peer\'s error has no code', async () => {
+    const { duplex, peer } = setup();
+    const err = errorOf(duplex);
+    peer.postMessage({ t: 'error' } as LinkFrame);
+    expect((await err).code).toBe('ERR');
+  });
+
   it('destroys with the peer\'s error code', async () => {
     const { duplex, peer } = setup();
     const err = errorOf(duplex);

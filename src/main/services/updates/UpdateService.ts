@@ -1,13 +1,14 @@
 import type { OutgoingHttpHeaders } from 'node:http';
 import { CancellationToken } from 'electron-updater';
-import type {
-  RunningWorkItem,
-  UpdateBlock,
-  UpdateChannel,
-  UpdatePhase,
-  UpdateRestartResult,
-  UpdateSnapshot,
-  UpdateWaitItem,
+import {
+  LAST_CALL_SECONDS,
+  type RunningWorkItem,
+  type UpdateBlock,
+  type UpdateChannel,
+  type UpdatePhase,
+  type UpdateRestartResult,
+  type UpdateSnapshot,
+  type UpdateWaitItem,
 } from '../../../shared/types/updates';
 import {
   channelName,
@@ -24,7 +25,6 @@ const STALL_MS = 60_000;
 /** Squirrel.Windows reports no progress, so on Windows the stall timer limits the whole download. */
 const WINDOWS_DOWNLOAD_LIMIT_MS = 15 * 60_000;
 /** Time to read what just finished, or to stop the restart, before it goes ahead. */
-const LAST_CALL_SECONDS = 30;
 
 export interface UpdateStoreShape {
   channel?: UpdateChannel;

@@ -17,7 +17,7 @@ const DATA_LEAVES = 'The text you check is sent to the detector you chose, Pangr
 const check = (markdown = LONG): WritingCheckRequest => ({ seq: 1, messageId: 'm1', markdown, source: 'Reply' });
 
 async function renderPane(markdown?: string) {
-  render(<WritingCheckPane check={check(markdown)} onClose={vi.fn()} onShowReply={vi.fn()} onRecheckFile={vi.fn()} />);
+  render(<WritingCheckPane check={check(markdown)} onShowReply={vi.fn()} onRecheckFile={vi.fn()} />);
   await act(async () => undefined);
 }
 

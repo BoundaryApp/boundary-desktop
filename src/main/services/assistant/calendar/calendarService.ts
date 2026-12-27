@@ -10,6 +10,7 @@ import type {
   CalendarTestPayload,
   CalendarTestResult,
 } from '../../../../shared/types/calendars';
+import { THIS_HOST } from '../../../thisHost';
 import { persistDebugLog } from '../../../persistDebugLog';
 import { getAssistantStackAccess, isAssistantStackReady } from '../AssistantStackService';
 import { redactSecrets } from '../../secrets/redact';
@@ -25,6 +26,7 @@ import {
   calendarSlug,
   isCalendarProvider,
   MAC_ACCOUNT_SLUG,
+  macCalendarsSupported,
   normalizeCalendarUrl,
 } from './calendarModel';
 import { applyAccess, revoke } from './calendarAccess';
@@ -38,6 +40,7 @@ import {
   fenceCronAfterCalendarChanges,
   reloadMcp,
   scheduledJobsAvailable,
+  mcpReadToolsAvailable,
   serial,
 } from './calendarCommon';
 import { checkMacAccess } from './macCalendarAccount';
@@ -183,7 +186,13 @@ export async function listCalendars(): Promise<CalendarListResult> {
   try {
     const accounts = await Promise.all(listCalendarAccounts().map(toCalendarAccountView));
     const offer = accounts.some((a) => a.provider !== 'mac') && (await scheduledJobsAvailable());
-    return { success: true, accounts, ...(offer ? { scheduledJobsAvailable: true } : {}) };
+    const readsWithoutAsking = await mcpReadToolsAvailable();
+    return {
+      success: true,
+      accounts,
+      ...(offer ? { scheduledJobsAvailable: true } : {}),
+      ...(readsWithoutAsking ? { readsWithoutAsking: true } : {}),
+    };
   } catch (error) {
     return { success: false, accounts: [], error: errorText(error) };
   }
@@ -195,13 +204,19 @@ export function connectCalendar(payload: CalendarConnectPayload): Promise<Calend
     let saved: StoredCalendarAccount | null = null;
     try {
       if (!(await isOsEncryptionAvailable())) {
-        throw new CalendarInputError(`${APP_NAME} can’t store passwords on this Mac because the keychain isn’t available.`);
+        throw new CalendarInputError(`${APP_NAME} can’t store passwords on ${THIS_HOST} because the keychain isn’t available.`);
       }
       if (!isCalendarProvider(payload?.provider)) throw new CalendarInputError('Choose a provider.');
       const name = text(payload.name, 'a name');
       const slug = calendarSlug(name);
       if (!slug) throw new CalendarInputError('Give it a name with at least one letter or number.');
-      if (slug === MAC_ACCOUNT_SLUG) throw new CalendarInputError('That name is kept for Calendars on this Mac.');
+      if (slug === MAC_ACCOUNT_SLUG) {
+        throw new CalendarInputError(
+          macCalendarsSupported()
+            ? 'That name is kept for Calendars on this Mac.'
+            : `${APP_NAME} keeps that name for itself. Choose another.`
+        );
+      }
       if (getCalendarAccount(slug)) throw new CalendarInputError(`You already have a calendar called ${name}.`);
       const url = normalizeCalendarUrl(payload.provider, typeof payload.url === 'string' ? payload.url : '');
       if (!url) throw new CalendarInputError('Enter the server address.');

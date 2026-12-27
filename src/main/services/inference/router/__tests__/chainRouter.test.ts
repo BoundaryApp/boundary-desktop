@@ -74,6 +74,19 @@ const userTurn = [{ role: 'user', content: 'hi' }];
 const toolStep = [...userTurn, { role: 'assistant' }, { role: 'tool', content: 'result' }];
 
 describe('chain router', () => {
+  it('answers 413 to a body over 32 MiB without calling an upstream', async () => {
+    const fake = upstreams({});
+    await start({ fetchImpl: fake.fetchImpl });
+    const response = await fetch(`http://127.0.0.1:${router!.port}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
+      body: Buffer.alloc(33 * 1024 * 1024, 'a'),
+    });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ error: { message: 'Request body is too large.' } });
+    expect(fake.calls).toEqual([]);
+  });
+
   it('sends a fallback the header its connection was verified with', async () => {
     const baseten: RouterChain = {
       ...chain,
@@ -441,6 +454,16 @@ describe('chain router', () => {
       expect(res.headers.get(ROUTER_SERVED_HEADER)).toBeNull();
       expect(await res.json()).toEqual({ error: { message: expect.stringContaining('HTTP 400'), type: ROUTER_ERROR_TYPE } });
       expect(fake.calls).toEqual([]);
+    });
+
+    it('names a pool whose providers were all below the project’s level', async () => {
+      const poolOnly: RouterChain = { ...pooled, entries: [pooled.entries[0]] };
+      const poolFetch = vi.fn<PoolFetch>(async () => ({ ok: false, outcome: { kind: 'unreachable', detail: 'below-level' } }));
+      await start({ fetchImpl: upstreams({}).fetchImpl, poolFetch, getChain: () => poolOnly });
+      const res = await post(userTurn);
+      expect(res.status).toBe(503);
+      const body = (await res.json()) as { error: { message: string } };
+      expect(body.error.message).toContain('no provider at this project’s level');
     });
 
     it('a pool entry without poolFetch is unreachable', async () => {

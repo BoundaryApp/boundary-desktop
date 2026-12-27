@@ -131,7 +131,7 @@ export const MoveProjectSheet: React.FC<MoveProjectSheetProps> = ({
     };
   }, [dest]);
 
-  // undefined when the chats come from several projects; null for No project.
+  // undefined when the chats come from several projects; null for Home.
   const fromProject: HermesProjectRecord | null | undefined =
     from === undefined ? undefined : from ? (projects.find((p) => p.id === from) ?? null) : null;
   const toProject = dest ? (projects.find((p) => p.id === dest) ?? null) : null;
@@ -154,7 +154,7 @@ export const MoveProjectSheet: React.FC<MoveProjectSheetProps> = ({
     [unchanged, target, agentName, fromProject, toProject, extraSources, override, status, confidential]
   );
 
-  // Destinations in list order: each project, then No project. Arrows select, as in a radio
+  // Destinations in list order: each project, then Home. Arrows select, as in a radio
   // group; the current place and a busy sheet can't be picked.
   const options: (HermesProjectRecord | null)[] = [...projects, null];
   const isCurrent = (id: string | null) => from !== undefined && (from ?? null) === id;
@@ -181,14 +181,14 @@ export const MoveProjectSheet: React.FC<MoveProjectSheetProps> = ({
         active={on}
         disabled={busy || current}
         onPick={() => setDest(id)}
-        title={project ? `${project.name} · ${abbreviateHome(project.hostPath)}` : 'No project'}
+        title={project ? `${project.name} · ${abbreviateHome(project.hostPath)}` : 'Home'}
         icon={<ProjectGlyph project={project} inline />}
         description={
           project ? <span className="mono">{abbreviateHome(project.hostPath)}</span> : 'No folder'
         }
         hint={current ? <span className="wb-move-current">{target.isDm ? 'Now' : 'Current'}</span> : undefined}
       >
-        {project?.name ?? 'No project'}
+        {project?.name ?? 'Home'}
       </ListboxOption>
     );
   };
@@ -207,7 +207,7 @@ export const MoveProjectSheet: React.FC<MoveProjectSheetProps> = ({
         <SheetConfirmActions
           busy={busy}
           onCancel={onCancel}
-          confirmLabel={busy ? 'Moving…' : `${verb} ${toProject?.name ?? 'No project'}`}
+          confirmLabel={busy ? 'Moving…' : `${verb} ${toProject?.name ?? 'Home'}`}
           confirmDisabled={unchanged}
           onConfirm={() => onMove(dest)}
         />

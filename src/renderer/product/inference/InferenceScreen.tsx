@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
 import type { CirclesState } from '@boundary/circles/shared';
 import { formatTokenCount } from '../../../shared/utils/format';
@@ -12,32 +12,46 @@ import {
   ProviderClaims,
   YourUsage,
 } from '../circles';
-import { chainCandidates, entryKey, type ChainContext } from './entries';
+import { entryKey, type ChainContext } from './entries';
 import { ModelConnections } from './ModelConnections';
-import { dryRun, removeEntry, shownStack } from './stack';
-import { AddModelSheet, buildRungs, EntryDetails, StackList } from './StackList';
+import { alsoAvailable, modelOptions, switchRefusal, type ModelFilter } from './models';
+import { ModelPanel, ModelsTab } from './ModelsTab';
+import { dryRun, removeEntry, replaceEntry, shownStack } from './stack';
+import { buildRungs, EntryDetails, StackList } from './StackList';
 import { useAppStack } from './useAppStack';
+import { EVERY_SLOT, useListedModels } from './useListedModels';
 import { poolContext, usePoolRankings, useConfidentialState } from './useConfidentialState';
 import { Button } from '../../components/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
 import './inference.css';
 import { Checkbox } from '../../components/ui/checkbox';
+import { THIS_HOST } from '../thisHost';
 
-/** Model sources sit under the stack; connecting and signing in happen there. */
-function showSources(): void {
-  document.getElementById('inference-sources')?.scrollIntoView?.({ block: 'start' });
+/** The tabs of Inference (inference stack spec decision 1). */
+export type InferenceTab = 'stack' | 'models' | 'connections' | 'sharing';
+
+/** The tab a link asks for: the add sheet lives on Connections, a person on Sharing. */
+function requestedTab(person: string | undefined, addProviderRequest: number): InferenceTab | null {
+  if (addProviderRequest > 0) return 'connections';
+  if (person) return 'sharing';
+  return null;
 }
 
-/** Every model the user's Circles offer, by person, with what the user accepts from them (ADR 0043 §2). */
+/**
+ * Every model the user's Circles offer, by person, with what the user accepts from them (ADR 0043
+ * §2). Adding one happens on the Models tab, where it's listed under the member's name (inference
+ * stack spec decision 11).
+ */
 function FromYourCircles({
   circles,
   inStack,
   focused,
-  onAdd,
+  onShow,
 }: {
   circles: CirclesState;
   inStack: Set<string>;
   focused: string | undefined;
-  onAdd: (entry: InferenceChainEntry) => void;
+  onShow: (entry: InferenceChainEntry) => void;
 }) {
   const people = [...offerProviders(circles)];
   if (people.length === 0) return <p className="wb-inf-note">Nobody in your Circles shares a model now.</p>;
@@ -54,7 +68,6 @@ function FromYourCircles({
             ? 'Not sharing now'
             : 'Offline';
         const where = [...new Set(offers.map(({ circle }) => circle.name))].join(', ');
-        const trusted = circles.providers[identity]?.trusted === true;
         return (
           <section
             key={identity}
@@ -75,16 +88,13 @@ function FromYourCircles({
                       Offered in {where} · {reach}
                     </span>
                   </span>
-                  <Button
-                    variant="secondary"
-                    block
-                    type="button"
-                    disabled={added || !trusted}
-                    title={!trusted ? `Trust ${name} first` : undefined}
-                    onClick={() => onAdd(entry)}
-                  >
-                    {added ? 'In your stack' : 'Add to stack'}
-                  </Button>
+                  {added ? (
+                    <span className="wb-inf-instack">In stack</span>
+                  ) : (
+                    <Button variant="secondary" block type="button" onClick={() => onShow(entry)}>
+                      Show in Models
+                    </Button>
+                  )}
                 </div>
               );
             })}
@@ -98,15 +108,17 @@ function FromYourCircles({
 }
 
 /**
- * Inference (settings spec phase 3, ADR 0043 §2): the Chat stack a request falls through, what
- * this Mac shares, and what the user's Circles offer.
+ * Inference (ADR 0083, inference stack spec phases 2 and 4): the Chat stack a request falls
+ * through on Stack, every model the user can add on Models, the accounts and servers that supply
+ * models on Connections, and what this Mac shares and what the user's Circles offer on Sharing. A
+ * stack row's or a model's details open in the inspector.
  */
 export const InferenceScreen: React.FC<{
   /** A link asked for this person's row; `seq` changes on each request, even for the same person. */
   focusPerson?: { person?: string; seq: number };
   /** Counts requests to open the Confidential providers add sheet; a new value opens it. */
   addProviderRequest?: number;
-}> = ({ focusPerson, addProviderRequest }) => {
+}> = ({ focusPerson, addProviderRequest = 0 }) => {
   const { status, circles, list, described, busy, error, notice, save } = useAppStack();
   const { appSwitch, error: switchError } = useAppSwitch();
   // During a switch the target shows first from the click, or the previous first while going back.
@@ -114,27 +126,75 @@ export const InferenceScreen: React.FC<{
   const shown = shownStack(list, switchFirst);
   const locked = busy || appSwitch !== null;
   const [selected, setSelected] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
+  const [modelFilter, setModelFilter] = useState<ModelFilter>('all');
+  const [modelQuery, setModelQuery] = useState('');
   const [privateProject, setPrivateProject] = useState(false);
-  const [run, setRun] = useState<ReturnType<typeof dryRun> | null>(null);
+  // What Run was asked, not its verdict: the verdict follows the rows as main's description arrives.
+  const [asked, setAsked] = useState<Parameters<typeof dryRun>[1] | null>(null);
   const focused = focusPerson?.person;
-  const ready = circles.status === 'running';
+  const [tab, setTab] = useState<InferenceTab>(() => requestedTab(focused, addProviderRequest) ?? 'stack');
+  // A link that arrives while Inference is open moves to its tab; one seen already doesn't.
+  const seen = useRef({ seq: focusPerson?.seq ?? 0, add: addProviderRequest });
   useEffect(() => {
-    if (!focused || !ready) return;
+    const was = seen.current;
+    seen.current = { seq: focusPerson?.seq ?? 0, add: addProviderRequest };
+    const next = requestedTab(
+      focusPerson?.seq !== was.seq ? focused : undefined,
+      addProviderRequest > was.add ? addProviderRequest : 0
+    );
+    if (next) {
+      setTab(next);
+      setSelected(null);
+      setSelectedModel(null);
+    }
+  }, [focusPerson?.seq, focused, addProviderRequest]);
+  const go = (next: string) => {
+    setTab(next as InferenceTab);
+    // The inspector holds a stack row's or a model's details, which belong to their tab.
+    if (next !== 'stack') setSelected(null);
+    if (next !== 'models') setSelectedModel(null);
+  };
+  const showSources = () => go('connections');
+
+  const ready = circles.status === 'running';
+  const inCircle = ready && circles.snapshot.circles.length > 0;
+  // A link to a person can land before Circles have loaded: Sharing shows once they have.
+  const shownTab: InferenceTab = tab === 'sharing' && !inCircle ? 'stack' : tab;
+  useEffect(() => {
+    if (!focused || shownTab !== 'sharing') return;
     document.getElementById(`inference-person-${focused}`)?.scrollIntoView?.({ block: 'center' });
-  }, [focused, focusPerson?.seq, ready]);
+  }, [focused, focusPerson?.seq, shownTab]);
   const { state: confidential } = useConfidentialState();
   const poolModels = confidential?.enabled === true ? confidential.models.map((model) => model.id) : [];
   const rankings = usePoolRankings(confidential, poolModels, { privateProject: false });
-  const ctx: ChainContext = { slots: status?.slots ?? {}, circles, pools: poolContext(confidential, rankings) };
+  // Every configured slot's listing, so the Models tab names and prices slots not in the stack.
+  const listed = useListedModels([...shown, ...EVERY_SLOT], status?.slots ?? {});
+  const ctx: ChainContext = { slots: status?.slots ?? {}, circles, pools: poolContext(confidential, rankings), listed };
 
   const rungs = buildRungs(shown, ctx, described);
+  const run = asked ? dryRun(rungs, asked) : null;
   const change = (next: InferenceChainEntry[]) => {
-    setRun(null);
+    setAsked(null);
     void save(next);
   };
-  const chosen = rungs.find((rung) => entryKey(rung.entry) === selected) ?? null;
-  const inCircle = circles.status === 'running' && circles.snapshot.circles.length > 0;
+  const chosen = shownTab === 'stack' ? (rungs.find((rung) => entryKey(rung.entry) === selected) ?? null) : null;
+  const models = modelOptions(list, ctx);
+  const chosenIndex = list.findIndex((entry) => entryKey(entry) === selected);
+  const chosenModel = shownTab === 'models' ? (models.find((model) => model.id === selectedModel) ?? null) : null;
+  /** Open the Models tab at a model, clearing a filter or search that would hide it. */
+  const showModel = (id: string) => {
+    go('models');
+    setModelFilter('all');
+    setModelQuery('');
+    setSelectedModel(id);
+  };
+  /** Add a route at the end of the stack (spec decision 7), then show its row. */
+  const addRoute = (entry: InferenceChainEntry) => {
+    change([...list, entry]);
+    go('stack');
+    setSelected(entryKey(entry));
+  };
   const smallest = described?.contextLength;
   const contextOwner = rungs.find((rung) => rung.state?.contextLength === smallest && !rung.reason);
 
@@ -143,70 +203,123 @@ export const InferenceScreen: React.FC<{
       <div className="wb-inf-scroll">
         <div className="wb-inf-col">
           <h1 className="wb-inf-title">Inference</h1>
-          <p className="wb-inf-lede">What answers your chats, what this Mac shares, and what your Circles offer.</p>
+          <p className="wb-inf-lede">The models that answer your chats, tried in order, and where they come from.</p>
 
-          <h2 className="wb-inf-sec">Chat stack</h2>
-          {rungs.length === 0 ? (
-            <div className="wb-inf-rows">
-              <div className="wb-inf-row">
-                <span className="wb-inf-row-text">
-                  <b>Add your first model</b>
-                  <span>Connect a model on this Mac or OpenRouter, or add one a Circle shares.</span>
-                </span>
-                <Button variant="secondary" block type="button" onClick={showSources}>
-                  Connect
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="wb-inf-try">
-                <strong>Try a request</strong>
-                <label className="wb-inf-check">
-                  <Checkbox checked={privateProject} onChange={(event) => setPrivateProject(event.target.checked)} />
-                  From a private project
-                </label>
-                <Button
-                  variant="primary"
-                  block
-                  type="button"
-                  onClick={() => setRun(dryRun(rungs, { privateProject }))}
-                >
-                  Run
-                </Button>
-                {run ? (
-                  <p className={`wb-inf-verdict${run.answeredBy === null ? ' is-none' : ''}`} role="status">
-                    {run.answeredBy === null
-                      ? 'Nothing can answer. The chat stops and says why.'
-                      : `Answered by ${rungs[run.answeredBy].view.label}.${run.answeredBy ? ` ${run.answeredBy} skipped.` : ''} Nothing was sent.`}
-                  </p>
-                ) : null}
-              </div>
+          <Tabs value={shownTab} onValueChange={go}>
+            <TabsList aria-label="Inference sections" className="wb-inf-tabs">
+              <TabsTrigger value="stack">Stack</TabsTrigger>
+              <TabsTrigger value="models">Models</TabsTrigger>
+              <TabsTrigger value="connections">Connections</TabsTrigger>
+              {inCircle ? <TabsTrigger value="sharing">Sharing</TabsTrigger> : null}
+            </TabsList>
 
-              <StackList
-                list={list}
-                rungs={rungs}
-                circles={circles}
-                described={described}
-                locked={locked}
-                selected={selected}
-                onSelect={setSelected}
-                onChange={change}
-                onAdd={() => setAdding(true)}
-                showSources={showSources}
-                steps={run?.steps}
-                afterRung={(index) =>
-                  appSwitch && index === 0 ? <AppSwitchProgress appSwitch={appSwitch} /> : null
-                }
+            <TabsContent value="stack" keepMounted>
+              {rungs.length === 0 ? (
+                <div className="wb-inf-rows">
+                  <div className="wb-inf-row">
+                    <span className="wb-inf-row-text">
+                      <b>Add your first model</b>
+                      <span>Connect a model on {THIS_HOST} or OpenRouter, or add one a Circle shares.</span>
+                    </span>
+                    <Button variant="secondary" block type="button" onClick={showSources}>
+                      Connect
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="wb-inf-try">
+                    <strong>Try a request</strong>
+                    <label className="wb-inf-check">
+                      <Checkbox
+                        checked={privateProject}
+                        onChange={(event) => setPrivateProject(event.target.checked)}
+                      />
+                      From a private project
+                    </label>
+                    <Button
+                      variant="secondary"
+                      block
+                      type="button"
+                      onClick={() => setAsked({ privateProject })}
+                    >
+                      Run
+                    </Button>
+                    <Button variant="primary" block type="button" disabled={locked} onClick={() => go('models')}>
+                      Add model
+                    </Button>
+                    {run ? (
+                      <p className={`wb-inf-verdict${run.answeredBy === null ? ' is-none' : ''}`} role="status">
+                        {run.answeredBy === null
+                          ? 'Nothing can answer. The chat stops and says why.'
+                          : `Answered by ${rungs[run.answeredBy].row.name}.${run.answeredBy ? ` ${run.answeredBy} skipped.` : ''} Nothing was sent.`}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <StackList
+                    list={list}
+                    rungs={rungs}
+                    circles={circles}
+                    described={described}
+                    locked={locked}
+                    selected={selected}
+                    onSelect={setSelected}
+                    onChange={change}
+                    onAdd={() => go('models')}
+                    addRow={false}
+                    showSources={showSources}
+                    steps={run?.steps}
+                    afterRung={(index) =>
+                      appSwitch && index === 0 ? <AppSwitchProgress appSwitch={appSwitch} /> : null
+                    }
+                  />
+                  {smallest && rungs.length > 1 ? (
+                    <p className="wb-inf-foot">
+                      Replies are limited to {formatTokenCount(smallest)} of context
+                      {contextOwner ? `, set by ${contextOwner.row.name}, the smallest here` : ''}.
+                    </p>
+                  ) : null}
+                </>
+              )}
+            </TabsContent>
+
+            <TabsContent value="models" keepMounted>
+              <ModelsTab
+                models={models}
+                filter={modelFilter}
+                query={modelQuery}
+                onFilter={setModelFilter}
+                onQuery={setModelQuery}
+                selected={selectedModel}
+                onSelect={setSelectedModel}
               />
-              {smallest && rungs.length > 1 ? (
-                <p className="wb-inf-foot">
-                  Replies are limited to {formatTokenCount(smallest)} of context
-                  {contextOwner ? `, set by ${contextOwner.view.label}, the smallest here` : ''}.
-                </p>
-              ) : null}
-            </>
-          )}
+            </TabsContent>
+
+            {/* Kept mounted, so a sign-in waiting on the browser or an open add sheet survives a tab switch. */}
+            <TabsContent value="connections" keepMounted>
+              <p className="wb-inf-note wb-inf-tab-note">
+                Accounts and servers that supply models, grouped by who could read your prompts.
+              </p>
+              <ModelConnections addProviderRequest={addProviderRequest} />
+            </TabsContent>
+
+            {inCircle ? (
+              <TabsContent value="sharing" keepMounted>
+                {/* The panel carries its own Shared from this Mac heading. */}
+                <CircleSharingPanel circles={circles} />
+                <h2 className="wb-inf-sec">From your Circles</h2>
+                <FromYourCircles
+                  circles={circles}
+                  inStack={new Set(list.map(entryKey))}
+                  focused={focused}
+                  onShow={(entry) => showModel(entry.modelId?.trim() ?? '')}
+                />
+              </TabsContent>
+            ) : null}
+          </Tabs>
+
+          {/* A save can start on Stack or Models, so its answer shows on every tab. */}
           {(error ?? switchError) ? (
             <p className="wb-inf-error" role="alert">
               {error ?? switchError}
@@ -216,52 +329,41 @@ export const InferenceScreen: React.FC<{
               {notice}
             </p>
           ) : null}
-
-          <h2 className="wb-inf-sec" id="inference-sources">
-            Model sources
-          </h2>
-          <ModelConnections addProviderRequest={addProviderRequest} />
-
-          {inCircle ? (
-            <>
-              {/* The panel carries its own Shared from this Mac heading. */}
-              <div className="wb-inf-shared">
-                <CircleSharingPanel circles={circles} />
-              </div>
-              <h2 className="wb-inf-sec">From your Circles</h2>
-              <FromYourCircles
-                circles={circles}
-                inStack={new Set(list.map(entryKey))}
-                focused={focused}
-                onAdd={(entry) => change([...list, entry])}
-              />
-            </>
-          ) : null}
         </div>
       </div>
 
       {chosen ? (
         <EntryDetails
+          key={selected}
           rung={chosen}
           circles={circles}
           canRemove={list.length > 1 && !locked}
           onRemove={() => {
             setSelected(null);
-            change(removeEntry(list, list.findIndex((entry) => entryKey(entry) === selected)));
+            change(removeEntry(list, chosenIndex));
           }}
           onClose={() => setSelected(null)}
           showSources={showSources}
+          also={{
+            // A switch's target drawn first isn't in the stored list yet, so it has nothing to swap.
+            routes: chosenIndex < 0 ? [] : alsoAvailable(models, chosen.entry, ctx),
+            refusal: (route) => switchRefusal(route, list, chosenIndex),
+            locked,
+            onSwitch: (entry) => {
+              change(replaceEntry(list, chosenIndex, entry));
+              setSelected(entryKey(entry));
+            },
+          }}
         />
       ) : null}
 
-      {adding ? (
-        <AddModelSheet
-          candidates={chainCandidates(list[0] ?? null, list.slice(1), ctx)}
-          onAdd={(entry) => {
-            setAdding(false);
-            change([...list, entry]);
-          }}
-          onClose={() => setAdding(false)}
+      {chosenModel ? (
+        <ModelPanel
+          key={chosenModel.id}
+          model={chosenModel}
+          locked={locked}
+          onAdd={addRoute}
+          onClose={() => setSelectedModel(null)}
         />
       ) : null}
     </div>

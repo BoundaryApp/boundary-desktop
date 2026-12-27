@@ -31,7 +31,7 @@ import {
   saveOAuthCredentials,
   updateLlmModel,
 } from '../OpenAiOnboardingStore';
-import { getAppDefaultSlot } from '../../inference/appInferenceChoice';
+import { getAppDefaultModel, getAppDefaultSlot } from '../../inference/appInferenceChoice';
 import { setLastAppliedLlm } from '../../assistant/AssistantStackStore';
 import { clearSessionInferenceForProvider } from '../../assistant/hermes/hermesAgentStore';
 import { clearProjectInferenceForProvider } from '../../assistant/hermes/hermesProjects';
@@ -408,6 +408,15 @@ describe('moving Hermes to the app default while a reply runs (BD-0376)', () => 
     });
     applyLlmConnectionToHermes.mockClear();
     listRunningTurns.mockReturnValue([{ requestId: 'r1', sessionIds: ['s1'] }]);
+  });
+
+  it('stores the model a first entry names on its account', async () => {
+    const result = await handlerFor('onboarding:set-app-default')({ slot: 'openrouter', modelId: ' qwen/qwen3-8b ' });
+
+    expect(result).toMatchObject({ success: true });
+    expect(getAppDefaultSlot()).toBe('openrouter');
+    expect(getAppDefaultModel()).toBe('qwen/qwen3-8b');
+    expect(result.status?.appDefaultModel).toBe('qwen/qwen3-8b');
   });
 
   it('saves a model change but leaves Hermes for the next message', async () => {

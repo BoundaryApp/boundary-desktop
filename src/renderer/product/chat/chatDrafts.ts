@@ -21,6 +21,11 @@ export function writeChatDraft(ids: readonly string[], text: string): void {
   }
 }
 
+/** How many unsent drafts there are. Counts texts, as one draft sits under all its chat's ids. */
+export function chatDraftCount(): number {
+  return new Set(drafts.values()).size;
+}
+
 /** @internal Vitest only. */
 export function resetChatDraftsForTests(): void {
   drafts.clear();

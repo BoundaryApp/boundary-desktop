@@ -31,8 +31,12 @@ describe('installStepLabel', () => {
 
 describe('remoteStackMissingFeatures', () => {
   it('names the features of the capabilities a remote host lacks', () => {
-    expect(remoteStackMissingFeatures()).toBe(
+    expect(remoteStackMissingFeatures(true)).toBe(
       'Shared folders, coding folders, calendars on this Mac and the agent browser'
     );
+  });
+
+  it('leaves out the Mac’s calendars where there are none', () => {
+    expect(remoteStackMissingFeatures(false)).toBe('Shared folders, coding folders and the agent browser');
   });
 });

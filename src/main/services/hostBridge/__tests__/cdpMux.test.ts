@@ -100,6 +100,63 @@ describe('CdpMux', () => {
     expect(chrome.sent('Network.getAllCookies')).toHaveLength(0);
   });
 
+  it('keeps a call that opens a local file from reaching Chrome on a page session', () => {
+    const a = connect();
+    cmd(a, 1, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
+    const session = a.replyTo(1)?.result.sessionId;
+    cmd(a, 2, 'DOM.setFileInputFiles', { files: ['/tmp/made-up.txt'], nodeId: 1 }, session);
+    expect(a.replyTo(2)).toMatchObject({
+      sessionId: session,
+      error: { message: expect.stringMatching(/can't open files on this computer/) },
+    });
+    expect(chrome.sent('DOM.setFileInputFiles')).toHaveLength(0);
+  });
+
+  it('refuses non-flat sessions, so no call reaches Chrome inside Target.sendMessageToTarget', async () => {
+    const a = connect();
+    // CDP's flatten defaults to false: a client that leaves it out would get a non-flat session.
+    cmd(a, 1, 'Target.attachToTarget', { targetId: 'T1' });
+    cmd(a, 2, 'Target.attachToTarget', { targetId: 'T1', flatten: false });
+    cmd(a, 3, 'Target.setAutoAttach', { autoAttach: true });
+    expect(a.replyTo(1)?.error?.message).toMatch(/flattened sessions/);
+    expect(a.replyTo(2)?.error?.message).toMatch(/flattened sessions/);
+    expect(a.replyTo(3)?.error?.message).toMatch(/flattened sessions/);
+    expect(chrome.received.filter((m) => m.method === 'Target.attachToTarget' && m.id < 2_000_000_000)).toHaveLength(0);
+    expect(a.events('Target.attachedToTarget')).toHaveLength(0);
+
+    // A refused call wrapped in a string, with or without a session, never leaves the relay.
+    cmd(a, 4, 'Target.sendMessageToTarget', {
+      sessionId: 'S1',
+      message: JSON.stringify({ id: 1, method: 'Network.getAllCookies' }),
+    });
+    expect(a.replyTo(4)?.error?.message).toMatch(/doesn't allow Target.sendMessageToTarget/);
+    cmd(a, 5, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
+    const session = a.replyTo(5)?.result?.sessionId;
+    cmd(a, 6, 'Target.sendMessageToTarget', { message: JSON.stringify({ id: 1, method: 'IO.read', params: { handle: 'h' } }) }, session);
+    expect(a.replyTo(6)?.error?.message).toMatch(/doesn't allow Target.sendMessageToTarget/);
+    expect(chrome.sent('Target.sendMessageToTarget')).toHaveLength(0);
+
+    // Child auto-attach on a page session must be flat too; turning auto-attach off needs no flatten.
+    cmd(a, 7, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false }, session);
+    expect(a.replyTo(7)?.error?.message).toMatch(/flattened sessions/);
+    cmd(a, 8, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, session);
+    cmd(a, 9, 'Target.setAutoAttach', { autoAttach: false }, session);
+    expect(a.replyTo(8)?.error).toBeUndefined();
+    expect(a.replyTo(9)?.error).toBeUndefined();
+    expect(chrome.sent('Target.setAutoAttach').map((m) => m.params.flatten)).toEqual([true, undefined]);
+  });
+
+  it('refuses a browser-wide session, on the browser and on a page session', () => {
+    const a = connect();
+    cmd(a, 1, 'Target.attachToBrowserTarget');
+    cmd(a, 2, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
+    const session = a.replyTo(2)?.result?.sessionId;
+    cmd(a, 3, 'Target.attachToBrowserTarget', {}, session);
+    expect(a.replyTo(1)?.error?.message).toMatch(/browser-wide session/);
+    expect(a.replyTo(3)?.error?.message).toMatch(/browser-wide session/);
+    expect(chrome.sent('Target.attachToBrowserTarget')).toHaveLength(0);
+  });
+
   it('emulates auto-attach per client, announcing pages before the reply', async () => {
     const a = connect();
     const b = connect();
@@ -317,6 +374,16 @@ describe('CdpMux credential client (ADR 0065)', () => {
     const session = agent.events('Target.attachedToTarget')[0].params.sessionId;
     cmd(broker, 2, 'Runtime.evaluate', { expression: 'document' }, session);
     expect(broker.replyTo(2)?.error?.message).toMatch(/No session/);
+  });
+
+  it('attaches only flattened and never sends Target.sendMessageToTarget', () => {
+    const broker = connect('credentials');
+    cmd(broker, 1, 'Target.attachToTarget', { targetId: 'T1' });
+    cmd(broker, 2, 'Target.sendMessageToTarget', { message: '{}' });
+    expect(broker.replyTo(1)?.error?.message).toMatch(/flattened sessions/);
+    expect(broker.replyTo(2)?.error?.message).toMatch(/credential client/);
+    expect(chrome.received.filter((m) => m.method === 'Target.attachToTarget' && m.id < 2_000_000_000)).toHaveLength(0);
+    expect(chrome.sent('Target.sendMessageToTarget')).toHaveLength(0);
   });
 
   it('writes cookies only for the page its session is on', () => {

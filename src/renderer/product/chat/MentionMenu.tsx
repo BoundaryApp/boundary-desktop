@@ -5,8 +5,8 @@ import { AgentMark } from './ConversationMark';
 import type { MentionItem } from './useMentionMenu';
 
 /**
- * The @ list above the composer: people (Circle channels), agents, then files, with one active
- * row across all three. The composer keeps focus and names this list and its active row
+ * The @ list above the composer: people (Circle channels), agents, files, then other Hermes
+ * references, with one active row across them all. The composer keeps focus and names this list and its active row
  * (`listId`, `optionId`); `useMentionMenu` owns the keys.
  */
 export const MentionMenu: React.FC<{
@@ -19,6 +19,7 @@ export const MentionMenu: React.FC<{
   const peopleItems = items.filter((i) => i.kind === 'person' || i.kind === 'channel');
   const agentItems = items.filter((i) => i.kind === 'agent');
   const fileItems = items.filter((i) => i.kind === 'file');
+  const referenceItems = items.filter((i) => i.kind === 'reference');
   const option = (item: MentionItem, at: number, key: string, body: Omit<React.ComponentProps<typeof ListboxOption>, 'id' | 'onPick'>) => (
     <ListboxOption
       key={key}
@@ -29,6 +30,21 @@ export const MentionMenu: React.FC<{
       {...body}
     />
   );
+  /** Rows from Hermes's `complete.path`, starting at row `first`. */
+  const hermesGroup = (label: string, keyPrefix: string, group: MentionItem[], first: number) =>
+    group.length > 0 ? (
+      <ListboxGroup label={label}>
+        {group.map((item, i) =>
+          item.kind === 'file' || item.kind === 'reference'
+            ? option(item, first + i, `${keyPrefix}:${item.text}`, {
+                title: item.text,
+                hint: item.meta || undefined,
+                children: <span className="mono">{item.display ?? item.text}</span>,
+              })
+            : null
+        )}
+      </ListboxGroup>
+    ) : null;
   return (
     <div className="wb-mentions" onMouseDown={(event) => event.preventDefault()}>
     <Listbox id={listId} className="wb-list-inset" aria-label="Mention">
@@ -61,17 +77,8 @@ export const MentionMenu: React.FC<{
           )}
         </ListboxGroup>
       ) : null}
-      {fileItems.length > 0 ? (
-        <ListboxGroup label="Files">
-          {fileItems.map((item, i) =>
-            option(item, peopleItems.length + agentItems.length + i, `file:${item.text}`, {
-              title: item.display ?? item.text,
-              hint: item.meta || undefined,
-              children: <span className="mono">{item.display ?? item.text}</span>,
-            })
-          )}
-        </ListboxGroup>
-      ) : null}
+      {hermesGroup('Files', 'file', fileItems, peopleItems.length + agentItems.length)}
+      {hermesGroup('References', 'reference', referenceItems, peopleItems.length + agentItems.length + fileItems.length)}
     </Listbox>
     </div>
   );

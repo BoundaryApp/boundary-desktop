@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
 import type { CanonicalModel } from '../../../shared/types/confidential';
-import type { ConfidentialProviderView } from '../../../shared/types/confidentialState';
+import type { ConfidentialProviderView, WithdrawnProviderView } from '../../../shared/types/confidentialState';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { Callout } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { CONFIDENTIAL_COPY, formatLastThirtyDays, formatTurnCost, formatUsd } from './confidentialCopy';
 import { LevelBadge } from './LevelBadge';
+import { THIS_HOST } from '../thisHost';
 
 const LAST_CHECK: Record<NonNullable<ConfidentialProviderView['live']>['attestation'], string> = {
   passed: 'Passed',
   failed: 'Failed',
-  unchecked: 'Not checked since Boundary started',
+  unchecked: `Not checked since ${APP_NAME} started`,
 };
 
 export interface ConfidentialProviderSheetProps {
@@ -25,23 +27,18 @@ export interface ConfidentialProviderSheetProps {
   onClose: () => void;
 }
 
-/** An added provider's level, balance, key and prices, and the way to remove it. */
-export const ConfidentialProviderSheet: React.FC<ConfidentialProviderSheetProps> = ({
-  provider,
-  models,
-  removeProvider,
-  openTopUp,
-  lastThirtyDays,
-  onOpenSpend,
-  onClose,
-}) => {
+/** A provider's details sheet, with the step that confirms removing it and its key. */
+const RemovableProviderSheet: React.FC<{
+  provider: { id: string; name: string };
+  /** What removing it does. */
+  confirmNote: string;
+  removeProvider: (id: string) => Promise<unknown>;
+  onClose: () => void;
+  children: React.ReactNode;
+}> = ({ provider, confirmNote, removeProvider, onClose, children }) => {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { live } = provider;
-  const problem = provider.problem
-    ? CONFIDENTIAL_COPY.problem(provider.problem, provider.name, live?.rateLimitedUntil ?? null)
-    : null;
 
   const remove = async (): Promise<void> => {
     setBusy(true);
@@ -50,13 +47,10 @@ export const ConfidentialProviderSheet: React.FC<ConfidentialProviderSheetProps>
       await removeProvider(provider.id);
       onClose();
     } catch {
-      setError(`Boundary couldn’t remove ${provider.name}. Try again.`);
+      setError(`${APP_NAME} couldn’t remove ${provider.name}. Try again.`);
       setBusy(false);
     }
   };
-
-  const price = (value: number | null | undefined, digits: number) =>
-    value === null || value === undefined ? '—' : formatUsd(value, digits);
 
   return (
     <Sheet
@@ -76,7 +70,7 @@ export const ConfidentialProviderSheet: React.FC<ConfidentialProviderSheetProps>
             confirmLabel={busy ? 'Removing…' : `Remove ${provider.name}`}
             onConfirm={() => void remove()}
           >
-            <p className="wb-sheet-note">Pools stop using {provider.name}, and Boundary deletes its key from this Mac.</p>
+            <p className="wb-sheet-note">{confirmNote}</p>
           </SheetConfirmActions>
         ) : (
           <>
@@ -87,6 +81,36 @@ export const ConfidentialProviderSheet: React.FC<ConfidentialProviderSheetProps>
           </>
         )
       }
+    >
+      {children}
+    </Sheet>
+  );
+};
+
+/** An added provider's level, balance, key and prices, and the way to remove it. */
+export const ConfidentialProviderSheet: React.FC<ConfidentialProviderSheetProps> = ({
+  provider,
+  models,
+  removeProvider,
+  openTopUp,
+  lastThirtyDays,
+  onOpenSpend,
+  onClose,
+}) => {
+  const { live } = provider;
+  const problem = provider.problem
+    ? CONFIDENTIAL_COPY.problem(provider.problem, provider.name, live?.rateLimitedUntil ?? null, live?.unpinned)
+    : null;
+
+  const price = (value: number | null | undefined, digits: number) =>
+    value === null || value === undefined ? '—' : formatUsd(value, digits);
+
+  return (
+    <RemovableProviderSheet
+      provider={provider}
+      confirmNote={`Pools stop using ${provider.name}, and ${APP_NAME} deletes its key from ${THIS_HOST}.`}
+      removeProvider={removeProvider}
+      onClose={onClose}
     >
       {problem ? (
         <Callout variant={problem.tone === 'bad' ? 'destructive' : 'warn'} size="sm" role={undefined}>
@@ -99,7 +123,10 @@ export const ConfidentialProviderSheet: React.FC<ConfidentialProviderSheetProps>
           <LevelBadge level={provider.level} /> {CONFIDENTIAL_COPY.levels[provider.level].name}
         </dd>
         <dt>Why</dt>
-        <dd>{provider.levelReason}</dd>
+        <dd>
+          {provider.levelReason}
+          {provider.live?.levelCapReason ? ` ${CONFIDENTIAL_COPY.levelCap(provider.live.levelCapReason, provider.catalogLevel)}` : null}
+        </dd>
         {provider.runsIn ? (
           <>
             <dt>Runs in</dt>
@@ -155,7 +182,7 @@ export const ConfidentialProviderSheet: React.FC<ConfidentialProviderSheetProps>
         </tbody>
       </table>
       <p className="wb-conf-note">
-        Live from {provider.name} where it reports prices, else from Boundary’s list. Precision is from Boundary’s list.
+        Live from {provider.name} where it reports prices, else from {APP_NAME}’s list. Precision is from {APP_NAME}’s list.
       </p>
       <p className="wb-conf-note">{CONFIDENTIAL_COPY.turnNote}</p>
       {lastThirtyDays ? (
@@ -169,6 +196,34 @@ export const ConfidentialProviderSheet: React.FC<ConfidentialProviderSheetProps>
           </p>
         </>
       ) : null}
-    </Sheet>
+    </RemovableProviderSheet>
   );
 };
+
+/** An added provider the provider list no longer has: that it isn't used, its key, and the way to remove both. */
+export const WithdrawnProviderSheet: React.FC<{
+  provider: WithdrawnProviderView;
+  removeProvider: (id: string) => Promise<unknown>;
+  onClose: () => void;
+}> = ({ provider, removeProvider, onClose }) => (
+  <RemovableProviderSheet
+    provider={provider}
+    confirmNote={`${APP_NAME} deletes its key from ${THIS_HOST}.`}
+    removeProvider={removeProvider}
+    onClose={onClose}
+  >
+    <Callout variant="warn" size="sm" role={undefined}>
+      <p>
+        {CONFIDENTIAL_COPY.withdrawn.text} {CONFIDENTIAL_COPY.withdrawn.keepsKey}
+      </p>
+    </Callout>
+    <dl className="wb-inf-kv">
+      <dt>Key</dt>
+      {provider.keyPreview.configured ? (
+        <dd className="mono">{provider.keyPreview.preview ?? 'Stored'}</dd>
+      ) : (
+        <dd>Can’t be read</dd>
+      )}
+    </dl>
+  </RemovableProviderSheet>
+);

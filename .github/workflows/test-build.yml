@@ -77,11 +77,9 @@ jobs:
       # Lint and the source checks below read the same files on every platform.
       - name: Lint
         if: matrix.os != 'windows-latest'
+        # The script sets a 6 GB heap: type-aware lint over the whole tree aborts with
+        # "JavaScript heap out of memory" at 4 GB.
         run: bun run lint
-        env:
-          # Type-aware lint needs more than the runner's default ~2 GB heap; at 2 GB it aborts
-          # with "JavaScript heap out of memory".
-          NODE_OPTIONS: --max-old-space-size=4096
 
       - name: Unused files and exports
         if: matrix.os != 'windows-latest'
@@ -94,6 +92,10 @@ jobs:
       - name: Spacing tokens
         if: matrix.os != 'windows-latest'
         run: bun run check:spacing
+
+      - name: Unused CSS classes
+        if: matrix.os != 'windows-latest'
+        run: bun run check:css-classes
 
       - name: Import boundaries
         run: bun run check:imports
@@ -148,6 +150,11 @@ jobs:
             echo "Expected Forge package output under out/" >&2
             exit 1
           fi
+
+      # The smoke launches below skip Circles and don't run on macOS, so a package missing from
+      # build/externals.ts would otherwise surface at a user's first launch.
+      - name: Check the Vite externals in the packaged app
+        run: bun scripts/check-packaged-externals.mjs
 
       - name: Verify calendar helper in the packaged app (macOS)
         if: matrix.os == 'macos-latest'

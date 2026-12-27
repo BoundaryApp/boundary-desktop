@@ -7,9 +7,13 @@ import type { SftpOps } from '../sshStackFiles';
 import {
   DETACHED_LAUNCHER,
   followStackInstall,
+  hasInstallLog,
   installStackOverSsh,
+  launchStackInstall,
   parseInstallLine,
   readInstalledStack,
+  removeRunFolder,
+  runFolderExists,
   StackInstallError,
   type StackInstallDeps,
 } from '../sshStackInstall';
@@ -371,5 +375,147 @@ describe('installStackOverSsh', () => {
     expect(removed()).toBe(true);
 
     await expect(install({ stackRoot: 'stack' })).rejects.toMatchObject({ code: 'bad_input' });
+  });
+});
+
+describe('launchStackInstall and the run folder helpers', () => {
+  const RUN = '/tmp/boundary-stack-install.Ab12Cd';
+  const release: StackRelease = {
+    version: 'v0.3.16',
+    name: 'sovereign-agent-stack-v0.3.16',
+    tarball: Buffer.from('tarball bytes'),
+    sha256: 'e76f4daa732f15cbe181aff4b46247fb2382b571d1a60d07dab25b2b0213f02c',
+    installScript: Buffer.from('#!/usr/bin/env bash\n'),
+  };
+  let files: Map<string, Buffer>;
+  let events: string[];
+  let commands: string[];
+  let launchExit: number;
+  let sftp: SftpOps;
+
+  const exec: SshExec = async (command, options) => {
+    commands.push(command);
+    if (command.includes('mktemp -d')) {
+      events.push('mktemp');
+      options.onStdout(Buffer.from(`${RUN}\n`));
+      return { exitCode: 0 };
+    }
+    if (command.includes('nohup')) {
+      events.push('launch');
+      if (launchExit !== 0) options.onStderr(Buffer.from('nohup is not installed'));
+      return { exitCode: launchExit };
+    }
+    return { exitCode: 0 };
+  };
+  const removed = () => commands.some((c) => c.includes(`rm -rf ${RUN}`));
+  const launch = (extra: Partial<Parameters<typeof launchStackInstall>[0]> = {}) =>
+    launchStackInstall({ connection: { exec, sftp }, stackRoot: '/srv/stack', hostLabel: 'me@pc', release, ...extra });
+
+  beforeEach(() => {
+    files = new Map();
+    events = [];
+    commands = [];
+    launchExit = 0;
+    const base = memorySftp(files, new Map());
+    sftp = {
+      ...base,
+      writeFile: async (file, data, mode) => {
+        events.push(`write ${file}`);
+        return base.writeFile(file, data, mode);
+      },
+    };
+  });
+
+  it('calls onRunFolder with the mktemp path before any upload, and resolves without reading the log', async () => {
+    const reads: string[] = [];
+    const readFile = sftp.readFile;
+    sftp.readFile = (file) => {
+      reads.push(file);
+      return readFile(file);
+    };
+    const seen: string[] = [];
+    const result = await launch({
+      onRunFolder: async (folder) => {
+        seen.push(folder);
+        events.push('onRunFolder');
+      },
+    });
+    expect(seen).toEqual([RUN]);
+    expect(result).toEqual({ runFolder: RUN, startedAt: expect.any(Number) });
+    expect(events.slice(0, 3)).toEqual(['mktemp', 'onRunFolder', `write ${RUN}/sovereign-agent-stack-v0.3.16.tar.gz`]);
+    expect(events.at(-1)).toBe('launch');
+    expect(reads).toEqual([]);
+    expect(removed()).toBe(false);
+  });
+
+  it('removes the folder and throws not_started when the upload fails', async () => {
+    sftp.writeFile = () => Promise.reject(new Error('disk full'));
+    await expect(launch()).rejects.toMatchObject({ code: 'not_started', message: expect.stringMatching(/Couldn’t start.*me@pc: disk full/) });
+    expect(removed()).toBe(true);
+  });
+
+  it('removes the folder and throws not_started when the launcher fails', async () => {
+    launchExit = 127;
+    await expect(launch()).rejects.toMatchObject({ code: 'not_started', message: expect.stringMatching(/nohup is not installed/) });
+    expect(removed()).toBe(true);
+  });
+
+  it('throws bad_input for a relative stack folder', async () => {
+    await expect(launch({ stackRoot: 'stack' })).rejects.toMatchObject({ code: 'bad_input' });
+  });
+
+  describe('followStackInstall with keepRunFolder', () => {
+    const follow = () =>
+      followStackInstall({ connection: { exec, sftp }, runFolder: RUN, hostLabel: 'me@pc', seenLines: 0, startedAt: Date.now(), pollMs: 1, keepRunFolder: true });
+    const finish = (log: string) => {
+      files.set(`${RUN}/install.log`, Buffer.from(log));
+      files.set(`${RUN}/install.exit`, Buffer.from('0\n'));
+    };
+
+    it('does not remove the folder after done, error or no_result', async () => {
+      finish(`${LINES.fresh}\n`);
+      await expect(follow()).resolves.toMatchObject({ fresh: true });
+      finish(`${LINES.refused}\n`);
+      await expect(follow()).rejects.toMatchObject({ code: 'bad_input' });
+      finish('');
+      await expect(follow()).rejects.toMatchObject({ code: 'no_result' });
+      expect(commands.some((c) => c.includes('rm -rf'))).toBe(false);
+    });
+  });
+
+  describe('hasInstallLog and runFolderExists', () => {
+    const statSftp = (outcome: 'file' | Error) =>
+      ({
+        ...sftp,
+        stat: async () => {
+          if (outcome instanceof Error) throw outcome;
+          return { isFile: () => true, isDirectory: () => true, isSymbolicLink: () => false, size: 1, mode: 0 };
+        },
+      }) as SftpOps;
+    const missing = Object.assign(new Error('No such file'), { code: 2 });
+    const denied = Object.assign(new Error('Permission denied'), { code: 3 });
+
+    it('are true when stat succeeds, false when the path is missing, and rethrow other errors', async () => {
+      expect(await hasInstallLog({ sftp: statSftp('file') }, RUN)).toBe(true);
+      expect(await runFolderExists({ sftp: statSftp('file') }, RUN)).toBe(true);
+      expect(await hasInstallLog({ sftp: statSftp(missing) }, RUN)).toBe(false);
+      expect(await runFolderExists({ sftp: statSftp(missing) }, RUN)).toBe(false);
+      await expect(hasInstallLog({ sftp: statSftp(denied) }, RUN)).rejects.toBe(denied);
+      await expect(runFolderExists({ sftp: statSftp(denied) }, RUN)).rejects.toBe(denied);
+    });
+
+    it('stats install.log inside the run folder', async () => {
+      const stats: string[] = [];
+      const s = { ...sftp, stat: async (f: string) => (stats.push(f), { isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false, size: 0, mode: 0 }) } as SftpOps;
+      await hasInstallLog({ sftp: s }, RUN);
+      await runFolderExists({ sftp: s }, RUN);
+      expect(stats).toEqual([`${RUN}/install.log`, RUN]);
+    });
+  });
+
+  it('removeRunFolder runs rm -rf and swallows a failure', async () => {
+    await removeRunFolder({ exec }, RUN);
+    expect(removed()).toBe(true);
+    await expect(removeRunFolder({ exec: () => Promise.reject(new Error('gone')) }, RUN)).resolves.toBeUndefined();
   });
 });

@@ -31,7 +31,7 @@ Helpers are **not** inside `podman-remote-release-*.zip`. `scripts/fetch-contain
 ./scripts/fetch-container-runtime.sh
 ```
 
-Pins are in the script. Binaries are gitignored; run the script before packaging.
+Versions are pinned in the script and each download's SHA-256 in `scripts/container-runtime.sha256`; the script stops on a hash that doesn't match, and on a version with no hash. Binaries are gitignored; run the script before packaging.
 
 ## Runtime resolution
 

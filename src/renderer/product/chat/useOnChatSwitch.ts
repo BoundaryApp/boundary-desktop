@@ -11,6 +11,18 @@ export type IsAdoption = (from: string | null, to: string | null) => boolean;
 
 export const ChatAdoptionContext = createContext<IsAdoption | null>(null);
 
+/** Whether the open chat going from id `from` to id `to` is still the same chat. */
+export function isSameOpenChat(
+  from: string | null,
+  to: string | null,
+  sameChat: SameChat,
+  isAdoption: IsAdoption | null
+): boolean {
+  if (from === to) return true;
+  if (from && to && sameChat(from, to)) return true;
+  return isAdoption?.(from, to) ?? false;
+}
+
 /**
  * Runs `onSwitch` on mount and whenever the thread shows another chat. The open chat getting
  * its real session id (a DM placeholder's or a new chat's first send) is the same chat, so it
@@ -32,10 +44,7 @@ export function useOnChatSwitch(
   useEffect(() => {
     const prev = shownChatRef.current;
     shownChatRef.current = sessionId;
-    if (prev !== sessionId) {
-      if (prev && sessionId && sameChatRef.current(prev, sessionId)) return;
-      if (isAdoptionRef.current?.(prev, sessionId)) return;
-    }
+    if (prev !== sessionId && isSameOpenChat(prev, sessionId, sameChatRef.current, isAdoptionRef.current)) return;
     onSwitchRef.current();
   }, [sessionId]);
 }

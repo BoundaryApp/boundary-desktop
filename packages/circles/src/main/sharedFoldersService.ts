@@ -34,6 +34,7 @@ import { scanFolder } from './folderScan';
 import { circlesHost, circlesSharing } from './circlesHost';
 import type { FolderRole } from './folderOps';
 import { FOLDER_JOINS_APP, FOLDER_OFFERS_APP, SharedFolderManager } from './sharedFolderManager';
+import { THIS_HOST } from './thisHost';
 
 const manager = new SharedFolderManager({
   request: folderRequest,
@@ -98,6 +99,17 @@ export function sharedFoldersOnMac(): Promise<CirclesResult<{ folders: SharedFol
   return circlesResult(async () => ({ folders: await manager.onMac() }));
 }
 
+/**
+ * Where this Mac keeps read-only copies: folders this person is a reader of, or whose role isn't
+ * known yet. Reads the store, so it answers before Circles start. A folder from a Circle this Mac
+ * left no longer syncs and is an ordinary folder.
+ */
+export async function readOnlySharedFolderRoots(): Promise<string[]> {
+  return (await loadSharedFolders())
+    .filter((folder) => !folder.ended && !folder.writable)
+    .map((folder) => folder.root);
+}
+
 export function sharedFolderHistory(key: string, path?: string): Promise<CirclesResult<{ history: SharedFolderChange[] }>> {
   return circlesResult(async () => ({ history: await manager.history(key, path) }));
 }
@@ -132,15 +144,16 @@ export function sharedFolderFiles(key: string): Promise<CirclesResult<{ files: S
 export function revealSharedFolder(key: string): Promise<CirclesResult> {
   return circlesResult(async () => {
     const root = manager.rootOf(key);
-    if (!root) throw new Error('That folder isn’t on this Mac.');
+    if (!root) throw new Error(`That folder isn’t on ${THIS_HOST}.`);
     const failed = await shell.openPath(root);
     if (failed) throw new Error(failed);
     return {};
   });
 }
 
-export function defaultSharedFolderRoot(circleName: string, folderName: string): string {
-  return manager.defaultRoot(circleName, folderName);
+/** Where `folderName` from `circleName` lives by default; with no folder name, the Circle's folder. */
+export function defaultSharedFolderRoot(circleName: string, folderName?: string): string {
+  return folderName === undefined ? manager.circleRoot(circleName) : manager.defaultRoot(circleName, folderName);
 }
 
 export function shareFolder({ key, ...input }: ShareFolderInput): Promise<CirclesResult<{ key: string; root: string }>> {
@@ -157,6 +170,22 @@ export function addSharedFolder(circle: string, key: string, root: string): Prom
 export function removeSharedFolder(key: string, opts: { trash: boolean }): Promise<CirclesResult> {
   return circlesResult(async () => {
     await manager.remove(key, opts);
+    return {};
+  });
+}
+
+/** Pause this Mac's sync of a shared folder; its changes still replicate but aren't written or downloaded. */
+export function pauseSharedFolder(key: string): Promise<CirclesResult> {
+  return circlesResult(async () => {
+    await manager.pause(key);
+    return {};
+  });
+}
+
+/** Resume this Mac's sync of a paused shared folder. */
+export function resumeSharedFolder(key: string): Promise<CirclesResult> {
+  return circlesResult(async () => {
+    await manager.resume(key);
     return {};
   });
 }

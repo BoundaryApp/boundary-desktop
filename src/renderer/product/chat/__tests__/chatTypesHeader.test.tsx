@@ -96,7 +96,7 @@ const Head: React.FC<{
         activeProject={null}
         projects={[]}
         activeProjectId={null}
-        onOpenProject={filed ? () => undefined : undefined}
+        onMoveProject={filed ? () => undefined : undefined}
         toolsEnabled
         onToolsEnabledChange={() => undefined}
         onSelectProject={() => undefined}
@@ -381,5 +381,46 @@ describe('Mentions hand-offs into a conversation (ADR 0023 §6)', () => {
     render(<RoomLog initialQuote="In #research you asked: @Ana pricing?" />);
     expect(screen.getByText('In #research you asked: @Ana pricing?')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Remove quote' })).toBeTruthy();
+  });
+});
+
+const RoomInProject: React.FC = () => {
+  const runtime = useLocalRuntime(adapter);
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <WorkbenchThread
+        sessionId="s-room"
+        threadTitle="#research"
+        agent={null}
+        kind="channel"
+        // Ana is a member of the room but was taken out of its project.
+        channel={{ ...room, projectId: 'p1', memberSlugs: ['assistant', 'ana'] }}
+        agents={[hermes, ana]}
+        projectAgents={{ since: '2026-12-01T00:00:00.000Z', byProject: { p1: [] }, newAgents: [] }}
+        activeProject={null}
+        projects={[]}
+        activeProjectId={null}
+        toolsEnabled
+        onToolsEnabledChange={() => undefined}
+        onSelectProject={() => undefined}
+        onClearProject={() => undefined}
+        onNewProject={() => undefined}
+        onCreateAgentFromDraft={() => undefined}
+        onEditAgentDraft={() => undefined}
+      />
+    </AssistantRuntimeProvider>
+  );
+};
+
+describe("@ in a project's channel (quiet start decision 8)", () => {
+  afterEach(() => cleanup());
+
+  it('offers only agents in the project', async () => {
+    render(<RoomInProject />);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '@' } });
+    const menu = await screen.findByRole('listbox', { name: 'Mention' });
+    expect(within(menu).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      expect.stringContaining('Hermes'),
+    ]);
   });
 });

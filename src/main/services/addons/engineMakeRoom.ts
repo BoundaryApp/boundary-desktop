@@ -1,6 +1,7 @@
 import { persistDebugLog, serializeError } from '../../persistDebugLog';
 import { requireStackCapability } from '../stackHost/capabilities';
 import type { IpcResult } from '../../../shared/ipc/result';
+import { APP_NAME } from '../../../shared/buildIdentity';
 
 /**
  * Reservations of add-ons being installed that asked for room (ADR 0055 §3). They count towards
@@ -60,7 +61,7 @@ export async function makeRoomFor(
 ): Promise<void> {
   requireStackCapability('engineControl');
   if (!(await deps.engineResizable())) {
-    throw new Error(`${name} needs more memory than the container engine has, and Boundary can't resize this engine.`);
+    throw new Error(`${name} needs more memory than the container engine has, and ${APP_NAME} can't resize this engine.`);
   }
   if (signal?.aborted) throw new MakeRoomCancelled();
   pending.set(id, { reserveMiB, floorMiB });

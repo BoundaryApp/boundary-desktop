@@ -86,7 +86,7 @@ describe.skipIf(!probe.ok || !helperBuilt)(
     });
 
     it('lists tools with the hints the trust gate reads and answers caldav_get_events with the token from the profile', async () => {
-      const entry = macCalendarMcpEntry({ mcpPort: bridge!.mcpPort, access: 'change' });
+      const entry = macCalendarMcpEntry({ mcpPort: bridge!.mcpPort, access: 'change', readTools: true });
       const key = `mcp_servers.${calendarServerName('mac')}`;
       const writes = planHermesProfileWrites({ profile: AGENT, set: [], entries: [[key, entry]] }, {});
       const pythonAt = HERMES_CONFIG_APPLY_ARGS.indexOf('python3');

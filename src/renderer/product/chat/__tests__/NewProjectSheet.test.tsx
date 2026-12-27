@@ -31,6 +31,9 @@ describe('NewProjectSheet', () => {
     expect(screen.getByText(/On because this is a git repo/)).toBeTruthy();
     // The reason is the switch's description, so a screen reader hears why it's on or off.
     expect(document.getElementById(toggle.getAttribute('aria-describedby')!)?.textContent).toMatch(/On because this is a git repo/);
+    // Turn off coding lives in the project's menu on the sidebar's Folders label.
+    expect(screen.getByText(/turn it off from the ⋯ menu beside Folders in the sidebar\./)).toBeTruthy();
+    expect(screen.queryByText(/Project tab/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
     expect(onCreate).toHaveBeenCalledWith({ name: 'contact-api', coding: true });
   });
@@ -150,5 +153,66 @@ describe('NewProjectSheet with a coding task running', () => {
     fireEvent.click(screen.getByRole('switch'));
     expect(screen.getByRole('button', { name: 'Create project' })).toBeTruthy();
     expect(screen.queryByText(/A coding task is running/)).toBeNull();
+  });
+
+  it('shows the waiting line and Give up while the create waits for the stack', () => {
+    const onGiveUp = vi.fn();
+    render(
+      <NewProjectSheet
+        folder={repo}
+        managed
+        busy
+        waiting
+        resumed={{ name: 'Site', coding: false }}
+        steps={[
+          { id: 'queue', status: 'waiting' },
+          { id: 'mount', status: 'pending' },
+        ]}
+        onCreate={() => undefined}
+        onCancel={() => undefined}
+        onGiveUp={onGiveUp}
+      />
+    );
+    expect(screen.getByText('Waiting for the agent stack to start')).toBeTruthy();
+    expect(screen.getByText('Creating Site')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Give up' }));
+    expect(onGiveUp).toHaveBeenCalled();
+  });
+
+  it('keeps the plain steps and a disabled Creating button when not waiting', () => {
+    render(
+      <NewProjectSheet
+        folder={repo}
+        managed
+        busy
+        steps={[
+          { id: 'queue', status: 'waiting' },
+          { id: 'mount', status: 'pending' },
+        ]}
+        onCreate={() => undefined}
+        onCancel={() => undefined}
+        onGiveUp={() => undefined}
+      />
+    );
+    expect(screen.queryByText('Waiting for the agent stack to start')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Give up' })).toBeNull();
+    expect((screen.getByRole('button', { name: 'Creating…' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('retries a resumed create that failed with what it was sent with', () => {
+    const onCreate = vi.fn();
+    render(
+      <NewProjectSheet
+        folder={repo}
+        managed
+        error="Gave up waiting."
+        resumed={{ name: 'Site', coding: true }}
+        steps={[{ id: 'mount', status: 'error' }]}
+        onCreate={onCreate}
+        onCancel={() => undefined}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(onCreate).toHaveBeenCalledWith({ name: 'Site', coding: true });
   });
 });

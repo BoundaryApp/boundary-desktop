@@ -4,6 +4,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ensureAddonMountSources,
+  ensureOpenCodeConfigFile,
+  migrateOpenCodeGptrEntry,
   removeIncompleteHermesProfiles,
   resolveAssistantDataRoot,
   resolveAssistantUserContentRoot,
@@ -155,6 +157,10 @@ describe('ensureAddonMountSources', () => {
         'addons/email/config',
         'addons/email/instances',
         'addons/email/secrets',
+        // Stack v0.3.24 mounts addons/email-alias on both bootstraps.
+        'addons/email-alias',
+        'addons/email-alias/instances',
+        'addons/email-alias/secrets',
         // Stack v0.3.15 mounts addons/caldav on both bootstraps.
         'addons/caldav',
         'addons/caldav/instances',
@@ -178,5 +184,97 @@ describe('ensureAddonMountSources', () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+/** The gptr entry of the stack's `opencode/opencode.json`: v0.3.22 (SSE) and v0.3.23 (/mcp). */
+const GPTR_SSE = { type: 'sse', url: 'http://gptr-mcp:8000/sse', enabled: true, timeout: 300000 };
+const GPTR_HTTP = { type: 'remote', url: 'http://gptr-mcp:8000/mcp', enabled: true, timeout: 300000 };
+const SEARXNG = { type: 'remote', url: 'http://mcp-searxng:3000/mcp', enabled: true, timeout: 10000 };
+
+function openCodeConfig(gptr: Record<string, unknown>, extra: Record<string, unknown> = {}): string {
+  return JSON.stringify({ model: 'local/m', mcp: { searxng: SEARXNG, gptr, ...extra } }, null, 2);
+}
+
+describe('migrateOpenCodeGptrEntry', () => {
+  it('moves the SSE gptr entry to /mcp when the template has it, keeping the rest', () => {
+    const out = migrateOpenCodeGptrEntry(
+      openCodeConfig({ ...GPTR_SSE, timeout: 600000 }, { mine: { type: 'sse', url: 'http://x/sse' } }),
+      openCodeConfig(GPTR_HTTP)
+    );
+    expect(JSON.parse(out ?? 'null')).toEqual({
+      model: 'local/m',
+      mcp: {
+        searxng: SEARXNG,
+        gptr: { ...GPTR_HTTP, timeout: 600000 },
+        mine: { type: 'sse', url: 'http://x/sse' },
+      },
+    });
+  });
+
+  it('leaves the file alone on a v0.3.22 template, whose gptr-mcp serves no /mcp', () => {
+    expect(migrateOpenCodeGptrEntry(openCodeConfig(GPTR_SSE), openCodeConfig(GPTR_SSE))).toBeNull();
+  });
+
+  it('leaves an entry already moved, or pointed elsewhere by the user, alone', () => {
+    expect(migrateOpenCodeGptrEntry(openCodeConfig(GPTR_HTTP), openCodeConfig(GPTR_HTTP))).toBeNull();
+    expect(
+      migrateOpenCodeGptrEntry(
+        openCodeConfig({ type: 'sse', url: 'http://elsewhere:9000/sse' }),
+        openCodeConfig(GPTR_HTTP)
+      )
+    ).toBeNull();
+    expect(migrateOpenCodeGptrEntry('{ not json', openCodeConfig(GPTR_HTTP))).toBeNull();
+    expect(migrateOpenCodeGptrEntry(JSON.stringify({ model: 'x' }), openCodeConfig(GPTR_HTTP))).toBeNull();
+  });
+});
+
+describe('ensureOpenCodeConfigFile', () => {
+  const temps: string[] = [];
+
+  afterEach(() => {
+    for (const dir of temps.splice(0)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function tmpStack(template: string | null): { root: string; dataRoot: string; stub: string } {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-opencode-config-'));
+    temps.push(root);
+    fs.mkdirSync(path.join(root, 'opencode'));
+    if (template !== null) fs.writeFileSync(path.join(root, 'opencode', 'opencode.json'), template);
+    const dataRoot = path.join(root, 'data');
+    return { root, dataRoot, stub: path.join(dataRoot, 'opencode', 'opencode.local.json') };
+  }
+
+  it('prefers the checkout’s own opencode.local.json and leaves it to setup.sh', async () => {
+    const { root, dataRoot } = tmpStack(openCodeConfig(GPTR_HTTP));
+    const local = path.join(root, 'opencode', 'opencode.local.json');
+    fs.writeFileSync(local, openCodeConfig(GPTR_SSE));
+    expect(await ensureOpenCodeConfigFile(root, dataRoot)).toBe(local);
+    expect(JSON.parse(fs.readFileSync(local, 'utf8')).mcp.gptr).toEqual(GPTR_SSE);
+  });
+
+  it('migrates Boundary’s stub once the checkout’s template moves to /mcp', async () => {
+    const { root, dataRoot, stub } = tmpStack(openCodeConfig(GPTR_HTTP));
+    fs.mkdirSync(path.dirname(stub), { recursive: true });
+    fs.writeFileSync(stub, openCodeConfig(GPTR_SSE));
+    expect(await ensureOpenCodeConfigFile(root, dataRoot)).toBe(stub);
+    expect(JSON.parse(fs.readFileSync(stub, 'utf8')).mcp.gptr).toEqual(GPTR_HTTP);
+  });
+
+  it('keeps Boundary’s SSE stub on a v0.3.22 checkout', async () => {
+    const { root, dataRoot, stub } = tmpStack(openCodeConfig(GPTR_SSE));
+    fs.mkdirSync(path.dirname(stub), { recursive: true });
+    const before = openCodeConfig(GPTR_SSE);
+    fs.writeFileSync(stub, before);
+    await ensureOpenCodeConfigFile(root, dataRoot);
+    expect(fs.readFileSync(stub, 'utf8')).toBe(before);
+  });
+
+  it('writes the 2.x gptr entry when the checkout has no template', async () => {
+    const { root, dataRoot, stub } = tmpStack(null);
+    await ensureOpenCodeConfigFile(root, dataRoot);
+    expect(JSON.parse(fs.readFileSync(stub, 'utf8')).mcp.gptr).toEqual(GPTR_HTTP);
   });
 });

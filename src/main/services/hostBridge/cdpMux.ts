@@ -6,7 +6,6 @@ import {
   type CdpClientRole,
   type SitePolicy,
 } from './cdpPolicy';
-import { APP_NAME } from '../../../shared/buildIdentity';
 
 /**
  * Shares one Chrome DevTools connection (the debugging pipe) between several CDP clients
@@ -192,17 +191,13 @@ export class CdpMux {
           reply({ result: {} });
           setImmediate(() => client.close());
           return;
-        case 'Target.attachToBrowserTarget':
-          return refuse(ERR_BLOCKED, `${APP_NAME}'s browser doesn't allow a browser-wide session.`);
         case 'Target.setDiscoverTargets':
           state.discover = Boolean(params.discover);
           reply({ result: {} });
           if (state.discover) this.announceTargets(state);
           return;
         case 'Target.setAutoAttach':
-          if (params.flatten === false) {
-            return refuse(ERR_BLOCKED, `${APP_NAME}'s browser only supports flattened sessions.`);
-          }
+          // blockedMethodReason has already refused a non-flat auto-attach.
           state.autoAttach = Boolean(params.autoAttach);
           // Like Chrome: existing pages are announced before the reply.
           void (state.autoAttach ? this.attachExistingPages(state) : Promise.resolve()).then(() =>

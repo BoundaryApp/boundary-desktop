@@ -1,20 +1,25 @@
 /**
  * Privatemode as a confidential provider (ADR 0047, trust level A: the manifest that holds the
- * check's reference values must be one Boundary's catalog pins by SHA-256).
+ * check's reference values must be one Boundary's catalog pins by SHA-256). A manifest the catalog
+ * doesn't pin, whose hardware settings it does (`hardwareSha256`), passes at level B: the check
+ * reports the level, and `chat` refuses to send below the request's `minLevel`.
  *
  * Before the first chat, Privatemode's own client (WebAssembly, `privatemode-ai`) attests the
  * deployment's coordinator against the pinned manifest and exchanges a 32-byte secret with it. Every
  * chat body is then sealed whole to that secret (oae.ts) and the reply opened here, so the router
- * hands Hermes plain OpenAI chat completions output. Only the model id, the secret's id and the
- * client version travel in plain headers. A secret is used for 30 minutes or until a minute before
+ * hands Hermes plain OpenAI chat completions output. Only the model id, the secret's id, the
+ * client version and the length of the messages and tools (`contentLengthTokens`) travel in plain
+ * headers. A secret is used for 30 minutes or until a minute before
  * it expires, whichever comes first, and dropped after a failed chat whose reply suggests the
- * deployment changed (see `failChat`).
+ * deployment changed (see `failChat`). When Privatemode says it no longer holds the secret, the
+ * adapter attests again and resends that chat once (see `chat`).
  * There is no unsealed route. Errors from fetch, the client and the crypto are reduced to a
  * failure kind and a fixed detail; their text may quote a URL or body.
  */
 import { createHmac } from 'node:crypto';
-import type { AdapterChatResult, AdapterFailure, ConfidentialAdapter, ListedOffer } from '../adapter';
-import { discard, failureKeepsVerification, fetchModelList, knownEntries, mapAccountError, parseJson, plainChatOf, plainChunk, readBoundedBytes, replyResponse, sharedMethods, streamReply, KEY_LIFETIME_MS, ERROR_BODY_LIMIT, REPLY_LIMIT, attestationCache, type Attested } from '../adapterKit';
+import { ADAPTER_CLOSED, type AdapterChatResult, type AdapterFailure, type ConfidentialAdapter, type ListedOffer } from '../adapter';
+import { meetsLevel, type TrustLevel } from '../../../../../shared/types/confidential';
+import { discard, failureKeepsVerification, fetchModelList, knownEntries, mapAccountError, parseJson, plainChatOf, plainChunk, readBoundedBytes, replyResponse, sharedMethods, streamReply, KEY_LIFETIME_MS, ERROR_BODY_LIMIT, REPLY_LIMIT, attestationCache, attestationOutcome, type Attested } from '../adapterKit';
 import type { SseEvent } from '../sseTransform';
 import { loadPrivatemodeWasm } from './loadPrivatemodeWasm';
 import { ENCRYPTED_CONTENT_TYPE, openStream, openWhole, sealRequest, type Exchange } from './oae';
@@ -29,11 +34,18 @@ const MODELS_URL = `${API_BASE_URL}/v1/models`;
 const EXPIRY_MARGIN_MS = 60 * 1000;
 /** The largest frame a reply may carry: the reply limit plus one message's overhead. */
 const MAX_FRAME = REPLY_LIMIT + 64;
+/**
+ * What Privatemode's 400 says when it doesn't hold the secret a chat was sealed to: its
+ * `ErrorNoSecretForID` constant, which its own clients match on.
+ */
+const LOST_SECRET_TEXT = 'no secret for ID';
 const CACHE_SALT_INFO = 'boundary privatemode cache salt';
 
 interface Verified {
   secret: PrivatemodeSecret;
   version: string;
+  /** A when the manifest is pinned, B when only its hardware settings are. */
+  level: 'A' | 'B';
   verifiedAt: number;
   usableUntil: number;
 }
@@ -44,6 +56,8 @@ export interface PrivatemodeAdapterOptions {
   models: string[];
   /** The catalog's `manifestSha256` for Privatemode. Empty refuses every manifest. */
   manifestSha256: readonly string[];
+  /** The catalog's `hardwareSha256` for Privatemode: a manifest matching one passes at level B. */
+  hardwareSha256: readonly string[];
   fetch?: typeof fetch;
   /** Loads the client's WebAssembly. Tests pass a stand-in. */
   wasm?: () => Promise<PrivatemodeWasm>;
@@ -58,6 +72,22 @@ export interface PrivatemodeAdapterOptions {
  */
 export function cacheSaltFor(apiKey: string): string {
   return createHmac('sha256', apiKey).update(CACHE_SALT_INFO).digest('base64url');
+}
+
+/**
+ * The `Privatemode-Content-Length-Tokens` value: the UTF-8 bytes of the request's tools and messages
+ * as they stand in the sealed JSON, divided by 4 and rounded down. Privatemode's server counts the
+ * opened body the same way (`EstimateContentTokens` and `validatePromptTokens` in
+ * privatemode-public) and answers 400 when the header is missing or differs. The server also counts
+ * `system`, `prompt` and `suffix`, and counts an image at a fixed size; `plainChatRequest` lets
+ * none of them through.
+ */
+function contentLengthTokens(request: Record<string, unknown>): number {
+  let bytes = 0;
+  for (const field of [request.tools, request.messages]) {
+    if (field !== undefined) bytes += Buffer.byteLength(JSON.stringify(field));
+  }
+  return Math.floor(bytes / 4);
 }
 
 /** A Privatemode error reply as a failure kind. */
@@ -76,6 +106,14 @@ function listedOffer(entry: Record<string, unknown>): ListedOffer {
 function keepsSecret(failure: AdapterFailure): boolean {
   if (failureKeepsVerification(failure) || failure.kind === 'unreachable') return true;
   return failure.kind === 'server' && failure.status >= 500;
+}
+
+/**
+ * Whether an error reply says Privatemode doesn't hold the chat's secret. That reply is never
+ * sealed, since there is no secret to seal it with; a sealed one with the same words isn't it.
+ */
+function saysSecretLost(res: Response, text: string): boolean {
+  return res.status === 400 && !isEncrypted(res.headers) && text.includes(LOST_SECRET_TEXT);
 }
 
 function isEncrypted(headers: Headers): boolean {
@@ -97,7 +135,7 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
   const cacheSalt = cacheSaltFor(opts.apiKey);
   /** Attests the deployment and builds its secret; `current` decides whether to keep it. */
   async function attestNow(model: string, signal: AbortSignal): Promise<Attested<Verified>> {
-    const result = await attestPrivatemode({ apiKey: opts.apiKey, manifestPins: opts.manifestSha256, fetch: fetchImpl, wasm, signal, now: now() });
+    const result = await attestPrivatemode({ apiKey: opts.apiKey, manifestPins: opts.manifestSha256, hardwarePins: opts.hardwareSha256, fetch: fetchImpl, wasm, signal, now: now() });
     // The manifest's digest is public metadata; logged so an unpinned one can be matched to a release.
     const manifestSha256 = result.manifestSha256 ?? null;
     if (result.ok === false) {
@@ -113,14 +151,23 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
       log('confidential attestation', { provider: 'privatemode', model, outcome: 'failed:secret-expired', tcbStatus: null, manifestSha256 });
       return { ok: false, failure: { kind: 'attestation-failed', detail: 'secret-expired' } };
     }
-    const verified: Verified = { secret: result.secret, version: result.version, verifiedAt, usableUntil };
-    log('confidential attestation', { provider: 'privatemode', model, outcome: 'verified', tcbStatus: null, release: result.version, manifestSha256 });
+    const verified: Verified = { secret: result.secret, version: result.version, level: result.level, verifiedAt, usableUntil };
+    log('confidential attestation', {
+      provider: 'privatemode',
+      model,
+      outcome: 'verified',
+      tcbStatus: null,
+      release: result.version,
+      manifestSha256,
+      level: result.level,
+    });
     return { ok: true, value: verified };
   }
 
   /** The current secret. One coordinator serves every model, so one check covers them all. */
   const current = attestationCache({ attest: attestNow, now });
   const drop = current.drop;
+  let closed = false;
 
   /**
    * `verifyAttestation`'s check. The attestation call takes the key, so it can be refused for the
@@ -138,10 +185,11 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
   /**
    * A failed chat drops the secret it used when the reply says the deployment (or the secret's
    * validity) may have changed: a 2xx that is unsealed, undecryptable or unreadable, or a 4xx other
-   * than a request error. A failure about the account or the request, a 5xx, a chat that couldn't
-   * reach Privatemode, or an abort (the caller leaving) leaves the secret, so retries during an
-   * outage don't attest again each time. A stream that breaks after its head still drops it
-   * (`streamReply`), since a broken stream can't be told apart from one that didn't open.
+   * than a request error. `send` handles the 400 for a lost secret itself. A failure about the
+   * account or the request, a 5xx, a chat that couldn't reach Privatemode, or an abort (the caller
+   * leaving) leaves the secret, so retries during an outage don't attest again each time. A stream
+   * that breaks after its head still drops it (`streamReply`), since a broken stream can't be told
+   * apart from one that didn't open.
    */
   function failChat(failure: AdapterFailure, signal: AbortSignal, used: Verified): AdapterChatResult {
     if (!keepsSecret(failure) && !signal.aborted) drop(used);
@@ -160,17 +208,47 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
     }
   }
 
-  async function chat(body: string, signal: AbortSignal): Promise<AdapterChatResult> {
+  /**
+   * Sends a chat, and once more with a new secret when Privatemode says it doesn't hold the first.
+   * It says so before opening the body, so the first send ran nothing. Privatemode's own clients
+   * also retry once.
+   */
+  async function chat(body: string, signal: AbortSignal, chatOpts?: { minLevel?: TrustLevel }): Promise<AdapterChatResult> {
     const parsed = plainChatOf(body, { cache_salt: cacheSalt });
     if (parsed.ok === false) return parsed;
-    const { request } = parsed;
-    const stream = request.stream === true;
+    const minLevel = chatOpts?.minLevel;
 
-    const verified = await current.get(parsed.model, signal);
-    if (verified.ok === false) return { ok: false, failure: verified.failure };
-    const used = verified.value;
+    const attempt = async (): Promise<AdapterChatResult | 'secret-lost'> => {
+      const verified = await current.get(parsed.model, signal);
+      if (verified.ok === false) return { ok: false, failure: verified.failure };
+      // The service closes the adapter when the catalog's pins change, which can happen during the
+      // check above; nothing is sealed under the old ones.
+      if (closed) return { ok: false, failure: { kind: 'unreachable', detail: ADAPTER_CLOSED } };
+      const used = verified.value;
+      // The secret may come from a check made after the session's own, on a release Boundary
+      // hasn't reviewed; nothing is sealed to it below the request's floor. The secret stays.
+      if (minLevel !== undefined && !meetsLevel(used.level, minLevel)) {
+        return { ok: false, failure: { kind: 'attestation-failed', detail: 'below-level', level: used.level, levelReason: 'unreviewed-release' } };
+      }
+      return send(parsed.model, parsed.request, signal, used);
+    };
+
+    let result = await attempt();
+    if (result === 'secret-lost' && !signal.aborted) result = await attempt();
+    return result === 'secret-lost' ? { ok: false, failure: { kind: 'server', status: 400 } } : result;
+  }
+
+  /**
+   * Seals a chat to `used` and sends it. `secret-lost` means Privatemode doesn't hold that secret;
+   * it is dropped, unless another chat's attestation has already replaced it.
+   */
+  async function send(model: string, request: Record<string, unknown>, signal: AbortSignal, used: Verified): Promise<AdapterChatResult | 'secret-lost'> {
+    const stream = request.stream === true;
     const { secret, version } = used;
     const fail = (failure: AdapterFailure): AdapterChatResult => failChat(failure, signal, used);
+    /** A sent chat names the level of the secret it was sealed to, so the pool can record it. */
+    const sent = (result: AdapterChatResult): AdapterChatResult =>
+      result.ok === false ? result : { ...result, level: used.level, ...(used.level === 'B' ? { levelReason: 'unreviewed-release' as const } : {}) };
 
     const exchange = sealRequest(secret.data, new TextEncoder().encode(JSON.stringify(request)), {
       content_type: 'application/json',
@@ -187,7 +265,8 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
           'privatemode-oae-request-header': exchange.requestHeader,
           'privatemode-secret-id': secret.id,
           'privatemode-version': version,
-          'privatemode-target-model': parsed.model,
+          'privatemode-target-model': model,
+          'privatemode-content-length-tokens': String(contentLengthTokens(request)),
         },
         body: exchange.body,
         signal,
@@ -197,6 +276,10 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
     }
     if (!res.ok) {
       const text = await errorText(res, exchange, signal);
+      if (saysSecretLost(res, text)) {
+        drop(used);
+        return 'secret-lost';
+      }
       return fail(mapPrivatemodeError(res.status, text, res.headers));
     }
     // A 2xx that isn't sealed never reaches Hermes.
@@ -217,7 +300,7 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
         if (!String(opener.appHeader?.content_type ?? '').includes('event-stream')) return 'fail';
         return plainChunk(event);
       };
-      return streamReply(new Response(openStream(opener, res.body)), mapEvent, signal, () => drop(used));
+      return sent(streamReply(new Response(openStream(opener, res.body)), mapEvent, signal, () => drop(used)));
     }
 
     const bytes = await readBoundedBytes(res, REPLY_LIMIT + 1024, signal);
@@ -231,7 +314,7 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
       return fail({ kind: 'mid-stream', detail: 'undecryptable reply' });
     }
     const response = replyResponse(reply);
-    return response ? { ok: true, response } : fail({ kind: 'mid-stream', detail: 'unreadable reply' });
+    return response ? sent({ ok: true, response }) : fail({ kind: 'mid-stream', detail: 'unreadable reply' });
   }
 
   return {
@@ -255,5 +338,20 @@ export function createPrivatemodeAdapter(opts: PrivatemodeAdapterOptions): Confi
     },
 
     ...sharedMethods(opts.models, hardwareCheck, chat),
+
+    /** As other adapters', plus the level a pass found when it is B. */
+    async verifyAttestation(providerModelId, signal) {
+      const model = providerModelId ?? opts.models[0];
+      if (!model) return { ok: false, detail: 'no model' };
+      const result = await hardwareCheck(model, signal);
+      if (result.ok === false || result.value.level === 'A') return attestationOutcome(result);
+      return { ok: true, level: result.value.level, levelReason: 'unreviewed-release' };
+    },
+
+    /** A chat already sent finishes; one still waiting for its check isn't sent. */
+    close() {
+      closed = true;
+      current.close();
+    },
   };
 }

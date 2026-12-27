@@ -5,6 +5,7 @@
 - Parent: [0002](0002-chat-as-product-home.md)
 - Supersedes: [0007](0007-multi-agent-dms-and-roster.md) §1–3 (Assistant as a DM row, Recent, leftovers), including its “reject nesting threads under Assistant” consequence (confirmed 2026-10-01)
 - Amends: [0008](0008-multi-agent-channels-and-wake.md) §2, §5–6 (the base agent can be a member; Recent includes channels; leftover → channel), [0009](0009-channel-default-is-post.md) §3 (new channels start with Hermes)
+- Amended by: [0084](0084-quiet-start-chat-screen.md) (§2, §3, §6: the built-in agent's section and the Mentions row leave the rail; one thread per agent per scope)
 - Related: [0009](0009-channel-default-is-post.md), [0014](0014-tabbed-inspector.md), [0021](0021-right-aligned-user-turns.md)
 - Sources: [`docs/chat-types-ux-study/`](../chat-types-ux-study/)
 

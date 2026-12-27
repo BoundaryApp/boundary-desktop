@@ -6,13 +6,18 @@
 # GitHub releases Podman's macOS .pkg uses (see contrib/pkginstaller/Makefile).
 # krunkit-podman-unsigned.tgz is extracted as-is (bin/ lib/ share/) so firmware
 # resolves at <root>/share/krunkit/KRUN_EFI.silent.fd.
+#
+# Every download is checked against its SHA-256 in scripts/container-runtime.sha256 before it is
+# used, since these binaries are re-signed with the hypervisor entitlements and shipped. A version
+# override (PODMAN_ARM_VERSION and the rest) changes the URL, so it needs its hash too: add a line
+# to that file, or set the asset's *_SHA256 variable (see runtime_assets). For a local experiment
+# only, CONTAINER_RUNTIME_ALLOW_UNPINNED=1 lets a URL with no hash through and prints its hash; it
+# is refused when CI is set. A hash that doesn't match always stops the script.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${ROOT}/resources/container-runtime"
-TMP="${TMPDIR:-/tmp}/boundary-container-runtime-$$"
-mkdir -p "${TMP}"
-trap 'rm -rf "${TMP}"' EXIT
+PINS="${CONTAINER_RUNTIME_PINS:-${ROOT}/scripts/container-runtime.sha256}"
 
 # Apple Silicon: Podman 6 (libkrun default). Intel: last remote zip with amd64.
 PODMAN_ARM_VERSION="${PODMAN_ARM_VERSION:-6.0.1}"
@@ -23,10 +28,85 @@ GVPROXY_VERSION="${GVPROXY_VERSION:-v0.8.9}"
 KRUNKIT_VERSION="${KRUNKIT_VERSION:-1.3.2}"
 VFKIT_VERSION="${VFKIT_VERSION:-0.6.4}"
 
+podman_url() { echo "https://github.com/containers/podman/releases/download/v$1/podman-remote-release-darwin_$2.zip"; }
+compose_url() { echo "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-$1"; }
+gvproxy_url() { echo "https://github.com/containers/gvisor-tap-vsock/releases/download/${GVPROXY_VERSION}/gvproxy-darwin"; }
+vfkit_url() { echo "https://github.com/crc-org/vfkit/releases/download/v${VFKIT_VERSION}/vfkit-unsigned"; }
+krunkit_url() { echo "https://github.com/containers/krunkit/releases/download/v${KRUNKIT_VERSION}/krunkit-podman-unsigned-${KRUNKIT_VERSION}.tgz"; }
+
+# Every download at the current versions, one per line: the variable that overrides its hash,
+# then its URL.
+runtime_assets() {
+  echo "PODMAN_ARM_SHA256 $(podman_url "${PODMAN_ARM_VERSION}" arm64)"
+  echo "PODMAN_X64_SHA256 $(podman_url "${PODMAN_X64_VERSION}" amd64)"
+  echo "COMPOSE_ARM_SHA256 $(compose_url darwin-aarch64)"
+  echo "COMPOSE_X64_SHA256 $(compose_url darwin-x86_64)"
+  echo "GVPROXY_SHA256 $(gvproxy_url)"
+  echo "VFKIT_SHA256 $(vfkit_url)"
+  echo "KRUNKIT_SHA256 $(krunkit_url)"
+}
+
+pinned_sha256() {
+  local url="$1"
+  [[ -f "${PINS}" ]] || return 0
+  awk -v url="${url}" '$1 !~ /^#/ && $2 == url { print $1; exit }' "${PINS}"
+}
+
+# Prints the hash a download must have: the pinned one, or the override variable's. Prints
+# nothing when neither is set, and fails when both are set and differ.
+expected_sha256() {
+  local url="$1" override_var="$2"
+  local pinned override
+  pinned="$(pinned_sha256 "${url}")"
+  override="$(printf '%s' "${!override_var:-}" | tr 'A-F' 'a-f')"
+  if [[ -n "${pinned}" && -n "${override}" && "${pinned}" != "${override}" ]]; then
+    echo "${override_var}=${override} differs from the hash pinned for ${url} (${pinned})" >&2
+    return 1
+  fi
+  echo "${pinned:-${override}}"
+}
+
+# Fails before anything is downloaded when a URL has no hash, unless unpinned downloads are
+# allowed for a local run.
+preflight_hashes() {
+  local var url expected missing=0
+  while read -r var url; do
+    expected="$(expected_sha256 "${url}" "${var}")" || return 1
+    if [[ -z "${expected}" ]]; then
+      echo "No SHA-256 for ${url}: add it to ${PINS}, or set ${var}" >&2
+      missing=1
+    fi
+  done < <(runtime_assets)
+  [[ "${missing}" -eq 0 ]] && return 0
+  if [[ "${CONTAINER_RUNTIME_ALLOW_UNPINNED:-}" != "1" ]]; then
+    return 1
+  fi
+  if [[ -n "${CI:-}" ]]; then
+    echo "CONTAINER_RUNTIME_ALLOW_UNPINNED is refused when CI is set" >&2
+    return 1
+  fi
+  echo "CONTAINER_RUNTIME_ALLOW_UNPINNED=1: downloading files with no hash to check" >&2
+}
+
 download() {
-  local url="$1" dest="$2"
+  local url="$1" dest="$2" override_var="$3"
+  local expected actual
+  expected="$(expected_sha256 "${url}" "${override_var}")" || exit 1
   echo "Fetching ${url}"
   curl -fsSL -o "${dest}" "${url}"
+  actual="$(shasum -a 256 "${dest}" | awk '{ print $1 }')"
+  if [[ -z "${expected}" ]]; then
+    # preflight_hashes allowed this.
+    echo "Unpinned: ${url} has SHA-256 ${actual}" >&2
+    return 0
+  fi
+  if [[ "${actual}" != "${expected}" ]]; then
+    echo "SHA-256 mismatch for ${url}" >&2
+    echo "  expected ${expected}" >&2
+    echo "  actual   ${actual}" >&2
+    rm -f "${dest}"
+    exit 1
+  fi
 }
 
 clear_quarantine() {
@@ -49,15 +129,9 @@ ensure_helper_downloads() {
   if [[ -f "${TMP}/gvproxy-darwin" ]]; then
     return
   fi
-  download \
-    "https://github.com/containers/gvisor-tap-vsock/releases/download/${GVPROXY_VERSION}/gvproxy-darwin" \
-    "${TMP}/gvproxy-darwin"
-  download \
-    "https://github.com/crc-org/vfkit/releases/download/v${VFKIT_VERSION}/vfkit-unsigned" \
-    "${TMP}/vfkit-unsigned"
-  download \
-    "https://github.com/containers/krunkit/releases/download/v${KRUNKIT_VERSION}/krunkit-podman-unsigned-${KRUNKIT_VERSION}.tgz" \
-    "${TMP}/krunkit.tgz"
+  download "$(gvproxy_url)" "${TMP}/gvproxy-darwin" GVPROXY_SHA256
+  download "$(vfkit_url)" "${TMP}/vfkit-unsigned" VFKIT_SHA256
+  download "$(krunkit_url)" "${TMP}/krunkit.tgz" KRUNKIT_SHA256
 }
 
 # Extract Podman's krunkit tarball (bin/krunkit, lib/*.dylib, share/krunkit/*.fd)
@@ -147,7 +221,7 @@ require_helpers() {
 }
 
 stage_darwin() {
-  local arch="$1" podman_ver="$2" zip_arch="$3"
+  local arch="$1" podman_ver="$2" zip_arch="$3" podman_sha_var="$4"
   local dest="${OUT}/darwin-${arch}"
   local zip="${TMP}/podman-${arch}.zip"
   local extract="${TMP}/podman-${arch}"
@@ -155,9 +229,7 @@ stage_darwin() {
 
   rm -rf "${dest}"
   mkdir -p "${dest}/bin" "${dest}/lib" "${dest}/share" "${dest}/machine"
-  download \
-    "https://github.com/containers/podman/releases/download/v${podman_ver}/podman-remote-release-darwin_${zip_arch}.zip" \
-    "${zip}"
+  download "$(podman_url "${podman_ver}" "${zip_arch}")" "${zip}" "${podman_sha_var}"
   rm -rf "${extract}"
   mkdir -p "${extract}"
   unzip -q "${zip}" -d "${extract}"
@@ -173,15 +245,11 @@ stage_darwin() {
   stage_helpers "${dest}"
   fix_bundled_rpaths "${dest}"
 
-  local compose_arch
   if [[ "${arch}" == "arm64" ]]; then
-    compose_arch="darwin-aarch64"
+    download "$(compose_url darwin-aarch64)" "${compose_bin}" COMPOSE_ARM_SHA256
   else
-    compose_arch="darwin-x86_64"
+    download "$(compose_url darwin-x86_64)" "${compose_bin}" COMPOSE_X64_SHA256
   fi
-  download \
-    "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-${compose_arch}" \
-    "${compose_bin}"
   stage_file "${compose_bin}" "${dest}/bin/docker-compose" 755
 
   # Optional machine image: leave empty so `podman machine init` pulls the matching tag.
@@ -194,8 +262,18 @@ stage_darwin() {
   ls -la "${dest}/bin" "${dest}/lib" "${dest}/share/krunkit" 2>/dev/null || ls -la "${dest}/bin" "${dest}/lib" || true
 }
 
-mkdir -p "${OUT}"
-stage_darwin "arm64" "${PODMAN_ARM_VERSION}" "arm64"
-stage_darwin "x64" "${PODMAN_X64_VERSION}" "amd64"
+main() {
+  preflight_hashes
+  TMP="${TMPDIR:-/tmp}/boundary-container-runtime-$$"
+  mkdir -p "${TMP}"
+  trap 'rm -rf "${TMP}"' EXIT
+  mkdir -p "${OUT}"
+  stage_darwin "arm64" "${PODMAN_ARM_VERSION}" "arm64" PODMAN_ARM_SHA256
+  stage_darwin "x64" "${PODMAN_X64_VERSION}" "amd64" PODMAN_X64_SHA256
+  echo "Done. Package with electron-forge after this directory is populated."
+}
 
-echo "Done. Package with electron-forge after this directory is populated."
+# Sourcing the script (as its test does) defines the functions without fetching anything.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

@@ -24,6 +24,8 @@ import type {
   UndoResult,
   WriteOp,
 } from '../../../shared/types/hostBridge';
+import { APP_NAME } from '../../../shared/buildIdentity';
+import { writeFileAtomic } from '../../fsAtomic';
 import { realPathOrNull, removeTree, type KeptOriginal, type RestoreArea } from './restoreArea';
 
 const CHANGES_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
@@ -36,6 +38,12 @@ const NOTE_PATHS = 20;
 /** An entry as stored: the public fields plus what Undo needs. */
 interface StoredEntry extends HostChangeEntry {
   kept: KeptOriginal[];
+  /**
+   * The level in effect when the originals were kept (phase 4). Undo checks a change kept at Full
+   * against what Full protects, so stepping back to Standard doesn't strand it. Absent on entries
+   * from before phase 4, which were all kept at Standard.
+   */
+  keptAt?: KeptAtLevel;
   /** Indexes into `kept` already dealt with. */
   done: number[];
   /** The subset of `done` where Undo found nothing to do (a created file already gone). */
@@ -58,8 +66,13 @@ export interface HostChangesDeps {
    * Whether Undo must not write to `p` (a real path): the deny lists and start-up items, as the
    * predictor classifies them. `tree`: the write covers everything under `p`.
    */
-  protectedPath?: (p: string, tree: boolean) => boolean;
+  /** `keptAt` is the level in effect when the change's originals were kept. */
+  protectedPath?: (p: string, tree: boolean, keptAt?: KeptAtLevel) => boolean;
+  /** The level in effect now, recorded on each entry as it begins. */
+  levelNow?: () => KeptAtLevel;
 }
+
+export type KeptAtLevel = 'off' | 'standard' | 'full';
 
 export type RecordInput = Omit<HostChangeEntry, 'files' | 'undoneAt'> & { kept: KeptOriginal[] };
 
@@ -196,10 +209,8 @@ export class HostChanges {
 
   private async persist(): Promise<void> {
     await fsp.mkdir(path.dirname(this.deps.file), { recursive: true });
-    const temp = `${this.deps.file}.tmp`;
     const entries = this.all();
-    await fsp.writeFile(temp, JSON.stringify({ version: 1, entries, notes: Object.fromEntries(this.notes) }));
-    await fsp.rename(temp, this.deps.file);
+    await writeFileAtomic(this.deps.file, JSON.stringify({ version: 1, entries, notes: Object.fromEntries(this.notes) }));
   }
 
   private async hashOf(p: string): Promise<string> {
@@ -277,7 +288,8 @@ export class HostChanges {
   async begin(input: RecordInput): Promise<void> {
     const { kept, ...entry } = input;
     const files: HostChangeFile[] = kept.map((k) => ({ path: k.path, op: k.op, ...ABSENT }));
-    const stored: StoredEntry = { ...entry, files, undoneAt: null, kept, done: [], pending: true };
+    const keptAt = this.deps.levelNow?.();
+    const stored: StoredEntry = { ...entry, files, undoneAt: null, kept, done: [], pending: true, ...(keptAt ? { keptAt } : {}) };
     await this.serial(async () => {
       this.all().push(stored);
       await this.persist();
@@ -427,7 +439,7 @@ export class HostChanges {
       if (plan[i] === 'conflict' || entry.done.includes(i)) continue;
       const item = entry.kept[i];
       // Checked just before acting: an earlier item of this entry may have put the folder back.
-      if (plan[i] !== 'noop' && (await this.parentMoved(item))) {
+      if (plan[i] !== 'noop' && (await this.parentMoved(item, entry.keptAt))) {
         addConflict(result, { path: item.path, op: conflictOp(item), why: 'moved', canForce: false });
         continue;
       }
@@ -479,7 +491,7 @@ export class HostChanges {
    * resolves somewhere other than when the call ran (a folder moved and a link put in its place),
    * or resolves into the deny lists or a start-up item. Force doesn't override it.
    */
-  private async parentMoved(item: KeptOriginal): Promise<boolean> {
+  private async parentMoved(item: KeptOriginal, keptAt?: KeptAtLevel): Promise<boolean> {
     let real: string | null;
     try {
       real = await realPathOrNull(path.dirname(item.path));
@@ -489,7 +501,7 @@ export class HostChanges {
     if (real === null) return true;
     if (item.parentReal !== undefined && real !== item.parentReal) return true;
     const tree = item.isDir || item.op === 'delete-tree' || item.op === 'create-dir';
-    return this.deps.protectedPath?.(path.join(real, path.basename(item.path)), tree) ?? false;
+    return this.deps.protectedPath?.(path.join(real, path.basename(item.path)), tree, keptAt) ?? false;
   }
 
   /**
@@ -541,7 +553,7 @@ export class HostChanges {
     const time = new Date(note.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     const shown = note.paths.slice(0, NOTE_PATHS).join(', ');
     return (
-      `Boundary restored ${n} ${plural(n, 'file to how it was', 'files to how they were')} before your turn at ${time}: ` +
+      `${APP_NAME} restored ${n} ${plural(n, 'file to how it was', 'files to how they were')} before your turn at ${time}: ` +
       `${shown}${n > NOTE_PATHS ? `, and ${n - NOTE_PATHS} more` : ''}. Re-read them before relying on their contents.`
     );
   }

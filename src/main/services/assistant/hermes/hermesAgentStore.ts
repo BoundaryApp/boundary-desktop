@@ -10,7 +10,7 @@ import type {
   HermesReplyEnding,
   WritingVoiceMark,
 } from '../../../../shared/types/hermesChat';
-import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import { type AgentProfile, BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelPostRecord, ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import type { SessionProjectMark } from '../../../../shared/types/hermesProjectTypes';
 import type {
@@ -20,7 +20,6 @@ import type {
   TurnWindow,
   SessionInferenceOverride,
 } from '../../../../shared/types/inference';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import { BUILTIN_AGENT_FALLBACK } from '../../../../shared/hermesAgentIdentity';
 import { newestFirst } from '../../../../shared/utils/sort';
 import { isVisibleChatProvider } from '../../../../shared/inferenceDisplay';
@@ -41,6 +40,13 @@ import {
 } from '../../../../shared/chatCrossingLedger';
 import type { TurnToolCall } from '../../../../shared/boundaryCrossings';
 import { withBuiltinAgentName } from './builtinAgentName';
+import {
+  type AgentThreadMaps,
+  type AgentThreadScope,
+  agentThreadId,
+  withAgentThread,
+} from '../../../../shared/agentThreads';
+import type { ProjectAgentCrossing, ProjectAgentMembership } from '../../../../shared/projectAgents';
 
 export interface SessionMeta {
   agentSlug: string;
@@ -55,6 +61,8 @@ export interface SessionMeta {
   projectId?: string | null;
   /** A writing voice kept for this chat (ADR 0056 §6); replaces the agent's voices. */
   writingVoiceId?: string;
+  /** When Boundary last sent a message in this chat. */
+  lastSentAt?: string;
 }
 
 /** Assistant-message ordinal → agent that spoke it (per session). */
@@ -67,8 +75,16 @@ export interface HermesAgentsStoreShape {
   /** The stack root these records belong to (informational; the file name is the key). */
   stackRoot?: string;
   agents: AgentProfile[];
-  /** Standing DM session id per personality. The built-in has chats, not a DM (ADR 0023). */
+  /**
+   * Each personality's Home thread (its standing DM before quiet start). The built-in has chats,
+   * not a thread (ADR 0023).
+   */
   standingDmByAgent: Record<string, string | null>;
+  /**
+   * Each personality's thread in a project, by agent slug and project id (quiet start decision 9).
+   * Absent until the first is made.
+   */
+  projectThreadsByAgent?: Record<string, Record<string, string | null>>;
   /** Session → agent ownership (Hermes chats, DMs, side chats) + optional channel link. */
   sessionMeta: Record<string, SessionMeta>;
   channels: ChannelRecord[];
@@ -135,6 +151,10 @@ export interface HermesAgentsStoreShape {
   roomSoulsSent?: Record<string, Record<string, string>>;
   /** The writing voice guide each member was last sent in full in a room, as `voiceId:hash`. */
   roomVoicesSent?: Record<string, Record<string, string>>;
+  /** Which agents are in which projects (quiet start decision 8). Absent until first read. */
+  projectAgents?: ProjectAgentMembership;
+  /** Agents added to each project, as crossings for the project, by project id; newest last. */
+  projectCrossings?: Record<string, ProjectAgentCrossing[]>;
 }
 
 export interface OrchestratorRecord {
@@ -181,9 +201,39 @@ function store(): Store<HermesAgentsStoreShape> {
       new Store<HermesAgentsStoreShape>({ name, defaults: { ...STORE_DEFAULTS } })
     );
     opened.set('stackRoot', identity.root);
+    rekeyRowNotesToStoredIds(opened);
     stores.set(name, opened);
   }
   return opened;
+}
+
+/** Notes kept per session and Hermes row id, which belong under the session's stored id. */
+const ROW_NOTE_KEYS = ['replyEndings', 'noReplies', 'replyWritingVoices', 'promptWritingVoices'] as const;
+
+/**
+ * Moves row notes written under a runtime id to the stored id it is an alias of. Older builds
+ * wrote reply endings and no-reply notes (and, before that, writing voices) under the runtime
+ * id, which a restart replaces, so a chat reloaded by its stored id lost them. A note already
+ * under the stored id wins for the same row. Runtime ids no longer in the alias list stay put.
+ */
+export function rekeyRowNotesToStoredIds(
+  opened: Pick<Store<HermesAgentsStoreShape>, 'get' | 'set'>
+): void {
+  const aliases = opened.get('sessionAliases') ?? {};
+  for (const key of ROW_NOTE_KEYS) {
+    const all = opened.get(key) as Record<string, Record<string, unknown>> | undefined;
+    if (!all) continue;
+    const next = { ...all };
+    let moved = false;
+    for (const [id, notes] of Object.entries(all)) {
+      const storedId = aliases[id];
+      if (!storedId || storedId === id) continue;
+      next[storedId] = { ...notes, ...(next[storedId] ?? {}) };
+      delete next[id];
+      moved = true;
+    }
+    if (moved) opened.set(key, next as never);
+  }
 }
 
 function ensureBuiltin(): AgentProfile[] {
@@ -253,15 +303,40 @@ export function getStandingDmMap(): Record<string, string | null> {
   return { ...(store().get('standingDmByAgent') ?? {}) };
 }
 
-export function getStandingDmSessionId(agentSlug: string): string | null {
-  return getStandingDmMap()[agentSlug] ?? null;
-}
-
 export function setStandingDmSessionId(agentSlug: string, sessionId: string | null): void {
   if (agentSlug === BUILTIN_ASSISTANT_SLUG) return;
   const map = getStandingDmMap();
   map[agentSlug] = sessionId;
   store().set('standingDmByAgent', map);
+}
+
+/** Every agent thread: Home threads and project threads (quiet start decision 9). */
+export function getAgentThreadMaps(): Required<AgentThreadMaps> {
+  return {
+    standingDmByAgent: getStandingDmMap(),
+    projectThreadsByAgent: structuredClone(store().get('projectThreadsByAgent') ?? {}),
+  };
+}
+
+/** The agent's thread for a scope: null for Home, else a project id. */
+export function getAgentThreadId(agentSlug: string, scope: AgentThreadScope): string | null {
+  return agentThreadId(getAgentThreadMaps(), agentSlug, scope);
+}
+
+export function setAgentThreadId(
+  agentSlug: string,
+  scope: AgentThreadScope,
+  sessionId: string | null
+): void {
+  if (scope === null) {
+    setStandingDmSessionId(agentSlug, sessionId);
+    return;
+  }
+  if (agentSlug === BUILTIN_ASSISTANT_SLUG) return;
+  store().set(
+    'projectThreadsByAgent',
+    withAgentThread(getAgentThreadMaps(), agentSlug, scope, sessionId).projectThreadsByAgent
+  );
 }
 
 export function getSessionAgentSlug(sessionId: string): string | null {
@@ -328,6 +403,19 @@ export function getSessionProjectId(sessionId: string): string | null | undefine
   const row = metaRowsFor(sessionId).find((r) => 'projectId' in r);
   if (!row) return undefined;
   return row.projectId ?? null;
+}
+
+/** When Boundary last sent a message in the chat, under any id it ran with. */
+export function getSessionLastSentAt(sessionId: string): string | null {
+  let latest: string | null = null;
+  for (const { lastSentAt } of metaRowsFor(sessionId)) {
+    if (lastSentAt && (!latest || lastSentAt > latest)) latest = lastSentAt;
+  }
+  return latest;
+}
+
+export function setSessionLastSentAt(sessionId: string, at: string): void {
+  updateSessionMeta(sessionId, { lastSentAt: at });
 }
 
 /** File several sessions in one write (the chat list's one-time filing, Move). */
@@ -553,6 +641,7 @@ export function appendPoolServedTurn(sessionId: string, turn: PoolServedTurn): v
     providerId: turn.providerId,
     providerName: turn.providerName,
     level: turn.level,
+    ...(turn.levelCapReason ? { levelCapReason: turn.levelCapReason } : {}),
     moved: turn.moved,
     mixedProviders: turn.mixedProviders === true,
   };
@@ -1072,6 +1161,46 @@ export function writeHermesAgentStoreKeys(patch: Partial<HermesAgentsStoreShape>
   }
 }
 
+/** Crossings kept per project; the oldest drop first. */
+const PROJECT_CROSSING_LIMIT = 200;
+
+/**
+ * Project membership for this stack. The first read starts it, so an install that had projects
+ * before keeps every agent in each of them (see {@link ProjectAgentMembership}).
+ */
+export function getProjectAgentMembership(now: () => Date = () => new Date()): ProjectAgentMembership {
+  const stored = store().get('projectAgents');
+  if (stored) return structuredClone(stored);
+  const started: ProjectAgentMembership = { since: now().toISOString(), byProject: {}, newAgents: [] };
+  store().set('projectAgents', started);
+  return structuredClone(started);
+}
+
+export function setProjectAgentMembership(membership: ProjectAgentMembership): void {
+  store().set('projectAgents', membership);
+}
+
+/**
+ * Notes an agent made now, so it starts in no project. `ifStarted` skips it while membership
+ * hasn't begun: an agent Boundary first learns of then is one the install already had.
+ */
+export function noteAgentMade(slug: string, options: { ifStarted?: boolean } = {}): void {
+  if (options.ifStarted && !store().get('projectAgents')) return;
+  const membership = getProjectAgentMembership();
+  if (membership.newAgents.includes(slug)) return;
+  setProjectAgentMembership({ ...membership, newAgents: [...membership.newAgents, slug] });
+}
+
+export function listProjectCrossings(projectId: string): ProjectAgentCrossing[] {
+  return structuredClone(store().get('projectCrossings')?.[projectId] ?? []);
+}
+
+export function appendProjectCrossing(projectId: string, crossing: ProjectAgentCrossing): void {
+  const all = { ...(store().get('projectCrossings') ?? {}) };
+  all[projectId] = [...(all[projectId] ?? []), crossing].slice(-PROJECT_CROSSING_LIMIT);
+  store().set('projectCrossings', all);
+}
+
 /** Test helper — wipe store state. */
 export function resetHermesAgentsStoreForTests(
   agents: AgentProfile[] = [BUILTIN_ASSISTANT],
@@ -1079,6 +1208,7 @@ export function resetHermesAgentsStoreForTests(
 ): void {
   store().set('agents', agents);
   store().set('standingDmByAgent', standingDmByAgent);
+  store().delete('projectThreadsByAgent');
   store().set('sessionMeta', {});
   store().set('failedChats', {});
   store().set('channels', []);
@@ -1100,4 +1230,6 @@ export function resetHermesAgentsStoreForTests(
   store().delete('webuiRefiledAt');
   store().delete('roomSoulsSent');
   store().delete('roomVoicesSent');
+  store().delete('projectAgents');
+  store().delete('projectCrossings');
 }

@@ -18,7 +18,9 @@ import type {
   IpcReturn,
 } from '../../shared/ipc/channels';
 import { ALL_STACK_CAPABILITIES } from '../../shared/stackCapabilities';
+import type { ChatCrossingsResult } from '../../shared/chatCrossingLedger';
 import type { HostAccessView, HostChangesListing, UndoResult } from '../../shared/types/hostBridge';
+import type { LoginSaveNote, LoginSaveOptions } from '../../shared/types/loginSaves';
 import type { CirclesState } from '../../../packages/circles/src/shared/types';
 import type {
   HermesChatApprovalEvent,
@@ -73,9 +75,20 @@ const DEFAULT_LEAVES: Record<string, Record<string, unknown>> = {
     // They never change unless a test fakes the event.
     onCapabilitiesChanged: () => (): void => undefined,
   },
+  // The top bar's boundary ring: nothing has left the open chat until a test says so.
+  hermesChat: {
+    getCrossings: async (): Promise<ChatCrossingsResult> => ({ success: true, crossings: { since: '', entries: [] } }),
+    onInferenceNoted: () => (): void => undefined,
+    onSessionsChanged: () => (): void => undefined,
+    // No Bitwarden account to save a new login to, and no save under way.
+    getLoginSaveOptions: async (): Promise<LoginSaveOptions | null> => null,
+    listLoginSaves: async (): Promise<LoginSaveNote[]> => [],
+    onLoginSavesChanged: () => (): void => undefined,
+  },
+  addons: { bitwarden: { onChanged: () => (): void => undefined } },
   // The composer's access chip: commands on this Mac off behind the feature flag, as on a fresh install.
   hostBridge: {
-    getHostAccess: async (): Promise<HostAccessView> => ({ available: false, level: 'off', unavailableReason: null, hidden: [] }),
+    getHostAccess: async (): Promise<HostAccessView> => ({ available: false, level: 'off', effective: 'off', fullDiskAccess: null, unavailableReason: null, hidden: [] }),
     onHostAccess: () => (): void => undefined,
     // No changes to undo until a test says so.
     listChanges: async (): Promise<HostChangesListing> => ({ entries: [], turns: [], copiedBytes: 0, capBytes: 10 * 1024 ** 3 }),
@@ -290,7 +303,7 @@ function idleMain(bridge: FakeBridge): BridgeLeaves {
     // The app root listens for Help › Report a Bug… in every state.
     appMenu: { onCommand: bridge.listen('app:menu-command') },
     // Animations pause while Boundary's window is hidden (ADR 0058).
-    appWindow: { onShown: bridge.listen('app-window:shown') },
+    appWindow: { isShown: async () => true, onShown: bridge.listen('app-window:shown') },
     onboarding: {
       getStatus: async () => ({ ...emptyInferenceProvidersStatus(), configured: true }),
       onStatus: bridge.listen('onboarding:status'),
@@ -313,7 +326,10 @@ function idleMain(bridge: FakeBridge): BridgeLeaves {
       onToolsState: bridge.listen('host-bridge:tools-state'),
     },
     codingFolders: {
+      listAccessRequests: async () => [],
+      settleAccessRequest: async () => undefined,
       onAccessRequest: bridge.listen('coding-folders:access-request'),
+      onAccessRequestCleared: bridge.listen('coding-folders:access-request-cleared'),
     },
     // The composer lists writing voices for its / menu and reads the chat's kept voice; none here.
     writingVoices: {

@@ -12,6 +12,7 @@ import { ChoiceRow } from '../../../components/ui/choice-row';
 import { Radio } from '../../../components/ui/radio';
 import { NativeSelect } from '../../../components/ui/native-select';
 import { useAction } from '../useCircles';
+import { FILE_MANAGER, THIS_HOST, TRASH } from '../../thisHost';
 
 const api = () => window.electronAPI.circles;
 
@@ -47,20 +48,20 @@ export const RemoveSharedFolderSheet: React.FC<{
       onClose={onClose}
       busy={busy}
       titleId="wb-remove-shared-folder"
-      title={`Remove ${folder.name} from this Mac?`}
+      title={`Remove ${folder.name} from ${THIS_HOST}?`}
       error={error}
       actions={
         <SheetConfirmActions
           busy={busy}
           tone="danger"
           onCancel={onClose}
-          confirmLabel={busy ? 'Removing…' : 'Remove from this Mac'}
+          confirmLabel={busy ? 'Removing…' : `Remove from ${THIS_HOST}`}
           onConfirm={() => void remove()}
         />
       }
     >
       <p className="wb-sheet-lede">It stops syncing here. {circle.name} keeps the folder, and you can add it again.</p>
-      <ChoiceGroup kind="radio" aria-label="Files on this Mac">
+      <ChoiceGroup kind="radio" aria-label={`Files on ${THIS_HOST}`}>
         <ChoiceRow
           variant="card"
           control={<Radio name={filesName} checked={!trash} onChange={() => setTrash(false)} />}
@@ -70,8 +71,8 @@ export const RemoveSharedFolderSheet: React.FC<{
         <ChoiceRow
           variant="card"
           control={<Radio name={filesName} checked={trash} onChange={() => setTrash(true)} />}
-          title="Move the files to the Trash"
-          description="You can put them back from the Trash in Finder."
+          title={`Move the files to the ${TRASH}`}
+          description={`You can put them back from the ${TRASH} in ${FILE_MANAGER}.`}
         />
       </ChoiceGroup>
     </Sheet>
@@ -139,7 +140,7 @@ export const FolderTab: React.FC<{
         </div>
         {folder.local ? (
           <>
-            <h3 className="wb-circle-insp-head">On this Mac</h3>
+            <h3 className="wb-circle-insp-head">On {THIS_HOST}</h3>
             <p className="wb-circle-insp-note mono" title={folder.local.root}>
               {abbreviateHome(folder.local.root)}
             </p>
@@ -194,7 +195,7 @@ export const FolderTab: React.FC<{
         {folder.local ? (
           <div className="wb-circle-insp-foot">
             <Button variant="danger" size="sm" type="button" onClick={onRemove}>
-              Remove from this Mac…
+              Remove from {THIS_HOST}…
             </Button>
           </div>
         ) : null}

@@ -26,9 +26,16 @@ export function onTurnGated(listener: (e: TurnGated) => void): () => void {
   return () => gatedListeners.delete(listener);
 }
 
+/**
+ * The ids a gate refusal is kept under: every id its chat goes by. The gate sees the runtime id
+ * a send resolved to, while a caller may hold the stored id, as a new chat's does.
+ */
+const gatedIds = (e: TurnGated): string[] => chatIdsFor(e.sessionId);
+
 /** Called by the chat start path when its gate refuses a send. */
 export function noteTurnGated(e: TurnGated): void {
-  if (e.sessionId) remember({ at: Date.now(), ids: [e.sessionId], code: e.errorCode });
+  const ids = gatedIds(e);
+  if (ids.length > 0) remember({ at: Date.now(), ids, code: e.errorCode });
   for (const listener of gatedListeners) {
     try {
       listener(e);
@@ -93,7 +100,7 @@ export function waitForTurnOutcome(
         check();
       }),
       onTurnGated((e) => {
-        if (ours([e.sessionId])) settle({ outcome: 'refused', code: e.errorCode });
+        if (ours(gatedIds(e))) settle({ outcome: 'refused', code: e.errorCode });
       }),
       () => clock.clearTimeout(poll),
     );

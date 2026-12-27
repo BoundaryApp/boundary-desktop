@@ -7,10 +7,11 @@ import { appUrlMatcher } from './appUrl';
 import { initNativeTheme, themeWindowBackground } from './appearance';
 import { watchRingWindow } from './callRingAlerts';
 import type { ConfigStore, WindowBounds } from './configStore';
-import { sendEvent } from './ipc';
+import { handle, sendEvent } from './ipc';
 import { openHttpUrlExternally } from './openExternal';
 import { fileStatForLog, persistDebugLog, serializeError } from './persistDebugLog';
-import { isInstallingUpdate, isQuitting } from './quit';
+import { isInstallingUpdate } from './quit';
+import { isQuitting } from './quitState';
 import { shouldBlockSandboxedFrameNavigation } from './sandboxedFrameNavigation';
 import { attachSmokeExit, isSmokeRun, type SmokeDeps } from './smokeExit';
 import { installBoardWebviewGuards } from './services/assistant/hermes/hermesBoard';
@@ -92,7 +93,12 @@ function contentSecurityPolicy(isDevelopment: boolean): string {
 
 /** Build the main window, with its bounds restored, and load the app into it. */
 export function createMainWindowFactory({ store, isDevelopment, smokeDeps }: MainWindowDeps): () => Promise<void> {
+  // The last `app-window:shown` sent, for a page that loads after it. It follows the events rather
+  // than `isVisible()`, so the answer always matches what a page that heard them has.
+  let shown = true;
+  handle('app-window:is-shown', () => shown);
   return async () => {
+    shown = true;
     const lastDisplayId = store.get('lastDisplayId');
     const displays = screen.getAllDisplays();
     if (displays.some((d) => d.id === lastDisplayId)) {
@@ -255,8 +261,12 @@ export function createMainWindowFactory({ store, isDevelopment, smokeDeps }: Mai
     // A ring alerts outside the window only while the window isn't in front.
     watchRingWindow(win);
     // The page pauses work that only matters on screen while the window is hidden.
-    win.on('show', () => sendEvent(win.webContents, 'app-window:shown', true));
-    win.on('hide', () => sendEvent(win.webContents, 'app-window:shown', false));
+    const tellPage = (next: boolean) => {
+      shown = next;
+      sendEvent(win.webContents, 'app-window:shown', next);
+    };
+    win.on('show', () => tellPage(true));
+    win.on('hide', () => tellPage(false));
     win.on('unresponsive', () => {
       persistDebugLog('startup', 'main window unresponsive', {});
     });
@@ -290,9 +300,11 @@ export function createMainWindowFactory({ store, isDevelopment, smokeDeps }: Mai
     win.on('resize', () => {
       if (!win.isDestroyed()) store.set('windowBounds', win.getBounds());
     });
-    if (process.platform === 'darwin') {
-      win.on('focus', () => app.focus());
-    }
+    // Don't activate the app from here: on macOS, activating an app whose window is on another
+    // Space switches back to that Space, which undid every Mission Control switch away from it.
+    // The log records when the window gains and loses focus, for reports of focus jumps.
+    win.on('focus', () => persistDebugLog('window', 'main window focus', { visible: win.isVisible() }));
+    win.on('blur', () => persistDebugLog('window', 'main window blur', {}));
 
     win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
       callback({

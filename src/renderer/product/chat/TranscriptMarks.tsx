@@ -41,6 +41,30 @@ export function messageTimesKey(messages: readonly TimedMessage[]): string {
     .join('\n');
 }
 
+/**
+ * Each timed message's role and time as one string, oldest first, for a store selector that
+ * stays equal while a reply streams.
+ */
+export function turnTimesKey(messages: readonly (TimedMessage & { role: string })[]): string {
+  return messages
+    .flatMap((message) => {
+      const ms = messageTimeMs(message);
+      return ms == null ? [] : [`${ms} ${message.role}`];
+    })
+    .join('\n');
+}
+
+/** Each message's role and time, from a `turnTimesKey` string. */
+export function parseTurnTimes(turnTimes: string): { role: string; ms: number }[] {
+  return turnTimes
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const space = line.indexOf(' ');
+      return { role: line.slice(space + 1), ms: Number(line.slice(0, space)) };
+    });
+}
+
 /** Each message's time and id, from a `messageTimesKey` string. */
 export function parseMessageTimes(messageTimes: string): { ms: number; id: string }[] {
   return messageTimes

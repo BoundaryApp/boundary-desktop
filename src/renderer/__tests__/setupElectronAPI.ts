@@ -1,4 +1,4 @@
-import { afterEach } from 'vitest';
+import { afterEach, beforeEach } from 'vitest';
 import { installElectronAPI } from './electronApiFake';
 import { resetIpcStoresForTests } from '../lib/ipcStore';
 import { setStreamPacingEnabled } from '../product/chat/usePacedText';
@@ -11,7 +11,10 @@ if (typeof window !== 'undefined') installElectronAPI();
 
 // Module stores outlive a test; start each test from their initial values.
 afterEach(resetIpcStoresForTests);
-// Chat drafts live for the app run; each test is a fresh run.
+// Chat drafts live for the app run; each test is a fresh run. Cleared before each test too: when
+// a file's own afterEach throws, Vitest skips the hooks after it, and the next test would start
+// with the last one's draft.
+beforeEach(resetChatDraftsForTests);
 afterEach(resetChatDraftsForTests);
 
 // Replies show streamed text as it arrives; streamPacing.test.tsx covers the paced reveal.

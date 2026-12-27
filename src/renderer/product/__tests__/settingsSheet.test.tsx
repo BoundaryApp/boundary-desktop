@@ -5,6 +5,7 @@ import { Sheet } from '../../components/ui/sheet';
 import type { InferenceStatusState } from '../../onboarding/inferenceStatus';
 import { ProductReadyShell } from '../ProductReadyShell';
 import { openSettings } from '../settingsNavigation';
+import { stubElectronAPI } from '../../__tests__/electronApiFake';
 
 const mounts = vi.hoisted(() => ({ chat: 0 }));
 
@@ -183,6 +184,22 @@ describe('Settings panels over the current screen', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     act(() => openSettings({ tab: 'updates' }));
     expect(screen.getByRole('heading', { name: 'Updates' })).toBeTruthy();
+  });
+
+  it('heads Computer access itself when host access sections come before the panel', async () => {
+    stubElectronAPI({
+      hostBridge: {
+        getHostAccess: vi.fn(async () => ({ available: true, level: 'off', unavailableReason: null, hidden: [] })),
+      },
+    });
+    render(<ProductReadyShell view="chat" onNavigate={vi.fn()} />);
+    act(() => openSettings({ tab: 'access' }));
+    const dialog = screen.getByRole('dialog', { name: 'Computer access' });
+    await screen.findByRole('heading', { name: /^Commands on / });
+
+    const headings = [...dialog.querySelectorAll('h1, h2')].map((h) => `${h.tagName}:${h.textContent}`);
+    expect(headings[0]).toBe('H1:Computer access');
+    expect(headings[1]).toMatch(/^H2:Commands on /);
   });
 
   it('opens the Settings screen, not a sheet, for a tab that is not a panel', () => {

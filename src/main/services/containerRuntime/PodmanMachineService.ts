@@ -15,6 +15,7 @@ import { persistDebugLog, serializeError, truncateForLog } from '../../persistDe
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { engineSizeMiB } from '../../../shared/engineSizing';
 import { errorText } from '../../../shared/utils/errorText';
+import type { EngineCreateInput, EngineCreateResult } from './engineCreateRunKind';
 
 const defaultExecFileAsync = promisify(execFile);
 
@@ -42,7 +43,23 @@ export type PodmanMachineDeps = {
    * A new machine gets it; an existing one is resized to it before it starts.
    */
   memoryMiB?: number;
+  /** Creates a missing machine as a durable run (`engineCreateRuns.ts`). Without one, it is created directly. */
+  creator?: MachineCreator;
 };
+
+/** The status line after a cut-off creation's half-made machine was removed. */
+const STARTING_OVER_TEXT = 'Starting over: the last launch closed before the engine was made…';
+
+/** What a machine creator needs of the service. */
+export type CreatingService = Pick<PodmanMachineService, 'createMachine' | 'isListed' | 'removeMachine' | 'createInput'>;
+
+/** What `ensureRunning` hands machine creation to. */
+export interface MachineCreator {
+  /** Waits for a creation a previous launch left unfinished; rejects when it can't finish. */
+  settle(service: CreatingService, report: MachineProgressCallback): Promise<void>;
+  /** Creates the missing machine, joining a creation already under way. */
+  create(service: CreatingService, report: MachineProgressCallback): Promise<EngineCreateResult>;
+}
 
 export type EnsureRunningResult = {
   status: MachineStatus;
@@ -127,13 +144,14 @@ export class PodmanMachineService {
 
   private async run(
     args: string[],
-    options: { timeout?: number } = {}
+    options: { timeout?: number; signal?: AbortSignal } = {}
   ): Promise<{ stdout: string; stderr: string }> {
     try {
       const { stdout, stderr } = await this.deps.execFile(this.deps.podmanPath, args, {
         env: this.deps.env,
         timeout: options.timeout ?? 120_000,
         encoding: 'utf8',
+        ...(options.signal ? { signal: options.signal } : {}),
       });
       persistDebugLog('podman', `podman ${args.join(' ')} ok`, {
         timeout: options.timeout ?? 120_000,
@@ -273,6 +291,9 @@ export class PodmanMachineService {
       podmanPath: this.deps.podmanPath,
       machineImagePath: this.deps.machineImagePath ?? null,
     });
+    const creator = this.deps.creator;
+    // A creation cut off by the last launch first: until it ends, a half-made machine reads as stopped.
+    if (creator) await creator.settle(this, report);
     let current = await this.status();
     persistDebugLog('podman', 'machine status', { status: current, machineName: this.machineName });
 
@@ -283,28 +304,8 @@ export class PodmanMachineService {
     }
 
     if (current === 'missing') {
-      report(`Creating ${APP_NAME} container engine (first run may take a few minutes)…`, 'create');
-      try {
-        await this.initMachine(report);
-      } catch (error) {
-        const detail = errorText(error);
-        if (/already exists/i.test(detail)) {
-          persistDebugLog('podman', 'init reported already exists; starting instead', {
-            machineName: this.machineName,
-          });
-          current = 'stopped';
-        } else if (await this.freeActiveSlot(detail, report)) {
-          current = 'stopped';
-        } else if (/krunkit/i.test(detail)) {
-          persistDebugLog('podman', 'init --now failed with krunkit; falling back to applehv', {
-            machineName: this.machineName,
-            detail: truncateForLog(detail, 1500),
-          });
-          await this.fallBackToApplehv(report);
-        } else {
-          throw error;
-        }
-      }
+      const { started } = creator ? await creator.create(this, report) : await this.createMachine(report);
+      if (!started) current = 'stopped';
     }
 
     if (current === 'running') {
@@ -341,6 +342,67 @@ export class PodmanMachineService {
     report('Waiting for container API socket…', 'connect');
     const { apiEndpoint, dockerHost } = await this.waitForSocket();
     return { status: 'running', apiEndpoint, dockerHost };
+  }
+
+  /**
+   * Creates the missing machine: `machine init --now`, starting it as well. `started` is false
+   * when the machine exists afterwards but isn't running: init found it already there, or it
+   * couldn't start until another idle Boundary machine was stopped. Throws when init fails.
+   */
+  async createMachine(
+    report: MachineProgressCallback,
+    options: { signal?: AbortSignal; restarted?: boolean } = {}
+  ): Promise<EngineCreateResult> {
+    report(
+      options.restarted ? STARTING_OVER_TEXT : `Creating ${APP_NAME} container engine (first run may take a few minutes)…`,
+      'create'
+    );
+    try {
+      await this.initMachine(report, options.signal);
+      return { started: true };
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
+      const detail = errorText(error);
+      if (/already exists/i.test(detail)) {
+        persistDebugLog('podman', 'init reported already exists; starting instead', {
+          machineName: this.machineName,
+        });
+        return { started: false };
+      }
+      if (await this.freeActiveSlot(detail, report)) return { started: false };
+      if (/krunkit/i.test(detail)) {
+        persistDebugLog('podman', 'init --now failed with krunkit; falling back to applehv', {
+          machineName: this.machineName,
+          detail: truncateForLog(detail, 1500),
+        });
+        await this.fallBackToApplehv(report, options.signal);
+        return { started: true };
+      }
+      throw error;
+    }
+  }
+
+  /** Whether `machine list` shows this machine. Throws when the list can't be read. */
+  async isListed(): Promise<boolean> {
+    const status = await this.status();
+    if (status === 'unknown') throw new ContainerRuntimeUnavailableError('Unable to query Podman machine status');
+    return status !== 'missing';
+  }
+
+  /** `machine rm -f`, for a machine whose creation was cut off. */
+  async removeMachine(): Promise<void> {
+    this.reapLeftoverHelpers();
+    await this.run(['machine', 'rm', '-f', this.machineName], { timeout: 60_000 });
+  }
+
+  /** What a creation run journals about this machine. */
+  createInput(): EngineCreateInput {
+    return {
+      machineName: this.machineName,
+      memoryMiB: this.memoryMiB,
+      diskGiB: BOUNDARY_MACHINE_DISK_GIB,
+      bundledImage: Boolean(this.deps.machineImagePath),
+    };
   }
 
   /**
@@ -386,13 +448,13 @@ export class PodmanMachineService {
     return initArgs;
   }
 
-  private async initMachine(report: MachineProgressCallback): Promise<void> {
+  private async initMachine(report: MachineProgressCallback, signal?: AbortSignal): Promise<void> {
     if (this.deps.machineImagePath) {
       report('Using bundled machine image…');
     } else {
       report('Downloading machine OS image…');
     }
-    await this.run(this.initArgs(), { timeout: 600_000 });
+    await this.run(this.initArgs(), { timeout: 600_000, signal });
   }
 
   private parseMachineInspect(stdout: string): {
@@ -608,7 +670,7 @@ export class PodmanMachineService {
     }
   }
 
-  private async fallBackToApplehv(report: MachineProgressCallback): Promise<void> {
+  private async fallBackToApplehv(report: MachineProgressCallback, signal?: AbortSignal): Promise<void> {
     if (applehvFallbackAttempted) {
       throw new ContainerRuntimeUnavailableError(
         'krunkit failed and Apple Virtualization fallback already ran this session'
@@ -633,7 +695,7 @@ export class PodmanMachineService {
     }
     this.switchToApplehv();
     report(`Creating ${APP_NAME} container engine (first run may take a few minutes)…`, 'create');
-    await this.initMachine(report);
+    await this.initMachine(report, signal);
   }
 
   /**
@@ -685,7 +747,8 @@ export function createPodmanMachineService(
   paths: BundledRuntimePaths,
   env: NodeJS.ProcessEnv,
   execFileFn: typeof defaultExecFileAsync = defaultExecFileAsync,
-  memoryMiB?: number
+  memoryMiB?: number,
+  creator?: MachineCreator
 ): PodmanMachineService {
   return new PodmanMachineService({
     execFile: execFileFn,
@@ -693,5 +756,6 @@ export function createPodmanMachineService(
     podmanPath: paths.podmanPath,
     machineImagePath: paths.machineImagePath,
     memoryMiB,
+    creator,
   });
 }

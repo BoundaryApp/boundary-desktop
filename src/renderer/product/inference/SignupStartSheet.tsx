@@ -8,13 +8,14 @@ import {
   type PersonField,
 } from '../../../shared/providerSignupProfile';
 import type { SignupProfile } from '../../../shared/types/providerSignup';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { Button } from '../../components/ui/button';
 import { Field } from '../../components/ui/field';
 import { Input } from '../../components/ui/input';
 import { Sheet } from '../../components/ui/sheet';
 
 const UNTRIED =
-  "This sign-up hasn't been run yet, so the agent may stop at a step Boundary doesn't know about.";
+  `This sign-up hasn't been run yet, so the agent may stop at a step ${APP_NAME} doesn't know about.`;
 
 function stopLine(stop: KnownStop, name: string): string {
   switch (stop) {
@@ -79,9 +80,11 @@ export const SignupStartSheet: React.FC<{
   open: boolean;
   busy: boolean;
   error: string | null;
+  /** Display name of another provider's open sign-up, which Start gives up. */
+  givesUp?: string;
   onStart: (profile: SignupProfile) => void;
   onClose: () => void;
-}> = ({ entry, open, busy, error, onStart, onClose }) => {
+}> = ({ entry, open, busy, error, givesUp, onStart, onClose }) => {
   const name = entry.displayName;
   const verification = verificationLine(entry);
   const titleId = `signup-start-title-${entry.id}`;
@@ -123,7 +126,7 @@ export const SignupStartSheet: React.FC<{
       }
     >
       <p>
-        {`The agent creates a ${name} account in its own browser, creates an API key, and hands the key to Boundary. It fills the form with what you enter here and leaves optional fields empty. You approve the saved login and the key before anything is kept.`}
+        {`The agent creates a ${name} account in its own browser, creates an API key, and hands the key to ${APP_NAME}. It fills the form with what you enter here and leaves optional fields empty. You approve the saved login and the key before anything is kept.`}
       </p>
       {fields.map((field) => {
         const key = PROFILE_KEYS[field];
@@ -155,6 +158,7 @@ export const SignupStartSheet: React.FC<{
       ) : null}
       {entry.verified?.outcome !== 'passed' ? <p>{UNTRIED}</p> : null}
       <TermsLine entry={entry} />
+      {givesUp ? <p>{`This gives up the open ${givesUp} sign-up.`}</p> : null}
     </Sheet>
   );
 };

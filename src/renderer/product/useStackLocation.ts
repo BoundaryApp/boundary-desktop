@@ -167,7 +167,8 @@ export function useStackLocation(initialChoice?: 'local' | 'ssh') {
     (fingerprint?: string) => {
       setJobError(null);
       setSwitchError(null);
-      setJob((current) => (current && current.phase !== 'running' ? null : current));
+      // A job waiting for an answer is live in main (Try again, Give up); a check must not hide it.
+      setJob((current) => (current && current.phase !== 'running' && !current.waiting ? null : current));
       sendCheck(draft, fingerprint ?? confirmed);
     },
     [draft, confirmed, sendCheck]
@@ -200,26 +201,21 @@ export function useStackLocation(initialChoice?: 'local' | 'ssh') {
     []
   );
 
-  /** **Follow it**: picks up the install that was running when the app closed. */
-  const followInstall = useCallback(() => {
+  /** **Give up**: ends an install that is waiting for its connection or an answer. */
+  const giveUpInstall = useCallback(() => {
     setJobError(null);
     window.electronAPI.stackLocation
-      .followInstall()
-      .then((started) => {
-        if (started.success === false) setJobError(started.error);
-        else setJob(started.job);
-      })
+      .giveUpInstall()
+      .then((): void => undefined)
       .catch((error: unknown) => setJobError(errorText(error)));
   }, []);
 
-  /** **Forget it**: drops that install without following it. */
-  const forgetInstall = useCallback(() => {
+  /** **Try again**: retries an install that is waiting for an answer. */
+  const retryInstall = useCallback(() => {
     setJobError(null);
     window.electronAPI.stackLocation
-      .forgetInstall()
-      .then((forgotten) => {
-        if (forgotten) setJob((current) => (current?.phase === 'interrupted' ? null : current));
-      })
+      .retryInstall()
+      .then((): void => undefined)
       .catch((error: unknown) => setJobError(errorText(error)));
   }, []);
 
@@ -289,8 +285,8 @@ export function useStackLocation(initialChoice?: 'local' | 'ssh') {
     job,
     jobError,
     startInstall,
-    followInstall,
-    forgetInstall,
+    giveUpInstall,
+    retryInstall,
     stopInstall,
     switchState,
     setSwitchState,

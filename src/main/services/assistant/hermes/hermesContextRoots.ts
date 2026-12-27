@@ -6,7 +6,7 @@ import { resolveAssistantWorkspaceRoot } from '../assistantPaths';
 import { getStackFiles } from '../../stackHost/activeStack';
 import type { StackFiles } from '../../stackHost/types';
 import type { ProjectEnv } from '../projectEnv';
-import { readStackEnv, writeStackEnvValues } from '../stackEnv';
+import { readStackEnv } from '../stackEnv';
 import { stackPathForHost } from '../stackPaths';
 import { listStoredHermesProjects } from './hermesProjectStore';
 import { isLocalAssistantStackMode } from '../localStackMode';
@@ -47,7 +47,7 @@ export function listedExtraSourcePaths(
   for (const project of projects) {
     try {
       const loaded = loadSources(project.hostPath);
-      out.push(...extraHostPathsFromSources(loaded.sources));
+      out.push(...extraHostPathsFromSources(project.hostPath, loaded.sources));
     } catch {
       /* skip unreadable hubs */
     }

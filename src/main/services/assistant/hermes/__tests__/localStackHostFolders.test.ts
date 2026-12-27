@@ -1,3 +1,4 @@
+import { THIS_HOST } from '../../../../thisHost';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,7 +26,7 @@ vi.mock('../hermesProjectsOverlay', async (importOriginal) => ({
   ensureProjectMountPoints: vi.fn(),
 }));
 
-vi.mock('../../coding/codingMounts', () => ({ persistCodingStackEnv: vi.fn() }));
+vi.mock('../../coding/codingMounts', () => ({ persistFolderStackEnv: vi.fn() }));
 
 vi.mock('../../localStackMode', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../localStackMode')>()),
@@ -64,6 +65,7 @@ describe('host-folder projects in local-stack mode (G09-8)', () => {
     const result = await createHostFolderHermesProject({ hostPath: folder });
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/local agent stack/);
+    expect(result.error).toContain(`a folder from ${THIS_HOST} can’t be added`);
     expect(listStoredHermesProjects()).toEqual([]);
     expect(recreate).not.toHaveBeenCalled();
   });

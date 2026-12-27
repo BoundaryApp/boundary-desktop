@@ -24,7 +24,9 @@ import {
   type PlainOutcome,
 } from './addonScript';
 import { stackFilesAt } from '../stackHost/activeStack';
-import { isRecord } from '../../../shared/utils/isRecord';
+import { isRecord, recordOf } from '../../../shared/utils/isRecord';
+import { textOr } from '../../../shared/utils/coerce';
+import { isOneOf } from '../../../shared/utils/isOneOf';
 
 // The IMAP email add-on (stack v0.3.13). The stack keeps everything: `addon.sh configure email`
 // stores settings and accounts, `addon.sh run email mailboxes` lists a mailbox, and the
@@ -97,17 +99,17 @@ export async function readEmailFlags(files: StackFiles): Promise<{ enabled: bool
 const SECURITIES: readonly EmailSecurity[] = ['tls', 'starttls', 'plain'];
 
 export function emailAccountInput(input: unknown): EmailAccountInput {
-  const i = (input ?? {}) as Record<string, unknown>;
+  const i = recordOf(input);
   if (!isEmailSlug(i.slug)) throw new Error('Use lowercase letters, numbers and dashes for the name.');
   const host = typeof i.host === 'string' ? i.host.trim() : '';
   if (!host) throw new Error('Enter the mail server’s address.');
   if (typeof i.port !== 'number' || !Number.isInteger(i.port) || i.port < 1 || i.port > 65535) {
     throw new Error('The port must be a number from 1 to 65535.');
   }
-  if (typeof i.security !== 'string' || !SECURITIES.includes(i.security as EmailSecurity)) {
+  if (!isOneOf(SECURITIES, i.security)) {
     throw new Error('Security must be tls, starttls or plain.');
   }
-  const security = i.security as EmailSecurity;
+  const security = i.security;
   if (security === 'plain' && !plainAllowed(host)) {
     throw new Error('An unencrypted connection is allowed only to localhost, 127.0.0.1 or host.docker.internal.');
   }
@@ -128,7 +130,7 @@ export function emailAccountInput(input: unknown): EmailAccountInput {
 }
 
 export function emailSettingsInput(input: unknown): EmailSettingsInput {
-  const i = (input ?? {}) as Record<string, unknown>;
+  const i = recordOf(input);
   const since = typeof i.since === 'string' ? i.since : '';
   const parsed = /^\d{4}-\d{2}-\d{2}$/.test(since) ? new Date(`${since}T00:00:00Z`) : null;
   if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== since) {
@@ -191,8 +193,6 @@ interface StoredEmail {
 
 const EMPTY_LOG: IndexerLog = { lastPass: null, skipped: {}, passEnds: [], latestAt: null };
 
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-
 function mailboxNames(v: unknown): string[] {
   if (Array.isArray(v)) return v.filter((n): n is string => typeof n === 'string' && n !== '');
   if (typeof v === 'string') return v.split(',').map((n) => n.trim()).filter(Boolean);
@@ -208,15 +208,15 @@ function parseList(stdout: string): StoredEmail | null {
   const accounts: StoredAccount[] = [];
   for (const [slug, raw] of Object.entries(instances)) {
     if (!isRecord(raw) || !isEmailSlug(slug)) continue;
-    const security = SECURITIES.includes(raw.security as EmailSecurity) ? (raw.security as EmailSecurity) : 'tls';
+    const security = isOneOf(SECURITIES, raw.security) ? raw.security : 'tls';
     const port = Number(raw.port);
     accounts.push({
       slug,
-      host: str(raw.host),
+      host: textOr(raw.host, ''),
       port: Number.isInteger(port) ? port : 993,
       security,
-      user: str(raw.user),
-      address: str(raw.address),
+      user: textOr(raw.user, ''),
+      address: textOr(raw.address, ''),
       mailboxes: mailboxNames(raw.mailboxes),
       passwordSet: isRecord(raw.password) && raw.password.set === true,
     });

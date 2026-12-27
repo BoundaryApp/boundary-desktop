@@ -67,6 +67,40 @@ export function createIpcStore<T>({ initial, start }: IpcStoreOptions<T>): IpcSt
   return store;
 }
 
+export interface FollowMainOptions<T> {
+  /** Asks main for the current value. */
+  read: () => Promise<T>;
+  /**
+   * Subscribes to the main event that carries the whole value. The listener hands each value to
+   * `apply`, and does there whatever else the event calls for.
+   */
+  onChange: (apply: (next: T) => void) => unknown;
+  /** Whether to take the first read. Events aren't asked about. */
+  accept?: (first: T) => boolean;
+}
+
+/**
+ * Keeps `store` at main's value, for a store's `start`. It subscribes before it reads, and drops
+ * the read once an event has arrived, because the event is at least as new. A failed read leaves
+ * the value as it is until the next event.
+ */
+export function followMain<T>(store: IpcStore<T>, { read, onChange, accept }: FollowMainOptions<T>): void {
+  let heard = false;
+  onChange((next) => {
+    heard = true;
+    store.set(next);
+  });
+  const takeFirst = async () => {
+    try {
+      const first = await read();
+      if (!heard && (!accept || accept(first))) store.set(first);
+    } catch {
+      /* The next event brings the value. */
+    }
+  };
+  void takeFirst();
+}
+
 export function useIpcStore<T>(store: IpcStore<T>): T {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }

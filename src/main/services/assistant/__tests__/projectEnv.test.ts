@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import type { RunScriptOptions, StackCommands } from '../../stackHost/types';
-import { isClientWritableEnvKey, projectEnvVia, projectEnvViaFiles } from '../projectEnv';
+import { EnvKeyRefusedError, isClientWritableEnvKey, projectEnvVia, projectEnvViaFiles } from '../projectEnv';
 import { removeEnvLines, upsertEnvLines } from '../stackEnv';
 
 // A stand-in for the stack's scripts/env.sh at v0.3.16: `set KEY VALUE` and `unset KEY` with
@@ -35,7 +35,7 @@ const withScript = (env: string) =>
 
 describe('isClientWritableEnvKey', () => {
   it('follows env.sh’s allowlist', () => {
-    for (const key of ['LLM_MODEL', 'LLM_BINDING_API_KEY', 'N8N_IMAGE', 'HERMES_AGENT_IMAGE_TAG', 'HERMES_TERMINAL_BACKEND', 'CODING_EXTRA_ROOTS', 'CONTEXT_EXTRA_ROOTS', 'CALDAV_TZ', 'LIGHTRAG_LLM_MODEL', 'EMBEDDING_MODEL']) {
+    for (const key of ['LLM_MODEL', 'LLM_BINDING_API_KEY', 'N8N_IMAGE', 'HERMES_AGENT_IMAGE_TAG', 'HERMES_TERMINAL_BACKEND', 'HERMES_EXTRA_WRITE_ROOTS', 'CODING_EXTRA_ROOTS', 'CONTEXT_EXTRA_ROOTS', 'CALDAV_TZ', 'LIGHTRAG_LLM_MODEL', 'EMBEDDING_MODEL']) {
       expect(isClientWritableEnvKey(key), key).toBe(true);
     }
     for (const key of ['LLM_PROXY_ADMIN_TOKEN', 'DETECTOR_PORT', 'COMPOSE_PROFILES', 'TWENTY_MCP_ENABLED', 'CODING_FOO_ENABLED', 'OPENAI_API_KEY']) {
@@ -89,6 +89,15 @@ describe('projectEnvVia', () => {
     await expect(projectEnvVia(script.commands, files).set({ LLM_MODEL: 'm' })).rejects.toThrow(
       'env.sh set LLM_MODEL: busy: another config change is running (pid 9, client cli)'
     );
+  });
+
+  it('names a refusal by the stack’s own allowlist, as an env.sh older than the key gives', async () => {
+    const files = withScript('');
+    const message = 'HERMES_EXTRA_WRITE_ROOTS is not a client-writable key';
+    const refused = fakeEnvScript(files, { fail: { error: 'not_allowed', message, code: 2 } });
+    await expect(projectEnvVia(refused.commands, files).set({ HERMES_EXTRA_WRITE_ROOTS: ':/a' })).rejects.toBeInstanceOf(EnvKeyRefusedError);
+    const busy = fakeEnvScript(files, { fail: { error: 'busy', message: 'locked', code: 1 } });
+    await expect(projectEnvVia(busy.commands, files).set({ LLM_MODEL: 'm' })).rejects.not.toBeInstanceOf(EnvKeyRefusedError);
   });
 
   it('writes the file when the stack has no env.sh', async () => {

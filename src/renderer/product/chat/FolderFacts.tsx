@@ -1,6 +1,7 @@
 import React from 'react';
 import { abbreviateHome } from '../../../shared/utils/format';
 import { contentsLine, formatWhen, type FolderContentsFacts } from './folderContents';
+import { THIS_HOST } from '../thisHost';
 
 /**
  * The facts block a delete or removal review leads with (ADR 0028 §11, ADR 0067): the folder,
@@ -39,7 +40,7 @@ export const UnsharedCommitsRisk: React.FC<{ count: number; detail?: string }> =
     <span aria-hidden="true">!</span>
     <span>
       <b>
-        {count} {count === 1 ? 'commit exists' : 'commits exist'} only on this Mac.
+        {count} {count === 1 ? 'commit exists' : 'commits exist'} only on {THIS_HOST}.
       </b>
       {detail ? <> {detail}</> : null}
     </span>

@@ -31,7 +31,7 @@ import {
   selectStackHost,
   type StackLinkState,
 } from '../activeStack';
-import type { SshStackSelectionDeps } from '../stackHostSelection';
+import { type SshStackSelectionDeps, connectSshStackLocation } from '../stackHostSelection';
 import { sshStackCommands } from '../sshStackCommands';
 import { sftpStackFiles } from '../sshStackFiles';
 import { createSshStackHost } from '../sshStackHost';
@@ -39,7 +39,6 @@ import { reverseForwards, type ReverseForwards } from '../sshReverseForwards';
 import { probeCallbacks, type CallbackProbeHost } from '../callbackProbe';
 import { installStackOverSsh, readInstalledStack } from '../sshStackInstall';
 import { verifyStackRelease } from '../stackRelease';
-import { connectSshStackLocation } from '../stackHostSelection';
 import { checkStackLocation, type StackLocationCheckDeps } from '../stackLocationCheck';
 import type { SshLocationDraft } from '../../../../shared/types/stackLocation';
 import http from 'node:http';

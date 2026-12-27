@@ -1,3 +1,2 @@
-/** Host API: experimental feature flags, their stored switches, and whether a restart must wait. Re-exports only. */
+/** Host API: experimental feature flags and their stored switches. Re-exports only. */
 export { appFeatureFlags, type FeatureFlags } from '../featureFlags';
-export { isCallLive } from '../callQuit';

@@ -10,9 +10,11 @@ import {
   isCalendarProvider,
   macCalendarMcpEntry,
   macCalendarUrlSets,
+  calendarReadToolsEntries,
   normalizeCalendarUrl,
   toolsForAccess,
 } from '../calendarModel';
+import { MAC_CHANGE_TOOLS, MAC_READ_TOOLS } from '../macCalendarTools';
 
 describe('calendarSlug', () => {
   it('lowercases and joins runs of other characters with one hyphen', () => {
@@ -73,6 +75,7 @@ describe('calendarMcpEntry', () => {
       username: 'sam@example.com',
       access: 'read',
       cronFence: 'fenced',
+      readTools: false,
     });
     expect(entry).toMatchObject({
       url: 'http://caldav-mcp:8080/mcp',
@@ -85,10 +88,12 @@ describe('calendarMcpEntry', () => {
       },
       tools: { include: [...CALDAV_READ_TOOLS] },
     });
+    // Hermes v1.0.0 deprecates connect_timeout, so the entry takes Hermes's 60 s default.
+    expect(entry).not.toHaveProperty('connect_timeout');
   });
 
   it('carries the cron fence mark it is given (CR 0036 R3)', () => {
-    const entry = calendarMcpEntry({ slug: 'p', url: 'https://x/', username: 'u', access: 'read', cronFence: 'allowed' });
+    const entry = calendarMcpEntry({ slug: 'p', url: 'https://x/', username: 'u', access: 'read', cronFence: 'allowed', readTools: false });
     expect(entry.cron_fence).toBe('allowed');
   });
 
@@ -96,6 +101,45 @@ describe('calendarMcpEntry', () => {
     expect(toolsForAccess('read')).toEqual([...CALDAV_READ_TOOLS]);
     expect(toolsForAccess('change')).toEqual([...CALDAV_READ_TOOLS, ...CALDAV_CHANGE_TOOLS]);
     expect(toolsForAccess('off')).toEqual([]);
+  });
+});
+
+describe('read_tools on calendar entries (CR 0059 R1)', () => {
+  const caldav = (access: 'read' | 'change', readTools: boolean) =>
+    calendarMcpEntry({ slug: 'personal', url: 'https://x/', username: 'u', access, cronFence: 'fenced', readTools });
+
+  it('lists caldav-mcp’s read tools on a stack with the overlay, whatever the access', () => {
+    expect(caldav('read', true).read_tools).toEqual([...CALDAV_READ_TOOLS]);
+    expect(caldav('change', true).read_tools).toEqual([...CALDAV_READ_TOOLS]);
+    for (const tool of CALDAV_CHANGE_TOOLS) expect(caldav('change', true).read_tools).not.toContain(tool);
+  });
+
+  it('lists the bridge’s read tools on calendar-mac, never a change tool', () => {
+    const entry = macCalendarMcpEntry({ mcpPort: 47001, access: 'change', readTools: true });
+    expect(entry.read_tools).toEqual([...MAC_READ_TOOLS]);
+    for (const tool of MAC_CHANGE_TOOLS) expect(entry.read_tools).not.toContain(tool);
+  });
+
+  it('leaves the key out on an older stack', () => {
+    expect(caldav('change', false)).not.toHaveProperty('read_tools');
+    expect(macCalendarMcpEntry({ mcpPort: 47001, access: 'read', readTools: false })).not.toHaveProperty('read_tools');
+  });
+
+  it('names only the calendar entries a profile has, for the settings apply', () => {
+    expect(
+      calendarReadToolsEntries({
+        'calendar-mac': { url: 'http://host.docker.internal:47001/calendar' },
+        'calendar-work': { url: 'http://caldav-mcp:8080/mcp' },
+        'boundary-host': { url: 'http://host.docker.internal:47001/mcp' },
+        'calendar-': { url: 'x' },
+        'calendar-broken': 'not an entry',
+      })
+    ).toEqual([
+      ['mcp_servers.calendar-mac.read_tools', [...MAC_READ_TOOLS]],
+      ['mcp_servers.calendar-work.read_tools', [...CALDAV_READ_TOOLS]],
+    ]);
+    expect(calendarReadToolsEntries(undefined)).toEqual([]);
+    expect(calendarReadToolsEntries(['calendar-mac'])).toEqual([]);
   });
 });
 
@@ -115,18 +159,19 @@ describe('calendarPasswordProblem', () => {
 
 describe('the calendar-mac entry', () => {
   it('uses the stack settings for an app-hosted server', () => {
-    const entry = macCalendarMcpEntry({ mcpPort: 47001, access: 'read' });
-    expect(entry).toMatchObject({ connect_timeout: 60, keepalive_interval: 15, parked_retry_interval: 15 });
+    const entry = macCalendarMcpEntry({ mcpPort: 47001, access: 'read', readTools: false });
+    expect(entry).toMatchObject({ keepalive_interval: 15, parked_retry_interval: 15 });
+    // Hermes v1.0.0 deprecates connect_timeout; its default is the 60 s Boundary used to write.
+    expect(entry).not.toHaveProperty('connect_timeout');
   });
 
   it('is always fenced from cron (CR 0036 R2)', () => {
-    expect(macCalendarMcpEntry({ mcpPort: 47001, access: 'change' }).cron_fence).toBe('fenced');
+    expect(macCalendarMcpEntry({ mcpPort: 47001, access: 'change', readTools: false }).cron_fence).toBe('fenced');
   });
 
   it('re-applies the url and the reconnect settings when the bridge moves', () => {
     expect(macCalendarUrlSets(47011)).toEqual([
       ['mcp_servers.calendar-mac.url', 'http://host.docker.internal:47011/calendar'],
-      ['mcp_servers.calendar-mac.connect_timeout', '60'],
       ['mcp_servers.calendar-mac.keepalive_interval', '15'],
       ['mcp_servers.calendar-mac.parked_retry_interval', '15'],
       ['mcp_servers.calendar-mac.cron_fence', 'fenced'],

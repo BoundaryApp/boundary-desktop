@@ -8,6 +8,7 @@
 import Store from 'electron-store';
 import { encryptToBase64, isOsEncryptionAvailable, tryDecryptFromBase64 } from '../../host/storage';
 import type { OwnerLogin } from '../addons/crmKeys';
+import { APP_NAME } from '../../../shared/buildIdentity';
 
 /** What is kept per slug. */
 export interface StoredOwnerLogin {
@@ -61,7 +62,7 @@ export function createHostedOwnerLogins(storage: OwnerLoginStorage): HostedOwner
       }
     },
     save: async (slug, login) => {
-      if (!(await storage.available())) throw new Error('The keychain isn’t available, so Boundary can’t keep the owner’s sign-in.');
+      if (!(await storage.available())) throw new Error(`The keychain isn’t available, so ${APP_NAME} can’t keep the owner’s sign-in.`);
       const encrypted = await storage.encrypt(JSON.stringify({ email: login.email, password: login.password }));
       update((logins) => ({ ...logins, [slug]: { login: encrypted } }));
     },

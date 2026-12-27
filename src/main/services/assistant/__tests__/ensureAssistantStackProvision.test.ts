@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   __test,
   ensureAssistantStackAndApplyLlm,
@@ -6,8 +6,8 @@ import {
   ensureAssistantStackRunning,
   ensureAssistantStackRunningInBackground,
   getAssistantStackLifecycle,
-  setAssistantStackLifecycleCallback,
 } from '../AssistantStackService';
+import { onAssistantStackLifecycle } from '../stackLifecycle';
 import { ContainerRuntimeUnavailableError } from '../../containerRuntime/types';
 import { setAddonInstalled } from '../AssistantStackStore';
 import {
@@ -583,7 +583,7 @@ describe('ensureAssistantStackRunning host setup gating', () => {
       runCli.mockResolvedValue({ stdout: 'abc123\n', stderr: '' });
       __test.resetLifecycle();
       const seen: AssistantStackLifecycleSnapshot[] = [];
-      setAssistantStackLifecycleCallback((snapshot) => seen.push(snapshot));
+      onTestFinished(onAssistantStackLifecycle((snapshot) => seen.push(snapshot)));
 
       expect((await ensureAssistantStackRunning()).success).toBe(true);
       const during = seen.filter((snapshot) => snapshot.startTiming).at(-1)?.startTiming;
@@ -607,7 +607,7 @@ describe('ensureAssistantStackRunning host setup gating', () => {
       runCli.mockResolvedValue({ stdout: '', stderr: '' });
       __test.resetLifecycle();
       const seen: AssistantStackLifecycleSnapshot[] = [];
-      setAssistantStackLifecycleCallback((snapshot) => seen.push(snapshot));
+      onTestFinished(onAssistantStackLifecycle((snapshot) => seen.push(snapshot)));
 
       await ensureAssistantStackRunning();
       expect(seen.some((snapshot) => snapshot.startTiming?.kind === 'newContainers')).toBe(true);
@@ -774,7 +774,7 @@ describe('ensureAssistantStackRunning host setup gating', () => {
 
     it('leaves n8n off the start-up cards while n8n is off, and keeps the GPT Researcher API', async () => {
       const seen: AssistantStackLifecycleSnapshot[] = [];
-      setAssistantStackLifecycleCallback((snapshot) => seen.push(snapshot));
+      onTestFinished(onAssistantStackLifecycle((snapshot) => seen.push(snapshot)));
       await start();
       const names = seen.flatMap((snapshot) => snapshot.services.map((s) => s.containerName));
       expect(names).toContain('boundary-hermes');
@@ -796,7 +796,7 @@ describe('ensureAssistantStackRunning host setup gating', () => {
       stackComesUpOnCompose();
       __test.resetLifecycle();
       const seen: AssistantStackLifecycleSnapshot[] = [];
-      setAssistantStackLifecycleCallback((snapshot) => seen.push(snapshot));
+      onTestFinished(onAssistantStackLifecycle((snapshot) => seen.push(snapshot)));
       expect((await ensureAssistantStackRunning()).success).toBe(true);
       return seen;
     }

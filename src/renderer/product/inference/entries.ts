@@ -8,10 +8,12 @@ import { storedSlotIds } from '../../../shared/inferenceSlots';
 import { chainEntryKey } from '../../../shared/inferenceChainKey';
 import type { InferenceChainEntry, InferenceChainStaleReason } from '../../../shared/types/inferenceChain';
 import type { CirclesState } from '@boundary/circles/shared';
-import type { InferenceSlotId, LlmSlotStatus } from '../../../shared/types/onboarding';
-import type { CanonicalModel } from '../../../shared/types/confidential';
+import type { InferenceSlotId, ListedModel, LlmSlotStatus } from '../../../shared/types/onboarding';
+import type { CanonicalModel, TrustLevel } from '../../../shared/types/confidential';
 import type { ConfidentialProviderView, PoolRanking } from '../../../shared/types/confidentialState';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { formatTurnCost } from './confidentialCopy';
+import { THIS_HOST } from '../thisHost';
 
 /**
  * How the renderer names and judges one entry of a model stack (ADR 0033 §1), with members'
@@ -30,12 +32,18 @@ export interface PoolContext {
   rankings?: Record<string, PoolRanking | null>;
   /** Whether each pool serves a private project now, by model id (usePoolPrivacy). Missing reads as not private. */
   servesPrivate?: Record<string, boolean>;
+  /** The lowest level this level's pools may use: Pool settings' chat floor, or a private project's. */
+  floor?: TrustLevel;
+  /** Provider ids Pool settings exclude, by canonical model id (ADR 0083 decision 3). */
+  excluded?: Record<string, string[]>;
 }
 
 export interface ChainContext {
   slots: Partial<Record<InferenceSlotId, LlmSlotStatus>>;
   circles: CirclesState;
   pools?: PoolContext;
+  /** Each slot's listed models, for names, context and prices, when the level has read them. */
+  listed?: Partial<Record<InferenceSlotId, ListedModel[]>>;
 }
 
 export interface ChainEntryView {
@@ -80,7 +88,7 @@ export function poolLabel(modelName: string): string {
   return `${inferenceSlotLabel('confidential')} · ${modelName}`;
 }
 
-const POOL_SOURCE = 'Confidential pool';
+const POOL_SOURCE = 'Confidential';
 
 /**
  * Why an entry can't serve now, judged from what the renderer holds, in the order main's
@@ -109,6 +117,54 @@ export function staleReason(entry: InferenceChainEntry, ctx: ChainContext): Infe
   return offer.online ? null : 'provider-offline';
 }
 
+/** Why a pool has nobody serving it, and the provider whose tool test the user can run again. */
+export interface PoolSkip {
+  text: string;
+  /** Set when the one thing stopping the pool is a provider's failed tool test. */
+  retest?: { providerId: string; name: string };
+}
+
+/**
+ * Why nobody serves a pool now, as specific as the ranking allows (ADR 0047 §6): no provider,
+ * none that carries the model, or what holds back the providers that do. Each provider is held
+ * out for its first exclusion, the same one main ranked it by.
+ */
+export function poolSkip(modelId: string, pools: PoolContext | undefined): PoolSkip {
+  const added = pools?.providers.filter((provider) => provider.added) ?? [];
+  if (!added.length) return { text: 'No confidential providers added yet' };
+  const carriers = added.filter((provider) => provider.models.includes(modelId));
+  if (!carriers.length) return { text: 'None of your providers carry this model' };
+  const ranking = pools?.rankings?.[modelId];
+  const reasonOf = (id: string) => ranking?.excluded.find((excluded) => excluded.providerId === id)?.reason;
+  const reasons = carriers.map((provider) => reasonOf(provider.id));
+  if (reasons.every((reason) => reason === 'no-tools')) {
+    if (carriers.length > 1) return { text: 'Your providers failed their tool tests, so none can run agent chats' };
+    const [only] = carriers;
+    return {
+      text: `${only.name} failed its tool test, so it can’t run agent chats`,
+      retest: { providerId: only.id, name: only.name },
+    };
+  }
+  if (carriers.length === 1 && reasons[0]) {
+    const [only] = carriers;
+    const short: Partial<Record<NonNullable<(typeof reasons)[number]>, string>> = {
+      excluded: `${only.name} is excluded for this model in Pool settings`,
+      'below-level': `${only.name} runs at level ${only.level}, below your minimum, ${ranking?.floor ?? ''}`,
+      precision: `${only.name} runs below your lowest precision`,
+      'precision-unstated': `${only.name} doesn’t state its precision`,
+      'no-price': `${APP_NAME} has no price for ${only.name}`,
+      'no-balance': `${only.name}’s balance is empty`,
+      'rate-limited': `${only.name} is rate-limiting your account`,
+      'attestation-failed': `${only.name}’s hardware check failed`,
+      unhealthy: `${only.name} isn’t answering`,
+      'key-unavailable': `${APP_NAME} can’t read ${only.name}’s key`,
+    };
+    const text = short[reasons[0]];
+    if (text) return { text };
+  }
+  return { text: 'No added provider serves this model now' };
+}
+
 /**
  * A pool as a rung: who it would send new chats to and at what cost (spec decision 4). It is
  * skipped when pools are off or a ranking says nobody serves it (ADR 0047 §8). Without a ranking
@@ -127,8 +183,7 @@ function describePool(entry: InferenceChainEntry, ctx: ChainContext, place: Chai
   if (staleReason(entry, ctx)) {
     // One reason, 'pool-no-provider'; the detail says which of its cases this is.
     if (!pools) return view(`No added provider serves this model now. ${SKIPPED_NOTE[place]}`, true);
-    if (!pools.providers.some((provider) => provider.added)) return view('No confidential providers added yet', true);
-    return view('No provider in this pool can serve now', true);
+    return view(poolSkip(modelId, pools).text, true);
   }
   if (!pools?.rankings) return view('Served by your confidential providers', false);
   if (!(modelId in pools.rankings)) return view('Finding who serves it', false);
@@ -181,7 +236,7 @@ export function describeChainEntry(
   if (entry.slot !== 'peer') {
     const slot = ctx.slots[entry.slot];
     const modelId = entry.modelId?.trim() || slot?.modelId || '';
-    const source = entry.slot === 'local' ? 'On this Mac' : 'Cloud';
+    const source = entry.slot === 'local' ? `On ${THIS_HOST}` : 'Cloud';
     return {
       entry,
       label: formatInferenceChipTitle(entry.slot, modelId),

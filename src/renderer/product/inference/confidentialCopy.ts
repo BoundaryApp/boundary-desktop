@@ -1,5 +1,7 @@
-import type { CanonicalModel, PoolMoveReason, Precision, TrustLevel } from '../../../shared/types/confidential';
+import { meetsLevel, type CanonicalModel, type LevelCapReason, type PoolMoveReason, type Precision, type TrustLevel } from '../../../shared/types/confidential';
 import type { ConfidentialProviderView, PoolExclusion } from '../../../shared/types/confidentialState';
+import { APP_NAME } from '../../../shared/buildIdentity';
+import { THIS_HOST, YOUR_HOST, YOUR_HOST_TITLE } from '../thisHost';
 
 /**
  * Words the confidential pool screens share (ADR 0047, confidential inference spec), taken from
@@ -26,17 +28,17 @@ const levels: Record<TrustLevel, LevelCopy> = {
   A: {
     name: 'Checked hardware and code',
     short: 'Hardware and code checked',
-    text: 'Your Mac checks the sealed hardware and the exact build running inside it against published source.',
+    text: `${YOUR_HOST_TITLE} checks the sealed hardware and the exact build running inside it against published source.`,
   },
   B: {
     name: 'Checked hardware',
     short: 'Hardware checked',
-    text: 'Your Mac checks the sealed hardware, but can’t yet check which build runs inside it. You trust the provider to run what it says.',
+    text: `${YOUR_HOST_TITLE} checks the sealed hardware, but can’t yet check which build runs inside it. You trust the provider to run what it says.`,
   },
   C: {
     name: 'Not fully checked',
     short: 'Not fully checked',
-    text: 'Your Mac can’t check the whole path: a gateway decrypts and forwards your request to another provider, or the provider’s hardware check can’t be enforced on every request.',
+    text: `${YOUR_HOST_TITLE} can’t check the whole path: a gateway decrypts and forwards your request to another provider, or the provider’s hardware check can’t be enforced on every request.`,
   },
 };
 
@@ -53,6 +55,8 @@ export function exclusionText(reason: PoolExclusion, ctx: ExclusionContext): str
   switch (reason) {
     case 'not-added':
       return 'Not added. Pools only use providers you add.';
+    case 'excluded':
+      return 'Excluded for this model.';
     case 'below-level':
       return `Level ${ctx.level} is below your minimum, ${ctx.floor}.`;
     case 'precision':
@@ -62,7 +66,7 @@ export function exclusionText(reason: PoolExclusion, ctx: ExclusionContext): str
     case 'precision-unstated':
       return 'Doesn’t state its precision, and your pool only takes stated ones.';
     case 'no-price':
-      return 'Boundary has no price for it, so the pool can’t rank it.';
+      return `${APP_NAME} has no price for it, so the pool can’t rank it.`;
     case 'no-tools':
       return 'A test tool call didn’t come back, so it can’t serve chats that use tools.';
     case 'context':
@@ -70,7 +74,7 @@ export function exclusionText(reason: PoolExclusion, ctx: ExclusionContext): str
     case 'input-types':
       return 'It doesn’t take every kind of input this model does.';
     case 'key-unavailable':
-      return 'Boundary can’t read the key you stored for it. Remove it and add it again with its key.';
+      return `${APP_NAME} can’t read the key you stored for it. Remove it and add it again with its key.`;
     case 'no-balance':
       return 'Its balance is empty. It refuses requests until you top up.';
     case 'rate-limited':
@@ -93,13 +97,14 @@ interface ProblemCopy {
   text: string;
 }
 
-function problem(kind: ProviderProblem, name: string, rateLimitedUntil: number | null): ProblemCopy {
+/** `unpinned` is `live.unpinned`: the check failed on a release whose hardware settings aren't reviewed yet. */
+function problem(kind: ProviderProblem, name: string, rateLimitedUntil: number | null, unpinned = false): ProblemCopy {
   switch (kind) {
     case 'key-unavailable':
       return {
         label: 'Key unreadable',
         tone: 'bad',
-        text: `Boundary can’t read the key it stored for ${name}, so pools skip it. Remove ${name} and add it again with its key.`,
+        text: `${APP_NAME} can’t read the key it stored for ${name}, so pools skip it. Remove ${name} and add it again with its key.`,
       };
     case 'rate-limited': {
       const until = rateLimitedUntil
@@ -114,6 +119,13 @@ function problem(kind: ProviderProblem, name: string, rateLimitedUntil: number |
         text: `Your ${name} balance is $0.00. ${name} refuses requests until you top up.`,
       };
     case 'attestation-failed':
+      if (unpinned) {
+        return {
+          label: 'Waiting for review',
+          tone: 'warn',
+          text: `${name} is running an update that changed its hardware settings. ${APP_NAME} won’t use it until the change is reviewed. It comes back by itself.`,
+        };
+      }
       return {
         label: 'Check failed',
         tone: 'bad',
@@ -168,7 +180,7 @@ function sees(name: string, billing: string): SeesLine[] {
     {
       look: 'warn',
       title: 'Bills you',
-      text: `${billing}, at ${name}. Boundary doesn’t bill you or see your payment details.`,
+      text: `${billing}, at ${name}. ${APP_NAME} doesn’t bill you or see your payment details.`,
     },
     {
       look: 'ok',
@@ -185,16 +197,61 @@ const movedReasons: Record<Exclude<PoolMoveReason, 'new-session'>, string> = {
   'bad-key': 'key refused',
   unreachable: 'not answering',
   'attestation-failed': 'hardware check failed',
+  'below-level': `running an update ${APP_NAME} hasn’t reviewed`,
   server: 'server error',
   'stopped-serving': 'no longer serves this model',
 };
+
+/**
+ * A provider's Settings row and details when its last check found it below its catalog level.
+ * `unreviewed-release` is the only reason a check gives.
+ */
+function levelCap(_reason: LevelCapReason, catalogLevel: TrustLevel): string {
+  return `Running an update ${APP_NAME} hasn’t reviewed yet. Hardware checked; the code inside isn’t. Back to level ${catalogLevel} once ${APP_NAME} reviews it.`;
+}
+
+/** A provider's Settings callout when its tool test failed (ADR 0047 §6). */
+function toolsFailed(name: string): string {
+  return `${name} failed its tool test, so pools skip it for agent chats. Every ${APP_NAME} chat uses tools, so it serves none of them until a test passes.`;
+}
+
+/** An added provider the provider list no longer has, on its Settings row and in its details. */
+const withdrawn = {
+  label: 'Withdrawn',
+  text: `No longer in ${APP_NAME}’s provider list, so no chat uses it.`,
+  keepsKey: `${APP_NAME} keeps your key until you remove it here.`,
+};
+
+/** A turn's level, and why a check found it below the provider's catalog level. */
+interface TurnLevel {
+  level: TrustLevel;
+  levelCapReason?: LevelCapReason;
+}
+
+/**
+ * The transcript mark where a provider's level changed between two of its turns in a chat; null
+ * when it didn't. A drop or return explained by a check's reason says so; any other change, such
+ * as a new provider list, only names the level.
+ */
+function levelChanged(name: string, turn: TurnLevel, previous: TurnLevel): string | null {
+  if (turn.level === previous.level) return null;
+  if (turn.levelCapReason === 'unreviewed-release') {
+    return `${name} dropped to level ${turn.level}: it’s running an update ${APP_NAME} hasn’t reviewed yet.`;
+  }
+  if (previous.levelCapReason && meetsLevel(turn.level, previous.level)) return `${name} is back to level ${turn.level}.`;
+  return `${name} is level ${turn.level} now.`;
+}
 
 export const CONFIDENTIAL_COPY = {
   levels,
   problem,
   sees,
+  levelCap,
+  levelChanged,
+  toolsFailed,
+  withdrawn,
   cardLead:
-    'Providers that run models in sealed hardware, so they can’t read your prompts. You bring an account at each. When a chat starts, Boundary sends it to the cheapest one that meets your settings and keeps it there.',
+    `Providers that run models in sealed hardware, so they can’t read your prompts. You bring an account at each. When a chat starts, ${APP_NAME} sends it to the cheapest one that meets your settings and keeps it there.`,
   tradeoff: {
     title: 'What each provider sees.',
     text: 'When you send, how long your messages are, and which model you use. Not what you wrote. Each provider you add is one more company that sees this.',
@@ -213,6 +270,9 @@ export const CONFIDENTIAL_COPY = {
     allowLevelB: 'Allow level B for this project',
     addLevelA: 'Add a level A provider',
     useLocal: 'Use Local for this chat',
+    /** After a provider's `below-level` sentence when it runs below its catalog level. */
+    levelCap: (_reason: LevelCapReason, name: string, level: TrustLevel): string =>
+      `${name} is running an update ${APP_NAME} hasn’t reviewed, so it’s level ${level} for now.`,
   },
   /** Who answered a chat: the chip and the line under each reply (spec decision 9). */
   servedBy: (model: string, provider: string): string => `${model} · ${provider}`,
@@ -223,7 +283,7 @@ export const CONFIDENTIAL_COPY = {
     'A turn is an estimate: 75,000 tokens in, 60% of them cached, and 2,500 out. A chat stays on its provider, so its cache isn’t lost; new chats go to whoever is first then.',
   spend: {
     title: 'Spend, last 30 days',
-    note: 'Boundary counts the tokens each reply reports and multiplies by the prices it knew then. Your providers’ invoices are what you pay; they may differ. Boundary keeps these counts on this Mac, without any chat content.',
+    note: `${APP_NAME} counts the tokens each reply reports and multiplies by the prices it knew then. Your providers’ invoices are what you pay; they may differ. ${APP_NAME} keeps these counts on ${THIS_HOST}, without any chat content.`,
     noCounts: (n: number): string =>
       n === 1
         ? '1 turn reported no token counts and isn’t in the estimate.'
@@ -238,8 +298,8 @@ export const CONFIDENTIAL_COPY = {
       {
         heading: null,
         paragraphs: [
-          'A confidential provider runs models inside sealed hardware: a processor and GPU that encrypt their memory and can prove to your Mac what they are. Your Mac encrypts each request so that only that hardware can open it. The provider’s staff, its cloud host and Boundary can’t read what you write or what the model replies.',
-          'A pool is one model served by every provider you’ve added that carries it. When a chat starts, Boundary sends it to the cheapest provider in the pool that meets your settings, and keeps the chat there.',
+          `A confidential provider runs models inside sealed hardware: a processor and GPU that encrypt their memory and can prove to ${YOUR_HOST} what they are. ${YOUR_HOST_TITLE} encrypts each request so that only that hardware can open it. The provider’s staff, its cloud host and ${APP_NAME} can’t read what you write or what the model replies.`,
+          `A pool is one model served by every provider you’ve added that carries it. When a chat starts, ${APP_NAME} sends it to the cheapest provider in the pool that meets your settings, and keeps the chat there.`,
         ],
       },
       {
@@ -252,13 +312,13 @@ export const CONFIDENTIAL_COPY = {
         heading: 'Trust levels',
         levels: true,
         paragraphs: [
-          'Boundary’s provider list sets each provider’s level and gives the reason, which you can read under the provider’s details. The list is signed; if a new list fails its check, Boundary keeps the last one that passed. By default chats use level B or better, and private projects use level A.',
+          `${APP_NAME}’s provider list sets each provider’s level and gives the reason, which you can read under the provider’s details. The list is signed; if a new list fails its check, ${APP_NAME} keeps the last one that passed. By default chats use level B or better, and private projects use level A.`,
         ],
       },
       {
         heading: 'Which provider answers',
         paragraphs: [
-          'The cheapest provider changes as prices change, so two chats with the same model can go to different providers. Each reply’s line under it names the provider that wrote it. Boundary compares cost for a whole turn, including cached input, because a chat that stays on one provider reuses its cache. A provider is skipped while it’s rate-limiting you or has no balance, if its hardware check fails, if it runs the model at a lower precision than you allow, if its context is too short for the chat, or, for chats that use tools, if its tool test failed. One that fails to answer is skipped for five minutes.',
+          `The cheapest provider changes as prices change, so two chats with the same model can go to different providers. Each reply’s line under it names the provider that wrote it. ${APP_NAME} compares cost for a whole turn, including cached input, because a chat that stays on one provider reuses its cache. A provider is skipped while it’s rate-limiting you or has no balance, if its hardware check fails, if it runs the model at a lower precision than you allow, if its context is too short for the chat, or, for chats that use tools, if its tool test failed. One that fails to answer is skipped for five minutes.`,
         ],
       },
       {
@@ -270,13 +330,13 @@ export const CONFIDENTIAL_COPY = {
       {
         heading: 'Accounts and billing',
         paragraphs: [
-          'You sign up and pay at each provider yourself, and each has its own balance to keep topped up. Boundary stores your keys on this Mac and doesn’t bill you. The spend Boundary shows is an estimate from the tokens each reply reports; your providers’ invoices are what you pay.',
+          `You sign up and pay at each provider yourself, and each has its own balance to keep topped up. ${APP_NAME} stores your keys on ${THIS_HOST} and doesn’t bill you. The spend ${APP_NAME} shows is an estimate from the tokens each reply reports; your providers’ invoices are what you pay.`,
         ],
       },
       {
-        heading: 'When Boundary is closed',
+        heading: `When ${APP_NAME} is closed`,
         paragraphs: [
-          'Confidential pools need Boundary running, because the encryption happens in the app. Scheduled jobs and messaging gateways that run while Boundary is closed can’t use them.',
+          `Confidential pools need ${APP_NAME} running, because the encryption happens in the app. Scheduled jobs and messaging gateways that run while ${APP_NAME} is closed can’t use them.`,
         ],
       },
     ] as Array<{ heading: string | null; paragraphs: string[]; levels?: true }>,

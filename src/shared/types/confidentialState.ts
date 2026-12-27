@@ -1,4 +1,4 @@
-import type { CanonicalModel, CatalogOffer, ModelPrice, PoolSettings, Precision, TrustLevel } from './confidential';
+import type { CanonicalModel, CatalogOffer, LevelCapReason, ModelPrice, PoolSettings, Precision, TrustLevel } from './confidential';
 import type { SecretPreview } from './secrets';
 
 /**
@@ -13,6 +13,11 @@ export interface ConfidentialLiveView {
   rateLimitedUntil: number | null;
   /** `unchecked` passes: the adapter checks at session start. */
   attestation: 'passed' | 'failed' | 'unchecked';
+  /**
+   * The last check failed because the provider runs a release whose hardware settings the catalog
+   * doesn't pin. Only with `attestation: 'failed'`; a check that can't run leaves it.
+   */
+  unpinned?: true;
   healthy: boolean;
   /** A send failed with a provider error; the provider counts as unhealthy until this time. */
   unhealthyUntil: number | null;
@@ -23,6 +28,13 @@ export interface ConfidentialLiveView {
   medianTtfbMs: number | null;
   /** Keyed by canonical model id. */
   livePrices: Record<string, ModelPrice>;
+  /**
+   * The level the last passing check found, when below the catalog's; null when the catalog level
+   * stands. A check that fails or can't run leaves it as it was.
+   */
+  levelCap: TrustLevel | null;
+  /** Why `levelCap` is set; null with it. */
+  levelCapReason: LevelCapReason | null;
 }
 
 /**
@@ -39,7 +51,10 @@ interface ConfidentialOfferView {
 export interface ConfidentialProviderView {
   id: string;
   name: string;
+  /** The level the provider runs at now: the catalog's, or lower when `live.levelCap` says so. */
   level: TrustLevel;
+  /** The catalog's level, which `levelReason` explains. */
+  catalogLevel: TrustLevel;
   levelReason: string;
   keyUrl: string;
   billing: string;
@@ -55,13 +70,27 @@ export interface ConfidentialProviderView {
   problem: 'key-unavailable' | 'rate-limited' | 'no-balance' | 'attestation-failed' | 'unhealthy' | null;
 }
 
+/**
+ * An added provider the catalog in use doesn't list. It serves no chat and isn't checked; Settings
+ * shows it so its key can be removed.
+ */
+export interface WithdrawnProviderView {
+  id: string;
+  /** From the bundled catalog, or the id when that doesn't list it either. */
+  name: string;
+  keyPreview: SecretPreview;
+}
+
 export type ConfidentialState =
   | { enabled: false }
   | {
       enabled: true;
       catalog: { available: boolean; publishedAt: string | null; stale: boolean; signatureFailed: boolean };
       models: CanonicalModel[];
+      /** Every provider the catalog lists, added or not. */
       providers: ConfidentialProviderView[];
+      /** Empty while there is no catalog. */
+      withdrawn: WithdrawnProviderView[];
       settings: PoolSettings;
     };
 
@@ -72,6 +101,8 @@ export type AddProviderResult = { added: boolean; checks: AddProviderCheck[] };
 /** Why a provider doesn't serve a pool; the first reason that applies, in this order. */
 export type PoolExclusion =
   | 'not-added'
+  /** Pool settings exclude it for this model (ADR 0083 decision 3). */
+  | 'excluded'
   | 'below-level'
   | 'precision'
   | 'precision-unstated'
@@ -118,6 +149,8 @@ export interface PoolStop {
     /** The offer's precision, for a `precision` reason's sentence. */
     precision: Precision | null;
     reason: PoolExclusion;
+    /** Why the provider runs below its catalog level now; null when it doesn't. */
+    levelCapReason: LevelCapReason | null;
   }>;
 }
 

@@ -5,6 +5,8 @@
  * devices, so readers check each value with `parseServiceOffer`.
  */
 
+import { isRecord } from './utils';
+
 /** The Circle record app that holds offers. */
 export const SERVICES_APP = 'services';
 
@@ -125,7 +127,7 @@ function headerNames(value: unknown): string[] | null {
  */
 export function parseServiceForward(value: unknown): ServiceForward | null {
   const forward = value as Partial<Record<keyof ServiceForward, unknown>> | null;
-  if (typeof forward !== 'object' || forward === null || Array.isArray(forward)) return null;
+  if (!isRecord(forward)) return null;
   const { methods, path, query, headers } = forward;
   if (!Array.isArray(methods) || !methods.includes('POST')) return null;
   if (!methods.every((method) => typeof method === 'string' && METHODS.includes(method))) return null;
@@ -169,7 +171,7 @@ const MAX_NAME = 100;
  */
 export function parseServiceOffer(value: unknown): ServiceOfferRecord | null {
   const offer = value as Partial<ServiceOfferRecord> | null;
-  if (typeof offer !== 'object' || offer === null || Array.isArray(offer)) return null;
+  if (!isRecord(offer)) return null;
   if (typeof offer.kind !== 'string' || !KIND_RE.test(offer.kind)) return null;
   if (typeof offer.name !== 'string') return null;
   const name = offer.name.trim();

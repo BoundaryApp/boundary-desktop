@@ -12,17 +12,13 @@ import { moveFlagsToEnv, type EnvMoveRecord } from './envFlagMove';
 
 export type BuiltinAddonId = 'n8n' | 'lightrag';
 
-export const BUILTIN_ADDON_IDS: readonly BuiltinAddonId[] = ['n8n', 'lightrag'];
+const BUILTIN_ADDON_IDS: readonly BuiltinAddonId[] = ['n8n', 'lightrag'];
 
 /** The manifest's `builtin.flag` (addons/n8n/addon.json, addons/lightrag/addon.json at v0.3.14). */
 const BUILTIN_FLAG: Record<BuiltinAddonId, string> = {
   n8n: 'AUTOMATION_ENABLED',
   lightrag: 'LIGHTRAG_MCP_ENABLED',
 };
-
-export function isBuiltinAddonId(id: unknown): id is BuiltinAddonId {
-  return id === 'n8n' || id === 'lightrag';
-}
 
 /** The stack tree has `addon.sh` and the add-on's manifest with a `builtin` block naming its flag. */
 export async function builtinAddonAvailable(files: StackFiles, id: BuiltinAddonId): Promise<boolean> {

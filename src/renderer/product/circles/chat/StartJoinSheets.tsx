@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { MAX_NAME_LENGTH } from '@boundary/circles/shared';
 import { Field } from '../../../components/ui/field';
 import { CircleFormSheet } from './CircleFormSheet';
 import { Input } from '../../../components/ui/input';
@@ -80,7 +81,7 @@ export const StartJoinSheets: React.FC<{
           <Input
             id="circle-my-name"
             value={myName}
-            maxLength={80}
+            maxLength={MAX_NAME_LENGTH}
             autoFocus
             onChange={(event) => setMyName(event.target.value)}
           />
@@ -91,7 +92,7 @@ export const StartJoinSheets: React.FC<{
           id="circle-start-join-input"
           className={starting ? undefined : 'font-mono'}
           value={value}
-          maxLength={starting ? 80 : undefined}
+          maxLength={starting ? MAX_NAME_LENGTH : undefined}
           autoFocus={!needsName}
           disabled={blocked}
           placeholder={starting ? 'e.g. Book club' : 'e.g. yrb7ei1ng…'}

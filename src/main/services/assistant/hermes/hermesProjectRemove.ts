@@ -31,6 +31,7 @@ import {
 import { splitColonPaths } from './projectSourcesModel';
 import { samePath } from '../../hostPaths';
 import { errorText } from '../../../../shared/utils/errorText';
+import { TRASH } from '../../../thisHost';
 
 /** Removing a project (ADR 0067). */
 
@@ -195,7 +196,7 @@ async function removeMadeProject(
       await deps.trash(project.hostPath);
     } catch (error) {
       return fail(
-        `${project.name} couldn’t be moved to the Trash: ${
+        `${project.name} couldn’t be moved to the ${TRASH}: ${
           errorText(error)
         }`
       );

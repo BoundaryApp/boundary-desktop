@@ -1,19 +1,23 @@
 import React, { useState } from 'react';
 import { inferenceSlotLabel } from '../../../shared/inferenceDisplay';
 import type { TrustLevel } from '../../../shared/types/confidential';
-import type { InferenceChainEntry, InferenceStack, InferenceStackEntry } from '../../../shared/types/inferenceChain';
+import type { InferenceChainEntry, InferenceChainStaleReason, InferenceStack, InferenceStackEntry } from '../../../shared/types/inferenceChain';
 import type { CirclesState } from '@boundary/circles/shared';
 import type { LlmSlotStatus } from '../../../shared/types/onboarding';
 import { formatTokenCount } from '../../../shared/utils/format';
-import { Sheet } from '../../components/ui/sheet';
-import { ProviderClaims } from '../circles';
-import { describeChainEntry, entryKey, skippedNote, type ChainContext, type ChainEntryView } from './entries';
+import { Avatar, ProviderClaims } from '../circles';
+import { ZoneRing } from '../chat/ZoneRing';
+import { zoneName } from '../chat/composerZones';
+import { describeChainEntry, entryKey, poolSkip, skippedNote, type ChainContext, type ChainEntryView, type PoolSkip } from './entries';
+import type { ModelRouteOption } from './models';
 import { PoolDetails } from './PoolDetails';
+import { describeStackRow, TURN_ESTIMATE_NOTE, type RoutePill, type StackRowView } from './stackRow';
 import { entryState, moveEntry, skipReason, type DryRunStep } from './stack';
 import { Button } from '../../components/ui/button';
 import { testSlot } from '../../onboarding/modelConnection';
 import './inference.css';
 import { errorText } from '../../../shared/utils/errorText';
+import { THIS_HOST_TITLE } from '../thisHost';
 
 /** Who stands behind an entry, for "Trust Maya" and the skip reasons. */
 function providerName(entry: InferenceChainEntry, circles: CirclesState): string {
@@ -34,9 +38,34 @@ function providerName(entry: InferenceChainEntry, circles: CirclesState): string
 export interface Rung {
   entry: InferenceChainEntry;
   view: ChainEntryView;
+  /** How the row reads: model name, route pill and cost (inference stack spec decision 2). */
+  row: StackRowView;
   state: InferenceStackEntry | null;
   slot: LlmSlotStatus | undefined;
   reason: string | null;
+  /** A pool held back only by one provider's failed tool test, which the user can run again. */
+  retest?: { providerId: string; name: string };
+}
+
+const entrySlot = (entry: InferenceChainEntry, ctx: ChainContext): LlmSlotStatus | undefined =>
+  entry.slot === 'peer' || entry.slot === 'confidential' ? undefined : ctx.slots[entry.slot];
+
+/**
+ * Why an entry with this stale reason (main's, or `staleReason`'s) is skipped now, or null. A pool
+ * says which provider holds it back when the renderer has the pools; with pools off it can't tell.
+ * 'left-circle' also covers Circles not running, as in `describeChainEntry`, so that is told apart here.
+ */
+export function entrySkip(
+  entry: InferenceChainEntry,
+  ctx: ChainContext,
+  stale: InferenceChainStaleReason | null
+): PoolSkip | null {
+  if (entry.slot === 'confidential' && stale === 'pool-no-provider' && ctx.pools) {
+    return poolSkip(entry.modelId?.trim() ?? '', ctx.pools);
+  }
+  if (stale === 'left-circle' && ctx.circles.status !== 'running') return { text: 'Circles aren’t connected' };
+  const text = skipReason(stale, entrySlot(entry, ctx), providerName(entry, ctx.circles));
+  return text ? { text } : null;
 }
 
 /** Each entry with its label, its state from `described`, and why it's skipped now. */
@@ -44,8 +73,16 @@ export function buildRungs(entries: InferenceChainEntry[], ctx: ChainContext, de
   return entries.map((entry, index) => {
     const view = describeChainEntry(entry, ctx, index === 0 ? 'first' : 'fallback');
     const state = entryState(described, entry);
-    const slot = entry.slot === 'peer' || entry.slot === 'confidential' ? undefined : ctx.slots[entry.slot];
-    return { entry, view, state, slot, reason: skipReason(state, slot, providerName(entry, ctx.circles)) };
+    const skip = entrySkip(entry, ctx, state?.stale ?? null);
+    return {
+      entry,
+      view,
+      row: describeStackRow(entry, ctx, state),
+      state,
+      slot: entrySlot(entry, ctx),
+      reason: skip?.text ?? null,
+      ...(skip?.retest ? { retest: skip.retest } : {}),
+    };
   });
 }
 
@@ -54,7 +91,7 @@ function rungFix(
   rung: Rung,
   circles: CirclesState,
   showSources: () => void
-): { label: string; run: () => void } | null {
+): { label: string; run: () => void | Promise<unknown> } | null {
   const { entry, state, slot } = rung;
   if (state?.stale === 'provider-untrusted' && entry.peer) {
     const identity = entry.peer.providerId;
@@ -64,10 +101,32 @@ function rungFix(
       run: () => void window.electronAPI.circles.setProviderSettings({ identity, ...settings, trusted: true }),
     };
   }
+  if (rung.retest) {
+    const { providerId, name } = rung.retest;
+    return {
+      label: `Test ${name} again`,
+      run: () => window.electronAPI.confidential.retestTools({ id: providerId }).catch((): undefined => undefined),
+    };
+  }
   if (entry.slot !== 'peer' && slot?.health === 'unauthorized') {
     return { label: 'Sign in again', run: showSources };
   }
   return null;
+}
+
+/**
+ * The route's pill (spec decisions 2 and 3): the zone ring, a member's avatar, and the route's
+ * name. The ring names its zone to screen readers; the tooltip says who could read it. Outside is
+ * drawn like any other zone, never as a warning.
+ */
+export function RoutePillView({ pill }: { pill: RoutePill }) {
+  return (
+    <span className="wb-inf-pill" title={`${zoneName(pill.zone)}. ${pill.reason}`}>
+      <ZoneRing zone={pill.zone} onThisMac={pill.onThisMac} size={12} />
+      {pill.member ? <Avatar name={pill.member.name} seed={pill.member.identity} /> : null}
+      <span className="wb-inf-pill-label">{pill.label}</span>
+    </span>
+  );
 }
 
 const OUTCOME_CLASS: Record<DryRunStep['outcome'], string> = {
@@ -97,6 +156,8 @@ export interface StackListProps {
   onSelect: (key: string) => void;
   onChange: (next: InferenceChainEntry[]) => void;
   onAdd: () => void;
+  /** False when the level draws its own Add model button, as Inference's toolbar does. */
+  addRow?: boolean;
   /** False while adding can't help, such as when the list's first entry can't be saved. */
   canAdd?: boolean;
   /** Where connecting and signing in happen for this level. */
@@ -125,6 +186,7 @@ export const StackList: React.FC<StackListProps> = ({
   onSelect,
   onChange,
   onAdd,
+  addRow = true,
   canAdd = true,
   showSources,
   refuses = () => null,
@@ -132,6 +194,8 @@ export const StackList: React.FC<StackListProps> = ({
   steps,
   afterRung,
 }) => {
+  // The rung whose fix is running; a tool test takes up to a minute.
+  const [fixing, setFixing] = useState<string | null>(null);
   const lastPrivate = rungs.reduce((at, rung, index) => (rung.state && !rung.state.privateCut ? index : at), -1);
   const showCut = (index: number) => privacyLine && index === lastPrivate && index < rungs.length - 1;
   /** Why a move is refused, or null when it's allowed or there's nowhere to move. */
@@ -163,30 +227,50 @@ export const StackList: React.FC<StackListProps> = ({
                 <button type="button" className="wb-inf-open" onClick={() => onSelect(key)}>
                   <span className="wb-inf-num">{index + 1}</span>
                   <span className="wb-inf-row-text">
-                    <b>{rung.view.label}</b>
-                    {/* A reason shown in the status beside it isn't repeated here; a fix button takes the status's place. */}
+                    <b>{rung.row.name}</b>
+                    {/* A reason shown under the pill isn't repeated here; with a fix, the line says why. */}
                     <span>
                       {step
                         ? stepLine(step)
-                        : rung.reason && !fix
-                          ? skippedNote(rung.view, index === 0 ? 'first' : 'fallback')
-                          : rung.view.detail}
+                        : rung.reason
+                          ? fix
+                            ? rung.view.detail
+                            : skippedNote(rung.view, index === 0 ? 'first' : 'fallback')
+                          : rung.row.meta}
                     </span>
                   </span>
                 </button>
+                <span className="wb-inf-route">
+                  <RoutePillView pill={rung.row.pill} />
+                  {fix ? null : rung.reason ? (
+                    <span className="wb-inf-cost is-warn">{rung.reason}</span>
+                  ) : rung.row.cost ? (
+                    <span className="wb-inf-cost" title={rung.entry.slot === 'local' ? undefined : TURN_ESTIMATE_NOTE}>
+                      {rung.row.cost}
+                    </span>
+                  ) : null}
+                </span>
                 {fix ? (
-                  <Button variant="secondary" block type="button" className="wb-inf-fix" onClick={fix.run}>
-                    {fix.label}
+                  <Button
+                    variant="secondary"
+                    block
+                    type="button"
+                    className="wb-inf-fix"
+                    disabled={fixing === key}
+                    onClick={() => {
+                      setFixing(key);
+                      void Promise.resolve(fix.run()).finally(() => setFixing(null));
+                    }}
+                  >
+                    {fixing === key && rung.retest ? 'Testing…' : fix.label}
                   </Button>
-                ) : (
-                  <span className={`wb-inf-status${rung.reason ? ' is-warn' : ' is-ok'}`}>{rung.reason ?? 'Ready'}</span>
-                )}
+                ) : null}
                 <span className="wb-inf-acts">
                   <Button
                     type="button"
                     variant="quiet"
                     size="icon-sm"
-                    aria-label={`Move ${rung.view.label} up`}
+                    aria-label={`Move ${rung.row.name} up`}
                     title={moveRefusal(index, -1) ?? undefined}
                     disabled={locked || !canMove(index, -1)}
                     onClick={() => onChange(moveEntry(list, index, -1))}
@@ -197,7 +281,7 @@ export const StackList: React.FC<StackListProps> = ({
                     type="button"
                     variant="quiet"
                     size="icon-sm"
-                    aria-label={`Move ${rung.view.label} down`}
+                    aria-label={`Move ${rung.row.name} down`}
                     title={moveRefusal(index, 1) ?? undefined}
                     disabled={locked || !canMove(index, 1)}
                     onClick={() => onChange(moveEntry(list, index, 1))}
@@ -212,9 +296,11 @@ export const StackList: React.FC<StackListProps> = ({
           );
         })}
       </ol>
-      <button type="button" className="wb-inf-add" disabled={locked || !canAdd} onClick={onAdd}>
-        <span className="wb-inf-num" aria-hidden="true">+</span>Add model
-      </button>
+      {addRow ? (
+        <button type="button" className="wb-inf-add" disabled={locked || !canAdd} onClick={onAdd}>
+          <span className="wb-inf-num" aria-hidden="true">+</span>Add model
+        </button>
+      ) : null}
       <div className="wb-inf-endcap">
         <span className="wb-inf-num" aria-hidden="true">
           –
@@ -230,9 +316,60 @@ export const StackList: React.FC<StackListProps> = ({
   );
 };
 
+/** A row's other routes and how the level swaps one in (inference stack spec decision 8). */
+export interface RouteSwitch {
+  /** The model's other routes, from `alsoAvailable`. */
+  routes: ModelRouteOption[];
+  /** Why the row can't change to a route here, from `switchRefusal`, or null. */
+  refusal: (route: ModelRouteOption) => string | null;
+  /** A save or switch is running: nothing changes. */
+  locked: boolean;
+  /** Replace the row's route with this one, in the same place. */
+  onSwitch: (entry: InferenceChainEntry) => void;
+}
+
+/**
+ * The same model through its other routes, each a pill with its cost of a turn. Choosing one
+ * replaces the row's route and keeps its place. A route that can't be chosen says why under it.
+ */
+function AlsoAvailable({ also }: { also: RouteSwitch }) {
+  if (also.routes.length === 0) return null;
+  return (
+    <>
+      <p className="wb-inf-kick">Also available</p>
+      <ul className="wb-inf-also" aria-label="Also available">
+        {also.routes.map((route) => {
+          const refusal = also.refusal(route);
+          const note = refusal ?? route.detail;
+          // A blocked member or a route that can't serve is a warning; the stack's own rules aren't.
+          const warn = route.blocked !== null || (refusal === null && route.detail !== null);
+          return (
+            <li key={route.key}>
+              <button
+                type="button"
+                className="wb-inf-also-route"
+                aria-label={`Switch to ${route.row.pill.label}`}
+                disabled={also.locked || refusal !== null}
+                onClick={() => also.onSwitch(route.entry)}
+              >
+                <RoutePillView pill={route.row.pill} />
+                <span className="wb-inf-cost" title={route.row.cost && route.kind !== 'local' ? TURN_ESTIMATE_NOTE : undefined}>
+                  {route.row.cost ?? 'No price known'}
+                </span>
+              </button>
+              {note ? <span className={`wb-inf-also-why${warn ? ' is-warn' : ''}`}>{note}</span> : null}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="wb-inf-note">Choose one to switch this row to it. The row keeps its place.</p>
+    </>
+  );
+}
+
 /**
  * The details of one entry (settings spec decision 9): beside the stack, or under it in a sheet.
- * A pool shows who serves it instead (confidential inference spec decision 4).
+ * A confidential model shows who serves it instead (inference stack spec decision 4).
  */
 export function EntryDetails({
   rung,
@@ -243,6 +380,7 @@ export function EntryDetails({
   showSources,
   privateProject = false,
   projectFloor,
+  also,
 }: {
   rung: Rung;
   circles: CirclesState;
@@ -254,17 +392,17 @@ export function EntryDetails({
   privateProject?: boolean;
   /** That project's own minimum level, when it allows lower than Pool settings' private one. */
   projectFloor?: TrustLevel;
+  /** The model's other routes under Also available; left out, the section isn't drawn. */
+  also?: RouteSwitch;
 }) {
-  const { entry, view, state, slot, reason } = rung;
+  const { entry, view, row, state, slot, reason } = rung;
   const [test, setTest] = useState<{ busy: boolean; result: string | null }>({ busy: false, result: null });
   const source =
     entry.slot === 'local'
-      ? 'This Mac'
-      : entry.slot === 'confidential'
-        ? 'Confidential pool'
-        : entry.slot !== 'peer'
-          ? `${inferenceSlotLabel(entry.slot)}, in the cloud`
-          : view.source;
+      ? THIS_HOST_TITLE
+      : entry.slot !== 'peer' && entry.slot !== 'confidential'
+        ? `${inferenceSlotLabel(entry.slot)}, in the cloud`
+        : view.source;
   // Shared models and pools have no slot of their own to test.
   const slotEntry = entry.slot !== 'peer' && entry.slot !== 'confidential';
   const runTest = async () => {
@@ -278,7 +416,7 @@ export function EntryDetails({
   };
   const head = (
     <div className="wb-inf-side-head">
-      <h2>{view.label}</h2>
+      <h2>{row.name}</h2>
       <Button type="button" variant="quiet" size="icon-sm" aria-label="Close details" onClick={onClose}>
         ×
       </Button>
@@ -294,10 +432,20 @@ export function EntryDetails({
       <aside className="wb-inf-side" aria-label="Model details">
         {head}
         <dl className="wb-inf-kv">
+          <dt>Route</dt>
+          <dd>
+            <RoutePillView pill={row.pill} />
+          </dd>
           <dt>Status</dt>
           <dd>{reason ?? 'Ready'}</dd>
         </dl>
-        <PoolDetails modelId={entry.modelId?.trim() ?? ''} privateProject={privateProject} projectFloor={projectFloor} />
+        <PoolDetails
+          modelId={entry.modelId?.trim() ?? ''}
+          privateProject={privateProject}
+          projectFloor={projectFloor}
+          onShowConnections={showSources}
+        />
+        {also ? <AlsoAvailable also={also} /> : null}
         <div className="wb-inf-bar">{removeButton}</div>
       </aside>
     );
@@ -306,8 +454,14 @@ export function EntryDetails({
     <aside className="wb-inf-side" aria-label="Model details">
       {head}
       <dl className="wb-inf-kv">
+        <dt>Route</dt>
+        <dd>
+          <RoutePillView pill={row.pill} />
+        </dd>
         <dt>Source</dt>
         <dd>{source}</dd>
+        <dt>A turn</dt>
+        <dd>{row.cost ?? 'No price known'}</dd>
         <dt>Context</dt>
         <dd>{state?.contextLength ? formatTokenCount(state.contextLength) : 'Unknown'}</dd>
         <dt>Status</dt>
@@ -315,6 +469,7 @@ export function EntryDetails({
         <dt>Private projects</dt>
         <dd>{state?.private ? 'Can use it' : 'Never sent here'}</dd>
       </dl>
+      {also ? <AlsoAvailable also={also} /> : null}
       <div className="wb-inf-bar">
         {slotEntry ? (
           <Button variant="secondary" block type="button" disabled={test.busy || !slot?.configured} onClick={() => void runTest()}>
@@ -344,63 +499,5 @@ export function EntryDetails({
         </div>
       ) : null}
     </aside>
-  );
-}
-
-/** The models a level could add, each with an Add button. */
-export function AddModelList({
-  candidates,
-  onAdd,
-}: {
-  candidates: ChainEntryView[];
-  onAdd: (entry: InferenceChainEntry) => void;
-}) {
-  if (candidates.length === 0) {
-    return (
-      <p className="wb-sheet-help">
-        Every connected model is already in the stack. Connect another under Model sources, or use one a Circle shares.
-      </p>
-    );
-  }
-  return (
-    <ul className="wb-inf-rows" aria-label="Models you can add">
-      {candidates.map((view) => (
-        <li key={entryKey(view.entry)} className="wb-inf-row">
-          <span className="wb-inf-row-text">
-            <b>{view.label}</b>
-            <span>{view.detail}</span>
-          </span>
-          <Button variant="secondary" block type="button" onClick={() => onAdd(view.entry)}>
-            Add
-          </Button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-export function AddModelSheet({
-  candidates,
-  onAdd,
-  onClose,
-}: {
-  candidates: ChainEntryView[];
-  onAdd: (entry: InferenceChainEntry) => void;
-  onClose: () => void;
-}) {
-  return (
-    <Sheet
-      open
-      onClose={onClose}
-      titleId="inference-add"
-      title="Add a model"
-      actions={
-        <Button variant="secondary" block type="button" onClick={onClose}>
-          Close
-        </Button>
-      }
-    >
-      <AddModelList candidates={candidates} onAdd={onAdd} />
-    </Sheet>
   );
 }

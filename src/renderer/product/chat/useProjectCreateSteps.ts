@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  ProjectCreateOutcome,
+  ProjectCreateProgressEvent,
+  ProjectCreateRunning,
   ProjectCreateStep,
   ProjectCreateStepId,
   ProjectCreateStepStatus,
@@ -55,6 +58,8 @@ export function stepName(id: ProjectCreateStepId): string {
   }
 }
 
+export const WAITING_FOR_STACK = 'Waiting for the agent stack to start';
+
 export function stepDetail(id: ProjectCreateStepId, coding: boolean): string {
   switch (id) {
     case 'task':
@@ -91,6 +96,14 @@ export function stepRight(step: ProjectCreateStep): string {
 export interface ProjectCreateSteps {
   /** Null while no create is shown. */
   steps: ProjectCreateStep[] | null;
+  /** The create waits for the agent stack to start. */
+  waiting: boolean;
+  /** How the create ended, from main's last event; null while it runs. */
+  ended: ProjectCreateOutcome | null;
+  /** The progress key of the create being shown, or null. */
+  currentRunId: () => string | null;
+  /** Follows a create that was running before a relaunch, from its last event. */
+  adopt: (running: ProjectCreateRunning) => void;
   /** Shows the provisional steps and returns the run id to pass to main. */
   begin: (coding: boolean) => string;
   /** Marks the running step failed. */
@@ -102,22 +115,40 @@ export interface ProjectCreateSteps {
 /** The steps of the folder project being created, from main's `hermes-projects:create-progress`. */
 export function useProjectCreateSteps(): ProjectCreateSteps {
   const [steps, setSteps] = useState<ProjectCreateStep[] | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const [ended, setEnded] = useState<ProjectCreateOutcome | null>(null);
   const runRef = useRef<string | null>(null);
+
+  const apply = useCallback((event: ProjectCreateProgressEvent) => {
+    setSteps(event.steps);
+    setWaiting(Boolean(event.waiting) && !event.ended);
+    setEnded(event.ended ?? null);
+  }, []);
 
   useEffect(
     () =>
       window.electronAPI.projects.onCreateProgress((event) => {
-        if (event.runId === runRef.current) setSteps(event.steps);
+        if (event.runId === runRef.current) apply(event);
       }),
-    []
+    [apply]
   );
 
   const begin = useCallback((coding: boolean) => {
     const runId = crypto.randomUUID();
     runRef.current = runId;
     setSteps(provisionalSteps(coding));
+    setWaiting(false);
+    setEnded(null);
     return runId;
   }, []);
+
+  const adopt = useCallback(
+    (running: ProjectCreateRunning) => {
+      runRef.current = running.runId;
+      apply(running.event);
+    },
+    [apply]
+  );
 
   const fail = useCallback(() => {
     setSteps((current) => (current ? failRunningStep(current) : current));
@@ -126,7 +157,14 @@ export function useProjectCreateSteps(): ProjectCreateSteps {
   const clear = useCallback(() => {
     runRef.current = null;
     setSteps(null);
+    setWaiting(false);
+    setEnded(null);
   }, []);
 
-  return useMemo(() => ({ steps, begin, fail, clear }), [steps, begin, fail, clear]);
+  const currentRunId = useCallback(() => runRef.current, []);
+
+  return useMemo(
+    () => ({ steps, waiting, ended, adopt, currentRunId, begin, fail, clear }),
+    [steps, waiting, ended, adopt, currentRunId, begin, fail, clear]
+  );
 }

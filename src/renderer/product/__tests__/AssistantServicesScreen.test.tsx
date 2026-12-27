@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantUiServiceCard } from '../../../shared/types/assistantStack';
 import { stubElectronAPI } from '../../__tests__/electronApiFake';
+import { loadOn } from '../../__tests__/loadOn';
 import { AssistantServicesScreen } from '../AssistantServicesScreen';
 import { lightragListing, listing, localWorkspace, n8nListing, stubAddons } from '../addons/__tests__/addonFixtures';
 import { buildAssistantUiServiceCards } from '../../../shared/assistantUiServices';
@@ -129,6 +130,16 @@ describe('Services: Calendar', () => {
     expect(calendarsApi.macStatus).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['mac', 'Your agents’ calendars, through CalDAV and this Mac’s calendars.'],
+    ['windows', 'Your agents’ calendars, through CalDAV.'],
+  ] as const)('says where calendars come from on %s', async (os, hint) => {
+    stubCalendars();
+    const { AssistantServicesScreen: Screen } = await loadOn(os, () => import('../AssistantServicesScreen'));
+    render(<Screen />);
+    expect((await tile('Calendar')).title).toBe(hint);
+  });
+
   it('lists the Mac calendars and helper status in the Calendar menu', async () => {
     const mac = {
       slug: 'mac',
@@ -161,6 +172,26 @@ describe('Services: Calendar', () => {
     expect(menu.getByText('Calendar helper stopped')).toBeTruthy();
     // Without a list, the line counts the ticked calendars.
     expect(menu.getByText('This Mac · 2 calendars')).toBeTruthy();
+  });
+
+  it('reads a rejected Mac account as Access off before the helper answers, as the card does', async () => {
+    stubCalendars([{ ...account('rejected'), slug: 'mac', name: 'This Mac', provider: 'mac', allowedCalendarIds: [] }]);
+    calendarsApi.macStatus.mockReturnValue(new Promise(() => undefined));
+    render(<AssistantServicesScreen />);
+    const calendar = await tile('Calendar');
+    expect(calendar.textContent).toContain('Access off');
+    expect(calendar.textContent).not.toContain('Sign-in failed');
+  });
+
+  it('shows the worst account’s word: unreachable over connected, failed over unreachable', async () => {
+    stubCalendars([account('ok'), { ...account('unreachable'), slug: 'work' }]);
+    render(<AssistantServicesScreen />);
+    expect((await tile('Calendar')).textContent).toContain('Unreachable');
+    cleanup();
+
+    stubCalendars([{ ...account('unreachable'), slug: 'work' }, account('rejected')]);
+    render(<AssistantServicesScreen />);
+    expect((await tile('Calendar')).textContent).toContain('Sign-in failed');
   });
 });
 

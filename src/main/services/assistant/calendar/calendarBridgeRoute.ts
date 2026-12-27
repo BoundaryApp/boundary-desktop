@@ -2,6 +2,8 @@ import { persistDebugLog } from '../../../persistDebugLog';
 import { registerCalendarRoute } from '../../hostBridge/hostBridgeService';
 import type { ToolCallResult } from '../../hostBridge/mcpProtocol';
 import type { HostToolDefinition } from '../../hostBridge/toolCatalog';
+import { accessFor } from './accessFor';
+import { macCalendarsSupported } from './calendarModel';
 import { getMacCalendarAccount } from './calendarStore';
 import { getMacCalendarHelper } from './macCalendarHelper';
 import { callMacCalendarTool, listMacCalendarTools, MAC_CHANGE_TOOLS, MAC_READ_TOOLS } from './macCalendarTools';
@@ -35,11 +37,11 @@ async function answerCalendarCall(agent: string, name: string, args: Record<stri
   }
 }
 
-/** The tools an agent sees on `/calendar`. An unreadable account lists none rather than leaving the bridge waiting. */
+/** The tools an agent sees on `/calendar`: none off macOS. An unreadable account lists none rather than leaving the bridge waiting. */
 function calendarToolsFor(agent: string): HostToolDefinition[] {
+  if (!macCalendarsSupported()) return [];
   try {
-    const access = getMacCalendarAccount()?.access;
-    return listMacCalendarTools(access && Object.hasOwn(access, agent) ? access[agent] : 'off');
+    return listMacCalendarTools(accessFor(getMacCalendarAccount()?.access, agent));
   } catch (err) {
     persistDebugLog('calendars', 'calendar tool list failed', { agent, error: errorName(err) });
     return [];

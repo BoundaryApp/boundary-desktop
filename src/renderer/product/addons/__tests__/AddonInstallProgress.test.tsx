@@ -1,10 +1,11 @@
+import '../../../__tests__/asMac';
 import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AddonInstallProgress } from '../AddonInstallProgress';
 import type { AddonInstallSnapshot, AddonStep, AddonStepId } from '../../../../shared/types/addons';
 import { addonPill } from '../addonCopy';
-import { codingTask, hostedWorkspace, listing, snapshot, stubAddons } from './addonFixtures';
+import { codingTask, hostedWorkspace, listing, snapshot, stubAddons, vikunjaListing } from './addonFixtures';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -78,6 +79,16 @@ describe('AddonInstallProgress', () => {
     render(<AddonInstallProgress id="twenty" onDone={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     expect(addons.install).toHaveBeenCalledWith('twenty');
+  });
+
+  it('a failure Try again can’t redo offers no Try again', async () => {
+    const failed = snapshot('setup', 'error', {
+      error: { step: 'setup', message: 'Boundary closed before budget-home was connected. Connect it from Budgets.', logTail: [], retry: false },
+    });
+    stubAddons([listing()], { current: failed });
+    render(<AddonInstallProgress id="twenty" onDone={() => undefined} />);
+    expect(await screen.findByRole('button', { name: 'Undo install' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it('says you can leave while steps run, but not while the restart step waits', async () => {
@@ -387,6 +398,23 @@ describe('AddonInstallProgress', () => {
       expect(screen.getByText(/Freed about 2\.2 GB of engine memory\./)).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Back to Twenty CRM' }));
       expect(onDone).toHaveBeenCalled();
+    });
+
+    it('names no Twenty workspace when another add-on is removed', async () => {
+      const done: AddonInstallSnapshot = {
+        id: 'vikunja',
+        kind: 'remove',
+        steps: [
+          { id: 'stop', status: 'done' },
+          { id: 'delete-data', status: 'done' },
+        ],
+        done: true,
+      };
+      stubAddons([vikunjaListing()], { current: done, workspaces: [hostedWorkspace('work')] });
+      render(<AddonInstallProgress id="vikunja" onDone={() => undefined} />);
+      expect(await screen.findByText('Todo lists is removed from this Mac')).toBeTruthy();
+      expect(await screen.findByText('Its data is deleted.')).toBeTruthy();
+      expect(screen.queryByText(/still use/)).toBeNull();
     });
 
     it('names the images another container kept, with no size', async () => {

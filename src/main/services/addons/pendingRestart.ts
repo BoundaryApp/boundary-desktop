@@ -6,7 +6,7 @@ type Listener = (list: string[]) => void;
 const listeners = new Set<Listener>();
 
 /**
- * Add-on changes (Twenty, Todo lists, Actual, Circles) that take effect at the next assistant
+ * Add-on changes (Twenty and Todo lists) that take effect at the next assistant
  * restart, for the active stack root.
  */
 export function pendingChanges(): string[] {

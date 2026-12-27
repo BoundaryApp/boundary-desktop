@@ -105,10 +105,10 @@ import {
   __test,
   applyHostBridgeBrowserToHermes,
   applyLlmConnectionToHermes,
-  setAssistantStackLifecycleCallback,
   settleHermesApply,
   setUpNewHermesProfile,
 } from '../AssistantStackService';
+import { onAssistantStackLifecycle } from '../stackLifecycle';
 import { createLifecycleSnapshot } from '../../../../shared/assistantStackLifecycle';
 import { __resetLlmProxyKeeperForTests } from '../llmProxyKeyKeeper';
 import { clearLastAppliedLlm } from '../AssistantStackStore';
@@ -718,15 +718,16 @@ describe('cancelling an apply', () => {
 
 describe('lifecycle during an apply', () => {
   const phases: string[] = [];
+  let unsubscribe: () => void;
 
   beforeEach(() => {
     phases.length = 0;
     __test.setLifecycleSnapshot(createLifecycleSnapshot('ready', { stage: 'ready' }));
-    setAssistantStackLifecycleCallback((snapshot) => phases.push(snapshot.phase));
+    unsubscribe = onAssistantStackLifecycle((snapshot) => phases.push(snapshot.phase));
   });
 
   afterEach(() => {
-    setAssistantStackLifecycleCallback(null);
+    unsubscribe();
   });
 
   // Progress messages may still change; the phase is what brings up the start-up screen.

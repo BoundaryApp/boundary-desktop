@@ -2,10 +2,10 @@ import { safeStorage } from 'electron';
 import Store from 'electron-store';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  appChoiceStorage,
   classifyInferenceSlot,
   clearLlmSlot,
   clearOpenAiConfig,
-  ensureV2Document,
   getLlmConnection,
   getOpenAiOnboardingStatus,
   getSlotApiKey,
@@ -17,10 +17,17 @@ import {
   storedMaterialFor,
   saveLocalLlmEndpoint,
   saveOAuthCredentials,
+  slotHasStoredKey,
+  storedChainSlots,
   updateLlmModel,
   writeV1DocumentForTesting,
 } from '../onboarding/OpenAiOnboardingStore';
-import { getAppDefaultSlot } from '../inference/appInferenceChoice';
+import {
+  getAppDefaultSlot,
+  getAppFallbacks,
+  getAppSharedModel,
+  readAppInferenceChoice,
+} from '../inference/appInferenceChoice';
 import {
   LOCAL_LLM_CAPABILITIES,
   MANUAL_LLM_CAPABILITIES,
@@ -32,6 +39,15 @@ const onboardingStoreOptions = vi
   .mocked(Store)
   .mock.calls.map(([options]) => options)
   .find((options) => options?.name === 'openai-onboarding');
+
+/** The store instance the module writes through, taken at the same time. */
+const onboardingStoreIndex = vi
+  .mocked(Store)
+  .mock.calls.findIndex(([options]) => options?.name === 'openai-onboarding');
+const onboardingStore = vi.mocked(Store).mock.results[onboardingStoreIndex]?.value as {
+  set: (key: string, value: unknown) => void;
+  delete: (key: string) => void;
+};
 
 describe('OpenAiOnboardingStore', () => {
   beforeEach(async () => {
@@ -117,7 +133,6 @@ describe('OpenAiOnboardingStore', () => {
       capabilities: OAUTH_LLM_CAPABILITIES,
     });
 
-    ensureV2Document();
     const status = await getOpenAiOnboardingStatus();
     expect(status.appDefault).toBe('local');
     expect(status.slots.local?.modelId).toBe('qwen3:14b');
@@ -337,7 +352,7 @@ describe('OpenAiOnboardingStore', () => {
       provider: 'ollama',
       authScheme: 'bearer',
     });
-    ensureV2Document();
+    await getOpenAiOnboardingStatus();
 
     // conf fills the store's defaults in on every write; opening the store again with the same
     // defaults makes the mock do the same.
@@ -483,6 +498,78 @@ describe('catalog provider slots (ADR 0074)', () => {
     expect(Buffer.from(stored, 'base64').toString('utf-8')).toBe('rotated:hf-secret-token');
   });
 
+  it('decrypts each stored key once and checks encryption once per status read', async () => {
+    await saveHuggingFace();
+    await saveOpenRouter();
+    await saveInfrastructure();
+    const decrypt = vi.spyOn(safeStorage, 'decryptStringAsync');
+    const available = vi.spyOn(safeStorage, 'isAsyncEncryptionAvailable');
+
+    const status = await getOpenAiOnboardingStatus();
+
+    expect(decrypt).toHaveBeenCalledTimes(3);
+    expect(available).toHaveBeenCalledTimes(1);
+    expect(status.configured).toBe(true);
+    expect(status.appDefault).toBe(HF);
+    expect(Object.keys(status.slots).sort()).toEqual([HF, 'infrastructure', 'openrouter'].sort());
+    for (const slot of [HF, 'infrastructure', 'openrouter'] as const) {
+      expect(status.slots[slot]?.configured).toBe(true);
+      expect(status.slots[slot]?.apiKey?.configured).toBe(true);
+    }
+  });
+
+  it('reports a slot unconfigured when its key no longer decrypts or it has no model', async () => {
+    await saveHuggingFace();
+    await saveOAuthCredentials({
+      providerId: 'openrouter',
+      providerDisplayName: 'OpenRouter',
+      endpointUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'sk-or-no-model',
+      authScheme: 'bearer',
+      capabilities: OAUTH_LLM_CAPABILITIES,
+    });
+    await saveInfrastructure();
+    const hfCiphertext = rawStore().get('slots')[HF].encryptedApiKey;
+    const decrypt = safeStorage.decryptStringAsync.bind(safeStorage);
+    vi.spyOn(safeStorage, 'decryptStringAsync').mockImplementation(async (buf: Buffer) => {
+      if (buf.toString('base64') === hfCiphertext) throw new Error('keychain reset');
+      return decrypt(buf);
+    });
+
+    const status = await getOpenAiOnboardingStatus();
+
+    expect(status.appDefault).toBe(HF);
+    expect(status.configured).toBe(false);
+    expect(status.slots[HF]).toMatchObject({ configured: false, apiKey: { configured: false } });
+    expect(status.slots.openrouter).toMatchObject({ configured: false, apiKey: { configured: true } });
+    expect(status.slots.openrouter?.modelId).toBeUndefined();
+    expect(status.slots.infrastructure).toMatchObject({ configured: true, apiKey: { configured: true } });
+
+    const chain = storedChainSlots();
+    expect(await chain.configured(HF)).toBe(false);
+    expect(await chain.configured('openrouter')).toBe(false);
+    expect(await chain.configured('infrastructure')).toBe(true);
+
+    const cleared = await clearLlmSlot(HF);
+    expect(cleared.status?.appDefault).toBe('infrastructure');
+  });
+
+  it('reports no slot configured while OS encryption is unavailable', async () => {
+    await saveHuggingFace();
+    await saveInfrastructure();
+    vi.spyOn(safeStorage, 'isAsyncEncryptionAvailable').mockResolvedValue(false);
+    const decrypt = vi.spyOn(safeStorage, 'decryptStringAsync');
+
+    const status = await getOpenAiOnboardingStatus();
+
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(status.encryptionAvailable).toBe(false);
+    expect(status.configured).toBe(false);
+    expect(status.slots[HF]).toMatchObject({ configured: false, apiKey: { configured: false } });
+    expect(status.slots.infrastructure).toMatchObject({ configured: false, apiKey: { configured: false } });
+    expect(await getSlotConnectionMaterial('infrastructure')).toBeNull();
+  });
+
   it('makes the first saved slot the app default unless makeDefault is false', async () => {
     await saveHuggingFace(false);
     expect(getAppDefaultSlot()).toBeNull();
@@ -543,5 +630,84 @@ describe('catalog provider slots (ADR 0074)', () => {
 
     expect(raw.get('slots')['provider:gone']).toBeDefined();
     expect(await storedApiKeys()).toContain('hf-secret-token');
+  });
+});
+
+describe('v1 migration on every read path', () => {
+  const v1 = {
+    endpointUrl: 'http://127.0.0.1:11434/v1',
+    modelId: 'qwen3:14b',
+    provider: 'ollama',
+    authScheme: 'bearer' as const,
+  };
+  const raw = () => new Store<Record<string, unknown>>(onboardingStoreOptions);
+
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    await clearOpenAiConfig();
+    const encryptedApiKey = (await safeStorage.encryptStringAsync('ollama')).toString('base64');
+    writeV1DocumentForTesting({ ...v1, encryptedApiKey });
+  });
+
+  const readers: Array<[string, () => unknown, (value: unknown) => void]> = [
+    ['getOpenAiOnboardingStatus', () => getOpenAiOnboardingStatus(), (status) =>
+      expect(status).toMatchObject({ appDefault: 'local', slots: { local: { modelId: v1.modelId } } })],
+    ['getSlotApiKey', () => getSlotApiKey('local'), (key) => expect(key).toBe('ollama')],
+    ['storedApiKeys', () => storedApiKeys(), (keys) => expect(keys).toEqual(['ollama'])],
+    ['getSlotConnectionMaterial', () => getSlotConnectionMaterial('local'), (material) =>
+      expect(material).toMatchObject({ endpointUrl: v1.endpointUrl, modelId: v1.modelId })],
+    ['storedMaterialFor', () => storedMaterialFor({ endpointUrl: v1.endpointUrl }), (material) =>
+      expect(material).toMatchObject({ apiKey: 'ollama' })],
+    ['getStoredLlmConnectionMaterial', () => getStoredLlmConnectionMaterial(), (material) =>
+      expect(material).toMatchObject({ endpointUrl: v1.endpointUrl })],
+    ['getSlotLlmConnection', () => getSlotLlmConnection('local'), (connection) =>
+      expect(connection).toMatchObject({ modelId: v1.modelId })],
+    ['getLlmConnection', () => getLlmConnection(), (connection) =>
+      expect(connection).toMatchObject({ modelId: v1.modelId })],
+    ['slotHasStoredKey', () => slotHasStoredKey('local'), (has) => expect(has).toBe(true)],
+    ['storedChainSlots', () => storedChainSlots().modelId('local'), (model) => expect(model).toBe(v1.modelId)],
+    ['getAppDefaultSlot', () => getAppDefaultSlot(), (slot) => expect(slot).toBe('local')],
+    ['readAppInferenceChoice', () => readAppInferenceChoice(), (choice) =>
+      expect(choice).toEqual({ appDefault: 'local', appDefaultModel: null, shared: null, fallbacks: [] })],
+    ['getAppSharedModel', () => getAppSharedModel(), (shared) => expect(shared).toBeNull()],
+    ['getAppFallbacks', () => getAppFallbacks(), (fallbacks) => expect(fallbacks).toEqual([])],
+    ['appChoiceStorage.appDefault', () => appChoiceStorage.appDefault(), (slot) => expect(slot).toBe('local')],
+    ['appChoiceStorage.shared', () => appChoiceStorage.shared(), (shared) => expect(shared).toBeNull()],
+    ['appChoiceStorage.fallbacks', () => appChoiceStorage.fallbacks(), (fallbacks) => expect(fallbacks).toEqual([])],
+  ];
+
+  it.each(readers)('%s reads the migrated document', async (_name, read, check) => {
+    check(await read());
+    expect(raw().get('schemaVersion')).toBe(2);
+    expect(raw().has('endpointUrl')).toBe(false);
+  });
+
+  it('applies a choice written before any read to the migrated document', async () => {
+    appChoiceStorage.setAppDefault(null);
+
+    const status = await getOpenAiOnboardingStatus();
+    expect(status.appDefault).toBeNull();
+    expect(status.slots.local?.modelId).toBe(v1.modelId);
+  });
+
+  it('does not bring the v1 connection back after clearing a v1 document', async () => {
+    await clearOpenAiConfig();
+
+    expect((await getOpenAiOnboardingStatus()).slots).toEqual({});
+    expect(raw().has('endpointUrl')).toBe(false);
+  });
+
+  it('writes nothing on reads once the document is v2', async () => {
+    await getOpenAiOnboardingStatus();
+    const set = vi.spyOn(onboardingStore, 'set');
+    const del = vi.spyOn(onboardingStore, 'delete');
+
+    await getOpenAiOnboardingStatus();
+    getAppDefaultSlot();
+    readAppInferenceChoice();
+    await getLlmConnection();
+
+    expect(set).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
   });
 });

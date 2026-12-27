@@ -17,7 +17,7 @@ import {
 import { __test } from '../AssistantStackService';
 import { buildEngineOverlayYaml } from '../engineOverlay';
 import { resolveHermesProjectsOverlayPath } from '../hermes/hermesProjectsOverlay';
-import { V0317_COMPOSE } from './engineOverlayFixture';
+import { SPLIT_BASE_COMPOSE, SPLIT_BITWARDEN_COMPOSE, V0317_COMPOSE } from './engineOverlayFixture';
 import { localStackEndpoints, localStackFiles } from '../../stackHost/localStackHost';
 
 const calDav = vi.hoisted(() => ({
@@ -167,6 +167,14 @@ describe('AssistantStackService helpers', () => {
       expect(fs.existsSync(overlay)).toBe(false);
     });
 
+    it("reads the files the stack's compose file includes", () => {
+      const { root, overlay } = setUp(SPLIT_BASE_COMPOSE);
+      fs.mkdirSync(path.join(root, 'addons', 'bitwarden'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'addons', 'bitwarden', 'compose.yml'), SPLIT_BITWARDEN_COMPOSE);
+      expect(__test.syncEngineOverlay('podman', root, overlay)).toBe(overlay);
+      expect(fs.readFileSync(overlay, 'utf8')).toBe(buildEngineOverlayYaml('podman', V0317_COMPOSE));
+    });
+
     it('writes nothing on Podman when the stack has no compose file', () => {
       const { root, overlay } = setUp(null);
       expect(__test.syncEngineOverlay('podman', root, overlay)).toBeNull();
@@ -295,16 +303,18 @@ describe('desiredHermesConfig and the Mac calendar entry', () => {
     expect(macUrl(writer)).toBeUndefined();
   });
 
-  it('gives agent profiles the stack skills folder and pins boundary-app on the default profile and agents', () => {
+  it('gives agent profiles the stack skills folder, and pins boundary-app and the Save tool on the default profile and agents', () => {
     const [main, researcher] = desired(47011);
     expect(main.listIncludes).toEqual([
       ['skills.external_dirs', '/opt/data/boundary-skills'],
       ['skills.auto_load', 'boundary-app'],
+      ['tools.tool_search.always_include', 'mcp__boundary__write_file'],
     ]);
     expect(researcher.listIncludes).toEqual([
       ['skills.external_dirs', '/opt/skills'],
       ['skills.external_dirs', '/opt/data/boundary-skills'],
       ['skills.auto_load', 'boundary-app'],
+      ['tools.tool_search.always_include', 'mcp__boundary__write_file'],
     ]);
   });
 

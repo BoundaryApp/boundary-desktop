@@ -20,6 +20,7 @@ import {
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import { localStackFiles } from '../../stackHost/localStackHost';
 import { fakeSecretClipboard } from './secretClipboardFake';
+import { THIS_HOST } from '../../../thisHost';
 
 // `addon.sh list --json` as the stack's main (c1bb98a) prints it: an array of listings
 // (scripts/lib/addon_store.py `listing`), with `web` from `web_view`: url
@@ -154,7 +155,7 @@ describe('webUrl', () => {
     });
     expect(
       await service(ok(listing({ web: { service: 'proxy', path: '/login-local', url: 'http://10.0.0.2:3456/login-local' } }))).webUrl()
-    ).toEqual({ error: expect.stringContaining('outside this Mac') });
+    ).toEqual({ error: expect.stringContaining(`outside ${THIS_HOST}`) });
   });
 });
 

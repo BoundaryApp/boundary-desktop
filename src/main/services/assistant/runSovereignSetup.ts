@@ -168,6 +168,10 @@ export function python3SetupError(
     return 'The agent stack’s setup needs Python 3.9 or newer. Install it from python.org or the ' +
       'Microsoft Store so that `python3` runs in Git Bash, then try again.';
   }
+  if (platform !== 'darwin') {
+    return 'The agent stack’s setup needs Python 3.9 or newer. Install python3 with your package ' +
+      'manager, then try again.';
+  }
   return 'The agent stack’s setup needs Python 3 on this Mac. Install Apple’s Command Line Tools ' +
     '(accept the macOS prompt, or run `xcode-select --install` in Terminal), then try again.';
 }

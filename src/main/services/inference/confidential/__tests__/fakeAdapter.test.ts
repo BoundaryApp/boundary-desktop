@@ -123,6 +123,8 @@ describe('createFakeAdapter', () => {
           unhealthyUntil: null,
           keyUnavailable: false,
           toolsWork: await fake.testToolCall(signal),
+          levelCap: null,
+          levelCapReason: null,
           medianTtfbMs: null,
           livePrices: listed.price ? { qwen: listed.price } : {},
         },
@@ -133,6 +135,16 @@ describe('createFakeAdapter', () => {
       now: Date.parse('2026-11-08T12:00:00Z'),
     });
     expect(ranking.serving.map((c) => c.providerId)).toEqual(['fake']);
+  });
+
+  it('reports a scripted level and refuses a chat below its minLevel', async () => {
+    const fake = createFakeAdapter('fake', script({ level: 'B' }));
+    expect(await fake.verifyAttestation(null, new AbortController().signal)).toEqual({ ok: true, level: 'B', levelReason: 'unreviewed-release' });
+    expect(await fake.chat(JSON.stringify({ messages: [] }), new AbortController().signal, { minLevel: 'A' })).toEqual({
+      ok: false,
+      failure: { kind: 'attestation-failed', detail: 'below-level', level: 'B', levelReason: 'unreviewed-release' },
+    });
+    expect((await fake.chat(JSON.stringify({ messages: [] }), new AbortController().signal, { minLevel: 'B' })).ok).toBe(true);
   });
 
   it('lists the six assumptions phase 6 checks', () => {

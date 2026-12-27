@@ -7,6 +7,7 @@ import { dockerService } from './services/dockerService';
 import { stopBundledMachineIfStarted } from './services/containerRuntime';
 import { closeDesktopAgentWindowsForGood } from './services/desktopAgent/desktopAgentWindows';
 import { stopHostBridge } from './services/hostBridge/hostBridgeService';
+import { suspendRunHosts } from './services/runs/runHosts';
 import { stopMacCalendarHelper } from './services/assistant/calendar/macCalendarHelper';
 import { withdrawHeldTurnsForQuit } from './services/assistant/hermes/workloadScheduler';
 import { announceAssistantStackStopping, stopAssistantStack, stopStackLink } from './services/assistant/AssistantStackService';
@@ -14,6 +15,7 @@ import { stopCirclesNetworkSpike, stopCircles, getUsedServices } from '@boundary
 import { stopInferenceRouter } from './services/inference/inferenceRouterService';
 import { quitAndInstallUpdate } from './services/updates/ipcHandlers';
 import { getMainWindow } from './services/windows';
+import { isQuitting, quitWarnings, setQuitting, setQuitWarnings } from './quitState';
 
 const log = createFileLogger(import.meta.url);
 
@@ -29,9 +31,6 @@ const ERRORS_LOGGED_AFTER_FATAL = 10;
 /** How long the renderer gets to paint the quit screen before teardown starts. */
 const QUIT_SCREEN_PAINT_MS = 150;
 
-/** Set by the first `before-quit` (or an update install); the second pass must not preventDefault. */
-let quitting = false;
-
 /** Set once the stack has stopped for an update, so the window may close. */
 let installingUpdate = false;
 
@@ -40,7 +39,6 @@ let quitTeardown: Promise<Record<string, number>> | null = null;
 /** The first quit step. index.ts sets it once the config store exists. */
 let saveDisplay: () => unknown = () => undefined;
 
-export const isQuitting = (): boolean => quitting;
 export const isInstallingUpdate = (): boolean => installingUpdate;
 
 /**
@@ -51,13 +49,14 @@ export function runQuitTeardown(): Promise<Record<string, number>> {
   quitTeardown ??= (async () => {
     // Milliseconds per quit step, logged on exit so a slow quit names its step.
     const stepMs: Record<string, number> = {};
+    const logFailed = (step: string, error: unknown) => persistDebugLog('startup', 'quit step failed', { step, ...serializeError(error) });
     // A failed step is logged and the next one still runs, so one throw can't leave the stack up.
     const timed = async (step: string, run: () => unknown) => {
       const startedAt = Date.now();
       try {
         await run();
       } catch (error) {
-        persistDebugLog('startup', 'quit step failed', { step, ...serializeError(error) });
+        logFailed(step, error);
       } finally {
         stepMs[step] = Date.now() - startedAt;
       }
@@ -70,6 +69,9 @@ export function runQuitTeardown(): Promise<Record<string, number>> {
     // Experiments may use Circles, so they stop before it.
     await timed('experiments', stopExperiments);
     await timed('circlesNetwork', stopCirclesNetworkSpike);
+    // Before the link and the stack stop, which end any run's step midway: the run then resumes on
+    // the next launch instead of recording that failure.
+    await timed('runHosts', () => suspendRunHosts((error) => logFailed('runHosts', error)));
     // Before the stack stops, so an install over a link ends with the link rather than after it.
     await timed('stackLink', stopStackLink);
     await timed('usedServices', () => getUsedServices().closeAll());
@@ -186,8 +188,9 @@ export function registerShutdownHooks(): void {
  * passes through.
  */
 export function stopStackThen(finish: () => void): void {
-  if (quitting) return;
-  quitting = true;
+  // The first `before-quit` (or an update install) sets it; the second pass must not preventDefault.
+  if (isQuitting()) return;
+  setQuitting();
   closeDesktopAgentWindowsForGood();
 
   // Show quit overlay before any teardown so progress events have a live window.
@@ -223,6 +226,7 @@ export function installUpdate(): void {
 export function registerQuitHandlers(options: { isDevelopment: boolean; saveDisplay: () => unknown }): void {
   const { isDevelopment } = options;
   saveDisplay = options.saveDisplay;
+  setQuitWarnings(experimentQuitWarnings);
 
   // Quit when all windows are closed, except on macOS, where the app and its menu bar stay
   // until Cmd+Q.
@@ -230,8 +234,8 @@ export function registerQuitHandlers(options: { isDevelopment: boolean; saveDisp
     persistDebugLog('startup', 'window-all-closed', {
       platform: process.platform,
       isDevelopment,
-      isElectronQuitAfterShutdown: quitting,
-      willQuit: process.platform !== 'darwin' || isDevelopment || quitting,
+      isElectronQuitAfterShutdown: isQuitting(),
+      willQuit: process.platform !== 'darwin' || isDevelopment || isQuitting(),
       windowCount: BrowserWindow.getAllWindows().length,
     });
     // In dev, quit on macOS too so electron-forge child exit releases the terminal.
@@ -239,7 +243,7 @@ export function registerQuitHandlers(options: { isDevelopment: boolean; saveDisp
     // windows and leaves a Dock zombie that the next `open` activates.
     // quitAndInstall quits by itself once the windows have closed.
     if (installingUpdate) return;
-    if (process.platform !== 'darwin' || isDevelopment || quitting) {
+    if (process.platform !== 'darwin' || isDevelopment || isQuitting()) {
       app.quit();
     }
   });
@@ -247,13 +251,13 @@ export function registerQuitHandlers(options: { isDevelopment: boolean; saveDisp
   app.on('before-quit', (e) => {
     const win = getMainWindow();
     persistDebugLog('startup', 'before-quit', {
-      isElectronQuitAfterShutdown: quitting,
+      isElectronQuitAfterShutdown: isQuitting(),
       hasMainWindow: Boolean(win),
     });
-    if (quitting) return;
+    if (isQuitting()) return;
     e.preventDefault();
     // With no call and no experiment warning the quit goes on in this tick; otherwise the dialog comes first.
-    const warnings = experimentQuitWarnings();
+    const warnings = quitWarnings();
     if (!isCallLive() && warnings.length === 0) {
       stopStackThen(() => app.exit(0));
       return;

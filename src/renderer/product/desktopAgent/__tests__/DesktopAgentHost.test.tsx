@@ -8,7 +8,7 @@ import { useOwnerDocument } from '../../../components/ui/ownerDocument';
 import { DesktopAgentHost } from '../DesktopAgentHost';
 import { adoptStyles } from '../childDocument';
 import { dispatchAppCommand, isMacPlatform } from '../../useAppShortcuts';
-import { resetDesktopPanelForTests, setDesktopPanelOpen, toggleDesktopPanel } from '../desktopPanel';
+import { desktopAgentDocuments, resetDesktopPanelForTests, setDesktopPanelOpen, toggleDesktopPanel } from '../desktopPanel';
 
 /** What window.open returned, by name, as separate windows and realms like Chromium's. */
 let opened: Record<string, HappyWindow>;
@@ -135,6 +135,25 @@ describe('DesktopAgentHost (ADR 0058, How it is built)', () => {
     });
     window.removeEventListener('boundary:command', listener);
     expect(heard).toEqual(['toggle-agent']);
+  });
+
+  it('gives each window’s document while it is open, and null once it is closed', async () => {
+    expect(desktopAgentDocuments()).toEqual({ button: null, panel: null });
+    const { unmount } = host();
+    await settle();
+    expect(desktopAgentDocuments().button).toBe(opened[DESKTOP_BUTTON_WINDOW].document);
+    expect(desktopAgentDocuments().panel).toBeNull();
+    act(() => setDesktopPanelOpen(true));
+    await settle();
+    const panel = opened[DESKTOP_PANEL_WINDOW];
+    expect(desktopAgentDocuments().panel).toBe(panel.document);
+    act(() => {
+      panel.dispatchEvent(new panel.Event('pagehide'));
+    });
+    await settle();
+    expect(desktopAgentDocuments().panel).toBeNull();
+    unmount();
+    expect(desktopAgentDocuments()).toEqual({ button: null, panel: null });
   });
 
   it('closes both windows when unmounted', async () => {

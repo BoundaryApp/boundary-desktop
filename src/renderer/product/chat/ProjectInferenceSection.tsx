@@ -1,6 +1,6 @@
 import { useCallback, useId, useState } from 'react';
 import { ChevronRightIcon } from 'lucide-react';
-import { formatInferenceChipTitle, isVisibleChatProvider } from '../../../shared/inferenceDisplay';
+import { isVisibleChatProvider } from '../../../shared/inferenceDisplay';
 import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import type { ProjectInferencePin } from '../../../shared/types/inference';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
@@ -11,6 +11,9 @@ import { ChoiceRow } from '../../components/ui/choice-row';
 import { Switch } from '../../components/ui/switch';
 import { useCirclesState } from '../circles';
 import { describeChainEntry, entryKey, type ChainContext } from '../inference/entries';
+import { describeStackRow } from '../inference/stackRow';
+import { useListedModels } from '../inference/useListedModels';
+import { ZoneRing } from './ZoneRing';
 import { LevelStackSheet } from '../inference/LevelStackSheet';
 import { poolContext, useConfidentialState, usePoolPrivacy } from '../inference/useConfidentialState';
 import { privateCutIndex, storedStack } from '../inference/stack';
@@ -78,13 +81,7 @@ export function ProjectInferenceSection({ project, connecting, patchInference }:
     poolFloor
   );
 
-  const appDefault = status?.appDefault ?? null;
-  const appSlot = appDefault ? status?.slots[appDefault] : undefined;
-  const appLabel = status?.appSharedModel
-    ? describeChainEntry(status.appSharedModel, { slots: status.slots, circles, pools: poolContext(confidential) }, 'first').label
-    : appDefault && appSlot?.configured && appSlot.modelId
-      ? formatInferenceChipTitle(appDefault, appSlot.modelId)
-      : 'No app default';
+  const listed = useListedModels(projectStack, status?.slots ?? {});
   const localSlot = status?.slots.local;
   const localReady = Boolean(localSlot?.configured && localSlot.modelId);
   const pinBusy = connecting || patching;
@@ -93,7 +90,12 @@ export function ProjectInferenceSection({ project, connecting, patchInference }:
     ...(pin?.allowConfidentialLevelB !== undefined ? { allowConfidentialLevelB: pin.allowConfidentialLevelB } : {}),
   };
   const levelBAllowed = privateOn && pin?.allowConfidentialLevelB === true && confidential?.enabled === true;
-  const stackCtx: ChainContext = { slots: status?.slots ?? {}, circles, pools: poolContext(confidential, undefined, poolPrivacy) };
+  const stackCtx: ChainContext = {
+    slots: status?.slots ?? {},
+    circles,
+    pools: poolContext(confidential, undefined, poolPrivacy, poolFloor),
+    listed,
+  };
   // A cut at the top leaves nothing to send to. Local, a shared model whose provider is marked
   // private and a pool a provider at the project's floor serves all count as private; one of
   // those that can't serve now says so on its own row, not here.
@@ -105,15 +107,20 @@ export function ProjectInferenceSection({ project, connecting, patchInference }:
     stackCtx.pools !== undefined &&
     !((firstEntry.modelId?.trim() ?? '') in poolPrivacy);
   const privateBlocked = cut === 0 && !firstPoolLoading;
-  const firstLabel = firstEntry ? describeChainEntry(firstEntry, stackCtx, 'first').label : appLabel;
+  // Each model as a stack row reads, name first with its route pill (inference stack spec decision 14).
   const stackRows = projectStack.map((entry, index) => {
     const view = describeChainEntry(entry, stackCtx, index === 0 ? 'first' : 'fallback');
+    const row = describeStackRow(entry, stackCtx, null);
     return {
       key: entryKey(entry),
-      label: view.label,
-      detail: cut >= 0 && index >= cut ? 'Not used: this project is private.' : view.detail,
+      name: row.name,
+      pill: row.pill,
+      detail:
+        cut >= 0 && index >= cut ? 'Not used: this project is private.' : view.skipped ? view.detail : (row.cost ?? row.meta),
     };
   });
+  const first = stackRows[0];
+  const firstLabel = first?.name ?? 'No model';
   // Saving gives the project its own stack. Main keeps its first entry as a provider pin, so a
   // shared model can only follow one (LevelStackSheet refuses that order before it gets here).
   const saveProjectStack = async (list: InferenceChainEntry[]): Promise<string | null> => {
@@ -141,8 +148,11 @@ export function ProjectInferenceSection({ project, connecting, patchInference }:
         <ChevronRightIcon aria-hidden="true" />
         <span>Inference</span>
         <span className="wb-inf-foot-value">
-          {firstLabel}
-          {privateOn ? ' · Private' : ''}
+          {first ? <ZoneRing zone={first.pill.zone} onThisMac={first.pill.onThisMac} size={12} /> : null}
+          <span>
+            {firstLabel}
+            {privateOn ? ' · Private' : ''}
+          </span>
         </span>
       </button>
       {expanded ? (
@@ -153,7 +163,7 @@ export function ProjectInferenceSection({ project, connecting, patchInference }:
           {stackRows.length ? (
             <StackOrder rows={stackRows} labelledBy="project-stack-order" className="wb-inf-rail-order" />
           ) : (
-            <p className="wb-inf-source wb-inf-rail-source">{appLabel}</p>
+            <p className="wb-inf-source wb-inf-rail-source">No model yet. Connect one in Inference.</p>
           )}
           <div className="wb-inf-rail-acts">
             <Button variant="secondary" size="sm" type="button" disabled={pinBusy || !status} onClick={() => setEditingStack(true)}>

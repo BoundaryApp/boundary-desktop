@@ -7,10 +7,10 @@ import { isFeatureFlagOn } from '../../featureFlags';
 import { handle, handleResult } from '../../ipc';
 import { createHermesChat } from '../assistant/hermes/hermesChatSessions';
 import { getHostBridgeBrowserSettings } from '../hostBridge/hostBridgeStore';
-import { getSignupRuns } from './signupRuns';
+import { getSignupRunHost } from './signupRunHost';
 
 /**
- * Opens a chat for signing up to a catalog provider and records the run so its key capture can
+ * Opens a chat for signing up to a catalog provider and starts the durable run so its key capture can
  * bind. `profile` is what the person entered on the sheet; it is checked here as well.
  */
 export async function startSignupRun(catalogId: unknown, profile?: unknown): Promise<StartSignupRunResult> {
@@ -31,22 +31,35 @@ export async function startSignupRun(catalogId: unknown, profile?: unknown): Pro
   if (!chat.success || !chat.thread) return { success: false, error: chat.error ?? 'Could not start a chat.' };
 
   // Hermes sends no chat id with a tool call, so the agent reports under this id instead.
-  const runId = randomBytes(16).toString('hex');
-  getSignupRuns().record({
-    runId,
-    sessionId: chat.thread.id,
+  const reportId = randomBytes(16).toString('hex');
+  const started = await getSignupRunHost().start({
     catalogId: entry.id,
-    startedAt: new Date().toISOString(),
+    reportId,
+    sessionId: chat.thread.id,
+    profile: checked.profile,
   });
+  // The chat stays, as it did when the run record couldn't be written.
+  if ('error' in started) return { success: false, error: started.error };
   return {
     success: true,
     threadId: chat.thread.id,
-    prompt: signupRecipe(entry, runId, checked.profile),
+    prompt: signupRecipe(entry, reportId, checked.profile),
   };
 }
 
 export function registerSignupHandlers(): void {
   handleResult('provider-signup:start', (_event, payload) => startSignupRun(payload?.catalogId, payload?.profile));
   // Listed whatever the flag says, so a run already recorded still shows.
-  handle('provider-signup:runs', () => getSignupRuns().latest());
+  handle('provider-signup:runs', () => getSignupRunHost().records());
+  // The card's first message went out in the chat, or the person pressed Send it.
+  handle('provider-signup:sent', (_event, payload) => {
+    if (typeof payload?.threadId === 'string') getSignupRunHost().sent(payload.threadId);
+  });
+  handleResult('provider-signup:resend', (_event, payload) => {
+    const catalogId = typeof payload?.catalogId === 'string' ? catalogEntry(payload.catalogId)?.id : undefined;
+    const resent = catalogId ? getSignupRunHost().resend(catalogId) : null;
+    return resent
+      ? { success: true, threadId: resent.threadId, prompt: resent.prompt }
+      : { success: false, error: 'This sign-up was already sent. Open its chat.' };
+  });
 }

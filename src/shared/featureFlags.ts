@@ -1,3 +1,6 @@
+import type { HostNoun } from './hostRunLabel';
+import { APP_NAME } from './buildIdentity';
+
 /**
  * Experimental features a build can let people switch on in Settings. Each is also an environment
  * variable: set to `1` it turns the feature on, set to anything else it turns it off, and either
@@ -24,7 +27,7 @@ export const FEATURE_FLAGS = [
     name: 'BOUNDARY_PROVIDER_SIGNUP',
     label: 'Agent sign-up for model providers',
     description:
-      'Adds Have the agent sign me up to catalog providers on the Inference screen. The agent creates the account and hands the key to Boundary.',
+      `Adds Have the agent sign me up to catalog providers on the Inference screen. The agent creates the account and hands the key to ${APP_NAME}.`,
     restart: false,
   },
   {
@@ -38,11 +41,16 @@ export const FEATURE_FLAGS = [
   {
     name: 'BOUNDARY_HOST_RUN',
     label: 'Agent commands on this computer',
-    description:
-      'Adds Commands on this Mac to Settings → Computer access, where you can let the agent run commands without asking. When a command changes files, the originals are kept for 7 days so you can undo it; changes that can’t be undone aren’t made. Network access and private folders such as mail and keychains stay blocked.',
+    description: (host: HostNoun) =>
+      `Adds Commands on ${host} to Settings → Computer access, where you can let the agent run commands without asking. When a command changes files, the originals are kept for 7 days so you can undo it; a card asks before a change that can’t be undone. Network access stays blocked, and so do private folders such as mail and keychains unless you choose Full access.`,
     restart: false,
   },
-] as const satisfies readonly FeatureFlagInfo[];
+] as const satisfies readonly FeatureFlagSource[];
+
+/** A flag as `FEATURE_FLAGS` holds it, whose description may name the computer the app runs on. */
+type FeatureFlagSource = Omit<FeatureFlagInfo, 'description'> & {
+  description: string | ((host: HostNoun) => string);
+};
 
 export interface FeatureFlagInfo {
   /** The environment variable, which is also the flag's id. */
@@ -58,6 +66,12 @@ export type FeatureFlagName = (typeof FEATURE_FLAGS)[number]['name'];
 
 export function isFeatureFlagName(value: unknown): value is FeatureFlagName {
   return typeof value === 'string' && FEATURE_FLAGS.some((flag) => flag.name === value);
+}
+
+/** `flag`'s description, with `host` naming the computer the app runs on. */
+export function flagDescription(flag: (typeof FEATURE_FLAGS)[number], host: HostNoun): string {
+  const description: FeatureFlagSource['description'] = flag.description;
+  return typeof description === 'function' ? description(host) : description;
 }
 
 /** One flag as Settings shows it. */

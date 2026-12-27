@@ -4,6 +4,7 @@ import type {
   HermesProjectFolderResult,
 } from '../../../shared/types/hermesProjectTypes';
 import { changedLabel, FolderIcon, ProjectFileRow } from './ProjectFileRow';
+import { FILE_MANAGER } from '../thisHost';
 
 /** Rows shown before **Show N more** (ADR 0078 §4). */
 export const FOLDER_ROWS_SHOWN = 40;
@@ -168,7 +169,7 @@ export function FolderBrowser({
       ) : null}
       {listing.state === 'ready' && listing.truncated && (showAll || entries.length <= FOLDER_ROWS_SHOWN) ? (
         <p className="wb-browse-note">
-          Only the first {entries.length} are listed. Open the folder in Finder to see the rest.
+          Only the first {entries.length} are listed. Open the folder in {FILE_MANAGER} to see the rest.
         </p>
       ) : null}
       {listing.state === 'ready' && (listing.hidden > 0 || includeHidden) ? (

@@ -43,8 +43,8 @@ function deferred<T>() {
 
 let current: InferenceProvidersStatus = onLocal;
 
-function mount() {
-  current = onLocal;
+function mount(initial: InferenceProvidersStatus = onLocal) {
+  current = initial;
   let push: (event: AppSwitchEvent) => void = () => undefined;
   const setAppDefault = deferred<object>();
   const setAppSharedModel = deferred<object>();
@@ -57,7 +57,7 @@ function mount() {
   };
   stubElectronAPI({
     onboarding: {
-      getStatus: vi.fn().mockResolvedValue(onLocal),
+      getStatus: vi.fn().mockResolvedValue(initial),
       describeAppStack: vi.fn().mockResolvedValue({ entries: [], noPrivate: false }),
       getAppSwitch: vi.fn().mockResolvedValue({ appSwitch: null }),
       onAppSwitch: vi.fn((listener: (event: AppSwitchEvent) => void) => {
@@ -99,14 +99,24 @@ afterEach(() => {
 });
 
 describe('changing the first model in Inference', () => {
+  it('moves a model of an account to the top with that model', async () => {
+    const named = { slot: 'openrouter' as const, modelId: 'qwen/qwen3-8b' };
+    const { setAppDefault } = mount({ ...onLocal, appFallbacks: [named] });
+    fireEvent.click(await moveUp(/Move qwen\/qwen3-8b up/));
+    await act(async () => {
+      setAppDefault.resolve({ success: true, status: { ...onLocal, appDefault: 'openrouter', appDefaultModel: 'qwen/qwen3-8b', appFallbacks: [{ slot: 'local' }] } });
+    });
+    expect(window.electronAPI.onboarding.setAppDefault).toHaveBeenCalledWith({ slot: 'openrouter', modelId: 'qwen/qwen3-8b' });
+  });
+
   it('draws the new first model at once and shows real stages under it', async () => {
     const { push, setAppDefault } = mount();
-    fireEvent.click(await moveUp(/Move OpenRouter.* up/));
-    expect(firstModel()).toMatch(/OpenRouter/);
+    fireEvent.click(await moveUp(/Move openai\/gpt-4o up/));
+    expect(firstModel()).toBe('openai/gpt-4o');
     const bar = screen.getByRole('progressbar', { name: 'Switching model' });
     expect(within(stack()).getAllByRole('listitem')[0].contains(bar)).toBe(true);
     expect(bar.getAttribute('aria-valuenow')).toBe('1');
-    expect((screen.getByRole('button', { name: /Move Local.* down/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /Move qwen3:14b down/ }) as HTMLButtonElement).disabled).toBe(true);
 
     push(stageEvent('restarting'));
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('3');
@@ -117,23 +127,23 @@ describe('changing the first model in Inference', () => {
     });
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(await screen.findByText('Saved. The assistant now starts with the first model.')).toBeTruthy();
-    expect(firstModel()).toMatch(/OpenRouter/);
+    expect(firstModel()).toBe('openai/gpt-4o');
   });
 
   it('Cancel draws the previous model first again before main has answered', async () => {
     const { push, setAppDefault, cancelAppSwitch, cancel } = mount();
-    fireEvent.click(await moveUp(/Move OpenRouter.* up/));
+    fireEvent.click(await moveUp(/Move openai\/gpt-4o up/));
     push(stageEvent('applying'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(cancel).toHaveBeenCalledOnce();
-    expect(firstModel()).toMatch(/Local/);
+    expect(firstModel()).toBe('qwen3:14b');
     expect(screen.getByRole('progressbar', { name: 'Going back to the previous model' })).toBeTruthy();
     expect(screen.getByText('Cancelled. Going back to this model…')).toBeTruthy();
 
     // A stage main sent before it heard the Cancel doesn't bring the target back.
     push(stageEvent('restarting'));
-    expect(firstModel()).toMatch(/Local/);
+    expect(firstModel()).toBe('qwen3:14b');
 
     await act(async () => {
       cancelAppSwitch.resolve({ success: true, status: onLocal });
@@ -142,12 +152,12 @@ describe('changing the first model in Inference', () => {
     expect(screen.queryByText(/Saved\./)).toBeNull();
     push({ appSwitch: null });
     expect(screen.queryByRole('progressbar')).toBeNull();
-    expect((screen.getByRole('button', { name: /Move Local.* down/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole('button', { name: /Move qwen3:14b down/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('says a restart under way finishes and runs again', async () => {
     const { push, cancelAppSwitch } = mount();
-    fireEvent.click(await moveUp(/Move OpenRouter.* up/));
+    fireEvent.click(await moveUp(/Move openai\/gpt-4o up/));
     push(stageEvent('starting'));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByText(/already restarting, so it finishes and then restarts once more/)).toBeTruthy();
@@ -156,38 +166,38 @@ describe('changing the first model in Inference', () => {
 
   it('shows a failure to go back', async () => {
     const { push } = mount();
-    await moveUp(/Move OpenRouter.* up/);
+    await moveUp(/Move openai\/gpt-4o up/);
     push({ appSwitch: null, error: 'The previous model is saved, but the assistant didn’t go back to it: down' });
     expect(screen.getByRole('alert').textContent).toMatch(/didn’t go back to it/);
   });
 
   it('works the same for a shared model', async () => {
     const { push, cancelAppSwitch } = mount();
-    fireEvent.click(await moveUp(/Move Bo's qwen3-8b up/));
+    fireEvent.click(await moveUp(/Move qwen3-8b up/));
     // The first move saves the fallbacks, and the move buttons stay disabled until it has. Under
     // load a second click sent straight away landed on a disabled button and did nothing.
     await screen.findByText('Saved. It applies to your next message.');
-    fireEvent.click(await moveUp(/Move Bo's qwen3-8b up/));
-    expect(firstModel()).toMatch(/Bo's qwen3-8b/);
+    fireEvent.click(await moveUp(/Move qwen3-8b up/));
+    expect(firstModel()).toBe('qwen3-8b');
     expect(within(stack()).getAllByRole('listitem')[0].querySelector('[role="progressbar"]')).toBeTruthy();
 
     push({ appSwitch: { target: sharedEntry, previous: { slot: 'local' }, phase: 'switching', stage: 'applying' } });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(firstModel()).toMatch(/Local/);
+    expect(firstModel()).toBe('qwen3:14b');
     await act(async () => cancelAppSwitch.resolve({ success: true, status: onLocal }));
   });
 
   it('goes back to a shared model on Cancel', async () => {
     const { push } = mount();
-    await moveUp(/Move OpenRouter.* up/);
+    await moveUp(/Move openai\/gpt-4o up/);
     push({ appSwitch: { target: { slot: 'openrouter' }, previous: sharedEntry, phase: 'reverting', stage: 'applying' } });
-    expect(firstModel()).toMatch(/Bo's qwen3-8b/);
+    expect(firstModel()).toBe('qwen3-8b');
     expect(within(stack()).getAllByRole('listitem')[0].querySelector('[role="progressbar"]')).toBeTruthy();
   });
 
   it('says a running reply holds the move until the next message', async () => {
     const { setAppDefault } = mount();
-    fireEvent.click(await moveUp(/Move OpenRouter.* up/));
+    fireEvent.click(await moveUp(/Move openai\/gpt-4o up/));
     await act(async () => {
       setAppDefault.resolve({ success: true, deferred: true, status: onOpenRouter });
     });
@@ -197,7 +207,7 @@ describe('changing the first model in Inference', () => {
 
   it('shows a switch still running when Inference opens', async () => {
     const { push } = mount();
-    await moveUp(/Move OpenRouter.* up/);
+    await moveUp(/Move openai\/gpt-4o up/);
     push(stageEvent('starting'));
     cleanup();
     render(<InferenceScreen />);

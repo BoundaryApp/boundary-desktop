@@ -6,10 +6,13 @@ import type { AuditEntry } from './auditLog';
 import type { ToolCallResult } from './mcpProtocol';
 import type { RecentProblem } from './recentProblems';
 import type { HostRunRequest, HostRunResult } from './hostRunner';
+import type { SystemRun } from './hostRunSystem';
+import type { SystemRunRequest, SystemRunResult } from './hostRunSystemRunner';
 import { writeFileAttributionCommand } from './hostCallAttribution';
 import type { HostChanges } from './hostChanges';
 import type { RestoreArea } from './restoreArea';
-import type { LastingReason, PredictedWrite, Prediction } from './hostRunPredict';
+import { type LastingReason, type PredictedWrite, type Prediction } from './hostRunPredict';
+import { describeLasting, LASTING_CAPABILITY, type ConsequenceDeps, type LastingCase } from './hostConsequence';
 import {
   SIGNUP_REPORT_STATUSES,
   SIGNUP_REPORT_TEXT_MAX,
@@ -37,6 +40,7 @@ import {
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { hostRunKeptLine } from '../../../shared/hostRunLabel';
 import { errorText } from '../../../shared/utils/errorText';
+import { isOneOf } from '../../../shared/utils/isOneOf';
 
 /**
  * Runs one host-tool call in main: read the arguments, check for a standing grant, ask the user
@@ -73,8 +77,10 @@ export interface HostChangeDeps {
 export interface HostToolDeps {
   hasGrant(capability: string, resource?: string): boolean;
   addGrant(capability: string, resource?: string, expiresAt?: string | null): void;
+  /** `timeoutMs` shortens the card's 120 s when the call needs time left to run afterwards. */
   requestApproval(
-    request: Omit<HostBridgeApprovalEvent, 'id' | 'expiresAt' | 'choices'>
+    request: Omit<HostBridgeApprovalEvent, 'id' | 'expiresAt' | 'choices'>,
+    timeoutMs?: number
   ): Promise<ApprovalOutcome>;
   /** Resolves `shown` once the OS confirms it, `unconfirmed` if it doesn't say within a few seconds. */
   showNotification(title: string, body: string): Promise<'shown' | 'unconfirmed'>;
@@ -104,14 +110,31 @@ export interface HostToolDeps {
     home(): string;
     /** Whether `cwd` is an existing folder. */
     isFolder(cwd: string): Promise<boolean>;
-    run(request: HostRunRequest): Promise<HostRunResult>;
+    /** The real path of `cwd` (symlinks resolved), or null when it can't be resolved. */
+    realCwd(cwd: string): Promise<string | null>;
+    /**
+     * The paths `host_run` can't touch at the level in effect. Worked out once per call, so a grant
+     * revoked mid-call can't give the predictor, the planner and the sandbox different lists.
+     */
+    denyPaths(): string[];
+    run(request: HostRunRequest, denyPaths: string[]): Promise<HostRunResult>;
     /** The paths `command` would write when run in `cwd` (phase 2). */
-    predict(command: string, cwd: string): Promise<Prediction>;
+    predict(command: string, cwd: string, denyPaths: string[]): Promise<Prediction>;
     /**
      * Linux: the first predicted write the sandbox can't limit to its own path (a delete or
      * rename needs rights on the whole folder), or null. Absent on macOS, where every one can be.
      */
-    unlimitableWrite?(writes: PredictedWrite[]): Promise<string | null>;
+    unlimitableWrite?(writes: PredictedWrite[], denyPaths: string[]): Promise<string | null>;
+    /** Picks the blocked-write hint's wording. */
+    platform: NodeJS.Platform;
+    /** Sizes and volumes for the consequence card. */
+    consequenceDeps(): ConsequenceDeps;
+    /** The system run `command` is, or null to keep today's hand-back card (`hostRunSystem.ts`). */
+    classifySystem(command: string, cwd: string): Promise<SystemRun | null>;
+    /** Runs a classified system run after the card (`hostRunSystemRunner.ts`). */
+    runSystem(request: Omit<SystemRunRequest, 'signal'> & { signal?: AbortSignal }): Promise<SystemRunResult>;
+    /** Whether `sudo` runs go through the password dialog. Wired to `ELEVATED_RUNS_CHECKED`. */
+    elevatedRuns: boolean;
   };
   /**
    * The change ledger (phase 2): what `write_file` and `host_run` use to keep originals and record
@@ -564,7 +587,7 @@ async function offerSetup(args: Record<string, unknown>, deps: HostToolDeps): Pr
   const tool = 'offer_setup';
   const extra = unexpected(args, ['kind']);
   if (extra) return invalid(tool, args, extra, deps);
-  if (!(SETUP_KINDS as readonly unknown[]).includes(args.kind)) {
+  if (!isOneOf(SETUP_KINDS, args.kind)) {
     return invalid(tool, args, `kind must be one of: ${SETUP_KINDS.join(', ')}`, deps);
   }
   const read = { kind: args.kind };
@@ -602,10 +625,10 @@ async function reportSignupStep(args: Record<string, unknown>, deps: HostToolDep
   if (typeof run !== 'string' || !run || run.length > SIGNUP_RUN_ID_MAX) {
     return fail(`run must be the run id, at most ${SIGNUP_RUN_ID_MAX} characters`);
   }
-  if (!(SIGNUP_STEPS as readonly unknown[]).includes(step)) {
+  if (!isOneOf(SIGNUP_STEPS, step)) {
     return fail(`step must be one of: ${SIGNUP_STEPS.join(', ')}`);
   }
-  if (!(SIGNUP_REPORT_STATUSES as readonly unknown[]).includes(status)) {
+  if (!isOneOf(SIGNUP_REPORT_STATUSES, status)) {
     return fail(`status must be one of: ${SIGNUP_REPORT_STATUSES.join(', ')}`);
   }
   for (const [name, value] of [['reason', reason], ['next', next]] as const) {
@@ -618,8 +641,8 @@ async function reportSignupStep(args: Record<string, unknown>, deps: HostToolDep
     return fail('reason and next are required when status is waiting or stopped');
   }
   const report: SignupReport = {
-    step: step as SignupReport['step'],
-    status: status as SignupReport['status'],
+    step,
+    status,
     at: new Date(deps.now()).toISOString(),
   };
   if (typeof reason === 'string') report.reason = reason;
@@ -696,19 +719,24 @@ const DENIED_HINT =
   `Some of this was blocked. Writes are allowed only to paths ${APP_NAME} could read ahead from the command; ` +
   'name each file explicitly, or give the user the command to run.';
 
-type RefusedReason = LastingReason | 'original-unreadable' | 'folder-rights';
+type RefusedReason = Extract<LastingReason, 'denied-path'> | 'folder-rights';
 
 const LASTING_WORDING: Record<RefusedReason, string> = {
-  unreadable: "the command can't be read ahead",
-  'network-volume': 'files on a network volume',
-  'over-copy-cap': 'more than 1 GB to keep',
-  'restore-full': 'the restore area is full',
-  'startup-item': 'a shell start-up file, launch agent or login item',
-  'other-user': 'it runs as another user',
   'denied-path': "a path the agent can't reach",
-  'original-unreadable': `an original ${APP_NAME} can't read`,
   'folder-rights': "it deletes or renames in a folder, which the Linux sandbox can't limit to the files named",
 };
+
+/** What the agent hears when the person answers a consequence card with Not now. */
+const NOT_NOW_TEXT = 'The user chose not to do this. Say what the command would have done and move on; do not retry it.';
+export const CANCELLED_AT_PASSWORD_TEXT =
+  'The user cancelled the password prompt. Say what the command would have done and move on; do not retry it.';
+const PASSWORD_DIALOG_TIMEOUT_TEXT = `The password prompt or the run in ${APP_NAME} didn't finish before this call's time ran out. If the password was entered, the command may have started and been stopped, so check the result before doing it again. Do not retry it.`;
+const STOPPED_ELEVATED_TEXT = `The user stopped this turn in ${APP_NAME} while it waited for the password or ran the command, so the command may not have run, or may have partly run. Check before doing it again. Do not retry it.`;
+const STOPPED_RUN_NOTE = `The user stopped this turn in ${APP_NAME}, so the command was stopped before it finished.`;
+const SYSTEM_DID_NOT_RUN_TEXT = `The command didn't run: ${APP_NAME} couldn't start it, so nothing changed.`;
+const PLIST_CHANGED_TEXT = `The command didn't run: the file it starts changed after the user approved the card, so nothing was started. Do not retry it.`;
+export { ELEVATED_RUNS_CHECKED } from './hostRunSystem';
+const HAND_BACK_TEXT = `The user wants this done, but ${APP_NAME} can't run it. Give them the exact command to run in Terminal and say what it will do.`;
 
 /** On Linux, writing through to the file is a `modify`, which the sandbox can limit. */
 const FOLDER_RIGHTS_HINT =
@@ -771,10 +799,113 @@ function runAudit(result: HostRunResult): string {
   ].join(', ');
 }
 
+type HostRunCall = {
+  tool: 'host_run';
+  command: string;
+  cwd: string;
+  timeoutS: number;
+  read: { command: string; cwd: string };
+  /** `deps.now()` when the call arrived, for the bridge's call budget. */
+  startedAt: number;
+};
+
 /**
- * No approval: a call that only reads runs as in phase 1, and a call whose writes Boundary can
- * predict and keep originals of runs under a profile that allows exactly those writes (ADR 0077
- * §2, §3). Anything else is refused as a lasting change. The audit holds the command, never its output.
+ * What a `host_run` call may spend from arrival to answer: under the bridge's 150 s call timeout
+ * (`bridgeProcess.ts`), so the agent hears the result rather than "did not answer in time".
+ */
+const HOST_CALL_BUDGET_MS = 145_000;
+const APPROVAL_TIMEOUT_MS = 120_000;
+/** The shortest a consequence card stays up, even when the run's own time limit eats the budget. */
+const LASTING_CARD_MIN_MS = 30_000;
+
+function pathsAudit(writes: PredictedWrite[]): { paths: string[]; pathCount: number } {
+  return { paths: writes.slice(0, AUDIT_PATHS_MAX).map((write) => write.path), pathCount: writes.length };
+}
+
+/**
+ * What a `run` closure hands `askLasting`: a result to report, or why nothing ran (the closure
+ * already chose the text and the audit fields, because only it knows).
+ */
+type LastingRun =
+  | { result: HostRunResult; writes: PredictedWrite[]; system?: { elevated: boolean; stopped?: boolean } }
+  | { skipped: { text: string; audit: Partial<AuditEntry> } };
+
+/**
+ * A change Boundary can't undo (ADR 0077 §4): a saved Don't ask again runs it, otherwise one card in
+ * Boundary's words asks. `run` makes the change once the person says Do it; a hand-back card runs
+ * nothing and returns the command to the agent.
+ */
+async function askLasting(
+  deps: HostToolDeps,
+  call: HostRunCall,
+  lasting: LastingCase,
+  run: (timeoutMs: number) => Promise<LastingRun>
+): Promise<ToolCallResult> {
+  const runMs = call.timeoutS * 1000;
+  const left = (): number => HOST_CALL_BUDGET_MS - (deps.now() - call.startedAt);
+  const card = await describeLasting(lasting, deps.hostRun.consequenceDeps());
+  const audit = (decision: AuditEntry['decision'], extra: Partial<AuditEntry> = {}): void =>
+    deps.audit({ tool: call.tool, decision, class: 'lasting', args: call.read, ...extra });
+
+  let decision: AuditEntry['decision'];
+  if (card.grant && card.coveredBy.some((resource) => deps.hasGrant(LASTING_CAPABILITY, resource))) {
+    decision = 'granted';
+  } else {
+    const cardMs = Math.min(APPROVAL_TIMEOUT_MS, Math.max(LASTING_CARD_MIN_MS, left() - runMs));
+    const outcome = await deps.requestApproval(
+      {
+        capability: LASTING_CAPABILITY,
+        title: card.title,
+        // A sudo card shows the resolved argv, so the card's own detail line matches it.
+        detail: card.consequence.command ?? call.command,
+        consequence: card.consequence,
+        ...(card.grant ? { alwaysDescription: card.grant.description } : {}),
+      },
+      cardMs
+    );
+    if (outcome === 'deny') {
+      audit('denied');
+      return text(NOT_NOW_TEXT, true);
+    }
+    if (outcome === 'timeout') {
+      audit('timeout');
+      return text(`Nobody answered the card in ${APP_NAME} within ${Math.round(cardMs / 1000)} s, so nothing was done.`, true);
+    }
+    if (outcome === 'stopped') {
+      audit('denied', { outcome: 'stopped' });
+      return text(DECLINED_TEXT.stopped, true);
+    }
+    if (outcome === 'always' && card.grant) deps.addGrant(LASTING_CAPABILITY, card.grant.resource);
+    decision = outcome === 'always' && card.grant ? 'always' : 'allowed';
+  }
+
+  if (card.consequence.handBack) {
+    audit(decision, { outcome: 'handed back' });
+    return text(HAND_BACK_TEXT, true);
+  }
+  // A late answer leaves the run less than its own limit; it stops when the call's budget runs out.
+  const ranMs = Math.max(1000, Math.min(runMs, left()));
+  const done = await run(ranMs);
+  if ('skipped' in done) {
+    const { decision: skippedDecision, ...extra } = done.skipped.audit;
+    audit(skippedDecision ?? decision, extra);
+    return text(done.skipped.text, true);
+  }
+  const { result, writes, system } = done;
+  audit(decision, {
+    ...pathsAudit(writes),
+    outcome: runAudit(result),
+    ...(system ? { runner: 'system' as const, ...(system.elevated ? { elevated: true as const } : {}) } : {}),
+  });
+  const body = hostRunResultText(result, Math.round(ranMs / 1000), null, deps.hostRun.platform);
+  return text(system?.stopped ? `${STOPPED_RUN_NOTE}\n${body}` : body, result.exitCode !== 0);
+}
+
+/**
+ * Reads run as in phase 1, and a call whose writes Boundary can predict and keep originals of runs
+ * under a profile that allows exactly those writes (ADR 0077 §2, §3), both without asking. A change
+ * that can't be undone asks with a consequence card first (§4). Paths in the deny lists, and on
+ * Linux a delete the sandbox can't limit, are refused. The audit holds the command, never its output.
  */
 async function hostRun(args: Record<string, unknown>, deps: HostToolDeps): Promise<ToolCallResult> {
   const tool = 'host_run';
@@ -782,6 +913,8 @@ async function hostRun(args: Record<string, unknown>, deps: HostToolDeps): Promi
   if ('error' in parsed) return invalid(tool, { arguments: Object.keys(args) }, parsed.error, deps);
   const { command, cwd, timeoutS } = parsed.value;
   const read = { command, cwd };
+  const call: HostRunCall = { tool, command, cwd, timeoutS, read, startedAt: deps.now() };
+  const timeoutMs = timeoutS * 1000;
 
   const refusal = deps.hostRun.refusal();
   if (refusal) {
@@ -791,19 +924,100 @@ async function hostRun(args: Record<string, unknown>, deps: HostToolDeps): Promi
   if (!(await deps.hostRun.isFolder(cwd))) return invalid(tool, read, 'cwd is not a folder on this computer', deps);
 
   return attempt(deps, tool, read, `${APP_NAME} could not run the command`, async () => {
-    const prediction = await deps.hostRun.predict(command, cwd);
+    const denyPaths = deps.hostRun.denyPaths();
+    const prediction = await deps.hostRun.predict(command, cwd, denyPaths);
     const refuseLasting = (reason: RefusedReason): ToolCallResult => {
       const message = lastingRefusal(reason);
       deps.audit({ tool, decision: 'denied', class: 'lasting', args: read, outcome: message });
       return text(message, true);
     };
-    // A command the predictor can't read runs read-only, as in phase 1: no allow, nothing kept.
-    // If the sandbox blocks a write, the result says so (DENIED_HINT). Phase 3 turns this into a card.
-    if (prediction.kind === 'lasting' && prediction.reason !== 'unreadable') return refuseLasting(prediction.reason);
-    const unreadable = prediction.kind === 'lasting';
+    /** On Linux, a delete or rename the sandbox can't limit to the files named is refused, card or not. */
+    const unlimitable = async (writes: PredictedWrite[]): Promise<boolean> =>
+      deps.hostRun.unlimitableWrite ? (await deps.hostRun.unlimitableWrite(writes, denyPaths)) !== null : false;
+    /** Do it on a change Boundary can name: its predicted writes, nothing kept. */
+    const runWrites = (writes: PredictedWrite[]) => async (ms: number) => ({
+      result: await deps.hostRun.run({ command, cwd, timeoutMs: ms, writes }, denyPaths),
+      writes,
+    });
 
+    /** Runs a classified system run once the person said Do it; Stop aborts the signal the runner gets. */
+    const runSystemCase = (system: SystemRun, runCwd: string) => async (ms: number): Promise<LastingRun> => {
+      const auditBase = { runner: 'system' as const, ...(system.elevated ? { elevated: true as const } : {}) };
+      const skip = (text: string, outcome: string, decision?: AuditEntry['decision']) => ({
+        skipped: { text, audit: { ...auditBase, outcome, decision } },
+      });
+      // A launchd plist in the user's own folder can be rewritten while the card is up.
+      // This covers `sudo launchctl bootstrap` too, which has `action: 'sudo'` with `plist` set.
+      if (system.plist) {
+        const again = await deps.hostRun.classifySystem(command, cwd);
+        const same =
+          again?.action === system.action &&
+          again.elevated === system.elevated &&
+          again.argv.join('\0') === system.argv.join('\0') &&
+          again.plist?.label === system.plist.label &&
+          JSON.stringify(again.plist.program) === JSON.stringify(system.plist.program);
+        if (!same) return skip(PLIST_CHANGED_TEXT, 'file changed since the card', 'error');
+      }
+      const controller = new AbortController();
+      const stop = deps.watchTurnStop();
+      const unhook = stop.onStop(() => controller.abort());
+      let result: SystemRunResult;
+      try {
+        result = await deps.hostRun.runSystem({
+          run: system,
+          cwd: runCwd,
+          timeoutMs: ms,
+          budgetEndsAt: call.startedAt + HOST_CALL_BUDGET_MS,
+          signal: controller.signal,
+        });
+      } finally {
+        unhook();
+        stop.end();
+      }
+      if (result.auth === 'cancelled') return skip(CANCELLED_AT_PASSWORD_TEXT, 'cancelled at password', 'denied');
+      if (result.auth === 'dialog-timeout') return skip(PASSWORD_DIALOG_TIMEOUT_TEXT, 'password dialog timed out', 'timeout');
+      if (result.auth === 'failed') {
+        // Stop during the dialog makes the runner report a failure: that is the user stopping, not a fault.
+        // No frame came back, so the dialog was open or the run was killed: only an elevated run
+        // can have started, and the runner can't say which.
+        if (controller.signal.aborted) return skip(system.elevated ? STOPPED_ELEVATED_TEXT : DECLINED_TEXT.stopped, 'stopped', 'denied');
+        return skip(SYSTEM_DID_NOT_RUN_TEXT, 'did not run', 'error');
+      }
+      return { result, writes: [], system: { elevated: result.elevated, stopped: controller.signal.aborted } };
+    };
+
+    if (prediction.kind === 'lasting') {
+      if (prediction.reason === 'denied-path') return refuseLasting('denied-path');
+      if (prediction.reason === 'other-user' || prediction.reason === 'blocked-program') {
+        // The commands that used to be handed back may now run after a card (macOS only; root runs
+        // only once the live gates passed).
+        const system = deps.hostRun.platform === 'darwin' ? await deps.hostRun.classifySystem(command, cwd) : null;
+        if (system && (!system.elevated || deps.hostRun.elevatedRuns)) {
+          // The root wrapper changes into this folder as root: the card names its real path and
+          // that same path is what runs. A folder that can't be resolved is handed back.
+          const realCwd = system.elevated ? await deps.hostRun.realCwd(cwd) : cwd;
+          if (realCwd) {
+            return askLasting(
+              deps,
+              call,
+              { reason: 'system-run', run: system, command, ...(system.elevated ? { cwd: realCwd } : {}) },
+              runSystemCase(system, realCwd)
+            );
+          }
+        }
+        const program = prediction.program ?? command;
+        return askLasting(deps, call, { reason: prediction.reason, program, command }, runWrites([]));
+      }
+      if (prediction.reason === 'startup-item' && prediction.writes) {
+        if (await unlimitable(prediction.writes)) return refuseLasting('folder-rights');
+        return askLasting(deps, call, { reason: 'startup-item', writes: prediction.writes }, runWrites(prediction.writes));
+      }
+    }
+
+    // A command the predictor can't read runs read-only, as in phase 1.
+    const unreadable = prediction.kind === 'lasting';
     if (prediction.kind === 'read' || unreadable) {
-      const result = await deps.hostRun.run({ command, cwd, timeoutMs: timeoutS * 1000 });
+      const result = await deps.hostRun.run({ command, cwd, timeoutMs }, denyPaths);
       deps.audit({
         tool,
         decision: 'allowed',
@@ -812,18 +1026,18 @@ async function hostRun(args: Record<string, unknown>, deps: HostToolDeps): Promi
         args: read,
         outcome: runAudit(result),
       });
-      return text(hostRunResultText(result, timeoutS), result.exitCode !== 0);
+      return text(hostRunResultText(result, timeoutS, null, deps.hostRun.platform), result.exitCode !== 0);
     }
 
     if (prediction.kind !== 'change') throw new Error('unreachable prediction');
     const { writes } = prediction;
-    if (deps.hostRun.unlimitableWrite && (await deps.hostRun.unlimitableWrite(writes)) !== null) return refuseLasting('folder-rights');
+    if (await unlimitable(writes)) return refuseLasting('folder-rights');
     const changes = deps.changes;
     const id = changes.newId();
     const now = deps.now();
     const owner = changes.claim({ command, cwd }, now);
     const kept = await changes.restore.keep(id, writes);
-    if (kept.ok === false) return refuseLasting(kept.reason);
+    if (kept.ok === false) return askLasting(deps, call, { reason: kept.reason, writes }, runWrites(writes));
     try {
       await changes.begin({
         id,
@@ -841,7 +1055,7 @@ async function hostRun(args: Record<string, unknown>, deps: HostToolDeps): Promi
     }
     let result: HostRunResult;
     try {
-      result = await deps.hostRun.run({ command, cwd, timeoutMs: timeoutS * 1000, writes });
+      result = await deps.hostRun.run({ command, cwd, timeoutMs, writes }, denyPaths);
     } catch (err) {
       // It never ran, so nothing changed: forget the entry and its originals.
       await changes.discard(id).catch((): void => undefined);
@@ -857,12 +1071,11 @@ async function hostRun(args: Record<string, unknown>, deps: HostToolDeps): Promi
       decision: 'allowed',
       class: 'change',
       entryId: id,
-      paths: writes.slice(0, AUDIT_PATHS_MAX).map((write) => write.path),
-      pathCount: writes.length,
+      ...pathsAudit(writes),
       args: read,
       outcome: runAudit(result),
     });
-    return text(hostRunResultText(result, timeoutS, kept.kept.length), result.exitCode !== 0);
+    return text(hostRunResultText(result, timeoutS, kept.kept.length, deps.hostRun.platform), result.exitCode !== 0);
   });
 }
 

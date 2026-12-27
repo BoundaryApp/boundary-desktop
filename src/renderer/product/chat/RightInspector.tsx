@@ -1,232 +1,155 @@
-import React, { useMemo, useState } from 'react';
-import type { HermesConversationKind } from '../../../shared/types/hermesChat';
+import React from 'react';
 import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
-import {
-  conversationInspectorKey,
-  defaultInspectorTab,
-  inspectorTabsFor,
-  type InspectorTab,
-} from './inspectorTabs';
-import {
-  ProjectSourcesRail,
-  type ProjectRole,
-  type ProjectSourcesRailProps,
-} from './ProjectSourcesRail';
-import type { CenterMode } from './centerMode';
+import { FilePreview, type FilePreviewProps } from './FilePreview';
 import { RoomPane } from './InspectorRoomPane';
 import { AgentPane } from './InspectorAgentPane';
-import { CrossingsPane } from './InspectorCrossingsPane';
 import { WritingCheckPane, type CheckedFile, type WritingCheckRequest } from './WritingCheckPane';
+import type { WaitingItem } from './waitingModel';
 import { Button } from '../../components/ui/button';
 
+/** Details with what they show looked up, ready to draw. */
+export type ShownDetails =
+  | { kind: 'channel'; channel: ChannelRecord; waiting: readonly WaitingItem[] }
+  | {
+      kind: 'agent';
+      agent: AgentProfile;
+      /** The scopes the agent is in: Home and its projects (quiet start decision 10). */
+      scopes: string[];
+      /** Message: its thread for this scope. */
+      onMessage: () => void;
+      /** Takes it out of this project only; absent at Home and for the main agent. */
+      onRemove?: () => void;
+      /** The project Remove takes it out of. */
+      scopeName: string;
+    }
+  | { kind: 'check'; check: WritingCheckRequest }
+  | { kind: 'file'; preview: Omit<FilePreviewProps, 'onBack'> };
+
 interface RightInspectorProps {
-  centerMode: CenterMode;
-  /** The open conversation's kind (ADR 0023); null before anything is open. */
-  kind: HermesConversationKind | null;
-  activeChannel: ChannelRecord | null;
-  activeAgent: AgentProfile | null;
+  /** The Who's here list (quiet start decision 7), shown when no details are open. */
+  whosHere: React.ReactNode;
+  /** Details shown in place of the list (decisions 10 and 11); null shows the list. */
+  details: ShownDetails | null;
+  /** **‹ Who's here**. */
+  onBack: () => void;
   agents: AgentProfile[];
-  threadId?: string | null;
-  /** When the open chat began, for What left's note on turns it doesn't count. */
-  chatStartedAt?: string | null;
-  /** The Project tab, passed through to ProjectSourcesRail; the inspector adds the role. */
-  projectTab: Omit<ProjectSourcesRailProps, 'role'>;
-  onAddToChannel: (agent: AgentProfile) => void;
-  /** Agent tab: edit a personality (ADR 0010 §4). */
-  onEditAgent?: (agent: AgentProfile) => void;
-  /** Agent tab: edit any agent's whole soul (ADR 0075 §4). */
-  onEditSoul?: (agent: AgentProfile) => void;
-  /** Changes after a soul is saved, so the Agent tab's excerpt reloads. */
-  soulSeq?: number;
-  /** Room tab membership (0008); Hermes is an ordinary member (ADR 0023 §9). */
+  /** Channel details: membership (ADR 0008); Hermes is an ordinary member (ADR 0023 §9). */
   onAddMember?: (channelId: string, agentSlug: string) => void;
   onRemoveMember?: (channelId: string, agentSlug: string) => void;
-  /** How the Project tab's project relates to the open conversation (ADR 0024 §5). */
-  projectRole?: ProjectRole | null;
-  /** The reply last sent to the Check tab (writing check spec, phase 2); null hides the tab. */
-  writingCheck?: WritingCheckRequest | null;
-  onCloseCheck?: () => void;
+  onRenameChannel?: (channel: ChannelRecord) => void;
+  onDeleteChannel?: (channel: ChannelRecord) => void;
+  /** Agent details. */
+  onAddToChannel: (agent: AgentProfile) => void;
+  /** Edit a personality (ADR 0010 §4). */
+  onEditAgent?: (agent: AgentProfile) => void;
+  /** Edit any agent's whole soul (ADR 0075 §4). */
+  onEditSoul?: (agent: AgentProfile) => void;
+  /** Changes after a soul is saved, so agent details' excerpt reloads. */
+  soulSeq?: number;
   onShowCheckedReply?: (messageId: string) => void;
   onRecheckFile?: (file: CheckedFile) => void;
-  /** Close button at the end of the tab strip (ADR 0069 §1). */
+  /** Hide details, at the end of the header (ADR 0069 §1). */
   onClose?: () => void;
-  /** Below 1280px the inspector covers the center pane instead of sitting beside it (§5). */
+  /** Below 1280px the panel covers the center pane instead of sitting beside it (§5). */
   overlay?: boolean;
-  /** A tab to bring forward, from a control outside the inspector; each new `seq` applies once. */
-  tabRequest?: { tab: InspectorTab; seq: number } | null;
 }
 
-type Tab = InspectorTab | 'check';
+function CloseIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  );
+}
 
+/**
+ * The right panel (ADR 0084 §3–5): Who's here, or one row's details in its place with
+ * **‹ Who's here** to return. What it shows is the user's choice and doesn't follow the open
+ * conversation.
+ */
 export const RightInspector: React.FC<RightInspectorProps> = ({
-  centerMode,
-  kind,
-  activeChannel,
-  activeAgent,
+  whosHere,
+  details,
+  onBack,
   agents,
-  threadId,
-  chatStartedAt = null,
-  projectTab,
+  onAddMember,
+  onRemoveMember,
+  onRenameChannel,
+  onDeleteChannel,
   onAddToChannel,
   onEditAgent,
   onEditSoul,
   soulSeq,
-  onAddMember,
-  onRemoveMember,
-  projectRole = null,
-  writingCheck = null,
-  onCloseCheck,
   onShowCheckedReply,
   onRecheckFile,
   onClose,
   overlay = false,
-  tabRequest = null,
-}) => {
-  const ctx = useMemo(
-    () => {
-      const open = centerMode === 'conversation' ? kind : null;
-      return {
-        kind: open,
-        hasAgent: Boolean(open && open !== 'channel' && activeAgent),
-      };
-    },
-    [centerMode, kind, activeAgent]
-  );
-
-  // A file can be checked from a project page too, so the tab shows wherever there's a result.
-  const showCheck = writingCheck !== null;
-  const tabs = useMemo<Tab[]>(() => {
-    const base: Tab[] = centerMode !== 'conversation' ? ['project'] : inspectorTabsFor(ctx);
-    return showCheck ? [...base, 'check'] : base;
-  }, [centerMode, ctx, showCheck]);
-
-  const conversationKey = conversationInspectorKey({
-    kind: ctx.kind,
-    channelId: activeChannel?.id,
-    threadId,
-    agentSlug: activeAgent?.slug,
-  });
-
-  const defaultTab = centerMode !== 'conversation' ? 'project' : defaultInspectorTab(ctx);
-  const checkSeq = writingCheck?.seq ?? null;
-  const requestSeq = tabRequest?.seq ?? null;
-  const [tabState, setTabState] = useState<{
-    key: string;
-    tab: Tab;
-    checkSeq: number | null;
-    requestSeq: number | null;
-  }>(() => ({
-    key: conversationKey,
-    tab: checkSeq !== null ? 'check' : (tabRequest?.tab ?? defaultTab),
-    checkSeq,
-    requestSeq,
-  }));
-
-  if (tabState.key !== conversationKey) {
-    setTabState({ key: conversationKey, tab: defaultTab, checkSeq, requestSeq });
-  } else if (checkSeq !== tabState.checkSeq) {
-    // Each Check press brings its result forward.
-    setTabState({
-      key: conversationKey,
-      tab: checkSeq !== null ? 'check' : tabState.tab,
-      checkSeq,
-      requestSeq,
-    });
-  } else if (requestSeq !== tabState.requestSeq) {
-    setTabState({
-      key: conversationKey,
-      tab: tabRequest ? tabRequest.tab : tabState.tab,
-      checkSeq,
-      requestSeq,
-    });
-  }
-
-  const tab = tabState.key === conversationKey ? tabState.tab : defaultTab;
-  const resolvedTab = tabs.includes(tab) ? tab : tabs[0] ?? 'project';
-  const setTab = (next: Tab) =>
-    setTabState({ key: conversationKey, tab: next, checkSeq, requestSeq });
-
-  return (
-    <aside className={`wb-right${overlay ? ' is-overlay' : ''}`} aria-label="Details">
-      <nav className="wb-insp-tabs" aria-label="Inspector">
-        {tabs.map((id) => (
-          <button
-            key={id}
-            type="button"
-            className={`wb-insp-tab${resolvedTab === id ? ' is-on' : ''}`}
-            onClick={() => setTab(id)}
-          >
-            {id === 'room'
-              ? 'Room'
-              : id === 'agent'
-                ? 'Agent'
-                : id === 'check'
-                  ? 'Check'
-                  : id === 'left'
-                    ? 'What left'
-                    : 'Project'}
-          </button>
-        ))}
-        {onClose ? (
-          <Button
-            variant="quiet"
-            size="icon-sm"
-            type="button"
-            className="wb-insp-close"
-            aria-label="Hide details"
-            title="Hide details"
-            onClick={onClose}
-          >
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
-          </Button>
-        ) : null}
-      </nav>
-
-      {resolvedTab === 'room' && activeChannel ? (
-        <RoomPane
-          channel={activeChannel}
-          agents={agents}
-          project={projectTab.project}
-          onOpenProject={() => setTab('project')}
-          onAddMember={onAddMember ? (slug) => onAddMember(activeChannel.id, slug) : undefined}
-          onRemoveMember={
-            onRemoveMember ? (slug) => onRemoveMember(activeChannel.id, slug) : undefined
-          }
-        />
+}) => (
+  <aside className={`wb-right${overlay ? ' is-overlay' : ''}`} aria-label="Details">
+    <header className="wb-insp-head">
+      {details ? (
+        <button type="button" className="wb-insp-back" onClick={onBack}>
+          {"‹ Who's here"}
+        </button>
+      ) : (
+        <h2 className="wb-insp-title">{"Who's here"}</h2>
+      )}
+      {onClose ? (
+        <Button
+          variant="quiet"
+          size="icon-sm"
+          type="button"
+          className="wb-insp-close"
+          aria-label="Hide details"
+          title="Hide details"
+          onClick={onClose}
+        >
+          <CloseIcon />
+        </Button>
       ) : null}
+    </header>
 
-      {resolvedTab === 'agent' && activeAgent ? (
-        <AgentPane
-          agent={activeAgent}
-          onAddToChannel={() => onAddToChannel(activeAgent)}
-          onEdit={
-            onEditAgent && !activeAgent.builtIn ? () => onEditAgent(activeAgent) : undefined
-          }
-          onEditSoul={onEditSoul ? () => onEditSoul(activeAgent) : undefined}
-          soulSeq={soulSeq}
-        />
-      ) : null}
+    {details === null ? whosHere : null}
 
-      {resolvedTab === 'left' ? <CrossingsPane sessionId={threadId ?? null} startedAt={chatStartedAt} /> : null}
+    {details?.kind === 'channel' ? (
+      <RoomPane
+        channel={details.channel}
+        agents={agents}
+        waiting={details.waiting}
+        onAddMember={onAddMember ? (slug) => onAddMember(details.channel.id, slug) : undefined}
+        onRemoveMember={onRemoveMember ? (slug) => onRemoveMember(details.channel.id, slug) : undefined}
+        onRename={onRenameChannel ? () => onRenameChannel(details.channel) : undefined}
+        onDelete={onDeleteChannel ? () => onDeleteChannel(details.channel) : undefined}
+      />
+    ) : null}
 
-      {resolvedTab === 'check' && writingCheck ? (
-        <WritingCheckPane
-          check={writingCheck}
-          onClose={() => onCloseCheck?.()}
-          onShowReply={(messageId) => onShowCheckedReply?.(messageId)}
-          onRecheckFile={(file) => onRecheckFile?.(file)}
-        />
-      ) : null}
+    {details?.kind === 'agent' ? (
+      <AgentPane
+        agent={details.agent}
+        scopes={details.scopes}
+        onMessage={details.onMessage}
+        onRemove={details.onRemove}
+        scopeName={details.scopeName}
+        onAddToChannel={() => onAddToChannel(details.agent)}
+        onEdit={onEditAgent && !details.agent.builtIn ? () => onEditAgent(details.agent) : undefined}
+        onEditSoul={onEditSoul ? () => onEditSoul(details.agent) : undefined}
+        soulSeq={soulSeq}
+      />
+    ) : null}
 
-      {resolvedTab === 'project' ? (
-        <ProjectSourcesRail
-          {...projectTab}
-          role={centerMode === 'conversation' ? projectRole : null}
-        />
-      ) : null}
-    </aside>
-  );
-};
+    {details?.kind === 'check' ? (
+      <WritingCheckPane
+        check={details.check}
+        onShowReply={(messageId) => onShowCheckedReply?.(messageId)}
+        onRecheckFile={(file) => onRecheckFile?.(file)}
+      />
+    ) : null}
+
+    {details?.kind === 'file' ? (
+      <div className="wb-insp-pane">
+        <FilePreview {...details.preview} onBack={onBack} />
+      </div>
+    ) : null}
+  </aside>
+);

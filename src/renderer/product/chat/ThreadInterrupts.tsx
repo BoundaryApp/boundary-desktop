@@ -9,17 +9,19 @@ import { CreateLoginInterrupt } from './CreateLoginInterrupt';
 import { CredentialInterrupt } from './CredentialInterrupt';
 import { ClarifyInterrupt } from './ClarifyInterrupt';
 import { SignupConnectNotice } from './SignupConnectNotice';
+import { LoginSaveNotice } from './LoginSaveNotice';
 import { HostBridgeApproval } from './HostBridgeApproval';
 import { InfoTip } from '../../components/ui/info-tip';
 import { openSettings } from '../settingsNavigation';
 import type { ChatInterrupts } from './useChatInterrupts';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { useStackCapability } from '../stackCapabilities';
+import { YOUR_HOST } from '../thisHost';
 
 /**
  * The one thing above the composer that waits on the user, most urgent first: a credential
  * prompt, a Hermes approval, the agent's questions, a host bridge approval, coding-folder
- * access, a skill the agent wants to save; else the saved-skill, saved-login or host-tools note.
+ * access, a skill the agent wants to save; else the saved-skill, saved-login, Bitwarden-save or host-tools note.
  */
 export const ThreadInterrupts: React.FC<{
   interrupts: ChatInterrupts;
@@ -51,6 +53,7 @@ export const ThreadInterrupts: React.FC<{
     clarifyRequest,
     chatClarifyRequests,
     savedLogin,
+    loginSave,
     hostApprovals,
     hostTools,
     codingAccess,
@@ -115,7 +118,7 @@ export const ThreadInterrupts: React.FC<{
     // Its folder rows and picker need the app window's width.
     return (
       <div className="wb-host-tools-note" role="status">
-        This chat wants to work in a folder on your Mac.{' '}
+        This chat wants to work in a folder on {YOUR_HOST}.{' '}
         <button type="button" className="wb-saved-login-link" onClick={onOpenInWindow}>
           {openInWindowLabel}
         </button>
@@ -213,6 +216,16 @@ export const ThreadInterrupts: React.FC<{
           ×
         </Button>
       </div>
+    );
+  }
+  if (loginSave) {
+    return (
+      <LoginSaveNotice
+        key={loginSave.id}
+        note={loginSave}
+        onRetry={(unlocked) => void window.electronAPI.hermesChat.retryLoginSave(loginSave.id, unlocked)}
+        onDismiss={() => void window.electronAPI.hermesChat.dismissLoginSave(loginSave.id)}
+      />
     );
   }
   if (interrupts.signupConnect) {

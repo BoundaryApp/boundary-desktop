@@ -300,7 +300,7 @@ describe('CapabilityStep via SetupFlowShell', () => {
     capabilityApi.getStatus.mockRejectedValueOnce(new Error('store unreadable'));
     capabilityApi.assess.mockResolvedValue(passAssessment);
     renderSetup();
-    expect(await screen.findByText('Couldn’t check this Mac')).toBeTruthy();
+    expect(await screen.findByText('Couldn’t check this computer')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Continue')).toBeTruthy();
     expect(capabilityApi.assess).toHaveBeenCalledTimes(1);

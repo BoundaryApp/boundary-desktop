@@ -20,6 +20,7 @@ type DesktopAgentConfig = Pick<
 export interface DesktopAgentStore {
   get<K extends keyof DesktopAgentConfig>(key: K): DesktopAgentConfig[K];
   set<K extends keyof DesktopAgentConfig>(key: K, value: Exclude<DesktopAgentConfig[K], undefined>): void;
+  delete<K extends keyof DesktopAgentConfig>(key: K): void;
 }
 
 export interface DesktopAgentBuild {
@@ -79,6 +80,18 @@ export function setDesktopAgentOn(
   if (platform !== 'darwin') return;
   const was = isDesktopAgentOn(store, platform, build);
   store.set('desktopAgentButton', on);
+  if (was !== on) for (const listener of listeners) listener(on);
+}
+
+/**
+ * Unset the switch, so the build's default applies again, and tell listeners when its position
+ * changed. For putting back a Mac where it was never set. Does nothing off macOS.
+ */
+export function clearDesktopAgentOn(store: DesktopAgentStore, platform: NodeJS.Platform, build: DesktopAgentBuild): void {
+  if (platform !== 'darwin') return;
+  const was = isDesktopAgentOn(store, platform, build);
+  store.delete('desktopAgentButton');
+  const on = isDesktopAgentOn(store, platform, build);
   if (was !== on) for (const listener of listeners) listener(on);
 }
 

@@ -138,6 +138,25 @@ describe('a turn held for the local model', () => {
     expect(chat.cancelChat).toHaveBeenCalledWith(expect.objectContaining({ requestId: chat.requestId() }));
     expect(chat.cancelChat).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps the withdrawn message, with Retry on the stopped reply', async () => {
+    render(<Chat />);
+    await ipcCalls.settle();
+    await sendPrompt('never mind');
+    await phase({ phase: 'held', held: held() });
+    now += STOP_GUARD_MS + 50;
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Stop response' })));
+    // Main keeps the send as an unsent message (keepFailedSend), then ends the stream as cancelled.
+    await phase({ phase: 'done' });
+    await chat.finish({ finishReason: 'cancel' });
+    await ipcCalls.settle();
+    expect(screen.getByText('never mind')).toBeTruthy();
+    const note = screen.getByText('Stopped before Hermes replied').closest('.wb-turn-note') as HTMLElement;
+    expect(note.getAttribute('data-reason')).toBe('stopped');
+    const reply = note.closest('.wb-msg') as HTMLElement;
+    expect(reply.querySelector('button[aria-label="Retry"]')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Stop response' })).toBeNull();
+  });
 });
 
 describe('RunningTurnDot', () => {

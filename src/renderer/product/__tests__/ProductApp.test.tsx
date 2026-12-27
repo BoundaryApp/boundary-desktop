@@ -1,9 +1,11 @@
 import React from 'react';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { stubElectronAPI } from '../../__tests__/electronApiFake';
 import { createLifecycleSnapshot, seedServiceProgress } from '../../../shared/assistantStackLifecycle';
 import type { ProductDestination } from '../destinations';
 import { ProductApp, READY_HOLD_MS, reportScreenName } from '../ProductApp';
+import { LEFT_PANEL_STORAGE_KEY, resetLeftPanelPrefForTests } from '../chat/leftPanelPref';
 
 const useSetup = vi.fn();
 const useAssistantStackLifecycle = vi.fn();
@@ -69,6 +71,23 @@ describe('ProductApp gating', () => {
     expect(screen.getByText('setup-flow')).toBeTruthy();
   });
 
+  it('marks a new install so the chat opens as one column, and leaves an existing one pinned', () => {
+    useAssistantStackLifecycle.mockReturnValue(createLifecycleSnapshot('idle'));
+    try {
+      useSetup.mockReturnValue({ allComplete: true, assistantStackStatus: { setupComplete: true, ready: true } });
+      const existing = render(<ProductApp />);
+      expect(window.localStorage.getItem(LEFT_PANEL_STORAGE_KEY)).toBeNull();
+      existing.unmount();
+
+      useSetup.mockReturnValue({ allComplete: false, assistantStackStatus: { setupComplete: false, ready: false } });
+      render(<ProductApp />);
+      expect(window.localStorage.getItem(LEFT_PANEL_STORAGE_KEY)).toBe('hidden');
+    } finally {
+      window.localStorage.removeItem(LEFT_PANEL_STORAGE_KEY);
+      resetLeftPanelPrefForTests();
+    }
+  });
+
   it('shows starting screen when lifecycle is starting', async () => {
     useSetup.mockReturnValue({
       allComplete: true,
@@ -79,7 +98,7 @@ describe('ProductApp gating', () => {
     });
     useAssistantStackLifecycle.mockReturnValue(
       createLifecycleSnapshot('starting', {
-        services: seedServiceProgress({ state: 'working', phase: 'starting', statusText: 'Starting…', progress: 0.5 }),
+        services: seedServiceProgress(['n8n', 'lightrag'], { state: 'working', phase: 'starting', statusText: 'Starting…', progress: 0.5 }),
       })
     );
 
@@ -247,5 +266,35 @@ describe('reportScreenName', () => {
 
   it('reads "Other" for experiments', () => {
     expect(reportScreenName('ready:experiment:demo')).toBe('Other');
+  });
+});
+
+// Every screen is mocked here, so only the app itself can be following the window.
+describe('ProductApp while Boundary’s window is hidden (ADR 0058, Consequences)', () => {
+  const pageIsPaused = () => document.body.classList.contains('wb-window-hidden');
+
+  afterEach(() => {
+    document.body.classList.remove('wb-window-hidden');
+  });
+
+  it('pauses the page’s animations with no experiment drawn, and renders nothing again for it', () => {
+    let send: (shown: boolean) => void = () => undefined;
+    const onShown = vi.fn((callback: (shown: boolean) => void) => {
+      send = callback;
+      return (): void => undefined;
+    });
+    stubElectronAPI({ appWindow: { onShown } });
+    useSetup.mockReturnValue({ allComplete: false, assistantStackStatus: null });
+    useAssistantStackLifecycle.mockReturnValue(createLifecycleSnapshot('idle'));
+    const { rerender } = render(<ProductApp />);
+    rerender(<ProductApp />);
+    expect(onShown).toHaveBeenCalledTimes(1);
+
+    const renders = useSetup.mock.calls.length;
+    act(() => send(false));
+    expect(pageIsPaused()).toBe(true);
+    act(() => send(true));
+    expect(pageIsPaused()).toBe(false);
+    expect(useSetup.mock.calls.length).toBe(renders);
   });
 });

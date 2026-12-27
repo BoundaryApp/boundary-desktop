@@ -59,6 +59,8 @@ export interface InferenceProvidersStatus {
   encryptionAvailable: boolean;
   /** Null while a shared model is the app default: at most one of the two is set (ADR 0036). */
   appDefault: InferenceSlotId | null;
+  /** The model the first entry names on `appDefault`, when it isn't that slot's own. */
+  appDefaultModel?: string;
   /** A model a Circle member shares, chosen as the app default. */
   appSharedModel?: import('./inferenceChain').InferenceChainEntry;
   /** Tried in order after the app default when it can't answer (ADR 0033). */
@@ -131,6 +133,8 @@ export interface SendLlmTestMessageInput {
 
 export interface SetAppDefaultInput {
   slot: InferenceSlotId;
+  /** A model of that slot other than its own; blank or absent uses the slot's own model. */
+  modelId?: string;
 }
 
 export interface AppSwitchResult extends InferenceStatusResult {

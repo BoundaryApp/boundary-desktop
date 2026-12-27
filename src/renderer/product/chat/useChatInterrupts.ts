@@ -17,6 +17,8 @@ import { useOnChatSwitch } from './useOnChatSwitch';
 import { takeInferenceStatus } from '../../onboarding/inferenceStatus';
 import { catalogSlotId } from '../../../shared/providerCatalog';
 import { leftMain, usePendingQueue } from './usePendingQueue';
+import { useLoginSaveNotes } from './loginSaves';
+import { refreshPendingClarify } from './pendingClarify';
 import {
   skillWriteName,
   type SkillWriteChoice,
@@ -193,6 +195,10 @@ export function useChatInterrupts({
   const chatClarifyRequests = clarifyQueue.items.filter(inThisChat);
   const clarifyRequest = chatClarifyRequests[0] ?? null;
   const credentialRequest = credentialRequests[0] ?? null;
+  const loginSaves = useLoginSaveNotes();
+  const loginSave = loginSaves.find((note) => note.chats.some((id) => inThisChat({ sessionId: id }))) ?? null;
+  // The saved note this chat is showing; it goes once the person moves on.
+  const shownSavedRef = useRef<string | null>(null);
   const chatSkillWrites = skillWriteQueue.items.filter(inThisChat);
   const skillWrite = chatSkillWrites[0] ?? null;
 
@@ -224,7 +230,10 @@ export function useChatInterrupts({
       if (!credentialRequest) return;
       const epoch = chatEpochRef.current;
       const chat = shownChatRef.current;
-      const result = await respondToCredential(credentialRequest, answer);
+      const result = await respondToCredential(
+        credentialRequest,
+        answer.bitwarden ? { ...answer, bitwarden: { ...answer.bitwarden, chat } } : answer
+      );
       if (result.signupConnect) {
         putSignupOutcome(chat, result.signupConnect);
         if (epoch === chatEpochRef.current) setMakeDefaultError(null);
@@ -245,6 +254,8 @@ export function useChatInterrupts({
     async (answers: HermesChatClarifyRespondPayload['answers']) => {
       if (!clarifyRequest) return;
       await respondToClarify(clarifyRequest, answers);
+      // Main sends no notice for an answered question; the waiting marks read its list again.
+      void refreshPendingClarify();
     },
     [clarifyRequest, respondToClarify]
   );
@@ -278,11 +289,18 @@ export function useChatInterrupts({
   useOnChatSwitch(sessionId, sameChat, () => {
     chatEpochRef.current += 1;
     credentialQueue.clearError();
+    if (shownSavedRef.current) void window.electronAPI.hermesChat.dismissLoginSave(shownSavedRef.current);
     setSavedLogin(null);
     setSkillWriteNote(null);
     setShownChat(sessionId);
     setMakeDefaultError(null);
   });
+
+  // After the switch above, so it still names the note of the chat being left.
+  const savedId = loginSave?.state === 'saved' ? loginSave.id : null;
+  useEffect(() => {
+    shownSavedRef.current = savedId;
+  }, [savedId]);
 
   const dismissSavedLogin = useCallback(() => setSavedLogin(null), []);
 
@@ -329,6 +347,7 @@ export function useChatInterrupts({
     respondClarify,
     savedLogin,
     dismissSavedLogin,
+    loginSave,
     signupConnect,
     makeDefaultError,
     dismissSignupConnect,

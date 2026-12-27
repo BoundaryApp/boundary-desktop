@@ -6,7 +6,8 @@ const gw = await vi.hoisted(async () =>
     storedSessionId: vi.fn((id: string) => (id === 'runtime-1' ? 'stored-1' : id)),
   })
 );
-const { getSessionHistory } = gw.fns;
+const { getSessionHistory, storedSessionId } = gw.fns;
+const defaultStoredId = (id: string) => (id === 'runtime-1' ? 'stored-1' : id);
 const getReplyEndings = vi.fn();
 const setReplyEnding = vi.fn();
 const getNoReplies = vi.fn();
@@ -39,6 +40,7 @@ describe('hermesReplyEndings', () => {
     gw.clearHandlers();
     vi.clearAllMocks();
     getSessionHistory.mockResolvedValue(history);
+    storedSessionId.mockImplementation(defaultStoredId);
     getReplyEndings.mockReturnValue({});
     getNoReplies.mockReturnValue({});
     getReplyWritingVoices.mockReturnValue({});
@@ -239,5 +241,56 @@ describe('hermesReplyEndings', () => {
       ['stored-1', 7, 'Blog'],
     ]);
   });
-});
 
+  describe('after Hermes or the app restarts', () => {
+    // Stored id S outlives the runtime ids: R1 before the restart, R2 after (the alias archive
+    // still maps R1 to S). The store is kept in memory, so a reload reads what the stop wrote.
+    const storedOf = (id: string) => (id === 'R1' || id === 'R2' ? 'S' : id);
+    let endings: Record<string, Record<string, string>>;
+    let notes: Record<string, Record<string, unknown>>;
+
+    beforeEach(() => {
+      endings = {};
+      notes = {};
+      storedSessionId.mockImplementation(storedOf);
+      setReplyEnding.mockImplementation((id: string, row: number, ending: string) => {
+        endings[id] = { ...endings[id], [row]: ending };
+      });
+      getReplyEndings.mockImplementation((id: string) => ({ ...endings[id] }));
+      setNoReply.mockImplementation((id: string, row: number, note: unknown) => {
+        notes[id] = { ...notes[id], [row]: note };
+      });
+      getNoReplies.mockImplementation((id: string) => ({ ...notes[id] }));
+    });
+
+    it('still shows a Stopped reply when the chat reloads under a new runtime id', async () => {
+      const { sessionSettled, settleInterruptedTurn, withReplyEndings } = await import(
+        '../hermesReplyEndings'
+      );
+      settleInterruptedTurn('R1', 'stopped', true);
+      emit('message.complete', { session_id: 'R1' });
+      await sessionSettled('R1');
+      expect(setReplyEnding).toHaveBeenCalledWith('S', 2, 'stopped');
+
+      // Reload: the renderer holds the stored id, and resumeSession returned R2.
+      const out = withReplyEndings(history as never, ['S', 'R2']);
+      expect(out.map((m) => m.ending)).toEqual([undefined, 'stopped']);
+    });
+
+    it('still shows a no-reply note when the chat reloads under a new runtime id', async () => {
+      getSessionHistory.mockResolvedValue([{ role: 'user', content: 'hi', rowId: 1 }]);
+      const { recordNoReply, withReplyEndings } = await import('../hermesReplyEndings');
+      expect(await recordNoReply('R1', { reason: 'failed', error: 'boom' })).toBe(true);
+
+      const out = withReplyEndings([{ role: 'user', content: 'hi', rowId: 1 }], ['S', 'R2']);
+      expect(out[0].noReply).toEqual({ reason: 'failed', error: 'boom' });
+    });
+
+    it('still reads a note written under the old runtime id', async () => {
+      endings.R1 = { '2': 'interrupted' };
+      const { withReplyEndings } = await import('../hermesReplyEndings');
+      const out = withReplyEndings(history as never, ['R1', 'R2']);
+      expect(out.map((m) => m.ending)).toEqual([undefined, 'interrupted']);
+    });
+  });
+});

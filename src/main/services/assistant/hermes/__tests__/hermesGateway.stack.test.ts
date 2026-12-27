@@ -112,6 +112,32 @@ async function recordSessionCalls(): Promise<Call[]> {
   return calls;
 }
 
+/** The methods recordSessionCalls reaches. Add one here when you add a call to the recorder. */
+const RECORDED_METHODS = [
+  'approval.pending',
+  'approval.respond',
+  'approval.received',
+  'session.create',
+  'profiles.describe',
+  'profiles.create',
+  'profiles.configure',
+  'session.resume',
+  'tools.configure',
+  'session.list',
+  'session.history',
+  'projects.list',
+  'projects.set_active',
+  'session.cwd.set',
+  'session.title',
+  'projects.for_cwd',
+  'complete.path',
+  'session.context_breakdown',
+  'config.get',
+  'prompt.submit',
+  'gateway.capabilities',
+  'session.live_status',
+];
+
 /**
  * Calls that pass through HermesGatewaySession unchanged, with the keys their callers send.
  * Update these with the named callers.
@@ -131,19 +157,23 @@ const PASS_THROUGH_CALLS: Call[] = [
   { method: 'vault.unlock', keys: ['profile', 'name', 'password'] },
   { method: 'vault.lock', keys: ['profile', 'name'] },
   // connectCapture.ts through requestVault, after a sign-up run's capture is approved.
-  { method: 'vault.take', keys: ['id', 'session_id'] },
+  { method: 'vault.take', keys: ['id'] },
   // calendarService.ts through requestMcp.
   { method: 'reload.mcp', keys: ['confirm'] },
   { method: 'mcp.servers.status', keys: [] },
   { method: 'mcp.servers.remove', keys: ['profile', 'name'] },
 ];
 
+const LOGIN_CREATED_FIELDS = ['session_id', 'profile', 'handle', 'origin', 'identifier', 'regenerated'];
+
 /** Events Boundary subscribes to, with the payload fields it reads. */
 const EVENTS_HANDLED: Array<{ name: string; fields: string[] }> = [
-  // HermesGatewaySession constructor and openSocket.
+  // HermesGatewaySession and GatewayServerRequests constructors, and GatewayConnection.openSocket.
   { name: 'sessions.changed', fields: [] },
   { name: 'request.cancel', fields: ['id'] },
   { name: 'gateway.ready', fields: [] },
+  // LoginSaves.loginCreated (loginSaves.ts).
+  { name: 'vault.login_created', fields: [...LOGIN_CREATED_FIELDS] },
   // runJsonRpcTurn (hermesChatSessions.ts), hermesRunningTurns.ts, hermesReplyEndings.ts.
   { name: 'message.delta', fields: ['text'] },
   { name: 'message.complete', fields: ['status', 'error', 'failure_reason'] },
@@ -201,7 +231,7 @@ const OVERLAY = {
     'session.resume': ['history_budget', 'context'],
     'prompt.submit': ['context'], // client_context overlay
   } as Record<string, string[]>,
-  events: ['turn.heartbeat'], // gateway_liveness overlay
+  events: ['turn.heartbeat', 'vault.login_created'], // gateway_liveness, vault_create_login overlays
   requestFields: { approval: ['mcp'] } as Record<string, string[]>, // mcp_trust_details overlay
   /** Answered by the WebSocket reader itself (tui_gateway/ws.py), not the method table. */
   transport: ['gateway.ping'],
@@ -283,12 +313,28 @@ describe.skipIf(!probe.ok)(`Hermes gateway catalog${skipNote(probe)}`, () => {
   it('declares every method, param, event and server request Boundary uses', async () => {
     const sessionCalls = await recordSessionCalls();
     // The recorder reached every method above (a method that stopped early would drop out).
-    expect(new Set(sessionCalls.map((c) => c.method)).size).toBeGreaterThanOrEqual(23);
+    expect([...new Set(sessionCalls.map((c) => c.method))].sort()).toEqual([...RECORDED_METHODS].sort());
     const problems = await pythonJsonInHermes<string[]>(
       target,
       REGISTRY_PROGRAM(claimsForRegistry(sessionCalls))
     );
     expect(problems.sort()).toEqual([...KNOWN_MISMATCHES].sort());
+  });
+
+  it('sends vault.login_created with the fields Boundary matches to the approved card', async () => {
+    // Only the arguments in the source are read: calling it would need a page and a stored login.
+    const sent = await pythonJsonInHermes<string[]>(
+      target,
+      `
+import ast, json
+tree = ast.parse(open("/opt/hermes/tools/vault_create_login.py").read())
+print(json.dumps(sorted(key.value for call in ast.walk(tree)
+    if isinstance(call, ast.Call) and call.args and getattr(call.args[0], "value", None) == "vault.login_created"
+    for key in call.args[1].keys)))
+`
+    );
+    // vault_prompt_slot's notify adds session_id.
+    expect([...sent, 'session_id'].sort()).toEqual([...LOGIN_CREATED_FIELDS].sort());
   });
 
   it('builds a recovery notice Boundary can read, and sends it as a lifecycle status', async () => {

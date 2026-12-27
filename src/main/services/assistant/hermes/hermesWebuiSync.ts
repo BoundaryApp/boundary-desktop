@@ -1,5 +1,6 @@
 import { getStackFiles } from '../../stackHost/activeStack';
 import type { StackFiles } from '../../stackHost/types';
+import { isRecord } from '../../../../shared/utils/isRecord';
 
 /**
  * WebUI keeps chats in JSON sidecars and optionally projects them into Hermes
@@ -45,8 +46,8 @@ export async function ensureHermesWebuiSyncToInsights(
     if (raw !== null) {
       try {
         const parsed = JSON.parse(raw) as unknown;
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          current = parsed as Record<string, unknown>;
+        if (isRecord(parsed)) {
+          current = parsed;
         }
       } catch {
         current = {};

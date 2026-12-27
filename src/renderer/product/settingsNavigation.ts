@@ -30,7 +30,7 @@ const SETTINGS_TAB_INFO: Record<SettingsTab, { label: string; titled?: boolean }
   calendars: { label: 'Calendars' },
   coding: { label: 'Coding agent', titled: true },
   browser: { label: 'Agent browser', titled: true },
-  access: { label: 'Computer access', titled: true },
+  access: { label: 'Computer access' },
   updates: { label: 'Updates' },
 };
 

@@ -213,6 +213,50 @@ describe('Model sources', () => {
     expect(screen.getByText('http://127.0.0.1:11434/v1')).toBeTruthy();
   });
 
+  it('says a model that is not loaded is loading while the check runs, then shows the check’s error', async () => {
+    onboardingApi.getStatus.mockResolvedValue({
+      configured: false,
+      encryptionAvailable: true,
+      appDefault: null,
+      slots: {},
+    });
+    onboardingApi.discoverLocalLlms.mockResolvedValue({
+      success: true,
+      endpoints: [
+        {
+          runtime: 'ollama',
+          displayName: 'Ollama',
+          baseUrl: 'http://127.0.0.1:11434/v1',
+          models: [{ id: 'qwen3:14b', loaded: false }],
+        },
+      ],
+    });
+    let finishAdopt: (result: { success: false; error: string }) => void = () => {};
+    onboardingApi.adoptLocalLlm.mockReturnValue(
+      new Promise((resolve) => {
+        finishAdopt = resolve;
+      })
+    );
+
+    render(<ModelConnections />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan this machine' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Use qwen3:14b (not loaded)' }));
+
+    expect(
+      await screen.findByText('Loading qwen3:14b. The first answer can take a minute.')
+    ).toBeTruthy();
+    expect(onboardingApi.adoptLocalLlm).toHaveBeenCalledWith({
+      runtime: 'ollama',
+      endpointUrl: 'http://127.0.0.1:11434/v1',
+      modelId: 'qwen3:14b',
+    });
+
+    finishAdopt({ success: false, error: 'The model did not answer within 180 seconds.' });
+
+    expect(await screen.findByText('The model did not answer within 180 seconds.')).toBeTruthy();
+    expect(screen.queryByText('Loading qwen3:14b. The first answer can take a minute.')).toBeNull();
+  });
+
   it('disconnects local', async () => {
     onboardingApi.getStatus.mockResolvedValue(bothStatus);
     onboardingApi.clearLlmSlot.mockResolvedValue({

@@ -59,6 +59,14 @@ vi.mock('../circlesHost', () => ({
     services: {
       shareable: state.shareable,
       ownerSignIn: state.ownerSignIn,
+      // Boundary's rule (circleSharing.ts): Twenty here or with a kept sign-in; always for an
+      // add-on whose catalog entry has owner fields (Todo lists), never for one without (Actual).
+      mintsMemberKeys: (service: string) => {
+        const kind = service.split('.')[0];
+        if (kind !== 'twenty') return kind === 'vikunja';
+        const signIn = state.ownerSignIn(service);
+        return service === 'twenty.main' || signIn === 'saved' || signIn === 'refused';
+      },
       setOwnerLogin: state.setOwnerLogin,
       entryNames: state.entryNames,
       addonName: (kind: string) => ({ twenty: 'Twenty', actual: 'Actual', vikunja: 'Todo lists' })[kind] ?? null,

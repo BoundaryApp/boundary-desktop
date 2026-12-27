@@ -48,6 +48,7 @@ import { ChoiceRow } from '../../components/ui/choice-row';
 import { Checkbox } from '../../components/ui/checkbox';
 import { Radio } from '../../components/ui/radio';
 import type { IpcResult } from '../../../shared/ipc/result';
+import { APP_NAME } from '../../../shared/buildIdentity';
 
 // Connect an email account (spec decisions 33 to 36): consent before the first account, a
 // provider, the account with its login checked by listing mailboxes, then mailboxes and how far
@@ -67,7 +68,7 @@ type WindowChoice = EmailWindowChoice | 'date';
 const PROVIDER_IDS: EmailProviderId[] = ['icloud', 'gmail', 'fastmail', 'yahoo', 'other'];
 const WINDOW_CHOICES: WindowChoice[] = ['90d', '30d', '1y', 'all', 'date'];
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
-const NO_ANSWER = 'Boundary’s add-on service didn’t answer.';
+const NO_ANSWER = `${APP_NAME}’s add-on service didn’t answer.`;
 
 function providerOf(host: string): EmailProviderId {
   return (Object.keys(EMAIL_PROVIDERS) as KnownProvider[]).find((id) => EMAIL_PROVIDERS[id].host === host) ?? 'other';

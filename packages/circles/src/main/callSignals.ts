@@ -19,12 +19,13 @@ import {
   cleanCallRing,
   isPersonRoom,
   type CirclesResult,
+  HEX_KEY_PATTERN,
 } from '../shared';
 import { diag } from './circlesDiagnostics';
 import { callTunnel, getCallContext, getCirclesState, onCircleSignal, sendCircleSignal } from './circlesService';
 import type { CallContext, CallTunnelReply } from './networkMessages';
-import { HEX_KEY_PATTERN } from '../shared';
 import { circlesHost } from './circlesHost';
+import { recordOf } from '../shared/utils';
 
 const CHECK_TOPIC = 'call.check';
 
@@ -52,7 +53,7 @@ export function listenForCallSignals(): () => void {
  * private room's state needs `to`); a part or a ring to one member. False for anything else, or when Circles aren't running.
  */
 export function sendCallSignal(input: unknown): boolean {
-  const raw = (input ?? {}) as Record<string, unknown>;
+  const raw = recordOf(input);
   if (typeof raw.key !== 'string' || !HEX_KEY_PATTERN.test(raw.key)) return false;
   if (raw.topic === CALL_STATE_TOPIC) {
     const state = cleanCallState(raw.state);
@@ -108,7 +109,7 @@ const TUNNEL_ACTIONS = ['open', 'stats', 'close'] as const;
 
 /** Open, read or close a call tunnel for the call service or the check, to one device when `device` is given. Refused for wrong input. */
 export async function callTunnelRequest(input: unknown): Promise<CirclesResult<CallTunnelReply>> {
-  const raw = (input ?? {}) as Record<string, unknown>;
+  const raw = recordOf(input);
   const action = TUNNEL_ACTIONS.find((word) => word === raw.action);
   const refuse = (error: string) => ({ success: false as const, error, state: getCirclesState() });
   if (

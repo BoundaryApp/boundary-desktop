@@ -170,8 +170,8 @@ describe('MCP listener', () => {
 
   it('refuses oversized bodies, bad JSON and batches', async () => {
     const { mcpPort } = await start();
-    const big = await request(mcpPort, { body: Buffer.alloc(MAX_BODY_BYTES + 10, 'a') }).catch(() => ({ status: 413 }));
-    expect(big.status).toBe(413);
+    expect((await request(mcpPort, { body: Buffer.alloc(MAX_BODY_BYTES + 10, 'a') })).status).toBe(413);
+    expect((await request(mcpPort, { body: Buffer.alloc(4 * MAX_BODY_BYTES, 'a') })).status).toBe(413);
     expect((await request(mcpPort, { body: '{not json' })).status).toBe(400);
     expect((await request(mcpPort, { body: `[${rpc('ping')}]` })).status).toBe(400);
   });
@@ -299,7 +299,8 @@ describe('browser listener', () => {
           connection: 'Upgrade',
           upgrade: 'websocket',
           'sec-websocket-version': '13',
-          'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+          // RFC 6455's sample nonce ("the sample nonce"), not a secret.
+          'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', // gitleaks:allow
         },
       });
       req.on('response', (res) => resolve(res.statusCode ?? 0));

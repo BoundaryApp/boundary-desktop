@@ -18,3 +18,11 @@ const encoder = new TextEncoder();
 export function directTextBytes(text: string): number {
   return encoder.encode(JSON.stringify(text)).length - 2;
 }
+
+/**
+ * The UTF-8 bytes of a channel message's text, counted as main's `Buffer.byteLength` counts them
+ * (a lone surrogate takes 3), to compare with `MAX_MESSAGE_TEXT_BYTES`.
+ */
+export function messageTextBytes(text: string): number {
+  return encoder.encode(text).length;
+}

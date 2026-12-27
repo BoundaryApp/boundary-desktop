@@ -166,8 +166,9 @@ describe.skipIf(!hasScript)(
       const noKey = await connectTwentyWorkspace(localRunScript(root!), env, { ...input, slug: 'nokey', keyRw: '' });
       expect(noKey).toMatchObject({ ok: false, reason: 'invalid', message: expect.stringContaining('TWENTY_KEY_RW') });
 
-      // Open Twenty's sign-in link (CR 0023 R4): a remote workspace is refused with exit 1,
-      // nothing on stdout and the reason on stderr, which twentyLoginLink reads as `failed`.
+      // Open Twenty's sign-in link (CR 0023 R4): a remote workspace is refused with exit 2
+      // (`bad_input` through jl_die, stack v0.3.23; exit 1 before), nothing on stdout and the
+      // reason on stderr. twentyLoginLink reads any non-zero exit it didn't time out on as `failed`.
       const out: string[] = [];
       const err: string[] = [];
       const code = await localRunScript(root!)('scripts/crm.sh', ['login-link', '--slug', 'stack-test'], {
@@ -177,7 +178,7 @@ describe.skipIf(!hasScript)(
         onStdout: (line) => out.push(line),
         onStderr: (line) => err.push(line),
       });
-      expect({ code, out }).toEqual({ code: 1, out: [] });
+      expect({ code, out }).toEqual({ code: 2, out: [] });
       expect(err.join('\n')).toContain("isn't on the local instance");
 
       // With the flag on, v0.3.18's addon.sh reload covers a second workspace and a remove.

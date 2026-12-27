@@ -12,6 +12,7 @@ import { Input } from '../../components/ui/input';
 import { CircleButton } from './CircleControls';
 import { useAction } from './useCircles';
 import { NativeSelect } from '../../components/ui/native-select';
+import { THIS_HOST } from '../thisHost';
 
 /**
  * Usage and limits (ADR 0034 §5). A provider sees every member's day; a member sees only their
@@ -125,7 +126,7 @@ export function SharingUsage({ circles }: { circles: CirclesState }) {
         <legend>Limit for everyone</legend>
         <LimitFields name="everyone" limit={limits.everyone} busy={action.busy} onSave={saveEveryone} />
         <p className="text-xs text-fg-faint">
-          Counts stay on this Mac and each member&apos;s own. Limits start over at midnight here, and a member over one moves on
+          Counts stay on {THIS_HOST} and each member&apos;s own. Limits start over at midnight here, and a member over one moves on
           to their next model.
         </p>
       </fieldset>

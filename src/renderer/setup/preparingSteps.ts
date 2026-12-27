@@ -5,6 +5,7 @@ import type {
 } from '../../shared/types/capability';
 import { APP_NAME } from '../../shared/buildIdentity';
 import { SLOW_STAGE_MS } from '../product/startup/startupModel';
+import { THIS_HOST } from '../product/thisHost';
 
 /**
  * The rows of setup's Preparing screen: the container runtime resolve's stages, then the
@@ -51,7 +52,7 @@ function rowText(id: PreparingRowId, engine: boolean): { name: string; detail: s
     case 'connect':
       return { name: 'Wait for the engine to answer', detail: 'Checks that it accepts commands' };
     case 'checks':
-      return { name: 'Check memory, CPU and disk', detail: 'Makes sure this Mac can run your assistant' };
+      return { name: 'Check memory, CPU and disk', detail: `Makes sure ${THIS_HOST} can run your assistant` };
   }
 }
 
@@ -87,5 +88,5 @@ export function preparingRowSlow(row: PreparingRow, now: number): boolean {
 export function preparingDescription(snapshot: RuntimeProvisionSnapshot): string {
   return usesEngine(snapshot)
     ? 'The first launch sets up the container engine your assistant runs in. Later launches are quicker.'
-    : `${APP_NAME} is checking this Mac before setup.`;
+    : `${APP_NAME} is checking ${THIS_HOST} before setup.`;
 }

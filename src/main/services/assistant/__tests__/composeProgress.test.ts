@@ -145,7 +145,7 @@ describe('compose ps polling during a streamed run', () => {
 describe('applyPsRow', () => {
   const hermes = () => {
     __test.setLifecycleSnapshot(
-      createLifecycleSnapshot('starting', { services: seedServiceProgress({ state: 'working', phase: 'starting', statusText: 'Starting…', progress: 0.5 }) })
+      createLifecycleSnapshot('starting', { services: seedServiceProgress(['n8n', 'lightrag'], { state: 'working', phase: 'starting', statusText: 'Starting…', progress: 0.5 }) })
     );
     return __test.getLifecycleSnapshot().services;
   };

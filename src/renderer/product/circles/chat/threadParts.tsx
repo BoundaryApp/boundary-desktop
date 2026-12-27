@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ThreadPrimitive,
   useExternalStoreRuntime,
@@ -6,10 +6,12 @@ import {
   type ExternalStoreAdapter,
   type ThreadMessageLike,
 } from '@assistant-ui/react';
+import { messageRowSelector } from '@boundary/circles/shared';
 import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
 import { useSheetAction } from '../../../components/ui/use-sheet-action';
 import { useOwnerDocument } from '../../../components/ui/ownerDocument';
 import { Icon } from '../../chat/MessageActions';
+import { RunButton } from '../../chat/RunButton';
 import { Button } from '../../../components/ui/button';
 import { Textarea } from '../../../components/ui/textarea';
 
@@ -24,7 +26,7 @@ export const GROUP_MS = 5 * 60_000;
 /** A message never loads anything from the network when it renders (Circle chats spec decision 11). */
 export const NO_IMAGES = ['img'];
 /** How long a message a quote went to stays highlighted (ADR 0053 §7). */
-export const HIGHLIGHT_MS = 2_000;
+const HIGHLIGHT_MS = 2_000;
 
 export function timeLabel(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -74,6 +76,26 @@ export function whenRow(doc: Document, selector: string, found: (row: Element) =
   return () => observer.disconnect();
 }
 
+/**
+ * Going to a message: `highlight(key)` scrolls to the row with that `refKey` once it is rendered and
+ * lights it for two seconds. Calling it again for the same message scrolls again and restarts the time.
+ */
+export function useHighlight(doc: Document): { highlighted: string | null; highlight: (key: string) => void } {
+  // A new object each time, so the same key still re-runs the effect.
+  const [target, setTarget] = useState<{ key: string } | null>(null);
+  useEffect(() => {
+    if (!target) return;
+    const stop = whenRow(doc, messageRowSelector(target.key), (row) => row.scrollIntoView({ block: 'center' }));
+    const timer = setTimeout(() => setTarget(null), HIGHLIGHT_MS);
+    return () => {
+      stop();
+      clearTimeout(timer);
+    };
+  }, [target, doc]);
+  const highlight = useCallback((key: string) => setTarget({ key }), []);
+  return { highlighted: target?.key ?? null, highlight };
+}
+
 /** The composer grows to this many lines, then scrolls. */
 const COMPOSER_LINES = 5;
 
@@ -81,6 +103,30 @@ export const DeleteIcon = () => (
   <Icon>
     <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" />
   </Icon>
+);
+
+/** The byte countdown shows once this little is left. */
+const COUNTDOWN_FROM = 512;
+
+/**
+ * The row under a composer's text: who gets the message, the count of bytes its text has left
+ * once fewer than 512 are (over the limit, by how much), and Send.
+ */
+export const ComposerTools: React.FC<{ audience: React.ReactNode; left: number; canSend: boolean; onSend: () => void }> = ({
+  audience,
+  left,
+  canSend,
+  onSend,
+}) => (
+  <div className="wb-circle-tools">
+    {audience}
+    {left < COUNTDOWN_FROM ? (
+      <span className={`wb-chat-bytes${left < 0 ? ' is-over' : ''}`} role="status">
+        {left < 0 ? `${(-left).toLocaleString()} bytes over` : `${left.toLocaleString()} bytes left`}
+      </span>
+    ) : null}
+    <RunButton running={false} held={false} canSend={canSend} onSend={onSend} onStop={() => undefined} />
+  </div>
 );
 
 /**
@@ -183,6 +229,11 @@ export function resetRememberedForTests(): void {
 }
 
 const drafts = rememberedStore<string>();
+
+/** How many channels and direct conversations hold an unsent draft. */
+export function circleDraftCount(): number {
+  return drafts.size;
+}
 
 /**
  * A composer's draft for each conversation, kept while the user moves between them, with a box

@@ -2,17 +2,20 @@ import React, { useState } from 'react';
 import type { HermesConversationKind } from '../../../shared/types/hermesChat';
 import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
-import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { ConversationMark } from './ConversationMark';
 import { DmTabs, type DmTab } from './MentionsPane';
-import { ProjectGlyph } from './ProjectGlyph';
 import { formatChannelHead } from './channelHead';
 import { headKindLine } from './conversationKinds';
 import { Menu, MenuContent, MenuItem, MenuNote, MenuTrigger } from '../../components/ui/menu';
 import { Button } from '../../components/ui/button';
 import { InspectorToggle, useInspectorToggle } from './InspectorToggle';
 import { ChannelMembersButton } from './ChannelMembersButton';
+import { BoundaryRing } from './BoundaryRing';
+import { ScopeChip } from './ScopeSwitcher';
+import type { PanelDetails } from './rightPanelDetails';
+import { formatShortcut } from '../../../shared/appCommands';
+import { isMacPlatform } from '../useAppShortcuts';
 
 export interface ThreadHeadProps {
   kind: HermesConversationKind;
@@ -21,12 +24,15 @@ export interface ThreadHeadProps {
   agents: AgentProfile[];
   channel: ChannelRecord | null;
   startedAt: string | null;
-  activeProject: HermesProjectRecord | null;
-  /** Filed conversations show project / title, with Move in the title menu (ADR 0024 §5). */
+  /** The open conversation's session; null for the empty composer, which has no boundary ring. */
+  sessionId?: string | null;
+  /**
+   * Filed conversations have Move in the title menu (ADR 0024 §5–6). Every conversation's title
+   * menu opens its details (ADR 0084 §4).
+   */
   filed: boolean;
   /** Set on a branch: "from <parent>" opens the parent. */
   branchedFrom: { parentTitle: string; onOpenParent: () => void } | null;
-  onOpenProject?: () => void;
   onMoveProject?: () => void;
   moveDisabledReason: string | null;
   onMakeChannel?: () => void;
@@ -40,7 +46,11 @@ export interface ThreadHeadProps {
   dmTabs: { active: DmTab; count: number; onChange: (tab: DmTab) => void } | null;
 }
 
-/** The conversation's header: mark, title (with the title menu when filed), kind line, actions. */
+/**
+ * The conversation's header: mark, title (with its menu), kind line, the scope
+ * chip (ADR 0084 §2), the boundary ring, actions. The chip comes after the title, so the title
+ * stays where it is when the first project brings the chip.
+ */
 export const ThreadHead: React.FC<ThreadHeadProps> = ({
   kind,
   threadTitle,
@@ -48,10 +58,9 @@ export const ThreadHead: React.FC<ThreadHeadProps> = ({
   agents,
   channel,
   startedAt,
-  activeProject,
+  sessionId = null,
   filed,
   branchedFrom,
-  onOpenProject,
   onMoveProject,
   moveDisabledReason,
   onMakeChannel,
@@ -75,28 +84,24 @@ export const ThreadHead: React.FC<ThreadHeadProps> = ({
   // Every head names the kind in words, beside the same mark as the rail row (ADR 0023).
   const headKind = headKindLine({ kind, agents, agentName, startedAt });
   const menuItem = (label: string, run: () => void) => <MenuItem onSelect={run}>{label}</MenuItem>;
+  // A channel's details are the channel's; any other conversation's are its agent's.
+  const detailsAgent = isChannel ? null : (agent ?? agents.find((a) => a.builtIn) ?? null);
+  const details: PanelDetails | null =
+    isChannel && channel
+      ? { kind: 'channel', channelId: channel.id }
+      : detailsAgent
+        ? { kind: 'agent', slug: detailsAgent.slug }
+        : null;
+  const showDetails = inspectorToggle && details ? () => inspectorToggle.openDetails(details) : null;
+  const titleMenu = filed || showDetails !== null;
 
   return (
     <div className="wb-thread-head">
       <div className="wb-thread-id">
         <ConversationMark kind={kind} agent={agent} size={24} />
         <span className="wb-thread-id-copy">
-          {filed ? (
+          {titleMenu ? (
             <span className="wb-crumbs">
-              <button
-                type="button"
-                className="wb-crumb"
-                onClick={onOpenProject}
-                title={`Open ${activeProject?.name ?? 'No project'}`}
-              >
-                <ProjectGlyph project={activeProject} inline />
-                <span className="wb-crumb-name" title={activeProject?.name ?? 'No project'}>
-                  {activeProject?.name ?? 'No project'}
-                </span>
-              </button>
-              <span className="wb-crumb-sep" aria-hidden="true">
-                /
-              </span>
               <span className="wb-title-menu">
                 <Menu open={titleMenuOpen} onOpenChange={setTitleMenuOpen}>
                   <MenuTrigger>
@@ -110,14 +115,19 @@ export const ThreadHead: React.FC<ThreadHeadProps> = ({
                     </button>
                   </MenuTrigger>
                   <MenuContent side="bottom" align="start">
-                    <MenuItem
-                      disabled={!onMoveProject || Boolean(moveDisabledReason)}
-                      title={moveDisabledReason ?? undefined}
-                      onSelect={() => onMoveProject?.()}
-                    >
-                      Move to project…
-                    </MenuItem>
-                    {moveDisabledReason ? <MenuNote>{moveDisabledReason}</MenuNote> : null}
+                    {showDetails
+                      ? menuItem(isChannel ? 'Channel details' : `${detailsAgent?.displayName ?? 'Agent'} details`, showDetails)
+                      : null}
+                    {filed ? (
+                      <MenuItem
+                        disabled={!onMoveProject || Boolean(moveDisabledReason)}
+                        title={moveDisabledReason ?? undefined}
+                        onSelect={() => onMoveProject?.()}
+                      >
+                        Move to project…
+                      </MenuItem>
+                    ) : null}
+                    {filed && moveDisabledReason ? <MenuNote>{moveDisabledReason}</MenuNote> : null}
                     {isHermesChat && onMakeChannel ? menuItem('Make channel', onMakeChannel) : null}
                     {isChannel && onRenameChannel ? menuItem('Rename channel…', onRenameChannel) : null}
                     {isChannel && onDeleteChannel ? menuItem('Delete channel…', onDeleteChannel) : null}
@@ -148,6 +158,8 @@ export const ThreadHead: React.FC<ThreadHeadProps> = ({
             ) : null}
           </span>
         </span>
+        <ScopeChip />
+        {sessionId ? <BoundaryRing sessionId={sessionId} startedAt={startedAt} /> : null}
       </div>
       {dmTabs && kind === 'dm' ? (
         <DmTabs count={dmTabs.count} />
@@ -155,7 +167,7 @@ export const ThreadHead: React.FC<ThreadHeadProps> = ({
       <span className="wb-grow" aria-hidden="true" />
       <span className="wb-thread-head-actions">
         {isHermesChat && onNewChat ? (
-          <Button variant="secondary" size="sm" type="button" onClick={onNewChat} title="New chat (⌘N)">
+          <Button variant="secondary" size="sm" type="button" onClick={onNewChat} title={`New chat (${formatShortcut('new-chat', isMacPlatform())})`}>
             New chat
           </Button>
         ) : null}
@@ -183,7 +195,7 @@ export const ThreadHead: React.FC<ThreadHeadProps> = ({
           <ChannelMembersButton
             channel={channel}
             agents={agents}
-            onOpen={() => inspectorToggle.openAt('room')}
+            onOpen={() => inspectorToggle.openDetails({ kind: 'channel', channelId: channel.id })}
           />
         ) : null}
         <InspectorToggle />

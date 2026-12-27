@@ -33,6 +33,7 @@ import {
   twentyWorkspacesDir,
   writeTwentyWorkspace,
 } from './twentyStoreFixtures';
+import { THIS_HOST } from '../../../thisHost';
 
 type RunOptions = Parameters<TwentyServiceDeps['run']>[0];
 
@@ -47,6 +48,7 @@ const input = (over: Partial<TwentyConnectInput> = {}): TwentyConnectInput => ({
 });
 
 const runScript: TwentyServiceDeps['runScript'] = async () => 0;
+const WS_ID = '3f2a6c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b';
 
 describe('twenty service', () => {
   let root: string;
@@ -64,6 +66,10 @@ describe('twenty service', () => {
         return result;
       },
       remote: () => false,
+      // A hosted Twenty that doesn't answer: the workspace id lookup stores nothing.
+      fetch: async () => {
+        throw new TypeError('fetch failed');
+      },
       ...over,
     });
 
@@ -171,7 +177,7 @@ describe('twenty service', () => {
   it('disconnect refuses the local workspace', async () => {
     writeTwentyWorkspace(dir, 'main', LOCAL_SETTINGS);
     await expect(make().disconnect('main')).rejects.toThrow(
-      'crm-main is this Mac’s Twenty. Turn it off on its card instead.'
+      `crm-main is ${THIS_HOST}’s Twenty. Turn it off on its card instead.`
     );
     expect(calls).toEqual([]);
     expect(pendingChanges()).toEqual([]);
@@ -287,6 +293,37 @@ describe('twenty service', () => {
       });
       expect(fs.readFileSync(path.join(root, '.env'), 'utf8')).toBe('TWENTY_MCP_ENABLED=0\n');
       expect(pendingChanges()).toEqual([]);
+    });
+
+    it('stores the workspace’s id and own address from Twenty, asked with the pasted key', async () => {
+      hookStack();
+      const scriptCalls: Array<{ script: string; args: string[]; input?: string }> = [];
+      const recording: TwentyServiceDeps['runScript'] = async (script, args, options) => {
+        scriptCalls.push({ script: path.basename(script), args, input: options.input });
+        return 0;
+      };
+      const asked: Array<{ url: string; auth: string }> = [];
+      const fetch = (async (url: string, init: RequestInit) => {
+        asked.push({ url, auth: (init.headers as Record<string, string>).authorization });
+        return Response.json({
+          data: { currentWorkspace: { id: WS_ID, workspaceUrls: { subdomainUrl: 'https://acme.crm.example.com', customUrl: null } } },
+        });
+      }) as unknown as typeof globalThis.fetch;
+      await make({ runAddon, runScript: recording, fetch }).connect(input({ replace: true, keyRw: 'new-rw' }));
+      expect(asked).toEqual([{ url: 'https://crm.example.com/metadata', auth: 'Bearer new-rw' }]);
+      expect(scriptCalls).toEqual([
+        {
+          script: 'addon.sh',
+          args: ['configure', 'twenty', '--instance', 'work'],
+          input: JSON.stringify({ workspace_id: WS_ID, workspace_url: 'https://acme.crm.example.com/' }),
+        },
+      ]);
+    });
+
+    it('connects all the same when Twenty can’t say which workspace the key is for', async () => {
+      hookStack();
+      const fetch = (async () => new Response('nope', { status: 401 })) as unknown as typeof globalThis.fetch;
+      expect(await make({ runAddon, fetch }).connect(input({ replace: true }))).toEqual({ ok: true, checks: [] });
     });
 
     it('a new connect still runs crm.sh add', async () => {

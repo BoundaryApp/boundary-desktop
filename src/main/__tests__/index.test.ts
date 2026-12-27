@@ -16,6 +16,15 @@ const fake = await vi.hoisted(() => import('./fakeWindow'));
 const Win = fake.FakeBrowserWindow;
 
 const h = vi.hoisted(() => {
+  /** The folder create host: `open` must run before the window and the stack start. */
+  const projectCreateRuns = {
+    open: vi.fn(),
+    suspendForQuit: vi.fn(),
+    progress: (): null => null,
+    stopRun: vi.fn(),
+    retryRun: vi.fn(),
+    giveUpRun: vi.fn(),
+  };
   const state = {
     appHandlers: {} as Record<string, Handler>,
     processHandlers: {} as Record<string, Handler>,
@@ -63,6 +72,7 @@ const h = vi.hoisted(() => {
     MenuItem: function MenuItem() {},
     globalShortcut: { register: vi.fn((_accelerator: string) => true), unregister: vi.fn((_accelerator: string) => undefined) },
     nativeTheme: { on: vi.fn(), shouldUseDarkColors: false, themeSource: 'system' },
+    powerMonitor: { on: vi.fn() },
     shell: { openExternal: vi.fn(async () => undefined) },
     dialog: { showMessageBox: vi.fn() },
   };
@@ -75,9 +85,11 @@ const h = vi.hoisted(() => {
     stopExperiments: vi.fn(async () => undefined),
     stopBundledMachineIfStarted: vi.fn(async () => false),
     closeDesktopAgentWindows: vi.fn(),
+    ensureAssistantStackOnLaunch: vi.fn(async (): Promise<void> => undefined),
+    startUsedServices: vi.fn(async (): Promise<void> => undefined),
   };
 
-  return { state, electron, services };
+  return { state, electron, services, projectCreateRuns, addonSuspend: vi.fn(), onStackLifecycle: vi.fn() };
 });
 
 vi.mock('electron', () => ({
@@ -118,12 +130,26 @@ vi.mock('../services/whatsNew/ipcHandlers', () => ({ registerWhatsNewHandlers: v
 vi.mock('../services/capability/ipcHandlers', () => ({ registerCapabilityHandlers: vi.fn() }));
 vi.mock('../services/setup/ipcHandlers', () => ({ registerSetupHandlers: vi.fn() }));
 vi.mock('../services/assistant/ipcHandlers', () => ({ registerAssistantStackHandlers: vi.fn() }));
+// Records every subscription, from module load on; the sign-up host here is the real one.
+vi.mock('../services/assistant/stackLifecycle', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../services/assistant/stackLifecycle')>();
+  return { ...real, onAssistantStackLifecycle: h.onStackLifecycle.mockImplementation(real.onAssistantStackLifecycle) };
+});
 vi.mock('../services/resources/ipcHandlers', () => ({ registerResourceHandlers: vi.fn() }));
-vi.mock('../services/addons/ipcHandlers', () => ({ registerAddonHandlers: vi.fn() }));
+// Mock factories outlive vi.resetModules, so every fresh copy of main shares this one registry; loadMain empties it.
+vi.mock('../services/runs/runHosts', (importOriginal) => importOriginal());
+// Registers a stand-in add-on host, as the real one does.
+vi.mock('../services/addons/ipcHandlers', async () => {
+  const { registerRunHost } = await import('../services/runs/runHosts');
+  return { registerAddonHandlers: vi.fn(() => registerRunHost({ progress: () => null, suspendForQuit: h.addonSuspend })) };
+});
 vi.mock('../services/assistant/hermes/hermesChatIpc', () => ({ registerHermesChatHandlers: vi.fn() }));
 vi.mock('../services/assistant/hermes/hermesKanbanIpc', () => ({ registerKanbanHandlers: vi.fn() }));
 vi.mock('../services/assistant/hermes/hermesAgentsIpc', () => ({ registerAgentHandlers: vi.fn() }));
 vi.mock('../services/assistant/hermes/hermesChannelsIpc', () => ({ registerChannelHandlers: vi.fn() }));
+vi.mock('../services/assistant/hermes/hermesProjects', () => ({
+  getProjectCreateRuns: () => h.projectCreateRuns,
+}));
 vi.mock('../services/assistant/hermes/hermesProjectsIpc', () => ({ registerProjectHandlers: vi.fn() }));
 vi.mock('../services/assistant/coding/codingIpc', () => ({ registerCodingFolderHandlers: vi.fn() }));
 vi.mock('../services/providerSignup/signupIpc', () => ({ registerSignupHandlers: vi.fn() }));
@@ -142,9 +168,10 @@ vi.mock('../services/hostBridge/credentialClientFiles', () => ({
 }));
 vi.mock('../services/assistant/AssistantStackService', () => ({
   announceAssistantStackStopping: vi.fn(),
-  ensureAssistantStackOnLaunch: vi.fn(async () => undefined),
+  ensureAssistantStackOnLaunch: h.services.ensureAssistantStackOnLaunch,
   stopAssistantStack: h.services.stopAssistantStack,
   stopStackLink: vi.fn(async () => undefined),
+  reconnectStackHostNow: vi.fn(),
 }));
 vi.mock('../services/onboarding/LocalLlmWatcher', () => ({ startLocalLlmWatcher: vi.fn() }));
 vi.mock('../experiments', () => ({
@@ -179,6 +206,7 @@ vi.mock('@boundary/circles/main', async (importOriginal) => {
       h.state.startupOrder.push('circles host');
       real.configureCircles(host);
     }),
+    startUsedServices: h.services.startUsedServices,
   };
 });
 
@@ -188,6 +216,7 @@ let exitSpy: ReturnType<typeof vi.spyOn>;
 /** Import a fresh copy of main on `platform`, with process listeners captured instead of installed. */
 async function loadMain(platform: NodeJS.Platform = 'darwin'): Promise<void> {
   vi.resetModules();
+  (await import('../services/runs/runHosts')).resetRunHostsForTests();
   h.state.appHandlers = {};
   h.state.processHandlers = {};
   h.state.ipcHandlers = {};
@@ -295,6 +324,41 @@ describe('boot', () => {
     expect(h.state.startupOrder).toEqual(['circles host', 'migrations']);
   });
 
+  it('opens the folder create host while registering handlers, before the window', async () => {
+    await loadMain();
+    expect(h.projectCreateRuns.open).toHaveBeenCalledOnce();
+    expect(global.mainWindow).toBeUndefined();
+  });
+
+  it('registers the run hosts in the order quit suspends them, the add-on host first', async () => {
+    await loadMain();
+    const { suspendRunHosts } = await import('../services/runs/runHosts');
+    const suspended: string[] = [];
+    h.services.persistDebugLog.mockImplementation((area: string, message: string) => {
+      if (message === 'runs suspended for quit') suspended.push(area);
+    });
+    h.addonSuspend.mockImplementationOnce(() => suspended.push('addons'));
+    h.projectCreateRuns.suspendForQuit.mockImplementationOnce(() => suspended.push('projects'));
+    suspendRunHosts((error) => {
+      throw error;
+    });
+    h.services.persistDebugLog.mockImplementation(() => undefined);
+    expect(suspended).toEqual(['addons', 'stack-location', 'runtime', 'provider-signup', 'projects']);
+  });
+
+  // Lifecycle listeners are called in the order they subscribe, and each run host subscribes as it opens.
+  it('registers the renderer’s stack lifecycle broadcast before any run host subscribes', async () => {
+    await loadMain();
+    const { registerAssistantStackHandlers } = await import('../services/assistant/ipcHandlers');
+    const { registerAddonHandlers } = await import('../services/addons/ipcHandlers');
+    const [renderer] = vi.mocked(registerAssistantStackHandlers).mock.invocationCallOrder;
+    const hosts = [vi.mocked(registerAddonHandlers), h.projectCreateRuns.open, h.onStackLifecycle];
+    for (const host of hosts) {
+      expect(host).toHaveBeenCalled();
+      expect(Math.min(...host.mock.invocationCallOrder)).toBeGreaterThan(renderer);
+    }
+  });
+
   it('sets the menu, then opens the window, on ready', async () => {
     await loadMain();
     const win = await ready();
@@ -312,6 +376,36 @@ describe('boot', () => {
     await flush();
     expect(h.services.persistDebugLog).toHaveBeenCalledWith('startup', 'ready handler threw', expect.anything());
     expect(Win.made).toHaveLength(0);
+  });
+});
+
+// The used services' launch step reads the stack's add-on instances, which fails while the stack
+// is still provisioning or composing. Seen in an update rehearsal as `shared service instances
+// unread` before compose had started.
+describe('used services at launch', () => {
+  it('start once the stack launch settles, not while it runs', async () => {
+    let finish!: () => void;
+    h.services.ensureAssistantStackOnLaunch.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+    await loadMain();
+    await ready();
+    await flush();
+    expect(h.services.ensureAssistantStackOnLaunch).toHaveBeenCalledOnce();
+    expect(h.services.startUsedServices).not.toHaveBeenCalled();
+    finish();
+    await flush();
+    expect(h.services.startUsedServices).toHaveBeenCalledOnce();
+  });
+
+  // Their entries are kept and their listeners open when the stack can't be read.
+  it('still start when the stack launch fails', async () => {
+    h.services.ensureAssistantStackOnLaunch.mockImplementationOnce(async () => {
+      throw new Error('compose failed');
+    });
+    await loadMain();
+    await ready();
+    await flush();
+    expect(h.services.persistDebugLog).toHaveBeenCalledWith('startup', 'assistant stack launch ensure failed', expect.anything());
+    expect(h.services.startUsedServices).toHaveBeenCalledOnce();
   });
 });
 

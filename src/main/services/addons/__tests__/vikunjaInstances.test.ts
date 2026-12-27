@@ -10,6 +10,7 @@ import {
 } from '../vikunjaInstances';
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import type { VikunjaConnectInput } from '../../../../shared/types/addons';
+import { THIS_HOST } from '../../../thisHost';
 
 // addon.sh on stack main 13f4732: `connect vikunja --instance <slug> [--force] --json` reads
 // {url, access, token_ro?, token_rw?} on stdin, runs todo.sh connect (step check), stores the
@@ -75,7 +76,7 @@ const input = (fields: Partial<VikunjaConnectInput> = {}): VikunjaConnectInput =
 
 describe('vikunjaConnectInput', () => {
   it('refuses main, a bad slug, a URL that isn’t plain http(s) and a missing token', () => {
-    expect(() => vikunjaConnectInput(input({ slug: 'main' }))).toThrow('main is this Mac’s server. Pick another name.');
+    expect(() => vikunjaConnectInput(input({ slug: 'main' }))).toThrow(`main is ${THIS_HOST}’s server. Pick another name.`);
     expect(() => vikunjaConnectInput(input({ slug: 'Team' }))).toThrow();
     expect(() => vikunjaConnectInput(input({ url: 'ftp://x' }))).toThrow();
     expect(() => vikunjaConnectInput(input({ url: 'https://u:p@x' }))).toThrow();
@@ -122,6 +123,16 @@ describe('connectVikunjaInstance', () => {
     });
     expect(calls.map((c) => c.args[0] ?? c.kind)).toEqual(['connect']);
     expect(afterChange).not.toHaveBeenCalled();
+  });
+
+  it('names an unverified certificate', async () => {
+    const { deps } = fake({ connect: error('certificate_untrusted', "can't verify the certificate of Vikunja at https://todos.example.com: curl exit 60") });
+    expect(await connectVikunjaInstance(deps, input())).toEqual({
+      ok: false,
+      reason: 'certificate_untrusted',
+      message: VIKUNJA_CONNECT_COPY.certificate_untrusted,
+      saved: false,
+    });
   });
 
   it('passes exists through, and the stack’s line for codes the table lacks', async () => {

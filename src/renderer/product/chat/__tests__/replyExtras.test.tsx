@@ -131,6 +131,44 @@ describe('Reply extras', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
+  describe('after a copy', () => {
+    const copyButton = () => screen.getAllByRole('button', { name: 'Copy' }).at(-1)!;
+    const moreButton = () => screen.getByRole('button', { name: 'More' });
+    const pickPlainText = async () => {
+      await openMore();
+      await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: /Copy as plain text/ })));
+    };
+    const cases = [
+      { from: 'Copy', button: copyButton, copy: () => act(async () => void fireEvent.click(copyButton())), text: '## Plan\n\n- **Mon:** write' },
+      { from: 'Copy as plain text', button: moreButton, copy: pickPlainText, text: 'Plan\n\n• Mon: write' },
+    ];
+
+    afterEach(() => void vi.useRealTimers());
+
+    it.each(cases)('$from says Copied for 1.4 seconds', async ({ button, copy, text }) => {
+      await renderChat();
+      expect(button().textContent).toBe('');
+      vi.useFakeTimers();
+      await copy();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(text);
+      expect(button().textContent).toBe('Copied');
+      act(() => void vi.advanceTimersByTime(1399));
+      expect(button().textContent).toBe('Copied');
+      act(() => void vi.advanceTimersByTime(1));
+      expect(button().textContent).toBe('');
+    });
+
+    it.each(cases)('$from says Couldn’t copy when the clipboard refuses, then resets', async ({ button, copy }) => {
+      await renderChat();
+      writeText.mockRejectedValueOnce(new Error('Document is not focused.'));
+      vi.useFakeTimers();
+      await copy();
+      expect(button().textContent).toBe('Couldn’t copy');
+      act(() => void vi.advanceTimersByTime(1400));
+      expect(button().textContent).toBe('');
+    });
+  });
+
   it('quotes a reply above what you type, and the quote can be removed', async () => {
     await renderChat();
     await openMore();

@@ -1,42 +1,41 @@
-import { createPublicKey, verify } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ConfidentialCatalog } from '../../../../shared/types/confidential';
+import { discard, parseJson, readBoundedBytes } from './adapterKit';
 import { parseCatalog, type CatalogDrop } from './catalog';
+import { openEnvelope } from './catalogEnvelope';
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
+import { errorName } from '../../../../shared/utils/errorText';
 import { writeFileAtomic } from '../../../fsAtomic';
 
 /**
- * NOT WIRED YET. Nothing outside tests constructs `CatalogStore`: `createConfidentialService`
- * serves the bundled dev catalog with a fixed snapshot, so the service's `stale` and
- * `signatureFailed` states can't occur in the app. Turning it on needs a catalog URL and its
- * signature URL, the pinned Ed25519 public key, a store directory under user data, and a
- * `refresh()` on start-up (and on a timer) feeding `ConfidentialService`'s catalog snapshot.
- * Wire it before the pool is on by default in packaged builds (ADR 0047 §4).
- */
-
-/**
  * Fetches, verifies and keeps Boundary's signed confidential provider catalog (ADR 0047 §4).
- * Only a catalog whose detached Ed25519 signature matches the pinned key, that parses, and that
- * is newer than the one kept is written. The copy on disk is verified again when loaded, so an
- * edited file is ignored. An older catalog with a valid signature is refused, so a replayed old
- * list can't put back old prices or trust levels.
+ * Only a catalog signed by a pinned key, that parses, and that is newer than both the one kept and
+ * the build's own (`baselinePublishedAt`) is written. The copy on disk is verified again when
+ * loaded, so an edited file is ignored. An older catalog with a valid signature is refused, so a
+ * replayed old list can't put back old prices or trust levels. A fetched catalog dated more than a
+ * day ahead is refused too, since one bad date would block every later catalog.
  *
- * The kept catalog and its signature share one file, replaced by a single rename, so a crash
- * can't leave a body with another catalog's signature. Refreshes run one at a time, and each
- * fetch gives up after `CATALOG_FETCH_TIMEOUT_MS`, so a hung server can't hold the queue.
+ * The file is `catalogEnvelope.ts`'s, on disk as published, replaced by a single rename. Refreshes
+ * run one at a time, and each fetch gives up after `CATALOG_FETCH_TIMEOUT_MS`, so a hung server
+ * can't hold the queue.
  */
 
 /** Prices older than this, measured from the catalog's `publishedAt`, are marked stale. */
 export const CATALOG_STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** How long one refresh waits for the catalog and its signature. */
+/** How long one refresh waits for the catalog. */
 export const CATALOG_FETCH_TIMEOUT_MS = 30_000;
 
-/** `{ body: base64 of the exact signed bytes, signature: base64 }`. */
+/** The largest response read, in bytes. */
+export const CATALOG_SIZE_LIMIT = 1_048_576;
+
+/** How far ahead of the computer's clock a fetched catalog may be dated. */
+export const CATALOG_FUTURE_LIMIT_MS = 86_400_000;
+
 const CATALOG_FILE = 'confidential-catalog.json';
 
-export type CatalogRefreshStatus = 'updated' | 'unchanged' | 'bad-signature' | 'rollback' | 'invalid' | 'unreachable';
+export type CatalogRefreshStatus = 'updated' | 'unchanged' | 'bad-signature' | 'rollback' | 'future' | 'invalid' | 'unreachable';
 
 export interface CatalogSnapshot {
   catalog: ConfidentialCatalog | null;
@@ -49,27 +48,15 @@ export interface CatalogSnapshot {
 export interface CatalogStoreOptions {
   dir: string;
   url: string;
-  publicKeyPem: string;
+  /** SPKI PEM. A catalog signed by any of them is accepted. */
+  publicKeys: readonly string[];
+  /** The bundled catalog's date: a fetched catalog must be newer. Null for none. */
+  baselinePublishedAt: string | null;
   fetchImpl?: typeof fetch;
   now?: () => number;
   /** Metadata only: status and dates. */
   log?: (message: string, data?: Record<string, unknown>) => void;
 }
-
-/** True when `signatureBase64` is a valid Ed25519 signature of `body` under the key. Never throws. */
-export function verifyCatalogSignature(body: Buffer, signatureBase64: string, publicKeyPem: string): boolean {
-  try {
-    const signature = Buffer.from(signatureBase64.trim(), 'base64');
-    if (signature.length === 0) return false;
-    return verify(null, body, createPublicKey(publicKeyPem), signature);
-  } catch {
-    return false;
-  }
-}
-
-type Checked =
-  | { ok: true; catalog: ConfidentialCatalog; dropped: CatalogDrop[] }
-  | { ok: false; status: 'bad-signature' | 'invalid' };
 
 export class CatalogStore {
   private catalog: ConfidentialCatalog | null = null;
@@ -96,31 +83,28 @@ export class CatalogStore {
     };
   }
 
-  /** Reads the kept catalog. A missing pair of files is no catalog; a mismatched pair is ignored. */
+  /**
+   * Reads the kept catalog. A missing file is no catalog; one that isn't as signed is ignored. Its
+   * date isn't compared with the clock, so a wrong clock can't discard it.
+   */
   async load(): Promise<CatalogSnapshot> {
     this.loaded = true;
-    let body: Buffer;
-    let signature: string;
+    let bytes: Buffer;
     try {
-      const envelope = JSON.parse(await readFile(join(this.opts.dir, CATALOG_FILE), 'utf8')) as unknown;
-      if (
-        typeof envelope !== 'object' ||
-        envelope === null ||
-        typeof (envelope as { body?: unknown }).body !== 'string' ||
-        typeof (envelope as { signature?: unknown }).signature !== 'string'
-      ) {
-        this.record('bad-signature');
-        return this.snapshot();
-      }
-      body = Buffer.from((envelope as { body: string }).body, 'base64');
-      signature = (envelope as { signature: string }).signature;
+      bytes = await readFile(join(this.opts.dir, CATALOG_FILE));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.record('bad-signature');
       return this.snapshot();
     }
-    const checked = this.check(body, signature);
-    if (checked.ok === false) {
-      this.record(checked.status);
+    const opened = openEnvelope(bytes, this.opts.publicKeys);
+    if (opened.ok === false) {
+      // Boundary wrote this file, so one that no longer opens was changed since.
+      this.record('bad-signature');
+      return this.snapshot();
+    }
+    const checked = this.parse(opened.body);
+    if (checked === null) {
+      this.record('invalid');
     } else {
       this.catalog = checked.catalog;
       this.dropped = checked.dropped;
@@ -136,52 +120,60 @@ export class CatalogStore {
   /** Loads the kept copy first if nothing has, so the rollback check always has it to compare. */
   private async refreshNow(): Promise<CatalogSnapshot> {
     if (!this.loaded) await this.load();
-    let body: Buffer;
-    let signature: string;
+    let bytes: Uint8Array | null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CATALOG_FETCH_TIMEOUT_MS);
     try {
-      const [bodyRes, signatureRes] = await Promise.all([
-        this.fetchImpl(this.opts.url, { signal: controller.signal }),
-        this.fetchImpl(`${this.opts.url}.sig`, { signal: controller.signal }),
-      ]);
-      if (!bodyRes.ok || !signatureRes.ok) return this.record('unreachable');
-      body = Buffer.from(await bodyRes.arrayBuffer());
-      signature = await signatureRes.text();
+      const res = await this.fetchImpl(this.opts.url, { signal: controller.signal, cache: 'no-store', credentials: 'omit' });
+      if (!res.ok) {
+        discard(res);
+        return this.record('unreachable');
+      }
+      bytes = await readBoundedBytes(res, CATALOG_SIZE_LIMIT, controller.signal);
+      if (controller.signal.aborted) return this.record('unreachable');
     } catch {
       return this.record('unreachable');
     } finally {
       clearTimeout(timer);
     }
-    const checked = this.check(body, signature);
-    if (checked.ok === false) return this.record(checked.status);
-    const kept = this.catalog ? Date.parse(this.catalog.publishedAt) : null;
+    if (bytes === null) return this.record('invalid');
+    const opened = openEnvelope(bytes, this.opts.publicKeys);
+    if (opened.ok === false) return this.record(opened.status);
+    const checked = this.parse(opened.body);
+    if (checked === null) return this.record('invalid');
     const offered = Date.parse(checked.catalog.publishedAt);
-    if (kept !== null && offered === kept) return this.record('unchanged');
-    if (kept !== null && offered < kept) return this.record('rollback');
-    await this.write(body, signature);
+    if (offered - this.now() > CATALOG_FUTURE_LIMIT_MS) return this.record('future');
+    const floor = this.newestKnown();
+    if (floor !== null && offered === floor) return this.record('unchanged');
+    if (floor !== null && offered < floor) return this.record('rollback');
     this.catalog = checked.catalog;
     this.dropped = checked.dropped;
+    await this.write(bytes);
     return this.record('updated');
   }
 
-  private check(body: Buffer, signature: string): Checked {
-    if (!verifyCatalogSignature(body, signature, this.opts.publicKeyPem)) return { ok: false, status: 'bad-signature' };
-    let value: unknown;
-    try {
-      value = JSON.parse(body.toString('utf8'));
-    } catch {
-      return { ok: false, status: 'invalid' };
-    }
-    const parsed = parseCatalog(value);
-    return parsed.ok ? parsed : { ok: false, status: 'invalid' };
+  /** The later of the kept catalog's date and the baseline's, or null with neither. */
+  private newestKnown(): number | null {
+    const dates = [this.catalog?.publishedAt, this.opts.baselinePublishedAt].flatMap((date) => (date ? [Date.parse(date)] : []));
+    return dates.length > 0 ? Math.max(...dates) : null;
   }
 
-  /** Writes the envelope beside its final name, then renames it into place in one step. */
-  private async write(body: Buffer, signature: string): Promise<void> {
-    await mkdir(this.opts.dir, { recursive: true });
-    const path = join(this.opts.dir, CATALOG_FILE);
-    await writeFileAtomic(path, JSON.stringify({ body: body.toString('base64'), signature: signature.trim() }));
+  private parse(body: Buffer): { catalog: ConfidentialCatalog; dropped: CatalogDrop[] } | null {
+    const parsed = parseCatalog(parseJson(body.toString('utf8')));
+    return parsed.ok === true ? parsed : null;
+  }
+
+  /**
+   * Keeps the file as fetched, beside its final name and then renamed into place in one step. A
+   * disk that refuses it costs only the copy for the next start.
+   */
+  private async write(bytes: Uint8Array): Promise<void> {
+    try {
+      await mkdir(this.opts.dir, { recursive: true });
+      await writeFileAtomic(join(this.opts.dir, CATALOG_FILE), bytes);
+    } catch (error) {
+      this.opts.log?.('confidential catalog not kept', { errorName: errorName(error) });
+    }
   }
 
   private record(status: CatalogRefreshStatus): CatalogSnapshot {

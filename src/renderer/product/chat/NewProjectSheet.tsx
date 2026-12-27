@@ -6,7 +6,7 @@ import { Callout } from '../../components/ui/alert';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { StepListRow } from '../../components/ui/step-list';
 import { CodingBusyButtons, CodingBusyWarning } from './CodingBusyChoice';
-import { stepDetail, stepLook, stepName, stepRight } from './useProjectCreateSteps';
+import { stepDetail, stepLook, WAITING_FOR_STACK, stepName, stepRight } from './useProjectCreateSteps';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { Button } from '../../components/ui/button';
 import { ChoiceRow } from '../../components/ui/choice-row';
@@ -38,8 +38,14 @@ interface NewProjectSheetProps {
   codingBusy?: CodingAgentBusy | null;
   /** The project was made, but the coding agent can't open its folder. */
   codingError?: string | null;
+  /** The create waits for the agent stack to start: the waiting step says so. */
+  waiting?: boolean;
+  /** What a create reopened after a relaunch was sent with, for Try again. */
+  resumed?: NewProjectInput | null;
   onCreate: (input: NewProjectInput) => void;
   onCancel: () => void;
+  /** Stops waiting for the stack; shown in place of the busy button while `waiting`. */
+  onGiveUp?: () => void;
 }
 
 export function defaultCodingOn(folder: CodingFolderInspect | null, managed: boolean): boolean {
@@ -54,8 +60,11 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
   steps = null,
   codingBusy = null,
   codingError = null,
+  waiting = false,
+  resumed = null,
   onCreate,
   onCancel,
+  onGiveUp,
 }) => {
   const codingHelpId = useId();
   const open = Boolean(folder?.hostPath);
@@ -86,12 +95,13 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
 
   if (steps) {
     const failed = !busy && Boolean(error);
+    const shown = sent ?? resumed;
     const title = codingError
-      ? `${sent?.name ?? name} is ready`
+      ? `${shown?.name ?? name} is ready`
       : failed
-        ? `Couldn’t create ${sent?.name ?? name}`
-        : `Creating ${sent?.name ?? name}`;
-    const stepsCoding = sent?.coding ?? coding;
+        ? `Couldn’t create ${shown?.name ?? name}`
+        : `Creating ${shown?.name ?? name}`;
+    const stepsCoding = shown?.coding ?? coding;
     return (
       <Sheet
         open={open}
@@ -117,11 +127,15 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
                 variant="primary"
                 block
                 type="button"
-                onClick={() => (sent ? create(sent) : submit())}
+                onClick={() => (shown ? create(shown) : submit())}
               >
                 Try again
               </Button>
             </>
+          ) : waiting && onGiveUp ? (
+            <Button variant="secondary" block type="button" onClick={onGiveUp}>
+              Give up
+            </Button>
           ) : (
             <Button variant="primary" block type="button" disabled>
               Creating…
@@ -137,9 +151,10 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
           {steps.map((step) => (
             <StepListRow
               key={step.id}
+              step={step.id}
               look={stepLook(step.status)}
               name={stepName(step.id)}
-              detail={stepDetail(step.id, stepsCoding)}
+              detail={waiting && step.status === 'waiting' ? WAITING_FOR_STACK : stepDetail(step.id, stepsCoding)}
               right={stepRight(step)}
             />
           ))}
@@ -237,7 +252,7 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
             : folder.refuseMessage
               ? folder.refuseMessage
               : folder.isGit
-                ? `On because this is a git repo. ${CODING_COPY.summary} You can turn it off from the Project tab.`
+                ? `On because this is a git repo. ${CODING_COPY.summary} You can turn it off from the ⋯ menu beside Folders in the sidebar.`
                 : `Off because this isn’t a git repo, so changes couldn’t be rolled back. ${CODING_COPY.summary}`
         }
       />

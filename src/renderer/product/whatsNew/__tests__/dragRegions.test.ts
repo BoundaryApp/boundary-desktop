@@ -29,3 +29,11 @@ describe('overlays above the start-up screen take clicks', () => {
     expect(rules(read('../whatsNew.css'), '.wn-toast').join('')).toMatch(NO_DRAG);
   });
 });
+
+// Popovers and menus render in place, so one opened from a title bar (the scope chip, a title
+// menu, the left panel's header) is drawn inside a drag area and needs no-drag to take clicks.
+describe('menus opened from a title bar take clicks', () => {
+  it('marks every popper wrapper no-drag', () => {
+    expect(rules(read('../../../../index.css'), '[data-radix-popper-content-wrapper]').join('')).toMatch(NO_DRAG);
+  });
+});

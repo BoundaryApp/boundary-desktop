@@ -7,29 +7,17 @@
  * member of one of this user's Circles, or while a Circle is still joining and knows no one yet.
  * A device removed from every Circle shared with this user is disconnected.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import Autobase from 'autobase';
-import BlindPairing, { type BlindMember, type BlindCandidate } from 'blind-pairing';
+import BlindPairing, { type BlindCandidate } from 'blind-pairing';
 import Corestore from 'corestore';
 import crypto from 'hypercore-crypto';
 import Hyperbee from 'hyperbee';
-import Hyperswarm, { type SecretStream } from 'hyperswarm';
+import Hyperswarm from 'hyperswarm';
 import z32 from 'z32';
+import { ChatScan } from './circleChat';
+import { CircleChatActions } from './circleChatActions';
 import {
-  ChatScan,
-  channelUnread,
-  chatChannels,
-  findChatMessage,
-  readChatMessages,
-  type ChatReader,
-} from './circleChat';
-import {
-  REPLIES_FORMAT,
-  isMessageId,
-  isReactionEmoji,
-  MAX_REACTIONS_PER_MESSAGE,
-  REACTIONS_APP,
   type CircleChannel,
   type CircleChatUpdate,
   type CircleDayUsage,
@@ -39,57 +27,37 @@ import {
   type CircleReadPosition,
   type CircleRole,
   type CircleServing,
+  shortKey,
 } from '../shared';
-import { shortKey, parseServiceOffer, SERVICES_APP  } from '../shared';
-import {
-  changedReactionRefs,
-  indexReactions,
-  parseReactionRecord,
-  reactionRecordKey,
-  type ReactionIndex,
-  type ReactionRecordValue,
-} from './circleReactions';
+import { indexReactions } from './circleReactions';
 import {
   applyCircleNodes,
-  CHAT_FORMAT,
-  chatPostProblem,
   CIRCLE_FORMAT,
   CIRCLE_KEY,
-  cleanMentions,
-  deviceProofMessage,
   INVITES_PREFIX,
-  introIsValid,
-  inviteKey,
-  isRecordName,
-  isRecordScope,
-  isMessageText,
-  isRecordValue,
   lostMembership,
-  memberRecordKey,
   MEMBERS_PREFIX,
-  MENTIONS_FORMAT,
   OFFERS_PREFIX,
-  RECORDS_PREFIX,
   type CircleHeader,
   type CircleInviteRecord,
-  type CircleMemberIntro,
   type CircleMemberRecord,
   type CircleMessageMentions,
   type CircleMessageShared,
   type CircleOffer,
   type CircleOfferRecord,
   type CircleOp,
-  type CircleRecord,
   type CircleRecordScope,
 } from './circleOps';
 import { addressClass } from './addressClass';
 import { beeView } from './autobaseApply';
-import { CallTunnels, tunnelSample, type CallTunnelStats } from './callTunnel';
-
-import { decodeSignal, encodeSignal, SignalStats, type CircleSignal } from './circleSignals';
-import { INFERENCE_LINK, type InferenceLink, type SharedModelResponse } from './inferenceChannel';
-import { GatewayLink, onLinkOpen, type LinkGateway, type LinkSpec } from './gatewayLink';
-import { InferenceGateway, type GatewayRequest, type GatewayUpstream } from './inferenceGateway';
+import { CallTunnels, type CallTunnelStats } from './callTunnel';
+import { CircleLinks } from './circleLinks';
+import { CircleMembership, hasOtherAdmin, refusalMessage } from './circleMembership';
+import { CirclePeers } from './circlePeers';
+import { CircleRecordActions } from './circleRecordActions';
+import type { CircleSignal } from './circleSignals';
+import type { SharedModelResponse } from './inferenceChannel';
+import type { GatewayUpstream } from './inferenceGateway';
 import type {
   CirclePublicAddress,
   CircleRecordChange,
@@ -101,21 +69,12 @@ import type {
   ServiceSharing,
   SharedModelCall,
 } from './networkMessages';
-import { RemovalLink } from './removalNotice';
+import { listPrefix, type CircleAccess, type CircleCounts, type OpenCircle } from './openCircle';
+import { PeerSignals } from './peerSignals';
+import { RemovedDevices } from './removedDevices';
 import { SharedFolders } from './sharedFolders';
-import { SERVICE_LINK, type ServiceLink } from './serviceChannel';
-import { ServiceGateway, type ServiceGrantKeys, type ServiceRequest, type ServiceUpstream } from './serviceGateway';
-import { onSignalOpen, SignalLink } from './signalChannel';
+import type { ServiceRequest } from './serviceGateway';
 import { errorName } from './errorKind';
-
-/** How often tunnels are sampled while open. */
-const TUNNEL_SAMPLE_MS = 5_000;
-
-/**
- * How often known devices that aren't connected are dialled again. Hyperswarm stops dialling an
- * explicit peer after five failed attempts and a topic peer after four, until a topic refresh.
- */
-const REDIAL_MS = 30_000;
 
 export interface CircleNetworkOptions {
   storageDir: string;
@@ -125,7 +84,7 @@ export interface CircleNetworkOptions {
   name: string;
   /** DHT bootstrap nodes as `host:port`; Hyperswarm's public ones when omitted. */
   bootstrap?: string[];
-  /** How often to dial known devices that aren't connected, in ms; `REDIAL_MS` when omitted. */
+  /** How often to dial known devices that aren't connected, in ms; every 30 seconds when omitted. */
   redialMs?: number;
   /** How often an admin's device acks, in ms. Autobase debounces it, so confirmation takes longer. */
   ackInterval?: number;
@@ -164,111 +123,10 @@ export interface CircleNetworkOptions {
   diag?: (event: string, data: Record<string, unknown>) => void;
 }
 
-const grantKey = (circle: string, service: string, identity: string): string => `${circle}/${service}/${identity}`;
-
-/** How often a Circle's work ran, to show work that repeats without changing anything. */
-interface CircleCounts {
-  /** Autobase `update` events. */
-  updates: number;
-  /** Re-reads of the view (refreshCircle). */
-  refreshes: number;
-  /** Record and chat scans that finished. */
-  scans: number;
-  /** Scans waiting behind the one running. */
-  scansQueued: number;
-  /** Calls to apply, and the nodes they were given. Autobase reapplies unconfirmed nodes. */
-  applies: number;
-  appliedNodes: number;
-}
-
-interface OpenCircle {
-  secrets: CircleSecrets;
-  base: Autobase<Hyperbee>;
-  view: Hyperbee;
-  member: BlindMember | null;
-  /** Read from the view after each update. */
-  state: {
-    name: string;
-    format: number;
-    members: CircleMemberRecord[];
-    invites: CircleInviteRecord[];
-    offers: CircleOfferRecord[];
-  };
-  /** Autobase stopped applying at a format this build can't apply. */
-  needsUpdate: boolean;
-  /** Each record seen by the last scan, by view key, to tell what changed. */
-  records: Map<string, CircleRecordEntry>;
-  /** Reactions from `records`. */
-  reactions: ReactionIndex;
-  /** Messages whose reactions changed since the last chat scan; the next one reports them. */
-  changedReactions: { channel: string; author: string; id: string }[];
-  /** Follows the chat across updates. */
-  chat: ChatScan;
-  /** The scan in progress; scans run one at a time. */
-  scan: Promise<void>;
-  /** The last state written to diagnostics, to log changes only. */
-  lastDiag: string;
-  /** Running totals since the Circle opened, for the heartbeat. */
-  counts: CircleCounts;
-  /** Leaving or being removed: this device's own removal closes the Circle only once. */
-  closing: boolean;
-  /**
-   * This user left, and the Circle stays open, out of the snapshot, until an admin confirms it.
-   * Until then the removal is only in this device's log, so it has to stay online to send it.
-   */
-  leaving: boolean;
-  /** Whether each removal `apply` saw was the member leaving, by identity. */
-  departures: Map<string, boolean>;
-}
-
 const LAST_ADMIN = 'The last admin can’t leave. Make someone else an admin first.';
 
-/** How long a removed device stays connected, for its notice to go out first. */
-const REMOVAL_NOTICE_MS = 2_000;
 /** How long a join waits to become a writer. A member can read and be served without it. */
 const JOIN_WRITABLE_MS = 60_000;
-
-const STATUS_REJECTED = 1;
-const STATUS_USED = 2;
-const STATUS_EXPIRED = 3;
-
-/** Values under a key prefix of a Hyperbee. */
-async function listPrefix(bee: Hyperbee, prefix: string): Promise<unknown[]> {
-  const values: unknown[] = [];
-  for await (const entry of bee.createReadStream({ gte: prefix, lt: `${prefix}\xff` })) values.push(entry.value);
-  return values;
-}
-
-/** Thrown when a post carries a reply to a Circle still on an older format. */
-const REPLIES_NEED_UPDATE = 'Replies need this Circle to be updated first.';
-
-/** Thrown when a post or edit carries mentions to a Circle still on an older format. */
-const MENTIONS_NEED_UPDATE = 'Mentions need this Circle updated.';
-
-/** A connected device, as `CircleNetwork.peers` keeps it. */
-interface Peer {
-  connection: SecretStream;
-  replicating: boolean;
-  inference: InferenceLink | null;
-  services: ServiceLink | null;
-  signals: SignalLink | null;
-  removal: RemovalLink | null;
-  /** Circles this connection has been told it was removed from. */
-  noticed: Set<string>;
-  dropTimer: NodeJS.Timeout | null;
-  connectedAt: number;
-}
-
-/**
- * One kind of gateway link a peer can have: its spec, this side's gateway, and the peer's slot
- * for it. Diagnostics events take their prefixes from `spec.events`.
- */
-interface LinkKind<R extends { id: number; circle: string }> {
-  spec: LinkSpec<R>;
-  gateway: LinkGateway<R>;
-  get(peer: Peer): GatewayLink<R> | null;
-  set(peer: Peer, link: GatewayLink<R> | null): void;
-}
 
 export class CircleNetwork {
   readonly identity: { publicKey: Buffer; secretKey: Buffer };
@@ -279,36 +137,18 @@ export class CircleNetwork {
   private readonly swarm: Hyperswarm;
   private readonly pairing: BlindPairing;
   private readonly circles = new Map<string, OpenCircle>();
-  /** Per-Circle tail of queued reaction toggles; see reactMessage. */
-  private readonly reactQueues = new Map<string, Promise<void>>();
-  /**
-   * Connected devices, by device key: whether this side is replicating with each, and the
-   * inference, service, signal and removal channels, which open alongside replication.
-   */
-  private readonly peers = new Map<string, Peer>();
-  /** Devices removed from each Circle, by Circle key, kept so one offline then hears on return. */
-  private readonly removedDevices: Map<string, Set<string>>;
-  private readonly gateway: InferenceGateway;
-  /** This user's model server, when they share; main sets it. */
-  private shareUpstream: GatewayUpstream | null = null;
-  private readonly serviceGateway: ServiceGateway;
-  /** The inference link (ADR 0034 §2) and the service link (ADR 0048 §1), which work alike. */
-  private readonly inferenceLink: LinkKind<GatewayRequest>;
-  private readonly serviceLink: LinkKind<ServiceRequest>;
-  /** Members' keys for this user's services, by `circle/service/identity`; main sets them. */
-  private serviceGrants = new Map<string, ServiceGrantKeys>();
-  private serviceUpstreams = new Map<string, ServiceUpstream>();
+  private readonly peers: CirclePeers;
+  /** Kept so a device offline when it was removed hears on return. */
+  private readonly removedDevices: RemovedDevices;
+  /** The inference and service links, and what this user shares over them. */
+  private readonly links: CircleLinks;
+  private readonly signals: PeerSignals;
+  private readonly records: CircleRecordActions;
+  private readonly chat: CircleChatActions;
+  private readonly membership: CircleMembership;
   private stopJoin: (() => void) | null = null;
-  /** The signal topics main listens to; others are dropped here and never cross to main. */
-  private signalTopics = new Set<string>();
-  private recordApps = new Set<string>();
-  private readonly signalStats = new SignalStats();
   /** Call packets carried over peer connections, for the call check's tunnel modes. */
-  private readonly tunnels = new CallTunnels();
-  /** Samples tunnels and the process every few seconds while any tunnel is open. */
-  private tunnelSampler: NodeJS.Timeout | null = null;
-  /** Dials known devices that aren't connected; see `redial`. */
-  private redialTimer: NodeJS.Timeout | null = null;
+  private readonly tunnels = new CallTunnels((event, data) => this.diag(event, data));
   private name: string;
   private closed = false;
 
@@ -317,28 +157,39 @@ export class CircleNetwork {
     this.device = crypto.keyPair(options.deviceSeed);
     this.name = options.name;
     this.store = new Corestore(path.join(options.storageDir, 'corestore'));
-    this.removedDevices = this.loadRemovedDevices();
+    this.removedDevices = new RemovedDevices(options.storageDir);
     this.swarm = new Hyperswarm({
       keyPair: this.device,
       ...(options.bootstrap ? { bootstrap: options.bootstrap } : {}),
     });
-    this.swarm.on('connection', (connection, peer) => this.onConnection(connection, peer.publicKey));
+    this.peers = new CirclePeers({
+      swarm: this.swarm,
+      store: this.store,
+      identity: this.identityHex,
+      device: this.device.publicKey.toString('hex'),
+      redialMs: options.redialMs,
+      members: () => new Map([...this.circles].map(([key, circle]) => [key, circle.state.members])),
+      removedDevices: this.removedDevices,
+      onConnected: (device, connection) => {
+        this.links.listen(device, connection);
+        this.signals.listen(device, connection);
+        this.tunnels.attach(device, connection);
+      },
+      onReplicating: (device) => {
+        this.links.attach(device);
+        this.signals.attach(device);
+      },
+      onRemoved: (key) => this.closeRemovedCircle(this.circles.get(key)!),
+      onChange: () => this.changed(),
+      closed: () => this.closed,
+      log: (message, data) => this.log(message, data),
+      diag: (event, data) => this.diag(event, data),
+    });
     this.pairing = new BlindPairing(this.swarm);
     const dht = this.swarm.dht;
     dht.on('nat-update', () => this.diag('dht.nat-update', this.dhtState()));
     dht.on('network-change', () => this.diag('dht.network-change', this.dhtState()));
     dht.on('persistent', () => this.diag('dht.persistent', this.dhtState()));
-    this.redialTimer = setInterval(() => this.redial(), options.redialMs ?? REDIAL_MS);
-    this.redialTimer.unref();
-    this.gateway = new InferenceGateway({
-      diag: (event, data) => this.diag(event, data),
-      offerFor: (key) => this.liveCircle(key)?.state.offers.find((offer) => offer.identity === this.identityHex) ?? null,
-      memberFor: (key, device) => this.memberOfDevice(key, device),
-      upstream: () => this.shareUpstream,
-      log: (message, data) => this.log(message, data),
-      usage: options.usage,
-      onUsage: options.onUsage,
-    });
     this.folders = new SharedFolders({
       store: this.store,
       identity: this.identity,
@@ -348,32 +199,54 @@ export class CircleNetwork {
       onChange: (key) => options.onFolderChange?.(key),
       log: (message, data) => this.log(message, data),
     });
-    this.serviceGateway = new ServiceGateway({
-      diag: (event, data) => this.diag(event, data),
-      memberFor: (key, device) => this.memberOfDevice(key, device),
-      offerFor: (key, service) => this.myServiceOffer(key, service),
-      grantFor: (key, service, identity) => this.serviceGrants.get(grantKey(key, service, identity)) ?? null,
-      upstream: (service) => this.serviceUpstreams.get(service) ?? null,
+    this.links = new CircleLinks({
+      identity: this.identityHex,
+      peer: (device) => this.peers.get(device),
+      circle: (key) => this.circle(key),
+      liveCircle: (key) => this.liveCircle(key),
+      usage: options.usage,
+      onUsage: options.onUsage,
+      serviceUsage: options.serviceUsage,
+      onServiceUsage: options.onServiceUsage,
       log: (message, data) => this.log(message, data),
-      usage: options.serviceUsage,
-      onUsage: (served) => options.onServiceUsage?.(served),
+      diag: (event, data) => this.diag(event, data),
     });
-    this.inferenceLink = {
-      spec: INFERENCE_LINK,
-      gateway: this.gateway,
-      get: (peer) => peer.inference,
-      set: (peer, link) => {
-        peer.inference = link;
-      },
+    this.signals = new PeerSignals({
+      identity: this.identityHex,
+      peer: (device) => this.peers.get(device),
+      circle: (key) => this.circle(key),
+      liveCircle: (key) => this.liveCircle(key),
+      onSignal: options.onSignal,
+    });
+    const access: CircleAccess = {
+      identity: this.identityHex,
+      circle: (key) => this.circle(key),
+      append: (circle, op) => this.append(circle, op),
+      myMember: (circle) => this.myMember(circle),
+      requireMe: (circle) => this.requireMe(circle),
     };
-    this.serviceLink = {
-      spec: SERVICE_LINK,
-      gateway: this.serviceGateway,
-      get: (peer) => peer.services,
-      set: (peer, link) => {
-        peer.services = link;
-      },
-    };
+    this.records = new CircleRecordActions({
+      access,
+      onScanned: (circle) => this.chat.indexReactions(circle),
+      onRecord: options.onRecord,
+      closed: () => this.closed,
+      log: (message, data) => this.log(message, data),
+    });
+    this.chat = new CircleChatActions({
+      access,
+      records: this.records,
+      onChat: options.onChat,
+      closed: () => this.closed,
+      log: (message, data) => this.log(message, data),
+    });
+    this.membership = new CircleMembership({
+      access,
+      identitySecretKey: this.identity.secretKey,
+      device: this.device.publicKey.toString('hex'),
+      name: () => this.name,
+      log: (message, data) => this.log(message, data),
+      diag: (event, data) => this.diag(event, data),
+    });
   }
 
   async ready(): Promise<void> {
@@ -422,30 +295,16 @@ export class CircleNetwork {
     };
   }
 
-  /** The circles a device belongs to here, by key prefix. */
-  private circlesOf(device: string): string[] {
-    return [...this.circles.values()]
-      .filter((circle) => circle.state.members.some((member) => member.device === device))
-      .map((circle) => shortKey(circle.secrets.key)!);
-  }
-
   /**
    * A summary for the periodic health record: peers, each Circle's members, offers and
    * confirmation, the gateway's queue and the DHT's view of this network.
    */
   diagnostics(): Record<string, unknown> {
-    const online = new Set(this.peers.keys());
+    const online = this.peers.online();
     return {
       dht: this.dhtState(),
       swarm: this.swarmState(),
-      peers: [...this.peers.entries()].map(([device, peer]) => ({
-        device: shortKey(device),
-        replicating: peer.replicating,
-        link: peer.inference ? (peer.inference.closed ? 'closed' : 'open') : null,
-        ageS: Math.round((Date.now() - peer.connectedAt) / 1000),
-        rttMs: peer.connection.rawStream?.rtt ?? null,
-        addr: addressClass(peer.connection.rawStream?.remoteHost),
-      })),
+      peers: this.peers.summary(),
       circles: [...this.circles.values()].map((circle) => ({
         circle: shortKey(circle.secrets.key),
         members: circle.state.members.length,
@@ -462,10 +321,8 @@ export class CircleNetwork {
         isIndexer: circle.base.isIndexer,
         counts: { ...circle.counts },
       })),
-      gateway: this.gateway.stats(),
-      serviceGateway: { ...this.serviceGateway.stats(), services: this.serviceUpstreams.size, grants: this.serviceGrants.size },
-      sharing: Boolean(this.shareUpstream),
-      signals: this.signalStats.summary(),
+      ...this.links.stats(),
+      signals: this.signals.summary(),
     };
   }
 
@@ -477,292 +334,11 @@ export class CircleNetwork {
     if (!this.closed) this.options.onChange?.();
   }
 
-  // ---- Peers ---------------------------------------------------------------------------------
-
-  private onConnection(connection: SecretStream, remoteKey: Buffer): void {
-    const device = remoteKey.toString('hex');
-    const connectedAt = Date.now();
-    const replaced = this.peers.has(device);
-    const removal = RemovalLink.attach(connection, (circleKey) => this.onRemovalNotice(device, circleKey));
-    this.peers.set(device, {
-      connection,
-      replicating: false,
-      inference: null,
-      services: null,
-      signals: null,
-      removal,
-      noticed: new Set(),
-      dropTimer: null,
-      connectedAt,
-    });
-    this.diag('peer.connect', {
-      device: shortKey(device),
-      initiator: connection.isInitiator,
-      addr: addressClass(connection.rawStream?.remoteHost),
-      circles: this.circlesOf(device),
-      replaced,
-      peers: this.peers.size,
-    });
-    for (const kind of [this.inferenceLink, this.serviceLink] as const) {
-      onLinkOpen(connection, kind.spec.protocol, () => this.attachLink(kind, device, 'remote'));
-    }
-    onSignalOpen(connection, () => this.attachSignals(device));
-    this.tunnels.attach(device, connection);
-    connection.on('error', (err: unknown) => {
-      this.log('peer connection error', { error: errorName(err) });
-      const code = (err as { code?: string } | null)?.code;
-      this.diag('peer.error', { device: shortKey(device), error: code ?? errorName(err) });
-    });
-    connection.once('close', () => {
-      const raw = connection.rawStream;
-      this.diag('peer.close', {
-        device: shortKey(device),
-        ms: Date.now() - connectedAt,
-        rttMs: raw?.rtt ?? null,
-        bytesOut: raw?.bytesTransmitted ?? null,
-        bytesIn: raw?.bytesReceived ?? null,
-        packetsOut: raw?.packetsTransmitted ?? null,
-        packetsIn: raw?.packetsReceived ?? null,
-        retransmits: raw?.retransmits ?? null,
-        current: this.peers.get(device)?.connection === connection,
-      });
-      const current = this.peers.get(device);
-      if (current?.connection === connection) {
-        if (current.dropTimer) clearTimeout(current.dropTimer);
-        this.peers.delete(device);
-        if (this.knownDevices().has(device)) this.redial();
-      }
-      this.changed();
-    });
-    this.refreshPeers();
-    this.changed();
-  }
-
-  /** Every device that is a member of one of this user's Circles. */
-  private knownDevices(): Set<string> {
-    const devices = new Set<string>();
-    for (const circle of this.circles.values()) {
-      for (const member of circle.state.members) devices.add(member.device);
-    }
-    return devices;
-  }
-
-  /**
-   * Dial every known device that isn't connected, as the client, and stop dialling devices no
-   * Circle knows any more. Both sides join each Circle topic, but Hyperswarm redials only
-   * connections it opened as the client and gives up on a peer after a few failed attempts, so
-   * after one side restarts neither may dial the other again. Leaving the peer before joining it
-   * lets Hyperswarm drop its old attempt count, unless a dial or retry is still pending.
-   */
-  private redial(): void {
-    if (this.closed) return;
-    const known = this.knownDevices();
-    known.delete(this.device.publicKey.toString('hex'));
-    for (const peer of [...this.swarm.explicitPeers]) {
-      if (!known.has(peer.publicKey.toString('hex'))) this.swarm.leavePeer(peer.publicKey);
-    }
-    let dialling = 0;
-    for (const device of known) {
-      if (this.peers.has(device)) continue;
-      const key = Buffer.from(device, 'hex');
-      this.swarm.leavePeer(key);
-      this.swarm.joinPeer(key);
-      dialling++;
-    }
-    if (dialling > 0) this.diag('peer.redial', { dialling });
-  }
-
-  /** Replicate with known devices (and anyone while joining); drop devices no Circle knows. */
-  private refreshPeers(): void {
-    const known = this.knownDevices();
-    const joining = [...this.circles.values()].some((circle) => circle.state.members.length === 0);
-    for (const [device, peer] of this.peers) {
-      const notified = this.sendRemovalNotices(device, peer);
-      if (known.has(device) || joining) {
-        if (!peer.replicating) {
-          peer.replicating = true;
-          this.store.replicate(peer.connection);
-          this.diag('peer.replicate', { device: shortKey(device), known: known.has(device), joining });
-        }
-        this.attachLink(this.inferenceLink, device, 'local');
-        this.attachLink(this.serviceLink, device, 'local');
-        this.attachSignals(device);
-      } else if (peer.replicating) {
-        // It was replicating, so it was known: it has since been removed everywhere we meet.
-        this.log('dropping a removed device', { device: device.slice(0, 12) });
-        this.diag('peer.drop-removed', { device: shortKey(device), notified });
-        if (!notified) peer.connection.destroy();
-        else if (!peer.dropTimer) {
-          peer.dropTimer = setTimeout(() => peer.connection.destroy(), REMOVAL_NOTICE_MS);
-          peer.dropTimer.unref();
-        }
-      }
-    }
-  }
-
-  /** As an admin, tell a connected device about each Circle it was removed from. */
-  private sendRemovalNotices(device: string, peer: { removal: RemovalLink | null; noticed: Set<string> }): boolean {
-    for (const [key, devices] of this.removedDevices) {
-      if (!devices.has(device) || peer.noticed.has(key)) continue;
-      const circle = this.circles.get(key);
-      const me = circle?.state.members.find((member) => member.identity === this.identityHex);
-      if (me?.role !== 'admin' || !peer.removal) continue;
-      peer.noticed.add(key);
-      const sent = peer.removal.send(Buffer.from(key, 'hex'));
-      this.diag(sent ? 'removal.notice-sent' : 'removal.notice-dropped', { circle: shortKey(key), device: shortKey(device) });
-    }
-    return peer.noticed.size > 0;
-  }
-
-  /** An admin says this device was removed. The connection names the sender; a frame can't. */
-  private onRemovalNotice(device: string, circleKey: Buffer): void {
-    const circle = this.circles.get(circleKey.toString('hex'));
-    if (!circle) return;
-    const sender = circle.state.members.find((member) => member.device === device);
-    if (sender?.role !== 'admin') {
-      this.diag('removal.notice-ignored', { circle: shortKey(circle.secrets.key), device: shortKey(device) });
-      return;
-    }
-    this.closeRemovedCircle(circle);
-  }
-
-  private closeRemovedCircle(circle: OpenCircle): void {
-    if (circle.closing) return;
-    circle.closing = true;
-    const key = circle.secrets.key!;
-    this.diag(circle.leaving ? 'circle.left' : 'circle.removed-here', { circle: shortKey(key) });
-    // Called from inside Autobase's update, so the close waits for that turn to finish.
-    setImmediate(() => {
-      this.closeCircle(circle)
-        .then(() => this.options.onRemoved?.(key))
-        .catch((err: unknown) => this.log('closing a removed Circle failed', { error: errorName(err) }));
-    });
-  }
-
-  private removedDevicesFile(): string {
-    return path.join(this.options.storageDir, 'removed-devices.json');
-  }
-
-  private loadRemovedDevices(): Map<string, Set<string>> {
-    try {
-      const stored = JSON.parse(readFileSync(this.removedDevicesFile(), 'utf8')) as Record<string, string[]>;
-      return new Map(Object.entries(stored).map(([key, devices]) => [key, new Set(devices)]));
-    } catch {
-      return new Map();
-    }
-  }
-
-  /**
-   * Note who left the member list. A device that joins again comes off it, and its connection
-   * forgets the notice it had, so a later removal on that connection is sent too.
-   */
-  private trackRemovedDevices(key: string, before: CircleMemberRecord[], after: CircleMemberRecord[]): void {
-    const removed = this.removedDevices.get(key) ?? new Set<string>();
-    const identities = new Set(after.map((member) => member.identity));
-    const size = removed.size;
-    let changed = false;
-    for (const member of before) {
-      if (!identities.has(member.identity)) removed.add(member.device);
-    }
-    for (const member of after) {
-      if (!removed.delete(member.device)) continue;
-      this.peers.get(member.device)?.noticed.delete(key);
-      changed = true;
-    }
-    if (!changed && removed.size === size) return;
-    this.removedDevices.set(key, removed);
-    this.saveRemovedDevices();
-  }
-
-  private dropRemovedDevices(key: string): void {
-    if (this.removedDevices.delete(key)) this.saveRemovedDevices();
-  }
-
-  private saveRemovedDevices(): void {
-    const stored = Object.fromEntries([...this.removedDevices].map(([circle, devices]) => [circle, [...devices]]));
-    writeFileSync(this.removedDevicesFile(), JSON.stringify(stored));
-  }
-
-  /** Open a gateway link of `kind` with a known device, unless it is already open. */
-  private attachLink<R extends { id: number; circle: string }>(kind: LinkKind<R>, device: string, opener: 'local' | 'remote'): void {
-    const event = kind.spec.events.link;
-    const peer = this.peers.get(device);
-    if (!peer?.replicating) {
-      // A remote open from a device not known here is turned down by Protomux.
-      if (opener === 'remote') this.diag(`${event}.refused-unknown`, { device: shortKey(device), connected: Boolean(peer) });
-      return;
-    }
-    const current = kind.get(peer);
-    if (current && !current.closed) return;
-    const link = GatewayLink.attach(
-      kind.spec,
-      peer.connection,
-      device,
-      kind.gateway,
-      () => {
-        if (kind.get(peer) === link) kind.set(peer, null);
-      },
-      (name, data) => this.diag(name, data)
-    );
-    if (link) this.diag(`${event}.attach`, { device: shortKey(device), opener });
-    kind.set(peer, link);
-  }
-
-  /** Who a device belongs to in a Circle this device has open, or null. */
-  private memberOfDevice(key: string, device: string): string | null {
-    return this.liveCircle(key)?.state.members.find((member) => member.device === device)?.identity ?? null;
-  }
-
-  /** This user's offer of `service` in a Circle, read from the Circle's records. */
-  private myServiceOffer(key: string, service: string): { available: boolean } | null {
-    const circle = this.liveCircle(key);
-    if (!circle) return null;
-    for (const record of circle.records.values()) {
-      if (record.app !== SERVICES_APP || record.scope !== 'member' || record.key !== service) continue;
-      if (record.identity !== this.identityHex) continue;
-      const offer = parseServiceOffer(record.value);
-      return offer ? { available: offer.available } : null;
-    }
-    return null;
-  }
-
-  /** Open the signal channel with a known device, unless it is already open. */
-  private attachSignals(device: string): void {
-    const peer = this.peers.get(device);
-    if (!peer?.replicating || (peer.signals && !peer.signals.closed)) return;
-    const link = SignalLink.attach(
-      peer.connection,
-      (raw) => this.onSignalFrame(device, raw),
-      () => this.signalStats.onDropped('rate'),
-      () => {
-        if (peer.signals === link) peer.signals = null;
-      }
-    );
-    peer.signals = link;
-  }
-
-  /**
-   * A frame from a device. The sender is whoever that device is in the Circle the frame names,
-   * so a member of one shared Circle can't reach, or speak in, another.
-   */
-  private onSignalFrame(device: string, raw: Buffer): void {
-    const frame = decodeSignal(raw);
-    if (!frame) return this.signalStats.onDropped('malformed');
-    const sender = this.liveCircle(frame.circle)?.state.members.find((member) => member.device === device);
-    if (!sender) return this.signalStats.onDropped('not-member');
-    if (!this.signalTopics.has(frame.topic)) return this.signalStats.onDropped('unknown-topic');
-    this.signalStats.onReceived(frame.topic, raw.length);
-    this.options.onSignal?.({ ...frame, from: sender.identity, device });
-  }
-
-  /** The apps `onRecord` reports. Records of other apps still replicate and stay in the view. */
-  setRecordApps(apps: string[]): void {
-    this.recordApps = new Set(apps);
-  }
+  // ---- Signals and call tunnels --------------------------------------------------------------
 
   /** The topics to deliver through `onSignal`; replaces the previous list. */
   setSignalTopics(topics: string[]): void {
-    this.signalTopics = new Set(topics);
+    this.signals.setTopics(topics);
   }
 
   /**
@@ -770,17 +346,7 @@ export class CircleNetwork {
    * member who is offline misses it. Returns how many peers it went to.
    */
   sendSignal(key: string, topic: string, payload: unknown, toIdentity?: string): number {
-    const circle = this.circle(key);
-    const frame = encodeSignal({ circle: key, topic, payload });
-    let sent = 0;
-    for (const member of circle.state.members) {
-      if (member.identity === this.identityHex || (toIdentity && member.identity !== toIdentity)) continue;
-      if (this.peers.get(member.device)?.signals?.send(frame)) {
-        sent += 1;
-        this.signalStats.onSent(topic, frame.length);
-      }
-    }
-    return sent;
+    return this.signals.send(key, topic, payload, toIdentity);
   }
 
   /** Devices of one member of a Circle, other than this user. */
@@ -806,32 +372,7 @@ export class CircleNetwork {
     if (!device || !this.peers.has(device)) throw new Error('No connection to that member.');
     const port = await this.tunnels.open(device, id);
     this.diag('call.tunnel-open', { device: shortKey(device), open: this.tunnels.count() });
-    this.startTunnelSampler();
     return port;
-  }
-
-  /**
-   * While tunnels are open, every `TUNNEL_SAMPLE_MS`: how late the timer fired, the process's CPU
-   * and memory, and per peer the Circles connection and its tunnels' counts. Metadata only.
-   */
-  private startTunnelSampler(): void {
-    if (this.tunnelSampler) return;
-    let expected = Date.now() + TUNNEL_SAMPLE_MS;
-    let cpu = process.cpuUsage();
-    this.tunnelSampler = setInterval(() => {
-      const peers = this.tunnels.summary();
-      if (peers.length === 0) {
-        if (this.tunnelSampler) clearInterval(this.tunnelSampler);
-        this.tunnelSampler = null;
-        return;
-      }
-      const now = Date.now();
-      const used = process.cpuUsage(cpu);
-      cpu = process.cpuUsage();
-      this.diag('call.tunnel-sample', tunnelSample(peers, Math.max(0, now - expected), used, process.memoryUsage(), TUNNEL_SAMPLE_MS));
-      expected = now + TUNNEL_SAMPLE_MS;
-    }, TUNNEL_SAMPLE_MS);
-    this.tunnelSampler.unref?.();
   }
 
   /** The DHT's view of this network and the Circles connection to one member, for a call check result. */
@@ -866,12 +407,39 @@ export class CircleNetwork {
 
   /** Open a Circle this device already belongs to, or one it was just confirmed into. */
   async openCircle(secrets: CircleSecrets): Promise<void> {
-    if (this.circles.has(secrets.key ?? '')) return;
+    const circle = await this.bootAndServe(secrets);
+    if (circle) await this.joinTopic(circle);
+  }
+
+  /**
+   * Open this device's Circles at start, in order. One that won't open doesn't keep the others
+   * offline. Announcing a topic takes seconds, and a member can connect through the first Circle
+   * and ask for something in the last, which refuses them until it is open. So every Circle opens
+   * before any announce is waited for.
+   */
+  async openCircles(all: CircleSecrets[]): Promise<void> {
+    const joins: Promise<void>[] = [];
+    for (const secrets of all) {
+      const failed = (err: unknown) =>
+        this.log('circle failed to open', { circle: shortKey(secrets.key), error: errorName(err) });
+      try {
+        const circle = await this.bootAndServe(secrets);
+        if (circle) joins.push(this.joinTopic(circle).catch(failed));
+      } catch (err) {
+        failed(err);
+      }
+    }
+    await Promise.all(joins);
+  }
+
+  /** Open a Circle's store and answer its members; null when it is already open. */
+  private async bootAndServe(secrets: CircleSecrets): Promise<OpenCircle | null> {
+    if (this.circles.has(secrets.key ?? '')) return null;
     const circle = await this.bootCircle(secrets);
     this.circles.set(circle.secrets.key!, circle);
     // A Circle still joining replicates with anyone, including peers already connected.
-    this.refreshPeers();
-    await this.joinTopic(circle);
+    this.peers.refresh();
+    return circle;
   }
 
   private async bootCircle(secrets: CircleSecrets): Promise<OpenCircle> {
@@ -960,20 +528,21 @@ export class CircleNetwork {
       invites: (await listPrefix(view, INVITES_PREFIX)) as CircleInviteRecord[],
       offers: (await listPrefix(view, OFFERS_PREFIX)) as CircleOfferRecord[],
     };
-    this.trackRemovedDevices(circle.secrets.key!, before, circle.state.members);
+    const key = circle.secrets.key!;
+    for (const device of this.removedDevices.track(key, before, circle.state.members)) this.peers.forgetNotice(device, key);
     if (circle.leaving) return this.refreshLeaving(circle);
     circle.counts.scansQueued++;
     circle.scan = circle.scan
       .then(() => {
         circle.counts.scansQueued--;
-        return this.scanRecords(circle);
+        return this.records.scan(circle);
       })
-      .then(() => this.scanChat(circle))
+      .then(() => this.chat.scan(circle))
       .then(() => {
         circle.counts.scans++;
       });
     await circle.scan;
-    const me = circle.state.members.find((member) => member.identity === this.identityHex);
+    const me = this.myMember(circle);
     this.diagCircleState(circle, me?.role ?? null);
     this.reportDepartures(circle, before);
     // With a third member, the removal entry can reach this device by replication instead.
@@ -985,14 +554,14 @@ export class CircleNetwork {
     if (me?.role === 'admin' && me.writer === this.writerHex(circle) && !circle.member) {
       circle.member = this.pairing.addMember({
         discoveryKey: circle.base.discoveryKey,
-        onadd: (candidate) => this.admit(circle, candidate),
+        onadd: (candidate) => this.membership.admit(circle, candidate),
       });
     } else if (me?.role !== 'admin' && circle.member) {
       const member = circle.member;
       circle.member = null;
       await member.close();
     }
-    this.refreshPeers();
+    this.peers.refresh();
     this.changed();
   }
 
@@ -1001,7 +570,7 @@ export class CircleNetwork {
    * it the removal arrived, or once the view that leaves this user out is confirmed.
    */
   private async refreshLeaving(circle: OpenCircle): Promise<void> {
-    const me = circle.state.members.find((member) => member.identity === this.identityHex);
+    const me = this.myMember(circle);
     this.diagCircleState(circle, me?.role ?? null);
     if (!me && circle.view.core.signedLength >= circle.view.core.length) {
       this.closeRemovedCircle(circle);
@@ -1012,7 +581,7 @@ export class CircleNetwork {
       circle.member = null;
       await member.close();
     }
-    this.refreshPeers();
+    this.peers.refresh();
     this.changed();
   }
 
@@ -1021,7 +590,7 @@ export class CircleNetwork {
    * an admin with its current writer reports, so one catching up on history stays quiet.
    */
   private reportDepartures(circle: OpenCircle, before: CircleMemberRecord[]): void {
-    const self = before.find((member) => member.identity === this.identityHex);
+    const self = this.myMember(circle, before);
     if (self?.role !== 'admin' || self.writer !== this.writerHex(circle)) return;
     const now = new Set(circle.state.members.map((member) => member.identity));
     for (const member of before) {
@@ -1030,85 +599,6 @@ export class CircleNetwork {
       this.diag('member.left', { circle: shortKey(circle.secrets.key) });
       this.options.onMemberLeft?.({ key: circle.secrets.key!, circle: circle.state.name, name: member.name });
     }
-  }
-
-  /** The records in a Circle's view now, with whether each is confirmed. */
-  private async readRecords(circle: OpenCircle): Promise<Map<string, CircleRecordEntry>> {
-    const records = new Map<string, CircleRecordEntry>();
-    const range = { gte: RECORDS_PREFIX, lt: `${RECORDS_PREFIX}\xff` };
-    for await (const { key, seq, value } of circle.view.createReadStream(range)) {
-      records.set(key, {
-        ...(value as CircleRecord),
-        circleKey: circle.secrets.key!,
-        confirmed: seq < circle.view.core.signedLength,
-      });
-    }
-    return records;
-  }
-
-  /**
-   * Report what differs from the last scan. Comparing whole states, not following appends, also
-   * covers Autobase undoing and reordering unconfirmed entries.
-   */
-  private async scanRecords(circle: OpenCircle): Promise<void> {
-    let records: Map<string, CircleRecordEntry>;
-    try {
-      records = await this.readRecords(circle);
-    } catch (err) {
-      // The view closes under a scan when the Circle does.
-      if (!circle.closing && !this.closed) this.log('record scan failed', { error: errorName(err) });
-      return;
-    }
-    const previous = circle.records;
-    circle.records = records;
-    const reactions = indexReactions(records.values());
-    circle.changedReactions.push(...changedReactionRefs(circle.reactions, reactions));
-    circle.reactions = reactions;
-    for (const [key, record] of records) {
-      const before = previous.get(key);
-      if (before && JSON.stringify(before) === JSON.stringify(record)) continue;
-      this.reportRecord({ ...record, deleted: false });
-    }
-    for (const [key, record] of previous) {
-      if (!records.has(key)) this.reportRecord({ ...record, value: null, deleted: true });
-    }
-  }
-
-  /** Report chat changes since the last scan. Runs after the record scan, which holds the channels. */
-  private async scanChat(circle: OpenCircle): Promise<void> {
-    if (circle.state.format < CHAT_FORMAT) return;
-    let updates: CircleChatUpdate[];
-    const refs = circle.changedReactions;
-    circle.changedReactions = [];
-    try {
-      updates = await circle.chat.scan(circle.view, new Set(this.channels(circle).keys()), this.chatReader(circle), refs);
-    } catch (err) {
-      if (!circle.closing && !this.closed) {
-        // The refs were not applied; the next scan takes them again.
-        circle.changedReactions.unshift(...refs);
-        this.log('chat scan failed', { error: errorName(err) });
-      }
-      return;
-    }
-    for (const update of updates) this.options.onChat?.(update);
-  }
-
-  private channels(circle: OpenCircle): Map<string, string> {
-    return chatChannels(circle.records.values());
-  }
-
-  private chatReader(circle: OpenCircle): ChatReader {
-    return {
-      circleKey: circle.secrets.key!,
-      me: this.identityHex,
-      signedLength: circle.view.core.signedLength,
-      reactions: circle.reactions,
-      members: new Set(circle.state.members.map((member) => member.identity)),
-    };
-  }
-
-  private reportRecord(change: CircleRecordChange): void {
-    if (this.recordApps.has(change.app)) this.options.onRecord?.(change);
   }
 
   /** Log a Circle's shape when it changes: membership, offers, invites and confirmation. */
@@ -1143,23 +633,19 @@ export class CircleNetwork {
     return this.identity.publicKey.toString('hex');
   }
 
-  private writerHex(circle: OpenCircle): string {
-    return circle.base.local!.key.toString('hex');
+  /** This user's entry in a Circle's member list, or in `members` when given an earlier one. */
+  private myMember(circle: OpenCircle, members = circle.state.members): CircleMemberRecord | undefined {
+    return members.find((member) => member.identity === this.identityHex);
   }
 
-  /** This device's intro for a Circle whose writer core is `writer`. */
-  private intro(writer: Buffer): CircleMemberIntro {
-    const signature = crypto.sign(
-      deviceProofMessage(this.device.publicKey.toString('hex'), writer.toString('hex')),
-      this.identity.secretKey
-    );
-    return {
-      identity: this.identityHex,
-      name: this.name,
-      writer: writer.toString('hex'),
-      device: this.device.publicKey.toString('hex'),
-      signature: signature.toString('hex'),
-    };
+  private requireMe(circle: OpenCircle): CircleMemberRecord {
+    const me = this.myMember(circle);
+    if (!me) throw new Error('Not a member of that Circle.');
+    return me;
+  }
+
+  private writerHex(circle: OpenCircle): string {
+    return circle.base.local!.key.toString('hex');
   }
 
   private requireWritable(circle: OpenCircle): void {
@@ -1195,7 +681,7 @@ export class CircleNetwork {
       type: 'create',
       name: trimmed,
       format: this.supportedFormat,
-      member: this.intro(circle.base.local!.key),
+      member: this.membership.intro(circle.base.local!.key),
     });
     this.diag('circle.created', { circle: shortKey(circle.secrets.key) });
     await this.joinTopic(circle);
@@ -1203,246 +689,99 @@ export class CircleNetwork {
   }
 
   /** A new invite code, good for one person until `expiresAt` or until it is revoked. */
-  async createInvite(key: string, expiresAt: number): Promise<{ id: string; code: string; expires: number }> {
-    const circle = this.circle(key);
-    const { id, invite, publicKey, expires } = BlindPairing.createInvite(circle.base.key, { expires: expiresAt });
-    const record = { id: id.toString('hex'), publicKey: publicKey.toString('hex'), expires };
-    await this.append(circle, { type: 'invite', invite: record });
-    this.diag('invite.created', { circle: shortKey(key), invite: shortKey(record.id), expiresInH: Math.round((expires - Date.now()) / 3_600_000) });
-    return { id: record.id, code: z32.encode(invite), expires };
+  createInvite(key: string, expiresAt: number): Promise<{ id: string; code: string; expires: number }> {
+    return this.membership.createInvite(key, expiresAt);
   }
 
-  /** `apply` skips what this device may not write without saying so, so check first. */
-  private recordCircle(key: string, app: string, scope: CircleRecordScope, record: string): OpenCircle {
-    if (!isRecordName(app) || !isRecordName(record) || !isRecordScope(scope)) throw new Error('That isn’t a record name.');
-    const circle = this.circle(key);
-    const me = circle.state.members.find((member) => member.identity === this.identityHex);
-    if (!me) throw new Error('Not a member of that Circle.');
-    if (scope === 'circle' && me.role !== 'admin') throw new Error('Only admins can change this Circle’s records.');
-    return circle;
+  /** The apps `onRecord` reports. Records of other apps still replicate and stay in the view. */
+  setRecordApps(apps: string[]): void {
+    this.records.setApps(apps);
   }
 
   /** `keep` makes a `member` record stay after this user leaves, until an admin deletes it. */
-  async setRecord(
+  setRecord(
     key: string,
     app: string,
     scope: CircleRecordScope,
     record: string,
     value: unknown,
-    { keep = false }: { keep?: boolean } = {}
+    options: { keep?: boolean } = {}
   ): Promise<void> {
-    const circle = this.recordCircle(key, app, scope, record);
-    if (!isRecordValue(value)) throw new Error('That record is too long, or isn’t JSON.');
-    if (keep && scope !== 'member') throw new Error('Only a member’s own records can be kept.');
-    if (keep && circle.state.format < CHAT_FORMAT) throw new Error('This Circle can’t keep records after their member leaves.');
-    await this.append(circle, { type: 'record-set', app, scope, key: record, value, ...(keep ? { keep: true as const } : {}) });
+    return this.records.set(key, app, scope, record, value, options);
   }
 
   /** With `identity`, an admin deletes a kept record of someone who is no longer a member. */
-  async deleteRecord(key: string, app: string, scope: CircleRecordScope, record: string, identity?: string): Promise<void> {
-    const circle = this.recordCircle(key, app, scope, record);
-    if (identity === undefined || identity === this.identityHex) {
-      await this.append(circle, { type: 'record-del', app, scope, key: record });
-      return;
-    }
-    const me = circle.state.members.find((member) => member.identity === this.identityHex);
-    if (me?.role !== 'admin') throw new Error('Only admins can delete another member’s record.');
-    if (scope !== 'member' || circle.state.format < CHAT_FORMAT) throw new Error('That record can’t be deleted for someone else.');
-    if (circle.state.members.some((member) => member.identity === identity)) throw new Error('That person is still in this Circle.');
-    await this.append(circle, { type: 'record-del', app, scope, key: record, identity });
+  deleteRecord(key: string, app: string, scope: CircleRecordScope, record: string, identity?: string): Promise<void> {
+    return this.records.delete(key, app, scope, record, identity);
   }
 
   /** One app's records in a Circle: its `circle` records and every member's. */
-  async listRecords(key: string, app: string): Promise<CircleRecordEntry[]> {
-    const records = await this.readRecords(this.circle(key));
-    return [...records.values()].filter((record) => record.app === app);
+  listRecords(key: string, app: string): Promise<CircleRecordEntry[]> {
+    return this.records.list(key, app);
   }
 
   // ---- Chat (ADR 0042) -------------------------------------------------------------------------
 
-  /** A Circle with chat, and a channel it has. */
-  private chatCircle(key: string, channel: string): OpenCircle {
-    const circle = this.circle(key);
-    if (circle.state.format < CHAT_FORMAT) throw new Error('This Circle doesn’t have chat.');
-    if (!this.channels(circle).has(channel)) throw new Error('That channel isn’t in this Circle.');
-    return circle;
-  }
-
   /** Channels with unread counts after this device's read positions. */
-  async listChannels(key: string, reads: Record<string, CircleReadPosition>, channelMentions: boolean): Promise<CircleChannel[]> {
-    const circle = this.circle(key);
-    if (circle.state.format < CHAT_FORMAT) return [];
-    const channels: CircleChannel[] = [];
-    for (const [id, name] of this.channels(circle)) {
-      const counts = await channelUnread(circle.view, id, reads[id], {
-        format: circle.state.format,
-        me: this.identityHex,
-        channelMentions,
-        reactions: circle.reactions,
-        now: Date.now(),
-      });
-      channels.push({ id, name, ...counts });
-    }
-    return channels;
+  listChannels(key: string, reads: Record<string, CircleReadPosition>, channelMentions: boolean): Promise<CircleChannel[]> {
+    return this.chat.listChannels(key, reads, channelMentions);
   }
 
-  async listMessages(
+  listMessages(
     key: string,
     channel: string,
     options: { before?: CircleMessageRef; limit: number }
   ): Promise<{ messages: CircleMessage[]; more: boolean }> {
-    const circle = this.chatCircle(key, channel);
-    return readChatMessages(circle.view, channel, options, this.chatReader(circle));
+    return this.chat.listMessages(key, channel, options);
   }
 
   /** One message of a channel by reference, or null when this view doesn't hold it. */
-  async getMessage(key: string, channel: string, ref: CircleMessageRef): Promise<CircleMessage | null> {
-    const circle = this.chatCircle(key, channel);
-    return isMessageId(ref.id) ? findChatMessage(circle.view, channel, ref, this.chatReader(circle)) : null;
+  getMessage(key: string, channel: string, ref: CircleMessageRef): Promise<CircleMessage | null> {
+    return this.chat.getMessage(key, channel, ref);
   }
 
   /** Post as this user; returns the message's id. */
-  async postMessage(
+  postMessage(
     key: string,
     channel: string,
     text: string,
-    { shared, mentions, reply }: { shared?: CircleMessageShared; mentions?: CircleMessageMentions; reply?: CircleMessageRef } = {}
+    extras: { shared?: CircleMessageShared; mentions?: CircleMessageMentions; reply?: CircleMessageRef } = {}
   ): Promise<string> {
-    const circle = this.chatCircle(key, channel);
-    if (mentions && circle.state.format < MENTIONS_FORMAT) throw new Error(MENTIONS_NEED_UPDATE);
-    if (reply && circle.state.format < REPLIES_FORMAT) throw new Error(REPLIES_NEED_UPDATE);
-    const op = {
-      type: 'chat-post' as const,
-      channel,
-      id: crypto.randomBytes(16).toString('hex'),
-      text,
-      at: Date.now(),
-      ...(shared ? { shared } : {}),
-      ...(mentions ? { mentions } : {}),
-      ...(reply ? { reply } : {}),
-    };
-    const problem = chatPostProblem(op, circle.state.format);
-    if (problem === 'bad message text') throw new Error('A message needs text, up to 12 KB.');
-    if (problem === 'chat operation too long') throw new Error('That message is too long.');
-    if (problem) throw new Error('That message can’t be posted.');
-    await this.append(circle, op);
-    return op.id;
+    return this.chat.postMessage(key, channel, text, extras);
   }
 
   /** Only the author edits. */
-  async editMessage(key: string, channel: string, id: string, text: string, mentions?: CircleMessageMentions): Promise<void> {
-    const circle = this.chatCircle(key, channel);
-    if (mentions && circle.state.format < MENTIONS_FORMAT) throw new Error(MENTIONS_NEED_UPDATE);
-    if (mentions && !cleanMentions(mentions, () => true)) throw new Error('That message can’t be posted.');
-    const mine = { author: this.identityHex, id };
-    const message = isMessageId(id) ? await findChatMessage(circle.view, channel, mine, this.chatReader(circle)) : null;
-    if (!message) throw new Error('That message isn’t yours, or isn’t here.');
-    if (message.deleted) throw new Error('That message was deleted.');
-    if (!isMessageText(text, Boolean(message.call))) throw new Error('A message needs text, up to 12 KB.');
-    await this.append(circle, { type: 'chat-edit', channel, id, text, ...(mentions ? { mentions } : {}) });
+  editMessage(key: string, channel: string, id: string, text: string, mentions?: CircleMessageMentions): Promise<void> {
+    return this.chat.editMessage(key, channel, id, text, mentions);
   }
 
   /** The author or an admin deletes. */
-  async deleteMessage(key: string, channel: string, author: string, id: string): Promise<void> {
-    const circle = this.chatCircle(key, channel);
-    const me = circle.state.members.find((member) => member.identity === this.identityHex);
-    if (author !== this.identityHex && me?.role !== 'admin') throw new Error('Only its author or an admin can delete a message.');
-    const ref = { author, id };
-    const message = isMessageId(id) ? await findChatMessage(circle.view, channel, ref, this.chatReader(circle)) : null;
-    if (!message) throw new Error('That message isn’t here.');
-    if (message.deleted) return;
-    await this.append(circle, { type: 'chat-delete', channel, author, id });
+  deleteMessage(key: string, channel: string, author: string, id: string): Promise<void> {
+    return this.chat.deleteMessage(key, channel, author, id);
   }
 
-  /**
-   * Add or take back this user's reaction. The user's reactions to one message are one `reactions`
-   * record, so this reads the record as it is now, changes one emoji and writes it back whole.
-   */
-  async reactMessage(key: string, channel: string, ref: CircleMessageRef, emoji: string, on: boolean): Promise<void> {
-    // The network process runs requests concurrently, and `circle.records` only changes in the scan
-    // inside a write. One call at a time per Circle makes each read the previous call's result.
-    const previous = this.reactQueues.get(key) ?? Promise.resolve();
-    const run = previous.then(() => this.toggleReaction(key, channel, ref, emoji, on));
-    const tail: Promise<void> = run.catch((): void => undefined);
-    this.reactQueues.set(key, tail);
-    void tail.then(() => {
-      if (this.reactQueues.get(key) === tail) this.reactQueues.delete(key);
-    });
-    return run;
+  /** Add or take back this user's reaction. */
+  reactMessage(key: string, channel: string, ref: CircleMessageRef, emoji: string, on: boolean): Promise<void> {
+    return this.chat.reactMessage(key, channel, ref, emoji, on);
   }
 
-  private async toggleReaction(key: string, channel: string, ref: CircleMessageRef, emoji: string, on: boolean): Promise<void> {
-    const circle = this.chatCircle(key, channel);
-    if (!isReactionEmoji(emoji)) throw new Error('That isn’t an emoji.');
-    const message = isMessageId(ref.id) ? await findChatMessage(circle.view, channel, ref, this.chatReader(circle)) : null;
-    if (!message) throw new Error('That message isn’t in this channel.');
-    if (message.deleted) throw new Error('That message was deleted.');
-    const me = circle.state.members.find((member) => member.identity === this.identityHex);
-    if (!me) throw new Error('Not a member of that Circle.');
-    const record = reactionRecordKey(channel, ref.author, ref.id);
-    const existing = circle.records.get(memberRecordKey(this.identityHex, REACTIONS_APP, record));
-    const current = (existing ? parseReactionRecord(existing)?.emoji : undefined) ?? [];
-    const has = current.some((x) => x.e === emoji);
-    if (on === has) return;
-    if (!on) {
-      const rest = current.filter((x) => x.e !== emoji);
-      if (rest.length) await this.setReactions(key, channel, ref, record, me.name, rest);
-      else await this.deleteRecord(key, REACTIONS_APP, 'member', record);
-      return;
-    }
-    if (current.length >= MAX_REACTIONS_PER_MESSAGE) {
-      throw new Error(`You’ve used ${MAX_REACTIONS_PER_MESSAGE} reactions on this message`);
-    }
-    await this.setReactions(key, channel, ref, record, me.name, [...current, { e: emoji, at: Date.now() }]);
-  }
-
-  private setReactions(
-    key: string,
-    channel: string,
-    ref: CircleMessageRef,
-    record: string,
-    name: string,
-    emoji: { e: string; at: number }[]
-  ): Promise<void> {
-    const value: ReactionRecordValue = { channel, author: ref.author, id: ref.id, name, emoji };
-    return this.setRecord(key, REACTIONS_APP, 'member', record, value, { keep: true });
-  }
+  // ---- Membership ------------------------------------------------------------------------------
 
   /** Move a Circle to a later format. Builds that can't apply it stop until they update (ADR 0038). */
   async setFormat(key: string, format: number): Promise<void> {
     await this.append(this.circle(key), { type: 'set-format', format });
   }
 
-  async revokeInvite(key: string, id: string): Promise<void> {
-    await this.append(this.circle(key), { type: 'revoke-invite', id });
+  revokeInvite(key: string, id: string): Promise<void> {
+    return this.membership.revokeInvite(key, id);
   }
 
-  async setRole(key: string, identity: string, role: CircleRole): Promise<void> {
-    const circle = this.circle(key);
-    if (role === 'member') await this.revokeInvitesFrom(circle, identity);
-    await this.append(circle, { type: 'set-role', identity, role });
+  setRole(key: string, identity: string, role: CircleRole): Promise<void> {
+    return this.membership.setRole(key, identity, role);
   }
 
-  async removeMember(key: string, identity: string): Promise<void> {
-    const circle = this.circle(key);
-    await this.revokeInvitesFrom(circle, identity);
-    await this.append(circle, { type: 'remove-member', identity });
-  }
-
-  /**
-   * An invite stops working when its creator stops being an admin. Uses the `revoke-invite`
-   * operation, so `apply` is unchanged, and goes first because a demoted author can't revoke.
-   */
-  private async revokeInvitesFrom(circle: OpenCircle, identity: string): Promise<void> {
-    const { members, invites } = circle.state;
-    const lastAdmin = !members.some((member) => member.role === 'admin' && member.identity !== identity);
-    if (lastAdmin) return;
-    const now = Date.now();
-    for (const invite of invites) {
-      if (invite.createdBy !== identity || invite.revoked || invite.usedBy) continue;
-      if (invite.expires && invite.expires < now) continue;
-      await this.append(circle, { type: 'revoke-invite', id: invite.id });
-    }
+  removeMember(key: string, identity: string): Promise<void> {
+    return this.membership.removeMember(key, identity);
   }
 
   /**
@@ -1453,11 +792,8 @@ export class CircleNetwork {
   async leaveCircle(key: string): Promise<void> {
     const circle = this.circle(key);
     this.requireWritable(circle);
-    const { members } = circle.state;
-    const me = members.find((member) => member.identity === this.identityHex);
-    const otherAdmin = members.some((member) => member.role === 'admin' && member.identity !== this.identityHex);
-    if (me?.role === 'admin' && !otherAdmin) throw new Error(LAST_ADMIN);
-    await this.revokeInvitesFrom(circle, this.identityHex);
+    if (this.myMember(circle)?.role === 'admin' && !hasOtherAdmin(circle.state.members, this.identityHex)) throw new Error(LAST_ADMIN);
+    await this.membership.revokeInvitesFrom(circle, this.identityHex);
     circle.leaving = true;
     try {
       await this.append(circle, { type: 'remove-member', identity: this.identityHex });
@@ -1492,7 +828,7 @@ export class CircleNetwork {
       throw err;
     }
     await this.closeCircle(circle);
-    this.dropRemovedDevices(key);
+    this.removedDevices.drop(key);
     // A failed purge only leaves encrypted blocks on disk, and main still forgets the key.
     const purged = await this.store.purge(cores, { force: true }).catch((err: unknown): null => {
       this.log('purging a deleted Circle failed', { error: errorName(err) });
@@ -1514,66 +850,26 @@ export class CircleNetwork {
     return [...new Map(keys.map((coreKey) => [coreKey.toString('hex'), coreKey])).values()];
   }
 
+  private closeRemovedCircle(circle: OpenCircle): void {
+    if (circle.closing) return;
+    circle.closing = true;
+    const key = circle.secrets.key!;
+    this.diag(circle.leaving ? 'circle.left' : 'circle.removed-here', { circle: shortKey(key) });
+    // Called from inside Autobase's update, so the close waits for that turn to finish.
+    setImmediate(() => {
+      this.closeCircle(circle)
+        .then(() => this.options.onRemoved?.(key))
+        .catch((err: unknown) => this.log('closing a removed Circle failed', { error: errorName(err) }));
+    });
+  }
+
   private async closeCircle(circle: OpenCircle): Promise<void> {
     this.circles.delete(circle.secrets.key!);
     if (circle.member) await circle.member.close();
     await this.swarm.leave(circle.base.discoveryKey);
     await circle.base.close();
-    this.refreshPeers();
+    this.peers.refresh();
     this.changed();
-  }
-
-  /** An online admin's side of an invite (ADR 0032 §5). */
-  private async admit(circle: OpenCircle, candidate: BlindCandidateRequest): Promise<void> {
-    const id = candidate.inviteId.toString('hex');
-    const invite = (await circle.view.get(inviteKey(id)))?.value as CircleInviteRecord | undefined;
-    const outcome = (result: string) => this.diag('invite.admit', { circle: shortKey(circle.secrets.key), invite: shortKey(id), result });
-    if (!invite) return outcome('unknown-invite');
-    // A reply, even a refusal, is sealed to the request's session, which `open` reads.
-    candidate.open(Buffer.from(invite.publicKey, 'hex'));
-    let intro: unknown;
-    try {
-      intro = JSON.parse(candidate.userData!.toString('utf8'));
-    } catch {
-      outcome('bad-intro-json');
-      return candidate.deny({ status: STATUS_REJECTED });
-    }
-    if (!introIsValid(intro, { verify: crypto.verify })) {
-      outcome('bad-intro');
-      return candidate.deny({ status: STATUS_REJECTED });
-    }
-    const { format } = intro as { format?: unknown };
-    if (!Number.isInteger(format) || (format as number) < circle.state.format) {
-      // Without this, a build that can't apply this Circle's operations would skip them and diverge.
-      outcome('old-build');
-      return candidate.deny({ status: STATUS_REJECTED });
-    }
-    const admitted = () => circle.state.members.some((member) => member.writer === (intro as CircleMemberIntro).writer);
-    // The invitee asks again until it hears back; one already added just hears back again.
-    if (!(invite.usedBy === intro.identity && admitted())) {
-      if (invite.revoked) {
-        outcome('revoked');
-        return candidate.deny({ status: STATUS_REJECTED });
-      }
-      if (invite.usedBy) {
-        outcome('used');
-        return candidate.deny({ status: STATUS_USED });
-      }
-      if (invite.expires && invite.expires < Date.now()) {
-        outcome('expired');
-        return candidate.deny({ status: STATUS_EXPIRED });
-      }
-      await this.append(circle, { type: 'add-member', member: intro, invite: id });
-      if (!admitted()) {
-        outcome('add-skipped');
-        return candidate.deny({ status: STATUS_REJECTED });
-      }
-      outcome('added');
-    } else {
-      outcome('re-confirmed');
-    }
-    candidate.confirm({ key: circle.base.key, encryptionKey: circle.base.encryptionKey! });
-    this.log('admitted a member', { circle: circle.secrets.key!.slice(0, 12) });
   }
 
   /** Stop waiting for an admin. Nothing is kept: a device isn't in a Circle until it's admitted. */
@@ -1617,7 +913,7 @@ export class CircleNetwork {
     this.diag('join.request', {});
     const asking: BlindCandidate = this.pairing.addCandidate({
       invite,
-      userData: Buffer.from(JSON.stringify({ ...this.intro(writer), format: this.supportedFormat })),
+      userData: Buffer.from(JSON.stringify({ ...this.membership.intro(writer), format: this.supportedFormat })),
       onadd: async () => undefined,
     });
     candidate = asking;
@@ -1699,28 +995,12 @@ export class CircleNetwork {
 
   /** Where this user's gateway forwards to; null stops serving without touching offers. */
   setShareUpstream(upstream: GatewayUpstream | null, limits?: CircleLimits): void {
-    this.shareUpstream = upstream;
-    this.gateway.setLimits(limits ?? null);
-    let host: string | null = null;
-    let port: string | null = null;
-    try {
-      if (upstream) ({ hostname: host, port } = new URL(upstream.baseUrl));
-    } catch {
-      host = 'unparseable';
-    }
-    this.diag('share.upstream', { set: Boolean(upstream), addr: host === 'localhost' ? 'loopback' : addressClass(host), port, apiKey: Boolean(upstream?.apiKey) });
+    this.links.setShareUpstream(upstream, limits);
   }
 
   /** What this user's service gateway serves; replaces what it served before. */
   setServiceSharing(sharing: ServiceSharing): void {
-    this.serviceUpstreams = new Map(Object.entries(sharing.upstreams));
-    this.serviceGrants = new Map(
-      sharing.grants.map((grant) => [
-        grantKey(grant.circle, grant.service, grant.identity),
-        { read: grant.read, ...(grant.write ? { write: grant.write } : {}) },
-      ])
-    );
-    this.diag('service.sharing', { services: this.serviceUpstreams.size, grants: this.serviceGrants.size });
+    this.links.setServiceSharing(sharing);
   }
 
   /**
@@ -1733,7 +1013,7 @@ export class CircleNetwork {
     request: Omit<ServiceRequest, 'id' | 'circle'>,
     signal?: AbortSignal
   ): Promise<SharedModelResponse> {
-    return this.requestLink(this.serviceLink, key, provider, request, signal);
+    return this.links.requestService(key, provider, request, signal);
   }
 
   /**
@@ -1741,31 +1021,7 @@ export class CircleNetwork {
    * the router treats that as unreachable (ADR 0033 §6).
    */
   requestSharedModel(key: string, provider: string, request: SharedModelCall, signal?: AbortSignal): Promise<SharedModelResponse> {
-    return this.requestLink(this.inferenceLink, key, provider, request, signal);
-  }
-
-  /** Send `request` over the `kind` link to `provider`'s device in Circle `key`. */
-  private requestLink<R extends { id: number; circle: string }>(
-    kind: LinkKind<R>,
-    key: string,
-    provider: string,
-    request: Omit<R, 'id' | 'circle'>,
-    signal?: AbortSignal
-  ): Promise<SharedModelResponse> {
-    const member = this.circle(key).state.members.find((candidate) => candidate.identity === provider);
-    const peer = member ? this.peers.get(member.device) : undefined;
-    const link = peer ? kind.get(peer) : null;
-    if (!link) {
-      this.diag(`${kind.spec.events.call}.no-link`, {
-        circle: shortKey(key),
-        provider: shortKey(provider),
-        member: Boolean(member),
-        connected: Boolean(peer),
-        replicating: peer?.replicating ?? false,
-      });
-      return Promise.reject(new Error('The provider is not connected.'));
-    }
-    return link.request({ ...request, circle: key } as Omit<R, 'id'>, signal);
+    return this.links.requestSharedModel(key, provider, request, signal);
   }
 
   /**
@@ -1791,11 +1047,11 @@ export class CircleNetwork {
   }
 
   snapshot(): CirclesSnapshot {
-    const online = new Set(this.peers.keys());
+    const online = this.peers.online();
     const me = this.identityHex;
     const open = [...this.circles.values()];
     const circles: CircleSnapshot[] = open.filter((circle) => !circle.leaving).map((circle) => {
-      const mine = circle.state.members.find((member) => member.identity === me);
+      const mine = this.myMember(circle);
       return {
         key: circle.secrets.key!,
         name: circle.state.name,
@@ -1841,24 +1097,13 @@ export class CircleNetwork {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    this.gateway.close();
-    this.serviceGateway.close();
+    this.links.close();
     this.tunnels.closeAll();
-    if (this.tunnelSampler) clearInterval(this.tunnelSampler);
-    if (this.redialTimer) clearInterval(this.redialTimer);
+    this.peers.close();
     await this.pairing.close();
     await this.swarm.destroy();
     for (const circle of this.circles.values()) await circle.base.close();
     await this.folders.close();
     await this.store.close();
   }
-}
-
-type BlindCandidateRequest = Parameters<NonNullable<Parameters<BlindPairing['addMember']>[0]['onadd']>>[0];
-
-function refusalMessage(err: Error): string {
-  const code = (err as Error & { code?: string }).code ?? '';
-  if (code.includes('EXPIRED')) return 'That invite has expired. Ask for a new one.';
-  if (code.includes('USED')) return 'That invite has already been used. Ask for a new one.';
-  return 'That invite was refused. It may have been revoked.';
 }

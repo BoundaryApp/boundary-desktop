@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
-import { checkAgentRequest, checkBridgeRequest, checkBrowserRequest, readLimitedBody, type GuardFailure } from './requestGuard';
+import { checkAgentRequest, checkBridgeRequest, checkBrowserRequest, checkCaller, readLimitedBody, type GuardFailure } from './requestGuard';
+import { handleKeysRequest, KEYS_PATH_PREFIX, type KeysRoute } from './keysProxy';
 import type { CdpClientRole } from './cdpPolicy';
 import { handleMcpMessage, isReply, parseJsonRpc, type CallTool, type ListTools, type ToolCallResult } from './mcpProtocol';
 import type { HostToolDefinition } from './toolCatalog';
@@ -18,6 +19,8 @@ import { errorText } from '../../../shared/utils/errorText';
  *   only per-agent calendar tokens, never the general token, and passes each call on with the
  *   agent its token belongs to. It keeps its own MCP sessions, which don't count as Hermes
  *   host-tool clients.
+ *   `/keys/<VAR>/…` on the same listener forwards integration-key requests (ADR 0082 §3). Only a
+ *   key's placeholder opens it; the general token doesn't, and a placeholder opens nothing else.
  * - Browser listener: WebSocket upgrades on `/devtools/browser/…` go to the browser relay
  *   (Boundary's Chrome). Its token may also come as `?token=`, because Hermes hands its CDP
  *   driver a URL rather than headers. There are no discovery endpoints (`/json/…`). The agent's
@@ -55,6 +58,8 @@ export interface BridgeServerOptions {
   onSessionClosed?: (sessionId: string) => void;
   /** The `/calendar` route. Without it, `/calendar` is an unknown path behind the general token. */
   calendar?: CalendarRoute;
+  /** The `/keys/` route. Without it, `/keys/…` is an unknown path behind the general token. */
+  keys?: KeysRoute;
 }
 
 export interface CalendarRoute {
@@ -162,6 +167,17 @@ export async function startBridgeServers(options: BridgeServerOptions): Promise<
 
   const serveMcp = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const path = (req.url ?? '').split('?')[0];
+    const keys = options.keys;
+    if (keys && path.startsWith(KEYS_PATH_PREFIX)) {
+      const caller = checkCaller(req.headers, portOf(mcp));
+      if (caller) {
+        log('keys request rejected', { status: caller.status, reason: caller.reason });
+        rejectGuard(res, caller);
+        return;
+      }
+      await handleKeysRequest(req, res, keys);
+      return;
+    }
     const calendar = options.calendar;
     if (calendar && path === CALENDAR_PATH) {
       const checked = checkAgentRequest(req.headers, { port: portOf(mcp), tokens: calendar.tokens() });

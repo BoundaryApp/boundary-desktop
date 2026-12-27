@@ -1,5 +1,8 @@
 export type UpdateChannel = 'stable' | 'beta';
 
+/** Seconds between the last waited-for task finishing and the restart: the last call. */
+export const LAST_CALL_SECONDS = 30;
+
 /** `available` waits for the user's Download; nothing downloads before that. */
 export type UpdatePhase = 'idle' | 'available' | 'downloading' | 'ready';
 

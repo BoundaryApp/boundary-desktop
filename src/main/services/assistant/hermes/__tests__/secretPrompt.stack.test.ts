@@ -9,13 +9,19 @@
  * with the answer Boundary's own `respondToCredentialRequest` builds. Boundary's
  * `parkCredentialRequest` then reads the frame Hermes actually sent.
  *
- * Checked: the request carries the variable name and the skill's prompt; an answered key is saved
- * to the profile `.env` and passed through to the agent's tools; the tool result the model gets
- * never holds the key; a skip saves nothing. The program runs in a temporary Hermes home under the
+ * Checked: the request carries the variable name and the skill's prompt; Boundary keeps an answered
+ * key bound to its host and answers with a placeholder (ADR 0082), which Hermes saves to the
+ * profile `.env` and passes through to the agent's tools; the answer never holds the key and no
+ * model request holds the placeholder; a skip saves nothing. Boundary's key store and `keys.env`
+ * are the suite's in-memory store and temp folder, not the app's. The program runs in a temporary Hermes home under the
  * container's /tmp, removed afterwards. Nothing is written to the stack's data folder, and the
  * live gateway isn't contacted.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import os from 'node:os';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { integrationKeysDir } from '../../../integrationKeys/integrationKeysFile';
+import { syncIntegrationKeys } from '../../../integrationKeys/integrationKeysService';
+import { integrationKeyBindings, removeIntegrationKey } from '../../../integrationKeys/integrationKeyStore';
 import type { ServerRequest } from '../vendor/json-rpc-channel';
 import {
   clearParkedCredentialRequests,
@@ -29,6 +35,7 @@ const probe = await probeStack();
 const KEY = 'BOUNDARY_CONTRACT_KEY';
 const PROMPT = 'Paste the contract key';
 const SKILL = 'boundary-contract-secret';
+const HOST = 'api.example.com';
 
 const DRIVER = String.raw`
 import json, os, shutil, sys, tempfile, threading, time
@@ -39,7 +46,6 @@ os.environ["HERMES_HOME"] = home
 report = os.fdopen(os.dup(1), "w")  # the gateway import points sys.stdout at stderr
 out = {}
 ANSWER = json.loads(os.environ["ANSWER_RESULT"])
-VALUE = os.environ.get("KEY_VALUE", "")
 KEY, SKILL, PROMPT = "${KEY}", "${SKILL}", "${PROMPT}"
 
 try:
@@ -50,7 +56,7 @@ try:
                 "required_environment_variables:\n  - name: %s\n    prompt: %s\n---\n\nNothing to do.\n"
                 % (SKILL, KEY, PROMPT))
 
-    state = {"result": None}
+    state = {"result": None, "requests": []}
 
     class Fake(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -68,7 +74,9 @@ try:
             self._json({"object": "list", "data": [{"id": "fake-model", "object": "model"}]})
 
         def do_POST(self):
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}"
+            state["requests"].append(raw.decode())
+            body = json.loads(raw)
             message, finish = {"role": "assistant", "content": "Title"}, "stop"
             if body.get("tools"):
                 tool_msgs = [m for m in body.get("messages", []) if m.get("role") == "tool"]
@@ -129,8 +137,9 @@ try:
     from tools.env_passthrough import is_env_passthrough
     env_path = os.path.join(home, ".env")
     saved = open(env_path).read() if os.path.exists(env_path) else ""
-    out.update(sid=sid, frames=frames, toolResult=state["result"], envHasKey=(KEY + "=") in saved,
-               envHasValue=bool(VALUE) and VALUE in saved, passthrough=is_env_passthrough(KEY))
+    out.update(sid=sid, frames=frames, toolResult=state["result"], env=saved,
+               modelSawAnswer=bool(ANSWER.get("value")) and any(ANSWER["value"] in r for r in state["requests"]),
+               passthrough=is_env_passthrough(KEY))
 except (Exception, SystemExit) as error:
     out["error"] = repr(error)
 finally:
@@ -151,12 +160,13 @@ interface DriverResult {
   sid?: string;
   frames?: Frame[];
   toolResult?: string | null;
-  envHasKey?: boolean;
-  envHasValue?: boolean;
+  /** The temporary home's `.env`. */
+  env?: string;
+  modelSawAnswer?: boolean;
   passthrough?: boolean;
 }
 
-/** The `{ value }` result Boundary sends for a secret card answered with `value` (absent = skip). */
+/** The `{ value }` result Boundary sends for a secret card answered with the key `value` (absent = skip). */
 async function boundaryAnswer(value: string | undefined): Promise<Record<string, unknown>> {
   let sent: Record<string, unknown> | null = null;
   const standIn: ServerRequest = {
@@ -169,17 +179,17 @@ async function boundaryAnswer(value: string | undefined): Promise<Record<string,
     fail: () => {},
   };
   parkCredentialRequest(standIn);
-  await expect(respondToCredentialRequest({ rpcRequestId: standIn.id, value })).resolves.toEqual({
+  const integrationKey = value === undefined ? undefined : { host: HOST, placement: { kind: 'bearer' as const } };
+  await expect(respondToCredentialRequest({ rpcRequestId: standIn.id, value, integrationKey })).resolves.toEqual({
     success: true,
   });
   expect(sent).not.toBeNull();
   return sent as unknown as Record<string, unknown>;
 }
 
-async function runDriver(target: StackTarget, value: string | undefined): Promise<DriverResult> {
-  const answer = await boundaryAnswer(value);
+async function runDriver(target: StackTarget, answer: Record<string, unknown>): Promise<DriverResult> {
   const out = await pythonJsonInHermes<DriverResult>(target, DRIVER, {
-    env: { ANSWER_RESULT: JSON.stringify(answer), KEY_VALUE: value ?? '' },
+    env: { ANSWER_RESULT: JSON.stringify(answer) },
   });
   expect(out.error).toBeUndefined();
   expect(out.submit).toBe('streaming');
@@ -203,24 +213,37 @@ function parkSecretFrame(out: DriverResult) {
 describe.skipIf(!probe.ok)(`Skill keys through the secret request${skipNote(probe)}`, () => {
   const target = (probe.ok ? probe.target : null) as StackTarget;
 
-  afterEach(() => {
-    clearParkedCredentialRequests();
+  beforeAll(() => {
+    if (!integrationKeysDir().startsWith(os.tmpdir())) throw new Error('integration keys would be written outside the temp folder');
   });
 
-  it('asks the client for a skill key, saves the answer and keeps it from the model', { timeout: 90_000 }, async () => {
+  afterEach(async () => {
+    clearParkedCredentialRequests();
+    if (removeIntegrationKey(KEY)) await syncIntegrationKeys();
+  });
+
+  it('asks the client for a skill key, keeps the key in Boundary and saves a placeholder the model never sees', { timeout: 90_000 }, async () => {
     const value = 'sk-contract-' + 'Q7f3'.repeat(6);
-    const out = await runDriver(target, value);
+    const answer = await boundaryAnswer(value);
+    // The answer is all Hermes gets, so the key can't reach its .env, the model or the tools.
+    expect(answer).toEqual({ value: expect.stringMatching(/^bdk_[\w-]{43}$/) });
+    const placeholder = answer.value as string;
+    expect(await integrationKeyBindings()).toEqual([
+      { name: KEY, host: HOST, placement: { kind: 'bearer' }, placeholder, key: value },
+    ]);
+
+    const out = await runDriver(target, answer);
     expect(parkSecretFrame(out)).toMatchObject({
       kind: 'secret',
       sessionId: out.sid,
       envVar: KEY,
       prompt: PROMPT,
     });
-    expect(out.envHasKey).toBe(true);
-    expect(out.envHasValue).toBe(true);
+    expect(out.env).toContain(`${KEY}=${placeholder}`);
+    expect(out.modelSawAnswer).toBe(false);
     expect(out.passthrough).toBe(true);
     expect(out.toolResult).toBeTruthy();
-    expect(out.toolResult).not.toContain(value);
+    expect(out.toolResult).not.toContain(placeholder);
     expect(JSON.parse(out.toolResult as string)).toMatchObject({
       success: true,
       missing_required_environment_variables: [],
@@ -229,9 +252,9 @@ describe.skipIf(!probe.ok)(`Skill keys through the secret request${skipNote(prob
   });
 
   it('saves nothing when the card is skipped', { timeout: 90_000 }, async () => {
-    const out = await runDriver(target, undefined);
+    const out = await runDriver(target, await boundaryAnswer(undefined));
     expect(parkSecretFrame(out)).toMatchObject({ kind: 'secret', envVar: KEY });
-    expect(out.envHasKey).toBe(false);
+    expect(out.env).not.toContain(KEY);
     expect(JSON.parse(out.toolResult as string)).toMatchObject({
       missing_required_environment_variables: [KEY],
       setup_skipped: true,

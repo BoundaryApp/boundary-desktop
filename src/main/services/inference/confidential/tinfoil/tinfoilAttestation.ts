@@ -5,13 +5,17 @@
  * provenance and its measurements, and freshness witnesses; it opens no connections. The result
  * names the TLS key the enclave serves with, which chats are then pinned to.
  */
-import { randomNonce, toHex, VerificationError, Verifier } from '@tinfoilsh/verifier';
+import { randomNonce, toHex, VerificationError, Verifier, type Pin } from '@tinfoilsh/verifier';
 import type { AdapterFailure } from '../adapter';
 import { discard, readBoundedBytes, settleOrAbort } from '../adapterKit';
 
 const ATTESTATION_URL = 'https://inference.tinfoil.sh/.well-known/tinfoil-attestation';
-/** Every release of the router repo that Tinfoil currently witnesses; no tag is pinned (phase 7 ruling 1). */
-const ROUTER_REPO = 'tinfoilsh/confidential-model-router';
+/**
+ * Every release of the router repo that Tinfoil currently witnesses; no tag is pinned (phase 7 ruling 1).
+ * Only the GitHub repository is accepted. Tinfoil's SDK also accepts a config registry project of the
+ * same name; that is different evidence, so a router that moves to it fails here until it's reviewed.
+ */
+const ROUTER_PIN: Pin = { repo: 'tinfoilsh/confidential-model-router' };
 const DOCUMENT_LIMIT = 4 * 1024 * 1024;
 const FP_RE = /^[0-9a-f]{64}$/;
 /** The verifier's layers today; any other name is logged as `other`. */
@@ -19,7 +23,7 @@ const KNOWN_LAYERS = new Set(['envelope', 'provenance', 'quote', 'policy']);
 
 /** The part of `Verifier` the adapter uses. Tests pass a stand-in. */
 export interface TinfoilVerifierLike {
-  verifyV3(doc: Uint8Array, nonce: Uint8Array, repo: string): Promise<{ tlsPublicKeyFP?: string; codeTag: string; freshnessExpiresAt?: Date }>;
+  verifyV3(doc: Uint8Array, nonce: Uint8Array, pin: Pin): Promise<{ verifiedFacts?: { tlsPublicKeyFP?: string; codeTag: string; freshnessExpiresAt?: Date } }>;
 }
 
 let loading: Promise<TinfoilVerifierLike> | null = null;
@@ -82,7 +86,7 @@ export async function attestTinfoil(opts: {
   if (doc === null) return failed('document');
 
   // The verifier is WebCrypto work with no signal; an abort returns at once and its result is dropped.
-  const work = loaded.value.verifyV3(doc, nonce, ROUTER_REPO).then(
+  const work = loaded.value.verifyV3(doc, nonce, ROUTER_PIN).then(
     (value) => ({ ok: true as const, value }),
     (err: unknown) => ({ ok: false as const, detail: failureDetail(err) })
   );
@@ -90,10 +94,11 @@ export async function attestTinfoil(opts: {
   if (settled.kind === 'aborted') return unreachable('aborted');
   if (settled.kind === 'failed') return failed('verifier');
   if (settled.value.ok === false) return failed(settled.value.detail);
-  const verified = settled.value;
-  const fingerprint = verified.value.tlsPublicKeyFP;
+  const facts = settled.value.value.verifiedFacts;
+  if (facts === undefined) return failed('verifier');
+  const fingerprint = facts.tlsPublicKeyFP;
   if (typeof fingerprint !== 'string' || !FP_RE.test(fingerprint)) return failed('tls-key');
-  const freshUntil = verified.value.freshnessExpiresAt instanceof Date ? verified.value.freshnessExpiresAt.getTime() : null;
+  const freshUntil = facts.freshnessExpiresAt instanceof Date ? facts.freshnessExpiresAt.getTime() : null;
   if (freshUntil !== null && !(freshUntil > opts.now)) return failed('stale');
-  return { ok: true, fingerprint, release: verified.value.codeTag, freshUntil };
+  return { ok: true, fingerprint, release: facts.codeTag, freshUntil };
 }

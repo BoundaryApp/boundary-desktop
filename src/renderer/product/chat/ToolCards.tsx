@@ -145,7 +145,7 @@ export const ToolCard: React.FC<{
   const collapsed = card.collapsed !== false && !running;
 
   return (
-    <div className="wb-tool">
+    <div className="wb-tool" data-host-run={hostCommand ? '' : undefined}>
       <button type="button" onClick={onToggle} className="meta">
         {running ? <i className="wb-spin" aria-hidden /> : null}
         <span className="label" title={meta}>

@@ -16,28 +16,18 @@
  *
  * Run with `bun run check:agent-window`; screenshots land in a temp folder it prints.
  */
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serveHarness } from '../lib/serveHarness.mjs';
+import { LAST_LINE } from '../lib/harnessConstants.mjs';
+import { runHarness } from '../lib/harnessRun.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..', 'ui-screenshot');
-const outDir = mkdtempSync(path.join(tmpdir(), 'agent-window-'));
-/** The last line of the harness's made-up reply: once it shows, the chat has loaded. */
-const LAST_LINE = 'Want me to post it in #volunteers?';
 const WIDTHS = [640, 400, 900];
 const SPOTS = { 'bottom-right': { edge: 'bottom', along: 1 }, 'top-left': { edge: 'top', along: 0 } };
 const PLATFORMS = ['darwin', 'linux'];
 /** The inset the bar, the picker row and the thread share: --space-3. */
 const INSET = 12;
-
-const { url, browser, close } = await serveHarness({
-  root,
-  outDir: path.join(outDir, 'site'),
-  build: { chunkSizeWarningLimit: 100_000 },
-});
 
 /** Runs in the page; returns one line per problem. */
 const measure = ({ width, side, inset }) => {
@@ -102,18 +92,14 @@ const measure = ({ width, side, inset }) => {
   return problems;
 };
 
-let failed = false;
-try {
-  for (const theme of ['dark', 'light']) {
+await runHarness(
+  { root, name: 'agent-window', pageOptions: { reducedMotion: 'reduce' }, serve: { build: { chunkSizeWarningLimit: 100_000 } } },
+  async ({ url, theme, outDir, newPage, report }) => {
     for (const platform of PLATFORMS) {
       for (const [spotName, spot] of Object.entries(SPOTS)) {
         for (const width of WIDTHS) {
           const state = `${width}-${spotName}-${platform}-${theme}`;
-          const page = await browser.newPage({ viewport: { width, height: 800 }, reducedMotion: 'reduce' });
-          page.on('pageerror', (error) => {
-            failed = true;
-            console.log(`  ${state}: page error: ${error.message}`);
-          });
+          const page = await newPage({ viewport: { width, height: 800 } }, state);
           await page.addInitScript(
             ([at, os]) => {
               window.localStorage.setItem('boundary:agent-button', JSON.stringify(at));
@@ -131,15 +117,9 @@ try {
           const problems = await page.evaluate(measure, { width, side, inset: INSET });
           await page.screenshot({ path: path.join(outDir, `${state}.png`) });
           await page.close();
-          console.log(`${state}: ${problems.length ? 'FAIL' : 'ok'}`);
-          for (const line of problems) console.log(`  ${line}`);
-          if (problems.length) failed = true;
+          report(state, problems);
         }
       }
     }
   }
-} finally {
-  await close();
-}
-console.log(`Screenshots: ${outDir}`);
-process.exitCode = failed ? 1 : 0;
+);

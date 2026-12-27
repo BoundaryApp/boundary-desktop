@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Zone } from '../../../shared/boundaryZones';
 import './zones.css';
+import { THIS_HOST } from '../thisHost';
 
 const LABEL: Record<Zone, string> = { inside: 'Inside', edge: 'At the edge', outside: 'Outside' };
 
@@ -18,7 +19,7 @@ export const ZoneRing: React.FC<{
   decorative?: boolean;
 }> = ({ zone, onThisMac = false, size = 16, decorative = false }) => {
   const dot = zone === 'inside' && onThisMac;
-  const label = `${LABEL[zone]}${dot ? ', on this Mac' : ''}`;
+  const label = `${LABEL[zone]}${dot ? `, on ${THIS_HOST}` : ''}`;
   return (
     <svg
       className={`wb-zone-ring is-${zone}`}

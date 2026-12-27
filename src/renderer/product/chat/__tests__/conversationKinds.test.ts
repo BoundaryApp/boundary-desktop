@@ -37,7 +37,7 @@ describe('conversationKinds (ADR 0023)', () => {
   it('titles DMs by agent, rooms by slug, and the rest by their own title', () => {
     expect(conversationTitle(t({ kind: 'dm', agentSlug: 'ana', title: 'DM · Ana' }), agents)).toBe('Ana');
     expect(conversationTitle(t({ kind: 'channel', channelSlug: 'research' }), agents)).toBe('#research');
-    expect(conversationTitle(t({ kind: 'hermes', title: '' }), agents)).toBe('Untitled');
+    expect(conversationTitle(t({ kind: 'hermes', title: '' }), agents)).toBe('New chat');
     expect(conversationTitle(t({ kind: 'side', agentSlug: 'ana', title: 'Pricing' }), agents)).toBe('Pricing');
   });
 

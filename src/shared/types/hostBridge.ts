@@ -16,6 +16,22 @@ export interface HostBridgeApprovalEvent {
   choices: HostBridgeApprovalChoice[];
   /** Epoch ms after which Boundary answers "deny" for the user. */
   expiresAt: number;
+  /** Set for a `host_run` change that can't be undone (ADR 0077 §4): the card shows this instead of `detail`. */
+  consequence?: HostConsequence;
+}
+
+/** What a consequence card shows, all from Boundary's own reading of the call. */
+export interface HostConsequence {
+  /** Second line: what can't be undone and why. */
+  loss: string;
+  /** Files the call changes: home-relative paths, size in bytes or null for folders and unknowns. */
+  items: { label: string; size: number | null }[];
+  /** Items left off the list. */
+  more: number;
+  /** The exact command, shown verbatim; only where Boundary can't name the files. */
+  command?: string;
+  /** Do it hands the command back to the agent for the person instead of running it. */
+  handBack?: boolean;
 }
 
 export interface HostBridgeApprovalRespondPayload {
@@ -70,10 +86,14 @@ export interface HostBridgeGrant {
 export type HostToolsState = 'off' | 'waiting' | 'connected' | 'stopped';
 
 /**
- * How far the agent reaches on this computer through `host_run` (ADR 0077 §4). Full access is
- * phase 4; until then the setting holds only these two.
+ * How far the agent reaches on this computer through `host_run` (ADR 0077 §4–§5). Standard hides
+ * private folders and the floor; Full access hides only the floor, and on macOS only while
+ * Boundary has Full Disk Access (until then calls run as Standard).
  */
-export type HostAccessLevel = 'off' | 'standard';
+export type HostAccessLevel = 'off' | 'standard' | 'full';
+
+/** Whether macOS has given Boundary Full Disk Access, as checked by opening the TCC database. */
+export type FullDiskAccess = 'granted' | 'missing';
 
 /** One kind of folder `host_run` can't read, as Settings → Computer access lists it. */
 export interface HostAccessHiddenGroup {
@@ -85,9 +105,18 @@ export interface HostAccessHiddenGroup {
 export interface HostAccessView {
   /** The feature flag is on and this is a Mac, so the level can be set. */
   available: boolean;
+  /** The level the user chose. */
   level: HostAccessLevel;
-  /** Set when the level is Standard but `host_run` can't run now, saying why. */
+  /** The level calls run at: Standard while Full waits for Full Disk Access on macOS. */
+  effective: HostAccessLevel;
+  /**
+   * Whether Boundary has Full Disk Access; null off macOS, where there is no grant. On macOS the
+   * grant is checked only while the level is Full, so below Full it reads 'unchecked'.
+   */
+  fullDiskAccess: FullDiskAccess | 'unchecked' | null;
+  /** Set when the level is above Off but `host_run` can't run now, saying why. */
   unavailableReason: string | null;
+  /** What `host_run` can't read at the level in effect. */
   hidden: HostAccessHiddenGroup[];
 }
 

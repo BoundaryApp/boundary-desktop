@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { relativeInside } from '../hostPaths';
 import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
 import {
@@ -15,8 +16,11 @@ import type { ScriptAddonDeps } from './scriptAddonInstaller';
 import { copyThenClear, type SecretClipboard } from './secretClipboard';
 import { stackFilesAt } from '../stackHost/activeStack';
 import { isRecord } from '../../../shared/utils/isRecord';
+import { textOr } from '../../../shared/utils/coerce';
 import { listInstanceSlugs, readInstanceJson } from './addonInstanceStore';
 import type { VikunjaAccess, VikunjaInstance } from '../../../shared/types/addons';
+import { APP_NAME } from '../../../shared/buildIdentity';
+import { THIS_HOST } from '../../thisHost';
 
 // Todo lists (Vikunja, CR 0032, stack 0.3.15). The stack keeps everything: `addon.sh enable
 // vikunja` registers the database schema (hook `prepare`), starts `vikunja` and `vikunja-proxy`,
@@ -52,8 +56,6 @@ export async function readVikunjaEnabled(files: StackFiles): Promise<boolean> {
 const VIKUNJA_STORE = 'addons/vikunja';
 
 const secretFile = (slug: string, name: string) => `${VIKUNJA_STORE}/secrets/${slug}.${name}`;
-const text = (v: unknown): string => (typeof v === 'string' ? v : '');
-
 /**
  * Whether the stack keeps Vikunja as instances (list stores): its manifest has an `instances`
  * block. On an older stack Todo lists is one bundled server with its keys in `.env`.
@@ -92,7 +94,7 @@ export async function readVikunjaInstances(files: StackFiles): Promise<VikunjaIn
     return {
       slug,
       local: values.local === true,
-      url: text(values.url),
+      url: textOr(values.url, ''),
       access,
       hasReadToken: await hasSecret(files, slug, 'token_ro'),
       hasWriteToken: await hasSecret(files, slug, 'token_rw'),
@@ -140,7 +142,7 @@ export async function readVikunjaLogin(files: StackFiles): Promise<{ username: s
   };
   if (await vikunjaInstancesSupported(files)) {
     if (!(await readVikunjaLocalEnabled(files))) return null;
-    const username = text((await readInstanceValues(files, 'main'))?.account).trim();
+    const username = textOr((await readInstanceValues(files, 'main'))?.account, '').trim();
     let password: string;
     try {
       password = (await files.readText('userContent', secretFile('main', 'account_password'))) ?? '';
@@ -197,8 +199,9 @@ export async function vikunjaDataLeft(files: StackFiles, root: string): Promise<
  */
 async function filesFolderExists(files: StackFiles, root: string, dir: string): Promise<boolean> {
   const resolved = path.resolve(root, dir);
-  const rel = path.relative(root, resolved);
-  if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return fs.existsSync(resolved);
+  // The root itself isn't a file in the stack folder, so it is read like a path outside it.
+  const rel = relativeInside(root, resolved);
+  if (!rel) return fs.existsSync(resolved);
   return files.exists('stack', rel);
 }
 
@@ -255,7 +258,7 @@ export function createVikunjaService(deps: VikunjaServiceDeps): VikunjaService {
       if (listing.webUrl === null) return { error: 'The stack reports no published port for Todo lists, so there’s nothing to open.' };
       const url = loopbackWebUrl(listing.webUrl);
       deps.log('open', { loopback: url !== null });
-      return url ? { url } : { error: 'The stack gave an address outside this Mac, so Boundary didn’t open it.' };
+      return url ? { url } : { error: `The stack gave an address outside ${THIS_HOST}, so ${APP_NAME} didn’t open it.` };
     },
   };
 }

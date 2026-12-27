@@ -1,7 +1,9 @@
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import type { StackFiles } from '../../stackHost/types';
 import { HERMES_HOME_REL } from './hermesProfilePaths';
+import { HERMES_SAVE_TOOL_NAME } from '../../hostBridge/hermesProvision';
 import { errorText } from '../../../../shared/utils/errorText';
+import { persistDebugLog } from '../../../persistDebugLog';
 
 /**
  * The app's standing rules for its agents, as a Hermes skill pinned with `skills.auto_load`
@@ -15,7 +17,7 @@ export const APP_RULES_SKILL_NAME = 'boundary-app';
 export const APP_RULES_SKILL_DIR = '/opt/data/boundary-skills';
 
 /** Raise this whenever the text below changes, so the write logs the move. */
-export const APP_RULES_SKILL_VERSION = 4;
+export const APP_RULES_SKILL_VERSION = 6;
 
 const FOLDER_REL = `${HERMES_HOME_REL}/boundary-skills`;
 
@@ -32,7 +34,7 @@ export function appRulesSkillText(platform: NodeJS.Platform = process.platform):
   return [
     '---',
     `name: ${APP_RULES_SKILL_NAME}`,
-    `description: ${APP_NAME}'s standing rules for its agents (memory, project folder, rooms, sign-in, calendars, skills, draft cards). Pinned by the app; edits here are replaced.`,
+    `description: ${APP_NAME}'s standing rules for its agents (memory, project folder, rooms, sign-in, API keys, calendars, saving files, skills, draft cards). Pinned by the app; edits here are replaced.`,
     `version: ${APP_RULES_SKILL_VERSION}`,
     '---',
     '',
@@ -63,8 +65,18 @@ export function appRulesSkillText(platform: NodeJS.Platform = process.platform):
     '- If there is no login, call action="save_login". The owner gets a form for it; do not ask for the login in chat.',
     '- Never type or ask for a password yourself.',
     '',
+    '## API keys for integrations',
+    `- When a skill's key was saved through ${APP_NAME}, load /opt/boundary/keys/keys.env in commands (set -a; . /opt/boundary/keys/keys.env; set +a), call the API at $BOUNDARY_KEYS_URL/<VAR>/<path> and send $<VAR> where the API expects its key. ${APP_NAME} adds the real key; calls to the API's own address won't be authorized.`,
+    '',
     '## Calendars',
     `- If you can read a calendar but have no tool to add, move or delete events, say you can only read it, and that the owner can give you Read and change in ${APP_NAME} under Settings → Calendars. Never say you changed an event you could not change.`,
+    '',
+    '## Saving files for the owner',
+    '- `write_file` saves where you work, not on the owner’s computer. Outside a project, the owner can’t open that file from the chat.',
+    `- When the owner asks you to save, export or download text as a file, call \`${HERMES_SAVE_TOOL_NAME}\` with \`suggested_name\` and \`content\`. If it isn’t in your tool list, call it through \`tool_call\`.`,
+    '- It opens a Save window where the owner picks the place, so do not ask where first. Then give the path it returned, or say nothing was saved if they cancelled.',
+    '- In a project chat, save in the project folder with `write_file`, unless they ask for the file somewhere else.',
+    '- If you don’t have that tool, say you can’t save to their computer and put the text in the chat.',
     '',
     '## Changing files on the computer',
     `- When you have host_run, ${APP_NAME} keeps the originals of files a command changes and shows the owner an Undo, so act on a plain request to change files without asking first. If ${APP_NAME} refuses a change because it can't be undone, give the owner the exact command and say what it will do.`,
@@ -124,6 +136,7 @@ export async function syncAppRulesSkill(
   if (current === want) return { written: false, from, to: APP_RULES_SKILL_VERSION };
   await files.writeText('data', rel, want);
   console.log(`[appRulesSkill] wrote v${from ?? 'none'}→v${APP_RULES_SKILL_VERSION}`);
+  persistDebugLog('agent-soul', 'app rules skill written', { from, to: APP_RULES_SKILL_VERSION });
   return { written: true, from, to: APP_RULES_SKILL_VERSION };
 }
 
@@ -139,6 +152,7 @@ export async function syncAppRulesSkillOrWarn(
     return await syncAppRulesSkill(files);
   } catch (err) {
     console.warn('[appRulesSkill] write failed', errorText(err));
+    persistDebugLog('agent-soul', 'app rules skill write failed', { error: errorText(err) });
     return null;
   }
 }

@@ -6,9 +6,17 @@
 /** What Boundary's adapter checks on the user's Mac (ADR 0047 §6). A is highest. */
 export type TrustLevel = 'A' | 'B' | 'C';
 
+/**
+ * Why a hardware check found a provider below its catalog level. `unreviewed-release`: Privatemode
+ * runs a release whose manifest the catalog doesn't pin, on hardware settings it does pin.
+ */
+export type LevelCapReason = 'unreviewed-release';
+
 /** Why a chat's pool moved to the provider that served it (ADR 0047 §8). */
 export type PoolMoveReason =
   | 'new-session'
+  /** The provider's check found it below the request's floor (a release Boundary hasn't reviewed). */
+  | 'below-level'
   | 'rate-limited'
   | 'no-balance'
   | 'bad-key'
@@ -65,6 +73,13 @@ export interface CatalogProvider {
    * Boundary fetches (Privatemode); the adapter refuses any other manifest.
    */
   manifestSha256?: string[];
+  /**
+   * Lowercase hex SHA-256 digests of the hardware settings in a manifest (its reference values
+   * without the code measurements). A manifest whose full digest isn't in `manifestSha256` but
+   * whose hardware digest is here is used at level B: a release Boundary hasn't reviewed, on
+   * hardware settings it has. Only with `manifestSha256`.
+   */
+  hardwareSha256?: string[];
   /** Keyed by canonical model id. */
   offers: Record<string, CatalogOffer>;
 }
@@ -88,6 +103,29 @@ export interface PoolSettings {
   allowUnstatedPrecision: boolean;
   preferOneProvider: boolean;
   preferThresholdPercent: 10 | 20 | 50;
+  /**
+   * Provider ids the router skips for one model, by canonical model id (ADR 0083 decision 3).
+   * Missing, or a model without a list, means none.
+   */
+  excludedProviders?: Record<string, string[]>;
+}
+
+/** The providers excluded for `modelId` in Pool settings. */
+export function excludedFor(settings: Pick<PoolSettings, 'excludedProviders'>, modelId: string): readonly string[] {
+  return settings.excludedProviders?.[modelId] ?? [];
+}
+
+/**
+ * Pool settings with `providerId` excluded for `modelId`, or included again. A model whose list
+ * empties is dropped, so included-everywhere looks like a file that never had the field.
+ */
+export function withExclusion(settings: PoolSettings, modelId: string, providerId: string, excluded: boolean): PoolSettings {
+  const others = excludedFor(settings, modelId).filter((id) => id !== providerId);
+  const list = excluded ? [...others, providerId] : others;
+  const { [modelId]: _old, ...rest } = settings.excludedProviders ?? {};
+  const map = list.length > 0 ? { ...rest, [modelId]: list } : rest;
+  const { excludedProviders: _map, ...base } = settings;
+  return Object.keys(map).length > 0 ? { ...base, excludedProviders: map } : base;
 }
 
 export const DEFAULT_POOL_SETTINGS: PoolSettings = {

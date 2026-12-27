@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { APP_NAME } from '../../../../shared/buildIdentity';
-import type { CircleSnapshot, SharedFolderChange, SharedFolderConflict, SharedFolderListing  } from '@boundary/circles/shared';
+import { conflictOriginal, type CircleSnapshot, type SharedFolderChange, type SharedFolderConflict, type SharedFolderListing } from '@boundary/circles/shared';
 import { formatBytes } from '../../../../shared/utils/format';
 import { Sheet } from '../../../components/ui/sheet';
 import { Avatar } from '../CircleControls';
@@ -9,6 +9,7 @@ import { useFolderReload } from './useSharedFolders';
 import { changedLines, personName, whenLine } from './sharedFolderView';
 import { Button } from '../../../components/ui/button';
 import { useAction } from '../useCircles';
+import { FILE_MANAGER, THIS_HOST, THIS_HOST_TITLE } from '../../thisHost';
 
 const api = () => window.electronAPI.circles;
 
@@ -18,7 +19,7 @@ function availability(change: SharedFolderChange, circle: CircleSnapshot): { res
   if (change.here) return { restorable: true, note: null };
   const author = circle.members.find((member) => member.identity === change.by);
   if (author?.online) return { restorable: true, note: 'Downloads when restored' };
-  return { restorable: false, note: `Not on this Mac. ${author ? `${author.name}’s Mac, which wrote it, is offline.` : 'The Mac that wrote it isn’t in the Circle now.'}` };
+  return { restorable: false, note: `Not on ${THIS_HOST}. ${author ? `${author.name}’s Mac, which wrote it, is offline.` : 'The Mac that wrote it isn’t in the Circle now.'}` };
 }
 
 /**
@@ -102,7 +103,7 @@ export const FileHistory: React.FC<{
                     {change.confirmed ? null : <ClockIcon label="Waiting for a manager to confirm" />}
                   </span>
                   <small>
-                    {change.by === me ? 'This Mac · ' : ''}
+                    {change.by === me ? `${THIS_HOST_TITLE} · ` : ''}
                     {whenLine(change.at, now)}
                     {index > 0 && note ? ` · ${note}` : ''}
                   </small>
@@ -199,7 +200,7 @@ export const ResolveConflictSheet: React.FC<{
     if (result && result.success !== false) onClose();
   };
 
-  const original = conflict?.original.path ?? copy.replace(/ \(conflict, [^)]*\)/, '');
+  const original = conflict?.original.path ?? conflictOriginal(copy);
   const [keepOriginal, keepCopy] = conflict ? keepLabels(conflict, circle) : ['', ''];
   const lines = conflict?.texts ? conflict.texts.map((text) => text.split('\n')) : null;
   const [changedLeft, changedRight] = conflict?.texts ? changedLines(conflict.texts[0], conflict.texts[1]) : [[], []];
@@ -223,7 +224,7 @@ export const ResolveConflictSheet: React.FC<{
             <Side change={conflict.copy} circle={circle} lines={lines?.[1] ?? null} changed={changedRight} />
           </div>
           {lines ? null : (
-            <p className="wb-sheet-help">These aren’t small text files, so they can’t be shown here. Open both from Finder to compare.</p>
+            <p className="wb-sheet-help">These aren’t small text files, so they can’t be shown here. Open both from {FILE_MANAGER} to compare.</p>
           )}
         </>
       ) : null}

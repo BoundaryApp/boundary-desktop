@@ -60,7 +60,7 @@ describe('Crossing lines', () => {
     await renderChat();
     const lines = crossingLines();
     expect(lines.map((line) => line.textContent)).toEqual([
-      'Left the boundary: 2 web searches, 1 page read (visitlisboa.example)',
+      'Left the boundary: 2 web searches, 1 page read (visitlisboa.example)Details',
     ]);
     expect(lines[0].querySelector('.wb-zone-ring.is-outside')?.getAttribute('aria-hidden')).toBe('true');
   });
@@ -81,8 +81,38 @@ describe('Crossing lines', () => {
     await chat.finish();
     await ipcCalls.settle();
     expect(crossingLines().map((line) => line.textContent)).toEqual([
-      'Left the boundary: 1 web search, 1 page read (hotel.example)',
+      'Left the boundary: 1 web search, 1 page read (hotel.example)Details',
     ]);
     expect(document.body.textContent).not.toContain('hotel Chiado');
+  });
+
+  it('keeps a busy turn to one line and lists every group behind Details', async () => {
+    chat.history = [
+      { role: 'user', content: 'Tidy my budget', rowId: 1 },
+      {
+        role: 'assistant',
+        content: 'Done.',
+        rowId: 2,
+        crossings: [
+          { kind: 'unknown', name: 'tool_describe', zone: 'outside', count: 2, hosts: [] },
+          { kind: 'unknown', name: 'mcp__budget_my_finances__get_transactions', zone: 'outside', count: 8, hosts: [] },
+          { kind: 'unknown', name: 'tool_call', zone: 'outside', count: 1, hosts: [] },
+          { kind: 'unknown', name: 'mcp__budget_my_finances__get_accounts', zone: 'outside', count: 2, hosts: [] },
+          { kind: 'commands', zone: 'outside', count: 1, hosts: [] },
+        ],
+      },
+    ];
+    await renderChat();
+    const [line] = crossingLines();
+    expect(line.textContent).toBe('Left the boundary: 10 budget_my_finances calls, 3 tool calls and 1 moreDetails');
+    expect(line.textContent).not.toContain('destination unknown');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: /Details$/ })));
+    const details = screen.getByRole('dialog', { name: 'What left in this turn' });
+    const rows = [...details.querySelectorAll('.wb-crossing-group')].map((row) => row.textContent);
+    expect(rows).toEqual([
+      'budget_my_finances10 callsDestination unknownget_transactions 8 · get_accounts 2',
+      'Tool calls3 callsDestination unknowntool_describe 2 · tool_call 1',
+      'Commands1Outside',
+    ]);
   });
 });

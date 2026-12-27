@@ -97,7 +97,8 @@ const FeedKeyRow: React.FC<{ onSave: (key: string) => void }> = ({ onSave }) => 
 /** Settings → Updates (docs/updates-plan.md decision 11). The first card answers "am I up to date?". */
 export const UpdatesPanel: React.FC = () => {
   const state = useUpdates();
-  const { restart, sheet } = useRestartToInstall();
+  const [error, setError] = useState<string | null>(null);
+  const { restart, sheet } = useRestartToInstall(setError);
   const [upgrade, dismissUpgrade, resolveUpgradeNeed] = useLocalUpgradeResult();
   const api = window.electronAPI?.updates;
   const showCard = state?.showCard ?? false;
@@ -138,6 +139,11 @@ export const UpdatesPanel: React.FC = () => {
       <div className="wb-update-body">
         <h2>{description.title}</h2>
         <p className="wb-settings-hint">{hint}</p>
+        {error ? (
+          <p className="wb-update-error" role="alert">
+            {error}
+          </p>
+        ) : null}
       </div>
       {actions.length > 0 ? (
         <div className="wb-update-row-actions">
@@ -148,7 +154,10 @@ export const UpdatesPanel: React.FC = () => {
               block
               type="button"
               disabled={action.disabled}
-              onClick={() => runUpdateAction(action.id, restart)}
+              onClick={() => {
+                setError(null);
+                runUpdateAction(action.id, restart, setError);
+              }}
             >
               {action.label}
             </Button>

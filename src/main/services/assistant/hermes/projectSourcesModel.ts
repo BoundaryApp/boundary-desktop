@@ -5,6 +5,7 @@ import path from 'node:path';
 import { slugify, uniqueSlug } from '../../../../shared/utils/slug';
 import { expandHome } from '../../../expandHome';
 import { writeFileAtomic } from '../../../fsAtomic';
+import { THIS_HOST } from '../../../thisHost';
 import { loadYaml } from '../../loadYaml';
 import type {
   HermesSourceNextStep,
@@ -15,6 +16,7 @@ import type {
 import { isPathUnder, samePath } from '../../hostPaths';
 import { hostPathForStack, stackPathForHost } from '../stackPaths';
 import { errorText } from '../../../../shared/utils/errorText';
+import { isRecord } from '../../../../shared/utils/isRecord';
 
 export const SOURCES_NAME = 'sources.yaml';
 const INDEX_NAME = 'INDEX.md';
@@ -126,10 +128,10 @@ export function sourcesFromData(data: unknown): HermesSourceSpec[] {
   if (data == null || (typeof data === 'object' && Object.keys(data as object).length === 0)) {
     return defaultSources();
   }
-  if (typeof data !== 'object' || Array.isArray(data)) {
+  if (!isRecord(data)) {
     throw new SourcesError('sources.yaml must be a mapping');
   }
-  const root = data as Record<string, unknown>;
+  const root = data;
   const version = root.version ?? 1;
   if (version !== 1) {
     throw new SourcesError(`unsupported sources.yaml version: ${String(version)}`);
@@ -144,10 +146,10 @@ export function sourcesFromData(data: unknown): HermesSourceSpec[] {
   const seen = new Set<string>();
   const out: HermesSourceSpec[] = [];
   rawSources.forEach((item, idx) => {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    if (!isRecord(item)) {
       throw new SourcesError(`sources[${idx}] must be a mapping`);
     }
-    const row = item as Record<string, unknown>;
+    const row = item;
     const sid = String(row.id ?? '').trim();
     if (!sid) throw new SourcesError(`sources[${idx}] is missing id`);
     if (!SOURCE_ID_RE.test(sid)) {
@@ -195,13 +197,32 @@ export function parseSourcesYaml(text: string): HermesSourceSpec[] {
   return sourcesFromData(data);
 }
 
-export function extraHostPathsFromSources(sources: readonly HermesSourceSpec[]): string[] {
-  const out: string[] = [];
-  for (const spec of sources) {
-    if (spec.path === '.' || !spec.path.startsWith('/')) continue;
-    out.push(path.resolve(spec.path));
+/**
+ * Whether a source names a folder outside the project's own, by an absolute or `~/` path. Such a
+ * folder is mounted as a context root of its own; a relative source is inside the project's mount.
+ */
+export function isOutsideSource(spec: HermesSourceSpec): boolean {
+  return spec.path.startsWith('/') || spec.path.startsWith('~/');
+}
+
+/**
+ * The host folder a source names, whether or not it exists: `~/` under the home folder, an
+ * absolute path as written, anything else under the project folder. Throws `SourcesError` for
+ * `~` alone.
+ */
+export function sourceHostPath(projectRoot: string, spec: HermesSourceSpec): string {
+  const raw = spec.path;
+  if (raw === '~') {
+    throw new SourcesError(`source ${spec.id}: path must not be $HOME alone`);
   }
-  return out;
+  if (raw.startsWith('~/')) return path.resolve(expandHome(raw));
+  if (raw.startsWith('/')) return path.resolve(raw);
+  return path.resolve(projectRoot, raw);
+}
+
+/** The folders a project's sources name outside its own folder, which are mounted as context roots. */
+export function extraHostPathsFromSources(projectRoot: string, sources: readonly HermesSourceSpec[]): string[] {
+  return sources.filter(isOutsideSource).map((spec) => sourceHostPath(projectRoot, spec));
 }
 
 export function pathCoveredByRoots(hostPath: string, roots: readonly string[]): boolean {
@@ -281,22 +302,11 @@ export function loadSources(projectRoot: string): LoadedSources {
 }
 
 function resolveSourceRoot(projectRoot: string, spec: HermesSourceSpec): string {
-  const raw = spec.path;
-  if (raw === '~') {
-    throw new SourcesError(`source ${spec.id}: path must not be $HOME alone`);
-  }
-  let root: string;
-  if (raw.startsWith('~/')) {
-    root = expandHome(raw);
-  } else if (raw === '.' || !raw.startsWith('/')) {
-    root = path.resolve(projectRoot, raw);
-  } else {
-    root = path.resolve(raw);
-  }
+  const root = sourceHostPath(projectRoot, spec);
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     throw new SourcesError(`source ${spec.id}: path is not a directory: ${root}`);
   }
-  return path.resolve(root);
+  return root;
 }
 
 /** The folder a project source lists, by id; throws `SourcesError` when it isn't there. */
@@ -866,11 +876,8 @@ export function rowsForSources(
     try {
       hostPath = resolveSourceRoot(projectRoot, spec);
     } catch {
-      if (spec.path !== '.' && spec.path.startsWith('/')) {
-        hostPath = path.resolve(spec.path);
-      } else if (spec.path.startsWith('~/')) {
-        hostPath = expandHome(spec.path);
-      }
+      // A missing folder outside the project still shows where it should be.
+      if (isOutsideSource(spec)) hostPath = sourceHostPath(projectRoot, spec);
     }
     return {
       id: spec.id,
@@ -909,7 +916,7 @@ export function buildNextStep(
     return {
       tone: 'ok',
       title: 'Index is behind the files.',
-      body: 'Refresh rewrites INDEX.md from this Mac.',
+      body: `Refresh rewrites INDEX.md from ${THIS_HOST}.`,
     };
   }
   return undefined;

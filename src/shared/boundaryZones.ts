@@ -3,7 +3,9 @@
  * callers pass what they already know about the route, and nothing here reads settings or the
  * network.
  */
+import type { HostNoun } from './hostRunLabel';
 import { meetsLevel, type TrustLevel } from './types/confidential';
+import { APP_NAME } from './buildIdentity';
 
 /** Ranked inside, then edge, then outside (ADR 0081 §1). */
 export type Zone = 'inside' | 'edge' | 'outside';
@@ -42,6 +44,8 @@ export type ModelRoute =
       addedLevels?: readonly TrustLevel[];
     };
 
+const hostTitle = (host: HostNoun): string => host.replace('this', 'This');
+
 const ZONE_RANK: Record<Zone, number> = { inside: 3, edge: 2, outside: 1 };
 const LEVEL_ORDER: readonly TrustLevel[] = ['C', 'B', 'A'];
 
@@ -58,9 +62,9 @@ export function zoneForLevel(level: TrustLevel): Zone {
 }
 
 const LEVEL_REASON: Record<TrustLevel, string> = {
-  A: 'Level A: Boundary checks the hardware and the code it runs, so nobody can read it on the way or where it lands.',
-  B: 'Level B: Boundary checks the hardware but not the code in it, so nobody can read it if the provider runs what it says.',
-  C: 'Level C: Boundary can’t check that the provider is unable to read it.',
+  A: `Level A: ${APP_NAME} checks the hardware and the code it runs, so nobody can read it on the way or where it lands.`,
+  B: `Level B: ${APP_NAME} checks the hardware but not the code in it, so nobody can read it if the provider runs what it says.`,
+  C: `Level C: ${APP_NAME} can’t check that the provider is unable to read it.`,
 };
 
 /**
@@ -72,11 +76,12 @@ export function poolLowestLevel(floor: TrustLevel, addedLevels?: readonly TrustL
   return LEVEL_ORDER.find((level) => allowed.includes(level)) ?? floor;
 }
 
-export function modelRouteZone(route: ModelRoute): ZoneVerdict {
+/** `host` names the computer Boundary runs on; callers off macOS pass their own. */
+export function modelRouteZone(route: ModelRoute, host: HostNoun = 'this Mac'): ZoneVerdict {
   switch (route.kind) {
     case 'local':
       if (route.machine === 'this-mac') {
-        return { zone: 'inside', onThisMac: true, destination: 'This Mac', reason: 'The model runs on this Mac.' };
+        return { zone: 'inside', onThisMac: true, destination: hostTitle(host), reason: `The model runs on ${host}.` };
       }
       if (route.machine === 'own-machine') {
         return {
@@ -90,7 +95,7 @@ export function modelRouteZone(route: ModelRoute): ZoneVerdict {
         zone: 'outside',
         onThisMac: false,
         destination: 'Another machine',
-        reason: 'The model runs on a machine Boundary can’t confirm is yours, so its operator could read it.',
+        reason: `The model runs on a machine ${APP_NAME} can’t confirm is yours, so its operator could read it.`,
       };
     case 'cloud':
       return {
@@ -167,15 +172,17 @@ export interface ToolVerdict extends ZoneVerdict {
   host: string | null;
 }
 
+const hostToolReason = (host: HostNoun): string => `${APP_NAME} runs this tool on ${host}.`;
 const STACK: Omit<ToolEntry, 'kind'> = {
   zone: 'inside',
   destination: 'Your stack',
   reason: 'This tool reads and writes inside your stack.',
 };
+/** `toolZone` words these two for the caller's host. */
 const MAC: Omit<ToolEntry, 'kind'> = {
   zone: 'inside',
-  destination: 'This Mac',
-  reason: 'Boundary runs this tool on this Mac.',
+  destination: hostTitle('this Mac'),
+  reason: hostToolReason('this Mac'),
 };
 const PAGE_READ: ToolEntry = {
   kind: 'page-read',
@@ -206,7 +213,7 @@ const COMMANDS: ToolEntry = {
   kind: 'commands',
   zone: 'outside',
   destination: 'Wherever a command sends it',
-  reason: 'A command can reach the internet, and Boundary can’t tell where from the command.',
+  reason: `A command can reach the internet, and ${APP_NAME} can’t tell where from the command.`,
 };
 
 const KANBAN_INSIDE = [
@@ -297,7 +304,7 @@ const TOOL_TABLE: Readonly<Record<string, ToolEntry>> = {
   },
 };
 
-export const UNKNOWN_TOOL_REASON = 'Boundary doesn’t know where this tool sends data.';
+export const UNKNOWN_TOOL_REASON = `${APP_NAME} doesn’t know where this tool sends data.`;
 
 /** The http(s) URL's host, or null. Nothing else from the arguments is read. */
 function hostFrom(args: Readonly<Record<string, unknown>> | undefined, urlArg: string | undefined): string | null {
@@ -314,7 +321,11 @@ function hostFrom(args: Readonly<Record<string, unknown>> | undefined, urlArg: s
 }
 
 /** A tool's zone and destination; a name missing from the table is outside (ADR 0081 §6). */
-export function toolZone(name: string, args?: Readonly<Record<string, unknown>>): ToolVerdict {
+export function toolZone(
+  name: string,
+  args?: Readonly<Record<string, unknown>>,
+  host: HostNoun = 'this Mac'
+): ToolVerdict {
   const entry = Object.hasOwn(TOOL_TABLE, name) ? TOOL_TABLE[name] : undefined;
   if (!entry) {
     return {
@@ -332,10 +343,15 @@ export function toolZone(name: string, args?: Readonly<Record<string, unknown>>)
     kind: entry.kind,
     zone: entry.zone,
     onThisMac: entry.kind === 'mac',
-    destination: entry.destination,
-    reason: entry.reason,
+    destination: entry.kind === 'mac' ? hostTitle(host) : entry.destination,
+    reason: entry.kind === 'mac' ? hostToolReason(host) : entry.reason,
     host: hostFrom(args, entry.urlArg),
   };
+}
+
+/** Whether the table has this exact name, so it is one Boundary wrote down and not one a person chose. */
+export function isKnownTool(name: string): boolean {
+  return Object.hasOwn(TOOL_TABLE, name);
 }
 
 /** Every tool name the table knows, for tests and the help page. */

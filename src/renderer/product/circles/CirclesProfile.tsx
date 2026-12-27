@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { CirclesState } from '@boundary/circles/shared';
+import { MAX_NAME_LENGTH, type CirclesState } from '@boundary/circles/shared';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Sheet } from '../../components/ui/sheet';
@@ -32,7 +32,7 @@ export function NameForm({ current, onSaved }: { current: string; onSaved?: () =
         Your name in Circles
       </label>
       <div className="flex gap-2">
-        <Input id="circles-name" value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
+        <Input id="circles-name" value={name} maxLength={MAX_NAME_LENGTH} onChange={(event) => setName(event.target.value)} />
         <Button type="submit" variant="secondary" disabled={action.busy || !name.trim()}>
           Save
         </Button>

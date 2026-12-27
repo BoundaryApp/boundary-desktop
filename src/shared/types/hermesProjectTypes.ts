@@ -163,6 +163,8 @@ export type HermesProjectResult = IpcResult<{
   codingBusy?: CodingAgentBusy;
   /** The project was made, but the coding agent can't open its folder. */
   codingError?: string;
+  /** A folder create that was given up: the sheet closes rather than offering Try again. */
+  gaveUp?: boolean;
 }>;
 
 /** Mount honesty for one sources.yaml row (0013). */

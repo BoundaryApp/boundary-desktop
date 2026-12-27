@@ -24,6 +24,7 @@ import { Radio } from '../components/ui/radio';
 import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
 import { SettingsSection } from '../components/settings/SettingsSection';
 import { useBuiltinAgentName } from './useBuiltinAgentName';
+import { THIS_HOST, TRASH } from './thisHost';
 
 /**
  * Settings › Coding agent (ADR 0028 §2, mock flow 4): every folder the coding agent can reach,
@@ -139,8 +140,8 @@ const RemoveSheet: React.FC<RemoveSheetProps> = ({
         )}
         {option(
           'delete',
-          'Delete the folder from this Mac…',
-          'Moves it to the Trash after you review what’s in it'
+          `Delete the folder from ${THIS_HOST}…`,
+          `Moves it to the ${TRASH} after you review what’s in it`
         )}
       </ChoiceGroup>
     </Sheet>
@@ -261,9 +262,9 @@ export const CodingFoldersPanel: React.FC = () => {
                     {project ? <ProjectGlyph project={project} inline size={16} /> : null}
                     <span
                       className="wb-coding-from-label"
-                      title={`${project?.name ?? 'No project'} · ${originLabel(grant)}`}
+                      title={`${project?.name ?? 'Home'} · ${originLabel(grant)}`}
                     >
-                      {project?.name ?? 'No project'} · {originLabel(grant)}
+                      {project?.name ?? 'Home'} · {originLabel(grant)}
                     </span>
                   </span>
                 </div>
@@ -368,7 +369,7 @@ export const CodingFoldersPanel: React.FC = () => {
         onClose={() => setDeleting(null)}
         onDeleted={(name) => {
           setDeleting(null);
-          setNotice(`Moved ${name} to the Trash.`);
+          setNotice(`Moved ${name} to the ${TRASH}.`);
         }}
       />
     </CodingSection>

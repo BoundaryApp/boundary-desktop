@@ -11,6 +11,8 @@ import { Button } from '../../components/ui/button';
 import { NameSlugFields, useNameSlug } from './NameSlugFields';
 import { Textarea } from '../../components/ui/textarea';
 import { Field } from '../../components/ui/field';
+import { formatShortcut } from '../../../shared/appCommands';
+import { isMacPlatform } from '../useAppShortcuts';
 
 const NO_VOICES: AgentWritingVoices = { chatRepliesVoiceId: null, draftsVoiceId: null };
 
@@ -199,7 +201,7 @@ export const AgentRosterSheet: React.FC<AgentRosterSheetProps> = ({
       titleAside={
         <InfoTip label={messaging ? 'direct messages' : 'agents'}>
           {messaging
-            ? `For a fresh start, use a ${hermesName} chat (⌘N).`
+            ? `For a fresh start, use a ${hermesName} chat (${formatShortcut('new-chat', isMacPlatform())}).`
             : `${hermesName} is the built-in agent you chat with any time. The others are people you DM or @ in a channel, each with private memory and a role. Past chats live in All chats.`}
         </InfoTip>
       }

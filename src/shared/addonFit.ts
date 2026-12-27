@@ -11,6 +11,11 @@ export interface AddonHostFacts {
   hostMiB: number;
   diskFreeBytes: number;
   portInUse: boolean;
+  /**
+   * The host port the add-on publishes on, from its catalog `port.envKey` in the stack's `.env`.
+   * Absent when it publishes none or nothing was measured; readers fall back to `port.default`.
+   */
+  port?: number;
   engineResizable: boolean;
   /** Memory reserved by what is already turned on (ADR 0055 §1). Absent counts as none. */
   reservedMiB?: number;

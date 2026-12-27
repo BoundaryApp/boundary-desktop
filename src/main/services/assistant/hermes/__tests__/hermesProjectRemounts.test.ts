@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { memoryStore } from 'durable-runs/memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 
@@ -30,8 +31,19 @@ vi.mock('../hermesProjectsOverlay', async (importOriginal) => ({
 
 vi.mock('../../coding/codingMounts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../coding/codingMounts')>()),
-  persistCodingStackEnv: vi.fn(),
+  persistFolderStackEnv: vi.fn(),
 }));
+
+// A folder create runs as a durable run: a memory journal, and a ready stack at this location.
+const journal = vi.hoisted(() => ({ store: null as import('durable-runs').RunStore | null }));
+vi.mock('../../../runs/runJournal', () => ({ getRunJournal: () => journal.store }));
+vi.mock('../../stackLifecycle', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../stackLifecycle')>()),
+  getAssistantStackLifecycle: () => ({ phase: 'ready' }),
+  onAssistantStackLifecycle: (): (() => void) => () => undefined,
+}));
+vi.mock('../../stackLocationScope', () => ({ stackLocationScope: () => 'local:/stack' }));
+vi.mock('../../../windows', () => ({ broadcast: vi.fn() }));
 
 vi.mock('../../resolveAssistantRoot', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../resolveAssistantRoot')>()),
@@ -50,6 +62,7 @@ import {
   changeHermesProjectFolder,
   createHostFolderHermesProject,
   listHermesProjects,
+  resetProjectCreateRunsForTests,
   syncOverlayAndRecreate,
 } from '../hermesProjects';
 import { addHermesProjectSourceFolder } from '../hermesProjectSources';
@@ -94,6 +107,8 @@ async function settle(): Promise<void> {
 }
 
 beforeEach(() => {
+  journal.store = memoryStore();
+  resetProjectCreateRunsForTests();
   tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'project-remounts-')));
   envRoot = dir('stack');
   resetHermesProjectsStoreForTests();

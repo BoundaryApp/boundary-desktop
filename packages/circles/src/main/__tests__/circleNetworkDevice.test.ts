@@ -32,7 +32,7 @@ function network(connected: string[]) {
       },
     ],
   ]);
-  net.peers = new Map(connected.map((device) => [device, {}]));
+  net.peers = { has: (device: string): boolean => connected.includes(device) };
   net.tunnels = {
     open: async (device: string): Promise<number> => {
       opened.push(device);
@@ -41,7 +41,6 @@ function network(connected: string[]) {
     count: (): number => opened.length,
   };
   net.diag = (): void => undefined;
-  net.startTunnelSampler = (): void => undefined;
   return { net: net as unknown as CircleNetwork, opened };
 }
 

@@ -62,6 +62,14 @@ describe('createMemberKey (any add-on with share.memberKeys)', () => {
     expect(String((error as Error).message)).not.toContain(PASSWORD);
   });
 
+  it('tells an unverified certificate apart from a server that doesn’t answer', async () => {
+    const message = "can't verify the certificate of Vikunja at https://todos.example.com: self-signed certificate";
+    const { stack } = fakeStack([JSON.stringify({ phase: 'error', error: 'certificate_untrusted', message })], 4);
+    const error = await createMemberKey(stack, VIKUNJA, { slug: 'work', owner, ownerField: 'username', name: 'Ada', access: 'read' }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ reason: 'certificate_untrusted' });
+    expect(String((error as Error).message)).toContain('HTTPS certificate');
+  });
+
   it('is unexpected without a token, and refuses a command outside the stack’s scripts', async () => {
     const { stack } = fakeStack([done({ id: '7' })]);
     await expect(createMemberKey(stack, VIKUNJA, { slug: 'main', name: 'Ada', access: 'read' })).rejects.toMatchObject({ reason: 'unexpected' });

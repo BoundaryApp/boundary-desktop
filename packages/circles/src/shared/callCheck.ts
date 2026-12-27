@@ -3,6 +3,7 @@
  * set up over peer signals, measured and logged as metadata. It runs only when the app starts with
  * `BOUNDARY_CALLS_CHECK=1`, on every Mac taking part.
  */
+import { recordOf, isOneOf } from './utils';
 
 /**
  * How a connection learns addresses: none but its own, a public STUN server, or the DHT's view.
@@ -160,7 +161,7 @@ const num = (value: unknown, max: number): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max ? Math.round(value * 10) / 10 : undefined;
 
 const word = <T extends string>(value: unknown, words: readonly T[]): T | undefined =>
-  words.includes(value as T) ? (value as T) : undefined;
+  isOneOf(words, value) ? value : undefined;
 
 const bool = (value: unknown): boolean | undefined => (typeof value === 'boolean' ? value : undefined);
 
@@ -203,7 +204,7 @@ function identify(raw: Record<string, unknown>): Pick<CallCheckResult, 'run' | '
 
 /** Keep only a result's known fields with sane values, so nothing else reaches the log. */
 export function cleanCallCheckResult(input: unknown): CallCheckResult | null {
-  const raw = (input ?? {}) as Record<string, unknown>;
+  const raw = recordOf(input);
   const id = identify(raw);
   if (!id) return null;
   const result: CallCheckResult = { ...id, connected: raw.connected === true };
@@ -262,7 +263,7 @@ export function cleanCallCheckResult(input: unknown): CallCheckResult | null {
 
 /** The same for one sample. */
 export function cleanCallCheckSample(input: unknown): CallCheckSample | null {
-  const raw = (input ?? {}) as Record<string, unknown>;
+  const raw = recordOf(input);
   const id = identify(raw);
   const stream = num(raw.stream, 16);
   const t = num(raw.t, 86_400);

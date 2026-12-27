@@ -16,6 +16,7 @@ import { Button } from '../../../components/ui/button';
 import { Input } from '../../../components/ui/input';
 import { NativeSelect } from '../../../components/ui/native-select';
 import './circleChat.css';
+import { THIS_HOST, THIS_HOST_TITLE } from '../../thisHost';
 
 const MODE_LABEL: Record<CallCheckMode, string> = {
   host: 'Local addresses',
@@ -182,9 +183,9 @@ export const CallCheckSheet: React.FC<{
       <p className="wb-sheet-help">
         Makes test connections to another member, who also runs the check. The STUN server learns both Macs’
         addresses. Results hold numbers only and are written to the Circles diagnostics file. Export report saves
-        them with this launch’s diagnostics and this Mac’s details, to send after a run.
+        them with this launch’s diagnostics and {THIS_HOST}’s details, to send after a run.
       </p>
-      <Field label="This Mac’s network" htmlFor="call-check-network">
+      <Field label={`${THIS_HOST_TITLE}’s network`} htmlFor="call-check-network">
         <Input
           id="call-check-network"
           type="text"

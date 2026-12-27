@@ -15,6 +15,8 @@ const panelChat = createStoredValue<string | null>(
 export const usePanelChat = (): string | null => panelChat.use();
 export const setPanelChat = (id: string | null): void => panelChat.set(id);
 export const panelChatNow = (): string | null => panelChat.get();
+/** Read the stored chat again, after a kept value was put back in storage. */
+export const rereadPanelChat = (): void => panelChat.reread();
 
 /** The built-in agent's chats the picker lists, newest first. */
 export function agentChats(threads: readonly HermesChatThreadSummary[]): HermesChatThreadSummary[] {

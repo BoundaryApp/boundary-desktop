@@ -7,7 +7,8 @@ import {
   isLifecycleWaveBoundary,
   mergeServiceProgress,
   mergeServicesById,
-  seedServiceProgress as seedAllServiceProgress,
+  seedServiceProgress,
+  type ServiceCardStatus,
 } from '../../../shared/assistantStackLifecycle';
 import { applyComposeProgressEvent, markStackReadyAfterEnsure, parseComposeProgressLine } from './composeEvents';
 import { summarizeDownload, tallyDownload, type DownloadTally } from '../../../shared/startupDownload';
@@ -19,21 +20,27 @@ import type {
 } from '../../../shared/types/assistantStack';
 import { installedAddonsHere } from '../addons/addonComposeState';
 import { persistDebugLog } from '../../persistDebugLog';
+import { errorText } from '../../../shared/utils/errorText';
 import { getStartRuns, recordStartRun } from './AssistantStackStore';
 import { isLocalAssistantStackMode } from './localStackMode';
 import { StartTimer } from './startTimer';
 
-export type AssistantStackLifecycleCallback = (
-  snapshot: AssistantStackLifecycleSnapshot
-) => void;
+type AssistantStackLifecycleListener = (snapshot: AssistantStackLifecycleSnapshot) => void;
 
-let lifecycleCallback: AssistantStackLifecycleCallback | null = null;
 let lifecycleSnapshot: AssistantStackLifecycleSnapshot = createLifecycleSnapshot('idle');
 
-export function setAssistantStackLifecycleCallback(
-  callback: AssistantStackLifecycleCallback | null
-): void {
-  lifecycleCallback = callback;
+const lifecycleListeners = new Set<AssistantStackLifecycleListener>();
+
+/**
+ * Calls `listener` after every lifecycle change, in the order listeners were added. The renderer's
+ * broadcast is added first (`registerAssistantStackHandlers`), before the run hosts open. Adding a
+ * listener again does nothing. Returns the unsubscribe.
+ */
+export function onAssistantStackLifecycle(listener: AssistantStackLifecycleListener): () => void {
+  lifecycleListeners.add(listener);
+  return () => {
+    lifecycleListeners.delete(listener);
+  };
 }
 
 // The last readiness a check saw, so a change reaches the renderer without it polling.
@@ -57,7 +64,7 @@ export function announceAssistantStackStopping(): void {
   setLifecycle(
     createLifecycleSnapshot('stopping', {
       message: 'Quit requested — stopping assistant containers…',
-      services: seedServiceProgressFrom(lastInstalledAddons, { state: 'working', phase: 'stopping', statusText: 'Stopping…', progress: 0.15 }),
+      services: seedServiceProgress(lastInstalledAddons, { state: 'working', phase: 'stopping', statusText: 'Stopping…', progress: 0.15 }),
     })
   );
 }
@@ -72,7 +79,7 @@ export function announceAssistantStackMakingRoom(message: string): void {
       message,
       stage: 'provision',
       stageStartedAt: Date.now(),
-      services: seedServiceProgressFrom(lastInstalledAddons, { state: 'working', phase: 'working', statusText: message, progress: 0.1 }),
+      services: seedServiceProgress(lastInstalledAddons, { state: 'working', phase: 'working', statusText: message, progress: 0.1 }),
     })
   );
 }
@@ -155,14 +162,14 @@ export function setLifecycle(snapshot: AssistantStackLifecycleSnapshot): void {
     stage: snapshot.stage ?? prev.stage,
     startTiming: snapshot.phase === 'starting' ? startTimer?.timing() : undefined,
   };
-  lifecycleCallback?.(lifecycleSnapshot);
+  for (const listener of lifecycleListeners) {
+    try {
+      listener(lifecycleSnapshot);
+    } catch (error) {
+      persistDebugLog('assistant-stack', 'lifecycle listener threw', { error: errorText(error) });
+    }
+  }
 }
-
-/** The container that starts only with n8n (the `automation` profile). */
-const N8N_ONLY_CONTAINERS = new Set<string>(['boundary-n8n']);
-
-/** Containers of the `rag` profile (see LIGHTRAG_COMPOSE_SERVICES; the sidecar has no card). */
-const LIGHTRAG_ONLY_CONTAINERS = new Set<string>(['boundary-lightrag', 'boundary-lightrag-neo4j']);
 
 /**
  * The installed add-ons as last read from the stack's files, for the quit and make-room
@@ -170,29 +177,20 @@ const LIGHTRAG_ONLY_CONTAINERS = new Set<string>(['boundary-lightrag', 'boundary
  */
 let lastInstalledAddons: AddonId[] = [];
 
-/** {@link seedServiceProgressFrom} over the add-ons installed now. */
-export async function seedServiceProgress(
-  ...args: Parameters<typeof seedAllServiceProgress>
-): Promise<AssistantStackServiceProgress[]> {
+/** {@link seedServiceProgress} over the add-ons installed now. */
+export async function seedInstalledServices(status?: ServiceCardStatus): Promise<AssistantStackServiceProgress[]> {
   lastInstalledAddons = await installedAddonsHere();
-  return seedServiceProgressFrom(lastInstalledAddons, ...args);
+  return seedServiceProgress(lastInstalledAddons, status);
 }
 
 /**
- * The lifecycle's service cards. n8n has one only while the n8n add-on is on, LightRAG and Neo4j
- * only while the LightRAG add-on is on.
+ * A card for each container the installed add-ons run, keeping the state the lifecycle's current
+ * card for it has. The current cards alone can miss add-ons: the idle and error snapshots that no
+ * start has filled carry the core cards only.
  */
-function seedServiceProgressFrom(
-  installed: readonly AddonId[],
-  ...args: Parameters<typeof seedAllServiceProgress>
-): AssistantStackServiceProgress[] {
-  const n8n = installed.includes('n8n');
-  const lightrag = installed.includes('lightrag');
-  return seedAllServiceProgress(...args).filter(
-    (service) =>
-      (n8n || !N8N_ONLY_CONTAINERS.has(service.containerName)) &&
-      (lightrag || !LIGHTRAG_ONLY_CONTAINERS.has(service.containerName))
-  );
+export async function currentOrSeededServices(): Promise<AssistantStackServiceProgress[]> {
+  const current = new Map(getAssistantStackLifecycle().services.map((service) => [service.containerName, service]));
+  return (await seedInstalledServices()).map((seeded) => current.get(seeded.containerName) ?? seeded);
 }
 
 export function markAllServicesDone(
@@ -260,7 +258,7 @@ export function readySnapshot(
 
 /** Every card done and marked ready, over the add-ons installed now. */
 export async function seedReadyServices(): Promise<AssistantStackServiceProgress[]> {
-  return markAllServicesDone(await seedServiceProgress(), 'ready');
+  return markAllServicesDone(await seedInstalledServices(), 'ready');
 }
 
 /** An error snapshot at the error stage. `services` is left out when not given, as before. */
@@ -294,7 +292,7 @@ export const lifecycleTestHooks = {
   resetAll(): void {
     lifecycleTestHooks.resetSnapshot();
     lifecycleTestHooks.resetReady();
-    lifecycleCallback = null;
+    lifecycleListeners.clear();
     downloadTally = {};
     startIsFirstRun = false;
   },

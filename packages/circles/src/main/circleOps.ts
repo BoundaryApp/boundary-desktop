@@ -19,9 +19,12 @@ import {
   type CircleMessageRef,
   type CircleRole,
   type SharedModelOffer,
+  HEX_KEY_PATTERN,
+  HEX_SIGNATURE_PATTERN,
+  isName,
 } from '../shared';
 import { type ApplyHost, type ApplyNode, applyEach } from './autobaseApply';
-import { HEX_KEY_PATTERN, HEX_SIGNATURE_PATTERN, isName } from '../shared';
+import { isRecord } from '../shared/utils';
 
 /** The highest format this build can apply. New Circles start at it. */
 export const CIRCLE_FORMAT = 2;
@@ -354,8 +357,8 @@ function cleanMessageParts(op: {
  * identities that `isMember` accepts, `channel` is only ever `true`, and one of them is present.
  */
 export function cleanMentions(value: unknown, isMember: (identity: string) => boolean): CircleMessageMentions | null {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-  const { members, channel } = value as { members?: unknown; channel?: unknown };
+  if (!isRecord(value)) return null;
+  const { members, channel } = value;
   const clean: CircleMessageMentions = {};
   if (members !== undefined) {
     if (!Array.isArray(members) || members.length < 1 || members.length > MAX_MENTIONED_MEMBERS) return null;

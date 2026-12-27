@@ -8,6 +8,7 @@ import {
   type ReportContext,
   type ReportLink,
 } from '../../../shared/bugReport';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { Callout } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
 import { Field } from '../../components/ui/field';
@@ -31,8 +32,8 @@ const STEPS = [
 
 const LINK_NOTE: Record<ReportLink['moved'], string> = {
   none: 'Fits in the link to GitHub.',
-  errors: 'Too long for a link. Boundary copies the errors, and you paste them into the issue.',
-  all: 'Too long for a link. Boundary copies the report, and you paste it into the issue.',
+  errors: `Too long for a link. ${APP_NAME} copies the errors, and you paste them into the issue.`,
+  all: `Too long for a link. ${APP_NAME} copies the report, and you paste it into the issue.`,
 };
 
 const api = () => window.electronAPI.bugReport;
@@ -192,7 +193,7 @@ export const BugReportSheet: React.FC<{
             label="Recent errors"
             hint={
               failed
-                ? 'Boundary could not read its log. The report goes without them.'
+                ? `${APP_NAME} could not read its log. The report goes without them.`
                 : `Last 10 minutes, private details removed${found}`
             }
           >
@@ -285,12 +286,12 @@ export const BugReportSheet: React.FC<{
     if (opened !== 'none') {
       items.push({
         head: opened === 'errors' ? 'Paste the errors into the issue' : 'Paste the report into the issue',
-        text: `${opened === 'errors' ? 'They' : 'It'} didn't fit in the link, so Boundary copied ${opened === 'errors' ? 'them' : 'it'}.`,
+        text: `${opened === 'errors' ? 'They' : 'It'} didn't fit in the link, so ${APP_NAME} copied ${opened === 'errors' ? 'them' : 'it'}.`,
       });
     }
     items.push({
       head: 'Press Submit',
-      text: "Boundary can't see GitHub from here, so it won't mark the report as sent.",
+      text: `${APP_NAME} can't see GitHub from here, so it won't mark the report as sent.`,
     });
     content = (
       <>

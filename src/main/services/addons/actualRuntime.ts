@@ -4,9 +4,11 @@ import { persistDebugLog } from '../../persistDebugLog';
 import { getAssistantStackAccess } from '../assistant/AssistantStackService';
 import { getStackEndpoints, getStackFiles } from '../stackHost/activeStack';
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
-import { actualOpenUrl, createActualService, readActualFlags, readLocalServerPassword, type ActualService } from './actualAddon';
+import { actualOpenUrl, createActualService, readLocalServerPassword, type ActualService } from './actualAddon';
 import type { ActualInstallerDeps } from './actualInstaller';
 import { ACTUAL_ENTRY } from './addonCatalog';
+import { readAddonPort } from './addonPort';
+import { getAddonRuns } from './addonRuns';
 import { checkAddonFit } from './addonFitCheck';
 import { runExclusive } from './addonLock';
 import { removeImagesOnRuntime } from './addonRemoval';
@@ -55,12 +57,13 @@ export function createDefaultActualInstallerDeps(): ActualInstallerDeps {
     deleteDir: (dir) => fs.promises.rm(dir, { recursive: true, force: true }),
     exclusive: runExclusive,
     log,
+    runs: getAddonRuns(),
   };
 }
 
 /** Where Open Actual goes for `slug`, or this Mac's server without one. Null when there's nowhere safe to open. */
 export async function actualOpenTarget(slug: string | null): Promise<string | null> {
-  const { port } = await readActualFlags(getStackFiles());
+  const port = await readAddonPort(getStackFiles(), ACTUAL_ENTRY.port!);
   const localUrl = getStackEndpoints().portUrl(port, '', 'localhost');
   if (!slug) return actualOpenUrl(null, localUrl);
   const budget: ActualBudget | undefined = (await getActualService().overview()).budgets.find((b) => b.slug === slug);

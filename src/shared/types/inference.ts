@@ -65,6 +65,8 @@ export interface PoolServedTurn {
   /** The provider's catalog name when the turn ran. */
   providerName: string;
   level: import('./confidential').TrustLevel;
+  /** Why `level` was below the provider's catalog level when the turn ran; absent when it wasn't. */
+  levelCapReason?: import('./confidential').LevelCapReason;
   /** Why the chat moved to this provider on this turn; null when it stayed. */
   moved: import('./confidential').PoolMoveReason | null;
   /**

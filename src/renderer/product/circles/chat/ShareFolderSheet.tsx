@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
 import { abbreviateHome } from '../../../../shared/utils/format';
-import type { CircleSnapshot, FolderScan, SharedFolderProblem  } from '@boundary/circles/shared';
+import { MAX_NAME_LENGTH, type CircleSnapshot, type FolderScan, type SharedFolderProblem } from '@boundary/circles/shared';
 import { Callout } from '../../../components/ui/alert';
 import { Field } from '../../../components/ui/field';
 import { Sheet } from '../../../components/ui/sheet';
@@ -12,6 +12,7 @@ import { ChoiceRow } from '../../../components/ui/choice-row';
 import { Radio } from '../../../components/ui/radio';
 import { Input } from '../../../components/ui/input';
 import { useAction } from '../useCircles';
+import { THIS_HOST } from '../../thisHost';
 
 const api = () => window.electronAPI.circles;
 
@@ -59,7 +60,39 @@ export const ShareFolderSheet: React.FC<{
   const [role, setRole] = useState<Role>('editor');
   /** Other members chosen as managers, by identity. */
   const [managers, setManagers] = useState<string[]>([]);
+  /** Where main makes a new or copied folder: the Circle's folder, and the copy's path. */
+  const [circleRoot, setCircleRoot] = useState<string | null>(null);
+  const [copyRoot, setCopyRoot] = useState<string | null>(null);
   const { busy, error, run, setError } = useAction();
+  const copyName = picked?.problem?.kind === 'sync-tool' ? picked.name : null;
+
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    setCircleRoot(null);
+    void api()
+      .folderDefaultRoot({ circle: circle.name })
+      .then((path) => {
+        if (live) setCircleRoot(path);
+      });
+    return () => {
+      live = false;
+    };
+  }, [open, circle.name]);
+
+  useEffect(() => {
+    setCopyRoot(null);
+    if (!open || copyName === null) return;
+    let live = true;
+    void api()
+      .folderDefaultRoot({ circle: circle.name, name: copyName })
+      .then((path) => {
+        if (live) setCopyRoot(path);
+      });
+    return () => {
+      live = false;
+    };
+  }, [open, circle.name, copyName]);
 
   useEffect(() => {
     if (!open) return;
@@ -134,8 +167,8 @@ export const ShareFolderSheet: React.FC<{
             changes sync between Macs.
           </p>
           <ChoiceGroup kind="radio" aria-label="Folder">
-            <Choice name={folderName} on={source === 'pick'} title="Share a folder from this Mac" detail="The folder stays where it is and becomes your copy." onPick={() => setSource('pick')} />
-            <Choice name={folderName} on={source === 'new'} title="Start an empty folder" detail={`Made in ~/Circles/${circle.name}/`} onPick={() => setSource('new')} />
+            <Choice name={folderName} on={source === 'pick'} title={`Share a folder from ${THIS_HOST}`} detail="The folder stays where it is and becomes your copy." onPick={() => setSource('pick')} />
+            <Choice name={folderName} on={source === 'new'} title="Start an empty folder" detail={circleRoot ? `Made in ${abbreviateHome(circleRoot)}/` : 'Made in your Circles folder.'} onPick={() => setSource('new')} />
           </ChoiceGroup>
           {source === 'new' ? (
             <Field label="Name" htmlFor="wb-share-folder-name">
@@ -143,7 +176,7 @@ export const ShareFolderSheet: React.FC<{
                 id="wb-share-folder-name"
                 type="text"
                 value={newName}
-                maxLength={80}
+                maxLength={MAX_NAME_LENGTH}
                 placeholder="Spring catalogue"
                 autoFocus
                 onChange={(event) => setNewName(event.target.value)}
@@ -190,7 +223,7 @@ export const ShareFolderSheet: React.FC<{
               Share {copying ? 'a copy of ' : ''}
               {picked.name}
             </h2>
-            <p className="wb-sheet-help mono">{copying ? `~/Circles/${circle.name}/${picked.name}` : abbreviateHome(picked.path)}</p>
+            <p className="wb-sheet-help mono">{copying ? (copyRoot ? abbreviateHome(copyRoot) : null) : abbreviateHome(picked.path)}</p>
             {copying ? (
               <Callout variant="warn" size="sm" role={undefined}>
                 {picked.problem?.message} The original stays where it is and stops being the one you work in.
@@ -202,7 +235,7 @@ export const ShareFolderSheet: React.FC<{
             {picked.scan.unsharedCount ? (
               <>
                 <p className="wb-sheet-help">
-                  {picked.scan.unsharedCount === 1 ? 'This stays' : `These ${picked.scan.unsharedCount} stay`} on this Mac:
+                  {picked.scan.unsharedCount === 1 ? 'This stays' : `These ${picked.scan.unsharedCount} stay`} on {THIS_HOST}:
                 </p>
                 <ul className="wb-folder-unshared">
                   {picked.scan.unshared.map((file) => (

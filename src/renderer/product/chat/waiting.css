@@ -1,0 +1,72 @@
+/* Waiting marks (quiet start decision 14): a dot at the row's right edge and a line under its
+   name saying who asked. The dot sits after the row's other marks, so they keep their places. */
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+.wb-wait-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand);
+}
+
+.wb-wait-dot.is-sm {
+  width: 6px;
+  height: 6px;
+}
+
+.wb-row > .wb-wait-dot {
+  margin-left: auto;
+}
+
+/* A row's name with the line under it. */
+.wb-wait-copy {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.wb-wait-copy > .wb-row-title {
+  display: block;
+}
+
+.wb-wait-line {
+  display: block;
+  margin-top: 1px;
+  color: var(--brand);
+  font-size: var(--size-2xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The scope header's and the chip's dot: something waits in another scope. */
+:is(.wb-scope-btn, .wb-scope-chip) > .wb-wait-dot {
+  margin-left: calc(var(--space-0-5) * -1);
+}
+
+/* A switcher row for a scope where something waits: the line replaces the folder path. */
+.wb-proj-menu .wb-wait-line {
+  margin-top: 0;
+}
+
+/* The count on the right panel's button while the panel is hidden. It has a cut-out against
+   the top bar so it reads at small sizes in both themes. */
+.wb-insp-toggle-count {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-full);
+  background: var(--brand);
+  color: var(--solid-fg);
+  font-size: 10px;
+  font-weight: var(--weight-medium);
+  line-height: 15px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--surface-0);
+}
+}

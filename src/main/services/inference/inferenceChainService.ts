@@ -1,6 +1,7 @@
+import { appFirstModel } from '../../../shared/appFirstEntry';
 import { shortChainKey } from '../../../shared/inferenceChainKey';
 import { sharedModelLabel } from '../../../shared/inferenceDisplay';
-import type { PoolSettings, TrustLevel } from '../../../shared/types/confidential';
+import type { LevelCapReason, PoolSettings, TrustLevel } from '../../../shared/types/confidential';
 import type { PoolStop } from '../../../shared/types/confidentialState';
 import {
   isConfidentialEntry,
@@ -14,7 +15,7 @@ import { lookupModelContextLength } from '../assistant/hermesProfileLimits';
 import { upstreamIsLocal } from '../assistant/hermesStreamTimeout';
 import { diag, ensureCirclesStarted, sharedModelFacts } from '@boundary/circles/main';
 import { getSlotLlmConnection, type LlmConnection } from '../onboarding/OpenAiOnboardingStore';
-import { getAppDefaultSlot, getAppFallbacks, getAppSharedModel } from './appInferenceChoice';
+import { getAppDefaultModel, getAppDefaultSlot, getAppFallbacks, getAppSharedModel } from './appInferenceChoice';
 import {
   applyPrivacyLock,
   chainContextLength,
@@ -22,6 +23,7 @@ import {
 } from './chain/resolveChain';
 import type { ConfidentialService, PoolStatus } from './confidential/confidentialService';
 import type { RouterChain, RouterUpstream } from './router/chainRouter';
+import { hostNoun } from '../../../shared/hostRunLabel';
 
 /**
  * Stands in for a shared model's address when sizing Hermes's stale-stream timeout. The model
@@ -41,7 +43,7 @@ const POOL_UPSTREAM_KEY = 'confidential-pool';
 
 /** What planning reads from the confidential pool service (ADR 0047 §8). */
 type ChainPoolSource = Pick<ConfidentialService, 'poolStatus' | 'poolSettings'> &
-  Partial<Pick<ConfidentialService, 'privateStop' | 'providerLabel'>>;
+  Partial<Pick<ConfidentialService, 'privateStop' | 'providerLabel' | 'poolBlocker'>>;
 
 let poolSource: ChainPoolSource | null = null;
 
@@ -56,7 +58,9 @@ export function chainPoolsEnabled(): boolean {
 }
 
 /** A confidential provider's catalog name and level, or null when pools are off or the list lacks it. */
-export function poolProviderLabel(providerId: string): { name: string; level: TrustLevel } | null {
+export function poolProviderLabel(
+  providerId: string
+): { name: string; level: TrustLevel; levelCapReason?: LevelCapReason | null } | null {
   return poolSource?.providerLabel?.(providerId) ?? null;
 }
 
@@ -112,10 +116,26 @@ function poolEntryLabel(modelId: string): string {
   return `Confidential ${modelId}`;
 }
 
+/**
+ * Why a pool nobody serves can't, by the model's name: when added providers are held out only by
+ * a failed tool test, it names them and where to run the test again (ADR 0047 §6).
+ */
+async function poolCantServe(modelId: string): Promise<string> {
+  const blocker = modelId ? await poolSource?.poolBlocker?.(modelId).catch((): null => null) : null;
+  const name = blocker?.modelName ?? (modelId || 'that model');
+  const failed = blocker?.toolsFailed ?? [];
+  if (!failed.length) return `No added provider serves ${name} now.`;
+  const who =
+    failed.length === 1
+      ? `${failed[0]} failed its tool test, so it can’t run agent chats. Test it again on Connections.`
+      : `${failed.join(' and ')} failed their tool tests, so they can’t run agent chats. Test them again on Connections.`;
+  return `No added provider serves ${name} now. ${who}`;
+}
+
 /** Why a chain's first entry, a pool, can't serve, in words for the chat (ADR 0047 §8). */
-function poolEntryRefusal(state: InferenceChainEntryState): string {
-  const modelId = state.entry.modelId?.trim() ?? '';
-  return `No added provider serves ${modelId} now. Your message wasn’t sent. You can pick another model in Inference.`;
+async function poolEntryRefusal(state: InferenceChainEntryState): Promise<string> {
+  const cantServe = await poolCantServe(state.entry.modelId?.trim() ?? '');
+  return `${cantServe} Your message wasn’t sent. You can pick another model in Inference.`;
 }
 
 /** How chat text names a shared model. */
@@ -145,11 +165,13 @@ export async function sharedModelCantServe(entry: InferenceChainEntry): Promise<
   if (isConfidentialEntry(entry)) {
     const { statuses } = await poolStatuses([entry], undefined);
     const modelId = entry.modelId?.trim() ?? '';
-    return statuses.get(modelId)?.serves ? null : `No added provider serves ${modelId || 'that model'} now.`;
+    return statuses.get(modelId)?.serves ? null : poolCantServe(modelId);
   }
   await ensureCirclesStarted().catch((): undefined => undefined);
   const facts = sharedModelFacts();
-  if (entry.peer?.providerId === facts.identity) return 'Your own shared model is already on this Mac.';
+  if (entry.peer?.providerId === facts.identity) {
+    return `Your own shared model is already on ${hostNoun(process.platform === 'darwin')}.`;
+  }
   const [state] = describeInferenceChain([entry], { ...facts, slotConfigured: () => false });
   // An offline provider may be back by the next send, which says so if they aren't.
   return state.stale && state.stale !== 'provider-offline' ? sharedEntryRefusal(state, facts) : null;
@@ -248,7 +270,6 @@ async function describeChain(
   projectFloor?: TrustLevel
 ): Promise<DescribedChain> {
   const startedAt = Date.now();
-  const lookups: Array<{ slot: InferenceChainSlot; ms: number; found: boolean }> = [];
   const listed: InferenceChainEntry[] = [
     { slot: primary.slot, modelId: primary.modelId, ...(primary.peer ? { peer: primary.peer } : {}) },
     ...fallbacks,
@@ -257,12 +278,13 @@ async function describeChain(
   if (listed.some((entry) => entry.slot === 'peer')) {
     await ensureCirclesStarted().catch((): undefined => undefined);
   }
-  const connections = new Map<InferenceSlotId, LlmConnection | null>();
-  for (const entry of listed) {
-    if (entry.slot !== 'peer' && entry.slot !== 'confidential' && !connections.has(entry.slot)) {
-      connections.set(entry.slot, await getSlotLlmConnection(entry.slot));
-    }
+  const slots = new Set<InferenceSlotId>();
+  for (const { slot } of listed) {
+    if (slot !== 'peer' && slot !== 'confidential') slots.add(slot);
   }
+  const connections = new Map(
+    await Promise.all([...slots].map(async (slot) => [slot, await getSlotLlmConnection(slot)] as const))
+  );
   // A fallback that resolves to an entry already in the chain (the app default moved onto
   // its slot) adds nothing; keep the first.
   const seen = new Set<string>();
@@ -276,23 +298,32 @@ async function describeChain(
   const circles = sharedModelFacts();
   const upstreamFor = chainUpstream(connections, circles);
 
-  const contexts = new Map<string, number | undefined>();
+  const pairs = new Map<string, { slot: InferenceSlotId; llm: LlmConnection }>();
   for (const entry of entries) {
     const upstream = upstreamFor(entry);
-    const connection = entry.slot === 'peer' || entry.slot === 'confidential' ? null : connections.get(entry.slot);
-    if (!upstream || !connection) continue;
-    const id = `${entry.slot}:${upstream.modelId}`;
-    if (!contexts.has(id)) {
-      const lookupStart = Date.now();
-      const found = await lookupModelContextLength({ ...connection, modelId: upstream.modelId });
-      contexts.set(id, found);
-      lookups.push({ slot: entry.slot, ms: Date.now() - lookupStart, found: found !== undefined });
-    }
+    if (!upstream || entry.slot === 'peer' || entry.slot === 'confidential') continue;
+    const connection = connections.get(entry.slot);
+    if (!connection) continue;
+    pairs.set(`${entry.slot}:${upstream.modelId}`, {
+      slot: entry.slot,
+      llm: { ...connection, modelId: upstream.modelId },
+    });
   }
+  const looked = await Promise.all(
+    [...pairs].map(async ([id, { slot, llm }]) => {
+      const lookupStart = Date.now();
+      const found = await lookupModelContextLength(llm);
+      return { id, slot, found, ms: Date.now() - lookupStart };
+    })
+  );
+  const contexts = new Map(looked.map(({ id, found }) => [id, found]));
   const pools = await poolStatuses(entries, projectFloor);
   const ms = Date.now() - startedAt;
   // Metadata only: slots and times, never an endpoint, key or model id.
-  if (ms >= SLOW_DESCRIBE_MS) diag('chain.describe-slow', { ms, entries: entries.length, lookups });
+  if (ms >= SLOW_DESCRIBE_MS) {
+    const lookups = looked.map((lookup) => ({ slot: lookup.slot, ms: lookup.ms, found: lookup.found !== undefined }));
+    diag('chain.describe-slow', { ms, entries: entries.length, lookups });
+  }
 
   const described = describeInferenceChain(entries, {
     slotConfigured: (slot) => Boolean(connections.get(slot)),
@@ -371,23 +402,25 @@ export async function planInferenceChain(
     const first = described[0];
     return {
       kind: 'refused',
-      error: first.entry.slot === 'confidential' ? poolEntryRefusal(first) : sharedEntryRefusal(first, circles),
+      error: first.entry.slot === 'confidential' ? await poolEntryRefusal(first) : sharedEntryRefusal(first, circles),
     };
   }
   if (usable.length <= 1 && !mustRoute) return { kind: 'direct' };
 
-  const upstreams: Record<string, RouterUpstream> = {};
-  const served = offlineLeft.length ? offlineLeft : usable;
-  for (const state of served) {
-    const upstream = upstreamFor(state.entry);
-    if (upstream) {
-      const { url: _url, ...served } = upstream;
-      upstreams[state.key] = served;
-    }
-  }
+  const served = (offlineLeft.length ? offlineLeft : usable).flatMap((state) => {
+    const reached = upstreamFor(state.entry);
+    if (!reached) return [];
+    const { url: _url, ...upstream } = reached;
+    return [{ key: state.key, upstream }];
+  });
+  const upstreams: Record<string, RouterUpstream> = Object.fromEntries(
+    served.map(({ key, upstream }) => [key, upstream])
+  );
   // Hermes's stale-stream timeout is sized for the slowest entry; local servers and shared models are slower.
+  // An entry that is away still counts: Hermes reads the timeout only at start, so sizing for what is
+  // left would restart it in the middle of the send that falls back, and leave it short afterwards.
   // A pool's placeholder address reads as remote.
-  const urls = served.map((state) => upstreamFor(state.entry)?.url ?? '').filter(Boolean);
+  const urls = locked.entries.map((state) => upstreamFor(state.entry)?.url).filter(Boolean);
   const slowestUrl = urls.find((url) => upstreamIsLocal(url)) ?? urls[0];
   return {
     kind: 'routed',
@@ -420,19 +453,19 @@ export async function planAppInferenceChain(): Promise<ChainPlan> {
   const slot = getAppDefaultSlot();
   const connection = slot ? await getSlotLlmConnection(slot) : null;
   if (!slot || !connection) return { kind: 'direct' };
-  return planInferenceChain({ slot, modelId: connection.modelId }, getAppFallbacks());
+  return planInferenceChain({ slot, modelId: appFirstModel(getAppDefaultModel(), connection.modelId) }, getAppFallbacks());
 }
 
 /**
  * The app default's stack for Inference: each entry's status, where a private project's request
  * stops, and the context every reply is sized for. Reads the store and Circles; sends nothing.
- * A slot entry keeps no model of its own, so its key ends in `:` as the stored entry does.
+ * A slot entry with no model of its own keys as `slot:`, as the stored entry does; a first entry that names a model keys as `slot:model`.
  */
 export async function describeAppStack(): Promise<InferenceStack> {
   const shared = getAppSharedModel();
   const slot = getAppDefaultSlot();
   if (!shared && !slot) return { entries: [], noPrivate: true };
-  const primary: ChainPrimary = shared ? appEntryPrimary(shared) : { slot: slot!, modelId: '' };
+  const primary: ChainPrimary = shared ? appEntryPrimary(shared) : { slot: slot!, modelId: getAppDefaultModel() ?? '' };
   const { described } = await describeChain(primary, getAppFallbacks());
   const locked = applyPrivacyLock(described, true);
   const kept = locked.ok ? locked.entries : [];

@@ -105,6 +105,7 @@ export function sftpStackFiles(sftp: SftpOps, roots: RemoteStackRoots): StackFil
     try {
       await sftp.writeFile(temp, data, mode);
       if (mode !== undefined) await sftp.chmod(temp, mode);
+      // eslint-disable-next-line no-restricted-syntax -- The file is on the stack host, over SFTP.
       await sftp.rename(temp, file);
     } catch (error) {
       await sftp.unlink(temp).catch((): void => undefined);

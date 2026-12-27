@@ -1,22 +1,21 @@
 import fs from 'node:fs';
+import { getStoredHermesProject } from './hermesProjectStore';
 import { shell } from 'electron';
 import type { HermesChatThreadSummary } from '../../../../shared/types/hermesChat';
-import type {
-  AgentProfile,
-  HermesAgentCreatePayload,
-  HermesAgentCreateResult,
-  HermesAgentsListResult,
-  HermesAgentSoulPayload,
-  HermesAgentUpdatePayload,
-  HermesAgentUpdateResult,
-  HermesAgentSoulResult,
-  HermesAgentSoulTextResult,
-  HermesAgentSaveSoulPayload,
-  HermesAgentSaveSoulResult,
-} from '../../../../shared/types/hermesAgentTypes';
 import {
+  type AgentProfile,
+  type HermesAgentCreatePayload,
+  type HermesAgentCreateResult,
+  type HermesAgentsListResult,
+  type HermesAgentSoulPayload,
+  type HermesAgentUpdatePayload,
+  type HermesAgentUpdateResult,
+  type HermesAgentSoulResult,
+  type HermesAgentSoulTextResult,
+  type HermesAgentSaveSoulPayload,
+  type HermesAgentSaveSoulResult,
   agentSlugFromDisplayName,
-  BUILTIN_ASSISTANT_SLUG,
+  BUILTIN_ASSISTANT_SLUG
 } from '../../../../shared/types/hermesAgentTypes';
 import {
   builtinAgentName,
@@ -38,15 +37,17 @@ import {
 } from './agentSoul';
 import { channelForSession } from './hermesChannels';
 import { getHermesGatewaySession } from './hermesGatewaySession';
-import { conversationKindFor } from './hermesSessionIds';
+import { agentThreadOf, conversationKindFor } from './hermesSessionIds';
+import { listAgentThreads } from '../../../../shared/agentThreads';
 import {
   getSessionAgentSlug,
   getSessionChannelId,
   getOrchestratorRecord,
-  getStandingDmMap,
-  getStandingDmSessionId,
+  getProjectAgentMembership,
+  getAgentThreadMaps,
   getStoredAgent,
   listStoredAgents,
+  noteAgentMade,
   setSessionAgentSlug,
   setSessionChannelId,
   upsertStoredAgent,
@@ -56,8 +57,9 @@ import {
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
 import { hasStackCapability, stackCapabilityRefusal } from '../../stackHost/capabilities';
 import { errorText } from '../../../../shared/utils/errorText';
-import { profileDirRel } from './hermesProfilePaths';
+import { profileDirRel, readHermesProfileFolder } from './hermesProfilePaths';
 import type { IpcResult } from '../../../../shared/ipc/result';
+import { persistDebugLog } from '../../../persistDebugLog';
 
 const RESERVED_SLUGS = new Set([
   BUILTIN_ASSISTANT_SLUG,
@@ -166,6 +168,8 @@ async function mergeAgents(): Promise<AgentProfile[]> {
     if (!bySlug.has(reg.slug)) {
       bySlug.set(reg.slug, reg);
       upsertStoredAgent(reg);
+      // Made outside Boundary since membership began: in no project until added to one.
+      noteAgentMade(reg.slug, { ifStarted: true });
     }
   }
   const builtin = bySlug.get(BUILTIN_ASSISTANT_SLUG)!;
@@ -180,14 +184,15 @@ export async function listHermesAgents(): Promise<HermesAgentsListResult> {
     return {
       success: true,
       agents: await mergeAgents(),
-      standingDmByAgent: getStandingDmMap(),
+      ...getAgentThreadMaps(),
       orchestratorSlug: getOrchestratorRecord()?.slug ?? null,
+      projectAgents: getProjectAgentMembership(),
     };
   } catch (err) {
     return {
       success: false,
       agents: listStoredAgents(),
-      standingDmByAgent: getStandingDmMap(),
+      ...getAgentThreadMaps(),
       error: errorText(err),
     };
   }
@@ -206,7 +211,7 @@ async function uniqueAgentSlug(base: string): Promise<string> {
 export function annotateThreadsWithAgents(
   threads: HermesChatThreadSummary[]
 ): HermesChatThreadSummary[] {
-  const standing = getStandingDmMap();
+  const threadMaps = getAgentThreadMaps();
   const channelsBySession = new Map(
     listStoredChannels().map((c) => [c.sessionId, c] as const)
   );
@@ -244,11 +249,13 @@ export function annotateThreadsWithAgents(
       };
     }
     const agentSlug = getSessionAgentSlug(thread.id) ?? BUILTIN_ASSISTANT_SLUG;
-    return {
-      ...thread,
-      agentSlug,
-      kind: conversationKindFor(thread.id, agentSlug, standing),
-    };
+    const kind = conversationKindFor(thread.id, agentSlug, threadMaps);
+    if (kind !== 'dm') return { ...thread, agentSlug, kind };
+    // Which scope the agent's thread is for (quiet start decision 9). A thread whose project was
+    // removed lists as a side chat of its agent, as other conversations of a removed project do.
+    const scope = agentThreadOf(thread.id, threadMaps)?.scope ?? null;
+    if (scope && !getStoredHermesProject(scope)) return { ...thread, agentSlug, kind: 'side' as const };
+    return { ...thread, agentSlug, kind, agentScope: scope };
   });
 }
 
@@ -319,6 +326,8 @@ async function createHermesAgentNow(
   }
 
   await registerNewAgent(agent);
+  // Agents are made at Home and added to projects one at a time (quiet start decision 8).
+  noteAgentMade(agent.slug);
 
   // No DM yet: the first message sent to the agent starts it and claims it (claimNewSession).
   // An empty session made now would not be stored by Hermes, so it could not be resumed later.
@@ -354,18 +363,26 @@ export type ExportedAgentCreate =
  * stack's import matches profiles by name. A slug already taken here means the agent exists, so
  * nothing is created. Unlike a new agent, the profile must exist before the import runs, so a
  * gateway error fails the create. Hermes's `profiles.create` makes `profiles/<slug>/` and writes
- * `soul` before it replies (`tui_gateway/methods_profiles.py`, `hermes_cli/profiles.py`), and
- * `sessions.sh import` takes a profile to exist when that folder does. Model and toolsets start
- * at this install's defaults, as for any new agent.
+ * `soul` before it replies (`tui_gateway/methods_profiles.py`, `hermes_cli/profiles.py`), so
+ * `sessions.sh import` counts it as a profile. A folder there that isn't a profile by Hermes's rule
+ * (readHermesProfileFolder) makes Hermes refuse the create, and it may hold the person's files, so
+ * the create fails and names it. A deleted profile's folder is left to Hermes, which replaces it
+ * or refuses with its own message. Model and toolsets start at this install's defaults, as for any
+ * new agent.
  */
 export function createHermesAgentFromExport(exported: AgentProfile, soul: string | null): Promise<ExportedAgentCreate> {
   return createQueue(async () => {
     const slug = exported.slug;
     if (RESERVED_SLUGS.has(slug) || exported.builtIn) return { kind: 'failed', error: `“${slug}” is reserved here.` };
-    const taken =
-      (await mergeAgents()).some((a) => a.slug === slug) ||
-      (await getStackFiles().exists('data', profileDirRel(slug)));
-    if (taken) return { kind: 'exists' };
+    if ((await mergeAgents()).some((a) => a.slug === slug)) return { kind: 'exists' };
+    const folder = await readHermesProfileFolder(getStackFiles(), slug);
+    if (folder === 'profile') return { kind: 'exists' };
+    if (folder === 'not-a-profile') {
+      return {
+        kind: 'failed',
+        error: `A folder named “${slug}” is in the agents’ profiles folder but isn’t an agent. Move or remove ${profileDirRel(slug)} in the stack’s data folder, then import again.`,
+      };
+    }
     const agent: AgentProfile = {
       slug,
       displayName: exported.displayName,
@@ -447,10 +464,13 @@ export async function updateHermesAgent(
   upsertStoredAgent(next);
   await upsertRegistry(next);
 
-  const dm = renamed ? getStandingDmSessionId(agent.slug) : null;
-  if (dm) {
+  // Every scope's thread (quiet start decision 9).
+  const threads = renamed
+    ? listAgentThreads(getAgentThreadMaps()).filter((t) => t.agentSlug === agent.slug)
+    : [];
+  for (const { id } of threads) {
     try {
-      await getHermesGatewaySession().setSessionTitle(dm, `DM · ${displayName}`);
+      await getHermesGatewaySession().setSessionTitle(id, `DM · ${displayName}`);
     } catch {
       // The rail names DMs after the agent; only Hermes's own list keeps the old title.
     }
@@ -557,6 +577,7 @@ export async function saveAgentSoul(payload: HermesAgentSaveSoulPayload): Promis
     }
     await files.writeText('data', rel, text);
     console.log(`[hermesAgents] soul saved ${slug}`);
+    persistDebugLog('agent-soul', 'soul saved', { slug });
     return { success: true, hash: soulHash(text) };
   } catch (err) {
     return { success: false, error: errorText(err) };

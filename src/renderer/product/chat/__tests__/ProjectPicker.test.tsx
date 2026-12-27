@@ -28,19 +28,27 @@ const projects: HermesProjectRecord[] = [
   },
 ];
 
+/** The scope variant's trigger, as the scope header and chip draw theirs. */
+const trigger = ({ open }: { open: boolean }) => (
+  <button type="button" aria-label="Current scope" aria-expanded={open}>
+    ▾
+  </button>
+);
+
 describe('ProjectPicker', () => {
   afterEach(() => {
     cleanup();
   });
 
-  it('opens No project, recents, and New project from the rail trigger', () => {
+  it('opens Home, recents, and New project from the scope trigger', () => {
     const onSelectProject = vi.fn();
     const onClearProject = vi.fn();
     const onNewProject = vi.fn();
 
     render(
       <ProjectPicker
-        variant="rail"
+        variant="scope"
+        renderTrigger={trigger}
         projects={projects}
         activeProjectId="p1"
         onSelectProject={onSelectProject}
@@ -49,16 +57,17 @@ describe('ProjectPicker', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Current project' }));
-    fireEvent.click(screen.getByRole('option', { name: /No project/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Current scope' }));
+    expect(screen.getByRole('option', { name: /Home/ }).textContent).toContain('Chats with no project');
+    fireEvent.click(screen.getByRole('option', { name: /Home/ }));
     expect(onClearProject).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Current project' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Current scope' }));
     fireEvent.click(screen.getByRole('option', { name: /Notes/ }));
     expect(onSelectProject).toHaveBeenCalledWith('p2');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Current project' }));
-    fireEvent.click(screen.getByRole('button', { name: 'New project…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Current scope' }));
+    fireEvent.click(screen.getByRole('button', { name: /New project…/ }));
     expect(onNewProject).toHaveBeenCalledTimes(1);
   });
 
@@ -75,7 +84,7 @@ describe('ProjectPicker', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'No project' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Home' }));
     expect(screen.getByRole('option', { name: /Job Search/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'New project…' })).toBeTruthy();
   });
@@ -93,7 +102,8 @@ describe('ProjectPicker', () => {
     ];
     render(
       <ProjectPicker
-        variant="rail"
+        variant="scope"
+        renderTrigger={trigger}
         projects={pinned}
         activeProjectId="p1"
         onSelectProject={vi.fn()}
@@ -101,9 +111,9 @@ describe('ProjectPicker', () => {
         onNewProject={vi.fn()}
       />
     );
+    expect(document.querySelectorAll('.wb-inf-pin.is-local')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Current scope' }));
     expect(document.querySelectorAll('.wb-inf-pin.is-local')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Current project' }));
-    expect(document.querySelectorAll('.wb-inf-pin.is-local')).toHaveLength(2);
     expect(document.querySelector('.wb-inf-pin.is-cloud')).toBeNull();
   });
 
@@ -118,7 +128,8 @@ describe('ProjectPicker', () => {
 
     render(
       <ProjectPicker
-        variant="rail"
+        variant="scope"
+        renderTrigger={trigger}
         projects={many}
         activeProjectId="p0"
         onSelectProject={vi.fn()}
@@ -127,17 +138,17 @@ describe('ProjectPicker', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Current project' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Current scope' }));
     expect(screen.getByLabelText('Search projects')).toBeTruthy();
     const list = document.querySelector('.wb-proj-menu-list');
     const footer = document.querySelector('.wb-proj-menu-footer');
     expect(list?.contains(screen.getByRole('option', { name: /Project 0/ }))).toBe(
       true
     );
-    expect(footer?.contains(screen.getByRole('button', { name: 'New project…' }))).toBe(
+    expect(footer?.contains(screen.getByRole('button', { name: /New project…/ }))).toBe(
       true
     );
-    expect(list?.contains(screen.getByRole('button', { name: 'New project…' }))).toBe(
+    expect(list?.contains(screen.getByRole('button', { name: /New project…/ }))).toBe(
       false
     );
   });
@@ -146,7 +157,8 @@ describe('ProjectPicker', () => {
     setStackCapabilitiesForTests({ hostFolders: false });
     render(
       <ProjectPicker
-        variant="rail"
+        variant="scope"
+        renderTrigger={trigger}
         projects={projects}
         activeProjectId="p1"
         onSelectProject={vi.fn()}
@@ -154,8 +166,8 @@ describe('ProjectPicker', () => {
         onNewProject={vi.fn()}
       />
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Current project' }));
-    expect(screen.queryByRole('button', { name: 'New project…' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Current scope' }));
+    expect(screen.queryByRole('button', { name: /New project…/ })).toBeNull();
     expect(screen.getByText("Your agent runs on another computer, so it can't use folders on this one.")).toBeTruthy();
   });
 
@@ -170,7 +182,8 @@ describe('ProjectPicker', () => {
     const onSelectProject = vi.fn();
     render(
       <ProjectPicker
-        variant="rail"
+        variant="scope"
+        renderTrigger={trigger}
         projects={many}
         activeProjectId="p8"
         onSelectProject={onSelectProject}
@@ -178,13 +191,13 @@ describe('ProjectPicker', () => {
         onNewProject={vi.fn()}
       />
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Current project' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Current scope' }));
     const field = screen.getByRole('combobox', { name: 'Search projects' });
     expect(document.activeElement).toBe(field);
     const list = screen.getByRole('listbox');
     expect(field.getAttribute('aria-controls')).toBe(list.id);
     const options = () => screen.getAllByRole('option');
-    // Newest first, so the current project p8 is the first after No project.
+    // Newest first, so the current project p8 is the first after Home.
     expect(field.getAttribute('aria-activedescendant')).toBe(options()[1].id);
 
     fireEvent.keyDown(field, { key: 'ArrowDown' });
@@ -207,7 +220,8 @@ describe('ProjectPicker', () => {
     const onClearProject = vi.fn();
     render(
       <ProjectPicker
-        variant="rail"
+        variant="scope"
+        renderTrigger={trigger}
         projects={projects}
         activeProjectId="p1"
         onSelectProject={vi.fn()}
@@ -215,7 +229,7 @@ describe('ProjectPicker', () => {
         onNewProject={vi.fn()}
       />
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Current project' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Current scope' }));
     const list = screen.getByRole('listbox');
     expect(document.activeElement).toBe(list);
     expect(list.getAttribute('aria-activedescendant')).toBe(
@@ -227,5 +241,35 @@ describe('ProjectPicker', () => {
     fireEvent.keyDown(list, { key: 'Home' });
     fireEvent.keyDown(list, { key: 'Enter' });
     expect(onClearProject).toHaveBeenCalledTimes(1);
+  });
+
+  it('with no projects, lists Home, says what a project is, and offers both kinds of new project', () => {
+    const onNewProject = vi.fn();
+    const onNewEmptyProject = vi.fn();
+    render(
+      <ProjectPicker
+        variant="scope"
+        renderTrigger={trigger}
+        projects={[]}
+        activeProjectId={null}
+        onSelectProject={vi.fn()}
+        onClearProject={vi.fn()}
+        onNewProject={onNewProject}
+        onNewEmptyProject={onNewEmptyProject}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Current scope' }));
+    const options = screen.getAllByRole('option');
+    expect(options).toHaveLength(1);
+    expect(options[0].getAttribute('aria-selected')).toBe('true');
+    expect(options[0].textContent).toContain('Home');
+    const create = screen.getByRole('button', { name: /New project…/ });
+    expect(create.textContent).toContain('Chats, files and folders about one thing');
+    fireEvent.click(create);
+    expect(onNewProject).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Current scope' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start one with no folder' }));
+    expect(onNewEmptyProject).toHaveBeenCalledTimes(1);
   });
 });

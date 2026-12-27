@@ -18,6 +18,13 @@ import type { PredictedWrite } from './hostRunPredict';
  * to another system service over Mach could still ask that service to act; tightening Mach to an
  * allowlist waits on a trace of what reads need, as the CDP filter did (ADR 0027 §5).
  *
+ * A second profile, `buildSystemRunProfile`, covers system runs: commands such as `diskutil` or
+ * `defaults write` that run after a consequence card. It opens file writes, so the floor is kept
+ * out of reach by denying reads and writes under it, and writes on every folder above it, so a
+ * rename or chmod of a parent can't move it. It also denies the network, `lsopen`, Apple Events,
+ * every program in `denyExec` but the one being run (and always `sudo` and `su`), and preference
+ * writes unless the run is a `defaults` action.
+ *
  * Seatbelt also refuses setuid programs (`ps`, `top`) and some programs refuse to run sandboxed
  * (`log`). Those run outside the profile when they qualify as read helpers (`hostRunCommand.ts`).
  */
@@ -100,5 +107,55 @@ export function buildHostRunProfile(input: HostRunProfileInput): string {
     lines.push(`(deny mach-lookup ${input.denyMach.map((name) => `(global-name ${sbplString(name)})`).join(' ')})`);
   }
   if (input.denyPaths.length) lines.push(`(deny file-read* file-write* ${subpaths(input.denyPaths)})`);
+  return `${lines.join('\n')}\n`;
+}
+
+/** Every folder above each path, up to and including `/`, deduped and sorted. */
+export function ancestorPaths(paths: readonly string[]): string[] {
+  const found = new Set<string>();
+  for (const entry of paths) {
+    let dir = path.dirname(path.resolve(entry));
+    for (;;) {
+      found.add(dir);
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  return [...found].sort();
+}
+
+export interface SystemRunProfileInput {
+  scratchDir: string;
+  /** The floor. Real paths. */
+  denyPaths: readonly string[];
+  denyExec: readonly string[];
+  denyMach: readonly string[];
+  /** The one program this run is for; it stays runnable even if `denyExec` lists it. */
+  allowExec: string;
+  allowMach?: readonly string[];
+  /** `defaults` actions only. */
+  allowPreferenceWrite: boolean;
+}
+
+/** Writes are open; the floor and the folders above it are not. */
+export function buildSystemRunProfile(input: SystemRunProfileInput): string {
+  const execDeny = [...new Set([...input.denyExec.filter((entry) => entry !== input.allowExec), '/usr/bin/sudo', '/usr/bin/su'])];
+  const machAllowed = new Set(input.allowMach ?? []);
+  const machDeny = input.denyMach.filter((name) => !machAllowed.has(name));
+  const lines = ['(version 1)', '(allow default)', '(deny network*)'];
+  if (!input.allowPreferenceWrite) lines.push('(deny user-preference-write)');
+  lines.push(
+    '(deny lsopen)',
+    '(deny appleevent-send)',
+    '(deny signal)',
+    '(allow signal (target same-sandbox))',
+    `(deny process-exec (subpath ${sbplString(path.resolve(input.scratchDir))}) ${literals(execDeny)})`
+  );
+  if (machDeny.length) lines.push(`(deny mach-lookup ${machDeny.map((name) => `(global-name ${sbplString(name)})`).join(' ')})`);
+  if (input.denyPaths.length) {
+    lines.push(`(deny file-read* file-write* ${subpaths(input.denyPaths)})`);
+    lines.push(`(deny file-write* ${literals(ancestorPaths(input.denyPaths))})`);
+  }
   return `${lines.join('\n')}\n`;
 }

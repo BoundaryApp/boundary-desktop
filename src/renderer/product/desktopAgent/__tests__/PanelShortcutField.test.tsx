@@ -68,6 +68,24 @@ describe('PanelShortcutField (ADR 0058 §11)', () => {
     expect(screen.getByText('None')).toBeTruthy();
   });
 
+  it.each([
+    ['one Boundary refuses', 'Other apps use ⌘J. Choose another shortcut.', { key: 'j', metaKey: true }],
+    ['one macOS refuses', 'That shortcut can’t be used.', { key: ' ', altKey: true }],
+  ])('keeps showing the working shortcut after %s', async (_case, error, press) => {
+    show();
+    const record = async (init: Partial<KeyboardEventInit>) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Record shortcut' }));
+      await act(async () => fireEvent.keyDown(screen.getByRole('button', { name: 'Press a shortcut…' }), init));
+    };
+    await record({ key: 'b', ctrlKey: true, altKey: true });
+    setShortcut.mockResolvedValue({ success: false, error });
+    await record(press);
+    expect(screen.getByRole('alert').textContent).toBe(error);
+    expect(screen.getByText('⌃⌥B')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeTruthy();
+    expect(renderHook(() => useDesktopAgentSwitch()).result.current.shortcut).toBe('Control+Alt+B');
+  });
+
   it('stops recording on Escape without saving', () => {
     show();
     fireEvent.click(screen.getByRole('button', { name: 'Record shortcut' }));

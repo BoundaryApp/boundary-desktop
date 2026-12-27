@@ -37,6 +37,27 @@ BOUNDARY_UPDATE_FEED_URL=https://github.com/BoundaryApp/boundary-desktop/release
 
 Each channel has two files there: `<channel>-darwin-arm64-mac.yml` for electron-updater, and `<channel>-darwin-arm64.json` for 0.0.1-rc.13 and earlier. Builds without the setting have updates off, and the release skips the feed step. Every release is published as a prerelease on the beta feed. **Promote to Stable** (Actions → **Run workflow**, with a tag such as `v0.0.1`) writes the stable feed from that release's assets and marks it Latest. `.github/update-summary.txt` holds the line shown in the update notice; change it with each release.
 
+## Confidential provider catalog
+
+Apps read the confidential provider list from one signed file, `confidential-catalog.json`, on the same `update-feed` release (docs/adr/0047-confidential-provider-pools.md decision 4). Its source is `resources/confidential/dev-catalog.json`. A maintainer reviews and signs each version on their own Mac; the key is never a GitHub secret.
+
+### Keys, once
+
+`bun run catalog:keys` makes two key pairs. The active private key goes to the login keychain as `boundary-confidential-catalog`. The spare is printed once: save it in a password manager. Commit the public keys it writes to `catalogKeys.ts`. Until a build has them, it uses its bundled catalog and never fetches one.
+
+If the active key is lost or stolen, publish with `--spare`, which asks for the spare key, then pin a new pair in the next build.
+
+### Publish
+
+1. For a new Privatemode release, run `bun run catalog:review`. The served manifest has to be the release's own file, and every hardware change needs an explanation from a primary source.
+2. Put the two hashes it prints in `dev-catalog.json`, keep the manifest with `bun run catalog:review --save`, and commit both.
+3. Run `bun run catalog:publish`. It shows what changes and asks before signing. At the keychain prompt choose **Allow**, never **Always Allow**: with Always Allow, any script on the Mac could sign a catalog unasked.
+4. Commit the new `publishedAt` with the command it prints.
+
+Leaving out a provider that is published now withdraws it from every app, so the command refuses unless `--withdraw <id>` names it. If the command stops after uploading, run it again. Publish at least once a week, even when only the date changes: after seven days the app tells users the list is out of date.
+
+Before each release, run `bun run catalog:check`. It fails when the bundled providers differ from the published ones.
+
 ## Required GitHub Secrets
 
 Add these secrets (Settings → Secrets and variables → Actions):
@@ -127,6 +148,10 @@ node scripts/setup-dependencies.js
 bun run dist:mac
 ls out/make/**/*.dmg
 ```
+
+`setup-dependencies.js` installs with `--frozen-lockfile`, as CI does, and fails if `package.json`
+and `bun.lock` disagree. After editing dependencies, run `bun install` to update `bun.lock`, or
+set `BOUNDARY_UNFROZEN_INSTALL=1` for one run.
 
 ## Troubleshooting
 

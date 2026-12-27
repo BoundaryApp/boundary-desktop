@@ -212,6 +212,55 @@ describe('reapplyBoundaryHistory', () => {
     expect(result.patch.standingDmByAgent).toEqual({ coder: 'dm-here', writer: 'dm-w' });
   });
 
+  it('sets project threads under the matching project here, only where the agent has none (quiet start decision 9)', () => {
+    const target = emptyStore();
+    target.agents.push(
+      { slug: 'coder', displayName: 'Coder', handle: 'Coder', role: '', builtIn: false, createdAt: 'c' },
+      { slug: 'writer', displayName: 'Writer', handle: 'Writer', role: '', builtIn: false, createdAt: 'c' }
+    );
+    target.projectThreadsByAgent = { writer: { 'p-same': 'w-here' } };
+    const h = history({
+      sessions: {
+        'c-same': { profile: 'coder' },
+        'c-moved': { profile: 'coder' },
+        'c-lost': { profile: 'coder' },
+        'w-same': { profile: 'writer' },
+        'x-same': { profile: 'gone' },
+      },
+      projectThreadsByAgent: {
+        coder: { 'p-same': 'c-same', 'p-old': 'c-moved', 'p-lost': 'c-lost' },
+        writer: { 'p-same': 'w-same' },
+        gone: { 'p-same': 'x-same' },
+      },
+      projects: [
+        { id: 'p-same', name: 'same', kind: 'host-folder', hostPath: '/Users/x/same' },
+        { id: 'p-old', name: 'old', kind: 'host-folder', hostPath: '/Users/x/site' },
+        { id: 'p-lost', name: 'lost', kind: 'host-folder', hostPath: '/Users/x/lost' },
+      ],
+    });
+    const result = run({
+      target,
+      history: h,
+      projects: [project('p-same', '/Users/x/same'), project('p-site', '/Users/x/site')],
+      lines: [line('coder', { imported: ['c-same', 'c-moved', 'c-lost'] }), line('writer', { imported: ['w-same'] })],
+    });
+    // A thread whose project has no match here stays a side chat of its agent.
+    expect(result.patch.projectThreadsByAgent).toEqual({
+      writer: { 'p-same': 'w-here' },
+      coder: { 'p-same': 'c-same', 'p-site': 'c-moved' },
+    });
+    expect(result.patch.standingDmByAgent).toBeUndefined();
+  });
+
+  it('reads a file from before project threads as having none', () => {
+    const target = emptyStore();
+    target.agents.push({ slug: 'coder', displayName: 'Coder', handle: 'Coder', role: '', builtIn: false, createdAt: 'c' });
+    const h = history({ sessions: { 'dm-c': { profile: 'coder' } }, standingDmByAgent: { coder: 'dm-c' } });
+    const result = run({ target, history: h, lines: [line('coder', { imported: ['dm-c'] })] });
+    expect(result.patch.standingDmByAgent).toEqual({ coder: 'dm-c' });
+    expect(result.patch.projectThreadsByAgent).toBeUndefined();
+  });
+
   it('adds new rooms with their posts, minus members whose agent isn’t here, and keeps rooms it has', () => {
     const target = emptyStore();
     target.agents.push({ slug: 'coder', displayName: 'Coder', handle: 'Coder', role: '', builtIn: false, createdAt: 'c' });

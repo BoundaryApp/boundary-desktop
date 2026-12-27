@@ -30,7 +30,9 @@ import { reloadTwenty } from './useTwenty';
 import { ChoiceRow } from '../../components/ui/choice-row';
 import { Checkbox } from '../../components/ui/checkbox';
 import { STACK_CAPABILITY_MISSING_TEXT } from '../../../shared/stackCapabilities';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { useStackCapability } from '../stackCapabilities';
+import { THIS_HOST, THIS_HOST_KEYCHAIN } from '../thisHost';
 
 // Shared services on an add-on's page (ADR 0048, ADR 0072, ADR 0076): Twenty's, and the same
 // panel for any add-on whose manifest has a `share` block, worded from the catalog.
@@ -105,7 +107,7 @@ const MEMBER_LABEL: Record<MemberChoice, string> = {
 
 /** ADR 0072 §7: what a member holding their own key means for removing them. */
 const offlineHint = (noun: string): string =>
-  `With Works while I’m offline, that member’s Mac keeps their own key and reaches the ${noun} without this Mac. If you remove them, they keep access until this Mac next opens Circles.`;
+  `With Works while I’m offline, that member’s Mac keeps their own key and reaches the ${noun} without ${THIS_HOST}. If you remove them, they keep access until ${THIS_HOST} next opens Circles.`;
 
 /** Who has **Works while I'm offline** on in a Circle. */
 const offlineOf = (circle: SharingCircle | undefined): Record<string, boolean> =>
@@ -127,15 +129,15 @@ export interface WorkspaceKeys {
 function shareLede(circle: SharingCircle, workspace: string, memberKeys: boolean, words: ShareWords): string {
   const title = words.title;
   if (isLocal(circle.service) && (memberKeys || circle.service === LOCAL_TWENTY_SERVICE)) {
-    return `Members’ agents reach this Mac’s ${title} through you. You see what they look up and write, and each change carries the member’s name in ${title}.`;
+    return `Members’ agents reach ${THIS_HOST}’s ${title} through you. You see what they look up and write, and each change carries the member’s name in ${title}.`;
   }
   if (memberKeys) {
-    return `Members’ agents reach ${workspace} through this Mac, each with a key of their own. You see what they look up and write, and each change carries the member’s name in ${title}. Sharing works only while this Mac is awake with Boundary open.`;
+    return `Members’ agents reach ${workspace} through ${THIS_HOST}, each with a key of their own. You see what they look up and write, and each change carries the member’s name in ${title}. Sharing works only while ${THIS_HOST} is awake with ${APP_NAME} open.`;
   }
   if (words.addon !== 'twenty') {
-    return `Members’ agents reach ${workspace} through this Mac, using its own key. You see what they look up and change. Their changes appear under your key, not their names. Sharing works only while this Mac is awake with Boundary open.`;
+    return `Members’ agents reach ${workspace} through ${THIS_HOST}, using its own key. You see what they look up and change. Their changes appear under your key, not their names. Sharing works only while ${THIS_HOST} is awake with ${APP_NAME} open.`;
   }
-  return `Members’ agents reach ${workspace} through this Mac, using your keys. You see what they look up and write. Their changes appear in Twenty under your key, not their names. Sharing works only while this Mac is awake with Boundary open.`;
+  return `Members’ agents reach ${workspace} through ${THIS_HOST}, using your keys. You see what they look up and write. Their changes appear in Twenty under your key, not their names. Sharing works only while ${THIS_HOST} is awake with ${APP_NAME} open.`;
 }
 
 /** The owner's email (or username) and password for a hosted workspace, as typed; never kept in the renderer. */
@@ -144,7 +146,7 @@ export interface OwnerLoginDraft {
   password: string;
 }
 
-const KEPT_PASSWORD_HINT = 'Kept in this Mac’s keychain to make and remove members’ keys. It doesn’t leave this Mac.';
+const KEPT_PASSWORD_HINT = `Kept in ${THIS_HOST_KEYCHAIN} to make and remove members’ keys. It doesn’t leave ${THIS_HOST}.`;
 
 /** Email (or username) and password fields for a hosted workspace's owner. */
 export const OwnerLoginFields: React.FC<{
@@ -306,7 +308,7 @@ export const ShareSheet: React.FC<{
           htmlFor="twenty-share-owner"
           hint={
             givingLogin
-              ? `Boundary makes a key for each member, so ${words.title} shows who made each change, and removing a member removes their key.`
+              ? `${APP_NAME} makes a key for each member, so ${words.title} shows who made each change, and removing a member removes their key.`
               : `Members use the ${words.noun}’s own keys.`
           }
         >
@@ -323,7 +325,7 @@ export const ShareSheet: React.FC<{
       ) : null}
       {required ? (
         <p className="text-xs text-fg-muted">
-          {`Sign in to ${name} as its owner. Boundary makes a key for each member, so ${words.title} shows who made each change.`}
+          {`Sign in to ${name} as its owner. ${APP_NAME} makes a key for each member, so ${words.title} shows who made each change.`}
         </p>
       ) : null}
       {givingLogin ? (
@@ -436,7 +438,7 @@ export const ShareSheet: React.FC<{
       )}
       <ChoiceRow
         control={<Checkbox checked={away} disabled={busy} onChange={(event) => setAway(event.target.checked)} />}
-        title="Keep this Mac awake while Boundary is open"
+        title={`Keep ${THIS_HOST} awake while ${APP_NAME} is open`}
       />
     </Sheet>
   );
@@ -494,7 +496,7 @@ export const SharedLine: React.FC<{
         <button type="button" className="cursor-pointer text-brand hover:underline" onClick={onChange}>
           Change…
         </button>
-        {offer.away ? <span>Keeps this Mac awake while Boundary is open</span> : null}
+        {offer.away ? <span>Keeps {THIS_HOST} awake while {APP_NAME} is open</span> : null}
         {circle.credential === 'instance' ? <span>Changes appear under your key</span> : null}
         {circle.credential === 'member' && !isLocal(circle.service) ? <span>Each member has their own key</span> : null}
         <button
@@ -508,7 +510,7 @@ export const SharedLine: React.FC<{
       </span>
       {circle.ownerSignIn === 'refused' ? (
         <span className="flex flex-wrap items-center gap-3 text-warn">
-          {words.title} refused the owner’s sign-in, so Boundary can’t make or remove members’ keys here.
+          {words.title} refused the owner’s sign-in, so {APP_NAME} can’t make or remove members’ keys here.
           <button type="button" className="cursor-pointer text-brand hover:underline" onClick={() => setSigningIn(true)}>
             Sign in again
           </button>
@@ -549,7 +551,7 @@ const SignInAgainSheet: React.FC<{ service: string; words: ShareWords; onClose()
       }
     >
       <p className="wb-sheet-lede">
-        {`Sign in as an owner of this ${words.noun}. Boundary then makes keys for members you add and removes the keys of members you took off.`}
+        {`Sign in as an owner of this ${words.noun}. ${APP_NAME} then makes keys for members you add and removes the keys of members you took off.`}
       </p>
       <OwnerLoginFields idPrefix="twenty-sign-in-again" value={owner} disabled={busy} field={words.ownerField} onChange={setOwner} />
     </Sheet>

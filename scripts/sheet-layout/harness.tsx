@@ -13,7 +13,7 @@ import { CircleTab } from '../../src/renderer/product/circles/chat/CircleTab';
 import { CallCheckSheet } from '../../src/renderer/product/circles/chat/CallCheckSheet';
 import type { CallCheck } from '../../src/renderer/product/circles/callCheck';
 import type { CallCheckResult, CircleSnapshot, CirclesState  } from '@boundary/circles/shared';
-import { ProjectSourcesRail } from '../../src/renderer/product/chat/ProjectSourcesRail';
+import { ProjectPanel } from '../../src/renderer/product/chat/ProjectPanel';
 import type { HermesProjectRecord } from '../../src/shared/types/hermesProjectTypes';
 import { Callout, RetryCallout } from '../../src/renderer/components/ui/alert';
 import { MoreHorizontal, PanelRight, Plus, X } from 'lucide-react';
@@ -48,7 +48,7 @@ import { Segmented } from '../../src/renderer/components/ui/segmented';
 import { Radio } from '../../src/renderer/components/ui/radio';
 import { Switch } from '../../src/renderer/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../src/renderer/components/ui/tabs';
-import './harness.css';
+import '../lib/harness.css';
 import '../../src/renderer/product/chat/workbench.css';
 
 const params = new URLSearchParams(window.location.search);
@@ -140,6 +140,18 @@ const bridge: Record<string, unknown> = {
         running: false,
         clients: 0,
       }),
+  },
+  integrationKeys: {
+    list: () =>
+      Promise.resolve([
+        {
+          name: 'WEATHER_API_KEY',
+          host: 'api.weather.example.com',
+          placement: { kind: 'header', name: 'X-Api-Key' },
+          agent: 'Research',
+          savedAt: '2026-12-01T09:00:00Z',
+        },
+      ]),
   },
   assistantStack: {
     getWebSearchMode: () => Promise.resolve({ mode: 'private', available: true, canChange: true, overrides: [] }),
@@ -233,34 +245,41 @@ const project: HermesProjectRecord = {
   updatedAt: '2026-01-02T00:00:00.000Z',
 };
 
-function projectRail(withProject: boolean): React.ReactNode {
+/** The project's left panel (quiet start decision 4); `withFolder` false is a new empty project. */
+function projectRail(withFolder: boolean): React.ReactNode {
   return (
-    <div className="workbench" style={{ display: 'flex', justifyContent: 'flex-end', height: '100vh' }}>
-      <aside className="wb-right">
-        <ProjectSourcesRail
-          project={withProject ? project : null}
-          inspect={
-            withProject
-              ? {
-                  projectId: 'p1',
-                  stale: false,
-                  sources: [
-                    { id: 'project', path: '.', hostPath: project.hostPath, retrieval: 'files', visibility: 'hub', isHub: true },
-                  ],
-                }
-              : null
-          }
-          onChangeFolder={none}
-          onChooseFolder={none}
-          onRevealHub={none}
-          onRevealSource={none}
-          onRefreshIndex={none}
-          onAddFolder={none}
-          onRemoveSource={none}
-          connecting={false}
-          rpcAvailable
-          role={{ label: 'This chat lives in', onMove: none }}
-        />
+    <div className="workbench" style={{ display: 'flex', height: '100vh' }}>
+      <aside className="wb-left">
+        <div className="wb-nav-scroll">
+          <ProjectPanel
+            project={project}
+            inspect={{
+              projectId: 'p1',
+              stale: false,
+              sources: withFolder
+                ? [{ id: 'project', path: '.', hostPath: project.hostPath, retrieval: 'files', visibility: 'hub', isHub: true }]
+                : [],
+            }}
+            chats={{
+              chats: [],
+              activeThreadId: null,
+              sameChat: (a, b) => a === b,
+              loading: false,
+              onOpenThread: none,
+              onNewChat: none,
+              onOpenAllChats: none,
+            }}
+            onChangeFolder={none}
+            onRevealHub={none}
+            onRevealSource={none}
+            onRefreshIndex={none}
+            onAddFolder={none}
+            onRemoveSource={none}
+            onPreview={none}
+            connecting={false}
+            rpcAvailable
+          />
+        </div>
       </aside>
     </div>
   );
@@ -578,39 +597,44 @@ function menus(): React.ReactNode {
       {/* Still: the menu is open from mount, and a popper measured during the rise-in lands off its trigger. */}
       <div className="wb-sheet wb-sheet-wide wb-sheet-still">
         <h2>Menus</h2>
+        {/* In a section label row, as the left panel's Folders ⋯ menu is: the menu renders in place,
+            so it must not inherit the label's uppercase and letter spacing. */}
         <div style={{ minHeight: 400, marginBottom: 16 }}>
-          <Menu open onOpenChange={none}>
-            <MenuTrigger>
-              <Button variant="secondary">More</Button>
-            </MenuTrigger>
-            <MenuContent aria-label="Circle" side="bottom" align="start">
-              <MenuLabel>Book club</MenuLabel>
-              <MenuItem onSelect={none} hint="⌘D">
-                Circle details
-              </MenuItem>
-              <MenuItem onSelect={none} disabled>
-                Invite someone…
-              </MenuItem>
-              <MenuNote>Only admins can invite.</MenuNote>
-              <MenuItem onSelect={none} description="A second line under the label.">
-                Move to project…
-              </MenuItem>
-              <MenuCheckboxItem checked onCheckedChange={none}>
-                Mute
-              </MenuCheckboxItem>
-              <MenuRadioGroup value="all" onValueChange={none}>
-                <MenuRadioItem value="all">All messages</MenuRadioItem>
-                <MenuRadioItem value="mentions">Mentions only</MenuRadioItem>
-              </MenuRadioGroup>
-              <MenuSub>
-                <MenuSubTrigger hint="All">Notifications</MenuSubTrigger>
-              </MenuSub>
-              <MenuSeparator />
-              <MenuItem onSelect={none} variant="danger">
-                Leave…
-              </MenuItem>
-            </MenuContent>
-          </Menu>
+          <div className="wb-sect" style={{ justifyContent: 'flex-start' }}>
+            Folders
+            <Menu open onOpenChange={none}>
+              <MenuTrigger>
+                <Button variant="secondary">More</Button>
+              </MenuTrigger>
+              <MenuContent aria-label="Circle" side="bottom" align="start">
+                <MenuLabel>Book club</MenuLabel>
+                <MenuItem onSelect={none} hint="⌘D">
+                  Circle details
+                </MenuItem>
+                <MenuItem onSelect={none} disabled>
+                  Invite someone…
+                </MenuItem>
+                <MenuNote>Only admins can invite.</MenuNote>
+                <MenuItem onSelect={none} description="A second line under the label.">
+                  Move to project…
+                </MenuItem>
+                <MenuCheckboxItem checked onCheckedChange={none}>
+                  Mute
+                </MenuCheckboxItem>
+                <MenuRadioGroup value="all" onValueChange={none}>
+                  <MenuRadioItem value="all">All messages</MenuRadioItem>
+                  <MenuRadioItem value="mentions">Mentions only</MenuRadioItem>
+                </MenuRadioGroup>
+                <MenuSub>
+                  <MenuSubTrigger hint="All">Notifications</MenuSubTrigger>
+                </MenuSub>
+                <MenuSeparator />
+                <MenuItem onSelect={none} variant="danger">
+                  Leave…
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          </div>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'flex-start' }}>
           <Listbox id="h-mentions" aria-label="Mention">

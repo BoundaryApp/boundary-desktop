@@ -23,6 +23,9 @@ vi.mock('../hermesAgentStore', () => ({
   setStoredSessionAlias: (runtimeId: string, storedId: string) => aliases.set(runtimeId, storedId),
 }));
 
+const loginCreated = vi.hoisted(() => vi.fn());
+vi.mock('../../loginSaves/loginSavesRuntime', () => ({ getLoginSaves: () => ({ loginCreated }) }));
+
 import {
   getHermesGatewaySession,
   HermesGatewaySession,
@@ -411,6 +414,73 @@ describe('parked requests across a dropped socket (G07-4)', () => {
   });
 });
 
+describe('how the request kinds differ', () => {
+  it('answers a request it cannot read in the way each kind expects', async () => {
+    const gw = newSession();
+    await run(gw.ensureConnected());
+    const ws = FakeWS.latest;
+    // No session id, so none can be shown.
+    ws.serverRequest('srv-1', 'secret', { env_var: 'FOO_KEY' });
+    ws.serverRequest('srv-2', 'clarify', { questions: [] });
+    ws.serverRequest('srv-3', 'approval', { request_id: 'a1' });
+    await tick();
+    expect(ws.answerTo('srv-1')).toMatchObject({ result: { value: '' } });
+    expect(ws.answerTo('srv-2')?.error).toMatchObject({ code: -32602 });
+    expect(ws.answerTo('srv-3')?.error).toMatchObject({ code: -32603 });
+  });
+
+  it('keeps an approval parked when nothing could show it', async () => {
+    const gw = newSession();
+    await run(gw.ensureConnected());
+    const ws = FakeWS.latest;
+    ws.serverRequest('srv-1', 'approval', { session_id: 's1', request_id: 'a1' });
+    await tick();
+    expect(ws.answerTo('srv-1')).toBeUndefined();
+    expect(listParkedApprovals().map((a) => a.rpcRequestId)).toEqual(['srv-1']);
+  });
+
+  it('asks again after a drop for the sessions of approvals and credentials, not of clarify', async () => {
+    const gw = newSession();
+    gw.setCredentialRequestNotifier(() => true);
+    gw.setClarifyRequestNotifier(() => true);
+    await run(gw.ensureConnected());
+    const ws = FakeWS.latest;
+    ws.serverRequest('srv-1', 'approval', { session_id: 's-approval', request_id: 'a1' });
+    ws.serverRequest('srv-2', 'secret', { session_id: 's-secret', env_var: 'FOO_KEY' });
+    ws.serverRequest('srv-3', 'clarify', {
+      session_id: 's-clarify',
+      questions: [{ qid: 'q0', question: 'Which?', choices: null, multi_select: false }],
+    });
+    await tick();
+    ws.close();
+    await tick(40);
+    const asked = FakeWS.latest.sent.filter((f) => f.method === 'approval.pending').map((f) => f.params);
+    expect(asked).toEqual([{ session_id: 's-approval' }, { session_id: 's-secret' }]);
+  });
+
+  it('clears what is parked on dispose without telling the windows', async () => {
+    const gw = newSession();
+    const cleared = vi.fn();
+    gw.setApprovalNotifier(() => undefined, cleared);
+    gw.setClarifyRequestNotifier(() => true, cleared);
+    await run(gw.ensureConnected());
+    const ws = FakeWS.latest;
+    ws.serverRequest('srv-1', 'approval', { session_id: 's1', request_id: 'a1' });
+    ws.serverRequest('srv-2', 'clarify', {
+      session_id: 's1',
+      questions: [{ qid: 'q0', question: 'Which?', choices: null, multi_select: false }],
+    });
+    await tick();
+    expect(listParkedApprovals()).toHaveLength(1);
+    expect(listParkedClarifyRequests()).toHaveLength(1);
+    gw.dispose();
+    await tick();
+    expect(listParkedApprovals()).toEqual([]);
+    expect(listParkedClarifyRequests()).toEqual([]);
+    expect(cleared).not.toHaveBeenCalled();
+  });
+});
+
 describe('answering a replayed approval (G07-6, G07-7)', () => {
   async function parkReplayed(): Promise<FakeWS> {
     const gw = newSession();
@@ -466,6 +536,29 @@ describe('session list (CR 0033)', () => {
     const gw = newSession();
     const listed = await run(gw.listSessions());
     expect(listed.map((s) => s.id)).toEqual(['local-ran', 'chat-1', 'chat-2']);
+    expect(listed.map((s) => s.messageCount)).toEqual([2, 4, undefined]);
+    expect('messageCount' in listed[2]).toBe(false);
+  });
+
+  // Hermes orders the rows by last activity but sends only `started_at` (`_listing_rows`,
+  // `_session_row_summary`), so a chat was last used no earlier than any chat below it.
+  it('dates an old chat used recently no earlier than the chats listed below it', async () => {
+    const at = (day: number) => Date.UTC(2026, 11, day) / 1000;
+    FakeWS.results['session.list'] = {
+      sessions: [
+        { id: 'old-used-today', source: 'telegram', started_at: at(1) },
+        { id: 'new', source: 'boundary', started_at: at(20) },
+        { id: 'older', source: 'boundary', started_at: at(10) },
+        { id: 'undated', source: 'boundary' },
+      ],
+    };
+    const listed = await run(newSession().listSessions());
+    expect(listed.map((s) => [s.id, s.updatedAt?.slice(0, 10), s.createdAt?.slice(0, 10)])).toEqual([
+      ['old-used-today', '2026-12-20', '2026-12-01'],
+      ['new', '2026-12-20', '2026-12-20'],
+      ['older', '2026-12-10', '2026-12-10'],
+      ['undated', undefined, undefined],
+    ]);
   });
 });
 
@@ -542,5 +635,23 @@ describe('clarify requests (the agent asks the person)', () => {
     FakeWS.latest.close();
     expect(listParkedClarifyRequests()).toEqual([]);
     expect(broadcasts.at(-1)).toEqual({ channel: 'hermes-chat:clarify-cleared', payload: { rpcRequestId: 'srq-1' } });
+  });
+});
+
+describe('a login the agent created', () => {
+  it('passes vault.login_created’s payload on, with no turn listening', async () => {
+    const gw = newSession();
+    await run(gw.ensureConnected());
+    const payload = {
+      session_id: 's1',
+      profile: 'default',
+      handle: 'vault_0123456789ab',
+      origin: 'https://new.example.com',
+      identifier: 'sam@example.com',
+      regenerated: false,
+    };
+    FakeWS.latest.serverEvent({ type: 'vault.login_created', session_id: 's1', seq: 1, payload });
+    await tick();
+    expect(loginCreated).toHaveBeenCalledExactlyOnceWith(payload);
   });
 });

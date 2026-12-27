@@ -9,6 +9,8 @@ import type { AddonId, AddonListing } from '../../shared/types/addons';
 import { openSettings } from './settingsNavigation';
 import { useCalendarAccounts, useMacStatus } from './useCalendarAccounts';
 import { macCardState } from './calendar/MacCalendarSteps';
+import { accountHealth, worstHealth } from './calendar/accountHealth';
+import { HAS_MAC_CALENDARS } from './thisHost';
 import type { CalendarAccountView, MacStatusResult } from '../../shared/types/calendars';
 import { APP_NAME } from '../../shared/buildIdentity';
 import { AddonStore, type StorePage } from './addons/AddonStore';
@@ -99,19 +101,11 @@ const CalendarTile: React.FC = () => {
   if (!accounts) return null;
   const connected = accounts.length > 0;
   const caldav = accounts.filter((a) => a.provider !== 'mac');
-  // The Mac account's live state stands in for its last test once the helper has answered.
-  const checked = mac?.state ? caldav : accounts;
-  const rejected = checked.some((a) => a.lastCheck?.status === 'rejected');
-  const unreachable = checked.some((a) => a.lastCheck?.status === 'unreachable');
-  const status: { text: string; tone: TileTone } = !connected
-    ? { text: 'Off', tone: 'faint' }
-    : mac?.state?.tone === 'is-bad'
-      ? { text: mac.state.pill, tone: 'danger' }
-      : rejected
-        ? { text: 'Sign-in failed', tone: 'danger' }
-        : unreachable
-          ? { text: 'Unreachable', tone: 'warn' }
-          : { text: 'Connected', tone: 'ok' };
+  const worst = worstHealth(accounts.map((a) => accountHealth(a, a.provider === 'mac' ? (mac?.state ?? null) : null)));
+  const status: { text: string; tone: TileTone } =
+    !connected || !worst
+      ? { text: 'Off', tone: 'faint' }
+      : { text: worst.word, tone: worst.tone === 'bad' ? 'danger' : worst.tone === 'warn' ? 'warn' : 'ok' };
   const notes = !connected
     ? ['Starts when you connect a calendar']
     : [
@@ -125,7 +119,7 @@ const CalendarTile: React.FC = () => {
       name="Calendar"
       face={<BuiltInFace icon={CalendarDays} />}
       status={status}
-      hint="Your agents’ calendars, through CalDAV and this Mac’s calendars."
+      hint={HAS_MAC_CALENDARS ? 'Your agents’ calendars, through CalDAV and this Mac’s calendars.' : 'Your agents’ calendars, through CalDAV.'}
       dim={!connected}
       onClick={manage}
       notes={notes}

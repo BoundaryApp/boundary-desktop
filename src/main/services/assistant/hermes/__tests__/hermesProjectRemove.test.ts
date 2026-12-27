@@ -53,7 +53,7 @@ vi.mock('../hermesProjectsOverlay', async (importOriginal) => ({
 
 vi.mock('../../coding/codingMounts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../coding/codingMounts')>()),
-  persistCodingStackEnv: vi.fn(),
+  persistFolderStackEnv: vi.fn(),
 }));
 
 vi.mock('../../resolveAssistantRoot', async (importOriginal) => ({

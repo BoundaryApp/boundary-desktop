@@ -2,6 +2,7 @@ import type { WebContents } from 'electron';
 import { extractPathsFromToolArgs } from '../../../../shared/hermesToolPaths';
 import { sendEvent as send } from '../../../ipc';
 import { buildCodingAccessRequest } from '../coding/codingAccessRequests';
+import { holdCodingAccessRequest } from '../coding/pendingCodingAccess';
 import { conversationProjectId } from './hermesChatProjects';
 import { noteStagedSkillWrite } from './hermesSkillWrites';
 
@@ -83,7 +84,10 @@ export interface ToolCompleteContext {
   tool: ToolPayload;
 }
 
-/** A coding task outside the coding folders: ask the user, don't hint at make (ADR 0028 §9). */
+/**
+ * A coding task outside the coding folders: ask the user, don't hint at make (ADR 0028 §9). The
+ * request is held until answered, for a view that opens later.
+ */
 function askForCodingAccess({ sender, requestId, sessionId, tool }: ToolCompleteContext): void {
   const access = buildCodingAccessRequest({
     toolName: tool.name,
@@ -93,7 +97,7 @@ function askForCodingAccess({ sender, requestId, sessionId, tool }: ToolComplete
     requestId,
     projectId: conversationProjectId(sessionId),
   });
-  if (access) send(sender, 'coding-folders:access-request', access);
+  if (access && holdCodingAccessRequest(access)) send(sender, 'coding-folders:access-request', access);
 }
 
 /** The agent asked for a Bitwarden login: show the request on Bitwarden's page (decision 30). */

@@ -1,6 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { AddonInstallSnapshot } from '../../../../shared/types/addons';
 import { startActualRemoteInstall, startAddonInstall, useAnyAddonInstall } from '../useAddons';
+import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { listing, stubAddons } from './addonFixtures';
 
 const stepIds = (current: ReturnType<typeof useAnyAddonInstall>) => current?.steps.map((s) => s.id);
@@ -44,5 +46,64 @@ describe('startAddonInstall', () => {
     act(() => startAddonInstall('twenty'));
     await waitFor(() => expect(result.current?.error?.message).toBe('IPC closed'));
     expect(result.current?.steps[0]).toEqual({ id: 'check', status: 'error' });
+  });
+});
+
+describe('the installer’s snapshot at start', () => {
+  const run = (done: boolean): AddonInstallSnapshot => ({
+    id: 'twenty',
+    kind: 'install',
+    steps: [{ id: 'check', status: done ? 'done' : 'running' }],
+    done,
+  });
+
+  function mount() {
+    const addons = stubAddons([listing()]);
+    addons.install.mockReturnValue(new Promise(() => undefined));
+    let send!: (next: AddonInstallSnapshot) => void;
+    let answer!: (first: AddonInstallSnapshot | null) => void;
+    const list = vi.fn().mockResolvedValue([listing()]);
+    stubElectronAPI({
+      addons: {
+        list,
+        onProgress: (listener: typeof send) => {
+          send = listener;
+          return (): void => undefined;
+        },
+        snapshot: () => new Promise<AddonInstallSnapshot | null>((resolve) => (answer = resolve)),
+      },
+    });
+    const { result } = renderHook(() => useAnyAddonInstall());
+    return {
+      result,
+      list,
+      send: (next: AddonInstallSnapshot) => act(async () => send(next)),
+      answer: (first: AddonInstallSnapshot | null) => act(async () => answer(first)),
+    };
+  }
+
+  it('keeps an install this window started when main answers that nothing runs', async () => {
+    const main = mount();
+    act(() => startAddonInstall('vikunja'));
+    await main.answer(null);
+    expect(main.result.current?.id).toBe('vikunja');
+  });
+
+  it('shows a run already under way', async () => {
+    const main = mount();
+    await main.answer(run(false));
+    expect(main.result.current).toEqual(run(false));
+  });
+
+  it('keeps progress sent during the first read, and lists the add-ons again only when a run ends', async () => {
+    const main = mount();
+    await main.send(run(false));
+    const reads = main.list.mock.calls.length;
+    await main.send(run(false));
+    expect(main.list).toHaveBeenCalledTimes(reads);
+    await main.send(run(true));
+    expect(main.list).toHaveBeenCalledTimes(reads + 1);
+    await main.answer(run(false));
+    expect(main.result.current?.done).toBe(true);
   });
 });

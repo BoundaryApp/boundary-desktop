@@ -1,6 +1,7 @@
 import { app, shell } from 'electron';
 import type { ChatHistoryImportChoices } from '../../../../shared/types/chatHistory';
 import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
+import { APP_NAME } from '../../../../shared/buildIdentity';
 import { handle, handleResult } from '../../../ipc';
 import { persistDebugLog } from '../../../persistDebugLog';
 import { pickPaths } from '../../openDialog';
@@ -14,7 +15,7 @@ import { listStoredAgents, readHermesAgentStoreSnapshot, writeHermesAgentStoreKe
 import { listStoredHermesProjects } from '../hermes/hermesProjectStore';
 import { broadcastSessionsChanged } from '../hermes/hermesSessionsChanged';
 import { listWritingVoiceRecords, upsertWritingVoiceRecord } from '../writingVoices/writingVoiceStore';
-import { HERMES_PROFILES_REL } from '../hermes/hermesProfilePaths';
+import { listHermesProfiles } from '../hermes/hermesProfilePaths';
 import { DEFAULT_PROFILE } from './boundaryHistory';
 import { createChatHistoryMover } from './chatHistoryExport';
 
@@ -29,7 +30,7 @@ const mover = createChatHistoryMover({
   writeStore: writeHermesAgentStoreKeys,
   addWritingVoice: upsertWritingVoiceRecord,
   // The folders `sessions.sh import` reads as this install's profiles (`sessions_move.py profiles`).
-  listProfiles: async () => ((await getStackFiles().list('data', HERMES_PROFILES_REL)) ?? []).filter((name) => !name.startsWith('.')),
+  listProfiles: () => listHermesProfiles(getStackFiles()),
   createAgent: async (agent) => {
     const outcome = await createHermesAgentFromExport(agent, agent.soul);
     return outcome.kind === 'created' ? { kind: 'created' } : outcome;
@@ -72,7 +73,7 @@ export function registerChatHistoryHandlers(): void {
     const parent = await pickFolder({
       title: 'Choose where to save chat history',
       buttonLabel: 'Export here',
-      message: 'Boundary makes a new folder here holding your chats.',
+      message: `${APP_NAME} makes a new folder here holding your chats.`,
       properties: ['openDirectory', 'createDirectory'],
     });
     if (!parent) return { success: true as const, started: false };

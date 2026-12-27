@@ -7,11 +7,11 @@ import {
   getAssistantStackLifecycle,
   getAssistantStackStatus,
   reconnectStackHostNow,
-  setAssistantStackLifecycleCallback,
   setAssistantStackReadyCallback,
   getWebSearchModeState,
   setWebSearchModeRunning,
 } from './AssistantStackService';
+import { onAssistantStackLifecycle } from './stackLifecycle';
 import { createStartupNotifier } from './startupNotice';
 import { clearStackUpgradeResult, readStackUpgradeResult, removeStackUpgradeNeed } from './provisionSovereignStack';
 import { runExclusive } from '../addons/addonLock';
@@ -25,6 +25,7 @@ import {
   TWENTY_CRM_INIT_NEED,
   type AssistantStackLifecycleSnapshot,
 } from '../../../shared/types/assistantStack';
+import { APP_NAME } from '../../../shared/buildIdentity';
 
 const noticeStartup = createStartupNotifier();
 
@@ -40,7 +41,8 @@ function broadcastLifecycle(snapshot: AssistantStackLifecycleSnapshot): void {
 }
 
 export function registerAssistantStackHandlers(): void {
-  setAssistantStackLifecycleCallback(broadcastLifecycle);
+  // Before the run hosts open, so the renderer hears each change first.
+  onAssistantStackLifecycle(broadcastLifecycle);
   setAssistantStackReadyCallback((ready) => broadcast('assistant-stack:ready', ready));
   onCallbackStateChange(() => broadcast('stack-host:capabilities-changed', getStackCapabilities()));
 
@@ -68,7 +70,7 @@ export function registerAssistantStackHandlers(): void {
   // run add-on scripts or restart add-on services as add-on changes do.
   handleResult('assistant-stack:resolve-upgrade-need', async (_event, id) => {
     const resolve = UPGRADE_NEED_ACTIONS[id];
-    if (!resolve) return { success: false, error: `Boundary can’t do “${id}” for you.` };
+    if (!resolve) return { success: false, error: `${APP_NAME} can’t do “${id}” for you.` };
     const outcome = await runExclusive(resolve);
     if ('reason' in outcome) return { success: false, error: outcome.message };
     return { success: true, result: removeStackUpgradeNeed(id) };

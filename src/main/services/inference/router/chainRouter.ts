@@ -141,6 +141,7 @@ function describeOutcome(record: ChainAttemptRecord, chain: RouterChain): string
   const name = chain.upstreams[record.key]?.label ?? record.key;
   if (outcome.kind === 'status') return `${name}: HTTP ${outcome.status}`;
   if (outcome.kind === 'header-timeout') return `${name}: no answer in time`;
+  if (outcome.kind === 'unreachable' && outcome.detail === 'below-level') return `${name}: no provider at this project’s level`;
   return `${name}: unreachable`;
 }
 

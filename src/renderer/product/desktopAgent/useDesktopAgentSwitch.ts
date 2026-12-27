@@ -19,6 +19,7 @@ const switchStore = createIpcStore<DesktopAgentSwitch>({
   initial: { available: false, on: false, hidden: false, shortcut: null },
   start: (store) => {
     const api = window.electronAPI.desktopAgent;
+    // Not `followMain`: each event carries one field, so hearing one can't stand in for the read.
     api.onChanged((on) => store.update((was) => ({ ...was, on })));
     api.onHiddenChanged((hidden) => store.update((was) => ({ ...was, hidden })));
     api.get().then(store.set, (): void => undefined);

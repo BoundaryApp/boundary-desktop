@@ -1,4 +1,5 @@
 import type { TwentyAccess, TwentyReadKeyResult, TwentyWorkspace } from '../../../shared/types/addons';
+import { persistDebugLog } from '../../host/log';
 import { getAssistantStackAccess } from '../assistant/AssistantStackService';
 import { tryResolveAssistantRoot } from '../assistant/resolveAssistantRoot';
 import { stackFilesAt } from '../stackHost/activeStack';
@@ -17,6 +18,7 @@ import {
 import type { OwnerLogin } from './crmKeys';
 import { addPendingChange, removePendingChanges } from './pendingRestart';
 import { makeTwentyReadKey } from './twentyReadKey';
+import { syncTwentyWorkspaceIdentity, type WorkspaceIdentityDeps } from './twentyWorkspaceIdentity';
 import {
   keptOnReconnect,
   listTwentyWorkspaces,
@@ -25,6 +27,7 @@ import {
   turnOnTwentyMcpFlag,
   twentyConnectHookAvailable,
 } from './twentyWorkspaces';
+import { THIS_HOST } from '../../thisHost';
 
 export interface TwentyServiceDeps {
   /** The active stack root, or null while none resolves. */
@@ -38,6 +41,9 @@ export interface TwentyServiceDeps {
   runAddon?: typeof runAddonScript;
   /** Whether the stack runs on another computer. */
   remote(): boolean;
+  /** For the workspace id lookup (twentyWorkspaceIdentity.ts); tests replace it. */
+  fetch?: WorkspaceIdentityDeps['fetch'];
+  log?: WorkspaceIdentityDeps['log'];
 }
 
 export interface TwentyService {
@@ -106,6 +112,16 @@ export function createTwentyService(deps: TwentyServiceDeps): TwentyService {
           if (kept.workspace_url) env.TWENTY_WORKSPACE_URL = kept.workspace_url;
           outcome = await connectTwentyWorkspace(deps.runScript, env, input, deps.run);
         }
+        if (outcome.ok) {
+          // The stack reads the workspace id only before an owner sign-in (CR 0060 R1), and the
+          // workspace list opens the workspace at its own address, so store both while the pasted
+          // keys are at hand.
+          await syncTwentyWorkspaceIdentity(
+            { files, stack: { runScript: deps.runScript, env }, fetch: deps.fetch, log: deps.log },
+            input.slug,
+            { rw: input.keyRw, ro: input.keyRo }
+          );
+        }
         const { reloadOwed, ...result } = outcome;
         // From stack v0.3.18 the script has already reloaded Hermes, unless it says otherwise.
         if (result.ok && reloadOwed) addPendingChange(`Connect crm-${input.slug} (${ACCESS_LABEL[input.access]})`);
@@ -117,7 +133,7 @@ export function createTwentyService(deps: TwentyServiceDeps): TwentyService {
         const root = requireRoot();
         const workspace = (await listTwentyWorkspaces(stackFilesAt(root))).find((w) => w.slug === slug);
         if (workspace?.local) {
-          throw new Error(`crm-${slug} is this Mac’s Twenty. Turn it off on its card instead.`);
+          throw new Error(`crm-${slug} is ${THIS_HOST}’s Twenty. Turn it off on its card instead.`);
         }
         const { reloadOwed } = await disconnectTwentyWorkspace(deps.runScript, await scriptEnv(), slug, deps.run);
         // crm.sh remove leaves TWENTY_MCP_ENABLED as it was. When this turns it off, the reload
@@ -130,7 +146,11 @@ export function createTwentyService(deps: TwentyServiceDeps): TwentyService {
       runExclusive(async () => {
         const root = requireRoot();
         const result = await makeTwentyReadKey(
-          { files: stackFilesAt(root), stack: { runScript: deps.runScript, env: await scriptEnv() }, remote: deps.remote() },
+          {
+            files: stackFilesAt(root),
+            stack: { runScript: deps.runScript, env: await scriptEnv() },
+            remote: deps.remote(),
+          },
           slug,
           owner
         );
@@ -158,6 +178,7 @@ export function getTwentyService(): TwentyService {
     runScript: (script, args, options) => getAssistantStackAccess().runScript(script, args, options),
     run: runCrmScript,
     remote: isRemoteStackLocation,
+    log: (message, data) => persistDebugLog('addons', message, data),
   });
   return shared;
 }

@@ -6,9 +6,10 @@ import { addonPill, engineDown, inProgress, LEFTOVER_TITLE } from './addonCopy';
 import { ActualDetail } from './ActualDetail';
 import { BitwardenDetail } from './BitwardenDetail';
 import { EmailDetail } from './EmailDetail';
+import { EmailAliasDetail } from './EmailAliasDetail';
 import { VikunjaDetail, openVikunja } from './VikunjaDetail';
 import { BuiltinAddonDetail } from './BuiltinAddonDetail';
-import { isBuiltinAddon } from './storeItems';
+import { ADDON_CAPABILITIES, canMakeRoom } from './addonCapabilities';
 import { openBuiltinAddon } from './useStoreItems';
 import {
   AddonHeading,
@@ -41,17 +42,26 @@ import {
   useTwentyWorkspaces,
 } from './useTwenty';
 import { openActual } from './useActual';
+import { THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
 
 /**
  * Opens the add-on in the browser through main: Twenty signed in, Actual at this Mac's server.
  * Resolves to a line to show, or null.
  */
 export async function openAddon(listing: AddonListing): Promise<string | null> {
-  if (listing.entry.id === 'actual') return openActual(null);
-  if (listing.entry.id === 'vikunja') return openVikunja();
-  if (isBuiltinAddon(listing.entry.id)) return openBuiltinAddon(listing.entry.id, listing.entry.name);
-  if (!listing.entry.port) return null;
-  return openLocalTwenty();
+  const { id, name } = listing.entry;
+  switch (ADDON_CAPABILITIES[id].opens) {
+    case 'twenty':
+      return openLocalTwenty();
+    case 'actual':
+      return openActual(null);
+    case 'vikunja':
+      return openVikunja();
+    case 'builtin':
+      return id === 'n8n' || id === 'lightrag' ? openBuiltinAddon(id, name) : null;
+    case null:
+      return null;
+  }
 }
 
 type Dialog = 'off' | 'remove' | null;
@@ -64,7 +74,7 @@ const Leftover: React.FC<{ listing: AddonListing }> = ({ listing }) => (
   <Callout variant="warn" className="flex flex-col gap-1">
     <h2 className="font-medium text-fg">{LEFTOVER_TITLE}</h2>
     <p>
-      {`${listing.entry.name}’s containers are still running from an install that didn’t finish. They reserve engine memory and start again when the container engine restarts. Its data and downloads stay on this Mac either way.`}
+      {`${listing.entry.name}’s containers are still running from an install that didn’t finish. They reserve engine memory and start again when the container engine restarts. Its data and downloads stay on ${THIS_HOST} either way.`}
     </p>
   </Callout>
 );
@@ -87,20 +97,10 @@ export const AddonDetail: React.FC<DetailProps> = (props) => {
   );
 };
 
-const AddonDetailPage: React.FC<DetailProps> = (props) =>
-  props.id === 'actual' ? (
-    <ActualDetail {...props} />
-  ) : props.id === 'bitwarden' ? (
-    <BitwardenDetail {...props} />
-  ) : props.id === 'email' ? (
-    <EmailDetail {...props} />
-  ) : props.id === 'vikunja' ? (
-    <VikunjaDetail {...props} />
-  ) : props.id === 'n8n' || props.id === 'lightrag' ? (
-    <BuiltinAddonDetail {...props} id={props.id} />
-  ) : (
-    <TwentyDetail {...props} />
-  );
+const AddonDetailPage: React.FC<DetailProps> = (props) => {
+  const Page = DETAIL_PAGES[props.id];
+  return <Page {...props} />;
+};
 
 const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstallStarted }) => {
   const listing = useAddonListing(id);
@@ -142,8 +142,7 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
   const hosted = hostedOf(workspaces);
   const local = workspaces?.find((w) => w.local);
   const pill = addonPill(listing, installSnapshot, hosted.length);
-  // Short of memory only, on an engine that can grow: Install makes room first (ADR 0055 §3).
-  const makeRoom = !down && fit.memory === 'over' && fit.disk !== 'over' && fit.port !== 'over' && fit.suggestedEngineMiB !== null;
+  const makeRoom = canMakeRoom(listing);
   const canInstall = !down && (fit.verdict !== 'over' || makeRoom) && queued === null;
   const installLabel = makeRoom ? 'Make room and install' : 'Install';
   const leftover = listing.leftover && !listing.installed && !running;
@@ -248,20 +247,20 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
               {listing.installed || local ? (
                 <AddonSwitchPanel
                   listing={listing}
-                  title="This Mac’s Twenty"
+                  title={`${THIS_HOST_TITLE}’s Twenty`}
                   lead={
                     listing.installed
                       ? 'Turning it off stops its containers, and agents lose crm-main after the next assistant restart. Its data stays, so turning it on again picks up where you left off.'
-                      : 'Off. Its data is still on this Mac.'
+                      : `Off. Its data is still on ${THIS_HOST}.`
                   }
                   locked={busy || running}
                   offOpen={dialog === 'off'}
                   busy={busy}
                   offTitleId="addon-off-title"
-                  offTitle="Turn off this Mac’s Twenty?"
+                  offTitle={`Turn off ${THIS_HOST}’s Twenty?`}
                   offText={`Its containers stop and agents lose crm-main after the next assistant restart.${
                     hosted.length ? ` Agents keep ${hosted.map(agentName).join(', ')}.` : ''
-                  } Its data stays on this Mac, and turning it on again picks up where you left off.`}
+                  } Its data stays on ${THIS_HOST}, and turning it on again picks up where you left off.`}
                   onDialog={setDialog}
                   onTurnOff={() => void act(switchAddon(id, entry.name, false, () => undefined))}
                 />
@@ -287,7 +286,7 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
         </div>
         <div className="flex flex-col gap-4">
           {hasWorkspaces && !listing.installed && !local ? (
-            <Panel title="On this Mac">
+            <Panel title={`On ${THIS_HOST}`}>
               <p className="text-xs leading-relaxed text-fg-muted">
                 Nothing runs here for a hosted workspace. Your agents reach it over the internet with the API key.
               </p>
@@ -303,7 +302,7 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
         <RemoveDataSheet
           id={id}
           installed={listing.installed}
-          title="Remove this Mac’s Twenty and delete its data?"
+          title={`Remove ${THIS_HOST}’s Twenty and delete its data?`}
           images={{ downloadBytes: entry.downloadBytes, again: 'Installing again' }}
           onClose={() => setDialog(null)}
           onStarted={onInstallStarted}
@@ -336,4 +335,15 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
       />
     </div>
   );
+};
+
+const DETAIL_PAGES: Record<AddonId, React.FC<DetailProps>> = {
+  twenty: TwentyDetail,
+  actual: ActualDetail,
+  bitwarden: BitwardenDetail,
+  email: EmailDetail,
+  vikunja: VikunjaDetail,
+  n8n: (props) => <BuiltinAddonDetail {...props} id="n8n" />,
+  lightrag: (props) => <BuiltinAddonDetail {...props} id="lightrag" />,
+  'email-alias': EmailAliasDetail,
 };

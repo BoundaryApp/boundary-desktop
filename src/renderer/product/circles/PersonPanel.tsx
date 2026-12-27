@@ -7,6 +7,7 @@ import { takeInferenceStatus, useInferenceStatus } from '../../onboarding/infere
 import { AppSwitchProgress } from '../AppSwitchProgress';
 import { describeChainEntry, entryKey, type ChainContext } from '../inference/entries';
 import { useAction } from './useCircles';
+import { appFirstEntry } from '../../../shared/appFirstEntry';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { errorText } from '../../../shared/utils/errorText';
 
@@ -174,7 +175,7 @@ export function PersonModels({
 
   const ctx: ChainContext = { slots: status?.slots ?? {}, circles };
   const current = status?.appSharedModel ?? null;
-  const previous = current ?? (status?.appDefault ? { slot: status.appDefault } : null);
+  const previous = status && appFirstEntry({ ...status, shared: status.appSharedModel });
   const fallbacks = status?.appFallbacks ?? [];
 
   const useAsDefault = async (entry: InferenceChainEntry) => {

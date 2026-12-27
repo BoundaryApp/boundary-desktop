@@ -1,14 +1,15 @@
 import { createHash, createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cacheSaltFor, createPrivatemodeAdapter, mapPrivatemodeError } from '../privatemodeAdapter';
-import type { PrivatemodeWasm, PrivatemodeWasmClient } from '../privatemodeAttestation';
+import { hardwareSha256Of, type PrivatemodeWasm, type PrivatemodeWasmClient } from '../privatemodeAttestation';
 import { responder, SECRET } from './oaeResponder';
 
 /**
  * The adapter against a fake Privatemode. The client is a stand-in for the WebAssembly module
  * (privatemodeAttestation.test.ts covers its error mapping; loadPrivatemodeWasm.test.ts loads the
  * real one). The chat endpoint opens each sealed request with the node:crypto responder in
- * oaeResponder.ts and seals its replies the same way, as Privatemode's proxy would.
+ * oaeResponder.ts and seals its replies the same way, as Privatemode's proxy would. Like the real
+ * server, it answers 400 to a chat whose length header doesn't match the opened body.
  */
 
 const BASE = 'https://api.privatemode.ai';
@@ -97,6 +98,11 @@ function fakePrivatemode(opts: { chat?: ChatHandler; initialize?: () => Promise<
       signal: init?.signal ?? undefined,
     };
     chats.push(call);
+    const { tools, messages } = call.body;
+    const counted = Buffer.byteLength((tools === undefined ? '' : JSON.stringify(tools)) + (messages === undefined ? '' : JSON.stringify(messages)));
+    if (headers['privatemode-content-length-tokens'] !== String(Math.floor(counted / 4))) {
+      return sealedReply(server, 'application/json', '{"error":{"message":"Privatemode-Content-Length-Tokens mismatch"}}', 400);
+    }
     return (opts.chat ?? okChat)(call);
   });
   return {
@@ -115,7 +121,7 @@ const signal = (): AbortSignal => new AbortController().signal;
 const chatBody = (extra: Record<string, unknown> = {}): string => JSON.stringify({ model: MODEL, messages: [{ role: 'user', content: 'Hello there' }], ...extra });
 
 function adapterFor(p: ReturnType<typeof fakePrivatemode>, extra: Partial<Parameters<typeof createPrivatemodeAdapter>[0]> = {}) {
-  return createPrivatemodeAdapter({ apiKey: API_KEY, models: [MODEL, OTHER_MODEL], manifestSha256: [MANIFEST_PIN], fetch: p.fetch, wasm: async () => p.wasm, ...extra });
+  return createPrivatemodeAdapter({ apiKey: API_KEY, models: [MODEL, OTHER_MODEL], manifestSha256: [MANIFEST_PIN], hardwareSha256: [], fetch: p.fetch, wasm: async () => p.wasm, ...extra });
 }
 
 beforeEach(() => {
@@ -178,6 +184,7 @@ describe('chat', () => {
     expect(Object.keys(headers).sort()).toEqual([
       'authorization',
       'content-type',
+      'privatemode-content-length-tokens',
       'privatemode-oae-request-header',
       'privatemode-secret-id',
       'privatemode-target-model',
@@ -283,6 +290,19 @@ describe('chat', () => {
       chat: (call) => new Response('garbage', { status: 400, headers: { 'content-type': ENCRYPTED, 'privatemode-oae-response-header': call.server.responseHeader } }),
     });
     expect(await adapterFor(p).chat(chatBody(), signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
+  });
+
+  it('sends nothing once closed, even when the check it waited for passes', async () => {
+    const opened = Promise.withResolvers<void>();
+    const p = fakePrivatemode({ initialize: () => opened.promise });
+    const adapter = adapterFor(p);
+    const waiting = adapter.chat(chatBody(), signal());
+    adapter.close?.();
+    opened.resolve();
+    const closed = { ok: false, failure: { kind: 'unreachable', detail: 'closed' } };
+    expect(await waiting).toEqual(closed);
+    expect(await adapter.chat(chatBody(), signal())).toEqual(closed);
+    expect(p.chats).toEqual([]);
   });
 
   it('refuses an unsealed 2xx and drops the secret', async () => {
@@ -635,6 +655,171 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 }
 
+/** Privatemode's reply to a secret id it doesn't hold (`HTTPError` in its forwarder.go, v1.69.0): plain, since it has nothing to seal with. */
+function lostSecret(call: ChatCall): Response {
+  const message = `no secret for ID "${call.headers['privatemode-secret-id']}": fetching secret from etcd: secret not found`;
+  return Response.json({ error: { message, type: '' } }, { status: 400 });
+}
+
+describe('a secret Privatemode no longer holds', () => {
+  /** A fake whose every attestation makes a new secret, and which answers as Privatemode does for the ids in `lost`. */
+  function losing(lost: string[], opts: { initialize?: () => Promise<void>; chat?: ChatHandler } = {}) {
+    const gone = new Set(lost);
+    const p = fakePrivatemode({ ...opts, chat: (call) => (gone.has(call.headers['privatemode-secret-id']) ? lostSecret(call) : (opts.chat ?? okChat)(call)) });
+    let made = 0;
+    p.setSecret(() => {
+      made += 1;
+      return secretJson(Math.floor(Date.now() / 1000) + 45 * 60, `secret-${made}`);
+    });
+    return p;
+  }
+  const secretIds = (p: ReturnType<typeof fakePrivatemode>): string[] => p.chats.map((c) => c.headers['privatemode-secret-id']);
+
+  it('attests again, resends the chat once with the new secret, and keeps that secret', async () => {
+    const p = losing(['secret-1']);
+    const adapter = adapterFor(p);
+    expect((await adapter.chat(chatBody(), signal())).ok).toBe(true);
+    expect((await adapter.chat(chatBody(), signal())).ok).toBe(true);
+    expect(secretIds(p)).toEqual(['secret-1', 'secret-2', 'secret-2']);
+    expect(p.chats[1].body).toEqual(p.chats[0].body);
+    expect(p.initialize).toHaveBeenCalledTimes(2);
+  });
+
+  it('resends a streamed chat', async () => {
+    const chunk = JSON.stringify({ choices: [{ index: 0, delta: { content: 'a' } }] });
+    const p = losing(['secret-1'], { chat: (call) => sealedSse(call.server, [chunk, '[DONE]']) });
+    const result = await adapterFor(p).chat(chatBody({ stream: true }), signal());
+    if (result.ok === false) throw new Error('chat failed');
+    expect(await result.response.text()).toBe(`data: ${chunk}\n\ndata: [DONE]\n\n`);
+    expect(secretIds(p)).toEqual(['secret-1', 'secret-2']);
+  });
+
+  it('gives up when the new secret is unknown too, and the next chat attests again', async () => {
+    const p = losing(['secret-1', 'secret-2']);
+    const adapter = adapterFor(p);
+    expect(await adapter.chat(chatBody(), signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
+    expect(secretIds(p)).toEqual(['secret-1', 'secret-2']);
+    expect((await adapter.chat(chatBody(), signal())).ok).toBe(true);
+    expect(secretIds(p)).toEqual(['secret-1', 'secret-2', 'secret-3']);
+  });
+
+  it('keeps the secret after any other 400, including a sealed one with the same words', async () => {
+    const replies: ChatHandler[] = [
+      () => Response.json({ error: { message: 'request must contain secret ID', type: '' } }, { status: 400 }),
+      () => Response.json({ error: { message: 'maximum context length', type: '' } }, { status: 400 }),
+      // Sealed with the secret, so Privatemode holds it.
+      (call) => sealedReply(call.server, 'application/json', '{"error":{"message":"no secret for ID"}}', 400),
+    ];
+    for (const chat of replies) {
+      const p = losing([], { chat });
+      const adapter = adapterFor(p);
+      expect(await adapter.chat(chatBody(), signal())).toMatchObject({ ok: false, failure: { kind: 'server', status: 400 } });
+      await adapter.chat(chatBody(), signal());
+      expect(secretIds(p)).toEqual(['secret-1', 'secret-1']);
+      expect(p.initialize).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('reports the attestation’s failure when attesting again fails', async () => {
+    let attested = 0;
+    const p = losing(['secret-1'], {
+      initialize: async () => {
+        attested += 1;
+        if (attested > 1) throw new Error('active manifest does not match expected manifest');
+      },
+    });
+    expect(await adapterFor(p).chat(chatBody(), signal())).toEqual({ ok: false, failure: { kind: 'attestation-failed', detail: 'manifest-mismatch' } });
+    expect(p.chats).toHaveLength(1);
+  });
+
+  it('checks the new secret’s level before resending', async () => {
+    const p = losing(['secret-1']);
+    const newRelease = '{"Policies":{"new":{}},"ReferenceValues":{}}';
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) =>
+      String(input) === MANIFEST_URL && p.chats.length > 0 ? new Response(newRelease) : p.fetch(input, init)) as typeof fetch;
+    const adapter = adapterFor(p, { fetch: fetchImpl, hardwareSha256: [hardwareSha256Of(JSON.parse(MANIFEST_BODY)) as string] });
+    expect(await adapter.chat(chatBody(), signal(), { minLevel: 'A' })).toEqual({
+      ok: false,
+      failure: { kind: 'attestation-failed', detail: 'below-level', level: 'B', levelReason: 'unreviewed-release' },
+    });
+    expect(p.initialize).toHaveBeenCalledTimes(2);
+    expect(p.chats).toHaveLength(1);
+  });
+
+  it('sends nothing more when the caller aborts while it attests again', async () => {
+    const attesting = gate();
+    let attested = 0;
+    const p = losing(['secret-1'], {
+      initialize: () => {
+        attested += 1;
+        if (attested === 1) return Promise.resolve();
+        attesting.open();
+        return new Promise<void>(() => undefined);
+      },
+    });
+    const controller = new AbortController();
+    const pending = adapterFor(p).chat(chatBody(), controller.signal);
+    await attesting.promise;
+    controller.abort();
+    expect(await pending).toEqual({ ok: false, failure: { kind: 'unreachable', detail: 'aborted' } });
+    expect(p.chats).toHaveLength(1);
+  });
+
+  it('resends nothing when the adapter is closed while it attests again', async () => {
+    const attesting = gate();
+    const held = gate();
+    let attested = 0;
+    const p = losing(['secret-1'], {
+      initialize: () => {
+        attested += 1;
+        if (attested === 1) return Promise.resolve();
+        attesting.open();
+        return held.promise;
+      },
+    });
+    const adapter = adapterFor(p);
+    const pending = adapter.chat(chatBody(), signal());
+    await attesting.promise;
+    adapter.close?.();
+    held.open();
+    expect(await pending).toEqual({ ok: false, failure: { kind: 'unreachable', detail: 'closed' } });
+    expect(p.chats).toHaveLength(1);
+  });
+
+  it('shares one new attestation between chats that lose the same secret together', async () => {
+    const p = losing(['secret-1']);
+    const adapter = adapterFor(p);
+    const results = await Promise.all([1, 2, 3].map(() => adapter.chat(chatBody(), signal())));
+    expect(results.map((r) => r.ok)).toEqual([true, true, true]);
+    expect(p.initialize).toHaveBeenCalledTimes(2);
+    expect(secretIds(p).sort()).toEqual(['secret-1', 'secret-1', 'secret-1', 'secret-2', 'secret-2', 'secret-2']);
+  });
+
+  it('a late lost-secret reply leaves the newer secret in place and resends with it', async () => {
+    const held = gate();
+    const arrived = gate();
+    let calls = 0;
+    const p = losing([], {
+      chat: async (call) => {
+        calls += 1;
+        if (calls === 1) {
+          arrived.open();
+          await held.promise;
+        }
+        return call.headers['privatemode-secret-id'] === 'secret-1' ? lostSecret(call) : okChat(call);
+      },
+    });
+    const adapter = adapterFor(p);
+    const late = adapter.chat(chatBody(), signal());
+    await arrived.promise;
+    expect((await adapter.chat(chatBody(), signal())).ok).toBe(true);
+    held.open();
+    expect((await late).ok).toBe(true);
+    expect(p.initialize).toHaveBeenCalledTimes(2);
+    expect(secretIds(p)).toEqual(['secret-1', 'secret-1', 'secret-2', 'secret-2']);
+  });
+});
+
 describe('concurrent attestations', () => {
   it('shares one attestation between chats that find no secret', async () => {
     const held = gate();
@@ -779,6 +964,85 @@ describe('other methods', () => {
     await failing.chat(chatBody(), signal());
     expect(log).toHaveBeenCalled();
     for (const args of log.mock.calls) expect(JSON.stringify(args)).not.toContain('SECRETMARKER');
-    expect(log).toHaveBeenCalledWith('confidential attestation', { provider: 'privatemode', model: MODEL, outcome: 'verified', tcbStatus: null, release: VERSION, manifestSha256: MANIFEST_PIN });
+    expect(log).toHaveBeenCalledWith('confidential attestation', {
+      provider: 'privatemode',
+      model: MODEL,
+      outcome: 'verified',
+      tcbStatus: null,
+      release: VERSION,
+      manifestSha256: MANIFEST_PIN,
+      level: 'A',
+    });
+  });
+});
+
+describe('a release Boundary hasn’t reviewed', () => {
+  /** Same hardware settings as MANIFEST_BODY, different bytes: a new release on reviewed hardware. */
+  const NEW_RELEASE = '{"Policies":{"new":{}},"ReferenceValues":{}}';
+  const HARDWARE_PIN = hardwareSha256Of(JSON.parse(MANIFEST_BODY));
+
+  const unreviewed = (opts: { log?: (message: string, data: Record<string, unknown>) => void } = {}) => {
+    const p = fakePrivatemode({ manifest: NEW_RELEASE });
+    return { p, adapter: adapterFor(p, { hardwareSha256: [HARDWARE_PIN as string], ...opts }) };
+  };
+
+  it('passes the hardware check at level B, and at A once the full manifest is pinned', async () => {
+    const { p, adapter } = unreviewed();
+    expect(await adapter.verifyAttestation(MODEL, signal())).toEqual({ ok: true, level: 'B', levelReason: 'unreviewed-release' });
+    expect(p.initialize).toHaveBeenCalledTimes(1);
+    expect(await adapterFor(fakePrivatemode(), { hardwareSha256: [HARDWARE_PIN as string] }).verifyAttestation(MODEL, signal())).toEqual({ ok: true });
+  });
+
+  it('logs the level with the manifest’s digest', async () => {
+    const log = vi.fn();
+    const { adapter } = unreviewed({ log });
+    await adapter.verifyAttestation(MODEL, signal());
+    expect(log).toHaveBeenCalledWith('confidential attestation', {
+      provider: 'privatemode',
+      model: MODEL,
+      outcome: 'verified',
+      tcbStatus: null,
+      release: VERSION,
+      manifestSha256: createHash('sha256').update(NEW_RELEASE).digest('hex'),
+      level: 'B',
+    });
+  });
+
+  it('refuses to seal a chat to a level-B secret when the request needs level A, and keeps the secret', async () => {
+    const { p, adapter } = unreviewed();
+    expect(await adapter.chat(chatBody(), signal(), { minLevel: 'A' })).toEqual({
+      ok: false,
+      failure: { kind: 'attestation-failed', detail: 'below-level', level: 'B', levelReason: 'unreviewed-release' },
+    });
+    expect(p.chats).toHaveLength(0);
+    expect((await adapter.chat(chatBody(), signal(), { minLevel: 'B' })).ok).toBe(true);
+    expect((await adapter.chat(chatBody(), signal())).ok).toBe(true);
+    expect(p.chats).toHaveLength(2);
+    expect(p.initialize).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the level of the secret each chat was sealed to', async () => {
+    const { adapter } = unreviewed();
+    expect(await adapter.chat(chatBody(), signal(), { minLevel: 'B' })).toMatchObject({ ok: true, level: 'B', levelReason: 'unreviewed-release' });
+    const pinned = await adapterFor(fakePrivatemode()).chat(chatBody(), signal());
+    expect(pinned).toMatchObject({ ok: true, level: 'A' });
+    expect('levelReason' in pinned).toBe(false);
+  });
+
+  it('refuses after a re-attestation mid-session finds an unreviewed release', async () => {
+    const p = fakePrivatemode();
+    let manifest = MANIFEST_BODY;
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) =>
+      String(input) === MANIFEST_URL ? new Response(manifest) : p.fetch(input, init)) as typeof fetch;
+    const adapter = adapterFor(p, { fetch: fetchImpl, hardwareSha256: [HARDWARE_PIN as string] });
+    expect((await adapter.chat(chatBody(), signal(), { minLevel: 'A' })).ok).toBe(true);
+    manifest = NEW_RELEASE;
+    vi.setSystemTime(new Date('2026-11-15T12:30:00Z'));
+    expect(await adapter.chat(chatBody(), signal(), { minLevel: 'A' })).toEqual({
+      ok: false,
+      failure: { kind: 'attestation-failed', detail: 'below-level', level: 'B', levelReason: 'unreviewed-release' },
+    });
+    expect(p.initialize).toHaveBeenCalledTimes(2);
+    expect(p.chats).toHaveLength(1);
   });
 });

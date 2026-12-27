@@ -85,6 +85,7 @@ export function createAppMenu(): void {
     {
       label: 'View',
       submenu: [
+        commandItem('toggle-sidebar'),
         commandItem('toggle-inspector'),
         { type: 'separator' },
         { role: 'reload' },
@@ -101,6 +102,8 @@ export function createAppMenu(): void {
     {
       label: 'Go',
       submenu: [
+        commandItem('search'),
+        { type: 'separator' },
         commandItem('go-chat'),
         commandItem('go-circles'),
         commandItem('go-inference'),

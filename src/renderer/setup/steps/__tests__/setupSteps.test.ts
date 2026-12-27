@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { setupSteps } from '../index';
-import type { SetupFlowSnapshot } from '../../types';
-import { resolveActiveSetupStep, areAllSetupStepsComplete } from '../../types';
+import { type SetupFlowSnapshot, resolveActiveSetupStep, areAllSetupStepsComplete } from '../../types';
 import { DEFAULT_ASSISTANT_STACK_PORTS } from '../../../../shared/assistantStackConstants';
 import type { CapabilityAssessment } from '../../../../shared/types/capability';
 import { emptyInferenceProvidersStatus } from '../../../../shared/types/onboarding';

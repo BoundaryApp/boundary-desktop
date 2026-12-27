@@ -1,5 +1,7 @@
 import { echoReply, globalEchoClock, recordEchoRequest, type EchoClock } from './devEcho';
 import type { AdapterChatResult, AdapterFailure, ConfidentialAdapter, ListedOffer } from './adapter';
+import { meetsLevel, type TrustLevel } from '../../../../shared/types/confidential';
+import { THIS_HOST } from '../../../thisHost';
 
 /**
  * A scripted confidential provider for tests and for building the pool before real accounts
@@ -39,6 +41,12 @@ export interface FakeAdapterScript {
   offers: ListedOffer[];
   balance: number | null;
   attestation: 'pass' | 'fail' | 'unreachable';
+  /**
+   * The level a passing check reports, as Privatemode's does for a release Boundary hasn't
+   * reviewed; unset reports none, so the catalog level stands. A chat whose `minLevel` this
+   * doesn't meet fails with `attestation-failed` / `below-level` and sends nothing.
+   */
+  level?: TrustLevel;
   toolsWork: boolean;
   keyResult: 'ok' | AdapterFailure;
   /** Consumed in order; the last repeats. */
@@ -58,7 +66,7 @@ export interface FakeAdapterScript {
 
 /** The text a dev stand-in answers with. */
 function devReplyText(name: string): string {
-  return `This reply came from ${name}’s dev stand-in. No provider was called and nothing you wrote left this Mac.`;
+  return `This reply came from ${name}’s dev stand-in. No provider was called and nothing you wrote left ${THIS_HOST}.`;
 }
 
 function devTextReply(request: { stream?: boolean; model?: string }, name: string): Response {
@@ -99,14 +107,17 @@ export function createFakeAdapter(providerId: string, script: FakeAdapterScript)
     providerId,
     checkKey: async () => (script.keyResult === 'ok' ? { ok: true } : { ok: false, failure: script.keyResult }),
     verifyAttestation: async () => {
-      if (script.attestation === 'pass') return { ok: true };
+      if (script.attestation === 'pass') return script.level === undefined ? { ok: true } : { ok: true, level: script.level, levelReason: 'unreviewed-release' };
       if (script.attestation === 'unreachable') return { ok: false, detail: 'scripted unreachable check', unreachable: true };
       return { ok: false, detail: 'scripted hardware check failure' };
     },
     listModels: async () => script.offers,
     readBalance: async () => script.balance,
     testToolCall: async () => script.toolsWork,
-    chat: async (body: string, signal: AbortSignal): Promise<AdapterChatResult> => {
+    chat: async (body: string, signal: AbortSignal, opts?: { minLevel?: TrustLevel }): Promise<AdapterChatResult> => {
+      if (script.level !== undefined && opts?.minLevel !== undefined && !meetsLevel(script.level, opts.minLevel)) {
+        return { ok: false, failure: { kind: 'attestation-failed', detail: 'below-level', level: script.level, levelReason: 'unreviewed-release' } };
+      }
       const result = script.chatResults[Math.min(turn, script.chatResults.length - 1)] ?? 'ok';
       turn += 1;
       if (result !== 'ok') return { ok: false, failure: result };

@@ -7,6 +7,8 @@ import { useChatListRefresh } from './chatListRefresh';
 import type { ChatScreenSnapshot } from './chatScreenCache';
 import type { ChatIds } from './useChatIds';
 import { identitySameChat, type SameChat } from './chatIdentity';
+import { mentionCounted } from './waitingModel';
+import type { ProjectAgentMembership } from '../../../shared/projectAgents';
 
 /**
  * IPC always hands back fresh objects, so a refresh with unchanged data would
@@ -53,8 +55,16 @@ export function useChatLists(
   const [standingDmByAgent, setStandingDmByAgent] = useState<Record<string, string | null>>(
     cached?.standingDmByAgent ?? {}
   );
+  // Each agent's thread in a project (quiet start decision 9); `standingDmByAgent` is Home's.
+  const [projectThreadsByAgent, setProjectThreadsByAgent] = useState<
+    Record<string, Record<string, string | null>>
+  >(cached?.projectThreadsByAgent ?? {});
   const [orchestratorSlug, setOrchestratorSlug] = useState<string | null>(
     cached?.orchestratorSlug ?? null
+  );
+  // Null until main answers: until then every agent counts as in every project.
+  const [projectAgents, setProjectAgents] = useState<ProjectAgentMembership | null>(
+    cached?.projectAgents ?? null
   );
   const [channels, setChannels] = useState<ChannelRecord[]>(cached?.channels ?? []);
   const [mentions, setMentions] = useState<HermesMentionRecord[]>(cached?.mentions ?? []);
@@ -67,7 +77,9 @@ export function useChatLists(
     if (!result.success) return;
     setAgents(keepIfEqual(result.agents));
     setStandingDmByAgent(keepIfEqual(result.standingDmByAgent));
+    setProjectThreadsByAgent(keepIfEqual(result.projectThreadsByAgent ?? {}));
     setOrchestratorSlug(result.orchestratorSlug ?? null);
+    if (result.projectAgents) setProjectAgents(keepIfEqual(result.projectAgents));
   }, []);
 
   const applyThreads = useCallback(
@@ -165,12 +177,11 @@ export function useChatLists(
 
   // Replies counted on the rail: unseen, and newer than the last time Mentions was opened.
   const [mentionsMarkedAt, setMentionsMarkedAt] = useState(0);
-  const mentionsUnseen = useMemo(
-    () =>
-      mentions.filter((m) => m.unseen && m.reply && Date.parse(m.reply.at) > mentionsMarkedAt)
-        .length,
+  const mentionsCounted = useMemo(
+    () => mentions.filter((m) => mentionCounted(m, mentionsMarkedAt)),
     [mentions, mentionsMarkedAt]
   );
+  const mentionsUnseen = mentionsCounted.length;
   /**
    * Mentions was opened: the rail count clears; the cards keep their pills for this visit. If
    * main can't store that, the count still clears here and comes back on the next launch.
@@ -199,12 +210,18 @@ export function useChatLists(
     agents,
     standingDmByAgent,
     setStandingDmByAgent,
+    projectThreadsByAgent,
+    setProjectThreadsByAgent,
     orchestratorSlug,
+    projectAgents,
+    setProjectAgents,
     channels,
     setChannels,
     mentions,
     mentionsLoading,
     mentionsUnseen,
+    /** The replies the count counts, for the waiting marks on their channels. */
+    mentionsCounted,
     refreshAgents,
     refreshMentions,
     markMentionsSeen,

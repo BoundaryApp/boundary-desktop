@@ -1,7 +1,7 @@
 # 0022 · Turning LightRAG off leaves its MCP entry in Hermes
 
 **Serves:** LightRAG as an optional service (Services → LightRAG), off by default.
-**Status:** R1 done (v0.3.11), Boundary pins it · R2 built on the stack's `feat/n8n-lightrag-addons`, not released (target 0.3.13)
+**Status:** R1 released in v0.3.11, R2 in v0.3.13
 
 ## Background
 

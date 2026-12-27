@@ -2,13 +2,14 @@ import { persistDebugLog } from '../../persistDebugLog';
 import { errorName } from '../../../shared/utils/errorText';
 import { decryptCalendarPassword, listCalendarAccounts } from '../assistant/calendar/calendarStore';
 import { readStackEnv } from '../assistant/stackEnv';
-import { HERMES_PROFILES_REL, hermesProfileEnvRel } from '../assistant/hermes/hermesProfilePaths';
+import { HERMES_PROFILES_REL, readHermesProfileEnv } from '../assistant/hermes/hermesProfilePaths';
 import { getStackFiles } from '../stackHost/activeStack';
 import { storedHostBridgeTokens } from '../hostBridge/hostBridgeStore';
 import { currentCredentialClientTokens } from '../hostBridge/credentialClientFiles';
 import { ConfidentialStore } from '../inference/confidential/confidentialStore';
 import { storedApiKeys } from '../onboarding/OpenAiOnboardingStore';
 import { readStoredFeedKey } from '../updates/feedKey';
+import { integrationKeySecretValues } from '../integrationKeys/integrationKeyStore';
 
 /** One place Boundary keeps secrets, read for masking a report. */
 export interface SecretSource {
@@ -31,14 +32,14 @@ function secretEnvValues(env: Record<string, string>): string[] {
 /** The stack's `.env`, Hermes's and each Hermes profile's. */
 async function stackEnvSecrets(): Promise<string[]> {
   const files = getStackFiles();
-  const envs = [await readStackEnv(files, 'stack', '.env'), await readStackEnv(files, 'data', hermesProfileEnvRel(''))];
+  const envs = [await readStackEnv(files, 'stack', '.env'), await readHermesProfileEnv(files, '')];
   let profiles: string[] = [];
   try {
     profiles = (await files.list('data', HERMES_PROFILES_REL)) ?? [];
   } catch {
     // No profiles yet.
   }
-  for (const profile of profiles) envs.push(await readStackEnv(files, 'data', hermesProfileEnvRel(profile)));
+  for (const profile of profiles) envs.push(await readHermesProfileEnv(files, profile));
   return envs.flatMap(secretEnvValues);
 }
 
@@ -54,6 +55,7 @@ const SECRET_SOURCES: SecretSource[] = [
   { name: 'calendar passwords', read: () => Promise.all(listCalendarAccounts().map(decryptCalendarPassword)) },
   { name: 'confidential keys', read: confidentialKeys },
   { name: 'update key', read: async () => [await readStoredFeedKey()] },
+  { name: 'integration keys', read: integrationKeySecretValues },
   { name: 'stack env', read: stackEnvSecrets },
 ];
 

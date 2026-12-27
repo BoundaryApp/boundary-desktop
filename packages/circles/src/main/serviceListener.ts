@@ -16,12 +16,13 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
-import { TWENTY_FORWARD, type ServiceForward, type ShareLevel } from '../shared';
-import type { AgentRequestGuard } from './circlesHost';
+import { shortKey, TWENTY_FORWARD, type ServiceForward, type ShareLevel } from '../shared';
+import { circlesHost, type AgentRequestGuard } from './circlesHost';
 import type { ServiceCall } from './networkMessages';
 import { SERVICE_MAX_BODY_BYTES } from './serviceGateway';
 import { errorName } from './errorKind';
 import { pickHeaders } from './gatewayLink';
+import { isOneOf, isRecord } from '../shared/utils';
 
 /**
  * The path a call goes to the provider's gateway with: `/mcp` and the request's query, for a
@@ -71,8 +72,8 @@ export interface ServiceListener {
 
 /** The request's JSON-RPC id, so an error can answer it. Null for a notification or a batch. */
 function rpcId(body: unknown): string | number | null {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
-  const id = (body as { id?: unknown }).id;
+  if (!isRecord(body)) return null;
+  const id = body.id;
   return typeof id === 'string' || typeof id === 'number' ? id : null;
 }
 
@@ -117,7 +118,7 @@ export function startServiceListener(options: ServiceListenerOptions): Promise<S
   const server = http.createServer((req, res) => {
     void handle(req, res).catch((error: unknown) => {
       options.log?.('shared service listener failed', { error: errorName(error) });
-      answer(res, 500, null, 'Boundary couldn’t pass this call on.');
+      answer(res, 500, null, `${circlesHost().appName} couldn’t pass this call on.`);
     });
   });
 
@@ -138,7 +139,7 @@ export function startServiceListener(options: ServiceListenerOptions): Promise<S
     // Twenty keeps no MCP session and its rules name only POST; the MCP client takes 405 for a GET
     // as "no server-sent stream" and carries on.
     const method = req.method ?? '';
-    if (!(forward.methods as string[]).includes(method)) {
+    if (!isOneOf(forward.methods, method)) {
       req.resume();
       res.writeHead(405, { Allow: forward.methods.join(', ') }).end();
       return;
@@ -155,8 +156,8 @@ export function startServiceListener(options: ServiceListenerOptions): Promise<S
     }
     // A declared length over the cap is read and dropped before the 413 goes out. Closing while
     // the client is still uploading makes its next write fail with a reset, and it never reads
-    // the answer. A declared length past DISCARD_MAX_BYTES, or a body that runs over without one,
-    // is cut off.
+    // the answer. A declared length past DISCARD_MAX_BYTES is cut off. `readBody` does the same
+    // for a body that runs over without a declared length.
     const declared = Number(req.headers['content-length']);
     if (declared > SERVICE_MAX_BODY_BYTES) {
       if (declared > DISCARD_MAX_BYTES || !(await discardBody(req))) {
@@ -193,7 +194,7 @@ export function startServiceListener(options: ServiceListenerOptions): Promise<S
     options.log?.('shared service unreachable', {
       service: options.service,
       ...(options.slug ? { slug: options.slug } : {}),
-      ...(options.circle ? { circle: options.circle.slice(0, 8) } : {}),
+      ...(options.circle ? { circle: shortKey(options.circle) } : {}),
       level,
       ms,
       count: unreachableSince,

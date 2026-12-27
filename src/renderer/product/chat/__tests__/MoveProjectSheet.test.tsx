@@ -113,7 +113,7 @@ describe('MoveProjectSheet destination list', () => {
     expect(list.getAttribute('aria-activedescendant')).toBe(screen.getAllByRole('option')[2].id);
 
     fireEvent.keyDown(list, { key: 'End' });
-    expect(selected()[0]).toMatch(/No project/);
+    expect(selected()[0]).toMatch(/^Home/);
     fireEvent.keyDown(list, { key: 'ArrowDown' });
     expect(selected()[0]).toMatch(/Job Search/);
 
@@ -127,8 +127,8 @@ describe('MoveProjectSheet destination list', () => {
     expect(current.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(current);
     expect(selected()[0]).toMatch(/Notes/);
-    fireEvent.click(screen.getByRole('option', { name: /No project/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Move to No project' }));
+    fireEvent.click(screen.getByRole('option', { name: /^Home/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Home' }));
     expect(onMove).toHaveBeenCalledWith(null);
   });
 });

@@ -3,14 +3,14 @@ import type {
   HermesReplyEnding,
   WritingVoiceMark,
 } from '../../../../shared/types/hermesChat';
-import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import { type AgentThreadMaps, agentThreadFor, listAgentThreads } from '../../../../shared/agentThreads';
+import { type AgentProfile, BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelPostRecord, ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import type {
   HermesProjectRecord,
   SessionProjectMark,
 } from '../../../../shared/types/hermesProjectTypes';
 import type { SessionInferenceMark } from '../../../../shared/types/inference';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import type { WritingVoiceRecord } from '../../../../shared/types/writingVoices';
 import type { HermesAgentsStoreShape, SessionMeta, SpeakerEntry } from '../hermes/hermesAgentStore';
 
@@ -60,7 +60,13 @@ export interface BoundaryHistoryFile {
   source: { stack: 'managed' | 'local' };
   agents: ExportedAgent[];
   sessions: Record<string, ExportedSession>;
+  /** Each agent's Home thread. */
   standingDmByAgent: Record<string, string | null>;
+  /**
+   * Each agent's thread in a project, by slug and project id (quiet start decision 9). Absent in
+   * files written before per-scope threads, and when there are none.
+   */
+  projectThreadsByAgent?: Record<string, Record<string, string | null>>;
   channels: ChannelRecord[];
   /** Room posts by the room's session id. */
   channelPosts: Record<string, ChannelPostRecord[]>;
@@ -92,6 +98,11 @@ const SESSION_MAPS = [
   ['noReplies', 'noReplies'],
 ] as const satisfies ReadonlyArray<readonly [keyof HermesAgentsStoreShape, keyof ExportedSession]>;
 
+/** The store's agent thread maps, with a missing map read as empty. */
+function threadMaps(store: Pick<HermesAgentsStoreShape, 'standingDmByAgent' | 'projectThreadsByAgent'>): AgentThreadMaps {
+  return { standingDmByAgent: store.standingDmByAgent ?? {}, projectThreadsByAgent: store.projectThreadsByAgent ?? {} };
+}
+
 /** Every session id the store has a record for. */
 export function storeSessionIds(store: HermesAgentsStoreShape): string[] {
   const ids = new Set<string>();
@@ -102,7 +113,7 @@ export function storeSessionIds(store: HermesAgentsStoreShape): string[] {
     ids.add(storedId);
   }
   for (const channel of store.channels ?? []) if (channel.sessionId) ids.add(channel.sessionId);
-  for (const id of Object.values(store.standingDmByAgent ?? {})) if (id) ids.add(id);
+  for (const { id } of listAgentThreads(threadMaps(store))) ids.add(id);
   return [...ids].sort();
 }
 
@@ -117,7 +128,7 @@ export function sessionProfile(store: HermesAgentsStoreShape, sessionId: string)
   const isRoom = rows.some((row) => row?.channelId) || (store.channels ?? []).some((c) => c.sessionId === sessionId);
   if (isRoom) return DEFAULT_PROFILE;
   let slug = rows.find((row) => row?.agentSlug)?.agentSlug;
-  if (!slug) slug = Object.keys(store.standingDmByAgent ?? {}).find((agent) => store.standingDmByAgent[agent] === sessionId);
+  if (!slug) slug = agentThreadFor(threadMaps(store), sessionId)?.agentSlug;
   return !slug || slug === BUILTIN_ASSISTANT_SLUG ? DEFAULT_PROFILE : slug;
 }
 
@@ -163,6 +174,7 @@ export function buildBoundaryHistory(input: BoundaryHistoryInput): BoundaryHisto
   const projectIds = new Set<string>();
   for (const meta of Object.values(store.sessionMeta ?? {})) if (meta.projectId) projectIds.add(meta.projectId);
   for (const channel of store.channels ?? []) if (channel.projectId) projectIds.add(channel.projectId);
+  for (const { scope } of listAgentThreads(threadMaps(store))) if (scope) projectIds.add(scope);
   const projects = input.projects
     .filter((p) => projectIds.has(p.id))
     .map(({ id, name, kind, hostPath }) => ({ id, name, kind, hostPath }));
@@ -178,6 +190,9 @@ export function buildBoundaryHistory(input: BoundaryHistoryInput): BoundaryHisto
     agents: (store.agents ?? []).map((agent) => ({ ...agent, soul: input.souls[agent.slug] ?? null })),
     sessions,
     standingDmByAgent: { ...(store.standingDmByAgent ?? {}) },
+    ...(Object.keys(store.projectThreadsByAgent ?? {}).length
+      ? { projectThreadsByAgent: structuredClone(store.projectThreadsByAgent) }
+      : {}),
     channels: [...(store.channels ?? [])],
     channelPosts: { ...(store.channelPosts ?? {}) },
     projects,

@@ -4,16 +4,10 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CircleSnapshot } from '../../shared/types';
 
-const data = vi.hoisted(() => new Map<string, unknown>());
 const remove = vi.hoisted(() => ({ fail: false }));
 const keychain = vi.hoisted(() => ({ available: true, rotate: false }));
 
-vi.mock('electron-store', () => ({
-  default: class {
-    get = (key: string) => data.get(key);
-    set = (key: string, value: unknown): void => void data.set(key, value);
-  },
-}));
+vi.mock('electron-store', async () => ({ default: (await import('./memoryStore')).MemoryStore }));
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>();
   return {
@@ -29,6 +23,7 @@ import {
   circlesKeptByWipe,
   forgetCircle,
   forgetInviteCode,
+  forgetSharedFolder,
   getCircleSharing,
   getInviteCodeIds,
   getNotifyGlobal,
@@ -37,17 +32,22 @@ import {
   hasCircles,
   listCircleSecrets,
   listInviteCodeIds,
+  loadSharedFolders,
   markCircleLeaving,
   pruneInviteCodes,
   readInviteCode,
   saveCircleSecrets,
   saveInviteCode,
+  saveSharedFolder,
   setNotifyGlobal,
   setNotifyPrefs,
   setReadPosition,
+  stopSharingWithGoneCircles,
   wipeOutdatedCircles,
+  type LocalSharedFolder,
 } from '../circlesStore';
 import { configureCircles } from '../circlesHost';
+import { stored } from './memoryStore';
 import { testCirclesHost } from './testHost';
 
 configureCircles(
@@ -55,7 +55,7 @@ configureCircles(
     isOsEncryptionAvailable: async () => keychain.available,
     encryptToBase64: async (value: string) => `sealed:${[...value].reverse().join('')}`,
     tryDecryptFromBase64: async (value: string, onReEncrypted?: (next: string) => void) => {
-      if (keychain.rotate) onReEncrypted?.(value);
+      if (keychain.rotate) onReEncrypted?.(`${value} `);
       return value.startsWith('sealed:') ? [...value.slice(7)].reverse().join('') : null;
     },
   })
@@ -76,16 +76,15 @@ describe('invite codes', () => {
   });
 
   beforeEach(() => {
-    data.clear();
-    data.set('circles', { aa: 'sealed', bb: 'sealed' });
+    stored.reset({ circles: { aa: 'sealed', bb: 'sealed' } });
     keychain.available = true;
     keychain.rotate = false;
   });
 
   it('stores a code encrypted and reads it back', async () => {
     await saveInviteCode('aa', 'i1', 'yrb7ei1ngcode', later);
-    expect(JSON.stringify(data.get('inviteCodes'))).not.toContain('yrb7ei1ng');
-    expect(data.get('inviteLabels')).toBeUndefined();
+    expect(JSON.stringify(stored.get('inviteCodes'))).not.toContain('yrb7ei1ng');
+    expect(stored.get('inviteLabels')).toBeUndefined();
     await expect(readInviteCode('aa', 'i1')).resolves.toBe('yrb7ei1ngcode');
     await expect(readInviteCode('aa', 'i2')).resolves.toBeNull();
     expect(listInviteCodeIds('aa')).toEqual(['i1']);
@@ -128,23 +127,15 @@ describe('invite codes', () => {
 
 describe('a Circle this user left', () => {
   const sealed = (value: object) => `sealed:${[...JSON.stringify(value)].reverse().join('')}`;
-  /** The fake store keeps `circles.<key>` writes as their own keys; fold them into `circles`. */
-  const fold = () => {
-    const circles = { ...(data.get('circles') as Record<string, string>) };
-    for (const [name, value] of data) {
-      if (!name.startsWith('circles.')) continue;
-      circles[name.slice(8)] = value as string;
-      data.delete(name);
-    }
-    data.set('circles', circles);
-  };
 
   beforeEach(() => {
-    data.clear();
     keychain.available = true;
-    data.set('circles', {
-      aa: sealed({ namespace: 'n1', key: 'aa', encryptionKey: 'e1' }),
-      bb: sealed({ namespace: 'n2', key: 'bb', encryptionKey: 'e2' }),
+    keychain.rotate = false;
+    stored.reset({
+      circles: {
+        aa: sealed({ namespace: 'n1', key: 'aa', encryptionKey: 'e1' }),
+        bb: sealed({ namespace: 'n2', key: 'bb', encryptionKey: 'e2' }),
+      },
     });
   });
 
@@ -157,7 +148,7 @@ describe('a Circle this user left', () => {
       { namespace: 'n1', key: 'aa', encryptionKey: 'e1', leaving: true },
       { namespace: 'n2', key: 'bb', encryptionKey: 'e2' },
     ]);
-    expect(JSON.stringify(data.get('circles'))).not.toContain('leaving');
+    expect(JSON.stringify(stored.get('circles'))).not.toContain('leaving');
     expect(listInviteCodeIds('aa')).toEqual([]);
     expect(getReadPositions('aa')).toEqual({});
   });
@@ -167,19 +158,79 @@ describe('a Circle this user left', () => {
     markCircleLeaving('bb');
     forgetCircle('aa');
     await saveCircleSecrets({ namespace: 'n3', key: 'bb', encryptionKey: 'e2', leaving: true });
-    fold();
     expect(await listCircleSecrets()).toEqual([{ namespace: 'n3', key: 'bb', encryptionKey: 'e2' }]);
-    expect(data.get('leavingCircles')).toEqual([]);
+    expect(stored.get('leavingCircles')).toEqual([]);
+  });
+
+  it('replaces a Circle’s ciphertext in place when the key rotated', async () => {
+    const before = stored.get('circles') as Record<string, string>;
+    keychain.rotate = true;
+    expect(await listCircleSecrets()).toHaveLength(2);
+    expect(stored.get('circles')).toEqual({ aa: `${before.aa} `, bb: `${before.bb} ` });
   });
 
   it('marks nothing for a Circle it doesn’t have', () => {
     markCircleLeaving('cc');
-    expect(data.get('leavingCircles')).toBeUndefined();
+    expect(stored.get('leavingCircles')).toBeUndefined();
+  });
+});
+
+describe('what this user shares, once a Circle goes', () => {
+  const sharing = { ...SHARING, circles: ['aa', 'bb'], limits: { everyone: { requestsPerDay: 5 }, members: {} } };
+
+  beforeEach(() => stored.reset({ circles: { aa: 'sealed', bb: 'sealed' }, sharing }));
+
+  it.each([
+    ['left', markCircleLeaving],
+    ['forgotten', forgetCircle],
+  ])('stops sharing with a Circle that is %s, and keeps the other settings', (_how, go) => {
+    go('aa');
+    expect(getCircleSharing()).toEqual({ ...sharing, circles: ['bb'] });
+  });
+
+  it('drops Circles an earlier build left listed, and keeps one whose secrets won’t decrypt', () => {
+    stored.reset({
+      circles: { aa: 'unreadable', bb: 'sealed:' },
+      leavingCircles: ['bb'],
+      sharing: { ...sharing, circles: ['aa', 'bb', 'gone'] },
+    });
+    stopSharingWithGoneCircles();
+    expect(getCircleSharing()).toEqual({ ...sharing, circles: ['aa'] });
+  });
+
+  it('writes no sharing settings for a user who shares nothing', () => {
+    stored.reset({ circles: { aa: 'sealed' } });
+    forgetCircle('aa');
+    stopSharingWithGoneCircles();
+    expect(stored.get('sharing')).toBeUndefined();
+  });
+});
+
+describe('shared folders', () => {
+  const folder = (key: string): LocalSharedFolder => ({
+    circle: 'aa',
+    name: key,
+    root: `/Users/jordan/Circles/${key}`,
+    secrets: { key, encryptionKey: 'e', namespace: 'n' },
+  });
+
+  beforeEach(() => {
+    stored.reset();
+    keychain.rotate = false;
+  });
+
+  it('keeps each by its key, and forgets one', async () => {
+    await saveSharedFolder(folder('f1'));
+    await saveSharedFolder(folder('f2'));
+    expect(await loadSharedFolders()).toEqual([folder('f1'), folder('f2')]);
+    forgetSharedFolder('f1');
+    expect(await loadSharedFolders()).toEqual([folder('f2')]);
+    expect(Object.keys(stored.get('folders') as object)).toEqual(['f2']);
   });
 });
 
 describe('read positions', () => {
-  beforeEach(() => data.clear());
+  beforeEach(() => stored.reset());
 
   it('keeps one per channel, and forgets a Circle’s when it goes', () => {
     setReadPosition('aa', 'general', { author: 'a1', id: 'm1', at: 1 });
@@ -197,7 +248,7 @@ describe('read positions', () => {
 });
 
 describe('notification preferences', () => {
-  beforeEach(() => data.clear());
+  beforeEach(() => stored.reset());
 
   it('defaults to the Circle default level with channel mentions on', () => {
     expect(getNotifyPrefs('aa')).toEqual({ level: 'default', channelMentions: true });
@@ -214,7 +265,7 @@ describe('notification preferences', () => {
   });
 
   it('forgets them when the user leaves, and keeps the device-wide switches', () => {
-    data.set('circles', { aa: 'sealed' });
+    stored.set('circles', { aa: 'sealed' });
     setNotifyPrefs('aa', { level: 'all', channelMentions: false });
     setNotifyGlobal({ enabled: false, showText: false });
     markCircleLeaving('aa');
@@ -232,13 +283,14 @@ describe('wipeOutdatedCircles', () => {
     storageDir = path.join(dir, 'circles');
     mkdirSync(path.join(storageDir, 'corestore'), { recursive: true });
     writeFileSync(path.join(storageDir, 'removed-devices.json'), '{}');
-    data.clear();
-    data.set('circles', { aa: 'sealed' });
-    data.set('seeds', 'sealed-seeds');
-    data.set('displayName', 'Ada');
-    data.set('providers', { bb: { private: true, trusted: false } });
-    data.set('sharing', SHARING);
-    data.set('inviteCodes', { aa: { i1: { code: 'sealed', expires: 1 } } });
+    stored.reset({
+      circles: { aa: 'sealed' },
+      seeds: 'sealed-seeds',
+      displayName: 'Ada',
+      providers: { bb: { private: true, trusted: false } },
+      sharing: SHARING,
+      inviteCodes: { aa: { i1: { code: 'sealed', expires: 1 } } },
+    });
     remove.fail = false;
   });
 
@@ -249,15 +301,15 @@ describe('wipeOutdatedCircles', () => {
     expect(existsSync(storageDir)).toBe(false);
     expect(hasCircles()).toBe(false);
     expect(getCircleSharing()).toEqual({ ...SHARING, circles: [] });
-    expect(data.get('seeds')).toBe('sealed-seeds');
-    expect(data.get('displayName')).toBe('Ada');
-    expect(data.get('providers')).toEqual({ bb: { private: true, trusted: false } });
+    expect(stored.get('seeds')).toBe('sealed-seeds');
+    expect(stored.get('displayName')).toBe('Ada');
+    expect(stored.get('providers')).toEqual({ bb: { private: true, trusted: false } });
     expect(getInviteCodeIds()).toEqual([]);
   });
 
   it('runs once', () => {
     wipeOutdatedCircles(storageDir);
-    data.set('circles', { cc: 'sealed' });
+    stored.set('circles', { cc: 'sealed' });
     mkdirSync(storageDir);
     wipeOutdatedCircles(storageDir);
     expect(hasCircles()).toBe(true);
@@ -276,14 +328,13 @@ describe('wipeOutdatedCircles', () => {
   it('counts no Circle as kept until the wipe has run, then the ones on this device', () => {
     expect(circlesKeptByWipe()).toEqual(new Set());
     wipeOutdatedCircles(storageDir);
-    data.set('circles', { cc: 'sealed' });
+    stored.set('circles', { cc: 'sealed' });
     expect(circlesKeptByWipe()).toEqual(new Set(['cc']));
   });
 
   it('is harmless on a new install', () => {
     rmSync(storageDir, { recursive: true });
-    data.delete('sharing');
-    data.set('circles', {});
+    stored.reset();
     expect(() => wipeOutdatedCircles(storageDir)).not.toThrow();
   });
 });

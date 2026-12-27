@@ -6,7 +6,7 @@ import type { IpcResult } from '../ipc/result';
 /** `mac` is the Mac's own calendar store, reached through the calendar helper rather than CalDAV. */
 export type CalendarProvider = 'icloud' | 'fastmail' | 'nextcloud' | 'other' | 'mac';
 
-/** What one agent may do with one calendar account. `change` asks before every write. */
+/** What one agent may do with one calendar account. Hermes asks before every read and write. */
 export type CalendarAccess = 'off' | 'read' | 'change';
 
 export interface CalendarInfo {
@@ -51,6 +51,11 @@ export type CalendarListResult = IpcResult<{
    * sets `permissions.cronClientAllow` (stack v0.3.20, CR 0036 R3).
    */
   scheduledJobsAvailable?: boolean;
+  /**
+   * Whether agents read a calendar without asking: the stack's Hermes honours `read_tools`, which
+   * Boundary writes on calendar entries (stack v0.3.24, CR 0059 R1). Without it every read asks.
+   */
+  readsWithoutAsking?: boolean;
 }>;
 
 export type CalendarPrepareResult = IpcResult;
@@ -129,6 +134,11 @@ export interface MacCalendarSummary {
   source: string;
   kind: MacCalendarKind;
   writable: boolean;
+}
+
+/** The choose step's starting ticks: every calendar except Birthdays and subscribed ones. */
+export function defaultTickedCalendarIds(calendars: readonly MacCalendarSummary[]): string[] {
+  return calendars.filter((c) => c.kind !== 'birthdays' && c.kind !== 'subscribed').map((c) => c.id);
 }
 
 export interface MacConnectPayload {

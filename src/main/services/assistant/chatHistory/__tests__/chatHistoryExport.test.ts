@@ -475,6 +475,54 @@ describe('chat history import review and reapply (ADR 0070 §5, §6, §8)', () =
   });
 });
 
+describe('agent threads per scope through export and import (quiet start decision 9)', () => {
+  const site = {
+    id: 'p-site',
+    name: 'Site',
+    hostPath: '/Users/x/site',
+    containerPath: '/opt/projects/site',
+    slug: 'site',
+    kind: 'host-folder' as const,
+    createdAt: 'c',
+    updatedAt: 'c',
+  };
+  const coderImport: Script = async (_from, options) => {
+    options.onStdout(
+      JSON.stringify({ phase: 'profile', profile: 'coder', sessions: 2, imported: 2, skipped: 0, detached: 0, renamed: 0, refused: 0, too_large: 0, invalid: 0, failed: 0, imported_ids: ['s-dm', 's-site'], skipped_ids: [], refused_ids: [], too_large_ids: [], invalid_ids: [], failed_ids: [], renamed_ids: [] })
+    );
+    options.onStdout('{"phase":"done","action":"import","imported":2,"skipped":0,"detached":0,"renamed":0,"refused":0,"too_large":0,"invalid":0,"failed":0,"profile_missing":[]}');
+    return 0;
+  };
+
+  it('reads a boundary.json whose project threads aren’t a map of maps as unreadable', async () => {
+    const folder = exportFolder({ format: 'assistant-sessions/1', profiles: [{ name: 'default', sessions: 4 }] });
+    writeBoundaryFile(folder);
+    const file = path.join(folder, 'boundary.json');
+    const history = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+    fs.writeFileSync(file, JSON.stringify({ ...history, projectThreadsByAgent: { coder: 's-site' } }));
+    await mover(importScript).review(folder);
+    expect(states.at(-1)).toMatchObject({ phase: 'review', boundaryFile: 'unreadable' });
+  });
+
+  it('keeps each agent’s Home and project threads apart from one install to another', async () => {
+    store.projectThreadsByAgent = { coder: { 'p-site': 's-site' } };
+    store.sessionMeta['s-site'] = { agentSlug: 'coder', projectId: 'p-site' };
+    expect(await mover(exportScript, { listProjects: () => [site] }).exportTo(parent)).toBe(true);
+    const folder = path.join(parent, 'Boundary history 2026-11-20');
+    const exported = JSON.parse(fs.readFileSync(path.join(folder, 'boundary.json'), 'utf8')) as BoundaryHistoryFile;
+    expect(exported.standingDmByAgent).toEqual({ coder: 's-dm' });
+    expect(exported.projectThreadsByAgent).toEqual({ coder: { 'p-site': 's-site' } });
+    fs.writeFileSync(path.join(folder, 'manifest.json'), JSON.stringify({ format: 'assistant-sessions/1', profiles: [{ name: 'coder', sessions: 2 }] }));
+
+    // Another install: the same agent and project, and no threads yet.
+    store = { ...structuredClone(STORE), standingDmByAgent: {}, sessionMeta: {} };
+    expect(await importFolder(mover(coderImport, { listProjects: () => [site] }), folder)).toBe(true);
+    expect(store.standingDmByAgent).toEqual({ coder: 's-dm' });
+    expect(store.projectThreadsByAgent).toEqual({ coder: { 'p-site': 's-site' } });
+    expect(store.sessionMeta['s-site']).toEqual({ agentSlug: 'coder', projectId: 'p-site' });
+  });
+});
+
 const VOICE = (id: string, name: string): WritingVoiceRecord => ({
   id,
   name,

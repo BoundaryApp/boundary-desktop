@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isPathUnder } from '../../hostPaths';
 import { shell } from 'electron';
 import type { IpcResult } from '../../../../shared/ipc/result';
 import { errorText } from '../../../../shared/utils/errorText';
@@ -18,6 +19,8 @@ import type {
 } from '../../../../shared/types/hermesProjectTypes';
 import { hostFolderProject } from './hostFolderProject';
 import { loadSources, sourceFolderRoot } from './projectSourcesModel';
+import { fileManagerName } from '../../../../shared/hostRunLabel';
+import { APP_NAME } from '../../../../shared/buildIdentity';
 
 /** The most entries one listing returns; the panel shows 40 at a time, so this is a guard. */
 const FOLDER_LISTING_LIMIT = 2000;
@@ -27,22 +30,22 @@ export function isHiddenEntry(name: string): boolean {
   return name.startsWith('.') || name === 'node_modules';
 }
 
-function inside(root: string, target: string): boolean {
-  const rel = path.relative(root, target);
-  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
-}
-
 /** Files macOS runs rather than shows; opening one from the panel could start a program. */
 const LAUNCH_EXTENSIONS = new Set([
   '.app', '.command', '.tool', '.terminal', '.fileloc', '.scpt', '.scptd', '.applescript',
   '.workflow', '.pkg', '.mpkg', '.sh', '.inetloc', '.webloc',
 ]);
 
+/** As the renderer's button names it. */
+const FILE_MANAGER = fileManagerName(
+  process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'other'
+);
+
 /** Why a file isn't opened from the panel, or null when it can be. */
 export function openRefusal(name: string, stat: fs.Stats): string | null {
   if (!stat.isFile()) return `${name} isn't a file.`;
   if (LAUNCH_EXTENSIONS.has(path.extname(name).toLowerCase()) || (stat.mode & 0o111) !== 0) {
-    return `${name} could run a program, so Boundary doesn't open it. Use Show in Finder.`;
+    return `${name} could run a program, so ${APP_NAME} doesn't open it. Use Show in ${FILE_MANAGER}.`;
   }
   return null;
 }
@@ -57,7 +60,7 @@ export function resolveInsideFolder(
 ): { path: string; error?: undefined } | { path?: undefined; error: string } {
   if (path.isAbsolute(relPath)) return { error: 'Path must be inside the folder.' };
   const joined = path.resolve(root, relPath);
-  if (!inside(root, joined)) return { error: 'Path must be inside the folder.' };
+  if (!isPathUnder(joined, root)) return { error: 'Path must be inside the folder.' };
   let realRoot: string;
   let real: string;
   try {
@@ -66,7 +69,7 @@ export function resolveInsideFolder(
   } catch {
     return { error: `Not found: ${relPath || path.basename(root)}` };
   }
-  if (!inside(realRoot, real)) return { error: 'Path must be inside the folder.' };
+  if (!isPathUnder(real, realRoot)) return { error: 'Path must be inside the folder.' };
   return { path: real };
 }
 
@@ -384,7 +387,7 @@ export async function searchFolderNames(
         if (d.isSymbolicLink()) {
           try {
             real = await fs.promises.realpath(real);
-            if (!inside(realRoot, real)) continue;
+            if (!isPathUnder(real, realRoot)) continue;
             const stat = await fs.promises.stat(real);
             isDir = stat.isDirectory();
             isFile = stat.isFile();

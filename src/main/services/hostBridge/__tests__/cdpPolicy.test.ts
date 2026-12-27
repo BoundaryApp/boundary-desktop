@@ -35,8 +35,53 @@ describe('blockedMethodReason', () => {
   });
 
   it('lets the methods a driver needs through', () => {
-    for (const method of ['Page.navigate', 'Runtime.evaluate', 'Input.dispatchMouseEvent', 'Network.enable', 'Target.setAutoAttach']) {
+    for (const method of ['Page.navigate', 'Runtime.evaluate', 'Input.dispatchMouseEvent', 'Page.setInterceptFileChooserDialog', 'Network.enable', 'Target.setAutoAttach']) {
       expect(blockedMethodReason(method), method).toBeNull();
+    }
+  });
+
+  it('refuses both clients the methods that open a file by path', () => {
+    const files = ['/tmp/made-up.txt'];
+    const calls: [string, Record<string, unknown>][] = [
+      ['DOM.setFileInputFiles', { files, nodeId: 1 }],
+      ['Page.handleFileChooser', { action: 'accept', paths: files }],
+      ['Input.dispatchDragEvent', { type: 'drop', x: 1, y: 1, data: { items: [], files, dragOperationsMask: 1 } }],
+      // Refused whatever it carries; a drag made of Input.dispatchMouseEvent calls passes.
+      ['Input.dispatchDragEvent', { type: 'drop', x: 1, y: 1, data: { items: [], dragOperationsMask: 1 } }],
+      ['PWA.install', { manifestId: 'x', installUrlOrBundleUrl: 'file:///tmp/made-up.swbn' }],
+      ['PWA.launchFilesInApp', { manifestId: 'x', files }],
+      ['Extensions.loadUnpacked', { path: '/tmp/made-up' }],
+    ];
+    for (const [method, params] of calls) {
+      const reason = blockedMethodReason(method, params);
+      expect(reason, method).toContain(`doesn't allow ${method}: the agent can't open files on this computer`);
+      expect(blockedMethodReason(method, params, 'credentials'), method).toMatch(/credential client/);
+    }
+  });
+
+  it('refuses a browser-wide session to both clients', () => {
+    expect(blockedMethodReason('Target.attachToBrowserTarget')).toMatch(/browser-wide session/);
+    expect(blockedMethodReason('Target.attachToBrowserTarget', {}, 'credentials')).toMatch(/credential client/);
+  });
+
+  it('refuses Target.sendMessageToTarget, which hides a call inside a string', () => {
+    const wrapped = { sessionId: 'S1', message: JSON.stringify({ id: 1, method: 'Network.getAllCookies' }) };
+    expect(blockedMethodReason('Target.sendMessageToTarget', wrapped)).toMatch(/doesn't allow Target.sendMessageToTarget/);
+    expect(blockedMethodReason('Target.sendMessageToTarget', wrapped, 'credentials')).toMatch(/credential client/);
+  });
+
+  it('opens sessions only with flatten: true, as the stack gateway does', () => {
+    // How Hermes's driver and dialog supervisor attach.
+    expect(blockedMethodReason('Target.attachToTarget', { targetId: 'T1', flatten: true })).toBeNull();
+    expect(blockedMethodReason('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true })).toBeNull();
+    // Turning auto-attach off opens nothing.
+    expect(blockedMethodReason('Target.setAutoAttach', { autoAttach: false })).toBeNull();
+    for (const params of [{ targetId: 'T1' }, { targetId: 'T1', flatten: false }, { targetId: 'T1', flatten: 'true' }, undefined]) {
+      expect(blockedMethodReason('Target.attachToTarget', params), JSON.stringify(params)).toMatch(/flattened sessions/);
+      expect(blockedMethodReason('Target.attachToTarget', params, 'credentials'), JSON.stringify(params)).toMatch(/flattened sessions/);
+    }
+    for (const params of [{ autoAttach: true }, { autoAttach: true, flatten: false }, { autoAttach: true, flatten: 1 }]) {
+      expect(blockedMethodReason('Target.setAutoAttach', params), JSON.stringify(params)).toMatch(/flattened sessions/);
     }
   });
 });
@@ -94,8 +139,11 @@ describe('blockedMethodReason per client (ADR 0065)', () => {
   ];
 
   it('allows the credential client what a fill and a handover send, and nothing else', () => {
-    for (const method of broker) expect(blockedMethodReason(method, {}, 'credentials'), method).toBeNull();
-    for (const method of ['Page.navigate', 'Target.createTarget', 'Network.getAllCookies', 'Input.dispatchKeyEvent', 'Fetch.enable', 'Target.setAutoAttach']) {
+    for (const method of broker) {
+      const params = method === 'Target.attachToTarget' ? { targetId: 'T1', flatten: true } : {};
+      expect(blockedMethodReason(method, params, 'credentials'), method).toBeNull();
+    }
+    for (const method of ['Page.navigate', 'Target.createTarget', 'Network.getAllCookies', 'Input.dispatchKeyEvent', 'Fetch.enable', 'Target.setAutoAttach', 'Target.sendMessageToTarget']) {
       expect(blockedMethodReason(method, {}, 'credentials'), method).toMatch(/credential client/);
     }
   });

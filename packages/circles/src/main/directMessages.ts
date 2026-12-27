@@ -16,9 +16,13 @@ import {
   directTextBytes,
   TYPING_SEND_EVERY_MS,
   isMessageId,
+  HEX_KEY_PATTERN,
+  clampPageSize,
+  shortKey,
 } from '../shared';
 import { MAX_SIGNAL_PAYLOAD_BYTES } from './circleSignals';
-import { HEX_KEY_PATTERN, shortKey } from '../shared';
+import { THIS_HOST } from './thisHost';
+import { isRecord } from '../shared/utils';
 
 export const DIRECT_TOPICS = {
   message: 'dm.message',
@@ -38,9 +42,6 @@ export const DIRECT_ACK_DELAY_MS = 250;
 export const MAX_ACK_IDS = 32;
 /** Most unacknowledged signals in flight to one device, under the signal channel's 16-frame wait. */
 export const DIRECT_SEND_BATCH = 10;
-/** Messages per page when reading a conversation, and the most one read returns. */
-const PAGE = 50;
-const MAX_PAGE = 200;
 /** Most edits and deletes kept per conversation for messages that haven't arrived yet. */
 const MAX_EARLY = 200;
 /** The longest `op`, so a payload is measured as it will go. */
@@ -89,8 +90,8 @@ export type DirectPayload =
 
 /** What a DM signal carries, or null when it doesn't have the right shape. The sender isn't trusted. */
 export function directPayloadOf(topic: string, payload: unknown): DirectPayload | null {
-  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return null;
-  const p = payload as Record<string, unknown>;
+  if (!isRecord(payload)) return null;
+  const p = payload;
   switch (topic) {
     case DIRECT_TOPICS.typing:
       return { topic };
@@ -302,10 +303,10 @@ export class DirectMessages {
   async messages(
     circleKey: string,
     peer: string,
-    { before, limit = PAGE }: { before?: string; limit?: number } = {}
+    { before, limit }: { before?: string; limit?: number } = {}
   ): Promise<{ messages: DirectMessage[]; more: boolean }> {
     checkInput(circleKey, peer, ...(before === undefined ? [] : [before]));
-    const size = Number.isSafeInteger(limit) ? Math.min(MAX_PAGE, Math.max(1, limit)) : PAGE;
+    const size = clampPageSize(limit);
     return this.serial(circleKey, (file) => {
       const all = file.conversations[peer]?.messages ?? [];
       let end = all.length;
@@ -641,7 +642,7 @@ export class DirectMessages {
   private member(circleKey: string, peer: string): DirectPerson {
     if (peer === this.deps.identity()) throw new Error('That is you.');
     const people = this.deps.people(circleKey);
-    if (!people || this.forgotten.has(circleKey)) throw new Error('That Circle isn’t open on this Mac.');
+    if (!people || this.forgotten.has(circleKey)) throw new Error(`That Circle isn’t open on ${THIS_HOST}.`);
     const person = people.find((p) => p.identity === peer);
     if (!person) throw new Error('They aren’t in this Circle.');
     return person;

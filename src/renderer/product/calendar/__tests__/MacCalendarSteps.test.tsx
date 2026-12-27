@@ -2,7 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { MacCalendarSummary } from '../../../../shared/types/calendars';
-import { MacChooseStep, defaultTicked } from '../MacCalendarSteps';
+import { MacChooseStep } from '../MacCalendarSteps';
 
 const calendars: MacCalendarSummary[] = [
   { id: 'a', title: 'Garden', color: '#336699', source: 'iCloud', kind: 'icloud', writable: true },
@@ -12,10 +12,6 @@ const calendars: MacCalendarSummary[] = [
 ];
 
 describe('MacCalendarSteps', () => {
-  it('ticks every calendar except Birthdays and subscribed ones by default', () => {
-    expect(defaultTicked(calendars)).toEqual(['a', 'd']);
-  });
-
   it('keeps the ticked ids in the Mac’s order and shows each swatch', () => {
     const onChange = vi.fn();
     render(<MacChooseStep calendars={calendars} ticked={['d']} onChange={onChange} />);

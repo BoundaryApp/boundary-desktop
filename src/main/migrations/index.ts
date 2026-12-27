@@ -17,7 +17,10 @@ import { type Migration, runMigrations } from './runner';
 // An install that runs that release has run them, so they can be deleted after it.
 const NEXT_MINOR = '0.1.0';
 
-/** In the order they run. Append new ones; delete one once its `removeAfter` has shipped. */
+/**
+ * In the order they run. Append new ones; delete one once its `removeAfter` has shipped.
+ * migrations.test.ts fails at the first version after it.
+ */
 const MIGRATIONS: readonly Migration[] = [
   {
     // Phase-1 store entries had only the core ports offset.

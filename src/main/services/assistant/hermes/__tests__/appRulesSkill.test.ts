@@ -10,6 +10,9 @@ import {
   syncAppRulesSkillOrWarn,
 } from '../appRulesSkill';
 
+const persistDebugLog = vi.hoisted(() => vi.fn());
+vi.mock('../../../../persistDebugLog', () => ({ persistDebugLog }));
+
 describe('the boundary-app skill', () => {
   it('frontmatter names the skill and carries the version', () => {
     const text = appRulesSkillText();
@@ -74,6 +77,16 @@ describe('the boundary-app skill', () => {
     expect(appRulesSkillText('linux')).not.toContain('/mnt/c');
   });
 
+  it('sends a save for the owner to the Save dialog, and a project save to the project folder', () => {
+    const text = appRulesSkillText();
+    const section = text.slice(text.indexOf('## Saving files'), text.indexOf('## Changing files'));
+    expect(section).toContain('call `mcp__boundary__write_file` with `suggested_name` and `content`');
+    expect(section).toContain('through `tool_call`');
+    expect(section).toContain('do not ask where first');
+    expect(section).toContain('In a project chat, save in the project folder with `write_file`');
+    expect(section).toContain('put the text in the chat');
+  });
+
   it('lives under data/hermes/boundary-skills', () => {
     expect(appRulesSkillRel()).toBe('hermes/boundary-skills/boundary-app/SKILL.md');
   });
@@ -106,6 +119,7 @@ describe('syncAppRulesSkillOrWarn', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await expect(syncAppRulesSkillOrWarn(files)).resolves.toBeNull();
     expect(warn).toHaveBeenCalledWith('[appRulesSkill] write failed', 'disk full');
+    expect(persistDebugLog).toHaveBeenCalledWith('agent-soul', 'app rules skill write failed', { error: 'disk full' });
     warn.mockRestore();
   });
 
@@ -113,6 +127,19 @@ describe('syncAppRulesSkillOrWarn', () => {
     const files = createFakeStackFiles();
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     await expect(syncAppRulesSkillOrWarn(files)).resolves.toEqual({ written: true, from: null, to: APP_RULES_SKILL_VERSION });
+    expect(persistDebugLog).toHaveBeenCalledWith('agent-soul', 'app rules skill written', {
+      from: null,
+      to: APP_RULES_SKILL_VERSION,
+    });
     log.mockRestore();
+  });
+});
+
+describe('integration keys (ADR 0082 §4)', () => {
+  it('tells the agent how to call an API through Boundary', () => {
+    const text = appRulesSkillText();
+    expect(APP_RULES_SKILL_VERSION).toBe(6);
+    expect(text).toContain('set -a; . /opt/boundary/keys/keys.env; set +a');
+    expect(text).toContain('$BOUNDARY_KEYS_URL/<VAR>');
   });
 });

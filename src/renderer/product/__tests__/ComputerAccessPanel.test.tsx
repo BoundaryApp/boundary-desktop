@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitForElementToBeRemoved } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../__tests__/electronApiFake';
 import type { HostBridgeGrant } from '../../../shared/types/hostBridge';
@@ -34,15 +34,41 @@ describe('describeGrant', () => {
   });
 });
 
+describe('describeGrant for Don\'t ask again choices', () => {
+  const at: Pick<HostBridgeGrant, 'createdAt' | 'expiresAt'> = { createdAt: '2026-12-17T10:00:00Z', expiresAt: null };
+  it('names host_lasting grants by kind and volume', () => {
+    expect(describeGrant({ capability: 'host_lasting', resource: 'network-delete:/Volumes/home', ...at })).toEqual({
+      label: 'Delete files on "home" without asking',
+      detail: '/Volumes/home',
+    });
+    expect(describeGrant({ capability: 'host_lasting', resource: 'network-change:/Volumes/home', ...at }).label).toBe(
+      'Change files on "home" without asking'
+    );
+    expect(describeGrant({ capability: 'host_lasting', resource: 'too-large:/', ...at })).toEqual({
+      label: 'Make changes too large to keep on this computer without asking',
+      detail: '/',
+    });
+  });
+  it('names defaults grants by domain', () => {
+    expect(describeGrant({ capability: 'host_lasting', resource: 'defaults:com.apple.dock', ...at })).toEqual({
+      label: 'Settings in com.apple.dock',
+      detail: null,
+    });
+    expect(describeGrant({ capability: 'host_lasting', resource: 'defaults:currentHost:com.x', ...at }).label).toBe(
+      'Settings in com.x (this Mac only)'
+    );
+  });
+});
+
 describe('ComputerAccessPanel', () => {
   it('lists grants and revokes one or all', async () => {
     render(<ComputerAccessPanel />);
     expect(await screen.findByText('Open linkedin.com pages in your browser')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Revoke: Show desktop notifications' }));
-    await screen.findByText('Read report.csv');
+    await waitForElementToBeRemoved(() => screen.queryByText('Show desktop notifications'));
     expect(hostBridge.revokeGrant).toHaveBeenCalledWith(grants[0]);
-    expect(screen.queryByText('Show desktop notifications')).toBeNull();
+    expect(screen.getByText('Read report.csv')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Revoke all' }));
     expect(await screen.findByText('Nothing is always allowed. Hermes asks each time.')).toBeTruthy();

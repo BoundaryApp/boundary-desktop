@@ -17,6 +17,15 @@ export function isPathUnder(child: string, parent: string): boolean {
   return resolvedChild.startsWith(prefix);
 }
 
+/**
+ * `target` relative to `root` when it is `root` or inside it, after resolving both: `''` for the
+ * root itself, null when outside. Callers that must refuse the root itself check for `''`.
+ */
+export function relativeInside(root: string, target: string): string | null {
+  if (!isPathUnder(target, root)) return null;
+  return path.relative(path.resolve(root), path.resolve(target));
+}
+
 /** The path with symlinks resolved, or `path.resolve(p)` when it doesn't exist. */
 export function canonicalPath(p: string): string {
   try {

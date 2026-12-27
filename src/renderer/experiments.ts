@@ -43,9 +43,10 @@ export interface ExperimentDestination {
   Screen: ComponentType;
   /**
    * A React hook the rail calls on every render of this destination's button. While it returns
-   * true the button shows a dot and its accessible name gains ", needs attention".
+   * true the button shows a warning dot and its accessible name gains ", needs attention". While it
+   * returns 'live' the dot takes the accent colour and the name gains ", running".
    */
-  useAttention?: () => boolean;
+  useAttention?: () => boolean | 'live';
 }
 
 /** A tab of its own in Settings, after the app's tabs. */

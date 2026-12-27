@@ -598,7 +598,7 @@ describe('DirectMessages', () => {
     expect((await h.dms.messages(KEY, MAYA, { limit: Number.NaN })).messages).toHaveLength(50);
     expect((await h.dms.messages(KEY, MAYA, { limit: 1e9 })).messages).toHaveLength(200);
     expect((await h.dms.messages(KEY, MAYA, { limit: -5 })).messages).toHaveLength(1);
-    expect((await h.dms.messages(KEY, MAYA, { limit: 2.5 })).messages).toHaveLength(50);
+    expect((await h.dms.messages(KEY, MAYA, { limit: 2.5 })).messages).toHaveLength(2);
     await expect(h.dms.messages(KEY, 'nope')).rejects.toThrow('isn’t a person');
     await expect(h.dms.messages('nope', MAYA)).rejects.toThrow('isn’t a Circle key');
     await expect(h.dms.messages(KEY, MAYA, { before: '../x' })).rejects.toThrow('isn’t a message id');

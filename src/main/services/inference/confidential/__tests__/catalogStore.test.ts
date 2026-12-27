@@ -3,13 +3,14 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CATALOG_FETCH_TIMEOUT_MS, CATALOG_STALE_AFTER_MS, CatalogStore, verifyCatalogSignature } from '../catalogStore';
+import { CATALOG_FETCH_TIMEOUT_MS, CATALOG_FUTURE_LIMIT_MS, CATALOG_SIZE_LIMIT, CATALOG_STALE_AFTER_MS, CatalogStore } from '../catalogStore';
 
 const URL = 'https://catalog.example.com/confidential/catalog.json';
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const PUBLIC_PEM = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+const spare = generateKeyPairSync('ed25519');
+const SPARE_PEM = spare.publicKey.export({ type: 'spki', format: 'pem' }).toString();
 const other = generateKeyPairSync('ed25519');
-const OTHER_PEM = other.publicKey.export({ type: 'spki', format: 'pem' }).toString();
 
 function catalogBytes(publishedAt: string, extra: Record<string, unknown> = {}): Buffer {
   return Buffer.from(
@@ -27,14 +28,19 @@ function signed(body: Buffer, key = privateKey): string {
   return sign(null, body, key).toString('base64');
 }
 
-/** Serves one catalog and its signature; `status` overrides the catalog's HTTP status. */
+function envelope(body: Buffer, signature: string): string {
+  return JSON.stringify({ body: body.toString('base64'), signature });
+}
+
+/** Serves any bytes at the catalog URL and 404 elsewhere. */
+function raw(text: string, status = 200): typeof fetch {
+  return (async (input: string | URL | Request) =>
+    String(input) === URL ? new Response(text, { status }) : new Response('not found', { status: 404 })) as typeof fetch;
+}
+
+/** Serves one signed catalog. */
 function server(body: Buffer, signature: string, status = 200): typeof fetch {
-  return (async (input: string | URL | Request) => {
-    const url = String(input);
-    if (url === `${URL}.sig`) return new Response(signature, { status: 200 });
-    if (url === URL) return new Response(new Uint8Array(body), { status });
-    return new Response('not found', { status: 404 });
-  }) as typeof fetch;
+  return raw(envelope(body, signature), status);
 }
 
 let dir: string;
@@ -46,24 +52,9 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function store(fetchImpl: typeof fetch, publicKeyPem = PUBLIC_PEM): CatalogStore {
-  return new CatalogStore({ dir, url: URL, publicKeyPem, fetchImpl, now: () => now });
+function store(fetchImpl: typeof fetch, baselinePublishedAt: string | null = null): CatalogStore {
+  return new CatalogStore({ dir, url: URL, publicKeys: [PUBLIC_PEM, SPARE_PEM], baselinePublishedAt, fetchImpl, now: () => now });
 }
-
-describe('verifyCatalogSignature', () => {
-  const body = catalogBytes('2026-11-08T00:00:00Z');
-  it('accepts a valid signature', () => {
-    expect(verifyCatalogSignature(body, signed(body), PUBLIC_PEM)).toBe(true);
-  });
-  it('rejects a flipped byte, the wrong key and garbage base64', () => {
-    const flipped = Buffer.from(body);
-    flipped[5] ^= 1;
-    expect(verifyCatalogSignature(flipped, signed(body), PUBLIC_PEM)).toBe(false);
-    expect(verifyCatalogSignature(body, signed(body), OTHER_PEM)).toBe(false);
-    expect(verifyCatalogSignature(body, '%%%not base64%%%', PUBLIC_PEM)).toBe(false);
-    expect(verifyCatalogSignature(body, signed(body), 'not a key')).toBe(false);
-  });
-});
 
 describe('CatalogStore', () => {
   it('stores a verified catalog and returns it after a restart', async () => {
@@ -150,22 +141,23 @@ describe('CatalogStore', () => {
   });
 
   it('runs concurrent refreshes one at a time, so the newest catalog wins on disk and in memory', async () => {
-    const v2 = catalogBytes('2026-11-09T00:00:00Z');
-    const v3 = catalogBytes('2026-11-10T00:00:00Z');
+    const v2 = catalogBytes('2026-11-08T00:00:00Z');
+    const v3 = catalogBytes('2026-11-09T00:00:00Z');
     const served = [v2, v3];
     let call = 0;
     const fetchImpl = (async (input: string | URL | Request) => {
-      const index = Math.floor(call++ / 2);
-      const body = served[Math.min(index, 1)];
+      expect(String(input)).toBe(URL);
+      const body = served[Math.min(call++, 1)];
       await new Promise((resolve) => setImmediate(resolve));
-      return String(input).endsWith('.sig') ? new Response(signed(body)) : new Response(new Uint8Array(body));
+      return new Response(envelope(body, signed(body)));
     }) as typeof fetch;
     const s = store(fetchImpl);
     const [first, second] = await Promise.all([s.refresh(), s.refresh()]);
+    expect(call).toBe(2);
     expect(first.lastRefresh?.status).toBe('updated');
-    expect(second.catalog?.publishedAt).toBe('2026-11-10T00:00:00Z');
-    expect(s.snapshot().catalog?.publishedAt).toBe('2026-11-10T00:00:00Z');
-    expect((await store(server(Buffer.from(''), '', 503)).load()).catalog?.publishedAt).toBe('2026-11-10T00:00:00Z');
+    expect(second.catalog?.publishedAt).toBe('2026-11-09T00:00:00Z');
+    expect(s.snapshot().catalog?.publishedAt).toBe('2026-11-09T00:00:00Z');
+    expect((await store(server(Buffer.from(''), '', 503)).load()).catalog?.publishedAt).toBe('2026-11-09T00:00:00Z');
   });
 
   it('gives up on a fetch that hangs and lets the next refresh run', async () => {
@@ -195,5 +187,88 @@ describe('CatalogStore', () => {
     const result = await store(server(bad, signed(bad))).refresh();
     expect(result.lastRefresh?.status).toBe('invalid');
     expect(result.catalog?.publishedAt).toBe('2026-11-08T00:00:00Z');
+  });
+
+  it('accepts a signature from either pinned key', async () => {
+    const first = catalogBytes('2026-11-07T00:00:00Z');
+    expect((await store(server(first, signed(first))).refresh()).lastRefresh?.status).toBe('updated');
+    const second = catalogBytes('2026-11-08T00:00:00Z');
+    expect((await store(server(second, signed(second, spare.privateKey))).refresh()).lastRefresh?.status).toBe('updated');
+    expect((await store(raw('', 503)).load()).catalog?.publishedAt).toBe('2026-11-08T00:00:00Z');
+  });
+
+  it('refuses a signature from a key that is not pinned', async () => {
+    const body = catalogBytes('2026-11-08T00:00:00Z');
+    const result = await store(server(body, signed(body, other.privateKey))).refresh();
+    expect(result.lastRefresh?.status).toBe('bad-signature');
+    expect(result.catalog).toBeNull();
+  });
+
+  it('reads a response that is not an envelope as invalid', async () => {
+    expect((await store(raw('<html>')).refresh()).lastRefresh?.status).toBe('invalid');
+  });
+
+  it('refuses a response over the size limit', async () => {
+    const good = catalogBytes('2026-11-07T00:00:00Z');
+    await store(server(good, signed(good))).refresh();
+    const body = catalogBytes('2026-11-08T00:00:00Z');
+    const text = envelope(body, signed(body));
+    const over = await store(raw(text.padEnd(CATALOG_SIZE_LIMIT + 1))).refresh();
+    expect(over.lastRefresh?.status).toBe('invalid');
+    expect(over.catalog?.publishedAt).toBe('2026-11-07T00:00:00Z');
+    expect((await store(raw(text.padEnd(CATALOG_SIZE_LIMIT))).refresh()).lastRefresh?.status).toBe('updated');
+  });
+
+  it('refuses a catalog dated more than a day ahead', async () => {
+    const ahead = catalogBytes(new Date(now + CATALOG_FUTURE_LIMIT_MS + 1).toISOString());
+    const refused = await store(server(ahead, signed(ahead))).refresh();
+    expect(refused.lastRefresh?.status).toBe('future');
+    expect(refused.catalog).toBeNull();
+    const atLimit = catalogBytes(new Date(now + CATALOG_FUTURE_LIMIT_MS).toISOString());
+    expect((await store(server(atLimit, signed(atLimit))).refresh()).lastRefresh?.status).toBe('updated');
+  });
+
+  it('keeps a stored catalog when the clock reads earlier than its date', async () => {
+    const body = catalogBytes('2026-11-08T00:00:00Z');
+    await store(server(body, signed(body))).refresh();
+    now = Date.parse('2026-01-01T00:00:00Z');
+    expect((await store(raw('', 503)).load()).catalog?.publishedAt).toBe('2026-11-08T00:00:00Z');
+  });
+
+  it('refuses a catalog older than the baseline with nothing kept', async () => {
+    const body = catalogBytes('2026-11-06T00:00:00Z');
+    const result = await store(server(body, signed(body)), '2026-11-07T00:00:00Z').refresh();
+    expect(result.lastRefresh?.status).toBe('rollback');
+    expect(result.catalog).toBeNull();
+  });
+
+  it('compares with the baseline when it is newer than the kept catalog', async () => {
+    const kept = catalogBytes('2026-11-05T00:00:00Z');
+    await store(server(kept, signed(kept))).refresh();
+    const between = catalogBytes('2026-11-06T00:00:00Z');
+    expect((await store(server(between, signed(between)), '2026-11-07T00:00:00Z').refresh()).lastRefresh?.status).toBe('rollback');
+  });
+
+  it('reads the baseline’s own date as unchanged', async () => {
+    const body = catalogBytes('2026-11-07T00:00:00Z');
+    expect((await store(server(body, signed(body)), '2026-11-07T00:00:00Z').refresh()).lastRefresh?.status).toBe('unchanged');
+  });
+
+  it('uses a new catalog this run when it can’t be written', async () => {
+    const body = catalogBytes('2026-11-08T00:00:00Z');
+    writeFileSync(join(dir, 'file'), '');
+    const s = new CatalogStore({ dir: join(dir, 'file'), url: URL, publicKeys: [PUBLIC_PEM], baselinePublishedAt: null, fetchImpl: server(body, signed(body)), now: () => now });
+    const result = await s.refresh();
+    expect(result.lastRefresh?.status).toBe('updated');
+    expect(result.catalog?.publishedAt).toBe('2026-11-08T00:00:00Z');
+  });
+
+  it('asks for a fresh copy without cookies', async () => {
+    const init = vi.fn();
+    await store((async (_input: string | URL | Request, options?: RequestInit) => {
+      init(options?.cache, options?.credentials);
+      return new Response('', { status: 503 });
+    }) as typeof fetch).refresh();
+    expect(init).toHaveBeenCalledExactlyOnceWith('no-store', 'omit');
   });
 });

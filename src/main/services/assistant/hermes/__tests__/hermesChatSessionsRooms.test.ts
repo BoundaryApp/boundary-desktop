@@ -418,6 +418,45 @@ describe('channel wake with Hermes as a member (ADR 0023 §9)', () => {
     expect(speakersSent(sender.send)).toEqual(['assistant', 'ana']);
   });
 
+  it("doesn't wake or chain-wake a member outside the channel's project (quiet start decision 8)", async () => {
+    // Ana is a member of the room but was taken out of its project.
+    store.setProjectAgentMembership({ since: '2026-01-01T00:00:00.000Z', byProject: { site: [] }, newAgents: [] });
+    scriptReplies([[/^@Hermes plan/m, 'Plan drafted. @Ana can you source it?']]);
+    const room = {
+      id: 'ch1',
+      slug: 'research',
+      title: 'research',
+      sessionId: 'chan-1',
+      memberSlugs: ['assistant', 'ana'],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      projectId: 'site',
+    };
+    vi.mocked(store.getChannelBySessionId).mockReturnValue(room);
+    vi.mocked(store.listStoredAgents).mockReturnValue([hermes, ana]);
+    vi.mocked(store.getStoredAgent).mockImplementation((slug: string) => [hermes, ana].find((a) => a.slug === slug) ?? null);
+    resumeSession.mockResolvedValue({ sessionId: 'chan-1', messages: [] });
+
+    const posted = await startHermesChatStream({ id: 1, isDestroyed: () => false, send: vi.fn() } as never, {
+      requestId: 'req-ana',
+      sessionId: 'chan-1',
+      messages: [{ role: 'user', content: '@Ana are you there?' }],
+    });
+    expect(posted.posted).toBe(true);
+    expect(submitPrompt).not.toHaveBeenCalled();
+
+    const sender = { id: 1, isDestroyed: () => false, send: vi.fn() };
+    await startHermesChatStream(sender as never, {
+      requestId: 'req-room',
+      sessionId: 'chan-1',
+      messages: [{ role: 'user', content: '@Hermes plan the launch' }],
+    });
+    await vi.waitFor(() =>
+      expect(sender.send).toHaveBeenCalledWith('hermes-chat:end', expect.objectContaining({ requestId: 'req-room' }))
+    );
+    expect(speakersSent(sender.send)).toEqual(['assistant']);
+  });
+
   it('does not wake Hermes when it is not a member', async () => {
     scriptReplies([[/.*/, 'ok']]);
     vi.mocked(store.getChannelBySessionId).mockReturnValue({

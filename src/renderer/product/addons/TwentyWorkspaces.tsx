@@ -6,13 +6,15 @@ import { Segmented } from '../../components/ui/segmented';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
 import type { AddonListing, TwentyAccess, TwentyWorkspace } from '../../../shared/types/addons';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { Panel } from './AddonPanel';
-import { ACCESS_LABEL, keysText, OWNER_PASSWORD_COPIED } from './addonCopy';
+import { ACCESS_LABEL, keysText, listingPort, OWNER_PASSWORD_COPIED } from './addonCopy';
 import { agentName, changeTwentyAccess, openLocalTwenty, reloadTwenty } from './useTwenty';
 import { AddonFromYourCircles, ofAddon, SharedWithCircles, TWENTY_WORDS, usedSlugs, type WorkspaceKeys } from './SharedServices';
 import { useSharedServices } from './useSharedServices';
 import { lineFromIpc } from './addonPageActions';
 import { LOCAL_TWENTY_SERVICE, twentyServiceId } from '@boundary/circles/shared';
+import { THIS_HOST } from '../thisHost';
 
 const ACCESS_ORDER: TwentyAccess[] = ['read', 'write'];
 
@@ -94,7 +96,7 @@ const LocalRow: React.FC<{ listing: AddonListing; workspace: TwentyWorkspace; on
   const on = listing.installed;
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const port = listing.entry.port?.default;
+  const port = listingPort(listing);
 
   const setAccess = async (access: TwentyAccess) => {
     setError(await changeTwentyAccess(() => window.electronAPI.addons.twenty.setAccess(workspace.slug, access)));
@@ -107,13 +109,13 @@ const LocalRow: React.FC<{ listing: AddonListing; workspace: TwentyWorkspace; on
 
   return (
     <Row
-      label="On this Mac"
+      label={`On ${THIS_HOST}`}
       workspace={workspace}
       pill={on ? null : <Pill>Off</Pill>}
       detail={
         on
-          ? `localhost:${port ?? 3000} · ${listing.entry.services.length} containers · data stays on this Mac`
-          : 'Containers stopped. Its data stays on this Mac.'
+          ? `localhost:${port} · ${listing.entry.services.length} containers · data stays on ${THIS_HOST}`
+          : `Containers stopped. Its data stays on ${THIS_HOST}.`
       }
       control={
         on ? (
@@ -271,7 +273,7 @@ const DisconnectSheet: React.FC<{
         <Callout variant="warn">{`${name} is shared with ${sharedIn.join(', ')}. Stop sharing it there first.`}</Callout>
       ) : null}
       <p className="wb-sheet-lede">
-        {`Agents lose this workspace after the next assistant restart. The workspace and its records stay in Twenty. Boundary forgets the keys; revoke them in Twenty if you no longer need them.${last ? ' Twenty CRM then has nothing connected.' : ''}`}
+        {`Agents lose this workspace after the next assistant restart. The workspace and its records stay in Twenty. ${APP_NAME} forgets the keys; revoke them in Twenty if you no longer need them.${last ? ' Twenty CRM then has nothing connected.' : ''}`}
       </p>
     </Sheet>
   );
@@ -319,7 +321,7 @@ export const TwentyWorkspaces: React.FC<{
         </Button>
         {!local && onRunHere ? (
           <Button type="button" size="sm" variant="secondary" onClick={onRunHere}>
-            Also run Twenty on this Mac
+            Also run Twenty on {THIS_HOST}
           </Button>
         ) : null}
       </div>

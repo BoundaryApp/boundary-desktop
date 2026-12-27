@@ -10,6 +10,7 @@ import {
   mentionsMe,
   resolveNotifyLevel,
   repliesToMe,
+  shortKey,
   type CircleMessage,
   type CircleMessageRef,
   type CircleNotifyGlobal,
@@ -210,7 +211,7 @@ export function createCircleNotifier(
     queues.delete(circleKey);
     if (disposed || batch.length === 0) return;
 
-    const log: Record<string, unknown> = { circle: circleKey.slice(0, 8), queued: batch.length, shown: 0, summary: false };
+    const log: Record<string, unknown> = { circle: shortKey(circleKey), queued: batch.length, shown: 0, summary: false };
 
     let circle: Awaited<ReturnType<CircleNotifierDeps['describe']>>;
     try {

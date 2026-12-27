@@ -15,6 +15,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { typeCheckSteps } from './check-steps.mjs';
 import {
   brokenLinkDependencies,
   foreignWorkspaceLinks,
@@ -38,8 +39,9 @@ const extraStages = existsSync(extraStagesFile)
  * The static checks are the parts of package.json's `check:static`, run here as parallel steps.
  * Test Build runs the same scripts as named steps, and the pre-push hook runs `check:static`.
  */
-const staticChecks = JSON.parse(readFileSync('package.json', 'utf8'))
-  .scripts['check:static'].split('&&')
+const scripts = JSON.parse(readFileSync('package.json', 'utf8')).scripts;
+const staticChecks = scripts['check:static']
+  .split('&&')
   .map((part) => part.trim().replace(/^bun run /, ''));
 
 /**
@@ -63,12 +65,11 @@ function matchTestBuild() {
 /** Script names refer to package.json, so Test Build and this run the same commands. */
 const stages = [
   [
-    // `type-check` as two parallel steps.
-    { name: 'tsc (src and tests)', cmd: ['bunx', 'tsc', '-p', 'tsconfig.test.json'] },
-    { name: 'tsc (tooling)', cmd: ['bunx', 'tsc', '-p', 'tsconfig.tooling.json'] },
-    { name: 'tsc (circles package)', cmd: ['bunx', 'tsc', '-p', 'packages/circles/tsconfig.json'] },
-    // `lint` on several threads. Test Build runs it on one, within the runner's memory.
-    { name: 'lint', cmd: ['bunx', 'eslint', '--concurrency', 'auto', '.'] },
+    // `type-check`, one parallel step per tsconfig.
+    ...typeCheckSteps(scripts['type-check']),
+    // `lint` on several threads, each within the default heap. Test Build runs it on one, with
+    // the 6 GB heap the `lint` script sets.
+    { name: 'lint', cmd: ['bunx', 'eslint', '--concurrency', 'auto', '--max-warnings', '0', '.'] },
     ...staticChecks.map((script) => ({ name: script, cmd: ['bun', 'run', script] })),
     ...(extraStages.withStatic ?? []),
   ],

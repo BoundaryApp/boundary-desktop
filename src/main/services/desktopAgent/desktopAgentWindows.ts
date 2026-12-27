@@ -6,6 +6,7 @@ import {
 } from '../../../shared/types/desktopAgent';
 import type { DesktopAgentStore } from './desktopAgentSetting';
 import { BUTTON_SIZE, nearestScreenSpot, panelBounds, placeButton, type Rect, type ScreenSpot, type SpotDisplay } from './screenSpot';
+import { isOneOf } from '../../../shared/utils/isOneOf';
 
 /**
  * The desktop button's and panel's windows (ADR 0058 §2, §6). The app's page opens them with
@@ -29,6 +30,8 @@ export interface DesktopAgentWindow {
   hide(): void;
   close(): void;
   isDestroyed(): boolean;
+  isVisible(): boolean;
+  isFocused(): boolean;
   setBounds(bounds: Rect): void;
   getBounds(): Rect;
   on(event: 'closed' | 'resized', listener: () => void): unknown;
@@ -62,11 +65,12 @@ export async function initDesktopAgentWindows(next: DesktopAgentDeps): Promise<v
   await next.whenReady();
   // A display unplugged, added or resized while the app runs: place both windows again (§5).
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed'] as const) {
-    next.screen.on?.(event, placeAgain);
+    next.screen.on?.(event, placeDesktopAgentWindows);
   }
 }
 
-function placeAgain(): void {
+/** Move both open windows to where the stored spot and panel size say. For values put back in the store. */
+export function placeDesktopAgentWindows(): void {
   const button = open.get(BUTTON_WINDOW);
   if (button && !button.isDestroyed()) button.setBounds(buttonBounds());
   const panel = open.get(PANEL_WINDOW);
@@ -77,7 +81,7 @@ function storedSpot(): ScreenSpot | null {
   // Stored values can be stale or edited by hand, so check them rather than trust the type.
   const value: Partial<ScreenSpot> | undefined = deps?.store.get('desktopAgentSpot');
   if (!value || typeof value.displayId !== 'number' || typeof value.along !== 'number') return null;
-  if (!['top', 'right', 'bottom', 'left'].includes(value.edge as string)) return null;
+  if (!isOneOf(['top', 'right', 'bottom', 'left'], value.edge)) return null;
   return value as ScreenSpot;
 }
 
@@ -171,7 +175,7 @@ export function adoptDesktopAgentWindow(win: DesktopAgentWindow, frameName: stri
 }
 
 export function isDesktopAgentWindow(win: unknown): boolean {
-  return [...open.values()].includes(win as DesktopAgentWindow);
+  return isOneOf([...open.values()], win);
 }
 
 /** Close both windows: when the switch goes off and when the page that drew them reloads. */
@@ -230,6 +234,12 @@ export function buttonMenuTemplate(): ({ label: string; click: () => void } | { 
     { type: 'separator' as const },
     { label: 'Hide button', click: () => setButtonHidden(true) },
   ];
+}
+
+/** The panel's window; undefined when it isn't open. */
+export function panelWindow(): DesktopAgentWindow | undefined {
+  const win = open.get(PANEL_WINDOW);
+  return win && !win.isDestroyed() ? win : undefined;
 }
 
 /** The button's window, for its menu to open over. */

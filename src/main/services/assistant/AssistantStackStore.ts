@@ -21,6 +21,7 @@ import {
 import type { StackHostLocation } from '../../../shared/types/stackHostLocation';
 import { readStoreFromMemory } from '../storeMemoryCache';
 import { sameEndpoint } from '../../../shared/utils/endpointUrl';
+import { isOneOf } from '../../../shared/utils/isOneOf';
 
 interface AssistantStackStoreShape {
   setupComplete: boolean;
@@ -143,9 +144,7 @@ export function markAssistantStackSetupComplete(): void {
  */
 export function getStoredPortOffset(): number {
   const raw = store.get('portOffset');
-  return (BOUNDARY_ASSISTANT_PORT_OFFSETS as readonly number[]).includes(raw ?? -1)
-    ? (raw as number)
-    : BOUNDARY_ASSISTANT_PORT_OFFSET;
+  return isOneOf(BOUNDARY_ASSISTANT_PORT_OFFSETS, raw) ? raw : BOUNDARY_ASSISTANT_PORT_OFFSET;
 }
 
 /**
@@ -216,10 +215,9 @@ export function getStoredInstallRun(): StoredInstallRun | null {
   return { key, runFolder, kind, version, startedAt };
 }
 
-/** Stores the run an install job follows, or clears it with null. Only `stackInstallJob` writes it. */
-export function setStoredInstallRun(run: StoredInstallRun | null): void {
-  if (run) store.set('installRun', run);
-  else store.delete('installRun');
+/** Deletes the stored install run, once the install host has taken it over or found it unusable. */
+export function clearStoredInstallRun(): void {
+  store.delete('installRun');
 }
 
 /** This install's listener key as stored: the encrypted seed and the plain public key. */

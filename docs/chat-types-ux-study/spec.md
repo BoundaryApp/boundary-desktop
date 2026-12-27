@@ -7,6 +7,7 @@ The decision is [ADR 0023](../adr/0023-chat-types-and-hermes-home.md). The visua
 | Status | Proposed |
 | Visuals | [index.html](index.html), [01-chat-types.html](01-chat-types.html) |
 | Decision | [ADR 0023](../adr/0023-chat-types-and-hermes-home.md) (Accepted). Supersedes 0007 §1–3; amends 0008, 0009, 0014 |
+| Amended by | [ADR 0084](../adr/0084-quiet-start-chat-screen.md): the chat screen's two panels, ⌘K and one agent thread per scope. The acceptance criteria describe the screen as amended; the Work lists and the mock keep the original layout |
 | Upstream | [CR 0002](../change-requests/0002-dm-context-budget.md) (Phase 7b only; R1–R2 delivered 2 Oct 2026) |
 | Started | 1 Oct 2026 |
 
@@ -68,7 +69,7 @@ Boundary-only, small. Ship first so every later phase reads the name from one pl
 
 **AC**
 
-- [ ] 1.1 Every surface that named the base agent "Assistant" now says "Hermes": rail, header, speaker line, @ menu, roster, inspector.
+- [ ] 1.1 Every surface on the chat screen that named the base agent "Assistant" shows the built-in record's name: chat header, speaker line, @ menu, Who's here, the agent list and agent details.
 - [x] 1.2 An existing install shows "Hermes" after upgrade, and the built-in slug is still `assistant`.
 - [x] 1.3 No renderer file names the base agent with a string literal (a grep test or lint rule covers it).
 - [x] 1.4 Creating an agent named "Hermes" is refused with a clear message.
@@ -104,11 +105,11 @@ Main process only. The UI keeps working: the renderer maps the new kinds onto to
 
 - [ ] 2.1 After upgrade:
   - every former Assistant session (standing or leftover) and every external-source session lists as `hermes`
-  - each personality's standing session lists as `dm`
+  - each personality's standing session lists as `dm`, as its Home thread (ADR 0084 §6)
   - every other personality session lists as `side`
   - nothing is lost or duplicated
 - [x] 2.2 Migration is idempotent and survives a restart mid-way (it is derived on each list, apart from dropping the built-in's standing key).
-- [x] 2.3 Creating a Hermes chat never changes any DM. Opening a personality's DM twice returns the same session.
+- [x] 2.3 Creating a Hermes chat never changes any DM. Opening a personality's DM twice in the same scope returns the same session.
 - [x] 2.4 Branching a Hermes chat gives `hermes`. Branching a personality's DM gives `side` with that agent.
 - [x] 2.5 Make channel works on Hermes chats only, and the resulting room has Hermes as a member.
 - [x] 2.6 Tests: the `annotateThreadsWithAgents` matrix (channel / built-in / standing / non-standing / external source / unknown owner), the create split, branch kinds, last-opened fallback.
@@ -167,12 +168,12 @@ The main visible change. Follow [01-chat-types.html](01-chat-types.html): states
 
 **AC**
 
-- [x] 3.1 The rail shows All chats, the Hermes section (≤5 rows, newest first, source tags), Channels and DMs, in the mock's order. The built-in is never listed under DMs.
-- [x] 3.2 Every header names the kind in words, and its mark matches the rail row's.
-- [x] 3.3 ⌘N from any conversation opens a new Hermes chat. DMs `+` never creates a second thread for an agent.
+- [x] 3.1 The left panel's **Chats** shows the scope's Hermes chats (≤5 rows, newest first, source tags). Agents, channels and side chats are in Who's here (ADR 0084 §3).
+- [x] 3.2 Every header names the kind in words, and its mark matches the conversation's row in the panels and All chats.
+- [x] 3.3 ⌘N from any conversation opens a new Hermes chat in the scope shown. Opening an agent never creates a second thread for it in the same scope.
 - [x] 3.4 Side chats open with their own header and a working *Open DM with {agent}*.
-- [x] 3.5 Inspector tabs follow the new table. Keep as DM is gone everywhere.
-- [x] 3.6 Light and dark both match the mock. Marks pass 3:1 against the panel.
+- [x] 3.5 Keep as DM is gone everywhere. The inspector tabs in the table above were replaced by details (ADR 0084 §4).
+- [x] 3.6 Marks pass 3:1 against the panel in light and dark.
 - [x] 3.7 Tests: rail grouping and limits, `conversationMeta` for each kind, `inspectorTabsFor`, the ⌘N handler, the DM `+` picker.
 
 ---
@@ -197,8 +198,8 @@ Replaces the Recent pane. Mock state `all`.
 **AC**
 
 - [x] 4.1 All chats lists every conversation of every kind, newest first, grouped by day.
-- [x] 4.2 The kind, agent and source filters combine. Search narrows within them. An empty result says which filters are on and offers Clear.
-- [x] 4.3 *All Hermes chats…* opens with only Hermes chats.
+- [x] 4.2 The kind, agent, scope and source filters combine. Search narrows within them. An empty result says which filters are on and offers **Clear filters**.
+- [x] 4.3 *All chats in {scope}…* opens with the scope filter set to that scope. Before the first project the link is *All Hermes chats…* and opens with only Hermes chats.
 - [x] 4.4 The app never opens on All chats after ready or a restart.
 - [x] 4.5 Tests: filter combinations, search fields, deep-link filter, empty state.
 
@@ -267,7 +268,7 @@ Mock states `mentions` and `dm-ch`. Channels only; DMs never appear (ADR 0023 §
 - [x] 6.1 Every `@agent` you sent in any channel appears once per mentioned agent, newest first, with that agent's reply or *No reply yet*.
 - [x] 6.2 Chain-woken replies and posts never appear as your mentions. DM messages never appear.
 - [x] 6.3 The agent's In channels tab shows exactly that agent's cards, filterable by channel.
-- [x] 6.4 The rail count is unseen replies only. It clears when Mentions is opened and survives a restart.
+- [x] 6.4 The count beside Mentions in ⌘K's Go to is unseen replies only. It clears when Mentions is opened and survives a restart.
 - [x] 6.5 Open in #room lands on the message. Continue in DM and Continue in a Hermes chat carry the exchange as a quote. Ask again pre-fills without sending.
 - [x] 6.6 Tests:
   - index building: single and multiple mentions, chain wakes, no reply, posts, a member removed later, the built-in

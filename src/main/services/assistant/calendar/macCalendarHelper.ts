@@ -9,6 +9,7 @@ import {
   type MacHelperErrorCode,
   type MacHelperState,
 } from './macCalendarProtocol';
+import { macCalendarsSupported } from './calendarModel';
 import { errorName } from '../../../../shared/utils/errorText';
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -41,6 +42,8 @@ export interface MacCalendarHelperOptions {
   binaryPath: string;
   args?: string[];
   spawn?: typeof nodeSpawn;
+  /** False where no build has the helper: every request answers `missing` and nothing is spawned. */
+  supported?: boolean;
   /** Receives op names, ids, codes, counts and lengths. Never request params or reply results. */
   log: (msg: string, data?: Record<string, unknown>) => void;
 }
@@ -152,6 +155,10 @@ export class MacCalendarHelper {
   }
 
   private start(): void {
+    if (this.opts.supported === false) {
+      this.currentState = 'missing';
+      return;
+    }
     const spawnFn = this.opts.spawn ?? nodeSpawn;
     let child: ChildProcess;
     try {
@@ -310,6 +317,7 @@ export function getMacCalendarHelper(): MacCalendarHelper {
     const fixture = process.env.BOUNDARY_CALENDAR_HELPER_FIXTURE;
     singleton = new MacCalendarHelper({
       binaryPath: resolveMacCalendarHelperPath(),
+      supported: macCalendarsSupported(),
       args: fixture ? ['--fixture', fixture] : [],
       log: (msg, data) => persistDebugLog('calendars', msg, data ?? {}),
     });

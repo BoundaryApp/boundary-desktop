@@ -93,11 +93,13 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
 
   // A link about a model: Inference, at that person's row when one is named (ADR 0043 §6).
   const [inferencePerson, setInferencePerson] = useState<{ person?: string; seq: number }>({ seq: 0 });
-  // Each request to open the add-provider sheet counts up; leaving Inference forgets it, so a
-  // later visit doesn't open the sheet again.
+  // Each request to open the add-provider sheet counts up; leaving Inference forgets it and the
+  // person, so a later visit opens on Stack without the sheet.
   const [addProviderRequest, setAddProviderRequest] = useState(0);
   useEffect(() => {
-    if (view !== 'inference') setAddProviderRequest(0);
+    if (view === 'inference') return;
+    setAddProviderRequest(0);
+    setInferencePerson((was) => (was.person ? { seq: was.seq } : was));
   }, [view]);
   useOpenInferenceRequests(({ person, addConfidentialProvider }) => {
     setInferencePerson((was) => ({ person, seq: was.seq + 1 }));

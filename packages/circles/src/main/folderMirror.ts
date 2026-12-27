@@ -20,10 +20,11 @@ import { watch as fsWatch } from 'node:fs';
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'hypercore-crypto';
-import type { UnsharedFile } from '../shared';
+import { conflictPath, type UnsharedFile } from '../shared';
 import { createSerialQueue } from '../shared/utils';
-import { cleanPath, conflictPath, type FolderFile, type FolderRole, isNeverShared, MAX_FILE_BYTES } from './folderOps';
+import { cleanPath, type FolderFile, type FolderRole, isNeverShared, MAX_FILE_BYTES } from './folderOps';
 import { errorName } from './errorKind';
+import { THIS_HOST } from './thisHost';
 
 /** One shared folder, as the mirror uses it. `SharedFolders` provides it for an open folder. */
 export interface MirrorFolder {
@@ -301,7 +302,7 @@ export class FolderMirror {
       }
       // A reader's change stays on this Mac, beside the new version (ADR 0049 §8).
       if (localHash !== null) {
-        const copy = conflictPath(disk.path, 'this Mac', 1);
+        const copy = conflictPath(disk.path, THIS_HOST, 1);
         await rename(path.join(this.root, disk.path), path.join(this.root, copy));
         this.unshared.set(fold(copy), { path: copy, reason: 'reader-change' });
       }

@@ -19,9 +19,13 @@ import {
   getSessionChannelId,
   getSessionInference,
   getStandingDmMap,
+  getAgentThreadId,
+  getAgentThreadMaps,
+  setAgentThreadId,
   getStoredAgent,
   setStandingDmSessionId,
   listSessionInferenceMarks,
+  rekeyRowNotesToStoredIds,
   resetHermesAgentsStoreForTests,
   retargetSessionInferenceModel,
   setSessionAgentSlug,
@@ -122,6 +126,12 @@ describe('hermesAgentStore pool turns', () => {
     level: 'B',
     moved: null,
     mixedProviders: false,
+  });
+
+  it('keeps why a turn’s level was capped, and leaves the field out when it wasn’t', () => {
+    appendPoolServedTurn('s1', { ...turn(1), levelCapReason: 'unreviewed-release' });
+    appendPoolServedTurn('s1', turn(2));
+    expect(listPoolServedTurns('s1')).toEqual([{ ...turn(1), levelCapReason: 'unreviewed-release' }, turn(2)]);
   });
 
   it('keeps only the record’s own fields', () => {
@@ -362,6 +372,46 @@ describe('hermesAgentStore standing DMs (ADR 0023)', () => {
   });
 });
 
+describe('hermesAgentStore agent threads per scope (quiet start decision 9)', () => {
+  beforeEach(() => resetHermesAgentsStoreForTests());
+
+  it('keeps an existing install’s thread as the agent’s Home thread, unchanged', () => {
+    // A store written before per-scope threads holds only the standing DM map.
+    resetHermesAgentsStoreForTests(undefined, { ana: 's-ana', ben: null });
+    expect(getAgentThreadId('ana', null)).toBe('s-ana');
+    expect(getAgentThreadId('ana', 'site')).toBeNull();
+    expect(getAgentThreadMaps()).toEqual({
+      standingDmByAgent: { ana: 's-ana', ben: null },
+      projectThreadsByAgent: {},
+    });
+  });
+
+  it('keys project threads by agent and project, beside the Home threads', () => {
+    setStandingDmSessionId('ana', 's-ana');
+    setAgentThreadId('ana', 'site', 's-ana-site');
+    setAgentThreadId('ana', 'tax', 's-ana-tax');
+    setAgentThreadId('ben', 'site', 's-ben-site');
+    expect(getAgentThreadId('ana', null)).toBe('s-ana');
+    expect(getAgentThreadId('ana', 'site')).toBe('s-ana-site');
+    expect(getAgentThreadId('ben', 'site')).toBe('s-ben-site');
+    expect(getStandingDmMap()).toEqual({ ana: 's-ana' });
+
+    setAgentThreadId('ana', 'site', null);
+    expect(getAgentThreadMaps().projectThreadsByAgent).toEqual({
+      ana: { tax: 's-ana-tax' },
+      ben: { site: 's-ben-site' },
+    });
+    setAgentThreadId('ana', null, 's-ana-2');
+    expect(getStandingDmMap()).toEqual({ ana: 's-ana-2' });
+  });
+
+  it('never gives the built-in agent a thread in any scope', () => {
+    setAgentThreadId('assistant', 'site', 's1');
+    setAgentThreadId('assistant', null, 's2');
+    expect(getAgentThreadMaps()).toEqual({ standingDmByAgent: {}, projectThreadsByAgent: {} });
+  });
+});
+
 describe('hermesAgentStore per stack', () => {
   it('keeps each stack’s records apart', () => {
     vi.stubEnv('BOUNDARY_ASSISTANT_ROOT', undefined);
@@ -451,3 +501,35 @@ describe('hermesAgentStore room voices sent', () => {
   });
 });
 
+describe('rekeyRowNotesToStoredIds', () => {
+  const storeWith = (data: Record<string, unknown>) => ({
+    data,
+    get: (key: string) => data[key],
+    set: (key: string, value: unknown) => {
+      data[key] = value;
+    },
+  });
+
+  it('moves notes written under a runtime id to its stored id, keeping the stored id’s own', () => {
+    const opened = storeWith({
+      sessionAliases: { 'runtime-1': 'stored-1', 'runtime-2': 'stored-1' },
+      replyEndings: { 'runtime-1': { '2': 'stopped', '4': 'stopped' }, 'stored-1': { '4': 'interrupted' } },
+      noReplies: { 'runtime-2': { '5': { reason: 'failed' } } },
+      replyWritingVoices: { 'runtime-1': { '2': 'News' } },
+      promptWritingVoices: { other: { '1': 'news' } },
+    });
+    rekeyRowNotesToStoredIds(opened as never);
+    expect(opened.data.replyEndings).toEqual({ 'stored-1': { '2': 'stopped', '4': 'interrupted' } });
+    expect(opened.data.noReplies).toEqual({ 'stored-1': { '5': { reason: 'failed' } } });
+    expect(opened.data.replyWritingVoices).toEqual({ 'stored-1': { '2': 'News' } });
+    // No alias: left where it is.
+    expect(opened.data.promptWritingVoices).toEqual({ other: { '1': 'news' } });
+  });
+
+  it('writes nothing when there is nothing to move', () => {
+    const opened = storeWith({ sessionAliases: {}, replyEndings: { 'stored-1': { '2': 'stopped' } } });
+    const set = vi.spyOn(opened, 'set');
+    rekeyRowNotesToStoredIds(opened as never);
+    expect(set).not.toHaveBeenCalled();
+  });
+});

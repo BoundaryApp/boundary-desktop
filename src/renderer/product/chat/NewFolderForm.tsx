@@ -16,6 +16,7 @@ import { Checkbox } from '../../components/ui/checkbox';
 import { Input } from '../../components/ui/input';
 import { Segmented } from '../../components/ui/segmented';
 import { CODING_COPY } from './codingCopy';
+import { INSTALL_GIT, THIS_HOST } from '../thisHost';
 
 /**
  * New folder… in the add sheet (ADR 0028 §8, mock flow 1 "New folder" and "Name taken"):
@@ -141,7 +142,7 @@ export const NewFolderForm: React.FC<NewFolderFormProps> = ({
 
   return (
     <>
-      <h2 id="wb-add-folder-title">Create a folder on this Mac</h2>
+      <h2 id="wb-add-folder-title">Create a folder on {THIS_HOST}</h2>
       <label className="wb-field">
         <span>Name</span>
         <Input
@@ -216,7 +217,7 @@ export const NewFolderForm: React.FC<NewFolderFormProps> = ({
         title="Start a git repo"
         description={
           defaults && !defaults.gitAvailable
-            ? `Git isn’t installed on this Mac, so ${APP_NAME} can’t start a repo. Installing the Xcode command line tools adds it.`
+            ? `Git isn’t installed on ${THIS_HOST}, so ${APP_NAME} can’t start a repo. ${INSTALL_GIT}`
             : 'Adds an empty first commit, so every change the coding agent makes can be undone.'
         }
       />

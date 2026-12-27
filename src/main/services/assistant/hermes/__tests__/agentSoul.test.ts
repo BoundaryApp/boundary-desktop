@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { localStackFiles } from '../../../stackHost/localStackHost';
 import { createFakeStackFiles } from '../../../stackHost/fakeStackFiles';
 import {
@@ -15,6 +15,9 @@ import {
   stripLegacyAppSections,
 } from '../agentSoul';
 import { LEGACY_SOUL_TAILS } from '../legacySoulTails';
+
+const persistDebugLog = vi.hoisted(() => vi.fn());
+vi.mock('../../../../persistDebugLog', () => ({ persistDebugLog }));
 
 const temps: string[] = [];
 
@@ -154,7 +157,10 @@ describe('plain souls and the old app sections (ADR 0075 §3, §8)', () => {
       'data:hermes/profiles/mine/SOUL.md': '# Mine\n\nMy own words.\n',
       'data:hermes/SOUL.md': builtin,
     });
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    persistDebugLog.mockClear();
     expect(await migrateAgentSouls(files, ['scout', 'mine', 'gone', 'assistant'], 'Boundary')).toEqual(['scout']);
+    expect(persistDebugLog.mock.calls).toEqual([['agent-soul', 'app sections removed', { slug: 'scout' }]]);
     expect(await files.readText('data', 'hermes/profiles/scout/SOUL.md')).toBe(plain);
     expect(await files.readText('data', 'hermes/profiles/mine/SOUL.md')).toBe('# Mine\n\nMy own words.\n');
     expect(await files.readText('data', 'hermes/SOUL.md')).toBe(builtin);

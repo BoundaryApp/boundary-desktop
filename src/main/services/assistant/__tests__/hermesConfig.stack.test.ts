@@ -11,6 +11,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadYaml } from '../../loadYaml';
+import { HERMES_BRIDGE_SERVER_KEY, HERMES_PINNED_TOOLS_KEY, HERMES_SAVE_TOOL_NAME } from '../../hostBridge/hermesProvision';
 import { setHostBridgeBrowserSettings } from '../../hostBridge/hostBridgeStore';
 import { __test } from '../AssistantStackService';
 import { AGENT_MCP_SERVERS } from '../hermesAgentMcpServers';
@@ -21,12 +22,12 @@ import {
   HERMES_CONFIG_APPLY_ARGS,
   hermesEnvRefNames,
   parseHermesConfigApplyOutput,
-  parseHermesEnv,
   planHermesProfileWrites,
   type DesiredHermesProfile,
 } from '../hermesConfigApply';
 import { BOUNDARY_PLATFORM_HINT, BOUNDARY_PLATFORM_HINT_KEY } from '../hermesPlatformHint';
 import { HERMES_ROUTER_SESSION_HEADER } from '../../inference/inferenceRouterService';
+import { parseHermesEnv } from '../stackEnv';
 import { execInHermes, probeStack, pythonJsonInHermes, skipNote, type StackTarget } from './stackHarness';
 
 const probe = await probeStack();
@@ -94,6 +95,8 @@ for key in json.loads(${JSON.stringify(JSON.stringify(keys))}):
     out.append({"key": key, "known": bool(known), "suggestion": suggestion, "refused": bool(refused)})
 print(json.dumps(out))
 `;
+
+const OTHER_BRIDGE_TOOL = `mcp__${HERMES_BRIDGE_SERVER_KEY}__pick_files`;
 
 const TEMP_PREFIX = '/tmp/boundary-stack-contract.';
 
@@ -176,7 +179,7 @@ describe.skipIf(!probe.ok)(`Hermes config.yaml keys and the settings program${sk
     // The calendar-mac entry's url and its settings for a server the app hosts.
     expect(keys).toEqual(
       expect.arrayContaining(
-        ['url', 'connect_timeout', 'keepalive_interval', 'parked_retry_interval'].map(
+        ['url', 'keepalive_interval', 'parked_retry_interval'].map(
           (key) => `mcp_servers.calendar-mac.${key}`
         )
       )
@@ -187,7 +190,9 @@ describe.skipIf(!probe.ok)(`Hermes config.yaml keys and the settings program${sk
     const byKey = new Map(verdicts.map((v) => [v.key, v]));
     // The control: the check can see a refusal.
     expect(byKey.get(REFUSED_KEY)).toMatchObject({ known: false, refused: true });
-    expect(verdicts.filter((v) => keys.includes(v.key) && !v.known)).toEqual([]);
+    // The stack's overlay adds the pinned tools key, so Hermes's validator doesn't know it; the
+    // case for the pinned Save tool checks that key's effect.
+    expect(verdicts.filter((v) => keys.includes(v.key) && !v.known).map((v) => v.key)).toEqual([HERMES_PINNED_TOOLS_KEY]);
   });
 
   it('the settings program writes every profile, reports a refused key as a result line, and exits 0', async () => {
@@ -249,9 +254,35 @@ describe.skipIf(!probe.ok)(`Hermes config.yaml keys and the settings program${sk
     expect(refusedStored.platform_hints).toEqual({ boundary: 'contract hint' });
   });
 
-  // Uses the profiles the settings program wrote in the case above. Hermes v0.23.1's browser tools
-  // read `browser.cdp_url` through `browser_cfg` → `load_user_config_effective`, which expands
-  // `${VAR}` from the profile's secret scope (`_env_ref_lookup`), so each profile gets its own token.
+  // Uses the profiles the settings program wrote in the case above. A stand-in `boundary` server's
+  // tools are registered in this process only.
+  it('Hermes lists the pinned Save tool directly and defers the bridge’s other tools', async () => {
+    const deferred = (dir: string) =>
+      pythonJsonInHermes<Record<string, boolean>>(
+        target,
+        `
+import json, sys
+sys.path.insert(0, "/opt/hermes")
+from tools.registry import registry
+from tools import schemas
+names = ${JSON.stringify([HERMES_SAVE_TOOL_NAME, OTHER_BRIDGE_TOOL])}
+for name in names:
+    registry.register(name=name, toolset="mcp-boundary", handler=lambda *a, **k: "",
+        schema={"name": name, "description": "Contract tool.", "parameters": {"type": "object", "properties": {}}})
+listed = {tool["function"]["name"] for tool in schemas.get_tool_definitions(quiet_mode=True)}
+print(json.dumps({name: name not in listed for name in names}))
+`,
+        { env: { HERMES_HOME: dir } }
+      );
+    for (const dir of [home, `${home}/profiles/${AGENT}`]) {
+      expect(await deferred(dir)).toEqual({ [HERMES_SAVE_TOOL_NAME]: false, [OTHER_BRIDGE_TOOL]: true });
+    }
+  });
+
+  // Uses the profiles the settings program wrote in the case above. Hermes's browser tools read
+  // `browser.cdp_url` through `browser_cfg` → `load_user_config_effective`, which expands `${VAR}`
+  // from the profile's secret scope (`_env_ref_lookup`), so each profile gets its own token. Since
+  // v1.0.0 the reader lives in `browser/session_cdp.py` (was `tools/browser_session_cdp.py`).
   it('Hermes expands the browser token reference in browser.cdp_url from the profile’s own .env', async () => {
     const tokens: Record<string, string> = { '': 'contract-default-token', [AGENT]: 'contract-agent-token' };
     for (const [profile, token] of Object.entries(tokens)) {
@@ -273,7 +304,7 @@ try:
     from agent.secret_scope import build_profile_secret_scope, set_secret_scope
     home = Path(os.environ["HERMES_HOME"])
     set_secret_scope(build_profile_secret_scope(home), profile_home=str(home))
-    from tools.browser_session_cdp import get_cdp_override_raw
+    from browser.session_cdp import get_cdp_override_raw
     print(json.dumps({"url": get_cdp_override_raw()}))
 except (Exception, SystemExit) as error:
     print(json.dumps({"error": repr(error)}))

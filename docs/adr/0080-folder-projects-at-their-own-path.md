@@ -2,8 +2,9 @@
 
 - Date: 2026-12-09
 - Status: Accepted · amends 0013 (where a folder project is mounted), 0028 §3 (`CODING_PATH_ALIASES`), 0067 (how a removed folder project leaves `projects.list`)
+- Amended: 2026-12-22 (§10: Hermes's file tools write in folder projects)
 - Parent: [0013](0013-project-sources-inspector.md)
-- Related: [0024](0024-chats-belong-to-projects.md), [0028](0028-coding-folders.md), [0067](0067-removing-a-project.md), [0075](0075-agent-souls-and-the-app-rules-skill.md), [stack contract](../stack-contract.md)
+- Related: [0024](0024-chats-belong-to-projects.md), [0028](0028-coding-folders.md), [0049](0049-shared-folders.md), [0067](0067-removing-a-project.md), [0075](0075-agent-souls-and-the-app-rules-skill.md), [stack contract](../stack-contract.md)
 
 ## Context
 
@@ -40,10 +41,17 @@ What Hermes needs for a project outside `/opt/projects`, from the same source:
 8. **Existing folder projects move once.** On the first start after the change, for each folder project Boundary writes the overlay with the new binds, then points the Hermes row at the new path: `projects.add_folder` with `is_primary` (which makes the folder primary, so `projects.set_primary` isn't needed) and `projects.remove_folder` for a project that has a database id, `projects.create` for one that has only an `fs:` id. It updates `containerPath` and keeps the old path as `legacyContainerPath`. The overlay change recreates the three services.
 9. **Old paths still resolve.** Wherever Boundary maps a path the agent wrote earlier, it also tries `legacyContainerPath`: tool cards and file links in old transcripts (`hermesToolPaths`), HTML previews, coding access requests, and filing a chat by its last `cwd` (0024 §9, 0025).
 
+10. **Hermes's file tools write in folder projects** (amended 2026-12-22). `write_file` and `patch` refuse a path that isn't on `HERMES_WRITE_SAFE_ROOT`, so a folder project at its own path was writable only through the shell unless it was also a coding root. Boundary lists each folder project's `containerPath` in `HERMES_EXTRA_WRITE_ROOTS` ([CR 0056](../change-requests/0056-project-folder-in-the-prompt.md) R3, stack v0.3.25), which the stack appends to that list and reads nowhere else, so the folder doesn't become a coding root.
+    - This isn't new access. The overlay binds the folder read-write on `hermes-worker` (§1), where the agent's shell runs, so the shell could already write there. The file tools now agree with it.
+    - Left out: projects under `/opt/projects`, which is a write root already; paths inside another listed path; and paths with a colon or line break, which would split the list.
+    - Also left out: a viewer's copy of a shared folder, which is read-only (0049 §8), and a project inside one. A shared folder counts as a viewer's until Boundary has seen that this person can edit it. Boundary keeps the last role it saw, so the list is right before Circles start.
+    - The list doesn't depend on coding access, because turning coding on or off doesn't recreate `hermes` (0028 §4).
+
 ## Consequences
 
 - Paths in tool results, in the agent's replies and in `coding_start_task` calls are the user's paths, with nothing to translate.
 - The prompt still doesn't name the working directory; §7 tells the agent how to find it. [CR 0056](../change-requests/0056-project-folder-in-the-prompt.md) asks the stack for the remote-backend hint to name the session's working directory, and for the `/opt/projects` paragraph to say that the chat's project folder is the working directory and may be outside `/opt/projects`. §7 is the fallback until the stack ships it.
+- The write list is fixed when `hermes` is created, as the binds are. Adding, moving or removing a folder project recreates it. A changed role in a shared folder reaches the file tools the next time `hermes` is recreated; until then a new editor's agent can still write there through the shell. A project that holds a viewer's copy somewhere below it stays listed, and the copy's files are protected only by their read-only mode.
 - The user's home folder path, including their account name, appears in the agent's context and in Hermes's session rows. It already does for coding and context roots.
 - On Windows the agent says `/mnt/c/...`. The app converts it back for display with `hostPathForStack`, but the agent's own replies may keep the Linux form.
 - An empty project's path is still `/opt/projects/<slug>`.

@@ -30,6 +30,26 @@ export const usePanelCircle = (): string | null => panelCircle.use();
 export const setPanelCircle = (key: string | null): void => panelCircle.set(key);
 export const panelCircleNow = (): string | null => panelCircle.get();
 
+/** Take a tab and Circle put back in storage. Writes nothing, and leaves the panel open or closed. */
+export function rereadDesktopPanel(): void {
+  panelTab.reread();
+  panelCircle.reread();
+}
+
+type DesktopAgentDocuments = Record<'button' | 'panel', Document | null>;
+const documents: DesktopAgentDocuments = { button: null, panel: null };
+
+/** The button's and panel's documents, for code outside React; null while the window is closed. */
+export const desktopAgentDocuments = (): Readonly<DesktopAgentDocuments> => ({ ...documents });
+
+/** DesktopAgentHost records each document it opens. Returns a function that forgets it. */
+export function noteDesktopAgentDocument(name: keyof DesktopAgentDocuments, doc: Document): () => void {
+  documents[name] = doc;
+  return () => {
+    if (documents[name] === doc) documents[name] = null;
+  };
+}
+
 /** Bring Boundary's window forward and close the panel: ⤢, and links to what only the app shows (§10). */
 export function leavePanelForWindow(): void {
   void window.electronAPI.desktopAgent.showWindow();

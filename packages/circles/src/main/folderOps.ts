@@ -11,7 +11,7 @@
  */
 
 import { type ApplyHost, type ApplyNode, type ApplyView, applyEach } from './autobaseApply';
-import { HEX_KEY_PATTERN, HEX_SIGNATURE_PATTERN, isName } from '../shared';
+import { conflictPath, HEX_KEY_PATTERN, HEX_SIGNATURE_PATTERN, isName } from '../shared';
 
 /** The highest folder format this build can apply. New folders start at it. */
 export const FOLDER_FORMAT = 1;
@@ -194,18 +194,6 @@ export function isNeverShared(path: string): boolean {
  */
 function foldPath(path: string): string {
   return path.normalize('NFC').toLowerCase();
-}
-
-/** The path of the copy kept when a change crosses another (ADR 0049 §7). */
-export function conflictPath(path: string, name: string, attempt: number): string {
-  const slash = path.lastIndexOf('/');
-  const dir = path.slice(0, slash + 1);
-  const file = path.slice(slash + 1);
-  const dot = file.lastIndexOf('.');
-  // A leading dot starts a hidden file's name, not an extension.
-  const [stem, ext] = dot > 0 ? [file.slice(0, dot), file.slice(dot)] : [file, ''];
-  const who = name.replace(/[/\\]/g, ' ').trim();
-  return `${dir}${stem} (conflict, ${who}${attempt > 1 ? ` ${attempt}` : ''})${ext}`;
 }
 
 function cleanBlob(value: unknown, size: number): FolderBlobRef | null {

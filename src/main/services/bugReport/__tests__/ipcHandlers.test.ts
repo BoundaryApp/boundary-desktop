@@ -11,6 +11,7 @@ vi.mock('../../../ipc', () => ({
   handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler),
   handleResult: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler),
 }));
+vi.mock('../../dialogFolders', () => ({ dialogSavePath: (name: string) => path.join('/remembered', name) }));
 vi.mock('../../saveDialog', () => ({ pickSavePath: (...args: unknown[]) => pickSavePath(...args) }));
 let logContents = '';
 vi.mock('../../../persistDebugLog', () => ({ readDebugLogTail: () => ({ path: '', contents: logContents }) }));
@@ -31,7 +32,10 @@ describe('bug-report:save', () => {
     const result = await handlers.get('bug-report:save')?.(event, { title: 'Search fails', body: 'Body' });
     expect(result).toEqual({ success: true, saved: true });
     expect(fs.readFileSync(file, 'utf8')).toBe('# Search fails\n\nBody\n');
-    expect(pickSavePath).toHaveBeenCalledWith(event.sender, expect.objectContaining({ defaultPath: 'boundary-report.md' }));
+    expect(pickSavePath).toHaveBeenCalledWith(
+      event.sender,
+      expect.objectContaining({ defaultPath: path.join('/remembered', 'boundary-report.md') }),
+    );
   });
 
   it('writes nothing when the user cancels', async () => {

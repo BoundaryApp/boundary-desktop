@@ -5,11 +5,17 @@ import type { AddonFit } from '../../../../shared/addonFit';
 import type { AddonInstallSnapshot } from '../../../../shared/types/addons';
 import { createActualService } from '../actualAddon';
 import { actualDataDir, createActualInstaller, type ActualInstaller } from '../actualInstaller';
+import { memoryStore } from 'durable-runs/memory';
 import { createActualFakeStack, type ActualFakeStack } from './actualFake';
+import { createTestAddonRuns } from './addonRunsFake';
+import { THIS_HOST, THIS_HOST_TITLE } from '../../../thisHost';
 
 const FITS: AddonFit = { verdict: 'ok', memory: 'ok', disk: 'ok', port: 'ok', freeMiB: 4000, suggestedEngineMiB: null };
 
 let stack: ActualFakeStack;
+let host: ReturnType<typeof createTestAddonRuns>;
+let overviewBroken: boolean;
+let makeInstaller: (runs: ReturnType<typeof createTestAddonRuns>['runs']) => ActualInstaller;
 let installer: ActualInstaller;
 let snapshots: AddonInstallSnapshot[];
 let fit: AddonFit;
@@ -40,19 +46,31 @@ beforeEach(() => {
     exclusive: (work) => work(),
     log: () => undefined,
   });
-  installer = createActualInstaller({
-    service,
-    run,
-    paths: () => ({ root: stack.root, dataRoot: stack.dataRoot }),
-    files: stack.files,
-    checkFit: async () => fit,
-    isLocalStack: () => localStack,
-    composeConfig: () => composeConfig(),
-    removeImages,
-    deleteDir: (dir) => fs.promises.rm(dir, { recursive: true, force: true }),
-    exclusive: (work) => work(),
-    log: () => undefined,
-  });
+  overviewBroken = false;
+  const guarded: typeof service = {
+    ...service,
+    overview: async () => {
+      if (overviewBroken) throw new Error('store unreadable');
+      return service.overview();
+    },
+  };
+  makeInstaller = (runs) =>
+    createActualInstaller({
+      service: guarded,
+      run,
+      paths: () => ({ root: stack.root, dataRoot: stack.dataRoot }),
+      files: stack.files,
+      checkFit: async () => fit,
+      isLocalStack: () => localStack,
+      composeConfig: () => composeConfig(),
+      removeImages,
+      deleteDir: (dir) => fs.promises.rm(dir, { recursive: true, force: true }),
+      exclusive: (work) => work(),
+      log: () => undefined,
+      runs,
+    });
+  host = createTestAddonRuns();
+  installer = makeInstaller(host.runs);
   installer.onChange((s) => snapshots.push(s));
 });
 
@@ -90,7 +108,7 @@ describe('Get', () => {
     stack.servers.local!.budgets.push({ syncId: 'local-2', name: 'Other' });
     await installer.install();
     const connect = installer.snapshot()!.steps.find((s) => s.id === 'connect')!;
-    expect(connect).toMatchObject({ status: 'done', detail: 'This Mac’s server has 2 budgets. Pick one to connect.' });
+    expect(connect).toMatchObject({ status: 'done', detail: `${THIS_HOST_TITLE}’s server has 2 budgets. Pick one to connect.` });
     expect(args()).not.toContain('addon.sh connect actual --instance budget --json');
   });
 
@@ -112,6 +130,15 @@ describe('Get', () => {
     await installer.install();
     expect(installer.snapshot()!.error).toMatchObject({ step: 'check' });
     expect(stack.calls).toEqual([]);
+  });
+
+  it('names the port the stack .env sets when it doesn’t fit', async () => {
+    stack.setEnv({ ACTUAL_PORT: '15006' });
+    fit = { ...FITS, verdict: 'over', port: 'over' };
+    await installer.install();
+    expect(installer.snapshot()!.error?.message).toBe(
+      `Actual Budget doesn’t fit on ${THIS_HOST}. Free engine memory, disk or port 15006, then try again.`
+    );
   });
 
   it('puts enable’s error on the step it names, with its log tail', async () => {
@@ -297,6 +324,117 @@ describe('Remove and delete data', () => {
       a[0] === 'remove' ? { kind: 'error', error: 'command_failed', step: 'delete', message: 'deleting data failed', logTail: ['EACCES'], lines: [] } : null;
     await installer.remove({ deleteImages: false });
     expect(installer.snapshot()!.error).toEqual({ step: 'delete-data', message: 'command_failed: deleting data failed', logTail: ['EACCES'] });
+  });
+});
+
+/** Waits for work that has no promise to await, such as a run held in a step. */
+const flush = async () => {
+  for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+};
+
+/**
+ * Starts a Get on a first host, quits it while `script`'s call is held (the call still reaches
+ * the stack once released), and returns a new installer on a new host over the same store, opened
+ * and settled. The first host's installer is dropped, as a relaunch drops its memory.
+ */
+async function cutOffAt(script: string, options: Parameters<ActualInstaller['install']>[0], beforeResume?: () => void) {
+  const store = memoryStore();
+  const first = createTestAddonRuns(store);
+  const firstInstaller = makeInstaller(first.runs);
+  let reached!: () => void;
+  const held = new Promise<void>((resolve) => (reached = resolve));
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const original = stack.run.bind(stack);
+  stack.run = async (name, a, runOptions) => {
+    if (name !== 'addon.sh' || a[0] !== script) return original(name, a, runOptions);
+    reached();
+    await released;
+    return original(name, a, runOptions);
+  };
+  void firstInstaller.install(options);
+  await held;
+  first.runs.suspendForQuit();
+  release();
+  await flush();
+  stack.run = original;
+  beforeResume?.();
+  const next = createTestAddonRuns(store);
+  const nextInstaller = makeInstaller(next.runs);
+  next.runs.open();
+  // A run waiting for an answer never settles, so wait on the host's tasks, then let the bridge trail.
+  await flush();
+  await next.runs.settled();
+  return { host: next, installer: nextInstaller, store };
+}
+
+const connectCalls = () => stack.calls.filter((c) => c.script === 'addon.sh' && c.args[0] === 'connect');
+
+describe('Get resumed after a quit', () => {
+  it('a local Get cut off in connect ends connected once on the next host', async () => {
+    const next = await cutOffAt('connect', undefined);
+    expect(connectCalls()).toHaveLength(1);
+    const s = next.installer.snapshot()!;
+    expect(s.done).toBe(true);
+    expect(s.error).toBeUndefined();
+    expect(s.steps.find((step) => step.id === 'connect')!.detail).toBe('Agents see it as budget-budget');
+    expect(stack.rows()).toEqual(['budget']);
+  });
+
+  it('a remote Get resumed without its sign-in fails connect with "Connect it from Budgets"', async () => {
+    const remote = {
+      server: 'https://budget.example.com',
+      sessionToken: 'good-token',
+      slug: 'home',
+      syncId: 'home-1',
+      access: 'write' as const,
+      replace: false,
+    };
+    const next = await cutOffAt('enable', { remote });
+    const s = next.installer.snapshot()!;
+    expect(s.error).toEqual({ step: 'connect', message: 'Boundary closed before budget-home was connected. Connect it from Budgets.', logTail: [], retry: false });
+    expect(connectCalls()).toHaveLength(0);
+    expect(JSON.stringify(await next.store.list({ live: false }))).not.toContain('good-token');
+  });
+
+  it('Try again after an unreadable store asks the store again', async () => {
+    const next = await cutOffAt('connect', undefined, () => (overviewBroken = true));
+    expect(next.installer.snapshot()!.error).toEqual({
+      step: 'connect',
+      message: `Boundary closed while connecting ${THIS_HOST}’s budget and can’t tell whether it finished.`,
+      logTail: [],
+    });
+    expect(next.installer.snapshot()!.steps.find((step) => step.id === 'connect')!.status).toBe('error');
+
+    overviewBroken = false;
+    await next.installer.install();
+    expect(next.installer.snapshot()!.done).toBe(true);
+    expect(connectCalls()).toHaveLength(1);
+  });
+
+  it('a new remote connect while a run waits for an answer starts its own run', async () => {
+    const next = await cutOffAt('connect', undefined, () => (overviewBroken = true));
+    overviewBroken = false;
+
+    await next.installer.install({
+      remote: { server: 'https://budget.example.com', sessionToken: 'good-token', slug: 'home', syncId: 'home-1', access: 'write', replace: false },
+    });
+    const s = next.installer.snapshot()!;
+    expect(s.error).toBeUndefined();
+    expect(s.done).toBe(true);
+    expect(connectCalls().at(-1)!.args).toContain('home');
+    expect((await next.store.list({ live: true })).filter((r) => r.waitingFor === 'answer')).toEqual([]);
+  });
+
+  it('Undo gives up a run waiting for an answer', async () => {
+    const next = await cutOffAt('connect', undefined, () => (overviewBroken = true));
+    expect((await next.store.list({ live: true }))[0]?.waitingFor).toBe('answer');
+    overviewBroken = false;
+
+    await next.installer.undo();
+    expect(await next.store.list({ live: true })).toEqual([]);
+    expect(next.installer.snapshot()).toBeNull();
+    expect(args().at(-1)).toBe('addon.sh disable actual --json');
   });
 });
 

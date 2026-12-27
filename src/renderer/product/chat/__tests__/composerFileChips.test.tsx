@@ -25,7 +25,11 @@ const project = {
 } as HermesProjectRecord;
 
 beforeEach(() => {
-  ({ bridge, chat } = installChatBridge('s1'));
+  // Text with an `@` that starts a word opens the @ menu, which asks the project for matching
+  // files after 150ms. A slow run reaches that timer before the test ends.
+  ({ bridge, chat } = installChatBridge('s1', {
+    projects: { completePath: ipcCalls.track(vi.fn().mockResolvedValue({ success: true, items: [] })) },
+  }));
   chat.history = [
     { role: 'user', content: 'Write the letters', rowId: 1 },
     { role: 'assistant', content: 'Done.', rowId: 2, files: ['/opt/projects/job-search/letters/acme.md'] },

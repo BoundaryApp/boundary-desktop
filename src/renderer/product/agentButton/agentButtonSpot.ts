@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { AGENT_BUTTON_CORNERS } from '../../../shared/types/desktopAgent';
+import { isOneOf } from '../../../shared/utils/isOneOf';
 
 /**
  * Where the agent button sits (agent window spec decision 3): an edge of the content area and a
@@ -33,8 +34,8 @@ const clamp = (value: number): number => Math.min(1, Math.max(0, value));
 function readStored(): AgentButtonSpot {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null') as Partial<AgentButtonSpot> | null;
-    if (parsed && EDGES.includes(parsed.edge as AgentButtonEdge) && typeof parsed.along === 'number' && Number.isFinite(parsed.along)) {
-      return { edge: parsed.edge as AgentButtonEdge, along: clamp(parsed.along) };
+    if (parsed && isOneOf(EDGES, parsed.edge) && typeof parsed.along === 'number' && Number.isFinite(parsed.along)) {
+      return { edge: parsed.edge, along: clamp(parsed.along) };
     }
   } catch {
     // Unreadable storage falls back to the default spot.
@@ -66,6 +67,12 @@ export function saveAgentButtonSpot(next: AgentButtonSpot): void {
   } catch {
     // Storage can be unavailable; the spot still holds for this session.
   }
+  for (const listener of listeners) listener();
+}
+
+/** Read the stored spot again, after a kept value was put back in storage. Writes nothing. */
+export function rereadAgentButtonSpot(): void {
+  spot = null;
   for (const listener of listeners) listener();
 }
 
@@ -124,6 +131,14 @@ export function sheetStyle(at: AgentButtonSpot): Record<string, string> {
   return sheetSide(at) === 'left' ? { left: '0px' } : { right: '0px' };
 }
 
+/** Where a centre sits along an edge's run of places, from 0 to 1, before any snapping to an end. */
+export function alongEdge(edge: AgentButtonEdge, x: number, y: number, width: number, height: number): number {
+  const half = BUTTON_SIZE / 2;
+  const horizontal = (x - EDGE_INSET - half) / Math.max(1, width - 2 * EDGE_INSET - BUTTON_SIZE);
+  const vertical = (y - TOP_INSET - half) / Math.max(1, height - TOP_INSET - EDGE_INSET - BUTTON_SIZE);
+  return clamp(edge === 'top' || edge === 'bottom' ? horizontal : vertical);
+}
+
 /**
  * The spot a dragged button snaps to: the edge nearest its centre, at the matching place along
  * that edge. `x` and `y` are the centre, relative to the content area's top left.
@@ -131,12 +146,30 @@ export function sheetStyle(at: AgentButtonSpot): Record<string, string> {
 export function nearestSpot(x: number, y: number, width: number, height: number): AgentButtonSpot {
   const distances: Record<AgentButtonEdge, number> = { top: y, right: width - x, bottom: height - y, left: x };
   const edge = EDGES.reduce((best, next) => (distances[next] < distances[best] ? next : best));
-  const half = BUTTON_SIZE / 2;
-  const horizontal = (x - EDGE_INSET - half) / Math.max(1, width - 2 * EDGE_INSET - BUTTON_SIZE);
-  const vertical = (y - TOP_INSET - half) / Math.max(1, height - TOP_INSET - EDGE_INSET - BUTTON_SIZE);
-  const along = clamp(edge === 'top' || edge === 'bottom' ? horizontal : vertical);
+  const along = alongEdge(edge, x, y, width, height);
   // Close to an end is the corner, so a button dropped there counts as in it.
   return { edge, along: along < 0.04 ? 0 : along > 0.96 ? 1 : along };
+}
+
+/**
+ * A centre that `nearestSpot` turns into `at`: the other way round. It sits a little nearer the
+ * edge than a resting button does, since a resting one in a corner is as near to two edges.
+ */
+export function centreFor(at: AgentButtonSpot, width: number, height: number): { x: number; y: number } {
+  const half = BUTTON_SIZE / 2;
+  const across = EDGE_INSET + half - 6;
+  const x = EDGE_INSET + half + at.along * (width - 2 * EDGE_INSET - BUTTON_SIZE);
+  const y = TOP_INSET + half + at.along * (height - TOP_INSET - EDGE_INSET - BUTTON_SIZE);
+  switch (at.edge) {
+    case 'top':
+      return { x, y: across };
+    case 'bottom':
+      return { x, y: height - across };
+    case 'left':
+      return { x: across, y };
+    case 'right':
+      return { x: width - across, y };
+  }
 }
 
 /** For tests: drop the in-memory spot so the next read comes from storage. */

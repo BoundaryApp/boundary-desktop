@@ -226,4 +226,11 @@ describe('local host files', () => {
     await expect(h.files.remove('stack', '')).rejects.toThrow(/itself/);
     expect(fs.existsSync(stack)).toBe(true);
   });
+
+  it('reads and resolves a file whose name starts with two dots', async () => {
+    const h = host();
+    await h.files.writeText('stack', '..notes', 'kept\n');
+    await expect(h.files.readText('stack', '..notes')).resolves.toBe('kept\n');
+    await expect(h.files.realpath('stack', '..notes')).resolves.toBe('..notes');
+  });
 });

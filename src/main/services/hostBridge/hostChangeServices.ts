@@ -6,7 +6,8 @@ import { persistDebugLog } from '../../persistDebugLog';
 import { broadcast } from '../windows';
 import { HostCallAttribution } from './hostCallAttribution';
 import { HostChanges } from './hostChanges';
-import { localStackPaths } from './hostAccess';
+import type { HostAccessLevel } from '../../../shared/types/hostBridge';
+import { currentEffectiveHostLevel, localStackPaths } from './hostAccess';
 import { floorDenyPaths, standardDenyPaths } from './hostRunPaths';
 import { protectedPathReason } from './hostRunPredict';
 import { RestoreArea } from './restoreArea';
@@ -27,15 +28,37 @@ function bridgeDir(): string {
 }
 
 /**
- * What `host_run` can't read or write, and Undo won't write to: the Standard list and the floor,
- * each resolved to its real path where it exists, because Seatbelt matches real paths.
+ * What `host_run` can't read or write at a level, unresolved: the floor always, and the Standard
+ * list unless Full access is in effect (phase 4).
  */
-export function hostRunDenyPaths(): string[] {
-  const stack = localStackPaths();
-  const paths = [
-    ...standardDenyPaths(os.homedir()),
-    ...floorDenyPaths({ userData: app.getPath('userData'), stackRoot: stack?.root, stackData: stack?.dataRoot, home: os.homedir() }),
+export function hostRunDenyPathsFor(state: {
+  effective: HostAccessLevel;
+  home: string;
+  userData: string;
+  stack: { root: string; dataRoot: string } | null;
+  platform: NodeJS.Platform;
+}): string[] {
+  return [
+    ...(state.effective === 'full' ? [] : standardDenyPaths(state.home, state.platform)),
+    ...floorDenyPaths({
+      userData: state.userData,
+      stackRoot: state.stack?.root,
+      stackData: state.stack?.dataRoot,
+      home: state.home,
+      platform: state.platform,
+    }),
   ];
+}
+
+/** The deny list for `effective`, each entry resolved to its real path where it exists, because Seatbelt matches real paths. */
+export function hostRunDenyPathsAt(effective: HostAccessLevel): string[] {
+  const paths = hostRunDenyPathsFor({
+    effective,
+    home: os.homedir(),
+    userData: app.getPath('userData'),
+    stack: localStackPaths(),
+    platform: process.platform,
+  });
   return [
     ...new Set(
       paths.map((entry) => {
@@ -49,6 +72,14 @@ export function hostRunDenyPaths(): string[] {
   ];
 }
 
+/**
+ * What `host_run` can't read or write, and Undo won't write to, at the level in effect now. The
+ * level is checked on every call, so a revoked Full Disk Access grant counts from the next call.
+ */
+export function hostRunDenyPaths(): string[] {
+  return hostRunDenyPathsAt(currentEffectiveHostLevel());
+}
+
 export function getHostRestoreArea(): RestoreArea {
   restoreArea ??= new RestoreArea(path.join(bridgeDir(), 'restore'));
   return restoreArea;
@@ -60,7 +91,14 @@ export function getHostChanges(): HostChanges {
     restore: getHostRestoreArea(),
     log: (message, data) => persistDebugLog('host-changes', message, data),
     onChange: () => broadcast('host-bridge:changes-changed'),
-    protectedPath: (p, tree) => protectedPathReason(p, tree, { home: os.homedir(), denyPaths: hostRunDenyPaths() }) !== null,
+    // A change kept at Full is checked against the floor only, so Undo still works after the level
+    // drops to Standard; anything else against the level in effect now.
+    protectedPath: (p, tree, keptAt) =>
+      protectedPathReason(p, tree, {
+        home: os.homedir(),
+        denyPaths: keptAt === 'full' ? hostRunDenyPathsAt('full') : hostRunDenyPaths(),
+      }) !== null,
+    levelNow: currentEffectiveHostLevel,
   });
   return changes;
 }

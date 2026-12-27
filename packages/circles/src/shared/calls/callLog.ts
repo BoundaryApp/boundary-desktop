@@ -1,3 +1,4 @@
+import { isOneOf } from '../utils';
 /**
  * What the call service writes to the Circles diagnostics log: one `call.connect` when a
  * connection connects and a `call.candidates` with what ICE had to choose from, a `call.sample` every few seconds while it's connected, a
@@ -118,8 +119,8 @@ function cleanLocalHosts(value: unknown): string | undefined {
     const match = /^([a-z]+)\/([a-z0-9-]+):[1-9]$/.exec(part);
     return (
       match !== null &&
-      (NETWORKS as readonly string[]).includes(match[1]) &&
-      (ADDRESS_CLASSES as readonly string[]).includes(match[2])
+      isOneOf(NETWORKS, match[1]) &&
+      isOneOf(ADDRESS_CLASSES, match[2])
     );
   });
   return ok ? value : undefined;
@@ -134,7 +135,8 @@ export function cleanCallLog(input: unknown): { ev: CallLogEvent; fields: Record
   const kind = raw.kind as CallLogInput['kind'];
   const fields: Record<string, string | number> = { s: raw.s, peer: raw.peer };
   const word = (key: string, allowed: readonly string[]) => {
-    if (typeof raw[key] === 'string' && allowed.includes(raw[key] as string)) fields[key] = raw[key] as string;
+    const value = raw[key];
+    if (isOneOf(allowed, value)) fields[key] = value;
   };
   const number = (key: string) => {
     const value = raw[key];
@@ -160,7 +162,7 @@ export function cleanCallLog(input: unknown): { ev: CallLogEvent; fields: Record
   } else if (kind === 'candidates') {
     // Its own line, so the connect line stays well under the 500 characters a test-run probe keeps.
     const classes = raw.localClasses;
-    if (typeof classes === 'string' && classes.split(',').every((part) => (ADDRESS_CLASSES as readonly string[]).includes(part))) {
+    if (typeof classes === 'string' && classes.split(',').every((part) => isOneOf(ADDRESS_CLASSES, part))) {
       fields.localClasses = classes;
     }
     const hosts = cleanLocalHosts(raw.localHosts);

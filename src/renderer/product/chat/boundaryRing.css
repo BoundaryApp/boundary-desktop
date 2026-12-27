@@ -1,0 +1,88 @@
+/* The boundary ring in the top bar (quiet start decision 13). Kept apart from zones.css: the zone
+   marks never take a warning color (boundary zones decision 2), but the ring's amber fill says
+   something has left this chat. */
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+/* The boundary ring after the title (quiet start decision 13). It keeps one width as its label
+   changes, so nothing else in the top bar moves; once something has left it fills amber. */
+.wb-ring-wrap {
+  display: inline-flex;
+  flex: none;
+}
+
+.wb-ring {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: var(--size-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease);
+}
+
+.wb-ring:hover,
+.wb-ring.is-open {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.wb-ring.is-out,
+.wb-ring.is-out:hover,
+.wb-ring.is-out.is-open {
+  border-color: var(--warn-dim);
+  background: var(--warn-dim);
+  color: var(--warn);
+}
+
+.wb-ring .wb-zone-ring {
+  color: inherit;
+}
+
+.wb-ring-label {
+  display: inline-grid;
+}
+
+.wb-ring-label > span {
+  grid-area: 1 / 1;
+  text-align: center;
+}
+
+.wb-ring-label > span + span {
+  visibility: hidden;
+}
+
+.wb-ring-menu {
+  z-index: 8;
+  width: 300px;
+  padding: var(--space-2-5);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-popover);
+  animation: wb-pop-in var(--dur-panel) var(--ease);
+}
+
+.wb-what-left-title {
+  margin-bottom: var(--space-1-5);
+  font-size: var(--size-ui);
+  font-weight: var(--weight-strong);
+}
+
+.wb-what-left-note {
+  margin: var(--space-1-5) 0 0;
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+  line-height: 1.45;
+}
+}

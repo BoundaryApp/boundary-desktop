@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../hermesDashboardAuth', () => ({ mintDashboardWsTicket: vi.fn() }));
 
-import { HermesGatewaySession, mapHistoryWindow } from '../hermesGatewaySession';
+import { HermesGatewaySession } from '../hermesGatewaySession';
+import { mapHistoryWindow } from '../hermesTranscriptMap';
 import type { ContextCategory } from '../vendor/gateway-contract.generated';
 import { JsonRpcGatewayError } from '../vendor/json-rpc-channel';
 

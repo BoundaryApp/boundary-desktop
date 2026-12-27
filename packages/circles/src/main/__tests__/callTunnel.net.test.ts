@@ -7,6 +7,7 @@ import createTestnet from 'hyperdht/testnet.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CirclesSnapshot } from '../../shared/types';
 import { CircleNetwork } from '../circleNetwork';
+import type { CirclePeers } from '../circlePeers';
 
 /**
  * Call tunnels between two members over a real Hyperswarm connection on a HyperDHT testnet, with
@@ -59,7 +60,7 @@ async function person(name: string): Promise<Person> {
 
 /** Resolves once `at` has handled the next message from `from` on their connection. */
 function handled(at: Person, from: Person): Promise<void> {
-  const peers = (at.net as unknown as { peers: Map<string, { connection: NodeJS.EventEmitter }> }).peers;
+  const peers = (at.net as unknown as { peers: CirclePeers }).peers;
   return new Promise((resolve) => peers.get(from.device)!.connection.once('message', () => resolve()));
 }
 

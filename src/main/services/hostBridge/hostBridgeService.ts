@@ -7,6 +7,10 @@ import { persistDebugLog } from '../../persistDebugLog';
 import { denyAllHostBridgeApprovals, setHostBridgeApprovalSender } from './approvals';
 import { wireApprovalTurns } from './approvalTurns';
 import type { BridgeToMain, HostToolListing, MainToBridge } from './bridgeMessages';
+import { appendAudit } from './auditLog';
+import type { KeysRequestLine } from './keysProxy';
+import type { IntegrationKeyBinding } from '../../../shared/types/integrationKeys';
+import { registerBindingsSink, syncIntegrationKeys } from '../integrationKeys/integrationKeysService';
 import { hasCalendarAccounts } from '../assistant/calendar/calendarStore';
 import { getHermesGatewaySession } from '../assistant/hermes/hermesGatewaySession';
 import type { ToolCallResult } from './mcpProtocol';
@@ -83,6 +87,8 @@ let restarts = 0;
 
 /** Calendar token → agent slug, kept here so a restarted bridge gets it too. */
 let calendarTokens: Record<string, string> = {};
+/** Integration keys for the `/keys/` route (ADR 0082), kept here so a restarted bridge gets them. */
+let integrationKeyBindings: IntegrationKeyBinding[] = [];
 
 /** Replies the bridge owes main, by request id (browser open / status). */
 let nextRequestId = 1;
@@ -139,11 +145,18 @@ async function launch(): Promise<HostBridgeEndpoints> {
           setHostBridgePorts({ mcp: message.mcpPort, browser: message.browserPort });
           persistDebugLog('host-bridge', 'ready', { mcpPort: message.mcpPort, browserPort: message.browserPort });
           credentialClientReady(credentials, message.browserPort);
+          // keys.env names the route's port, which may have changed (ADR 0082 §4).
+          void syncIntegrationKeys().catch((error: unknown) =>
+            persistDebugLog('host-bridge', 'integration keys sync failed', { error: errorText(error) })
+          );
           beginBridgeRun();
           resolve({ mcpPort: message.mcpPort, browserPort: message.browserPort, mcpToken, browserToken });
           return;
         case 'hermes-clients':
           if (child === proc) noteHermesClients(message.count);
+          return;
+        case 'keys-request':
+          auditKeysRequest(message.line);
           return;
         case 'start-failed':
           clearTimeout(timer);
@@ -224,8 +237,28 @@ async function launch(): Promise<HostBridgeEndpoints> {
       sessionIdleMs: HERMES_SESSION_IDLE_MS,
     });
     post(proc, { type: 'calendar-tokens', tokens: calendarTokens });
+    post(proc, { type: 'integration-keys', bindings: integrationKeyBindings });
   });
 }
+
+/** One `/keys/` request in the audit log (ADR 0082 §5): never the path, query, headers or bodies. */
+function auditKeysRequest(line: KeysRequestLine): void {
+  const { name, host, method, bytesIn, bytesOut, refused } = line;
+  appendAudit({
+    tool: 'integration_key',
+    decision: refused ? 'denied' : 'allowed',
+    args: { name, host, method, bytesIn, bytesOut, ...(refused ? { refused } : {}) },
+    outcome: String(line.status),
+  });
+}
+
+/** Replace the bridge's integration keys. Only their placeholders open `/keys/`. */
+export function setIntegrationKeyBindings(bindings: IntegrationKeyBinding[]): void {
+  integrationKeyBindings = [...bindings];
+  if (child) post(child, { type: 'integration-keys', bindings: integrationKeyBindings });
+}
+
+registerBindingsSink(setIntegrationKeyBindings);
 
 /**
  * Replace the bridge's calendar tokens (token → agent slug). Only these open `/calendar`, and

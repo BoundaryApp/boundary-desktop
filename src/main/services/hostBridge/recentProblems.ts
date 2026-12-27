@@ -3,6 +3,7 @@
  * dropped apart from an error's name and code, because its `stdout`, `stderr` and `message` can
  * echo anything, chat text included.
  */
+import { recordOf } from '../../../shared/utils/isRecord';
 
 export interface RecentProblem {
   ts: string;
@@ -44,7 +45,7 @@ export function recentProblems(
     const record = parseRecord(line);
     if (!record || typeof record.ts !== 'string' || typeof record.area !== 'string') continue;
     if (typeof record.message !== 'string') continue;
-    const data = (record.data ?? {}) as Record<string, unknown>;
+    const data = recordOf(record.data);
     const errorName = identifier(data.errorName, ERROR_NAME) ?? identifier(data.name, ERROR_NAME);
     if (!errorName && !PROBLEM_WORDS.test(record.message)) continue;
     const code = identifier(data.code, ERROR_CODE);

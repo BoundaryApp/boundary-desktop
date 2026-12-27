@@ -46,7 +46,7 @@ const openRouter: SaveLlmConnectionInput = {
 };
 
 const choose = (chosen: InferenceChainEntry | null, fallbacks: InferenceChainEntry[], appDefault: 'openrouter' | null = null) =>
-  restoreAppInferenceChoice({ appDefault, shared: chosen, fallbacks });
+  restoreAppInferenceChoice({ appDefault, appDefaultModel: null, shared: chosen, fallbacks });
 
 describe('clearing references to wiped Circles', () => {
   beforeEach(async () => {

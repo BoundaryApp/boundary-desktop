@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 import {
   collectContextExtraRoots,
@@ -143,6 +143,27 @@ describe('hermesContextRoots', () => {
       project(hubB, 'notes'),
     ]);
     expect(listed.filter((item) => item === path.resolve(extra)).length).toBe(2);
+  });
+
+  it('mounts a ~/ source from under the home folder, and not a relative one', async () => {
+    const envRoot = tmpDir('bd-ctx-home-env-');
+    const home = tmpDir('bd-ctx-home-');
+    const hub = tmpDir('bd-ctx-home-hub-');
+    fs.mkdirSync(path.join(home, 'Notes'));
+    fs.mkdirSync(path.join(hub, 'docs'));
+    fs.writeFileSync(path.join(envRoot, '.env'), '', 'utf8');
+    writeExtra(hub, '~/Notes');
+    const homedir = vi.spyOn(os, 'homedir').mockReturnValue(home);
+    try {
+      expect(listedExtraSourcePaths([project(hub, 'job')])).toEqual([path.join(home, 'Notes')]);
+      writeExtra(hub, 'docs');
+      expect(listedExtraSourcePaths([project(hub, 'job')])).toEqual([]);
+      writeExtra(hub, '~/Notes');
+      const roots = await collectContextExtraRoots({ projects: [project(hub, 'job')], files: filesAt(envRoot), home });
+      expect(roots).toEqual([path.join(home, 'Notes')]);
+    } finally {
+      homedir.mockRestore();
+    }
   });
 
   it('persists CONTEXT_EXTRA_ROOTS without touching HERMES_WRITE_SAFE_ROOT', async () => {

@@ -368,30 +368,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   max-width: min(100%, 280px);
 }
 
-.wb-proj-trigger {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  padding: var(--space-2-5);
-  border-radius: var(--radius-lg);
-  color: var(--text);
-  text-align: left;
-  width: 100%;
-  background: var(--brand-dim);
-  border: 1px solid var(--line);
-  cursor: pointer;
-  font: inherit;
-}
-
-.wb-proj-trigger:hover:not(:disabled) {
-  background: var(--surface-hover);
-}
-
-.wb-proj-trigger:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
 .wb-proj-chev {
   margin-left: auto;
   color: var(--text-faint);
@@ -496,16 +472,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   font-size: var(--size-xs);
 }
 
-.wb-proj-empty {
-  margin: var(--space-2-5) var(--space-2) var(--space-1-5);
-  padding: var(--space-2-5) var(--space-3);
-  border-radius: var(--radius-lg);
-  border: 1px dashed var(--line);
-  color: var(--text-muted);
-  font-size: var(--size-xs);
-  line-height: 1.4;
-}
-
 .wb-glyph {
   width: 28px;
   height: 28px;
@@ -535,29 +501,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
 
 .wb-inf-pin.is-cloud {
   background: var(--brand);
-}
-
-.wb-proj-copy {
-  min-width: 0;
-  text-align: left;
-}
-
-.wb-proj-copy .name {
-  display: block;
-  font-weight: var(--weight-medium);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-proj-copy .path {
-  display: block;
-  color: var(--text-faint);
-  font-size: var(--size-2xs);
-  margin-top: var(--space-0-5);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .wb-row {
@@ -611,76 +554,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   padding: var(--space-2) var(--space-3);
   color: var(--text-faint);
   font-size: var(--size-xs);
-}
-
-.wb-empty-action {
-  display: inline-flex;
-  align-items: center;
-  margin-top: var(--space-2);
-  padding: var(--space-1) var(--space-2-5);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: none;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: var(--size-xs);
-  cursor: pointer;
-}
-
-.wb-empty-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  margin-top: var(--space-2);
-}
-
-.wb-empty-actions .wb-empty-action {
-  margin-top: 0;
-}
-
-.wb-empty-action.is-primary {
-  border-color: transparent;
-  background: var(--solid-bg);
-  color: var(--solid-fg);
-  font-weight: var(--weight-medium);
-}
-
-.wb-empty-action.is-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--solid-bg) 90%, transparent);
-  color: var(--solid-fg);
-}
-
-.wb-empty-link {
-  border: 0;
-  background: none;
-  padding: 0;
-  font: inherit;
-  font-size: var(--size-xs);
-  color: var(--text-muted);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: var(--line-strong);
-  cursor: pointer;
-}
-
-.wb-empty-link:hover:not(:disabled) {
-  color: var(--text);
-}
-
-.wb-empty-link:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.wb-empty-action:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
-.wb-empty-action:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .wb-error {
@@ -1343,26 +1216,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   flex-shrink: 0;
 }
 
-/* Copy and ⋯ on a message (Button size="icon-xs"): after a copy they show a tick and "Copied".
-   assistant-ui's Copy sets data-copied for copiedDuration; ⋯ sets it itself. The button's box
-   and colour while copied are in the utilities layer at the end of this file. */
-.wb-copy-act .is-check,
-.wb-copy-act .wb-act-label {
-  display: none;
-}
-
-.wb-copy-act[data-copied] .is-copy {
-  display: none;
-}
-
-.wb-copy-act[data-copied] .is-check {
-  display: block;
-}
-
-.wb-copy-act[data-copied] .wb-act-label {
-  display: inline;
-}
-
 .wb-msg-time {
   padding: 0 var(--space-1);
   color: var(--text-faint);
@@ -1776,7 +1629,14 @@ html[data-platform='darwin'] .wb-icon-rail::after {
 }
 
 .wb-cluster .wb-chip {
+  overflow: hidden;
   white-space: nowrap;
+}
+
+/* These have no text to give up. */
+.wb-cluster > .wb-toggle,
+.wb-cluster > .wb-chip[aria-label="Mention"] {
+  flex-shrink: 0;
 }
 
 .wb-chip {
@@ -1817,6 +1677,11 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   white-space: nowrap;
 }
 
+/* A label that is the chip's own text, in the chip's color. */
+.wb-chip .wb-chip-text {
+  color: inherit;
+}
+
 .wb-chip--inference {
   max-width: 260px;
   min-width: 0;
@@ -1827,12 +1692,12 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   min-width: 0;
 }
 
-.wb-chip--inference span {
+.wb-chip--inference .wb-chip-note {
   flex-shrink: 0;
   font-size: var(--size-2xs);
 }
 
-.wb-chip--inference.is-fallback span {
+.wb-chip--inference.is-fallback .wb-chip-note {
   color: var(--warn);
 }
 
@@ -1845,7 +1710,7 @@ html[data-platform='darwin'] .wb-icon-rail::after {
 /* Placed by Radix Popover (components/ui/popover). */
 .wb-inf-menu {
   z-index: 8;
-  min-width: 240px;
+  min-width: 280px;
   padding: var(--space-2);
   border-radius: var(--radius-lg);
   border: 1px solid var(--line);
@@ -2516,6 +2381,35 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   white-space: pre-wrap;
 }
 
+.wb-approve-items {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--size-xs);
+  color: var(--text-muted);
+}
+
+.wb-approve-items li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.wb-approve-items .size {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-approve-dontask {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-left: auto;
+  font-size: var(--size-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
 .wb-approve-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2647,8 +2541,74 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   cursor: pointer;
 }
 
-/* 0014 — tabbed inspector ------------------------------------------------ */
+/* ADR 0084 §4: the right panel's header, Who's here or ‹ Who's here above details. */
+.wb-insp-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 44px;
+  padding: 0 var(--space-2-5) 0 var(--space-3);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
 
+.wb-insp-head .wb-insp-close {
+  margin-left: auto;
+}
+
+.wb-insp-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--size-ui);
+  font-weight: var(--weight-medium);
+}
+
+.wb-insp-back {
+  margin-left: calc(var(--space-1-5) * -1);
+  padding: var(--space-1) var(--space-1-5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--size-ui);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.wb-insp-back:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+/* Channel details: what waits for the user there (quiet start decision 14). */
+.wb-insp-waiting {
+  margin: 0 var(--space-3) var(--space-2);
+  padding: var(--space-1-5) var(--space-2-5);
+  list-style: none;
+  border-radius: var(--radius-md);
+  background: var(--warn-dim);
+  color: var(--text);
+  font-size: var(--size-xs);
+}
+
+/* Agent details: the scopes the agent is in. */
+.wb-insp-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.wb-insp-scopes > span {
+  padding: 1px var(--space-1-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+}
+
+/* Circles' inspectors keep their tab strip (ADR 0014). */
 .wb-insp-tabs {
   display: flex;
   align-items: center;
@@ -2658,7 +2618,7 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   flex-shrink: 0;
 }
 
-/* ADR 0069 §1: Hide details at the end of the tab strip. */
+/* ADR 0069 §1: Hide details at the end of Circles' tab strip. */
 .wb-insp-tabs .wb-insp-close {
   margin-left: auto;
 }
@@ -2684,7 +2644,7 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   box-shadow: 0 0 0 2px var(--surface-0);
 }
 
-/* ADR 0069 §3: a channel's members in its header; opens Room. */
+/* ADR 0069 §3: a channel's members in its header; opens channel details. */
 .wb-members-btn {
   gap: var(--space-1-5);
 }
@@ -2737,15 +2697,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   padding: 14px 0 var(--space-6);
 }
 
-/* The empty project pane's message, on the inspector gutter. */
-.wb-insp-empty {
-  padding: var(--space-1-5) var(--inspector-gutter) var(--space-2);
-}
-
-.wb-insp-empty.is-alone {
-  padding-top: 18px;
-}
-
 .wb-insp-ident {
   display: flex;
   align-items: flex-start;
@@ -2790,11 +2741,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
 
 .wb-insp-ident button.who-meta:hover {
   color: var(--text);
-}
-
-.wb-insp-more {
-  margin-left: auto;
-  position: relative;
 }
 
 .wb-insp-callout {
@@ -2871,56 +2817,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   line-height: 1.45;
 }
 
-.wb-insp-bind {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2-5);
-  width: calc(100% - 16px);
-  margin: var(--space-3) var(--space-2) 0;
-  padding: var(--space-2-5);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  background: var(--surface-0);
-  text-align: left;
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
-}
-
-.wb-insp-bind:hover {
-  background: var(--surface-hover);
-}
-
-.wb-insp-bind > span:has(> .name) {
-  flex: 1;
-  min-width: 0;
-}
-
-.wb-insp-bind :is(.name, .path) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-insp-bind .name {
-  display: block;
-  font-weight: var(--weight-medium);
-}
-
-.wb-insp-bind .path {
-  display: block;
-  color: var(--text-muted);
-  font-size: var(--size-2xs);
-  margin-top: var(--space-0-5);
-}
-
-.wb-insp-bind .go {
-  flex-shrink: 0;
-  margin-left: auto;
-  color: var(--text-faint);
-  font-size: var(--size-xs);
-}
-
 /* Right rail ------------------------------------------------------------- */
 
 .wb-right {
@@ -2980,28 +2876,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   color: var(--text-faint);
 }
 
-.wb-src-hed-act {
-  letter-spacing: 0;
-  text-transform: none;
-  font-size: var(--size-xs);
-  font-weight: var(--weight-medium);
-  color: var(--text-muted);
-  background: none;
-  border: 0;
-  padding: 0;
-  font: inherit;
-  cursor: pointer;
-}
-
-.wb-src-hed-act:hover {
-  color: var(--text);
-}
-
-.wb-src-hed-act:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 /* The project inspector's stack, first to last, and its actions. */
 .wb-inf-rail-order {
   padding: 0 var(--space-2);
@@ -3020,49 +2894,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   flex-wrap: wrap;
   gap: var(--space-1-5);
   padding: var(--space-1) 18px var(--space-2);
-}
-
-.wb-src {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-0-5) var(--space-2);
-  margin: var(--space-0-5) var(--space-2);
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-}
-
-.wb-src:hover {
-  background: var(--surface-hover);
-}
-
-.wb-src-main {
-  display: grid;
-  gap: var(--space-0-5);
-  text-align: left;
-  min-width: 0;
-}
-
-.wb-src :is(.id, .path) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-src .id {
-  font-weight: var(--weight-medium);
-}
-
-.wb-src .path {
-  color: var(--text-faint);
-  font-size: var(--size-2xs);
-}
-
-.wb-src-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  gap: var(--space-1);
 }
 
 .wb-src-pill {
@@ -3098,36 +2929,7 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
 }
 
-.wb-src-open,
-.wb-src-remove {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--text-faint);
-  font: inherit;
-  font-size: var(--size-2xs);
-  cursor: pointer;
-}
-
-.wb-src-open:hover,
-.wb-src-remove:hover {
-  color: var(--text);
-}
-
 /* 0078 — one level of a project folder in the Project tab */
-.wb-src-main.is-browse {
-  background: none;
-  border: 0;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-}
-
-.wb-src-main.is-browse:hover .id {
-  text-decoration: underline;
-}
-
 .wb-browse {
   display: grid;
   gap: var(--space-1);
@@ -4037,7 +3839,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
 
 /* Section headings sit --space-6 below the content above; rows in a section are
    --space-2 apart (SettingsSection in components/settings). */
-.wb-settings-heading,
 .wb-settings-section > h2 {
   margin: var(--space-6) 0 var(--space-2);
   font-size: var(--size-title);
@@ -4839,21 +4640,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   color: var(--text-faint);
 }
 
-.wb-rail-top {
-  padding: var(--space-0-5) 0 var(--space-1-5);
-  border-bottom: 1px solid var(--line);
-}
-
-.wb-rail-top .wb-row {
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.wb-rail-top .wb-row svg {
-  flex-shrink: 0;
-  color: var(--text-faint);
-}
-
 .wb-rail-empty {
   margin: var(--space-0-5) var(--space-2) var(--space-1);
   padding: var(--space-1-5) var(--space-2);
@@ -5009,7 +4795,7 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   margin-top: 28px;
 }
 
-/* Room tab membership: remove per member, add any agent not in the room. */
+/* Channel details' membership: remove per member, add any agent not in the room. */
 .wb-member-row .wb-member-remove {
   margin-left: auto;
   opacity: 0;
@@ -5018,25 +4804,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
 .wb-member-row:hover .wb-member-remove,
 .wb-member-row:focus-within .wb-member-remove {
   opacity: 1;
-}
-
-.wb-member-add {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: 0 var(--space-3) var(--space-3);
-}
-
-.wb-member-add-label {
-  color: var(--text-faint);
-  font-size: var(--size-xs);
-}
-
-.wb-member-add .wb-btn-tiny {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
 }
 
 /* 0023 — Mentions and the DM's In channels tab. */
@@ -5212,6 +4979,14 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   margin: var(--space-1-5) 0 0;
   font-size: var(--size-xs);
   color: var(--text-muted);
+}
+
+/* A failed action's line, on the card and in Settings → Updates. */
+.wb-update-card p.wb-update-error,
+.wb-update-error {
+  margin: var(--space-1-5) 0 0;
+  font-size: var(--size-xs);
+  color: var(--danger);
 }
 
 .wb-update-lines,
@@ -5509,6 +5284,25 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   flex: 1;
 }
 
+/* Which scope an agent's thread belongs to (quiet start decision 9). */
+.wb-scope-note {
+  align-self: center;
+  max-width: 34rem;
+  margin: var(--space-3) auto 0;
+  padding: var(--space-1-5) var(--space-2-5);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+  color: var(--text-faint);
+  font-size: var(--size-2xs);
+  text-align: center;
+}
+
+.wb-chip.is-fixed,
+.wb-chip.is-fixed:hover {
+  background: var(--surface-0);
+  cursor: default;
+}
+
 /* DM long-thread tools (chat types Phase 7a): Ongoing since · Jump to date · Search. */
 .wb-dm-earlier {
   position: relative;
@@ -5671,6 +5465,11 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   background: var(--warn);
 }
 
+/* Something runs and nothing waits: the accent the add-on store's live counts use. */
+.wb-icon-btn > .wb-attention-dot.is-live {
+  background: var(--brand);
+}
+
 .wb-icon-btn > .wb-icon-count {
   position: absolute;
   top: 2px;
@@ -5748,6 +5547,17 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   max-width: 62ch;
 }
 
+.wb-login-save {
+  margin-top: var(--space-3);
+}
+
+.wb-login-save-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-3);
+}
+
 .wb-credential-error {
   margin: var(--space-2) 0 0;
   color: var(--danger);
@@ -5799,16 +5609,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   color: var(--text-muted);
 }
 
-.wb-row-hint {
-  margin-left: auto;
-  flex-shrink: 0;
-  color: var(--text-faint);
-  font-size: var(--size-2xs);
-  font-weight: var(--weight-regular);
-  letter-spacing: 0;
-  text-transform: none;
-}
-
 /* A project glyph sized to sit in a line of text (crumbs, chips, rows). */
 .wb-glyph.wb-glyph-inline {
   width: 14px;
@@ -5824,37 +5624,28 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   min-width: 0;
 }
 
-.wb-crumb,
 .wb-crumb-title {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
   padding: 1px 5px;
-  margin-left: -5px;
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
-  color: var(--text-muted);
+  color: var(--text);
   font: inherit;
   cursor: pointer;
   white-space: nowrap;
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 
-.wb-crumb-title {
-  margin-left: 0;
-  color: var(--text);
-}
-
-.wb-crumb:hover,
 .wb-crumb-title:hover,
 .wb-crumb-title.is-open {
   background: var(--surface-hover);
   color: var(--text);
 }
 
-.wb-crumb:focus-visible,
 .wb-crumb-title:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
@@ -5863,25 +5654,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
 .wb-crumb-title strong {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* The project crumb gives up to half the head; the chat title keeps the rest. */
-.wb-crumb {
-  max-width: 50%;
-}
-
-.wb-crumb .wb-glyph {
-  flex-shrink: 0;
-}
-
-.wb-crumb-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.wb-crumb-sep {
-  color: var(--text-faint);
 }
 
 .wb-title-menu {
@@ -6004,83 +5776,11 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   z-index: 45;
 }
 
-/* Project page */
-.wb-project-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  padding: var(--space-6) 0 var(--space-8);
-}
-
-.wb-project-page > * {
-  width: calc(100% - 48px);
-  max-width: 736px;
-  margin: 0 auto;
-}
-
-.wb-project-start {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface-1);
-  padding: var(--space-2-5) var(--space-2-5) var(--space-2) 14px;
-}
-
-.wb-project-start:focus-within {
-  border-color: var(--line-strong);
-}
-
-/* The Textarea variant="bare" in the start box; the box above draws the border. */
-/* Two classes, so it outranks control.css on the Textarea itself. */
-.wb-project-start .wb-project-start-input {
-  display: block;
-  width: 100%;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--size-title);
-  line-height: 1.5;
-  outline: none;
-}
-
-.wb-project-start-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.wb-project-start-row .wb-quiet {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  margin: 0;
-  padding: 0;
-}
-
-.wb-project-start-row .wb-btn-solid,
 .wb-bulk-bar .wb-btn-solid,
 .wb-bulk-bar .wb-btn-ghost {
   width: auto;
   flex-shrink: 0;
   padding-inline: var(--space-3);
-}
-
-.wb-project-sect .wb-quiet {
-  padding: var(--space-1) 0 0;
-}
-
-.wb-project-sect .wb-jump {
-  width: 100%;
-  margin: var(--space-0-5) 0;
-}
-
-.wb-project-sect-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.wb-project-sect .wb-time .mono {
-  margin-left: var(--space-1);
 }
 
 /* All chats: project column, selection, bulk move */
@@ -6126,25 +5826,15 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   background: var(--brand-dim);
 }
 
-.wb-all-project {
+/* The scope column: a scope tag (ADR 0084 §8). */
+.wb-all-scope {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1-5);
   flex-shrink: 0;
   width: 150px;
   min-width: 0;
   color: var(--text-muted);
   font-size: var(--size-xs);
-}
-
-.wb-all-project.is-none {
-  color: var(--text-faint);
-}
-
-.wb-all-project-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .wb-bulk-bar {
@@ -6163,27 +5853,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   box-shadow: var(--shadow-popover);
   color: var(--text);
   font-size: var(--size-ui);
-}
-
-/* Inspector: how the shown project relates to the open conversation. */
-.wb-insp-role {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: 14px var(--inspector-gutter) 0;
-  font-size: var(--size-2xs);
-  font-weight: var(--weight-strong);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-}
-
-.wb-insp-role .wb-link {
-  font-size: var(--size-xs);
-  font-weight: var(--weight-regular);
-  letter-spacing: 0;
-  text-transform: none;
 }
 
 /* Coding folders (ADR 0028) ---------------------------------------------------- */
@@ -6217,28 +5886,10 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   }
 }
 
-.wb-src.is-fresh {
-  background: color-mix(in srgb, var(--gen) 8%, transparent);
-}
-
-.wb-src-who {
-  color: var(--text-muted);
-  font-size: var(--size-2xs);
-  margin-top: var(--space-0-5);
-}
-
 .wb-composer-shared {
   margin: var(--space-1) 0 0;
   color: var(--text-faint);
   font-size: var(--size-2xs);
-}
-
-.wb-src-shared {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-0-5);
-  margin-top: var(--space-1);
 }
 
 .wb-src-pill.shared {
@@ -6248,20 +5899,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
 
 .wb-src-pill.ended {
   color: var(--text-faint);
-}
-
-.wb-src-legend {
-  display: grid;
-  gap: var(--space-1);
-  margin: var(--space-2) 18px 0;
-  font-size: var(--size-2xs);
-  color: var(--text-faint);
-}
-
-.wb-src-legend > span {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
 }
 
 .wb-checklist {
@@ -7089,22 +6726,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   color: var(--text-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-/* Tasks row in the chat rail: running count, and an amber count of tasks waiting on you. */
-.wb-task-counts {
-  margin-left: auto;
-  display: flex;
-  gap: var(--space-1-5);
-  color: var(--text-faint);
-  font-size: var(--size-2xs);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.wb-task-counts .is-needs {
-  color: var(--warn);
-  font-weight: var(--weight-strong);
 }
 
 .wb-task-crumbs {
@@ -7959,13 +7580,17 @@ button.wb-task-card:hover {
   /* Rules that change a Button's own box, colour, opacity or transition sit here, since
      Button's look is in this layer (button.css) and outranks anything in components. */
 
-  /* Copy and ⋯ after a copy: wide enough for the tick and "Copied", in --ok. */
+  /* Copy and ⋯ after a copy: wide enough for the icon and "Copied" or "Couldn’t copy". */
   .wb-copy-act[data-copied] {
     width: auto;
     gap: var(--space-1);
     padding: 0 var(--space-1);
     color: var(--ok);
     font-size: var(--size-xs);
+  }
+
+  .wb-copy-act[data-copied='failed'] {
+    color: var(--danger);
   }
 
   /* A disabled action (Copy on a message with no text) stays hidden with its row and shows
@@ -8016,5 +7641,365 @@ button.wb-task-card:hover {
   .wb-skill-write .cmd {
     max-height: 240px;
     overflow: auto;
+  }
+
+  /* Quiet start: the left panel tucks, peeks and pins (ADR 0084 §1) ------------------- */
+
+  /* The panel's top row: the pin or hide button at its right end. On macOS it is the title bar
+     row, so it is a drag area like the spacer it replaces. */
+  .wb-left-head {
+    height: 42px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 var(--space-2);
+    -webkit-app-region: drag;
+  }
+
+  .wb-left-head button {
+    -webkit-app-region: no-drag;
+  }
+
+  /* The panel starts at the 48px icon rail's edge and the macOS traffic lights reach about 68px,
+     so its first button starts where the Show sidebar button does, clear of the green one. */
+  html[data-platform='darwin'] .wb-left-head {
+    padding-left: var(--space-8);
+  }
+
+  /* Quiet start: the scope header, switcher and chip (ADR 0084 §2) -------------------- */
+
+  /* Home ▾, or the house button / project ▾: a breadcrumb that takes the row's free width. */
+  .wb-scope-head {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 1px;
+  }
+
+  .wb-scope-head .wb-proj-picker--scope {
+    min-width: 0;
+  }
+
+  .wb-scope-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    max-width: 100%;
+    min-width: 0;
+    height: 28px;
+    padding: 0 var(--space-1-5);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-weight: var(--weight-strong);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .wb-scope-home {
+    flex-shrink: 0;
+  }
+
+  .wb-scope-btn:hover:not(:disabled),
+  .wb-scope-btn.is-open {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  :is(.wb-scope-btn, .wb-scope-chip):focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+
+  :is(.wb-scope-btn, .wb-scope-chip):disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .wb-scope-sep {
+    flex-shrink: 0;
+    color: var(--line-strong);
+    padding: 0 1px;
+  }
+
+  .wb-scope-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .wb-scope-caret {
+    flex-shrink: 0;
+    color: var(--text-faint);
+    font-size: var(--size-2xs);
+    font-weight: var(--weight-regular);
+  }
+
+  .wb-home-icon {
+    flex-shrink: 0;
+    width: 15px;
+    height: 15px;
+  }
+
+  .wb-scope-btn .wb-home-icon,
+  .wb-scope-chip .wb-home-icon {
+    color: var(--text-faint);
+  }
+
+  /* Home's house inside a project glyph's tile (switcher rows, the composer chip). */
+  .wb-glyph .wb-home-icon {
+    width: 75%;
+    height: 75%;
+  }
+
+  /* The chip after the conversation's title: it adds itself after the title, so nothing
+     before it moves when it arrives. */
+  .wb-thread-id .wb-proj-picker--scope {
+    flex-shrink: 0;
+    max-width: 220px;
+  }
+
+  .wb-scope-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    max-width: 100%;
+    height: 24px;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-full);
+    background: none;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: var(--size-xs);
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+  }
+
+  .wb-scope-chip:hover:not(:disabled),
+  .wb-scope-chip.is-open {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .wb-scope-chip .wb-home-icon {
+    width: 12px;
+    height: 12px;
+  }
+
+  .wb-proj-picker--scope .wb-proj-menu {
+    width: 240px;
+  }
+
+  /* New project… with its line on what a project is, then the folderless kind. */
+  .wb-scope-new-name,
+  .wb-scope-new-line {
+    display: block;
+  }
+
+  .wb-scope-new-line {
+    margin-top: var(--space-0-5);
+    color: var(--text-faint);
+    font-size: var(--size-2xs);
+    font-weight: var(--weight-regular);
+  }
+
+  .wb-proj-menu-action.wb-scope-new-empty {
+    padding-block: var(--space-1);
+    color: var(--text-muted);
+    font-size: var(--size-xs);
+    font-weight: var(--weight-regular);
+  }
+
+  /* Hidden: the sidebar button at the top left of the chat, over its header. */
+  .wb-left-show {
+    position: absolute;
+    top: var(--space-2);
+    left: var(--space-3);
+    z-index: 24;
+    -webkit-app-region: no-drag;
+  }
+
+  .wb-center:has(~ .wb-left-show) :is(.wb-thread-head, .wb-tasks-board-head) {
+    padding-left: calc(var(--space-3) + var(--space-8) + var(--space-1));
+  }
+
+  /* macOS traffic lights reach about 68px into the window, 20px past the 48px icon rail, so
+     there the button and the header's room for it move right to clear the green button. */
+  html[data-platform='darwin'] .wb-left-show {
+    left: var(--space-8);
+  }
+
+  html[data-platform='darwin'] .wb-center:has(~ .wb-left-show) :is(.wb-thread-head, .wb-tasks-board-head) {
+    padding-left: calc(var(--space-8) + var(--space-8) + var(--space-1));
+  }
+
+  .wb-center:has(~ .wb-left-show) .wb-task-page {
+    padding-top: calc(var(--space-8) + var(--space-4));
+  }
+
+  /* A hover here shows the panel. */
+  .wb-left-edge {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: var(--space-2);
+    z-index: 23;
+    -webkit-app-region: no-drag;
+  }
+
+  .wb-left-scrim {
+    position: absolute;
+    inset: 0;
+    z-index: 25;
+    -webkit-app-region: no-drag;
+  }
+
+  /* Shown over the chat: slides in from the icon rail. */
+  .wb-left-peek {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 26;
+    display: flex;
+    box-shadow: var(--shadow-overlay);
+    animation: wb-left-peek-in var(--dur-panel) var(--ease);
+  }
+
+  @keyframes wb-left-peek-in {
+    from {
+      opacity: 0;
+      transform: translateX(-14px);
+    }
+  }
+
+  /* Quiet start: search and Go to (ADR 0084 §8) ------------------------------------- */
+
+  /* A scope's name as a chip that isn't a button: search's group headings, All chats' rows. */
+  .wb-scope-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    max-width: 100%;
+    min-width: 0;
+    height: 20px;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-full);
+    color: var(--text-muted);
+    font-size: var(--size-xs);
+    font-weight: var(--weight-regular);
+    white-space: nowrap;
+  }
+
+  .wb-scope-tag .wb-home-icon {
+    width: 12px;
+    height: 12px;
+    color: var(--text-faint);
+  }
+
+  /* The palette sits near the top, like the mock's, rather than where a sheet sits. */
+  .wb-sheet-backdrop.wb-search-backdrop {
+    padding-top: calc(var(--space-8) * 2);
+  }
+
+  .wb-sheet.wb-search-sheet {
+    width: min(460px, 100%);
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .wb-search-field {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    height: 42px;
+    padding: 0 var(--space-3);
+    border-bottom: 1px solid var(--line);
+    color: var(--text-faint);
+  }
+
+  /* The field is the sheet's top row, so it has no box of its own. */
+  .wb-search-field [data-slot='input'] {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .wb-search-field kbd {
+    font-family: inherit;
+    font-size: var(--size-2xs);
+  }
+
+  /* The results are part of the sheet, not a floating list. */
+  [data-slot='listbox'].wb-search-results {
+    max-width: none;
+    max-height: 360px;
+    overflow: auto;
+    padding: var(--space-1-5);
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .wb-search-results [data-slot='listbox-option-indicator'] {
+    display: none;
+  }
+
+  .wb-search-results [data-slot='menu-item-description'] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wb-search-results [data-slot='menu-item-hint'] {
+    flex: none;
+  }
+
+  .wb-search-results mark {
+    padding: 0 1px;
+    border-radius: 2px;
+    background: var(--brand-dim);
+    color: var(--text);
+  }
+
+  .wb-search-note {
+    margin: 0;
+    padding: var(--space-2) var(--space-3) var(--space-3);
+    color: var(--text-faint);
+    font-size: var(--size-xs);
+  }
+
+  /* The empty chat: greeting, composer in the middle, starters under it. */
+  .wb-thread-centred .wb-log {
+    flex: 1 1 0;
+    justify-content: flex-end;
+    padding-bottom: var(--space-4);
+  }
+
+  .wb-thread-centred .wb-log-empty {
+    margin: 0 auto;
+    padding: 0;
+  }
+
+  .wb-empty-after {
+    flex: 1 1 0;
+    min-height: 0;
+    padding: 0 var(--chat-inline);
+  }
+
+  .wb-empty-after .wb-starters {
+    margin-top: var(--space-1);
   }
 }

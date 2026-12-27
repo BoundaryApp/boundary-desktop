@@ -10,6 +10,7 @@ import type {
   TrustLevel,
 } from '../../../../shared/types/confidential';
 import { isRecord } from '../../../../shared/utils/isRecord';
+import { isOneOf } from '../../../../shared/utils/isOneOf';
 
 /**
  * Boundary's confidential provider catalog (ADR 0047 §3–4). The catalog is checked field by
@@ -38,7 +39,7 @@ const INPUT_TYPES: readonly InputType[] = ['text', 'image', 'video', 'audio'];
 const MANIFEST_PINNED_PROVIDERS: ReadonlySet<string> = new Set(['privatemode']);
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
-/** A non-empty list of distinct lowercase SHA-256 hex digests, or null. */
+/** A non-empty list of distinct lowercase SHA-256 hex digests (`manifestSha256`, `hardwareSha256`), or null. */
 function parseManifestPins(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.length === 0) return null;
   if (!value.every((pin): pin is string => typeof pin === 'string' && SHA256_HEX.test(pin))) return null;
@@ -90,8 +91,8 @@ function parseOffer(value: unknown): CatalogOffer | string {
   if (typeof contextLength !== 'number' || !Number.isInteger(contextLength) || contextLength <= 0) {
     return 'contextLength must be a positive integer';
   }
-  if (precision !== null && !PRECISIONS.includes(precision as Precision)) return 'unknown precision';
-  if (!Array.isArray(inputTypes) || inputTypes.length === 0 || !inputTypes.every((t) => INPUT_TYPES.includes(t as InputType))) {
+  if (precision !== null && !isOneOf(PRECISIONS, precision)) return 'unknown precision';
+  if (!Array.isArray(inputTypes) || inputTypes.length === 0 || !inputTypes.every((t) => isOneOf(INPUT_TYPES, t))) {
     return 'unknown input type';
   }
   let price: ModelPrice | null = null;
@@ -125,7 +126,7 @@ function parseProvider(
     !isRecord(value) ||
     !isText(value.id) ||
     !isText(value.name) ||
-    !LEVELS.includes(value.level as TrustLevel) ||
+    !isOneOf(LEVELS, value.level) ||
     !isText(value.levelReason) ||
     !isText(value.keyUrl) ||
     !isText(value.billing) ||
@@ -146,6 +147,20 @@ function parseProvider(
       return null;
     }
     manifestSha256 = pins;
+  }
+  let hardwareSha256: string[] | undefined;
+  if (value.hardwareSha256 !== undefined) {
+    const pins = parseManifestPins(value.hardwareSha256);
+    if (pins === null) {
+      dropped.push({ providerId: id, reason: 'hardwareSha256 must be a non-empty list of lowercase SHA-256 hex digests' });
+      return null;
+    }
+    // Level B from a hardware pin is a fallback from a reviewed release, not a level of its own.
+    if (manifestSha256 === undefined) {
+      dropped.push({ providerId: id, reason: 'hardwareSha256 needs manifestSha256' });
+      return null;
+    }
+    hardwareSha256 = pins;
   }
   if (value.level === 'A' && MANIFEST_PINNED_PROVIDERS.has(id) && manifestSha256 === undefined) {
     dropped.push({ providerId: id, reason: 'level A needs manifestSha256 for this provider' });
@@ -171,6 +186,7 @@ function parseProvider(
     ...(value.note === undefined ? {} : { note: value.note as string }),
     ...(value.runsIn === undefined ? {} : { runsIn: value.runsIn as string }),
     ...(manifestSha256 === undefined ? {} : { manifestSha256 }),
+    ...(hardwareSha256 === undefined ? {} : { hardwareSha256 }),
     offers,
   };
 }

@@ -41,11 +41,20 @@ open the folder, the project opens behind the sheet and the sheet stays to say w
 **No Hide.** The sheet stays up until the create ends. The run can't be cancelled once the
 restart has started.
 
+**A cut-off create resumes.** The create is a durable run (ADR 0085). After a quit or crash
+in the middle, the next launch takes the unfinished project out of the store before the stack
+starts, then resumes the create once the stack is healthy, and the chat screen reopens the sheet
+on its steps with the project's name. It ends as an uninterrupted create would: the project
+opens, or the failure shows with **Try again**. While the create waits for the stack, the
+waiting step reads "Waiting for the agent stack to start" and **Give up** takes the place of
+the disabled Cancel; **Give up** closes the sheet and the project isn't made.
+
 ## Progress
 
 | Phase | Status | Depends on |
 |---|---|---|
 | One restart, step events, step list in the sheet | Built | — |
+| Resume after a relaunch, reopened sheet, Give up while waiting for the stack | Built | ADR 0085 |
 
 ## Acceptance criteria
 
@@ -54,3 +63,7 @@ restart has started.
 - [x] Coding on with a task running: the sheet asks; waiting shows its own step.
 - [x] A failed restart shows which step failed, keeps the sheet open and offers Try again.
 - [x] A coding folder the agent can't open still opens the project and says why.
+- [ ] A create cut off by a quit resumes on the next launch in the reopened sheet and opens the project.
+- [ ] A cut-off create of a folder Docker or Podman can't share doesn't stop the next stack start, and the sheet shows the failure.
+- [ ] A resumed coding create waits for a running coding task unless the person chose to stop it.
+- [ ] While a create waits for the stack, **Give up** closes the sheet and the project isn't made.

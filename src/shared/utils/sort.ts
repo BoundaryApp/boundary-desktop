@@ -17,3 +17,8 @@ export function newestFirst(a: HasUpdatedAt, b: HasUpdatedAt): number {
   if (ta === tb) return 0;
   return tb > ta ? 1 : -1;
 }
+
+/** The later of two dates. A missing or unparsable one loses to the other. */
+export function laterDate(a: string | undefined, b: string | undefined): string | undefined {
+  return updatedMs({ updatedAt: b }) > updatedMs({ updatedAt: a }) ? b : a;
+}

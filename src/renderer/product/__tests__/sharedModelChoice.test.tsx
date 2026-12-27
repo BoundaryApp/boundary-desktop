@@ -37,6 +37,14 @@ function stub(state: CirclesState, status: object = nothingConnected, stack: obj
   return { setAppSharedModel };
 }
 
+/** Open the member's model on Models from their row on Sharing, where adding happens (spec decision 11). */
+async function openBosModel() {
+  fireEvent.click(await screen.findByRole('tab', { name: 'Sharing' }));
+  const person = await screen.findByRole('region', { name: 'Bo' });
+  fireEvent.click(within(person).getByRole('button', { name: 'Show in Models' }));
+  return within(screen.getByRole('complementary', { name: 'Model details' }));
+}
+
 const leftCircle = {
   entries: [{ entry, key: `peer:${CIRCLE}:${BO}:qwen3-8b`, stale: 'left-circle', private: false, privateCut: true }],
   noPrivate: true,
@@ -49,7 +57,8 @@ describe('choosing a shared model in Inference (ADR 0036)', () => {
     const { setAppSharedModel } = stub(circles());
     render(<InferenceScreen />);
     expect(await screen.findByText('Add your first model')).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: 'Add to stack' }));
+    const panel = await openBosModel();
+    fireEvent.click(panel.getByRole('button', { name: 'Add to stack' }));
     await waitFor(() => expect(setAppSharedModel).toHaveBeenCalledWith({ entry }));
     await waitFor(() => expect(screen.queryByText('Add your first model')).toBeNull());
   });
@@ -57,9 +66,13 @@ describe('choosing a shared model in Inference (ADR 0036)', () => {
   it('won’t add an untrusted provider’s model, and keeps their Trusted switch beside it', async () => {
     const { setAppSharedModel } = stub(circles({ providers: {} }));
     render(<InferenceScreen />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Sharing' }));
     const person = await screen.findByRole('region', { name: 'Bo' });
-    expect(within(person).getByRole('button', { name: 'Add to stack' })).toHaveProperty('disabled', true);
     expect(within(person).getByRole('switch', { name: 'Trusted' })).toBeTruthy();
+    const panel = await openBosModel();
+    const add = panel.getByRole('button', { name: 'Add to stack' });
+    expect(add).toHaveProperty('disabled', true);
+    expect(add.getAttribute('title')).toBe('Trust Bo on the Sharing tab first');
     expect(setAppSharedModel).not.toHaveBeenCalled();
   });
 
@@ -68,6 +81,13 @@ describe('choosing a shared model in Inference (ADR 0036)', () => {
     render(<InferenceScreen />);
     expect(await screen.findByText('You left that Circle')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Trust / })).toBeNull();
+  });
+
+  it('says Circles aren’t connected, not that the Circle was left, while Circles is stopped', async () => {
+    stub(circles({ status: 'stopped', snapshot: { identity: 'a'.repeat(64), circles: [] } }), usingShared, leftCircle);
+    render(<InferenceScreen />);
+    expect(await screen.findByText('Circles aren’t connected')).toBeTruthy();
+    expect(screen.queryByText('You left that Circle')).toBeNull();
   });
 
   it('offers a first model after a wipe clears the only one', async () => {
@@ -81,7 +101,8 @@ describe('choosing a shared model in Inference (ADR 0036)', () => {
     const { setAppSharedModel } = stub(circles());
     setAppSharedModel.mockResolvedValue({ success: false, error: 'Bo isn’t sharing it.', status: nothingConnected });
     render(<InferenceScreen />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Add to stack' }));
+    const panel = await openBosModel();
+    fireEvent.click(panel.getByRole('button', { name: 'Add to stack' }));
     expect(await screen.findByText('Bo isn’t sharing it.')).toBeTruthy();
   });
 });

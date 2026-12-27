@@ -1,9 +1,11 @@
+import '../../../__tests__/asMac';
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActualBudget, ActualOverview } from '../../../../shared/types/addons';
 import { AddonDetail } from '../AddonDetail';
 import { SIGN_IN_CHECK_DELAY_MS } from '../ActualConnectSheet';
+import { assessAddonFit } from '../../../../shared/addonFit';
 import { actualListing, stubAddons } from './addonFixtures';
 
 // Actual's page against a fake main (spec decisions 20 and 22): the connect sheet's error paths,
@@ -89,17 +91,18 @@ describe('ActualDetail connect sheet', () => {
     expect(within(dialog).getByText('Nothing was saved.')).toBeTruthy();
   });
 
-  it('names the host when the server can’t be reached', async () => {
+  it.each([
+    ['server_unreachable', 'Couldn’t reach budget.example.com. Check the address and that the server is running.'],
+    ['certificate_untrusted', 'Couldn’t verify the HTTPS certificate of budget.example.com. Check the address and the certificate.'],
+  ])('names the host on %s', async (code, text) => {
     const addons = stubAddons([actualListing()], { actual: overviewWith([]) });
-    addons.actual.serverBudgets.mockResolvedValueOnce(fail('server_unreachable'));
+    addons.actual.serverBudgets.mockResolvedValueOnce(fail(code));
     renderPage();
     const { dialog, field, confirm } = await openSheet();
     fireEvent.change(field('Server address'), { target: { value: SERVER } });
     fireEvent.change(field('Server password'), { target: { value: 'pw' } });
     fireEvent.click(confirm('Show budgets'));
-    expect(
-      await within(dialog).findByText('Couldn’t reach budget.example.com. Check the address and that the server is running.')
-    ).toBeTruthy();
+    expect(await within(dialog).findByText(text)).toBeTruthy();
   });
 
   it('asks for the encryption password of an encrypted budget, and after encryption_password', async () => {
@@ -316,6 +319,19 @@ describe('ActualDetail connect sheet sign-in check', () => {
     const { dialog, field } = await openSheet();
     await typeAddress(field);
     expect(within(dialog).getByRole('alert').textContent).toMatch(/Nobody has set this server up yet\./);
+  });
+});
+
+describe('ActualDetail fit check', () => {
+  it('asks to free memory rather than promising to make room, which Actual’s install can’t do', async () => {
+    const base = actualListing();
+    const facts = { ...base.facts, usedMiB: 11800 };
+    const short = { ...base, facts, fit: assessAddonFit(base.entry, facts) };
+    expect(short.fit.suggestedEngineMiB).not.toBeNull();
+    stubAddons([short]);
+    renderPage();
+    expect(await screen.findByText('Turn off another add-on to free memory for this one.')).toBeTruthy();
+    expect(screen.queryByText(/^Installing gives the container engine/)).toBeNull();
   });
 });
 

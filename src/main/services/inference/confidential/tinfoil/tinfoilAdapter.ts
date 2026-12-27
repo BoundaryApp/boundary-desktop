@@ -1,6 +1,5 @@
 /**
- * Tinfoil as a confidential provider (ADR 0047, trust level B while Tinfoil's V3 attestation is
- * in beta).
+ * Tinfoil as a confidential provider (ADR 0047, trust level A).
  *
  * Before the first chat, the adapter verifies the router enclave at `inference.tinfoil.sh`
  * against Sigstore-logged releases of `tinfoilsh/confidential-model-router`, and takes the TLS

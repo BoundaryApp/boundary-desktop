@@ -630,8 +630,9 @@ defineProviderSuite('tinfoil', liveTinfoil, () => ({
   },
 }));
 
-function privatemodePins(): string[] {
-  return loadDevCatalog(resourcesDir)?.providers.find((provider) => provider.id === 'privatemode')?.manifestSha256 ?? [];
+function privatemodePins(): { manifestSha256: string[]; hardwareSha256: string[] } {
+  const entry = loadDevCatalog(resourcesDir)?.providers.find((provider) => provider.id === 'privatemode');
+  return { manifestSha256: entry?.manifestSha256 ?? [], hardwareSha256: entry?.hardwareSha256 ?? [] };
 }
 
 defineProviderSuite('privatemode', livePrivatemode, () => ({
@@ -641,12 +642,14 @@ defineProviderSuite('privatemode', livePrivatemode, () => ({
   // The key goes with the attestation call, which is the key check.
   keyCheckPath: '/privatemode/v1/attest',
   listsContext: false,
-  // The dev catalog's pins, as the app passes them. A stale pin fails every case as `manifest-unpinned`.
+  // The dev catalog's pins, as the app passes them. A release whose hardware settings aren't pinned
+  // either fails every case as `manifest-unpinned`; one whose hardware is pinned runs at level B.
   build: ({ apiKey, models, fetch: fetchImpl, log }) =>
-    createPrivatemodeAdapter({ apiKey, models, manifestSha256: privatemodePins(), fetch: fetchImpl, log }),
+    createPrivatemodeAdapter({ apiKey, models, ...privatemodePins(), fetch: fetchImpl, log }),
   attestationDetail: async (model, built) =>
     `model=${model} clientVersion=${loggedRelease(built)} manifestStatus=${lastStatus(built.records, '/manifest.json')} ` +
     `manifestSha256=${String(built.logs.find((l) => l.message === 'confidential attestation')?.data.manifestSha256 ?? 'none')} ` +
+    `level=${String(built.logs.find((l) => l.message === 'confidential attestation')?.data.level ?? 'none')} ` +
     `attestStatus=${lastStatus(built.records, '/privatemode/v1/attest')} secretStatus=${lastStatus(built.records, '/privatemode/v1/secret')}`,
 }));
 

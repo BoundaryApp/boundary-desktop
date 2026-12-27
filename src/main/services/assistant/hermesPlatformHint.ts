@@ -1,12 +1,15 @@
 import { APP_NAME } from '../../../shared/buildIdentity';
+
+/** Source tag for sessions minted by Boundary's in-app chat. */
+export const BOUNDARY_SESSION_SOURCE = 'boundary';
+
 /**
  * Hermes has no built-in platform hint for Boundary's session source, so Boundary writes its
  * own into each profile that serves it. Hermes reads `platform_hints` at the top of
  * `config.yaml` and refuses `agent.platform_hints.*` as a wrong-prefix key; the stack's
- * docs/hermes.md ("Platform hints") shows the nested form, which Hermes never reads. The key
- * must match BOUNDARY_SESSION_SOURCE in hermesGatewaySession.ts.
+ * docs/hermes.md ("Platform hints") shows the nested form, which Hermes never reads.
  */
-export const BOUNDARY_PLATFORM_HINT_KEY = 'platform_hints.boundary';
+export const BOUNDARY_PLATFORM_HINT_KEY = `platform_hints.${BOUNDARY_SESSION_SOURCE}`;
 
 /**
  * Describes the bracketed room line that buildChannelHeader (hermesChannels.ts) writes and

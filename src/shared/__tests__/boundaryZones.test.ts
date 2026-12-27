@@ -78,6 +78,28 @@ describe('modelRouteZone', () => {
   });
 });
 
+describe('the computer Boundary runs on', () => {
+  it('is named for the caller’s system in model and tool routes', () => {
+    const local = { kind: 'local', machine: 'this-mac' } as const;
+    expect(modelRouteZone(local)).toMatchObject({ destination: 'This Mac', reason: 'The model runs on this Mac.' });
+    expect(modelRouteZone(local, 'this computer')).toMatchObject({
+      onThisMac: true,
+      destination: 'This computer',
+      reason: 'The model runs on this computer.',
+    });
+    expect(toolZone('mcp__boundary__clipboard_read')).toMatchObject({
+      destination: 'This Mac',
+      reason: 'Boundary runs this tool on this Mac.',
+    });
+    expect(toolZone('mcp__boundary__clipboard_read', undefined, 'this computer')).toMatchObject({
+      onThisMac: true,
+      destination: 'This computer',
+      reason: 'Boundary runs this tool on this computer.',
+    });
+    expect(toolZone('read_file', undefined, 'this computer').destination).toBe('Your stack');
+  });
+});
+
 describe('zone order', () => {
   it('ranks inside, edge, outside', () => {
     expect(isLowerZone('edge', 'inside')).toBe(true);

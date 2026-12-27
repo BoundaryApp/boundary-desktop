@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { load } from 'js-yaml';
 import {
   buildEngineOverlayYaml,
+  composeIncludePaths,
   isSeccompProfileFile,
   podmanTmpfsOptions,
   podmanVolumeOptions,
   readServiceList,
   readVolumeMountOptions,
 } from '../engineOverlay';
-import { V0317_COMPOSE } from './engineOverlayFixture';
+import { SPLIT_BASE_COMPOSE, SPLIT_BITWARDEN_COMPOSE, V0317_COMPOSE } from './engineOverlayFixture';
 
 type OverlayService = { tmpfs?: string[]; security_opt?: string[]; cap_add?: string[] };
 
@@ -150,5 +151,37 @@ describe('buildEngineOverlayYaml', () => {
     );
     expect(buildEngineOverlayYaml('podman', labelled)).toBeNull();
     expect(buildEngineOverlayYaml('podman', 'services:\n  hermes:\n    image: x\n')).toBeNull();
+  });
+});
+
+describe('composeIncludePaths', () => {
+  it('lists the included files relative to the stack root, with variable defaults filled in', () => {
+    expect(composeIncludePaths(SPLIT_BASE_COMPOSE)).toEqual([
+      'compose/hermes/terminal-ssh.yml',
+      'addons/actual/compose.yml',
+      'addons/bitwarden/compose.yml',
+    ]);
+  });
+
+  it('reads the short form and stops at the next top-level key', () => {
+    expect(composeIncludePaths('include:\n  - ./a.yml\n  - "b.yml" # note\nservices:\n  - c.yml\n')).toEqual(['a.yml', 'b.yml']);
+  });
+
+  it('is empty for a stack from before the compose split', () => {
+    expect(composeIncludePaths(V0317_COMPOSE)).toEqual([]);
+  });
+});
+
+describe('buildEngineOverlayYaml after the compose split', () => {
+  it('writes the same overlay from the base file and the included Bitwarden file', () => {
+    expect(buildEngineOverlayYaml('podman', [SPLIT_BASE_COMPOSE, SPLIT_BITWARDEN_COMPOSE])).toBe(
+      buildEngineOverlayYaml('podman', V0317_COMPOSE)
+    );
+  });
+
+  it('misses the signer and its volume when given the base file alone', () => {
+    const yaml = buildEngineOverlayYaml('podman', SPLIT_BASE_COMPOSE)!;
+    expect(Object.keys(overlayServices(yaml))).toEqual(['web-browser']);
+    expect(yaml).not.toContain('volumes:');
   });
 });

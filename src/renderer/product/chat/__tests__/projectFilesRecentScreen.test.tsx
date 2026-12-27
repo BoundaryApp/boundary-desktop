@@ -10,7 +10,6 @@ import { setMockChatFiles } from './workbenchChatScreenMocks';
 import {
   inspectSources,
   renderScreen,
-  setInspectorBeside,
   setUpScreen,
   startInspectorClosed,
   tearDownScreen,
@@ -34,8 +33,10 @@ stubElectronAPI({
   },
 });
 
-const details = () => screen.getByRole('complementary', { name: 'Details' });
-const view = (name: string) => within(details()).getByRole('radio', { name });
+/** The left panel, pinned or peeking; Files is in it (quiet start decision 4). */
+const panel = () => document.querySelector('aside.wb-left') as HTMLElement;
+const peek = () => screen.queryByTestId('left-peek');
+const view = (name: string) => within(panel()).getByRole('radio', { name });
 const group = (name: string) => screen.queryByRole('list', { name });
 const rowNames = (list: HTMLElement | null) =>
   list ? [...list.querySelectorAll('.wb-browse-row-main')].map((b) => b.textContent) : [];
@@ -82,7 +83,7 @@ afterEach(async () => {
   await tearDownScreen();
 });
 
-describe('Recent in the Project tab (ADR 0078 §3)', () => {
+describe("Recent in the project's panel (ADR 0078 §3)", () => {
   it('opens on All files when this chat changed nothing and nothing was opened', async () => {
     await renderScreen();
     expect(view('All files').getAttribute('aria-checked')).toBe('true');
@@ -90,6 +91,7 @@ describe('Recent in the Project tab (ADR 0078 §3)', () => {
     await act(async () => fireEvent.click(view('Recent')));
     expect(group('From this chat')).toBeNull();
     expect(group('You opened')).toBeNull();
+    expect(within(panel()).getByText('Files the agents change and the files you open show up here.')).toBeTruthy();
   });
 
   it("lists this chat's changed files newest first, and opens them with the Changed line", async () => {
@@ -106,7 +108,7 @@ describe('Recent in the Project tab (ADR 0078 §3)', () => {
     expect(readFile).toHaveBeenCalledWith({ projectId: 'p1', sourceId: 'project', relPath: 'notes/themes.md' });
 
     // Back returns to Recent; the file stays under From this chat and isn't repeated.
-    await click('Back to files');
+    await click("‹ Who's here");
     expect(rowNames(group('From this chat'))).toHaveLength(2);
     expect(group('You opened')).toBeNull();
   });
@@ -124,7 +126,7 @@ describe('Recent in the Project tab (ADR 0078 §3)', () => {
     await act(async () => fireEvent.click(screen.getByTitle('Show files in project')));
     await ipcCalls.settle();
     await preview('plan.md');
-    await click('Back to files');
+    await click("‹ Who's here");
     await click('Add notes.md to chat');
 
     await act(async () => fireEvent.click(view('Recent')));
@@ -139,7 +141,7 @@ describe('Recent in the Project tab (ADR 0078 §3)', () => {
 
     // A preview from Recent counts as opening it again; the list keeps five.
     await preview('plan.md');
-    await click('Back to files');
+    await click("‹ Who's here");
     expect(rowNames(group('You opened'))).toEqual(['plan.md', 'notes.md']);
     const stored = JSON.parse(window.localStorage.getItem(OPENED_FILES_STORAGE_KEY) ?? '{}');
     expect(stored.p1.map((row: { relPath: string }) => row.relPath)).toEqual(['plan.md', 'notes.md']);
@@ -160,8 +162,10 @@ describe('Recent in the Project tab (ADR 0078 §3)', () => {
     setMockChatFiles(['plan.md']);
     await renderScreen();
     await act(async () => fireEvent.click(view('All files')));
-    await act(async () => fireEvent.click(screen.getAllByRole('button', { name: 'Hide details' })[0]));
-    await click('Show details');
+    await click('Hide sidebar');
+    expect(panel()).toBeNull();
+    await click('Show sidebar');
+    expect(peek()).toBeTruthy();
     expect(view('All files').getAttribute('aria-checked')).toBe('true');
   });
 
@@ -184,7 +188,7 @@ describe('Recent in the Project tab (ADR 0078 §3)', () => {
     await ipcCalls.settle();
     await preview('plan.md');
     expect(within(screen.getByRole('region', { name: 'Preview plan.md' })).getByText('Changed in this chat')).toBeTruthy();
-    await click('Back to files');
+    await click("‹ Who's here");
     await preview('notes.md');
     expect(within(screen.getByRole('region', { name: 'Preview notes.md' })).queryByText('Changed in this chat')).toBeNull();
   });
@@ -244,30 +248,30 @@ describe('Name search (ADR 0078 §5)', () => {
     await preview('themes-2025.md');
     const shown = screen.getByRole('region', { name: 'Preview themes-2025.md' });
     expect(within(shown).getByText('reading/themes-2025.md')).toBeTruthy();
-    await click('Back to files');
+    await click("‹ Who's here");
     expect(search().value).toBe('them');
 
-    // Escape clears the search and leaves the inspector open.
+    // Escape clears the search and leaves the panel as it was.
     await act(async () => fireEvent.keyDown(search(), { key: 'Escape' }));
     expect(search().value).toBe('');
-    expect(details()).toBeTruthy();
+    expect(panel()).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Recent' })).toBeTruthy();
   });
 
-  it('clears on Escape in the overlay inspector without closing it', async () => {
-    setInspectorBeside(false);
-    startInspectorClosed();
+  it('clears on Escape in a peeking panel without hiding it, then hides it', async () => {
     await renderScreen();
+    await click('Hide sidebar');
     await act(async () => dispatchAppCommand('find-file'));
     await ipcCalls.settle();
+    expect(peek()).toBeTruthy();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await type('plan');
     await act(async () => fireEvent.keyDown(search(), { key: 'Escape' }));
     expect(search().value).toBe('');
-    expect(details()).toBeTruthy();
-    // With the search empty, Escape closes the overlay as before.
+    expect(peek()).toBeTruthy();
+    // With the search empty, Escape hides the panel again.
     await act(async () => fireEvent.keyDown(search(), { key: 'Escape' }));
-    expect(screen.queryByRole('complementary', { name: 'Details' })).toBeNull();
+    expect(peek()).toBeNull();
   });
 
   it('keeps the last results on screen while the next search runs', async () => {
@@ -312,21 +316,36 @@ describe('Name search (ADR 0078 §5)', () => {
     expect(screen.getByText(/No file name contains “zzz”/)).toBeTruthy();
   });
 
-  it('⌘P opens the inspector on Project and focuses the search, closing a preview', async () => {
+  it('⌘P shows a hidden left panel and focuses its search, leaving a preview open', async () => {
     startInspectorClosed();
     setMockChatFiles(['plan.md']);
     await renderScreen();
-    expect(screen.queryByRole('complementary', { name: 'Details' })).toBeNull();
+    await click('Hide sidebar');
+    expect(panel()).toBeNull();
 
     await act(async () => dispatchAppCommand('find-file'));
     await ipcCalls.settle();
+    expect(peek()).toBeTruthy();
     expect(document.activeElement).toBe(search());
+    // The right panel stays closed: Files is on the left now (ADR 0084 §8).
+    expect(screen.queryByRole('complementary', { name: 'Details' })).toBeNull();
 
     await preview('plan.md');
     expect(screen.getByRole('region', { name: 'Preview plan.md' })).toBeTruthy();
+    // The panel kept its place while the preview opened on the right.
+    expect(peek()).toBeTruthy();
     await act(async () => dispatchAppCommand('find-file'));
     await ipcCalls.settle();
-    expect(screen.queryByRole('region', { name: /^Preview/ })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Preview plan.md' })).toBeTruthy();
     expect(document.activeElement).toBe(search());
+  });
+
+  it('⌘P does nothing at Home, which has no Files', async () => {
+    await renderScreen();
+    await click('Home');
+    await ipcCalls.settle();
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    await act(async () => dispatchAppCommand('find-file'));
+    expect(screen.queryByRole('searchbox')).toBeNull();
   });
 });

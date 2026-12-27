@@ -6,6 +6,7 @@ import { isLocalAssistantStackMode } from '../assistant/localStackMode';
 import { VIKUNJA_ENTRY } from './addonCatalog';
 import { checkAddonFit } from './addonFitCheck';
 import { runExclusive } from './addonLock';
+import { getAddonRuns } from './addonRuns';
 import { addPendingChange, removePendingChanges } from './pendingRestart';
 import { createVikunjaService, type VikunjaService } from './vikunjaAddon';
 import { prepareVikunjaBeforeUp } from './vikunjaPrepare';
@@ -53,6 +54,7 @@ export function createDefaultVikunjaInstallerDeps(): VikunjaInstallerDeps {
     checkFit: async () => (await checkAddonFit(VIKUNJA_ENTRY)).fit,
     isLocalStack: isLocalAssistantStackMode,
     exclusive: runExclusive,
+    runs: getAddonRuns(),
     log,
     afterEnable: async () => {
       try {

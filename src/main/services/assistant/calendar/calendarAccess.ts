@@ -1,7 +1,13 @@
 import type { CalendarAccess, CalendarProgressStep } from '../../../../shared/types/calendars';
 import { builtinAgentDisplayName, listStoredAgents } from '../hermes/hermesAgentStore';
 import { getHermesGatewaySession } from '../hermes/hermesGatewaySession';
-import { fenceCronAfterCalendarChanges, reloadMcp, removeCalendarEntry, writeCalendarEntry } from './calendarCommon';
+import {
+  fenceCronAfterCalendarChanges,
+  mcpReadToolsAvailable,
+  reloadMcp,
+  removeCalendarEntry,
+  writeCalendarEntry,
+} from './calendarCommon';
 import { calendarMcpEntry, calendarPasswordEnvKey, calendarServerName, expectedToolCount, macToolsForAccess } from './calendarModel';
 import type { StoredCalendarAccount } from './calendarStore';
 import { grantMac, revokeMac, syncMacCalendarTokens } from './macCalendarTokens';
@@ -18,6 +24,7 @@ async function grant(account: StoredCalendarAccount, agentSlug: string, access: 
     username: account.username,
     access,
     cronFence: account.scheduledJobs?.includes(agentSlug) ? 'allowed' : 'fenced',
+    readTools: await mcpReadToolsAvailable(),
   });
   await writeCalendarEntry(agentSlug, account.slug, { envKey: calendarPasswordEnvKey(account.slug), value: pw }, entry);
 }

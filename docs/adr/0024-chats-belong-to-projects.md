@@ -4,7 +4,7 @@
 - Status: Accepted (2026-10-04)
 - Parent: [0002](0002-chat-as-product-home.md)
 - Amends: [0003](0003-workbench-chrome.md) (the current-project picker), [0017](0017-project-inference-pin.md) §3 (which project's pin applies), [0023](0023-chat-types-and-hermes-home.md) §2 and §5 (the rail's Hermes section, All chats)
-- Amended by: [0025](0025-webui-chats-filed-by-workspace.md) (a WebUI chat's workspace is its cwd for §9; WebUI chats filed before are filed again once)
+- Amended by: [0025](0025-webui-chats-filed-by-workspace.md) (a WebUI chat's workspace is its cwd for §9; WebUI chats filed before are filed again once), [0084](0084-quiet-start-chat-screen.md) (§3, §4, §7, §8: the scope switcher replaces the picker, no project page, one agent thread per scope, a scope column in All chats)
 - Related: [0013](0013-project-sources-inspector.md), [0014](0014-tabbed-inspector.md), [0016](0016-chat-inference-override.md)
 - Sources: [`docs/chat-projects-ux-study/`](../chat-projects-ux-study/)
 

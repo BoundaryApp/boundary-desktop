@@ -3,6 +3,7 @@ import type { SshStackHostLocation, StackHostLocation } from '../../../../shared
 import type { SshLocationDraft } from '../../../../shared/types/stackLocation';
 import type { SshStackSelection } from '../stackHostSelection';
 import { createFakeSshStackHost } from './fakeSshStackHost';
+import { persistDebugLog } from '../../../persistDebugLog';
 
 vi.mock('../../../persistDebugLog', () => ({ persistDebugLog: vi.fn() }));
 const h = vi.hoisted(() => ({ stored: undefined as unknown }));
@@ -197,7 +198,10 @@ describe('checkStackLocation', () => {
       hostError: 'script_failed',
     }));
     const result = await checkStackLocation(draft, 'SHA256:abc', deps);
-    expect(result).toMatchObject({ kind: 'failed', reason: 'host_failed', hostError: 'script_failed' });
+    expect(result).toMatchObject({ kind: 'failed', reason: 'host_failed' });
+    // The host's error code goes to the debug log, not to the renderer.
+    expect(result).not.toHaveProperty('hostError');
+    expect(persistDebugLog).toHaveBeenCalledWith('stack-location', 'check', expect.objectContaining({ hostError: 'script_failed' }));
     expect(result.kind === 'failed' && result.message).toContain('start it (make up in its folder), then check again');
   });
 

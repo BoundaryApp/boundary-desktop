@@ -16,6 +16,7 @@ import { sendEvent as send } from '../../../ipc';
 import { persistDebugLog } from '../../../persistDebugLog';
 import { broadcast } from '../../windows';
 import { getHermesGatewaySession } from './hermesGatewaySession';
+import { profileKey } from './hermesProfileParam';
 import { distinctIds } from './hermesSessionIds';
 import type { ToolCompleteContext } from './hermesToolReactions';
 
@@ -31,10 +32,6 @@ const staged = new Map<string, { write: StagedSkillWrite; profile: string | null
 
 /** One `/skills pending` reconcile per profile at a time. */
 const reconciling = new Map<string, Promise<void>>();
-
-function profileKey(profile: string | null | undefined): string | null {
-  return profile?.trim() || null;
-}
 
 /** A write left main (answered, or Hermes no longer holds it): every window drops its card. */
 function forget(pendingId: string): void {

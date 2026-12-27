@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseMemberMentions } from '../../../../../shared/hermesMentions';
 import { BUILTIN_ASSISTANT_SLUG } from '../../../../../shared/types/hermesAgentTypes';
+import type { ChannelRecord } from '../../../../../shared/types/hermesChannelTypes';
 
 const getSessionAgentSlug = vi.fn();
 const setLastOpened = vi.fn();
@@ -16,8 +17,7 @@ vi.mock('../hermesAgentStore', () => ({
   getSessionAgentSlug: (...args: unknown[]) => getSessionAgentSlug(...args),
   getSessionChannelId: vi.fn().mockReturnValue(null),
   getSessionProjectId: vi.fn().mockReturnValue(undefined),
-  getStandingDmMap: vi.fn().mockReturnValue({ assistant: null }),
-  getStandingDmSessionId: vi.fn().mockReturnValue(null),
+  getAgentThreadMaps: vi.fn().mockReturnValue({ standingDmByAgent: {}, projectThreadsByAgent: {} }),
   getStoredAgent: vi.fn().mockReturnValue(null),
   getStoredChannel: vi.fn().mockReturnValue(null),
   listStoredAgents: vi.fn().mockReturnValue([
@@ -34,7 +34,7 @@ vi.mock('../hermesAgentStore', () => ({
   setLastOpened: (...args: unknown[]) => setLastOpened(...args),
   setSessionAgentSlug: vi.fn(),
   setSessionChannelId: vi.fn(),
-  setStandingDmSessionId: vi.fn(),
+  setAgentThreadId: vi.fn(),
   upsertStoredChannel: vi.fn(),
   listSessionsForChannel: vi.fn().mockReturnValue([]),
   listChannelPosts: vi.fn().mockReturnValue([]),
@@ -136,9 +136,9 @@ describe('makeChannelFromHermesChat (ADR 0023)', () => {
 });
 
 describe('setHermesLastOpened', () => {
-  it('accepts Hermes chats, DMs and channels, and nothing else', async () => {
+  it('accepts Hermes chats, DMs, side chats and channels, and nothing else', async () => {
     const { setHermesLastOpened } = await import('../hermesChannels');
-    for (const kind of ['hermes', 'dm', 'channel'] as const) {
+    for (const kind of ['hermes', 'dm', 'side', 'channel'] as const) {
       expect(setHermesLastOpened({ kind, id: 'x' }).success).toBe(true);
     }
     expect(setLastOpened).toHaveBeenCalledWith({ kind: 'hermes', id: 'x' });
@@ -266,6 +266,26 @@ describe('room membership with Hermes (ADR 0023 §9)', () => {
     expect(removeHermesChannelMember({ channelId: 'ch1', agentSlug: 'ben' }).channel).toBe(room);
     expect(removeHermesChannelMember({ channelId: 'gone', agentSlug: 'ana' }).success).toBe(false);
   });
+
+  it('adds an agent once, and names what is missing', async () => {
+    const store = await import('../hermesAgentStore');
+    const { addHermesChannelMember } = await import('../hermesChannels');
+    const [agent] = store.listStoredAgents();
+    vi.mocked(store.getStoredChannel).mockReturnValue(room);
+    vi.mocked(store.getStoredAgent).mockReturnValue(agent);
+    vi.mocked(store.upsertStoredChannel).mockClear();
+    expect(addHermesChannelMember({ channelId: 'ch1', agentSlug: 'ana' }).channel).toBe(room);
+    expect(store.upsertStoredChannel).not.toHaveBeenCalled();
+    const added = addHermesChannelMember({ channelId: ' ch1 ', agentSlug: ' ben ' });
+    expect(added.channel?.memberSlugs).toEqual([BUILTIN_ASSISTANT_SLUG, 'ana', 'ben']);
+    expect(store.upsertStoredChannel).toHaveBeenCalledWith(added.channel);
+
+    vi.mocked(store.getStoredAgent).mockReturnValue(null);
+    expect(addHermesChannelMember({ channelId: 'ch1', agentSlug: 'ana' })).toEqual({ success: false, error: 'Agent not found.' });
+    vi.mocked(store.getStoredChannel).mockReturnValue(null);
+    expect(addHermesChannelMember({ channelId: 'gone', agentSlug: 'ben' })).toEqual({ success: false, error: 'Channel not found.' });
+    expect(addHermesChannelMember({ channelId: 'ch1', agentSlug: ' ' })).toEqual({ success: false, error: 'Missing channel or agent.' });
+  });
 });
 
 describe('renameHermesChannel (ADR 0010 §3)', () => {
@@ -333,6 +353,48 @@ describe('renameHermesChannel (ADR 0010 §3)', () => {
     const { renameHermesChannel } = await import('../hermesChannels');
     expect((await renameHermesChannel({ channelId: 'ch1', title: ' # ' })).success).toBe(false);
     expect((await renameHermesChannel({ channelId: 'gone', title: 'X' })).success).toBe(false);
+  });
+});
+
+describe('room titles', () => {
+  const room: ChannelRecord = {
+    id: 'ch1',
+    slug: 'old-name',
+    title: 'Old name',
+    sessionId: 's-room',
+    memberSlugs: [],
+    projectId: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  beforeEach(async () => {
+    const store = await import('../hermesAgentStore');
+    vi.mocked(store.getStoredChannel).mockReturnValue(room);
+    vi.mocked(store.listStoredChannels).mockReturnValue([]);
+    vi.mocked(store.getSessionChannelId).mockReturnValue(null);
+    vi.mocked(store.getChannelBySessionId).mockReturnValue(null);
+    getSessionAgentSlug.mockReset();
+  });
+
+  const paths = [
+    ['create', async (title: string) => (await import('../hermesChannels')).createHermesChannel({ title })],
+    ['rename', async (title: string) => (await import('../hermesChannels')).renameHermesChannel({ channelId: 'ch1', title })],
+    ['convert', async (title: string) => (await import('../hermesChannels')).makeChannelFromHermesChat({ sessionId: 's1', title })],
+  ] as const;
+
+  describe.each(paths)('%s', (_path, titled) => {
+    it.each(['room', '#room', '##room', '# room', ' #room ', '# # room'])('stores %j as room', async (raw) => {
+      expect(await titled(raw)).toMatchObject({ success: true, channel: { title: 'room', slug: 'room' } });
+    });
+
+    it('keeps a # inside the name', async () => {
+      expect(await titled('#room #2')).toMatchObject({ success: true, channel: { title: 'room #2' } });
+    });
+
+    it.each(['', '  ', '#', ' ## '])('refuses %j, which leaves no name', async (raw) => {
+      expect(await titled(raw)).toEqual({ success: false, error: 'Channel name is required.' });
+    });
   });
 });
 

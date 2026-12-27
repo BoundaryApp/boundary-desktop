@@ -6,12 +6,13 @@
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { app } from 'electron';
-import type {
-  CircleMessageRef,
-  CirclesResult,
-  DirectConversation,
-  DirectEvent,
-  DirectMessage,
+import {
+  type CircleMessageRef,
+  type CirclesResult,
+  type DirectConversation,
+  type DirectEvent,
+  type DirectMessage,
+  shortKey,
 } from '../shared';
 import {
   circlesResult,
@@ -24,7 +25,6 @@ import {
   onCirclesSnapshot,
   sendCircleSignal,
 } from './circlesService';
-import { shortKey } from '../shared';
 import { circlesKeptByWipe } from './circlesStore';
 import { DIRECT_TOPICS, DirectMessages, type DirectPerson } from './directMessages';
 import { directStore } from './directStore';

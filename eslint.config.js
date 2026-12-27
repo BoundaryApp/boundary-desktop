@@ -6,6 +6,7 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import importX from 'eslint-plugin-import-x';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
+import noAppNameLiteral from './scripts/eslint/no-app-name-literal.mjs';
 import noHandBusyState from './scripts/eslint/no-hand-busy-state.mjs';
 
 /** Files tsconfig.json leaves out, so type-aware rules can't run on them. Tests are exempt anyway. */
@@ -99,6 +100,126 @@ const errorSyntax = [
 ];
 const errorHelperFiles = ['src/shared/utils/errorText.ts', 'packages/circles/src/main/errorKind.ts'];
 
+/**
+ * A plain-object check or a cast to `Record<string, unknown>` written by hand. `isRecord` and
+ * `recordOf` live in src/shared/utils/isRecord.ts; packages/circles can't import
+ * src/shared, so it has them in its src/shared/utils.ts.
+ * Spread with the lists above wherever a block sets its own `no-restricted-syntax`.
+ */
+const recordMessage =
+  'Use isRecord(value) or recordOf(value), which gives {} for anything else, from src/shared/utils/isRecord.ts ' +
+  '(in packages/circles, from src/shared/utils.ts).';
+const recordCast =
+  "TSAsExpression[typeAnnotation.typeName.name='Record'][typeAnnotation.typeArguments.params.1.type='TSUnknownKeyword']";
+/** `x !== null`, the last check before `!Array.isArray(x)`: alone or at the end of an `&&` chain. */
+const notNullTests = [
+  "[left.operator='!=='][left.right.raw='null']",
+  "[left.operator='&&'][left.right.operator='!=='][left.right.right.raw='null']",
+];
+/** `typeof x === 'object'` (or `!==`) as the operand at `path`: alone, or at the end of a chain. */
+const typeofObject = (path, operator) => [
+  `[${path}.left.operator='typeof'][${path}.right.value='object']`,
+  `[${path}.operator='${operator}'][${path}.right.left.operator='typeof'][${path}.right.right.value='object']`,
+];
+const recordSyntax = [
+  // `(value ?? {}) as Record<string, unknown>`
+  {
+    selector: `${recordCast}[expression.operator='??'][expression.right.type='ObjectExpression'][expression.right.properties.length=0]`,
+    message: recordMessage,
+  },
+  // `(typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>`
+  {
+    selector: `${recordCast}[expression.type='ConditionalExpression'][expression.alternate.type='ObjectExpression'][expression.alternate.properties.length=0]`,
+    message: recordMessage,
+  },
+  // `typeof value === 'object' && value !== null && !Array.isArray(value)`
+  ...notNullTests.map((test) => ({
+    selector: `LogicalExpression[operator='&&']${test}[right.operator='!'][right.argument.callee.object.name='Array'][right.argument.callee.property.name='isArray']`,
+    message: recordMessage,
+  })),
+  // `x && typeof x === 'object' && !Array.isArray(x)`, with or without the first check
+  ...typeofObject('left', '&&').map((test) => ({
+    selector: `LogicalExpression[operator='&&']${test}[right.operator='!'][right.argument.callee.object.name='Array'][right.argument.callee.property.name='isArray']`,
+    message: recordMessage,
+  })),
+  // `!x || typeof x !== 'object' || Array.isArray(x)`, with or without the first check, and
+  // `typeof x !== 'object' || x === null || Array.isArray(x)`
+  ...[
+    ...typeofObject('left', '||'),
+    ...typeofObject('left.left', '||').map((test) => `[left.operator='||'][left.right.operator='==='][left.right.right.raw='null']${test}`),
+  ].map((test) => ({
+    selector: `LogicalExpression[operator='||']${test}[right.callee.object.name='Array'][right.callee.property.name='isArray']`,
+    message: recordMessage,
+  })),
+];
+const recordHelperFiles = [
+  'src/shared/utils/isRecord.ts',
+  'packages/circles/src/shared/utils.ts',
+];
+
+/**
+ * A membership check that widens its list by hand, `(LIST as readonly string[]).includes(value)`,
+ * or casts the value to fit it, `LIST.includes(value as T)`. `isOneOf` lives in
+ * src/shared/utils/isOneOf.ts, and in src/shared/utils.ts of packages/circles. Spread with the
+ * lists above wherever a block sets its own `no-restricted-syntax`.
+ */
+const membershipSyntax = [
+  "[callee.object.type='TSAsExpression'][callee.object.typeAnnotation.type='TSArrayType']",
+  "[callee.object.type='TSAsExpression'][callee.object.typeAnnotation.operator='readonly']",
+  // `value as string` is left out unless the list is written in place: on a name it can also be a
+  // search in text, `text.includes(value as string)`, which the syntax can't tell apart.
+  "[arguments.0.type='TSAsExpression'][arguments.0.typeAnnotation.type!='TSStringKeyword']",
+  "[callee.object.type='ArrayExpression'][arguments.0.type='TSAsExpression'][arguments.0.typeAnnotation.type='TSStringKeyword']",
+].map((cast) => ({
+  selector: `CallExpression[callee.property.name='includes']${cast}`,
+  message:
+    'Use isOneOf(LIST, value) from src/shared/utils/isOneOf.ts (in packages/circles, from src/shared/utils.ts); it narrows value to the list.',
+}));
+
+/**
+ * A key cut for a log line by hand, `key.slice(0, 8)` or the older `key.slice(0, 12)`, in
+ * packages/circles. One length keeps a Circle or device findable across log lines with one search.
+ */
+const shortKeySyntax = [8, 12].map((length) => ({
+  selector: `CallExpression[callee.property.name='slice'][arguments.length=2][arguments.0.value=0][arguments.1.value=${length}]`,
+  message: 'Use shortKey(key) from packages/circles/src/shared/hexKeys.ts to shorten a key or id for a log line.',
+}));
+const shortKeyFile = 'packages/circles/src/shared/hexKeys.ts';
+
+/**
+ * A temp file renamed over its target by hand. `writeFileAtomic` and `writeFileAtomicSync` give the
+ * temp file a random hidden name and remove it when the write fails. Left out of the
+ * packages/circles block, which can't import src/main. Matches a first argument that is a name
+ * (`temp`, `tmp`, `partial`) or a template ending in `.tmp` or `.partial`.
+ */
+const renameCall = 'CallExpression:matches([callee.name=/^rename(Sync)?$/], [callee.property.name=/^rename(Sync)?$/])';
+const atomicWriteSyntax = [
+  `${renameCall} > Identifier.arguments:first-child[name=/^(temp|tmp|partial)$/]`,
+  `${renameCall} > TemplateLiteral.arguments:first-child > TemplateElement[tail=true][value.raw=/\\.(tmp|partial)$/]`,
+].map((selector) => ({
+  selector,
+  message:
+    'Use writeFileAtomic or writeFileAtomicSync from src/main/fsAtomic.ts (experiments: writeFileAtomic from src/main/host/files.ts).',
+}));
+
+/**
+ * A one-argument reader for a string or number of unknown type, under one of the names the copies
+ * used. `textOr`, `filledText` and `finiteNumber` live in src/shared/utils/coerce.ts. A reader with
+ * more parameters, such as one that throws an error naming the field, is left alone. Left out of
+ * the packages/circles block, which can't import src/shared.
+ */
+const scalarName = '[id.name=/^(str|text|num|optionalText|finiteOrNull|stringOr|numberOr|asString|asNumber)$/]';
+const oneUnknown = (params) =>
+  `[${params}.length=1][${params}.0.typeAnnotation.typeAnnotation.type='TSUnknownKeyword']`;
+const scalarSyntax = [
+  `FunctionDeclaration${scalarName}${oneUnknown('params')}`,
+  `VariableDeclarator${scalarName}[init.type='ArrowFunctionExpression']${oneUnknown('init.params')}`,
+].map((selector) => ({
+  selector,
+  message:
+    'Use textOr(value, fallback), filledText(value) or finiteNumber(value) from src/shared/utils/coerce.ts.',
+}));
+
 /** src/shared holds the cross-process types, whose results are keyed on `success`, not `ok`. */
 const okShapeSyntax = [
   {
@@ -145,7 +266,7 @@ const stackGuardAllowed = [
   // Tools on this machine: ssh-keygen, the Mac calendar helper, `id -F`, Chrome.
   'src/main/services/assistant/hermesWorkerKey.ts',
   'src/main/services/assistant/calendar/macCalendarHelper.ts',
-  'src/main/services/addons/addonInstaller.ts',
+  'src/main/services/addons/twentyInstaller.ts',
   'src/main/services/hostBridge/chromePipe.ts',
   // Boundary's own Chrome profile: its Preferences are set before each launch.
   'src/main/services/hostBridge/chromeProfilePrefs.ts',
@@ -198,6 +319,7 @@ const stackGuardAllowed = [
   'src/main/services/hostBridge/requestGuard.ts',
   // host_run runs commands on this machine by design (ADR 0077), with its own scratch folders.
   'src/main/services/hostBridge/hostRunner.ts',
+  'src/main/services/hostBridge/hostRunSystemRunner.ts',
   // The restore area keeps originals of files on this machine and clones them with /bin/cp.
   'src/main/services/hostBridge/restoreArea.ts',
   // The predictor reads this machine's files to name the paths a command writes.
@@ -210,6 +332,8 @@ const stackGuardAllowed = [
   'src/main/services/hostBridge/hostChanges.ts',
   'src/main/services/hostBridge/hostChangeServices.ts',
   'src/main/services/hostBridge/volumes.ts',
+  // Full access checks for Full Disk Access by opening, and closing unread, this Mac's TCC database.
+  'src/main/services/hostBridge/fullDiskAccess.ts',
 ];
 
 const stackGuardMessage =
@@ -315,12 +439,11 @@ export default defineConfig([
       },
     },
     rules: {
-      // typescript-eslint 5 recommended had these as warnings; 6+ made them errors.
-      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-explicit-any': 'error',
       // A leading underscore marks a value left unused on purpose: an ignored parameter, or a
       // key dropped from an object with rest destructuring.
       '@typescript-eslint/no-unused-vars': [
-        'warn',
+        'error',
         {
           argsIgnorePattern: '^_',
           varsIgnorePattern: '^_',
@@ -328,6 +451,12 @@ export default defineConfig([
           ignoreRestSiblings: true,
         },
       ],
+      // A second import from one module is a leftover. `prefer-inline` compares imports that
+      // carry inline `type` specifiers with plain value imports, which the default keeps apart.
+      'import-x/no-duplicates': ['error', { 'prefer-inline': true }],
+      // It flags `React.useState` through React's default import, which is the same object as
+      // its named exports.
+      'import-x/no-named-as-default-member': 'off',
     },
   },
   {
@@ -366,7 +495,11 @@ export default defineConfig([
     ignores: [...testFiles, ...ipcHelperFiles, ...rawIpcAllowed],
     plugins: {
       boundary: {
-        rules: { 'no-raw-renderer-send': noRawRendererSend, 'no-hand-busy-state': noHandBusyState },
+        rules: {
+          'no-raw-renderer-send': noRawRendererSend,
+          'no-app-name-literal': noAppNameLiteral,
+          'no-hand-busy-state': noHandBusyState,
+        },
       },
     },
     rules: {
@@ -384,6 +517,7 @@ export default defineConfig([
         { object: 'electron', property: 'ipcRenderer', message: rawIpcMessage },
       ],
       'boundary/no-raw-renderer-send': 'error',
+      'boundary/no-app-name-literal': 'error',
       'boundary/no-hand-busy-state': 'error',
     },
   },
@@ -396,14 +530,63 @@ export default defineConfig([
       'src/main/services/assistant/hermes/vendor/**',
     ],
     rules: {
-      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...errorSyntax],
+      'no-restricted-syntax': [
+        'error',
+        ...resultShapeSyntax,
+        ...errorSyntax,
+        ...recordSyntax,
+        ...membershipSyntax,
+        ...atomicWriteSyntax,
+        ...scalarSyntax,
+      ],
     },
   },
   {
     files: ['src/shared/**/*.{ts,tsx}'],
     ignores: [...testFiles, ...resultShapeFiles, ...errorHelperFiles],
     rules: {
-      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...okShapeSyntax, ...errorSyntax],
+      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...okShapeSyntax, ...errorSyntax, ...recordSyntax, ...membershipSyntax, ...scalarSyntax],
+    },
+  },
+  {
+    files: ['packages/circles/src/**/*.{ts,tsx}'],
+    ignores: [...testFiles, ...resultShapeFiles, ...errorHelperFiles, shortKeyFile],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...resultShapeSyntax,
+        ...errorSyntax,
+        ...recordSyntax,
+        ...membershipSyntax,
+        ...shortKeySyntax,
+      ],
+    },
+  },
+  {
+    // shortKey's own file, which the block above skips. Without this the src-wide lists reach it,
+    // and two of them name helpers it can't import.
+    files: [shortKeyFile],
+    rules: {
+      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...errorSyntax, ...recordSyntax, ...membershipSyntax],
+    },
+  },
+  {
+    // The files resultShapeSyntax and errorSyntax skip hold those helpers, not key slices.
+    files: ['packages/circles/src/shared/channels.ts', 'packages/circles/src/main/errorKind.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...shortKeySyntax] },
+  },
+  {
+    // The helpers' own bodies are the checks recordSyntax refuses elsewhere.
+    files: recordHelperFiles,
+    rules: {
+      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...errorSyntax, ...membershipSyntax],
+    },
+  },
+  {
+    // The same options for the circles helper, which the block above would leave without shortKeySyntax.
+    files: ['packages/circles/src/shared/utils.ts'],
+    rules: {
+      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...errorSyntax, ...membershipSyntax, ...shortKeySyntax],
     },
   },
   {
@@ -440,12 +623,19 @@ export default defineConfig([
         { selector: 'TemplateElement[value.raw=/127\\.0\\.0\\.1/]', message: stackGuardMessage },
         ...resultShapeSyntax,
         ...errorSyntax,
+        ...recordSyntax,
+        ...membershipSyntax,
+        ...atomicWriteSyntax,
+        ...scalarSyntax,
       ],
     },
   },
   {
     // Vendored upstream sources keep their @ts-nocheck headers so they can be re-synced as-is.
     files: ['src/main/services/assistant/hermes/vendor/**'],
+    // The generated contract file opens with a blanket `eslint-disable` that has nothing to
+    // silence here.
+    linterOptions: { reportUnusedDisableDirectives: 'off' },
     rules: {
       '@typescript-eslint/ban-ts-comment': 'off',
     },

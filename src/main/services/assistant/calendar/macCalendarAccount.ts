@@ -13,7 +13,7 @@ import { APP_NAME } from '../../../../shared/buildIdentity';
 import { persistDebugLog } from '../../../persistDebugLog';
 import { isOsEncryptionAvailable } from '../../secrets/osEncryption';
 import { syncHostToolListing } from '../../hostBridge/hostBridgeService';
-import { MAC_ACCOUNT_NAME, MAC_ACCOUNT_SLUG } from './calendarModel';
+import { MAC_ACCOUNT_NAME, MAC_ACCOUNT_SLUG, macCalendarsSupported } from './calendarModel';
 import {
   getCalendarAccount,
   getMacCalendarAccount,
@@ -37,7 +37,13 @@ import { stackCapabilityRefusal } from '../../stackHost/capabilities';
  * Logs hold agent slugs, counts and statuses. Never calendar titles.
  */
 
-const HELPER_MISSING = `The calendar helper isn’t installed. Reinstall ${APP_NAME} and try again.`;
+/** Why there is no helper: a broken install on a Mac, or a computer that never has one. */
+function helperMissing(): string {
+  return macCalendarsSupported()
+    ? `The calendar helper isn’t installed. Reinstall ${APP_NAME} and try again.`
+    : 'Calendars on this Mac work only on macOS.';
+}
+
 const HELPER_STOPPED = 'The calendar helper stopped.';
 const NO_ACCESS = `${APP_NAME} doesn’t have access to the calendars on this Mac.`;
 const NOT_CONNECTED = 'Calendars on this Mac aren’t connected.';
@@ -104,7 +110,7 @@ export function requestMacCalendarAccess(): Promise<MacStatusResult> {
 /** The Mac's calendars, or a refusal saying why they can't be listed. */
 async function grantedCalendars(): Promise<MacCalendarSummary[]> {
   const status = await macCalendarStatus();
-  if (status.access === 'missing') throw new CalendarInputError(HELPER_MISSING);
+  if (status.access === 'missing') throw new CalendarInputError(helperMissing());
   if (status.access === 'stopped') throw new CalendarInputError(HELPER_STOPPED);
   if (status.access !== 'granted') throw new CalendarInputError(NO_ACCESS);
   return status.calendars;
@@ -127,7 +133,7 @@ export async function checkMacAccess(): Promise<CalendarTestResult> {
   try {
     const status = await macCalendarStatus();
     if (status.access === 'granted') return { status: 'ok', url: '', calendars: [] };
-    if (status.access === 'missing') return { status: 'unreachable', error: HELPER_MISSING };
+    if (status.access === 'missing') return { status: 'unreachable', error: helperMissing() };
     if (status.access === 'stopped') return { status: 'unreachable', error: HELPER_STOPPED };
     return { status: 'rejected' };
   } catch (error) {

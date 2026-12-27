@@ -1,7 +1,7 @@
 /**
  * The `signal` channel between two devices: one Protomux channel per connection, sharing the
  * muxer Corestore replicates over. A connection is per device, not per Circle, so each frame names
- * its Circle and the receiver checks membership (`CircleNetwork.onSignalFrame`).
+ * its Circle and the receiver checks membership (`PeerSignals.onFrame`).
  *
  * Like the inference channel, every message goes over the encrypted stream, so it arrives once
  * and in order. Nothing is kept for a peer that isn't connected. Frames sent in the moment

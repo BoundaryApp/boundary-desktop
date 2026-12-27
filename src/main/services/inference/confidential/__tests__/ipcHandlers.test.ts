@@ -81,4 +81,12 @@ describe('confidential IPC handlers', () => {
     expect(service.refreshLive).toHaveBeenCalledTimes(1);
     expect(service.state).toHaveBeenCalled();
   });
+
+  it('refresh does not wait for the catalog fetch', async () => {
+    const refresh = vi.fn(() => new Promise<void>(() => undefined));
+    registerConfidentialHandlers(service as unknown as ConfidentialService, { refresh });
+    await expect(h.handlers['confidential:refresh']({})).resolves.toBe(STATE);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(service.refreshLive).toHaveBeenCalledTimes(1);
+  });
 });

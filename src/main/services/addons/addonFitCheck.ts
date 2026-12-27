@@ -108,20 +108,27 @@ function addonServerService(entry: AddonCatalogEntry): string {
 /**
  * The fit the listing shows and install checks. With leftover containers the port counts as
  * free and their memory isn't counted as used, since installing again reuses them.
+ *
+ * `installed` is the add-ons installed here, when the caller has read them (the listing reads
+ * them once for every entry). Without it the check reads them once itself. Tests pass deps.
  */
 export async function checkAddonFit(
   entry: AddonCatalogEntry,
-  deps: AddonFitCheckDeps = defaultAddonFitCheckDeps()
+  depsOrInstalled: AddonFitCheckDeps | { installed?: readonly AddonId[] } = {}
 ): Promise<AddonFitCheck> {
+  const deps =
+    'readFacts' in depsOrInstalled
+      ? depsOrInstalled
+      : defaultAddonFitCheckDeps(depsOrInstalled.installed ?? (await installedAddonsHere()));
   const { leftover, stopped } = await containerState(entry, deps);
   const facts = await deps.readFacts(entry, { leftover });
   return { fit: assessAddonFit(entry, facts), facts, leftover, stopped };
 }
 
-function defaultAddonFitCheckDeps(): AddonFitCheckDeps {
+function defaultAddonFitCheckDeps(installed: readonly AddonId[]): AddonFitCheckDeps {
   return {
-    isInstalled: async (id) => (await installedAddonsHere()).includes(id),
-    readFacts: (entry, options) => readAddonHostFacts(entry, undefined, options),
+    isInstalled: async (id) => installed.includes(id),
+    readFacts: (entry, options) => readAddonHostFacts(entry, undefined, { ...options, installed }),
     ps: (args, env) => getAssistantStackAccess().compose(args, { env, timeout: PS_TIMEOUT_MS }),
     stackReady: () => getAssistantStackLifecycle().phase === 'ready',
   };

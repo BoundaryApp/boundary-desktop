@@ -4,12 +4,14 @@ import type { HostToolDefinition } from '../../hostBridge/toolCatalog';
 import type { ToolCallResult } from '../../hostBridge/mcpProtocol';
 import type { StoredCalendarAccount } from './calendarStore';
 import type { MacCalendarHelper } from './macCalendarHelper';
+import { accessFor } from './accessFor';
 import {
   MacHelperError,
   type MacAttendee,
   type MacCalendarSummary,
   type MacEvent,
 } from './macCalendarProtocol';
+import { isOneOf } from '../../../../shared/utils/isOneOf';
 
 /**
  * The calendar tools the host bridge's `/calendar` route offers agents (ADR 0045 §4). Names and
@@ -232,8 +234,9 @@ const CHANGE_TOOL_DEFINITIONS: Record<ChangeToolName, Omit<HostToolDefinition<Ch
 
 /**
  * The tools an agent with this access sees, in the order `macToolsForAccess` puts in the entry's
- * `tools.include`. Hermes asks before running any tool without `readOnlyHint: true` on a
- * `trust: untrusted` entry, so each change tool raises an approval.
+ * `tools.include`. On a `trust: untrusted` entry Hermes v1.0.0 asks before every tool, reads
+ * included, and ignores `readOnlyHint`; the hints are kept for Hermes v0.23.6 and earlier, which
+ * asked only before tools without `readOnlyHint: true`.
  */
 export function listMacCalendarTools(access: CalendarAccess): HostToolDefinition[] {
   if (access === 'off') return [];
@@ -677,11 +680,11 @@ const CHANGE_HANDLERS: Record<ChangeToolName, (ctx: ToolContext) => Promise<Tool
 };
 
 function isReadTool(name: string): name is ReadToolName {
-  return (MAC_READ_TOOLS as readonly string[]).includes(name);
+  return isOneOf(MAC_READ_TOOLS, name);
 }
 
 function isChangeTool(name: string): name is ChangeToolName {
-  return (MAC_CHANGE_TOOLS as readonly string[]).includes(name);
+  return isOneOf(MAC_CHANGE_TOOLS, name);
 }
 
 /**
@@ -698,7 +701,7 @@ export async function callMacCalendarTool(
 ): Promise<ToolCallResult> {
   const account = deps.account();
   if (!account) return refuse(NOT_CONNECTED);
-  const access = Object.hasOwn(account.access, agent) ? account.access[agent] : 'off';
+  const access = accessFor(account.access, agent);
   if (access === 'off') return refuse(NO_ACCESS);
   const change = isChangeTool(name);
   if (!change && !isReadTool(name)) return refuse(`Unknown tool: ${name}`);

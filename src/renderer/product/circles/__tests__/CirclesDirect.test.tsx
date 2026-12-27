@@ -1,3 +1,4 @@
+import '../../../__tests__/asMac';
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -171,8 +172,8 @@ describe('direct messages on the Circles destination', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Circle details' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Message Sam' }));
     expect(await findInMain('This is the start of your conversation with Sam')).toBeTruthy();
-    expect(within(main()).getByText('Away')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Sam, direct message, away' }).getAttribute('aria-current')).toBe('page');
+    expect(within(main()).getByText('Offline')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sam, direct message, offline' }).getAttribute('aria-current')).toBe('page');
   });
 
   it('sends what the user types, and puts a reply’s reference on it', async () => {
@@ -349,7 +350,7 @@ describe('direct messages on the Circles destination', () => {
     render(<CirclesScreen />);
     await findInMain('Snacks Thursday?');
     // The open conversation is being read, so only Sam's row counts.
-    expect(await screen.findByRole('button', { name: 'Sam, direct message, away, 1 unread' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Sam, direct message, offline, 1 unread' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Maya, direct message, online' })).toBeTruthy();
     await waitFor(() => expect(dmRead).toHaveBeenCalledWith({ key: KEY, peer: MAYA, id: '0123456789abcdef' }));
   });

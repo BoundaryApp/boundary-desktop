@@ -13,6 +13,7 @@ function stateWith(settings: PoolSettings): ConfidentialState {
     catalog: { available: true, publishedAt: '2026-11-08T00:00:00Z', stale: false, signatureFailed: false },
     models: [],
     providers: [],
+    withdrawn: [],
     settings,
   };
 }

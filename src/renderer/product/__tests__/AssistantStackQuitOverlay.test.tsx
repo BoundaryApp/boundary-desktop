@@ -11,7 +11,7 @@ describe('AssistantStackQuitOverlay', () => {
   });
 
   it('empties the ring as tools stop', () => {
-    const services = seedServiceProgress({ state: 'working', phase: 'stopping', statusText: 'Stopping…', progress: 0.3 }).map((s) =>
+    const services = seedServiceProgress(['n8n', 'lightrag'], { state: 'working', phase: 'stopping', statusText: 'Stopping…', progress: 0.3 }).map((s) =>
       s.containerName === 'boundary-searxng' ? { ...s, state: 'done' as const, progress: 1 } : s
     );
     render(<AssistantStackQuitOverlay lifecycle={createLifecycleSnapshot('stopping', { services })} />);

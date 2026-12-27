@@ -41,20 +41,26 @@ export function panelShortcutError(accelerator: string): string | null {
 }
 
 /**
- * Hold `accelerator` for the panel, letting go of the one held before. Null lets go. When another
- * app holds it, none is held.
+ * Hold `accelerator` for the panel in place of the one held before. Null lets go. When it is
+ * refused, the one held before stays. macOS lets two apps register the same shortcut, so success
+ * doesn't mean no other app has it.
  */
 export function registerPanelShortcut(accelerator: string | null): { ok: boolean; error?: string } {
-  if (held) deps?.api.unregister(held);
-  held = null;
-  if (accelerator === null) return { ok: true };
+  if (accelerator === null) {
+    if (held) deps?.api.unregister(held);
+    held = null;
+    return { ok: true };
+  }
   const error = panelShortcutError(accelerator);
   if (error) return { ok: false, error };
   if (!deps) return { ok: false, error: 'Shortcuts aren’t ready yet.' };
+  // A second registration of the same one in this process returns false.
+  if (accelerator === held) return { ok: true };
   const onPress = deps.onPress;
   if (!deps.api.register(accelerator, () => onPress())) {
-    return { ok: false, error: 'Another app is using that shortcut.' };
+    return { ok: false, error: 'That shortcut can’t be used.' };
   }
+  if (held) deps.api.unregister(held);
   held = accelerator;
   return { ok: true };
 }

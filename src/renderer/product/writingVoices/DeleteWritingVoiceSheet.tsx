@@ -3,6 +3,7 @@ import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
 import { errorText } from '../../../shared/utils/errorText';
 import type { WritingVoiceUser, WritingVoiceView } from '../../../shared/types/writingVoices';
+import { TRASH } from '../thisHost';
 
 const USE_TEXT = { 'chat-replies': 'chat replies', drafts: 'drafts' } as const;
 
@@ -81,7 +82,7 @@ export const DeleteWritingVoiceSheet: React.FC<{
       {line ? <p className="wb-sheet-lede">{line}</p> : null}
       {chatsLine ? <p className="wb-sheet-lede">{chatsLine}</p> : null}
       <p className="wb-sheet-lede">
-        The voice's folder, with its {voice.pieces} samples and style guide, moves to the Trash.
+        The voice's folder, with its {voice.pieces} samples and style guide, moves to the {TRASH}.
       </p>
     </Sheet>
   );

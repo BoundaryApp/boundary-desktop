@@ -1,9 +1,12 @@
+import '../../__tests__/asMac';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadOn } from '../../__tests__/loadOn';
 import type { ChatHistoryState, ChatHistoryStatus } from '../../../shared/types/chatHistory';
 import { stubElectronAPI } from '../../__tests__/electronApiFake';
 import { ChatHistorySection, importLine } from '../ChatHistorySection';
+import { FILE_MANAGER } from '../thisHost';
 
 const status = vi.fn<() => Promise<ChatHistoryStatus>>();
 const exportHistory = vi.fn();
@@ -80,7 +83,7 @@ describe('ChatHistorySection (ADR 0070)', () => {
     expect(screen.getByText('Created Coder from the export.')).toBeTruthy();
     expect(screen.getByText(/Writer couldn’t be created, so its chats didn’t move: gateway down/)).toBeTruthy();
     expect(screen.getByText('Also brought across projects, rooms and other details for 4 chats and 1 room.')).toBeTruthy();
-    expect(screen.getByText(/Site and Notes aren’t projects on this Mac, so their chats are under No project/)).toBeTruthy();
+    expect(screen.getByText(/Site and Notes aren’t projects on this Mac, so their chats are at Home/)).toBeTruthy();
     expect(screen.queryByText(/aren’t applied yet/)).toBeNull();
     expect(screen.getByText(/Imported 3 chats; 1 chat was already here\. Some chats didn’t move/)).toBeTruthy();
     expect(screen.getByText(/writer: 2 chats not moved, because this install has no such agent/)).toBeTruthy();
@@ -173,7 +176,7 @@ describe('ChatHistorySection (ADR 0070)', () => {
     act(() => send({ phase: 'exported', folder: '/x/Boundary history 2026-11-20', profiles, sessions: 2, messages: 7 }));
     expect(screen.getByText('/x/Boundary history 2026-11-20')).toBeTruthy();
     expect(screen.getByText(/holds your whole chats, unencrypted/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Show in Finder' }));
+    fireEvent.click(screen.getByRole('button', { name: `Show in ${FILE_MANAGER}` }));
     expect(reveal).toHaveBeenCalledWith('/x/Boundary history 2026-11-20');
   });
 
@@ -190,5 +193,23 @@ describe('ChatHistorySection (ADR 0070)', () => {
     await waitFor(() => expect(status).toHaveBeenCalled());
     act(() => send({ phase: 'failed', error: 'The agent isn’t running.' }));
     expect(screen.getByText('The agent isn’t running.')).toBeTruthy();
+  });
+
+  it('names a computer in the import result off macOS', async () => {
+    const other = await loadOn('windows', () => import('../ChatHistorySection'));
+    render(<other.ChatHistorySection />);
+    await waitFor(() => expect(status).toHaveBeenCalled());
+    act(() =>
+      send({
+        phase: 'imported',
+        folder: '/x/h',
+        profiles: [],
+        olderStack: false,
+        agentsCreated: [],
+        agentsNotCreated: [],
+        reapplied: { sessions: 0, rooms: 0, writingVoices: 0, projectsNotFound: ['Site'] },
+      })
+    );
+    expect(screen.getByText('Site isn’t a project on this computer, so its chats are at Home.')).toBeTruthy();
   });
 });

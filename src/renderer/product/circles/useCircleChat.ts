@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type CircleChannel,
   type CircleChatUpdate,
   type CircleMessage,
   type CircleMessageRef,
   type CirclesResult,
+  MESSAGE_PAGE_DEFAULT,
+  MESSAGE_PAGE_MAX,
   refKey,
   sameRef,
-  withOlder,
   TYPING_SHOWN_MS,
 } from '@boundary/circles/shared';
+import { useConversationScope } from './useConversationScope';
 import { usePerCircle } from './usePerCircle';
 import { onNotifyPrefs } from './circleNotifyPrefsEvents';
 
@@ -26,11 +28,15 @@ const mentionFields = (picked?: MentionPick[], mentionChannel?: boolean) => ({
 });
 
 /** Messages a channel opens with, and each page of older ones. */
-const PAGE = 50;
-/** The most a refresh of the newest messages reads back. */
-const MAX_TAIL = 200;
+const PAGE = MESSAGE_PAGE_DEFAULT;
+/** The most a refresh of the newest messages reads back: one read's most. */
+const MAX_TAIL = MESSAGE_PAGE_MAX;
 /** "Maya is typing…" goes this long after her last typing signal (Circle chats spec decision 12). */
 const READ_EVENT = 'boundary:circle-read';
+/** What the hook answers before a newly opened channel's own state is in place. */
+const NO_MESSAGES: CircleMessage[] = [];
+const NO_TYPING: string[] = [];
+const NO_SEEN: Record<string, CircleMessageRef> = {};
 const api = () => window.electronAPI.circles;
 
 function errorOf(result: CirclesResult<object>): string | null {
@@ -46,6 +52,21 @@ export function mergeTail(loaded: CircleMessage[], tail: CircleMessage[]): Circl
   if (tail.length === 0) return [];
   const start = loaded.findIndex((message) => sameRef(message, tail[0]));
   return start === -1 ? tail : [...loaded.slice(0, start), ...tail];
+}
+
+/**
+ * Put the messages that arrived while a read was out (`arrived`, by `refKey`) back into `read`, as
+ * they are in `loaded`: the read may have been taken before them. A confirmed copy in the read stays.
+ */
+function keepArrived(read: CircleMessage[], loaded: CircleMessage[], arrived: ReadonlySet<string>): CircleMessage[] {
+  let next = read;
+  for (const message of loaded) {
+    if (!arrived.has(refKey(message))) continue;
+    const at = next.findIndex((item) => sameRef(item, message));
+    if (at === -1) next = [...next, message];
+    else if (message.confirmed || !next[at].confirmed) next = [...next.slice(0, at), message, ...next.slice(at + 1)];
+  }
+  return next;
 }
 
 /**
@@ -119,13 +140,23 @@ export interface CircleChatView {
  * public seam). Knows nothing of the chat screen, so any screen can show a channel with it.
  */
 export function useCircleChat(circleKey: string, channel: string): CircleChatView {
-  const [messages, setMessages] = useState<CircleMessage[]>([]);
+  const { current, opened, addOlder } = useConversationScope(`${circleKey}/${channel}`);
+  const [messages, showMessages] = useState<CircleMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [goneCount, setGoneCount] = useState(0);
+  // Only the first read that succeeds says whether older messages exist; later ones read the tail.
+  const moreKnown = useRef(false);
+  // For each read that is out, the messages that arrived since it was asked for.
+  const readsOut = useRef(new Set<Set<string>>());
+  // The messages as of the last change, rendered or not: events and reads can arrive several to a
+  // render, and each must build on the one before it.
   const messagesRef = useRef(messages);
-  messagesRef.current = messages;
+  const setMessages = useCallback((change: SetStateAction<CircleMessage[]>): void => {
+    messagesRef.current = typeof change === 'function' ? change(messagesRef.current) : change;
+    showMessages(messagesRef.current);
+  }, []);
   // Main counts reactions on all of the user's messages in the channel, loaded or not, and reports
   // a reacted message as changed in a chat event. Taking `seen` from those reports as well lets a
   // reaction to an older message that isn't loaded still re-mark the open channel read.
@@ -140,25 +171,32 @@ export function useCircleChat(circleKey: string, channel: string): CircleChatVie
 
   const readTail = useCallback(
     async (limit: number, live: () => boolean) => {
-      const result = await api().chatMessages({ key: circleKey, channel, limit });
+      const arrived = new Set<string>();
+      readsOut.current.add(arrived);
+      const result = await api()
+        .chatMessages({ key: circleKey, channel, limit })
+        .finally(() => readsOut.current.delete(arrived));
       if (!live()) return;
       if (result.success === false) {
         setError(result.error);
         return;
       }
       setError(null);
-      // Only the first read says whether older messages exist; later ones read the tail.
-      if (messagesRef.current.length === 0) setMore(result.more);
-      setMessages((loaded) => mergeTail(loaded, result.messages));
+      if (!moreKnown.current) setMore(result.more);
+      moreKnown.current = true;
+      setMessages((loaded) => keepArrived(mergeTail(loaded, result.messages), loaded, arrived));
     },
-    [circleKey, channel]
+    [circleKey, channel, setMessages]
   );
 
   useEffect(() => {
     let live = true;
     const isLive = () => live;
+    opened();
+    moreKnown.current = false;
     setMessages([]);
     setMore(false);
+    setError(null);
     setGoneCount(0);
     setLoading(true);
     readRef.current = null;
@@ -191,6 +229,10 @@ export function useCircleChat(circleKey: string, channel: string): CircleChatVie
       if (update.gone.length) setGoneCount((n) => n + update.gone.length);
       const reported = latestReactionSeen([...update.added, ...update.changed]);
       if (reported) setReportedSeen((now) => Math.max(now, reported));
+      for (const arrived of readsOut.current) {
+        for (const message of update.added) arrived.add(refKey(message));
+        for (const ref of update.gone) arrived.delete(refKey(ref));
+      }
       const next = applyChatUpdate(messagesRef.current, update);
       if (next) setMessages(next);
       else void readTail(Math.min(MAX_TAIL, Math.max(PAGE, messagesRef.current.length)), isLive);
@@ -201,24 +243,14 @@ export function useCircleChat(circleKey: string, channel: string): CircleChatVie
       offPresence();
       for (const timer of typingTimers.values()) clearTimeout(timer);
     };
-  }, [circleKey, channel, readTail]);
+  }, [circleKey, channel, readTail, opened, setMessages]);
 
   const loadOlder = useCallback(async () => {
     const first = messagesRef.current[0];
     if (!first) return;
-    const result = await api().chatMessages({
-      key: circleKey,
-      channel,
-      before: { author: first.author, id: first.id },
-      limit: PAGE,
-    });
-    if (result.success === false) {
-      setError(result.error);
-      return;
-    }
-    setMessages((loaded) => withOlder(loaded, result.messages));
-    setMore(result.more);
-  }, [circleKey, channel]);
+    const before = { author: first.author, id: first.id };
+    await addOlder(api().chatMessages({ key: circleKey, channel, before, limit: PAGE }), { setMessages, setMore, setError });
+  }, [circleKey, channel, addOlder, setMessages]);
 
   const send = useCallback(
     async (text: string, picked?: MentionPick[], mentionChannel?: boolean, reply?: CircleMessageRef) =>
@@ -255,7 +287,23 @@ export function useCircleChat(circleKey: string, channel: string): CircleChatVie
     void api().chatTyping({ key: circleKey, channel });
   }, [circleKey, channel]);
 
-  return { messages, loading, more, error, goneCount, loadOlder, send, edit, remove, react, seen, markRead, typing, seenBy, notifyTyping };
+  return {
+    messages: current ? messages : NO_MESSAGES,
+    loading: current ? loading : true,
+    more: current && more,
+    error: current ? error : null,
+    goneCount: current ? goneCount : 0,
+    loadOlder,
+    send,
+    edit,
+    remove,
+    react,
+    seen: current ? seen : 0,
+    markRead,
+    typing: current ? typing : NO_TYPING,
+    seenBy: current ? seenBy : NO_SEEN,
+    notifyTyping,
+  };
 }
 
 /**

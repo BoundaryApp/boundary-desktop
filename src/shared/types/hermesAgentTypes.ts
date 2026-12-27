@@ -1,5 +1,6 @@
 import { slugify } from '../utils/slug';
 import type { IpcResult } from '../ipc/result';
+import type { ProjectAgentCrossing, ProjectAgentMembership, ProjectCrossingFolder } from '../projectAgents';
 
 /** Built-in default agent slug — no Hermes profile; today’s single chat, named. */
 export const BUILTIN_ASSISTANT_SLUG = 'assistant';
@@ -20,10 +21,31 @@ export interface AgentProfile {
 
 export type HermesAgentsListResult = IpcResult<{
   agents: AgentProfile[];
-  /** Standing DM session id per agent slug (may be null if none yet). */
+  /** Each agent's Home thread by slug (may be null if none yet). */
   standingDmByAgent: Record<string, string | null>;
+  /** Each agent's thread in a project, by slug and project id (quiet start decision 9). */
+  projectThreadsByAgent?: Record<string, Record<string, string | null>>;
   /** The Orchestrator's slug once Boundary has created or adopted it, so the rail can show it before its first DM. */
   orchestratorSlug?: string | null;
+  /** Which agents are in which projects (quiet start decision 8). */
+  projectAgents?: ProjectAgentMembership;
+}>;
+
+/** Add an agent to a project, or take it out (quiet start decision 8). */
+export interface HermesProjectAgentPayload {
+  projectId: string;
+  agentSlug: string;
+}
+
+export interface HermesProjectAgentAddPayload extends HermesProjectAgentPayload {
+  /** The project's folders the agent can now reach, as the Add menu showed them. */
+  folders: ProjectCrossingFolder[];
+}
+
+export type HermesProjectAgentResult = IpcResult<{
+  projectAgents?: ProjectAgentMembership;
+  /** The crossing an add recorded; none when the agent was already in the project. */
+  crossing?: ProjectAgentCrossing;
 }>;
 
 export interface HermesAgentCreatePayload {

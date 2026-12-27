@@ -11,6 +11,7 @@ import * as chatProjects from '../hermesChatProjects';
 import * as sessionInference from '../sessionInference';
 import * as webuiSync from '../hermesWebuiSync';
 import {
+  getHermesChatHistory,
   handleHermesChatCancel,
   noReplyFor,
   resetHermesChatSessionsForTests,
@@ -57,6 +58,7 @@ vi.mock('../hermesSessionsChanged', async (importOriginal) =>
 const {
   createSessionWithSeed,
   resumeSession,
+  getSessionHistory,
   cancelPrompt,
   submitPrompt,
   storedSessionId,
@@ -354,7 +356,7 @@ describe('a quiet turn (slow local model)', () => {
     resumeSession.mockResolvedValue({ sessionId: 'sess-1', messages: [] });
     submitPrompt.mockResolvedValue({ status: 'streaming' });
     vi.mocked(store.getChannelBySessionId).mockReturnValue(null);
-    getTurnLiveness.mockResolvedValue({ heartbeatS: null, liveStatus: false });
+    getTurnLiveness.mockResolvedValue({ heartbeatS: null });
     vi.useFakeTimers();
   });
 
@@ -492,7 +494,7 @@ describe('a quiet turn (slow local model)', () => {
   });
 
   it('keeps waiting on heartbeats alone, past ten minutes', async () => {
-    getTurnLiveness.mockResolvedValue({ heartbeatS: 30, liveStatus: true });
+    getTurnLiveness.mockResolvedValue({ heartbeatS: 30 });
     await startTurn();
     for (let beat = 0; beat < 30; beat += 1) {
       await vi.advanceTimersByTimeAsync(30_000);
@@ -505,7 +507,7 @@ describe('a quiet turn (slow local model)', () => {
   // Heartbeats say the session is alive, whichever turn is on it, so a queued send waiting for
   // the turn ahead counts them too; that turn's text and tools are not this turn's (BD-0021).
   it('counts heartbeats while a queued send waits for the turn ahead', async () => {
-    getTurnLiveness.mockResolvedValue({ heartbeatS: 30, liveStatus: true });
+    getTurnLiveness.mockResolvedValue({ heartbeatS: 30 });
     submitPrompt.mockResolvedValue({ status: 'queued' });
     await startHermesChatStream(sender as never, {
       requestId: 'req-queued',
@@ -529,7 +531,7 @@ describe('a quiet turn (slow local model)', () => {
   });
 
   it('asks after about two missed heartbeats, not three minutes', async () => {
-    getTurnLiveness.mockResolvedValue({ heartbeatS: 30, liveStatus: true });
+    getTurnLiveness.mockResolvedValue({ heartbeatS: 30 });
     getLiveStatus.mockResolvedValue('idle');
     await startTurn();
     await vi.advanceTimersByTimeAsync(74_000);
@@ -540,7 +542,7 @@ describe('a quiet turn (slow local model)', () => {
   });
 
   it('ignores another session\'s heartbeats', async () => {
-    getTurnLiveness.mockResolvedValue({ heartbeatS: 30, liveStatus: true });
+    getTurnLiveness.mockResolvedValue({ heartbeatS: 30 });
     getLiveStatus.mockResolvedValue('idle');
     await startTurn();
     for (let beat = 0; beat < 3; beat += 1) {
@@ -736,6 +738,28 @@ describe('turn debug log (ADR 0031 §6)', () => {
     f.state.lastApplied = null;
   });
 
+  it('logs the tools a turn called: known names, others by kind only, and no arguments', async () => {
+    await startTurn();
+    const call = (tool_id: string, name: string) =>
+      emitGateway('tool.start', { session_id: 'sess-1', payload: { tool_id, name, args: { path: '/secret/place' } } });
+    call('t1', 'write_file');
+    call('t2', 'mcp__boundary__write_file');
+    call('t3', 'write_file');
+    call('t4', 'mcp__my_private_server__lookup');
+    call('t5', 'secret_plugin_tool');
+    // An inherited property name isn't a tool Boundary knows.
+    call('t6', 'constructor');
+    emitGateway('message.complete', { session_id: 'sess-1', payload: { status: 'complete' } });
+
+    await ended();
+    const end = turnLines().find((line) => line.message === 'turn end');
+    expect(end).toMatchObject({
+      toolCalls: 6,
+      tools: { write_file: 2, mcp__boundary__write_file: 1, 'other-mcp': 1, other: 2 },
+    });
+    expect(JSON.stringify(turnLines())).not.toMatch(/secret|private_server|lookup|constructor/);
+  });
+
   it('logs the last Hermes event and counts error events, without their text', async () => {
     await startTurn();
     vi.setSystemTime(T0.getTime() + 1000);
@@ -875,5 +899,53 @@ describe('noReplyFor', () => {
     sendNow.abort('interrupted');
     expect(noReplyFor('cancel', undefined, stopped.signal)).toEqual({ reason: 'stopped' });
     expect(noReplyFor('cancel', undefined, sendNow.signal)).toEqual({ reason: 'interrupted' });
+  });
+});
+
+describe('a stopped reply after Hermes or the app restarts (BD-0634)', () => {
+  const sender = { id: 1, isDestroyed: () => false, send: vi.fn() };
+  const transcript = [
+    { role: 'user', content: 'go', rowId: 1 },
+    { role: 'assistant', content: 'half a repl', rowId: 2 },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    f.gw.clearHandlers();
+    ensureResolvedInferenceReady.mockResolvedValue({ ok: true, resolved: {} });
+    resumeSession.mockResolvedValue({ sessionId: 'runtime-1', messages: [] });
+    getSessionHistory.mockResolvedValue(transcript);
+    getTurnLiveness.mockResolvedValue({ heartbeatS: null });
+    submitPrompt.mockResolvedValue({ status: 'streaming' });
+    vi.mocked(store.getChannelBySessionId).mockReturnValue(null);
+    // runtime-1 before the restart, runtime-2 after; the archive still maps both.
+    storedSessionId.mockImplementation((id: string) =>
+      id === 'runtime-1' || id === 'runtime-2' ? 'stored-1' : id
+    );
+    vi.useFakeTimers({ toFake: [...FAKE_SETTLE_TIMER] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    storedSessionId.mockImplementation((id: string) => id);
+  });
+
+  it('still shows Stopped when the chat reloads under a new runtime id', async () => {
+    await startHermesChatStream(sender as never, {
+      requestId: 'req-stop',
+      sessionId: 'runtime-1',
+      messages: [{ role: 'user', content: 'go' }],
+    });
+    await vi.waitFor(() => expect(submitPrompt).toHaveBeenCalled());
+    emitGateway('message.delta', { session_id: 'runtime-1', payload: { text: 'half a repl' } });
+    expect(handleHermesChatCancel({ requestId: 'req-stop' })).toEqual({ success: true });
+    emitGateway('message.complete', { session_id: 'runtime-1', payload: { status: 'interrupted' } });
+    await vi.waitFor(() => expect(store.getReplyEndings('stored-1')).toEqual({ '2': 'stopped' }));
+
+    // The restart: resuming the stored id opens a new runtime id.
+    resumeSession.mockResolvedValue({ sessionId: 'runtime-2', messages: transcript });
+    const reloaded = await getHermesChatHistory('stored-1');
+    expect(reloaded.sessionId).toBe('runtime-2');
+    expect(reloaded.messages.map((m) => m.ending)).toEqual([undefined, 'stopped']);
   });
 });

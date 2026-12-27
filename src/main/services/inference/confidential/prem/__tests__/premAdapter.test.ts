@@ -408,6 +408,79 @@ describe('chat', () => {
     expect(attest).toHaveBeenCalledTimes(2);
   });
 
+  /** Chats once against `first`, then against a normal reply, and returns how many hardware checks ran. */
+  async function checksAfter(first: () => Response): Promise<number> {
+    let failing = true;
+    const prem = fakePrem({ chat: (call) => (failing ? first() : okChat(call)) });
+    const attest = fakeAttest();
+    const adapter = adapterFor(prem, { attest });
+    expect((await adapter.chat(chatBody(), signal())).ok).toBe(false);
+    failing = false;
+    expect((await adapter.chat(chatBody(), signal())).ok).toBe(true);
+    return attest.mock.calls.length;
+  }
+
+  it.each([
+    ['400', 400, '{"error":{}}'],
+    ['400 for a context overflow', 400, '{"error":{"code":"context_length_exceeded"}}'],
+    ['400 for an empty balance', 400, '{"error":{"code":"INSUFFICIENT_FUNDS"}}'],
+    ['401', 401, ''],
+    ['413', 413, ''],
+    ['422', 422, ''],
+    ['429', 429, ''],
+  ])('keeps the session after a %s, which is about the account or the request', async (_name, status, body) => {
+    expect(await checksAfter(() => new Response(body, { status }))).toBe(1);
+  });
+
+  it.each([403, 404, 409, 500, 503])('drops the session after a %i', async (status) => {
+    expect(await checksAfter(() => new Response('', { status }))).toBe(2);
+  });
+
+  it('drops the session when the chat can’t reach Prem', async () => {
+    expect(
+      await checksAfter(() => {
+        throw new TypeError('fetch failed');
+      })
+    ).toBe(2);
+  });
+
+  it('verifyAttestation reuses a check from the last minute, then checks again', async () => {
+    const prem = fakePrem();
+    const attest = fakeAttest();
+    const adapter = adapterFor(prem, { attest });
+    expect(await adapter.verifyAttestation(MODEL, signal())).toEqual({ ok: true });
+    vi.advanceTimersByTime(59_999);
+    expect(await adapter.verifyAttestation(MODEL, signal())).toEqual({ ok: true });
+    expect(attest).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(await adapter.verifyAttestation(MODEL, signal())).toEqual({ ok: true });
+    expect(attest).toHaveBeenCalledTimes(2);
+  });
+
+  it('verifyAttestation doesn’t reuse a recent check for another model, or one a failed chat dropped', async () => {
+    const prem = fakePrem({ chat: () => new Response('', { status: 502 }) });
+    const attest = fakeAttest();
+    const adapter = adapterFor(prem, { attest });
+    await adapter.verifyAttestation(MODEL, signal());
+    await adapter.verifyAttestation(OTHER_MODEL, signal());
+    expect(attest).toHaveBeenCalledTimes(2);
+    await adapter.chat(chatBody(), signal());
+    await adapter.verifyAttestation(MODEL, signal());
+    expect(attest).toHaveBeenCalledTimes(3);
+  });
+
+  it('a check that fails after the minute drops the older session, so the next chat sends nothing', async () => {
+    const prem = fakePrem();
+    const attest = fakeAttest();
+    const adapter = adapterFor(prem, { attest });
+    await adapter.verifyAttestation(MODEL, signal());
+    vi.advanceTimersByTime(60_000);
+    attest.mockResolvedValue({ ok: false, detail: 'workload' });
+    expect(await adapter.verifyAttestation(MODEL, signal())).toEqual({ ok: false, detail: 'workload' });
+    expect(await adapter.chat(chatBody(), signal())).toEqual({ ok: false, failure: { kind: 'attestation-failed', detail: 'workload' } });
+    expect(prem.chats).toHaveLength(0);
+  });
+
   it('keeps the session after a chat aborted while its reply is read, as an aborted stream does', async () => {
     // A non-streamed reply whose body never ends, so the abort lands while it is read.
     const hanging = (): Response =>
@@ -481,6 +554,30 @@ describe('chat', () => {
     const extra = chatBody({ messages: [{ role: 'user', content: 'Hi', metadata: { note: 'x' } }] });
     expect((await adapter.chat(extra, signal())).ok).toBe(true);
     expect(prem.chats[1].request.messages).toEqual([{ role: 'user', content: 'Hi' }]);
+  });
+
+  it.each([
+    ['stop', { stop: ['END'] }],
+    ['a json_schema response format', { response_format: { type: 'json_schema', json_schema: { name: 'x', schema: {} } } }],
+    ['functions', { functions: [{ name: 'f' }] }],
+    ['prediction', { prediction: { type: 'content', content: 'x' } }],
+    ['a tool that isn’t a function', { tools: [{ type: 'web_search' }] }],
+  ])('returns 400 for %s, before any hardware check', async (_name, extra) => {
+    const prem = fakePrem();
+    expect(await adapterFor(prem).chat(chatBody(extra), signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
+    expect(prem.order).toEqual([]);
+  });
+
+  it('drops top-level fields outside the list the other providers get', async () => {
+    const prem = fakePrem();
+    const body = chatBody({ temperature: 0.2, stream_options: { include_usage: true }, user: 'u1', metadata: { note: 'x' }, prompt_cache_key: 'k' });
+    expect((await adapterFor(prem).chat(body, signal())).ok).toBe(true);
+    expect(prem.chats[0].request).toEqual({
+      model: MODEL,
+      messages: [{ role: 'user', content: 'Hello there' }],
+      temperature: 0.2,
+      stream_options: { include_usage: true },
+    });
   });
 
   it('opens a non-streamed reply under the nonce the reply names', async () => {

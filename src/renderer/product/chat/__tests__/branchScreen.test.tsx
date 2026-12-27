@@ -26,6 +26,7 @@ stubElectronAPI({
     },
   },
   projects: {
+    createRunning: vi.fn().mockResolvedValue({ success: true, running: null }),
     list: vi.fn().mockResolvedValue({ success: true, activeId: null, projects: [] }),
     select: vi.fn().mockResolvedValue({ success: true }),
     inspectSources: vi.fn().mockResolvedValue({ success: false }),
@@ -109,6 +110,7 @@ vi.mock('../WorkbenchThread', () => ({
 }));
 
 import { WorkbenchChatScreen } from '../WorkbenchChatScreen';
+import { goToPage } from './goToPage';
 
 const now = new Date().toISOString();
 const dm: HermesChatThreadSummary = {
@@ -150,6 +152,7 @@ describe('a branched chat stays marked as a branch', () => {
     await waitFor(() => expect(screen.getByTestId('branch').textContent).toBe('from Hermes'));
     expect(screen.getByTestId('toast').textContent).toBe('toast');
     expect(screen.getByTestId('draft').textContent).toBe('second');
+    expect(window.electronAPI.channels.setLastOpened).toHaveBeenLastCalledWith({ kind: 'hermes', id: 'br-stored' });
 
     // Hermes announces the new session; the list comes back with stored ids.
     listThreads.mockResolvedValue({ success: true, threads: [branchThread, dm] });
@@ -165,7 +168,7 @@ describe('a branched chat stays marked as a branch', () => {
     render(<WorkbenchChatScreen />);
     await screen.findByRole('button', { name: 'do-branch' });
 
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'All chats' })));
+    goToPage('All chats');
     const list = await screen.findByRole('list', { name: 'All chats' });
     await act(async () => fireEvent.click(within(list).getByText('Assistant · branch')));
     const callsBefore = listThreads.mock.calls.length;

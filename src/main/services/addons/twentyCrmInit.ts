@@ -7,6 +7,7 @@ import type { StackCommands } from '../stackHost/types';
 import { runAddonScript, type AddonScriptOutcome } from './addonScript';
 import { listTwentyWorkspaces } from './twentyWorkspaces';
 import type { IpcResult } from '../../../shared/ipc/result';
+import { THIS_HOST_TITLE } from '../../thisHost';
 
 /**
  * The stack's v0.3.18 upgrade hook reports `needs_user` `twenty-crm-init` after Twenty moves to
@@ -61,7 +62,7 @@ export async function rekeyLocalTwenty(deps: TwentyRekeyDeps): Promise<TwentyRek
   const slugs = root ? (await deps.listWorkspaces(root)).filter((w) => w.local).map((w) => w.slug) : [];
   if (slugs.length === 0) {
     deps.log('twenty rekey skipped', { reason: 'no-twenty' });
-    return { ok: false, reason: 'no-twenty', message: 'This Mac has no Twenty workspace of its own, so there’s nothing to update.' };
+    return { ok: false, reason: 'no-twenty', message: `${THIS_HOST_TITLE} has no Twenty workspace of its own, so there’s nothing to update.` };
   }
   const run = deps.run ?? runAddonScript;
   const env = await deps.scriptEnv();

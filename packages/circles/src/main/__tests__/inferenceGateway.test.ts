@@ -242,7 +242,7 @@ describe('InferenceGateway', () => {
     expect(refused.status).toBe(502);
   });
 
-  it('stops a disconnected device’s requests, and refuses queued ones on close', async () => {
+  it('stops a disconnected device’s requests, and refuses running and queued ones on close', async () => {
     const { calls, fetchImpl } = heldFetch();
     const { gw } = gateway({ fetchImpl });
     const [a, b] = [sink(), sink()];
@@ -259,8 +259,11 @@ describe('InferenceGateway', () => {
     gw.handle(DEVICE, chat(3), c);
     gw.handle(DEVICE, chat(4), d);
     gw.close();
-    await d.done;
-    expect(d.status).toBe(503);
+    await Promise.all([c.done, d.done]);
+    for (const refused of [c, d]) {
+      expect(refused.status).toBe(503);
+      expect(refused.text()).toContain('This provider has stopped sharing.');
+    }
     expect(calls[1].init.signal?.aborted).toBe(true);
     const after = sink();
     gw.handle(DEVICE, chat(5), after);

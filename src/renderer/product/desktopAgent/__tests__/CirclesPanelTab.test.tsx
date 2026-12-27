@@ -24,8 +24,9 @@ const data = vi.hoisted(() => ({
   state: null as unknown as CirclesState,
   channels: {} as Record<string, CircleChannel[]>,
   directUnread: {} as Record<string, number>,
-  conversations: [] as DirectConversation[],
+  conversations: [] as DirectConversation[] | null,
   messages: {} as Record<string, CircleMessage[]>,
+  sendError: null as string | null,
 }));
 
 const chatOf = (messages: CircleMessage[]): CircleChatView => ({
@@ -35,7 +36,7 @@ const chatOf = (messages: CircleMessage[]): CircleChatView => ({
   error: null,
   goneCount: 0,
   loadOlder: vi.fn(async () => undefined),
-  send: vi.fn(async () => null),
+  send: vi.fn(async () => data.sendError),
   edit: vi.fn(async () => null),
   remove: vi.fn(async () => null),
   react: vi.fn(async () => null),
@@ -117,6 +118,7 @@ beforeEach(() => {
   data.directUnread = { [GARDEN]: 1 };
   data.conversations = [];
   data.messages = {};
+  data.sendError = null;
 });
 
 afterEach(cleanup);
@@ -192,6 +194,18 @@ describe('CirclesPanelTab (ADR 0058 §8, §13, §15)', () => {
     expect(inScreen.value).toBe('see you at six');
   });
 
+  it('leaves a failed send’s error behind when the channel changes', async () => {
+    show();
+    fireEvent.click(within(list()).getByRole('button', { name: /^Garden club/ }));
+    data.sendError = 'Offline.';
+    const box = screen.getByRole('textbox', { name: 'Message Garden club' });
+    fireEvent.change(box, { target: { value: 'Hello' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect((await screen.findByRole('alert')).textContent).toBe('Offline.');
+    fireEvent.change(picker(), { target: { value: 'garden' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('lists the Circle’s direct messages and opens one', () => {
     data.conversations = [
       { peer: MAYA, name: 'Maya', online: true, ended: false, last: null, waiting: 0, unread: 1 },
@@ -202,6 +216,29 @@ describe('CirclesPanelTab (ADR 0058 §8, §13, §15)', () => {
     expect(options).toEqual(['General', 'Garden (2)', 'Maya (1)']);
     fireEvent.change(picker(), { target: { value: `dm:${MAYA}` } });
     expect(screen.getByRole('textbox', { name: 'Message Maya' })).toBeTruthy();
+  });
+
+  it('waits for the conversation list before showing a DM with someone who left, never the channel', () => {
+    const RAE = 'dd'.repeat(32);
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    data.conversations = null;
+    act(() => openCircle(GARDEN, `dm:${RAE}`));
+    const { rerender } = show();
+    fireEvent.click(within(list()).getByRole('button', { name: /^Garden club/ }));
+    // Rae isn't a member, but may have a conversation once the list is read.
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(viewing).not.toHaveBeenCalledWith(expect.objectContaining({ channel: 'general' }));
+    data.conversations = [{ peer: RAE, name: 'Rae', online: false, ended: true, last: null, waiting: 0, unread: 0 }];
+    rerender(
+      <>
+        <CirclesPanelTab />
+        <Destination />
+      </>
+    );
+    expect(picker().value).toBe(`dm:${RAE}`);
+    expect(viewing).toHaveBeenLastCalledWith({ circleKey: GARDEN, channel: `dm:${RAE}`, focused: true });
+    expect(viewing).not.toHaveBeenCalledWith(expect.objectContaining({ channel: 'general' }));
+    focused.mockRestore();
   });
 
   it('tells main the panel’s channel while the panel has focus, and nothing once it closes', () => {

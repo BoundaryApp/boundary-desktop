@@ -1,0 +1,9 @@
+# gitleaks config: the default rules, plus paths whose matches are known not to be secrets.
+# Single fixture lines in source files carry an inline `gitleaks:allow` comment instead.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Recorded attestation data and upstream test vectors for the confidential-inference tests: public keys, NVIDIA-signed attestation JWTs and nearai/inference-sdk E2EE vectors"
+paths = ['''^src/main/services/inference/confidential/[^/]+/__tests__/fixtures/''']

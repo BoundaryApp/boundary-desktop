@@ -9,6 +9,8 @@ export interface CalendarAccountList {
   error: string | null;
   /** Whether the stack lets a CalDAV calendar into an agent's scheduled jobs, from the last list. */
   scheduledJobsAvailable: boolean;
+  /** Whether agents read a calendar without asking (stack v0.3.24), from the last list. */
+  readsWithoutAsking: boolean;
   reload: () => Promise<void>;
   /** Take a list from another call that returns one (Settings' recheck on open). */
   replace: (accounts: CalendarAccountView[]) => void;
@@ -19,17 +21,20 @@ export function useCalendarAccountList(): CalendarAccountList {
   const [accounts, setAccounts] = useState<CalendarAccountView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [scheduledJobsAvailable, setScheduledJobsAvailable] = useState(false);
+  const [readsWithoutAsking, setReadsWithoutAsking] = useState(false);
   const alive = useRef(true);
 
   const reload = useCallback(async () => {
     let failure: string | null = null;
     let next: CalendarAccountView[] | null = null;
     let scheduled = false;
+    let readsFree = false;
     try {
       const result = await window.electronAPI.calendars.list();
       if (result.success) {
         next = result.accounts;
         scheduled = result.scheduledJobsAvailable === true;
+        readsFree = result.readsWithoutAsking === true;
       } else failure = result.error ?? LOAD_FAILED;
     } catch {
       failure = LOAD_FAILED;
@@ -38,6 +43,7 @@ export function useCalendarAccountList(): CalendarAccountList {
     if (next) {
       setAccounts(next);
       setScheduledJobsAvailable(scheduled);
+      setReadsWithoutAsking(readsFree);
     }
     setError(failure);
   }, []);
@@ -56,7 +62,7 @@ export function useCalendarAccountList(): CalendarAccountList {
     };
   }, [reload]);
 
-  return { accounts, error, scheduledJobsAvailable, reload, replace };
+  return { accounts, error, scheduledJobsAvailable, readsWithoutAsking, reload, replace };
 }
 
 /** The connected calendars, kept current through `calendars:changed`. Null until they load. */

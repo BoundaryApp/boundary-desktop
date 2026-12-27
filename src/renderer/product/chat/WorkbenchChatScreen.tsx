@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type HermesConversationKind } from '../../../shared/types/hermesChat';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
+import type { HermesChatThreadSummary, HermesConversationKind } from '../../../shared/types/hermesChat';
+import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
+import { agentThreadFor, agentThreadId } from '../../../shared/agentThreads';
+import { agentInProject } from '../../../shared/projectAgents';
 import { newestFirst } from '../../../shared/utils/sort';
 import { HermesChatRuntimeProvider } from './HermesChatRuntimeProvider';
 import { WorkbenchThread } from './WorkbenchThread';
@@ -10,7 +12,9 @@ import { NewProjectSheet } from './NewProjectSheet';
 import { useCodingFolders } from './codingFoldersStore';
 import { AgentCreateSheet, AgentRosterSheet } from './AgentSheets';
 import { SoulSheet } from './SoulSheet';
-import { RightInspector } from './RightInspector';
+import { RightInspector, type ShownDetails } from './RightInspector';
+import { agentScopeNames, useRightPanelDetails } from './rightPanelDetails';
+import { rowKey } from './waitingModel';
 import {
   AddToChannelSheet,
   ChannelCreateSheet,
@@ -27,8 +31,12 @@ import { TaskPane, type TaskOrigin } from './TaskPane';
 import { TasksPane, type TasksView } from './TasksPane';
 import { clearTaskOpenRequest, useTaskOpenRequest } from './kanbanActivity';
 import { ChatRail, railOrder } from './ChatRail';
+import { LeftPanel } from './LeftPanel';
+import { SearchPalette } from './SearchPalette';
+import type { GoToPage } from './searchResults';
+import type { HermesProjectFileSearchMatch } from '../../../shared/types/hermesProjectTypes';
 import type { CenterMode } from './centerMode';
-import { headKindLine } from './conversationKinds';
+import { conversationTitle, headKindLine } from './conversationKinds';
 import { useAppCommand } from '../useAppShortcuts';
 import {
   useCirclesState,
@@ -42,8 +50,13 @@ import { clearProjectOpenRequest, useProjectOpenRequest } from './projectOpenReq
 import { resolveOpenRequest, useChatOpenRequests, useChatSendRequests } from './chatOpenRequests';
 import { EmptyProjectSheet } from './EmptyProjectSheet';
 import { MoveProjectSheet } from './MoveProjectSheet';
-import { ProjectPane } from './ProjectPane';
-import { inProject, projectCounts as countByProject } from './projectMove';
+import { agentThreadScope, conversationScope } from './conversationScope';
+import { inProject } from './projectMove';
+import { lastScopeChat, rememberScopeChat } from './scopeMemory';
+import { ScopeHeader, ScopeProvider, type ScopeState } from './ScopeSwitcher';
+import { WhosHere } from './WhosHere';
+import type { ProjectReach } from './projectAgentReach';
+import { errorText } from '../../../shared/utils/errorText';
 import { findRunningTurn, useRunningTurns } from './runningTurns';
 import { readChatScreenSnapshot, saveChatScreenSnapshot } from './chatScreenCache';
 import { probeLog } from '../../debug/lagProbe';
@@ -59,8 +72,11 @@ import { useProjectSources } from './useProjectSources';
 import { useProjectSourceWarnings } from './projectSourceWarnings';
 import { useInspectorPanel } from './useInspectorPanel';
 import { InspectorToggle, InspectorToggleProvider, type InspectorToggleState } from './InspectorToggle';
+import { WaitingProvider, useScopeWaiting } from './waitingMarks';
 import { useStackCapability } from '../stackCapabilities';
-import type { ProjectPreviewRequest } from './ProjectSourcesRail';
+import { ProjectPanel, type ProjectFilePreview } from './ProjectPanel';
+import { noteOpenedFile } from './openedFiles';
+import { ProjectInferenceSection } from './ProjectInferenceSection';
 import type { ChatFiles } from './chatFiles';
 
 const MOVE_RUNNING_REASON = 'A reply is running. Stop it or wait for it to finish, then move.';
@@ -80,8 +96,8 @@ export const WorkbenchChatScreen: React.FC = () => {
   const ids = useChatIds(cached);
   const lists = useChatLists(cached, ids);
   const { activeThreadId, sameChat } = ids;
-  const writingCheck = useWritingCheck(activeThreadId ?? '');
-  const { threads, agents, channels, standingDmByAgent, orchestratorSlug, mentions } = lists;
+  const writingCheck = useWritingCheck();
+  const { threads, agents, channels, standingDmByAgent, projectThreadsByAgent, orchestratorSlug, mentions } = lists;
 
   const activeThread = useMemo(
     () =>
@@ -90,7 +106,14 @@ export const WorkbenchChatScreen: React.FC = () => {
       null,
     [threads, activeThreadId, sameChat]
   );
-  const activeAgentSlug = activeThread?.agentSlug ?? BUILTIN_ASSISTANT_SLUG;
+  // An agent's thread with no list row is still that agent's, not the built-in one's.
+  const activeAgentSlug = useMemo(
+    () =>
+      activeThread?.agentSlug ??
+      agentThreadFor({ standingDmByAgent, projectThreadsByAgent }, activeThreadId, sameChat)?.agentSlug ??
+      BUILTIN_ASSISTANT_SLUG,
+    [activeThread, standingDmByAgent, projectThreadsByAgent, activeThreadId, sameChat]
+  );
   const activeAgent = useMemo(
     () => agents.find((a) => a.slug === activeAgentSlug) ?? null,
     [agents, activeAgentSlug]
@@ -99,13 +122,30 @@ export const WorkbenchChatScreen: React.FC = () => {
     () => roomForChat(activeThread, activeThreadId, channels, sameChat),
     [activeThread, activeThreadId, channels, sameChat]
   );
+  const scopeContext = useMemo(
+    () => ({ standingDmByAgent, projectThreadsByAgent, threads, sameChat }),
+    [standingDmByAgent, projectThreadsByAgent, threads, sameChat]
+  );
+  /** Where a conversation is listed: Who's here, All chats, search and what opening it shows. */
+  const scopeOf = useCallback(
+    (thread: HermesChatThreadSummary) => conversationScope(thread, scopeContext),
+    [scopeContext]
+  );
+  // The open agent thread's scope, or that of the agent thread the open side chat came from.
+  const activeAgentThreadScope = activeThread ? agentThreadScope(activeThread, scopeContext) : undefined;
   const isChannel = Boolean(activeChannel) || activeThread?.kind === 'channel';
   // With nothing open, the composer starts a Hermes chat on send (ADR 0023).
   const activeKind: HermesConversationKind = isChannel
     ? 'channel'
     : (activeThread?.kind ?? (activeAgentSlug === BUILTIN_ASSISTANT_SLUG ? 'hermes' : 'dm'));
 
-  const projects = useProjects({ cached, ids, lists, activeAgent, showCenter: setCenterMode });
+  // A new project opens on its empty composer, in its scope (ADR 0084 §2).
+  const { setActiveThreadId } = ids;
+  const openCreatedProject = useCallback(() => {
+    setActiveThreadId(null);
+    setCenterMode('conversation');
+  }, [setActiveThreadId]);
+  const projects = useProjects({ cached, ids, lists, activeAgent, onCreated: openCreatedProject });
   const { activeProjectId, showProject } = projects;
   const nav = useConversationNav({
     ids,
@@ -115,17 +155,51 @@ export const WorkbenchChatScreen: React.FC = () => {
     conversationShown: centerMode === 'conversation',
     showConversation,
   });
-
-  /** The rail picker: go to a project's page (ADR 0024 §3). */
-  const goToProject = useCallback(
-    (projectId: string | null) => {
-      setCenterMode('project');
-      void showProject(projectId);
+  // An agent's thread for the scope shown, or its Home thread when the agent isn't in that
+  // project (quiet start decision 9). The main agent has chats, not threads.
+  const { openDm: openDmIn } = nav;
+  const openAgentThread = useCallback(
+    (slug: string) => {
+      const project = projects.projects.find((p) => p.id === activeProjectId);
+      const agent = agents.find((a) => a.slug === slug);
+      const here = project && agent && agentInProject(lists.projectAgents, project, agent, agents);
+      return openDmIn(slug, here ? project.id : null);
     },
-    [showProject]
+    [projects.projects, activeProjectId, agents, lists.projectAgents, openDmIn]
   );
 
-  const agentSheets = useAgentSheets({ lists, openDm: nav.openDm });
+  /**
+   * Switch scope (ADR 0084 §2, spec decision 5): the panels show the new scope's lists, and the
+   * chat area opens the conversation last open there, or the scope's empty composer. Panels that
+   * were hidden stay hidden. Picking the scope already shown, with a conversation open, does
+   * nothing.
+   */
+  const { openThread: openConversation } = nav;
+  const switchScope = useCallback(
+    (projectId: string | null) => {
+      if (projectId === activeProjectId && centerMode === 'conversation') return;
+      void showProject(projectId);
+      const lastId = lastScopeChat(projectId);
+      const thread = lastId ? (threads.find((t) => sameChat(t.id, lastId)) ?? null) : null;
+      const room = lastId ? roomForChat(thread, lastId, channels, sameChat) : null;
+      // A conversation moved to another project since doesn't open here; an agent's thread
+      // opens in its own scope (quiet start decision 9).
+      const stillHere = room
+        ? (room.projectId ?? null) === projectId
+        : thread
+          ? (scopeOf(thread) ?? null) === projectId
+          : false;
+      if (lastId && stillHere) {
+        void openConversation(room?.sessionId ?? thread?.id ?? lastId);
+        return;
+      }
+      setActiveThreadId(null);
+      setCenterMode('conversation');
+    },
+    [activeProjectId, centerMode, showProject, threads, channels, sameChat, scopeOf, openConversation, setActiveThreadId]
+  );
+
+  const agentSheets = useAgentSheets({ lists, openDm: openAgentThread });
   const soulChanged = agentSheets.soul.changed;
   // A soul-draft card's Apply (ADR 0075 §6): saved only when the soul still has the card's hash.
   const applySoulDraft = useCallback(
@@ -151,7 +225,7 @@ export const WorkbenchChatScreen: React.FC = () => {
     activeProjectId,
     activeChannel,
     openThread: nav.openThread,
-    goToProject,
+    goToProject: switchScope,
     showConversation,
   });
 
@@ -171,10 +245,59 @@ export const WorkbenchChatScreen: React.FC = () => {
     () => projects.projects.find((p) => p.id === conversationProjectId) ?? null,
     [projects.projects, conversationProjectId]
   );
-  // The Project tab describes the open conversation's project, or the one being viewed.
-  const activeProject = centerMode === 'conversation' ? conversationProject : railProject;
-  const sources = useProjectSources(activeProject, projects);
+  // The left panel shows the scope's project: its files, folders and warnings (ADR 0084 §2).
+  const sources = useProjectSources(railProject, projects);
   const codingFolders = useCodingFolders();
+  // Which scope the open agent thread belongs to, for its line and composer (decision 9).
+  const activeAgentScopeId = activeKind === 'dm' ? activeAgentThreadScope : undefined;
+  const activeAgentScope = useMemo(
+    () =>
+      activeAgentScopeId === undefined
+        ? null
+        : {
+            projectName: activeAgentScopeId
+              ? (projects.projects.find((p) => p.id === activeAgentScopeId)?.name ?? 'this project')
+              : null,
+          },
+    [activeAgentScopeId, projects.projects]
+  );
+
+  // Agents added to and taken out of the scope's project (quiet start decision 8).
+  const { setProjectAgents } = lists;
+  const { setProjectToast } = projects;
+  const addAgentToProject = useCallback(
+    async (agent: AgentProfile, reach: ProjectReach | null): Promise<boolean> => {
+      if (!activeProjectId) return false;
+      const result = await window.electronAPI.agents
+        .addToProject({ projectId: activeProjectId, agentSlug: agent.slug, folders: reach?.folders ?? [] })
+        .catch((err: unknown) => ({ success: false as const, error: errorText(err) }));
+      if (!result.success) {
+        setProjectToast({ text: result.error ?? `Couldn't add ${agent.displayName}.` });
+        return false;
+      }
+      if (result.projectAgents) setProjectAgents(result.projectAgents);
+      return true;
+    },
+    [activeProjectId, setProjectAgents, setProjectToast]
+  );
+  const removeAgentFromProject = useCallback(
+    (agent: AgentProfile) => {
+      if (!activeProjectId) return;
+      const projectName = railProject?.name ?? 'this project';
+      void window.electronAPI.agents
+        .removeFromProject({ projectId: activeProjectId, agentSlug: agent.slug })
+        .catch((err: unknown) => ({ success: false as const, error: errorText(err) }))
+        .then((result) => {
+          if (!result.success) {
+            setProjectToast({ text: result.error ?? `Couldn't remove ${agent.displayName}.` });
+            return;
+          }
+          if ('projectAgents' in result && result.projectAgents) setProjectAgents(result.projectAgents);
+          setProjectToast({ text: `${agent.displayName} is no longer in ${projectName}.` });
+        });
+    },
+    [activeProjectId, railProject, setProjectAgents, setProjectToast]
+  );
 
   const [deletingChat, setDeletingChat] = useState<{ id: string; title: string } | null>(null);
   const [dmTab, setDmTab] = useState<DmTab>('messages');
@@ -197,84 +320,108 @@ export const WorkbenchChatScreen: React.FC = () => {
   const [boardTaskId, setBoardTaskId] = useState<string | null>(null);
 
   // The inspector starts closed and opens on request (ADR 0069). The board needs its width.
-  const sourceWarnings = useProjectSourceWarnings(activeProject, sources.inspect);
+  // Project warnings go on the left panel's sidebar button while it is hidden (ADR 0084 §9).
+  const sourceWarnings = useProjectSourceWarnings(railProject, sources.inspect);
   const inspectorAvailable = !(centerMode === 'tasks' && tasksView === 'board');
   const inspector = useInspectorPanel({
-    viewKey: [centerMode, activeThreadId, activeTaskId, activeProject?.id].join('|'),
+    viewKey: [centerMode, activeThreadId, activeTaskId, conversationProject?.id].join('|'),
     available: inspectorAvailable,
-    warning: sourceWarnings.top?.text ?? null,
+  });
+  // Waiting marks for the scope shown (quiet start decision 14).
+  const waiting = useScopeWaiting({
+    scope: activeProjectId,
+    mentions: lists.mentionsCounted,
+    threads,
+    channels,
+    agents,
+    standingDmByAgent,
+    projectThreadsByAgent,
+    projects: projects.projects,
+    sameChat,
+  });
+  // Details in place of Who's here (ADR 0084 §4–5): they stay through a change of conversation.
+  const panelDetails = useRightPanelDetails({
+    panelOpen: inspector.open,
+    setPanelOpen: inspector.setOpen,
+    scope: activeProjectId,
   });
   const inspectorToggle = useMemo<InspectorToggleState | null>(
     () =>
       inspectorAvailable
         ? {
             open: inspector.open,
-            warning: sourceWarnings.top?.text ?? null,
+            waiting: waiting.here,
             toggle: inspector.toggle,
-            openAt: inspector.openAt,
+            openDetails: panelDetails.open,
           }
         : null,
-    [inspectorAvailable, inspector.open, inspector.toggle, inspector.openAt, sourceWarnings.top?.text]
+    [inspectorAvailable, inspector.open, inspector.toggle, panelDetails.open, waiting.here]
   );
-  // A writing check shows its result in the Check tab, so asking for one opens the inspector.
-  const requestCheck = useCallback(
-    (check: Parameters<typeof writingCheck.request>[0]) => {
-      inspector.openAt();
-      writingCheck.request(check);
-    },
-    [inspector, writingCheck]
-  );
-  const checkFile = useCallback(
-    (projectId: string, relativePath: string) => {
-      inspector.openAt();
-      return writingCheck.checkFile(projectId, relativePath);
-    },
-    [inspector, writingCheck]
-  );
+  // Each writing check opens as details (quiet start decision 11): Check under a reply, a file
+  // the agent wrote, Check again and Check a file….
+  const checkSeq = writingCheck.check?.seq ?? null;
+  const openDetailsRef = useRef(panelDetails.open);
+  openDetailsRef.current = panelDetails.open;
+  useEffect(() => {
+    if (checkSeq !== null) openDetailsRef.current({ kind: 'check' });
+  }, [checkSeq]);
 
-  // ADR 0078 §6–7: Add to chat puts a reference in this chat's composer, and a Files line name
-  // opens the file's preview in the Project tab.
+  // ADR 0078 §6–7: Add to chat puts a reference in this chat's composer, and a file opens its
+  // preview as details (quiet start decision 11).
   const composerShown =
     centerMode === 'conversation' && !(activeKind === 'dm' && dmTab === 'channels' && activeAgent);
   const [composerInsert, setComposerInsert] = useState<{ relPath: string; seq: number } | null>(null);
   const addFileToChat = useCallback((relPath: string) => {
     setComposerInsert((previous) => ({ relPath, seq: (previous?.seq ?? 0) + 1 }));
   }, []);
-  const [previewRequest, setPreviewRequest] = useState<ProjectPreviewRequest | null>(null);
-  // Keeps counting after the rail clears a request, so the next one never repeats a seen seq.
-  const previewSeqRef = useRef(0);
+  const openPanelDetails = panelDetails.open;
+  const showFilePreview = useCallback(
+    (file: ProjectFilePreview) => openPanelDetails({ kind: 'file', file }),
+    [openPanelDetails]
+  );
   const hostFolders = useStackCapability('hostFolders');
-  const hubSourceId =
-    activeProject && sources.inspect?.projectId === activeProject.id
-      ? (sources.inspect.sources.find((row) => row.isHub)?.id ?? null)
-      : null;
-  const openInspectorAt = inspector.openAt;
+  const hubSourceIn = useCallback(
+    async (projectId: string): Promise<string | null> => {
+      if (sources.inspect?.projectId === projectId) {
+        return sources.inspect.sources.find((row) => row.isHub)?.id ?? null;
+      }
+      // The open conversation can be in another project than the panel shows, as a DM can.
+      const result = await window.electronAPI.projects.inspectSources({ projectId });
+      return result.success ? (result.inspect?.sources.find((row) => row.isHub)?.id ?? null) : null;
+    },
+    [sources.inspect]
+  );
+  // A file named in a reply's Files line opens its preview (ADR 0078 §7).
   const openProjectFile = useMemo(() => {
-    if (!hostFolders || !activeProject || !hubSourceId) return undefined;
+    if (!hostFolders || !conversationProject) return undefined;
+    const project = conversationProject;
     return (relPath: string) => {
-      previewSeqRef.current += 1;
-      setPreviewRequest({
-        projectId: activeProject.id,
-        sourceId: hubSourceId,
-        relPath,
-        changed: true,
-        seq: previewSeqRef.current,
+      void hubSourceIn(project.id).then((sourceId) => {
+        if (!sourceId) return;
+        showFilePreview({
+          projectId: project.id,
+          sourceId,
+          relPath,
+          sourceLabel: project.name,
+          changed: true,
+          inHub: true,
+        });
       });
-      openInspectorAt('project');
     };
-  }, [hostFolders, activeProject, hubSourceId, openInspectorAt]);
+  }, [hostFolders, conversationProject, hubSourceIn, showFilePreview]);
 
   // Recent's From this chat (§3): the thread lifts the chat's changed files out of the runtime.
   const [chatFiles, setChatFiles] = useState<ChatFiles | null>(null);
-  const inspectorChatFiles =
+  const panelChatFiles =
+    centerMode === 'conversation' &&
     chatFiles &&
-    activeProject &&
-    chatFiles.projectId === activeProject.id &&
+    railProject &&
+    chatFiles.projectId === railProject.id &&
     (chatFiles.sessionId === activeThreadId ||
       (chatFiles.sessionId !== null && activeThreadId !== null && sameChat(chatFiles.sessionId, activeThreadId)))
       ? chatFiles.relPaths
       : undefined;
-  // ⌘P (§5): opens the inspector on Project and focuses its name search.
+  // ⌘P (ADR 0084 §8): shows the left panel if it is hidden and focuses its file search.
   const [searchFocus, setSearchFocus] = useState<number | null>(null);
   const searchSeqRef = useRef(0);
 
@@ -283,8 +430,8 @@ export const WorkbenchChatScreen: React.FC = () => {
     activeThreadId && findRunningTurn(runningTurns, activeThreadId, sameChat)
   );
 
-  // Hermes chats newest first: the rail's Hermes section (ADR 0023), in the shown project
-  // (ADR 0024 §3).
+  // Hermes chats newest first: the left panel's Chats (quiet start phase 6), in the shown
+  // project (ADR 0024 §3).
   const railHermesChats = useMemo(
     () =>
       threads
@@ -297,10 +444,9 @@ export const WorkbenchChatScreen: React.FC = () => {
     () => channels.filter((c) => (c.projectId ?? null) === activeProjectId),
     [channels, activeProjectId]
   );
-  const projectCounts = useMemo(() => countByProject(threads), [threads]);
 
-  // Direct messages: personalities with a DM, most recently active first. The built-in
-  // agent has chats, not a DM, so it is never listed here (ADR 0023).
+  // Personalities with a DM, most recently active first, for ⌘[ / ⌘] after the chats and
+  // channels. The built-in agent has chats, not a DM, so it is never among them (ADR 0023).
   const personalities = useMemo(() => {
     const lastActive = (slug: string) => {
       const at = threads.find((t) => t.kind === 'dm' && t.agentSlug === slug)?.updatedAt;
@@ -327,15 +473,6 @@ export const WorkbenchChatScreen: React.FC = () => {
     () => mentions.filter((m) => m.agentSlug === activeAgentSlug),
     [mentions, activeAgentSlug]
   );
-  const dmFolders = useMemo(() => {
-    const folders: Record<string, string | null> = {};
-    for (const thread of threads) {
-      if (thread.kind !== 'dm' || !thread.agentSlug) continue;
-      folders[thread.agentSlug] =
-        projects.projects.find((p) => p.id === thread.projectId)?.name ?? null;
-    }
-    return folders;
-  }, [threads, projects.projects]);
 
   const { adoptResolvedId } = ids;
   const { renameThread } = lists;
@@ -345,14 +482,16 @@ export const WorkbenchChatScreen: React.FC = () => {
   );
 
   // Opening a conversation from anywhere (All chats, Mentions, a branch) brings the rail to
-  // its project. DMs belong to no project, so the rail stays where it was.
+  // its project. An agent's thread, or a side chat of one, brings it to the thread's scope (quiet
+  // start decision 9); a thread listed without a scope (a snapshot from before) leaves the rail
+  // where it was.
   const followProjectId =
-    centerMode === 'conversation' && activeThreadId && activeKind !== 'dm'
+    centerMode === 'conversation' && activeThreadId
       ? activeChannel
         ? (activeChannel.projectId ?? null)
-        : activeThread && activeThread.projectId !== undefined
-          ? activeThread.projectId
-          : undefined
+        : activeKind === 'dm' || activeAgentThreadScope !== undefined
+          ? activeAgentThreadScope
+          : activeThread?.projectId
       : undefined;
   // It also follows back when a projects list resets the rail to main's active project.
   const { followProject } = projects;
@@ -360,6 +499,20 @@ export const WorkbenchChatScreen: React.FC = () => {
     if (followProjectId === undefined || followProjectId === activeProjectId) return;
     followProject(followProjectId);
   }, [followProjectId, activeProjectId, followProject]);
+
+  // What's open in each scope, for switching back (spec decision 5). A conversation counts in
+  // its own project; an agent's thread and its side chats in the thread's scope.
+  const listedConversation = Boolean(activeThread || activeChannel);
+  useEffect(() => {
+    if (centerMode !== 'conversation') return;
+    if (!activeThreadId) {
+      rememberScopeChat(activeProjectId, null);
+      return;
+    }
+    if (!listedConversation) return;
+    const unscoped = activeKind === 'dm' ? activeProjectId : conversationProjectId;
+    rememberScopeChat(activeAgentThreadScope === undefined ? unscoped : activeAgentThreadScope, activeThreadId);
+  }, [centerMode, activeThreadId, listedConversation, activeKind, activeProjectId, conversationProjectId, activeAgentThreadScope]);
 
   // Lag probe: what the rail and project page are drawn from, logged when it changes.
   useEffect(() => {
@@ -391,7 +544,9 @@ export const WorkbenchChatScreen: React.FC = () => {
       idAliases: ids.idAliases,
       agents,
       standingDmByAgent,
+      projectThreadsByAgent: lists.projectThreadsByAgent,
       orchestratorSlug,
+      projectAgents: lists.projectAgents,
       channels,
       mentions,
       projects: projects.projects,
@@ -403,7 +558,9 @@ export const WorkbenchChatScreen: React.FC = () => {
     ids.idAliases,
     agents,
     standingDmByAgent,
+    lists.projectThreadsByAgent,
     orchestratorSlug,
+    lists.projectAgents,
     channels,
     mentions,
     projects.projects,
@@ -443,11 +600,15 @@ export const WorkbenchChatScreen: React.FC = () => {
   const resolveTaskOrigin = useCallback(
     (sessionId: string | null): TaskOrigin | null => {
       if (!sessionId) return null;
-      for (const agent of agents) {
-        const dmId = standingDmByAgent[agent.slug];
-        if (dmId && sameChat(dmId, sessionId)) {
-          return { label: `${agent.displayName} DM`, open: () => void openDm(agent.slug) };
-        }
+      const agentThread = agentThreadFor(
+        { standingDmByAgent, projectThreadsByAgent: lists.projectThreadsByAgent },
+        sessionId,
+        sameChat
+      );
+      const agent = agentThread && agents.find((a) => a.slug === agentThread.agentSlug);
+      if (agentThread && agent) {
+        const scope = agentThread.scope;
+        return { label: `${agent.displayName} DM`, open: () => void openDm(agent.slug, scope) };
       }
       const channel = channels.find((c) => sameChat(c.sessionId, sessionId));
       if (channel) return { label: `#${channel.slug}`, open: () => void openChannel(channel) };
@@ -457,21 +618,76 @@ export const WorkbenchChatScreen: React.FC = () => {
       }
       return null;
     },
-    [agents, standingDmByAgent, sameChat, openDm, channels, openChannel, threads, openThread]
+    [agents, standingDmByAgent, lists.projectThreadsByAgent, sameChat, openDm, channels, openChannel, threads, openThread]
   );
+
+  // Search and Go to (ADR 0084 §8): the left header's search button and ⌘K.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const openAllChats = useCallback(
+    (filter?: 'hermes') => {
+      // "All chats in X…" opens on the rail's project; Go to's All chats on everything.
+      setAllChatsOpen((prev) =>
+        filter && projects.projects.length > 0
+          ? { key: prev.key + 1, kind: 'all', project: activeProjectId ?? 'none' }
+          : { key: prev.key + 1, kind: filter ?? 'all' }
+      );
+      setCenterMode('all-chats');
+    },
+    [projects.projects.length, activeProjectId]
+  );
+  const goTo = useCallback(
+    (page: GoToPage) => {
+      if (page === 'all-chats') openAllChats();
+      else if (page === 'mentions') openMentions();
+      else openTasks();
+    },
+    [openAllChats, openMentions, openTasks]
+  );
+  // A file from another scope opens once the scope has switched, in the right panel (quiet start
+  // decision 11).
+  const [fileToOpen, setFileToOpen] = useState<
+    { projectId: string; file: HermesProjectFileSearchMatch } | null
+  >(null);
+  const openFoundFile = useCallback(
+    (projectId: string, file: HermesProjectFileSearchMatch) => {
+      if (projectId !== activeProjectId || centerMode !== 'conversation') switchScope(projectId);
+      setFileToOpen({ projectId, file });
+    },
+    [activeProjectId, centerMode, switchScope]
+  );
+  useEffect(() => {
+    if (!fileToOpen || railProject?.id !== fileToOpen.projectId) return;
+    const project = railProject;
+    const { file } = fileToOpen;
+    setFileToOpen(null);
+    void hubSourceIn(project.id).then((hub) => {
+      const inHub = file.sourceId === hub;
+      showFilePreview({
+        projectId: project.id,
+        sourceId: file.sourceId,
+        relPath: file.relPath,
+        sourceLabel: inHub ? project.name : file.sourceId,
+        changed: false,
+        inHub,
+      });
+    });
+  }, [fileToOpen, railProject, hubSourceIn, showFilePreview]);
 
   // ⌘N / ⌘[ / ⌘] from the keyboard or menu bar (useAppShortcuts).
   useAppCommand((command) => {
+    if (command === 'search') {
+      setSearchOpen((open) => !open);
+      return;
+    }
     if (command === 'toggle-inspector') {
       inspectorToggle?.toggle();
       return;
     }
     if (command === 'find-file') {
-      // The board has no inspector; a request left waiting would grab focus on a later open.
-      if (!inspectorAvailable) return;
+      // Home has no Files; a request left waiting would grab focus on a later open.
+      if (!railProject || !hostFolders) return;
       searchSeqRef.current += 1;
       setSearchFocus(searchSeqRef.current);
-      openInspectorAt('project');
       return;
     }
     if (command === 'new-chat') {
@@ -483,7 +699,17 @@ export const WorkbenchChatScreen: React.FC = () => {
       hermesChats: railHermesChats,
       channels: railChannels,
       personalities,
-      standingDmByAgent,
+      // Each agent's thread in the scope shown (quiet start decision 9).
+      standingDmByAgent: Object.fromEntries(
+        personalities.map((a) => [
+          a.slug,
+          agentThreadId(
+            { standingDmByAgent, projectThreadsByAgent: lists.projectThreadsByAgent },
+            a.slug,
+            activeProjectId
+          ),
+        ])
+      ),
     });
     if (order.length === 0) return;
     const at = activeThreadId ? order.findIndex((id) => sameChat(id, activeThreadId)) : -1;
@@ -506,13 +732,31 @@ export const WorkbenchChatScreen: React.FC = () => {
   useEffect(() => {
     if (!projectOpen) return;
     clearProjectOpenRequest(projectOpen.seq);
-    void projects.refreshProjects().then(() => showProject(projectOpen.projectId));
-    setCenterMode('project');
-  }, [projectOpen, projects, showProject]);
+    void projects.refreshProjects().then(() => switchScope(projectOpen.projectId));
+  }, [projectOpen, projects, switchScope]);
 
   // The desktop panel's ⤢ opens its chat here (ADR 0058 §10).
   useChatOpenRequests((chatId) => void openThread(resolveOpenRequest(chatId, activeThreadId, sameChat)));
   useChatSendRequests({ newChat: (projectId, text) => nav.startChatHere(text, projectId), sendIn: nav.sendInChat });
+
+  const scope = useMemo<ScopeState>(
+    () => ({
+      projects: projects.projects,
+      projectId: activeProjectId,
+      connecting: projects.connecting,
+      switchTo: switchScope,
+      onNewProject: projects.newProject.pick,
+      onNewEmptyProject: projects.emptyProject.show,
+    }),
+    [
+      projects.projects,
+      activeProjectId,
+      projects.connecting,
+      switchScope,
+      projects.newProject.pick,
+      projects.emptyProject.show,
+    ]
+  );
 
   const mentionsPaneActions = {
     onOpenInRoom: (m: Parameters<typeof nav.openMentionInRoom>[0]): void =>
@@ -521,54 +765,137 @@ export const WorkbenchChatScreen: React.FC = () => {
     onAskAgain: (m: Parameters<typeof nav.askMentionAgain>[0]): void => void nav.askMentionAgain(m),
   };
 
+  // A project's panel: Chats, Files, Folders and the model footer (ADR 0084 §2).
+  const projectPanel = railProject
+    ? {
+        body: (
+          <ProjectPanel
+            project={railProject}
+            inspect={sources.inspect?.projectId === railProject.id ? sources.inspect : null}
+            connecting={projects.connecting}
+            rpcAvailable={projects.rpcAvailable}
+            chats={{
+              chats: railHermesChats,
+              activeThreadId: centerMode === 'conversation' ? activeThreadId : null,
+              sameChat,
+              loading: lists.loadingThreads,
+              onOpenThread: (id) => void openThread(id),
+              onNewChat: () => void newHermesChat(),
+              onOpenAllChats: () => openAllChats('hermes'),
+            }}
+            onChangeFolder={sources.changeFolder}
+            onRevealHub={sources.revealHub}
+            onRevealSource={sources.revealSource}
+            onRefreshIndex={sources.refreshIndex}
+            onAddFolder={sources.addFolder.show}
+            onRemoveSource={sources.removeSource}
+            onProjectRemoved={(result) => projects.applyProjectsResult(result, true)}
+            onCheckFile={() => void writingCheck.pickFile(railProject.id)}
+            // Add to chat names a path in the open chat's own folder.
+            onAddToChat={
+              composerShown && conversationProject?.id === railProject.id ? addFileToChat : undefined
+            }
+            onPreview={showFilePreview}
+            chatFiles={panelChatFiles}
+            searchFocusRequest={searchFocus}
+            onSearchFocusSeen={() => setSearchFocus(null)}
+          />
+        ),
+        foot: (
+          <div className="wb-pp-foot">
+            <ProjectInferenceSection
+              key={railProject.id}
+              project={railProject}
+              connecting={projects.connecting}
+              patchInference={projects.patchInference}
+            />
+          </div>
+        ),
+      }
+    : null;
+
+  // What the open details show, looked up now; details whose subject has gone (a deleted
+  // channel, a closed check) go back to the list.
+  const shownDetails = ((): ShownDetails | null => {
+    const details = panelDetails.details;
+    if (!details) return null;
+    if (details.kind === 'channel') {
+      const channel = channels.find((c) => c.id === details.channelId);
+      if (!channel) return null;
+      return { kind: 'channel', channel, waiting: waiting.byRow.get(rowKey({ type: 'channel', id: channel.id })) ?? [] };
+    }
+    if (details.kind === 'agent') {
+      const agent = agents.find((a) => a.slug === details.slug);
+      if (!agent) return null;
+      return {
+        kind: 'agent',
+        agent,
+        scopes: agentScopeNames({ agent, agents, membership: lists.projectAgents, projects: projects.projects }),
+        // The main agent has chats rather than a thread, so Message starts one in this scope; other agents
+        // open their thread for this scope (decision 9).
+        onMessage: () => void (agent.builtIn ? newHermesChat() : openAgentThread(agent.slug)),
+        onRemove:
+          activeProjectId && !agent.builtIn
+            ? () => {
+                removeAgentFromProject(agent);
+                panelDetails.back();
+              }
+            : undefined,
+        scopeName: railProject?.name ?? 'Home',
+      };
+    }
+    if (details.kind === 'check') {
+      return writingCheck.check ? { kind: 'check', check: writingCheck.check } : null;
+    }
+    const { file } = details;
+    return {
+      kind: 'file',
+      preview: {
+        target: file,
+        onAddToChat:
+          composerShown && file.inHub && file.projectId === conversationProject?.id
+            ? (relPath: string) => {
+                noteOpenedFile(file.projectId, file.sourceId, relPath);
+                addFileToChat(relPath);
+              }
+            : undefined,
+      },
+    };
+  })();
+  if (panelDetails.details && !shownDetails) panelDetails.drop();
+
   return (
+    <ScopeProvider value={scope}>
+    <WaitingProvider value={waiting}>
     <InspectorToggleProvider value={inspectorToggle}>
     <div className="relative flex h-full min-h-0 w-full">
-      <ChatRail
-        projects={projects.projects}
-        activeProjectId={activeProjectId}
-        connecting={projects.connecting}
-        onSelectProject={(id) => goToProject(id)}
-        onClearProject={() => goToProject(null)}
-        onNewProject={projects.newProject.pick}
-        onOpenProjectPage={() => goToProject(activeProjectId)}
-        projectCounts={projectCounts}
-        dmFolders={dmFolders}
-        onCreateEmptyProject={projects.emptyProject.show}
-        centerMode={centerMode}
-        activeTaskId={activeTaskId}
-        onOpenTask={openTask}
-        onOpenTasks={openTasks}
-        mentionsUnseen={lists.mentionsUnseen}
-        onOpenMentions={openMentions}
-        onOpenAllChats={(filter) => {
-          // "All chats in X…" opens on the rail's project; the plain row on everything.
-          setAllChatsOpen((prev) =>
-            filter && projects.projects.length > 0
-              ? { key: prev.key + 1, kind: 'all', project: activeProjectId ?? 'none' }
-              : { key: prev.key + 1, kind: filter ?? 'all' }
-          );
-          setCenterMode('all-chats');
-        }}
-        agents={agents}
-        activeThreadId={activeThreadId}
-        sameChat={sameChat}
-        loadingThreads={lists.loadingThreads}
-        hermesChats={railHermesChats}
-        onOpenThread={(id) => void openThread(id)}
-        onNewHermesChat={() => void newHermesChat()}
-        channels={railChannels}
-        onOpenChannel={(channel) => void openChannel(channel)}
-        onNewChannel={rooms.create.show}
-        personalities={personalities}
-        standingDmByAgent={standingDmByAgent}
-        onOpenDm={(slug) => void openDm(slug)}
-        onMessageAgent={() => agentSheets.roster.show('message')}
-        onNewAgent={agentSheets.newAgent}
-        onOpenRoster={() => agentSheets.roster.show('roster')}
-        error={projects.projectError ?? lists.threadError}
-      />
-
+      <LeftPanel
+        closeKey={[centerMode, activeThreadId, activeTaskId, activeProjectId].join('|')}
+        scope={<ScopeHeader />}
+        warning={sourceWarnings.top?.text ?? null}
+        showRequest={searchFocus}
+        onSearch={() => setSearchOpen(true)}
+        renderRail={(head) => (
+          <ChatRail
+            head={head}
+            projects={projects.projects}
+            activeProjectId={activeProjectId}
+            centerMode={centerMode}
+            activeTaskId={activeTaskId}
+            onOpenTask={openTask}
+            onOpenAllChats={openAllChats}
+            agents={agents}
+            activeThreadId={activeThreadId}
+            sameChat={sameChat}
+            loadingThreads={lists.loadingThreads}
+            hermesChats={railHermesChats}
+            onOpenThread={(id) => void openThread(id)}
+            onNewHermesChat={() => void newHermesChat()}
+            error={projects.projectError ?? lists.threadError}
+            projectPanel={projectPanel}
+          />
+        )}
+      >
       <main className="wb-center">
         {centerMode === 'mentions' ? (
           <div className="wb-recent-pane">
@@ -646,23 +973,6 @@ export const WorkbenchChatScreen: React.FC = () => {
             }}
             boardTaskId={boardTaskId}
           />
-        ) : centerMode === 'project' ? (
-          <ProjectPane
-            project={railProject}
-            threads={threads}
-            channels={channels}
-            agents={agents}
-            sameChat={sameChat}
-            onOpenThread={(id) => void openThread(id)}
-            onOpenChannel={(channel) => void openChannel(channel)}
-            onStartChat={(text) => void nav.startChatHere(text)}
-            onNewChannel={rooms.create.show}
-            onRevealInFinder={
-              railProject
-                ? () => void window.electronAPI.projects.reveal({ projectId: railProject.id })
-                : undefined
-            }
-          />
         ) : centerMode === 'all-chats' ? (
           <AllChatsPane
             key={allChatsOpen.key}
@@ -670,6 +980,7 @@ export const WorkbenchChatScreen: React.FC = () => {
             agents={agents}
             channels={channels}
             projects={projects.projects}
+            scopeOf={scopeOf}
             initialKind={allChatsOpen.kind}
             initialProject={allChatsOpen.project ?? null}
             sameChat={sameChat}
@@ -691,23 +1002,25 @@ export const WorkbenchChatScreen: React.FC = () => {
               threadTitle={
                 isChannel
                   ? `#${activeChannel?.slug ?? activeThread?.channelSlug ?? 'channel'}`
-                  : activeKind === 'hermes' || activeKind === 'side'
-                    ? activeThread?.title || 'New chat'
-                    : activeAgent?.displayName || activeThread?.title || builtinAgentName(agents)
+                  : activeThread
+                    ? // The kind and agent as this screen reads them, for a row listed without them.
+                      conversationTitle({ ...activeThread, kind: activeKind, agentSlug: activeAgentSlug }, agents)
+                    : activeKind === 'dm'
+                      ? activeAgent?.displayName || builtinAgentName(agents)
+                      : 'New chat'
               }
               agent={isChannel ? null : activeAgent}
               kind={activeKind}
               channel={activeChannel}
               agents={agents}
+              projectAgents={lists.projectAgents}
               activeProject={conversationProject}
               projects={projects.projects}
               patchInference={projects.patchInference}
               activeProjectId={conversationProjectId}
               onMoveProject={activeThreadId ? () => projects.move.open([activeThreadId]) : undefined}
+              agentScope={activeKind === 'dm' ? activeAgentScope : null}
               moveDisabledReason={activeRunning ? MOVE_RUNNING_REASON : null}
-              onOpenProject={
-                activeKind === 'dm' ? undefined : () => goToProject(conversationProjectId)
-              }
               projectMarks={projects.projectMarks}
               connecting={projects.connecting}
               rpcAvailable={projects.rpcAvailable}
@@ -724,7 +1037,13 @@ export const WorkbenchChatScreen: React.FC = () => {
               startedAt={activeThread?.createdAt ?? null}
               source={activeThread?.source ?? null}
               onNewChat={() => void newHermesChat()}
-              onOpenAgentDm={() => void openDm(activeAgentSlug)}
+              onOpenAgentDm={() =>
+                // A side chat's button opens the thread it came from, even when the agent has
+                // since left that project.
+                void (activeAgentThreadScope === undefined
+                  ? openAgentThread(activeAgentSlug)
+                  : openDmIn(activeAgentSlug, activeAgentThreadScope))
+              }
               onOpenTask={openTask}
               onBranch={(request) => void nav.branch(request, activeAgentSlug)}
               branchedFrom={nav.branchedFrom}
@@ -748,9 +1067,9 @@ export const WorkbenchChatScreen: React.FC = () => {
               onApplySoulDraft={applySoulDraft}
               onReviewSoulDraft={agentSheets.soul.open}
               onShareToCircle={circles.length ? setShareDraft : undefined}
-              onCheckReply={requestCheck}
+              onCheckReply={writingCheck.request}
               onCheckProjectFile={(projectId, relativePath) =>
-                void checkFile(projectId, relativePath)
+                void writingCheck.checkFile(projectId, relativePath)
               }
               onOpenProjectFile={openProjectFile}
               composerInsert={composerInsert}
@@ -759,6 +1078,7 @@ export const WorkbenchChatScreen: React.FC = () => {
           </HermesChatRuntimeProvider>
         )}
       </main>
+      </LeftPanel>
 
       {/* The board needs the inspector's width for its columns. */}
       {inspector.open && inspector.overlay ? (
@@ -768,66 +1088,62 @@ export const WorkbenchChatScreen: React.FC = () => {
         <RightInspector
           overlay={inspector.overlay}
           onClose={() => inspector.setOpen(false)}
-          tabRequest={inspector.tabRequest}
-          centerMode={centerMode}
-          kind={activeKind}
-          activeChannel={activeChannel}
-          activeAgent={activeAgent}
+          details={shownDetails}
+          onBack={panelDetails.back}
+          whosHere={
+            <WhosHere
+              agents={agents}
+              channels={channels}
+              threads={threads}
+              standingDmByAgent={standingDmByAgent}
+              projectThreadsByAgent={lists.projectThreadsByAgent}
+              projectId={activeProjectId}
+              scopeName={railProject?.name ?? 'Home'}
+              activeThreadId={centerMode === 'conversation' ? activeThreadId : null}
+              sameChat={sameChat}
+              onOpenAgent={(slug) => void openAgentThread(slug)}
+              onOpenMainAgent={() => void newHermesChat()}
+              onOpenChannel={(channel) => void openChannel(channel)}
+              onOpenThread={(id) => void openThread(id)}
+              onNewChannel={rooms.create.show}
+              onNewAgent={agentSheets.newAgent}
+              onOpenRoster={() => agentSheets.roster.show('roster')}
+              membership={lists.projectAgents}
+              projects={projects.projects}
+              onAddAgent={addAgentToProject}
+              onShowDetails={panelDetails.open}
+            />
+          }
           agents={agents}
-          threadId={activeThreadId}
-          chatStartedAt={activeThread?.createdAt ?? null}
-          projectTab={{
-            project: activeProject,
-            inspect: sources.inspect,
-            connecting: projects.connecting,
-            rpcAvailable: projects.rpcAvailable,
-            onChangeFolder: sources.changeFolder,
-            onChooseFolder: projects.newProject.pick,
-            onRevealHub: sources.revealHub,
-            onRevealSource: sources.revealSource,
-            onRefreshIndex: sources.refreshIndex,
-            onAddFolder: sources.addFolder.show,
-            onRemoveSource: sources.removeSource,
-            patchInference: projects.patchInference,
-            onProjectRemoved: (result) => projects.applyProjectsResult(result, true),
-            onCheckFile: activeProject
-              ? () => void writingCheck.pickFile(activeProject.id)
-              : undefined,
-            onAddToChat: composerShown ? addFileToChat : undefined,
-            previewRequest,
-            onPreviewRequestSeen: () => setPreviewRequest(null),
-            chatFiles: centerMode === 'conversation' ? inspectorChatFiles : undefined,
-            searchFocusRequest: searchFocus,
-            onSearchFocusSeen: () => setSearchFocus(null),
-          }}
           onAddToChannel={rooms.showAddTo}
           onEditAgent={agentSheets.startEdit}
           onEditSoul={(agent) => agentSheets.soul.open(agent.slug)}
           soulSeq={agentSheets.soul.seq}
           onAddMember={(channelId, slug) => void rooms.changeMember('add', channelId, slug)}
           onRemoveMember={(channelId, slug) => void rooms.changeMember('remove', channelId, slug)}
-          writingCheck={writingCheck.check}
-          onCloseCheck={writingCheck.close}
+          onRenameChannel={rooms.rename.show}
+          onDeleteChannel={rooms.remove.show}
           onShowCheckedReply={writingCheck.showReply}
-          onRecheckFile={(file) => void checkFile(file.projectId, file.relativePath)}
-          projectRole={
-            activeThreadId
-              ? {
-                  label:
-                    activeKind === 'dm'
-                      ? `${activeAgent?.displayName ?? 'This agent'} works in`
-                      : isChannel
-                        ? 'This room lives in'
-                        : 'This chat lives in',
-                  onMove: () => projects.move.open([activeThreadId]),
-                  moveLabel: activeKind === 'dm' ? 'Change…' : 'Move…',
-                  moveDisabledReason: activeRunning ? MOVE_RUNNING_REASON : null,
-                }
-              : { label: 'This chat will start in' }
-          }
+          onRecheckFile={(file) => void writingCheck.checkFile(file.projectId, file.relativePath)}
         />
       ) : null}
 
+      {searchOpen ? (
+        <SearchPalette
+          onClose={() => setSearchOpen(false)}
+          threads={threads}
+          agents={agents}
+          projects={projects.projects}
+          scopeOf={scopeOf}
+          currentProjectId={activeProjectId}
+          mentionsUnseen={lists.mentionsUnseen}
+          searchFiles={hostFolders}
+          onOpenConversation={(id) => void openThread(id)}
+          onOpenAgent={(slug) => void openAgentThread(slug)}
+          onOpenFile={openFoundFile}
+          onGoTo={goTo}
+        />
+      ) : null}
       <AgentRosterSheet
         open={agentSheets.roster.open && !agentSheets.create.open && !rooms.create.open}
         mode={agentSheets.roster.mode}
@@ -892,7 +1208,7 @@ export const WorkbenchChatScreen: React.FC = () => {
         channel={rooms.remove.channel}
         projectName={
           projects.projects.find((p) => p.id === rooms.remove.channel?.projectId)?.name ??
-          'No project'
+          'Home'
         }
         busy={rooms.remove.busy}
         error={rooms.remove.error}
@@ -984,7 +1300,7 @@ export const WorkbenchChatScreen: React.FC = () => {
         open={sources.addFolder.open}
         busy={sources.addFolder.busy}
         error={sources.addFolder.error}
-        projectName={activeProject?.name ?? 'this project'}
+        projectName={railProject?.name ?? 'this project'}
         managed={sources.addFolder.managed}
         command={sources.addFolder.command}
         onCancel={sources.addFolder.cancel}
@@ -1000,10 +1316,15 @@ export const WorkbenchChatScreen: React.FC = () => {
         steps={projects.newProject.steps}
         codingBusy={projects.newProject.codingBusy}
         codingError={projects.newProject.codingError}
+        waiting={projects.newProject.waiting}
+        resumed={projects.newProject.resumed}
         onCreate={projects.newProject.create}
         onCancel={projects.newProject.cancel}
+        onGiveUp={projects.newProject.giveUp}
       />
     </div>
     </InspectorToggleProvider>
+    </WaitingProvider>
+    </ScopeProvider>
   );
 };

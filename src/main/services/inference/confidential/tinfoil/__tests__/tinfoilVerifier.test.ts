@@ -12,9 +12,9 @@ describe('recorded Tinfoil router document', () => {
     const nonce = fromHex(readFileSync(path.join(fixtures, 'router-attestation-nonce.txt'), 'utf8').trim());
     const when = new Date(readFileSync(path.join(fixtures, 'recorded-at.txt'), 'utf8').trim());
     const verifier = await Verifier.create();
-    const v = await verifier.verifyV3At(doc, nonce, 'tinfoilsh/confidential-model-router', when);
-    expect(v.tlsPublicKeyFP).toBe('e5db636af31d94d74871ab63d5e62ac2d34beab02032629dac2685149b7d99d7');
-    expect(v.codeTag).toBe('v0.0.176');
-    expect(v.freshnessExpiresAt?.toISOString()).toBe('2026-11-19T22:58:15.000Z');
+    const v = await verifier.verifyV3At(doc, nonce, { repo: 'tinfoilsh/confidential-model-router' }, when);
+    expect(v.verifiedFacts?.tlsPublicKeyFP).toBe('e5db636af31d94d74871ab63d5e62ac2d34beab02032629dac2685149b7d99d7');
+    expect(v.verifiedFacts?.codeTag).toBe('v0.0.176');
+    expect(v.verifiedFacts?.freshnessExpiresAt?.toISOString()).toBe('2026-11-19T22:58:15.000Z');
   });
 });

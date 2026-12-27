@@ -112,7 +112,8 @@ async function planTarget(deps: OnceDeps, resolved: ResolvedSessionInference): P
   return {
     url: endpointPath(connection.endpointUrl, 'chat/completions'),
     headers,
-    model: connection.modelId,
+    // The app's first entry can name another model of its account; the connection holds the account's own.
+    model: resolved.modelId,
     slot: resolved.slot,
   };
 }

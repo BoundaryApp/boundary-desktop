@@ -24,10 +24,23 @@ export interface PredictedWrite {
 }
 
 export type LastingReason =
-  'unreadable' | 'network-volume' | 'over-copy-cap' | 'restore-full' | 'startup-item' | 'other-user' | 'denied-path';
+  | 'unreadable'
+  | 'network-volume'
+  | 'over-copy-cap'
+  | 'restore-full'
+  | 'startup-item'
+  | 'other-user'
+  | 'blocked-program'
+  | 'denied-path';
 
 export type Prediction =
-  { kind: 'read' } | { kind: 'change'; writes: PredictedWrite[] } | { kind: 'lasting'; reason: LastingReason };
+  | { kind: 'read' }
+  | { kind: 'change'; writes: PredictedWrite[] }
+  /**
+   * `program` names the program for `other-user` and `blocked-program`; `writes` lists every
+   * predicted write for `startup-item`, so the card can name them.
+   */
+  | { kind: 'lasting'; reason: LastingReason; program?: string; writes?: PredictedWrite[] };
 
 export interface PredictFs {
   /** Rejects when the path doesn't exist. */
@@ -47,7 +60,10 @@ export interface PredictContext {
 
 /** Thrown inside the predictor to stop with a lasting change. */
 class Lasting extends Error {
-  constructor(readonly reason: LastingReason) {
+  constructor(
+    readonly reason: LastingReason,
+    readonly program?: string
+  ) {
     super(reason);
   }
 }
@@ -124,6 +140,23 @@ const MODELLED_WRITERS = new Set(['cp', 'mv', 'rm', 'rmdir', 'touch', 'mkdir', '
 const VERSION_FLAGS = new Set(['--version', '-v', '-V', '--help', '-h']);
 const WRAPPERS = new Set(['time']);
 const OTHER_USER = new Set(['sudo', 'su', 'doas']);
+/**
+ * Programs the profile denies or that act through system services rather than files. They get a
+ * card that hands the command back to the person (phase 3); running them is a later phase.
+ */
+const BLOCKED_PROGRAMS = new Set([
+  'osascript',
+  'osacompile',
+  'shortcuts',
+  'automator',
+  'security',
+  'launchctl',
+  'tccutil',
+  'diskutil',
+  'tmutil',
+]);
+/** `defaults` verbs that write preferences through `cfprefsd`, which the profile denies. */
+const DEFAULTS_WRITES = new Set(['write', 'delete', 'import', 'rename']);
 /** Device nodes aren't files to keep or undo; the profile allows the few a shell needs. */
 const IGNORED_TARGETS = { has: (abs: string): boolean => abs.startsWith('/dev/') };
 
@@ -164,7 +197,7 @@ const SHELL_KEYWORDS = new Set([
   '!',
 ]);
 
-function startupPaths(home: string): { literal: string[]; trees: string[] } {
+export function startupWritePaths(home: string): { literal: string[]; trees: string[] } {
   return {
     literal: SHELL_STARTUP_FILES.map((name) => path.join(home, name)),
     trees: [
@@ -326,7 +359,13 @@ class Predictor {
     if (words[0].startsWith('-') || SHELL_KEYWORDS.has(words[0])) throw UNREADABLE();
     const program = path.basename(words[0]);
     const args = words.slice(1);
-    if (OTHER_USER.has(program)) throw new Lasting('other-user');
+    if (OTHER_USER.has(program)) throw new Lasting('other-user', program);
+    if (BLOCKED_PROGRAMS.has(program)) throw new Lasting('blocked-program', program);
+    if (program === 'defaults') {
+      // `-currentHost` comes before the verb: skip it so the write is seen.
+      const verb = args[0] === '-currentHost' ? args[1] : args[0];
+      if (DEFAULTS_WRITES.has(verb ?? '')) throw new Lasting('blocked-program', `defaults ${verb}`);
+    }
     if (MODELLED_WRITERS.has(program)) this.sawWriter = true;
     switch (program) {
       case 'cd':
@@ -584,7 +623,7 @@ export function protectedPathReason(
   ctx: { home: string; denyPaths: readonly string[] }
 ): 'denied-path' | 'startup-item' | null {
   if (ctx.denyPaths.some((deny) => within(p, deny) || (tree && within(deny, p)))) return 'denied-path';
-  const startup = startupPaths(ctx.home);
+  const startup = startupWritePaths(ctx.home);
   if (
     startup.literal.some((file) => fold(p) === fold(file) || (tree && within(file, p))) ||
     startup.trees.some((root) => within(p, root) || (tree && within(root, p)))
@@ -632,10 +671,15 @@ export async function predictWrites(command: string, ctx: PredictContext): Promi
     if (predictor.writes.length === 0) return { kind: 'read' };
     // Typed paths are checked lexically too, so `~/.zshrc` is caught even when it is a link.
     const reason = await classify(predictor.writes, ctx, ctx.fs);
+    if (reason === 'startup-item') return { kind: 'lasting', reason, writes: predictor.writes };
     if (reason) return { kind: 'lasting', reason };
     return { kind: 'change', writes: predictor.writes };
   } catch (error) {
-    if (error instanceof Lasting) return { kind: 'lasting', reason: error.reason };
+    if (error instanceof Lasting) {
+      return error.program === undefined
+        ? { kind: 'lasting', reason: error.reason }
+        : { kind: 'lasting', reason: error.reason, program: error.program };
+    }
     throw error;
   }
 }

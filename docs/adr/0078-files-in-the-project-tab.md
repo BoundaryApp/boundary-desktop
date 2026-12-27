@@ -3,6 +3,7 @@
 - Date: 2026-12-08
 - Status: Accepted
 - Amends: [0013](0013-project-sources-inspector.md) §3, [0014](0014-tabbed-inspector.md) §1, §2, §4, [0069](0069-inspector-closed-by-default.md) §6
+- Amended by: [0084](0084-quiet-start-chat-screen.md) (§4–7: Folders is its own section, files and previews move to the side panels)
 - Related: [0024](0024-chats-belong-to-projects.md), [0028](0028-coding-folders.md), [0073](0073-folders-on-a-remote-stack.md)
 - Mock: [`docs/project-tab-ux-study/01-files-in-project-tab.html`](../project-tab-ux-study/01-files-in-project-tab.html)
 - Spec: [`docs/project-tab-ux-study/spec.md`](../project-tab-ux-study/spec.md)

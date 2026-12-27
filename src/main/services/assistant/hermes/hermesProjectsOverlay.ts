@@ -20,6 +20,10 @@ import {
 import { stackDataMaskTargets } from '../coding/codingGrantRules';
 import { hasStackCapability } from '../../stackHost/capabilities';
 import { errorText } from '../../../../shared/utils/errorText';
+import {
+  ensureIntegrationKeysDir,
+  INTEGRATION_KEYS_CONTAINER_DIR,
+} from '../../integrationKeys/integrationKeysFile';
 
 const HERMES_PROJECTS_OVERLAY_FILENAME = 'docker-compose.projects.yml';
 
@@ -182,12 +186,15 @@ function stackDataMaskLines(
  * service, each with an empty read-only file over its top-level `.env` files (§6). Every
  * service that shows a stack checkout through any of these binds gets an empty read-only
  * folder over that checkout's `data/` (§6).
+ *
+ * `keysDir` is the integration keys folder (ADR 0082 §4), bound read-only on the worker only.
  */
 export function buildHermesProjectsOverlayYaml(
   projects: readonly HermesProjectRecord[],
   extraRoots: readonly string[] = [],
   coding: CodingMounts | null = null,
-  masks: StackDataMasks | null = null
+  masks: StackDataMasks | null = null,
+  keysDir: string | null = null
 ): string {
   const hostFolders = projects.filter((p) => p.kind === 'host-folder');
   const projectBinds = hostFolders.map((p) => bind(p.hostPath, p.containerPath));
@@ -225,6 +232,7 @@ export function buildHermesProjectsOverlayYaml(
     service('hermes-worker', [
       ...bindLines([...projectBinds, ...extraBinds, ...rootBinds, ...workerShadowBinds]),
       ...workerMasks,
+      ...(keysDir ? [yamlQuote(`${keysDir}:${INTEGRATION_KEYS_CONTAINER_DIR}:ro`)] : []),
     ]) +
     service('hermes-webui', [...bindLines(projectBinds), ...projectMasks]) +
     service('opencode', [...bindLines(codingBinds), ...codingMasks]);
@@ -307,7 +315,7 @@ export async function writeHermesProjectsOverlay(
   if (masks.dataDirs.length > 0) {
     ensureStackDataMaskSource(masks.source);
   }
-  const yaml = buildHermesProjectsOverlayYaml(projects, extras, coding, masks);
+  const yaml = buildHermesProjectsOverlayYaml(projects, extras, coding, masks, ensureIntegrationKeysDir());
   fs.writeFileSync(overlayPath, yaml, 'utf8');
   return overlayPath;
 }

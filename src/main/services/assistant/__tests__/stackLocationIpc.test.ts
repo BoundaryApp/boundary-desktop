@@ -6,6 +6,17 @@ const h = vi.hoisted(() => ({
   resultChannels: new Set<string>(),
   order: [] as string[],
   publicKey: vi.fn(),
+  runs: {
+    job: vi.fn(() => null as unknown),
+    onJob: vi.fn(),
+    start: vi.fn(),
+    stop: vi.fn(),
+    giveUp: vi.fn(),
+    retry: vi.fn(),
+    clearFinished: vi.fn(),
+    installRunning: vi.fn(() => false),
+  },
+  broadcast: vi.fn(),
 }));
 
 vi.mock('electron', () => ({ dialog: { showOpenDialog: h.showOpenDialog }, BrowserWindow: { getAllWindows: (): unknown[] => [] } }));
@@ -19,7 +30,7 @@ vi.mock('../../../ipc', () => {
     },
   };
 });
-vi.mock('../../windows', () => ({ broadcast: vi.fn() }));
+vi.mock('../../windows', () => ({ broadcast: h.broadcast }));
 vi.mock('../AssistantStackService', () => ({
   ensureAssistantStackRunning: vi.fn(),
   getAssistantStackLifecycle: () => ({ phase: 'ready' }),
@@ -30,13 +41,7 @@ vi.mock('../../stackHost/stackLocationCheck', () => ({
   checkStackLocation: vi.fn(async () => (h.order.push('check'), { kind: 'ready' })),
   getStackLocationState: vi.fn(),
 }));
-vi.mock('../../stackHost/stackInstallJob', () => ({
-  clearFinishedStackInstallJob: vi.fn(() => void h.order.push('clear')),
-  getStackInstallJob: vi.fn(),
-  setStackInstallJobListener: vi.fn(),
-  startStackInstall: vi.fn(),
-  stopStackInstall: vi.fn(),
-}));
+vi.mock('../../stackHost/stackInstallRuns', () => ({ getStackInstallRuns: () => h.runs }));
 
 vi.mock('../../stackHost/link/stackLinkKey', async () => {
   const { StackLinkKeyError } = await import('../../stackHost/link/linkErrors');
@@ -54,12 +59,17 @@ describe('stack location IPC', () => {
   beforeEach(() => {
     h.showOpenDialog.mockReset();
     h.order.length = 0;
+    h.broadcast.mockReset();
+    h.runs.clearFinished.mockReset().mockImplementation(() => void h.order.push('clear'));
+    h.runs.onJob.mockReset();
+    h.runs.giveUp.mockReset();
+    h.runs.retry.mockReset();
+    h.runs.start.mockReset();
   });
 
   it('registers the four result channels with handleResult, so a throw resolves to an error', () => {
     registerStackLocationHandlers();
     expect([...h.resultChannels].sort()).toEqual([
-      'stack-location:follow-install',
       'stack-location:link-key',
       'stack-location:start-install',
       'stack-location:switch',
@@ -70,6 +80,33 @@ describe('stack location IPC', () => {
     registerStackLocationHandlers();
     await h.handlers.get('stack-location:check')!({}, { draft: {}, confirmedFingerprint: undefined });
     expect(h.order).toEqual(['clear', 'check']);
+  });
+
+  it('broadcasts the install job from onJob', () => {
+    registerStackLocationHandlers();
+    const listener = h.runs.onJob.mock.calls.at(-1)![0] as (state: unknown) => void;
+    listener({ phase: 'running' });
+    expect(h.broadcast).toHaveBeenCalledWith('stack-location:job', { phase: 'running' });
+  });
+
+  it('routes give-up and retry to the install host, and drops follow and forget', async () => {
+    registerStackLocationHandlers();
+    h.runs.giveUp.mockResolvedValue(true);
+    h.runs.retry.mockResolvedValue(false);
+    expect(await h.handlers.get('stack-location:give-up-install')!({})).toBe(true);
+    expect(await h.handlers.get('stack-location:retry-install')!({})).toBe(false);
+    expect(h.handlers.has('stack-location:follow-install')).toBe(false);
+    expect(h.handlers.has('stack-location:forget-install')).toBe(false);
+  });
+
+  it('starts and stops through the host', async () => {
+    registerStackLocationHandlers();
+    h.runs.start.mockResolvedValue({ success: true });
+    h.runs.stop.mockReturnValue(true);
+    const location = { host: 'h' };
+    await h.handlers.get('stack-location:start-install')!({}, { location, kind: 'install', leaveOutModels: true });
+    expect(h.runs.start).toHaveBeenCalledWith(location, { kind: 'install', leaveOutModels: true });
+    expect(await h.handlers.get('stack-location:stop-install')!({})).toBe(true);
   });
 
   it('returns null when the key picker is cancelled, and the path otherwise', async () => {

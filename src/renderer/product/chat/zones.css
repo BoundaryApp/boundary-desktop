@@ -63,6 +63,65 @@
 .wb-zone-pop {
   width: 440px;
   max-width: calc(100vw - var(--space-8));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+}
+
+/* The popover's tool sections: one compact row per group, opening to its reason. */
+.wb-zone-tools {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.wb-zone-tools-head {
+  margin-bottom: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+  font-weight: var(--weight-medium);
+}
+
+.wb-zone-tool-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-zone-tool summary {
+  display: grid;
+  grid-template-columns: 12px auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  font-size: var(--size-ui);
+  cursor: pointer;
+  list-style: none;
+}
+
+.wb-zone-tool summary::-webkit-details-marker {
+  display: none;
+}
+
+.wb-zone-tool-name {
+  font-weight: var(--weight-medium);
+}
+
+.wb-zone-tool-dest {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-zone-tool[open] .wb-zone-tool-dest {
+  white-space: normal;
+}
+
+.wb-zone-tool > .wb-zone-route-why {
+  margin: 0 0 var(--space-1);
+  padding-left: calc(var(--space-3) + var(--space-2));
+  overflow-wrap: anywhere;
 }
 
 .wb-zone-routes {
@@ -105,6 +164,24 @@
   font-size: var(--size-xs);
 }
 
+.wb-zone-pop-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-3);
+}
+
+/* The help page opens from the composer popover and the inspector, both small positioned boxes,
+   so the backdrop covers the window. */
+.wb-sheet-backdrop.wb-zones-help-backdrop {
+  position: fixed;
+}
+
+.wb-zones-help h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .wb-zone-note {
   margin: var(--space-2) 0 0;
   color: var(--text-muted);
@@ -128,14 +205,66 @@
   border-top: 1px dashed var(--line-strong);
 }
 
-.wb-crossing > span {
+.wb-crossing > span,
+.wb-crossing-button {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-5);
   max-width: 80%;
+  min-width: 0;
 }
 
-/* The inspector's What left this chat: one row per destination. */
+/* One line whatever the turn sent: the rules shrink first, then the text ends in an ellipsis. */
+.wb-crossing-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-crossing-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wb-crossing-button:hover,
+.wb-crossing-button:focus-visible,
+.wb-crossing-button[aria-expanded="true"] {
+  color: var(--text-muted);
+}
+
+.wb-crossing-more {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.wb-crossing-button:hover .wb-crossing-more,
+.wb-crossing-button:focus-visible .wb-crossing-more {
+  color: var(--text);
+}
+
+/* A turn's details: ring, group, count, destination. */
+.wb-crossing-group summary,
+.wb-crossing-group-row {
+  display: grid;
+  grid-template-columns: 12px auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  font-size: var(--size-ui);
+}
+
+.wb-crossing-count {
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* What left this chat, in the boundary ring's popover: one row per destination. */
 .wb-left-list {
   list-style: none;
   margin: 0;

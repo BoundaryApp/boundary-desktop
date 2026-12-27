@@ -41,6 +41,7 @@ import {
   revokeMemberKey,
   type KeyTarget,
 } from '../addons/crmKeys';
+import { ambiguousWorkspaceText } from '../addons/twentyWorkspaceIdentity';
 import { endpointUsable, readShareableAddons, type ShareableAddon } from '../addons/addonShare';
 import { catalogEntryOf } from '../addons/addonCatalog';
 import * as addonKeys from '../addons/memberKeys';
@@ -73,6 +74,9 @@ import { onInstanceAccessChanged } from '../addons/accessChanges';
 import { hostedOwnerLogins } from './hostedOwnerLogins';
 import { instanceUpstream } from './instanceUpstream';
 import { errorName } from '../../../shared/utils/errorText';
+import { hostNoun } from '../../../shared/hostRunLabel';
+
+const THIS_HOST = hostNoun(process.platform === 'darwin');
 
 export { instanceUpstream } from './instanceUpstream';
 
@@ -431,8 +435,13 @@ async function setOwnerLogin(service: string, login: { email: string; password: 
   if (slug === null) throw new Error('That isn’t a hosted workspace.');
   const transport = await ownerLoginTransport(getStackFiles(), isRemoteStackLocation());
   const stack = await requireStackScripts();
-  if (!shareableInstance(service, await twentyInstances(stack))) throw new Error('That workspace isn’t connected on this Mac any more.');
-  await checkOwnerLogin(stack, { slug, owner: login, ...transport });
+  if (!shareableInstance(service, await twentyInstances(stack))) throw new Error(`That workspace isn’t connected on ${THIS_HOST} any more.`);
+  try {
+    await checkOwnerLogin(stack, { slug, owner: login, ...transport });
+  } catch (error) {
+    if (error instanceof CrmKeyError && error.reason === 'ambiguous_workspace') throw new Error(ambiguousWorkspaceText(slug), { cause: error });
+    throw error;
+  }
   await hostedOwnerLogins().save(slug, login);
   persistDebugLog('circles', 'hosted owner sign-in saved', { service });
 }
@@ -447,7 +456,7 @@ async function setAddonOwnerLogin(service: string, login: { email: string; passw
   const stack = await stackScripts();
   if (!stack) throw new addonKeys.MemberKeyError('no_stack');
   const addon = (await shareableAddons(stack)).find((candidate) => candidate.id === named.kind && candidate.memberKeys);
-  if (!addon || !(await ownInstance(stack, named.kind, named.slug))) throw new Error('That isn’t connected on this Mac any more.');
+  if (!addon || !(await ownInstance(stack, named.kind, named.slug))) throw new Error(`That isn’t connected on ${THIS_HOST} any more.`);
   try {
     await addonKeys.checkMemberOwnerLogin(stack, addon, { slug: named.slug, owner: login, ownerField: ownerFieldsOf(named.kind)?.[0] ?? 'email' });
   } catch (error) {
@@ -664,7 +673,7 @@ function refuseMessage(reason: CodingGrantRefuseReason | null): string | null {
       return 'System and Library folders can’t be shared.';
     case 'boundary-data':
     case 'contains-boundary-data':
-      return `That folder holds ${APP_NAME}’s own data, which stays on this Mac.`;
+      return `That folder holds ${APP_NAME}’s own data, which stays on ${THIS_HOST}.`;
   }
 }
 

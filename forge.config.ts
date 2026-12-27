@@ -1,4 +1,4 @@
-import type { ChildProcess } from 'node:child_process';
+import { type ChildProcess, execFileSync } from 'node:child_process';
 import type { ForgeConfig } from '@electron-forge/shared-types';
 import { MakerSquirrel } from '@electron-forge/maker-squirrel';
 import { MakerZIP } from '@electron-forge/maker-zip';
@@ -9,10 +9,10 @@ import { AutoUnpackNativesPlugin } from '@electron-forge/plugin-auto-unpack-nati
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { circlesNetworkExternals, mainExternals } from './build/externals';
+import { squirrelVersion } from './build/squirrelVersion';
 
 /** Project root — forge.config.ts always lives at the workspace root. */
 const projectRoot = process.cwd();
@@ -23,15 +23,15 @@ const projectRoot = process.cwd();
  * packager's file copy so runtime `require()` / `import` can resolve them.
  * @see https://github.com/electron/forge/issues/3738
  */
-const VITE_EXTERNAL_PACKAGE_ROOTS = [
-  ...mainExternals,
-  ...circlesNetworkExternals,
-  // Optional native addons of quickbit-universal and simdle-universal, under Hypercore. The tree
-  // below follows `dependencies` only, so they are named here; without them Hypercore falls back
-  // to JavaScript.
-  'quickbit-native',
-  'simdle-native',
-];
+/**
+ * Optional native addons of quickbit-universal and simdle-universal, under Hypercore. Both are
+ * `optionalDependencies` there, and each wrapper loads its addon in a try/catch with a JavaScript
+ * fallback, so the app runs without them. The tree below follows `dependencies` only, so they are
+ * named as roots, and they are the only roots a build may be missing.
+ */
+const OPTIONAL_NATIVE_ROOTS = ['quickbit-native', 'simdle-native'];
+
+const VITE_EXTERNAL_PACKAGE_ROOTS = [...mainExternals, ...circlesNetworkExternals, ...OPTIONAL_NATIVE_ROOTS];
 
 function readPackageJson(packageName: string, fromDir: string): { dependencies?: Record<string, string> } | null {
   const direct = path.join(fromDir, 'node_modules', ...packageName.split('/'), 'package.json');
@@ -83,6 +83,14 @@ async function copyViteExternalPackages(buildPath: string, platform: string, arc
   const sourceRoot = projectRoot;
   const sourceNodeModules = path.join(sourceRoot, 'node_modules');
   const destNodeModules = path.join(buildPath, 'node_modules');
+  const missingRoots = VITE_EXTERNAL_PACKAGE_ROOTS.filter(
+    (name) => !OPTIONAL_NATIVE_ROOTS.includes(name) && !readPackageJson(name, sourceRoot),
+  );
+  if (missingRoots.length > 0) {
+    throw new Error(
+      `[forge] Vite externals missing from node_modules, so the packaged app could not load them: ${missingRoots.join(', ')}`,
+    );
+  }
   const packages = collectPackageTree(VITE_EXTERNAL_PACKAGE_ROOTS, sourceRoot);
   const copied: string[] = [];
   const missing: string[] = [];
@@ -118,8 +126,7 @@ const experimentsDir = path.join(projectRoot, 'src', 'experiments');
 
 /**
  * Copy each experiment's `resources/` entries next to the extra resources (outside asar), where
- * the packaged app looks for them. Skip `.terraform` provider caches; Terraform inits those in
- * the instance workspace.
+ * the packaged app looks for them.
  */
 async function copyExperimentResources(buildPath: string): Promise<void> {
   if (!fs.existsSync(experimentsDir)) return;
@@ -132,7 +139,6 @@ async function copyExperimentResources(buildPath: string): Promise<void> {
       await fs.promises.cp(path.join(source, entry), path.join(buildPath, '..', entry), {
         recursive: true,
         preserveTimestamps: true,
-        filter: (srcPath) => !srcPath.split(path.sep).includes('.terraform'),
       });
     }
   }
@@ -323,8 +329,14 @@ const config: ForgeConfig = {
   makers: [
     // Squirrel installs to %LocalAppData%\<name> and updates whatever is installed under that
     // name. It defaults to the package name, so a build with its own instance gets its own.
+    // The nupkg gets a padded prerelease so Squirrel orders beta.10 after beta.9; see
+    // build/squirrelVersion.ts. Forge's list of make outputs still names the nupkg with the
+    // unpadded version, so look for it in out/make rather than trusting that list.
     new MakerSquirrel({
       setupIcon,
+      version: squirrelVersion(
+        (JSON.parse(fs.readFileSync(path.join(projectRoot, 'package.json'), 'utf8')) as { version: string }).version,
+      ),
       ...(process.env.BOUNDARY_INSTANCE ? { name: process.env.BOUNDARY_INSTANCE.replace(/-/g, '_') } : {}),
     }),
     new MakerZIP({}, ['darwin']),

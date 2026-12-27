@@ -34,6 +34,15 @@ describe('findWebSearchModeOverrides', () => {
     expect(await findWebSearchModeOverrides(files)).toEqual(['.env', 'profiles/api-server/.env']);
   });
 
+  it('reads the key as Hermes does: not inside a quoted value over several lines, and not without =', async () => {
+    const files = stackFiles({
+      '.env': 'NOTE="first line\nHERMES_WEB_SEARCH_MODE=keyless"\n',
+      'profiles/bare/.env': 'HERMES_WEB_SEARCH_MODE\n',
+      'profiles/bom/.env': '\uFEFFHERMES_WEB_SEARCH_MODE="keyless" # note\n',
+    });
+    expect(await findWebSearchModeOverrides(files)).toEqual(['profiles/bom/.env']);
+  });
+
   it('is empty when the home is missing', async () => {
     expect(await findWebSearchModeOverrides(stackFiles({}))).toEqual([]);
   });

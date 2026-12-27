@@ -47,6 +47,7 @@ import {
 import { rendererExperiments } from '../../experiments';
 import './startup.css';
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { THIS_HOST } from '../thisHost';
 
 const TOOL_ICONS: Record<StartupToolId, LucideIcon> = {
   assistant: MessageCircle,
@@ -192,7 +193,7 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
   const highlighted = showStory && !notes ? card : -1;
   const lookAt = highlighted >= 0 ? highlighted : states.findIndex((s) => s === 'working');
 
-  const failure = isError ? describeStartupError(error ?? message) : null;
+  const failure = isError ? describeStartupError(error ?? message, THIS_HOST) : null;
   const headline = failure
     ? failure.title
     : isReady
@@ -466,12 +467,12 @@ const WhyPopover: React.FC<{ firstRun: boolean; tools: StartupTool[] }> = ({
             <p>
               {APP_NAME} is installing open-source AI tools that usually take a software developer to
               set up{whyList(tools)}. It downloads them once, connects them to each other and runs each one in its own
-              container on this Mac. You don’t need to do anything. Later launches skip the
+              container on {THIS_HOST}. You don’t need to do anything. Later launches skip the
               download.
             </p>
           ) : (
             <p>
-              Each tool runs in its own container on this Mac. {APP_NAME} starts them and checks that
+              Each tool runs in its own container on {THIS_HOST}. {APP_NAME} starts them and checks that
               they can reach each other and your model before you start chatting.
             </p>
           )}

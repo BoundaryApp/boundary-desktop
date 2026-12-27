@@ -1,6 +1,5 @@
 import { catalogSlotId, type CatalogEntry } from '../../../shared/providerCatalog';
 import { MANUAL_LLM_CAPABILITIES } from '../../../shared/llmConnectionDefaults';
-import type { SignupConnectOutcome } from '../../../shared/types/hermesChat';
 import type {
   InferenceSlotId,
   LlmSlotHealth,
@@ -12,11 +11,11 @@ import { gatewayErrorText } from '../assistant/hermes/gatewayErrorText';
 import { JSON_RPC_METHOD_NOT_FOUND, JsonRpcGatewayError } from '../assistant/hermes/vendor/json-rpc-channel';
 import { redactSecrets } from '../secrets/redact';
 import { errorText } from '../../../shared/utils/errorText';
-
-export type { SignupConnectOutcome };
+import { APP_NAME } from '../../../shared/buildIdentity';
 
 export interface ConnectCaptureDeps {
-  take(params: { id: string; session_id: string }): Promise<unknown>;
+  /** Only `id`: Hermes refuses unknown keys (4000), and the sign-up chat runs on the default profile, which holds the capture. */
+  take(params: { id: string }): Promise<unknown>;
   save(input: SaveLlmConnectionInput): Promise<SaveLlmConnectionResult>;
   probe(slot: InferenceSlotId): Promise<ProbeSlotHealthResult>;
   delay(ms: number): Promise<void>;
@@ -37,7 +36,7 @@ const MAX_KEY_LENGTH = 16 * 1024;
 
 const NEVER_FOUND = 'Hermes no longer has the key, so nothing was saved. Ask the agent to create a new key.';
 const METHOD_MISSING =
-  "This version of the agent stack can't hand keys to Boundary. Update it, then ask the agent to create a new key.";
+  `This version of the agent stack can't hand keys to ${APP_NAME}. Update it, then ask the agent to create a new key.`;
 const SOMETHING_ELSE = 'Hermes handed back something other than the key, so nothing was saved.';
 const SAVE_FAILED = 'Unable to save the key.';
 
@@ -59,13 +58,14 @@ function keyFrom(result: unknown, entry: CatalogEntry): string | null {
 type Taken = { ok: true; key: string } | { ok: false; error: string };
 
 async function takeKey(
-  args: { sessionId: string; entry: CatalogEntry; captureId: string },
-  deps: ConnectCaptureDeps
+  args: { entry: CatalogEntry; captureId: string; onTakeSent?: () => Promise<void> },
+  deps: Pick<ConnectCaptureDeps, 'take' | 'delay'>
 ): Promise<Taken> {
+  await args.onTakeSent?.();
   for (let attempt = 0; ; attempt++) {
     let result: unknown;
     try {
-      result = await deps.take({ id: args.captureId, session_id: args.sessionId });
+      result = await deps.take({ id: args.captureId });
     } catch (err) {
       if (isNotStoredYet(err)) {
         const wait = RETRY_DELAYS_MS[attempt];
@@ -79,7 +79,7 @@ async function takeKey(
       // No key is in scope yet; Hermes's take messages never carry one (stack v0.3.18). Method
       // missing is handled above, so gatewayErrorText's own copy for it is never used here.
       const text = gatewayErrorText(err, [], { methodMissing: '', fallback: 'unknown error' });
-      return { ok: false, error: `Boundary couldn't take the key from Hermes, so nothing was saved: ${text}` };
+      return { ok: false, error: `${APP_NAME} couldn't take the key from Hermes, so nothing was saved: ${text}` };
     }
     const key = keyFrom(result, args.entry);
     return key === null ? { ok: false, error: SOMETHING_ELSE } : { ok: true, key };
@@ -87,17 +87,25 @@ async function takeKey(
 }
 
 /**
- * Take the key and save it into the slot. The key lives only inside this call, so no reference
- * to it outlasts the save; a failure's text has it redacted.
+ * What a take and save left: whether the slot is now the default, or why nothing was saved.
+ * It carries no key and no inference status, so a durable run can journal it.
  */
-async function takeAndSave(
-  args: { sessionId: string; entry: CatalogEntry; captureId: string },
-  slot: InferenceSlotId,
-  deps: ConnectCaptureDeps
-): Promise<{ ok: true; saved: SaveLlmConnectionResult } | { ok: false; error: string }> {
+export type TakeAndSaveResult = { ok: true; isDefault: boolean } | { ok: false; error: string };
+
+/**
+ * Take the key with `vault.take` (one-shot) and save it into the entry's catalog slot, as the
+ * Paste a key card does. `onTakeSent` runs once, before the first take, so a caller can record
+ * that Hermes may have handed the key over. The key lives only inside this call; a failure's
+ * text has it redacted.
+ */
+export async function takeAndSaveCapture(
+  args: { entry: CatalogEntry; captureId: string; onTakeSent?: () => Promise<void> },
+  deps: Pick<ConnectCaptureDeps, 'take' | 'save' | 'delay'>
+): Promise<TakeAndSaveResult> {
   const taken = await takeKey(args, deps);
   if ('error' in taken) return { ok: false, error: taken.error };
   const { entry } = args;
+  const slot = catalogSlotId(entry.id);
   let saved: SaveLlmConnectionResult;
   try {
     saved = await deps.save({
@@ -114,35 +122,20 @@ async function takeAndSave(
   } catch (err) {
     saved = { success: false, error: errorText(err) };
   }
-  if (saved.success) return { ok: true, saved };
+  if (saved.success) return { ok: true, isDefault: saved.status?.appDefault === slot };
   return { ok: false, error: redactSecrets(saved.error ?? '', [taken.key]) || SAVE_FAILED };
 }
 
-/**
- * Connect a key Hermes captured for the viewer into the entry's catalog slot, after the approve
- * answer went out: take it with `vault.take` (one-shot), save it as the Paste a key card does,
- * then probe the slot. The key appears in no outcome, error or log. A key the provider refuses
- * is kept but never made the default.
- */
-export async function connectCapture(
-  args: { sessionId: string; entry: CatalogEntry; captureId: string },
-  deps: ConnectCaptureDeps
-): Promise<SignupConnectOutcome> {
-  const { entry } = args;
-  const named = { catalogId: entry.id, displayName: entry.displayName };
-  const slot = catalogSlotId(entry.id);
-
-  const stored = await takeAndSave(args, slot, deps);
-  if ('error' in stored) return { ok: false, ...named, error: stored.error };
-
-  let health: LlmSlotHealth = 'unknown';
-  let status = stored.saved.status;
+/** Probe the entry's catalog slot after a save. A probe that throws leaves health unknown; the card probes later. */
+export async function probeCapturedSlot(
+  args: { entry: CatalogEntry; isDefault: boolean },
+  deps: Pick<ConnectCaptureDeps, 'probe'>
+): Promise<{ health: LlmSlotHealth; isDefault: boolean }> {
+  const slot = catalogSlotId(args.entry.id);
   try {
     const probed = await deps.probe(slot);
-    health = probed.health;
-    status = probed.status ?? status;
+    return { health: probed.health, isDefault: probed.status ? probed.status.appDefault === slot : args.isDefault };
   } catch {
-    // The key is saved; the card's own probe reports its health later.
+    return { health: 'unknown', isDefault: args.isDefault };
   }
-  return { ok: true, ...named, health, isDefault: status?.appDefault === slot };
 }

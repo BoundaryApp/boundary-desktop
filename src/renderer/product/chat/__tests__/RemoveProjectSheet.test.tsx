@@ -1,3 +1,4 @@
+import '../../../__tests__/asMac';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -91,7 +92,7 @@ describe('RemoveProjectSheet (ADR 0067)', () => {
     const { onRemoved } = renderSheet(folderProject);
 
     expect(await screen.findByText(/stays where it is/)).toBeTruthy();
-    expect(screen.getByText('Its chats stay, under No project.')).toBeTruthy();
+    expect(screen.getByText('Its chats move to Home.')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Remove Job Search?' })).toBeTruthy();
     fireEvent.click(confirm('Remove project'));
 

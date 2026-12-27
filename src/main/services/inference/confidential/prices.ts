@@ -1,9 +1,4 @@
-import {
-  DEFAULT_TURN_PROFILE,
-  type CatalogOffer,
-  type ModelPrice,
-  type TurnProfile,
-} from '../../../../shared/types/confidential';
+import type { CatalogOffer, ModelPrice, TurnProfile } from '../../../../shared/types/confidential';
 import type { SpendCounts } from '../../../../shared/types/confidentialState';
 
 /**
@@ -28,13 +23,7 @@ export function effectivePrice(offer: CatalogOffer, live: ModelPrice | undefined
   return offer.price;
 }
 
-/** USD for one turn. Cached tokens cost the input price when there's no cache discount. */
-export function turnCost(price: ModelPrice, profile: TurnProfile = DEFAULT_TURN_PROFILE): number {
-  const cachedTokens = profile.inputTokens * profile.cachedShare;
-  const uncachedTokens = profile.inputTokens - cachedTokens;
-  const cachedRate = price.cachedInputPerM ?? price.inputPerM;
-  return (uncachedTokens * price.inputPerM + cachedTokens * cachedRate + profile.outputTokens * price.outputPerM) / 1e6;
-}
+export { turnCost } from '../../../../shared/turnCost';
 
 /** A turn as one reply's OpenAI-style `usage` reports it; null when the counts are missing. */
 export function observedTurn(usage: {

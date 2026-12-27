@@ -43,16 +43,31 @@ export function isComposeRelevantEvent(event: { Type?: string; Action?: string }
   return !action.startsWith('exec_') && !IGNORED_CONTAINER_ACTIONS.has(action);
 }
 
-class DockerService extends EventEmitter {
+/** How often the compose configs are re-read while someone is watching. */
+export const WATCH_REFRESH_MS = 30_000;
+
+/**
+ * `connected` fires when a client answers its first ping. `disconnected` fires once when a
+ * connected client is lost: the engine changed and the new one did not answer, or none is left.
+ */
+export type DockerServiceEvents = {
+  'compose-configs-updated': [configs: DockerComposeConfig[]];
+  connected: [];
+  disconnected: [];
+};
+
+class DockerService extends EventEmitter<DockerServiceEvents> {
   private docker: Docker | null = null;
   private isConnected = false;
+  /** Set between startWatching and stopWatching: only then do the event stream and poll run. */
+  private watching = false;
   private eventStream: NodeJS.ReadableStream | null = null;
   private configCache: Map<string, DockerComposeConfig> = new Map();
   private refreshInterval: NodeJS.Timeout | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private eventRefreshTimer: NodeJS.Timeout | null = null;
   private eventBuffer: string = ''; // Buffer for incomplete JSON events
-  private initPromise: Promise<void> | null = null;
+  private initPromise: Promise<boolean> | null = null;
 
   constructor() {
     super();
@@ -73,50 +88,102 @@ class DockerService extends EventEmitter {
     return this.docker;
   }
 
-  private async initializeDocker() {
-    if (this.initPromise) {
-      await this.initPromise;
-      return;
-    }
+  /**
+   * Connects to the engine the runtime resolves now. Never rejects. Resolves true when this call
+   * (or the one it joined) pinged a new client, so a caller need not ping it again.
+   */
+  private initializeDocker(): Promise<boolean> {
+    this.initPromise ??= this.connect().finally(() => {
+      this.initPromise = null;
+    });
+    return this.initPromise;
+  }
 
-    this.initPromise = (async () => {
-      try {
-        const client = await dockerClient();
-        if (client && client === this.docker && this.isConnected) return;
-        // A new engine (or none here): the old client's stream and timers go with it.
-        this.disconnect();
-        if (!client) return;
-        this.docker = client;
-        await this.docker.ping();
-        this.isConnected = true;
-        persistDebugLog('docker', 'docker service connected');
-
-        // startEventStream catches and logs its own failures.
-        void this.startEventStream();
-        this.startPeriodicRefresh();
-
-        this.emit('connected');
-      } catch (error) {
-        persistDebugLog('docker', 'docker service connect failed', serializeError(error));
-        this.disconnect();
-        this.emit('error', error);
-      } finally {
-        this.initPromise = null;
+  private async connect(): Promise<boolean> {
+    const wasConnected = this.isConnected;
+    try {
+      const client = await dockerClient();
+      if (client && client === this.docker && this.isConnected) return false;
+      // A new engine (or none here): the old client's stream and timers go with it.
+      this.disconnect();
+      if (!client) {
+        if (wasConnected) this.emit('disconnected');
+        return false;
       }
-    })();
+      this.docker = client;
+      await this.docker.ping();
+      this.isConnected = true;
+      persistDebugLog('docker', 'docker service connected');
+      if (this.watching) void this.startEventStream();
+      this.emit('connected');
+      return true;
+    } catch (error) {
+      persistDebugLog('docker', 'docker service connect failed', serializeError(error));
+      this.disconnect();
+      if (wasConnected) this.emit('disconnected');
+      return false;
+    }
+  }
 
-    await this.initPromise;
+  /**
+   * Starts the event stream and the 30-second refresh, which push `compose-configs-updated`.
+   * They run until stopWatching or destroy. The poll also reconnects after the engine returns.
+   */
+  startWatching(): void {
+    if (this.watching) return;
+    this.watching = true;
+    persistDebugLog('docker', 'docker watch started');
+    this.refreshInterval = setInterval(() => {
+      // refreshComposeConfigs catches and logs its own failures.
+      void this.refreshComposeConfigs();
+    }, WATCH_REFRESH_MS);
+    if (this.isConnected) void this.startEventStream();
+  }
+
+  /** Stops the event stream and refresh. The client stays connected for the next read. */
+  stopWatching(): void {
+    if (!this.watching) return;
+    this.watching = false;
+    persistDebugLog('docker', 'docker watch stopped');
+    this.stopWatchWork();
+  }
+
+  private stopWatchWork(): void {
+    if (this.eventStream) {
+      (this.eventStream as Readable).destroy();
+      this.eventStream = null;
+    }
+    if (this.refreshInterval) {
+      clearInterval(this.refreshInterval);
+      this.refreshInterval = null;
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.eventRefreshTimer) {
+      clearTimeout(this.eventRefreshTimer);
+      this.eventRefreshTimer = null;
+    }
+    this.eventBuffer = '';
   }
 
   private async startEventStream() {
-    if (!this.docker || !this.isConnected) return;
+    if (!this.docker || !this.isConnected || !this.watching || this.eventStream) return;
+    const docker = this.docker;
 
     try {
-      this.eventStream = await this.docker.getEvents({
+      const stream = await docker.getEvents({
         filters: {
           type: ['container', 'image', 'network', 'volume']
         }
       });
+      // Watching stopped, the client changed or another start won while this one waited.
+      if (!this.watching || this.docker !== docker || this.eventStream) {
+        (stream as Readable).destroy();
+        return;
+      }
+      this.eventStream = stream;
 
       this.eventStream.on('data', (chunk) => {
         try {
@@ -188,7 +255,7 @@ class DockerService extends EventEmitter {
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (this.isConnected) {
+      if (this.isConnected && this.watching) {
         // startEventStream catches and logs its own failures.
         void this.startEventStream();
       }
@@ -204,17 +271,9 @@ class DockerService extends EventEmitter {
     }, EVENT_REFRESH_DELAY_MS);
   }
 
-  private startPeriodicRefresh() {
-    // Refresh compose configs every 30 seconds
-    this.refreshInterval = setInterval(() => {
-      // refreshComposeConfigs catches and logs its own failures.
-      if (this.isConnected) void this.refreshComposeConfigs();
-    }, 30000);
-  }
-
   /**
-   * Re-read compose projects into the cache. Readers pass `emit: false`: subscribers answer
-   * `compose-configs-updated` by reading, so a read that emits would start the next read.
+   * Re-read compose projects into the cache. Readers pass `emit: false`, so a read does not
+   * push to every subscriber.
    */
   private async refreshComposeConfigs({ emit = true }: { emit?: boolean } = {}) {
     // Through ensureReady, so a refresh after an engine switch reads the new engine.
@@ -383,8 +442,11 @@ class DockerService extends EventEmitter {
   // Public API methods
   async isDockerRunning(): Promise<boolean> {
     try {
-      const client = await this.getClient();
-      if (!client) return false;
+      const pinged = await this.initializeDocker();
+      const client = this.docker;
+      if (!client || !this.isConnected) return false;
+      // A client that just connected answered a ping in initializeDocker.
+      if (pinged) return true;
       await client.ping();
       return true;
     } catch {
@@ -402,18 +464,12 @@ class DockerService extends EventEmitter {
     return Array.from(this.configCache.values());
   }
 
-  /** Drops the client, its event stream and timers. Listeners stay. */
+  /** Drops the client and its event stream. The watch poll keeps running, to reconnect. */
   private disconnect() {
     if (this.eventStream) {
       (this.eventStream as Readable).destroy();
       this.eventStream = null;
     }
-    
-    if (this.refreshInterval) {
-      clearInterval(this.refreshInterval);
-      this.refreshInterval = null;
-    }
-
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -428,6 +484,8 @@ class DockerService extends EventEmitter {
   }
 
   destroy() {
+    this.watching = false;
+    this.stopWatchWork();
     this.disconnect();
     this.removeAllListeners();
   }

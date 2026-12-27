@@ -2,7 +2,6 @@ import React, { useEffect } from 'react';
 import type { AssistantStackLifecycleSnapshot } from '../../shared/types/assistantStack';
 import { useStackStart } from './assistantStack';
 import { StartupScreen } from './startup/StartupScreen';
-import { startupServices } from './startup/startupModel';
 import { StackLocationErrorActions } from './StackLocationErrorActions';
 
 export interface AssistantStackStartingScreenProps {
@@ -29,7 +28,7 @@ export const AssistantStackStartingScreen: React.FC<AssistantStackStartingScreen
       stage={isError ? 'error' : lifecycle.stage}
       stageStartedAt={lifecycle.stageStartedAt}
       message={lifecycle.message}
-      services={startupServices(lifecycle)}
+      services={lifecycle.services}
       download={lifecycle.download}
       startTiming={lifecycle.startTiming}
       error={error}

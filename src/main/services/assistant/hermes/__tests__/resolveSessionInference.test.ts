@@ -9,7 +9,7 @@ import {
   saveLlmConnection,
   saveLocalLlmEndpoint,
 } from '../../../onboarding/OpenAiOnboardingStore';
-import { setAppFallbacks, setAppSharedModel } from '../../../inference/appInferenceChoice';
+import { setAppDefault, setAppFallbacks, setAppSharedModel } from '../../../inference/appInferenceChoice';
 import {
   resetHermesAgentsStoreForTests,
   setSessionInference,
@@ -34,6 +34,13 @@ describe('resolveSessionInference', () => {
     expect(resolved?.modelId).toBe('qwen3:14b');
     expect(resolved?.provenance).toBe('app-default');
     expect(resolved?.needsRestart).toBe(true);
+  });
+
+  it('resolves the model an app first entry names on its account', async () => {
+    await saveLocalLlmEndpoint({ runtime: 'ollama', endpointUrl: 'http://127.0.0.1:11434/v1/', modelId: 'qwen3:14b' });
+    expect((await setAppDefault('local', 'gemma3:12b')).success).toBe(true);
+    const resolved = await resolveSessionInference('s1');
+    expect(resolved).toMatchObject({ slot: 'local', modelId: 'gemma3:12b', provenance: 'app-default' });
   });
 
   it('resolves a confidential pool first in the app stack, named Confidential', async () => {

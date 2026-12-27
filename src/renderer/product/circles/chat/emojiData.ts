@@ -1,5 +1,6 @@
 import type { EmojiData, EmojiDataResolver } from 'frimousse';
 import { isReactionEmoji } from '@boundary/circles/shared';
+import { isOneOf } from '../../../../shared/utils/isOneOf';
 
 /** Newest Unicode emoji version shown when the picker passes none. macOS 13 and later draw version 15. */
 const DEFAULT_EMOJI_VERSION = 15;
@@ -39,7 +40,7 @@ export const resolveEmojiData: EmojiDataResolver = async (locale, options) => {
     locale,
     categories: groups.map((group) => ({ index: group.order, label: capitalize(group.message) })),
     skinTones: Object.fromEntries(
-      messages.skinTones.filter((tone) => TONES.includes(tone.key as (typeof TONES)[number])).map((tone) => [tone.key, capitalize(tone.message)])
+      messages.skinTones.filter((tone) => isOneOf(TONES, tone.key)).map((tone) => [tone.key, capitalize(tone.message)])
     ) as EmojiData['skinTones'],
     emojis: [],
   };

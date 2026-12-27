@@ -112,6 +112,36 @@ export function poolMoveMarks(
   return { before, atEnd: [] };
 }
 
+/**
+ * One marker per pool turn whose provider answered the chat's turn before it at another level
+ * (a release Boundary hasn't reviewed, or the return from one), above the first reply the turn
+ * owns. A turn after another provider's gets none: its move marker covers it.
+ */
+export function poolLevelMarks(
+  owners: ReadonlyMap<string, PoolServedTurn>,
+  replyTimes: string,
+  text: (turn: PoolServedTurn, previous: PoolServedTurn) => string | null
+): PlacedMarks {
+  const before = new Map<string, TranscriptMark[]>();
+  const seen = new Set<PoolServedTurn>();
+  let previous: PoolServedTurn | null = null;
+  const replies = parseMessageTimes(replyTimes).sort((a, b) => a.ms - b.ms);
+  for (const reply of replies) {
+    const turn = owners.get(reply.id);
+    if (!turn || seen.has(turn)) continue;
+    seen.add(turn);
+    const last = previous;
+    previous = turn;
+    if (!last || last.providerId !== turn.providerId || last.level === turn.level) continue;
+    const said = text(turn, last);
+    if (!said) continue;
+    before.set(reply.id, [
+      { id: `pool-level:${turn.at}:${turn.providerId}`, at: turn.at, text: said, className: 'wb-switch-mark wb-model-mark' },
+    ]);
+  }
+  return { before, atEnd: [] };
+}
+
 export interface PoolReplyLineView {
   text: string;
   level: TrustLevel;

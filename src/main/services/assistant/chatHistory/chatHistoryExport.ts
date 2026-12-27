@@ -33,6 +33,7 @@ import { runSessionsExport, type SessionsExportOutcome } from './sessionsExport'
 import { runSessionsImport, type SessionsImportProfileLine } from './sessionsImport';
 import { exportVoiceFolders, restoreVoiceFolder } from './voiceFolders';
 import { errorText } from '../../../../shared/utils/errorText';
+import { APP_NAME } from '../../../../shared/buildIdentity';
 
 // Export history… and Import history… (ADR 0070 §2–11). An export is one folder holding the
 // stack's export and Boundary's `boundary.json`. An import reviews such a folder, creates the
@@ -74,7 +75,7 @@ export type CreateAgentOutcome = { kind: 'created' } | { kind: 'exists' } | { ki
 /** `Boundary history 2026-11-20`, in local time. */
 export function exportFolderName(now: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `Boundary history ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return `${APP_NAME} history ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 /** Makes a new folder in `parent` (mode 0700), adding ` 2`, ` 3`… when the name is taken. */

@@ -1,7 +1,7 @@
 # 0004 · Turn liveness: a heartbeat while a turn runs, and a one-session status query
 
 **Serves:** chat turn state in Boundary (the "waiting for a reply" line, the working dot, reloading a reply that finished in the background).
-**Status:** R1–R2 delivered (stack overlay on `feat/turn-liveness`, unreleased)
+**Status:** R1–R2 released in v0.3.3; Boundary uses both and keeps its fallback
 
 ## Background
 

@@ -1,6 +1,7 @@
 import type { RunScriptOptions } from '../stackHost/types';
 import { SCRIPT_TIMED_OUT } from '../stackHost/localScript';
-import { parseJsonObjectLine, records, str, strings } from '../stackHost/jsonLine';
+import { parseJsonObjectLine, records, strings } from '../stackHost/jsonLine';
+import { textOr } from '../../../shared/utils/coerce';
 import type { LocalStackUpgradeResult, StackUpgradeMessage } from '../../../shared/types/assistantStack';
 import { errorText } from '../../../shared/utils/errorText';
 
@@ -19,6 +20,10 @@ import { errorText } from '../../../shared/utils/errorText';
  * recorded `projectVersion`. From the history of SOVEREIGN_AGENT_STACK_REF.
  */
 const PINNED_REF_VERSIONS: Readonly<Record<string, string>> = {
+  ff3c98a0e67e3929d814884a578ee11f4e1d0a5c: 'v0.3.25',
+  '015b2365ea05dc8b74b26b17f6074d04858a030b': 'v0.3.24',
+  '70cec759c73ad3181b25b21ecfb6cdfe3d025d1d': 'v0.3.23',
+  '81008507f41fe48a29f6c1d579451055b782e816': 'v0.3.22',
   '3690a8a845230cbd64d184af0a9842663f7fec8e': 'v0.3.21',
   d7a224a1236c2460e5fedb5cbb912face5179655: 'v0.3.20',
   '8083b10542bea08f91f222075953e3702b1f9640': 'v0.3.19',
@@ -66,7 +71,7 @@ export function parseUpgradeLine(line: string): UpgradeLine | null {
   const raw = parseJsonObjectLine(line);
   if (!raw) return null;
   if (raw.phase === 'setup' && typeof raw.step === 'string' && (raw.status === 'running' || raw.status === 'done')) {
-    return { phase: 'setup', step: raw.step, status: raw.status, target: str(raw.target) };
+    return { phase: 'setup', step: raw.step, status: raw.status, target: textOr(raw.target, null) };
   }
   if (raw.phase === 'done' && typeof raw.from === 'string' && typeof raw.to === 'string') {
     return {
@@ -76,20 +81,20 @@ export function parseUpgradeLine(line: string): UpgradeLine | null {
         to: raw.to,
         hooks: strings(raw.hooks),
         needsUser: records(raw.needs_user).map((n) => ({
-          id: str(n.id) ?? '',
-          message: str(n.message) ?? '',
-          version: str(n.version) ?? '',
+          id: textOr(n.id, ''),
+          message: textOr(n.message, ''),
+          version: textOr(n.version, ''),
         })),
-        notices: records(raw.notices).map((n) => ({ message: str(n.message) ?? '', version: str(n.version) ?? '' })),
+        notices: records(raw.notices).map((n) => ({ message: textOr(n.message, ''), version: textOr(n.version, '') })),
       },
     };
   }
   if (raw.phase === 'error') {
     return {
       phase: 'error',
-      reason: str(raw.error) ?? 'command_failed',
-      message: str(raw.message) ?? 'The agent stack’s upgrade steps failed.',
-      step: str(raw.step),
+      reason: textOr(raw.error, 'command_failed'),
+      message: textOr(raw.message, 'The agent stack’s upgrade steps failed.'),
+      step: textOr(raw.step, null),
       logTail: strings(raw.logTail),
     };
   }

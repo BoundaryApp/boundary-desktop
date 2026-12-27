@@ -66,6 +66,43 @@ describe('mergeHermesThreadLists', () => {
     });
   });
 
+  it('takes the later of the two times, so a chat used in WebUI moves up', () => {
+    const early = '2026-01-01T00:00:00.000Z';
+    const late = '2026-01-05T00:00:00.000Z';
+    const merged = mergeHermesThreadLists(
+      [
+        { id: 'used-in-webui', title: 'G', updatedAt: early },
+        { id: 'used-elsewhere', title: 'G', updatedAt: late },
+        { id: 'undated-in-hermes', title: 'G' },
+        { id: 'undated-in-webui', title: 'G', updatedAt: early },
+      ],
+      [
+        { id: 'used-in-webui', title: 'W', updatedAt: late },
+        { id: 'used-elsewhere', title: 'W', updatedAt: early },
+        { id: 'undated-in-hermes', title: 'W', updatedAt: early },
+        { id: 'undated-in-webui', title: 'W' },
+      ]
+    );
+    expect(Object.fromEntries(merged.map((t) => [t.id, t.updatedAt]))).toEqual({
+      'used-in-webui': late,
+      'used-elsewhere': late,
+      'undated-in-hermes': early,
+      'undated-in-webui': early,
+    });
+  });
+
+  it("keeps Hermes's order for chats with the same time", () => {
+    const at = '2026-01-01T00:00:00.000Z';
+    const merged = mergeHermesThreadLists(
+      [
+        { id: 'first', title: 'G', updatedAt: at },
+        { id: 'second', title: 'G', updatedAt: at },
+      ],
+      [{ id: 'second', title: 'W', updatedAt: at }]
+    );
+    expect(merged.map((t) => t.id)).toEqual(['first', 'second']);
+  });
+
   it('sorts by updatedAt descending', () => {
     const merged = mergeHermesThreadLists(
       [{ id: 'a', title: 'A', updatedAt: '2026-01-01T00:00:00.000Z' }],
@@ -89,6 +126,23 @@ describe('webuiOnlySessionIds', () => {
 });
 
 describe('listWebuiSessions', () => {
+  it("dates a chat by its last message, not by a rename or a settings change", async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        sessions: [
+          { session_id: 'renamed', title: 'R', updated_at: 1_700_009_000, last_message_at: 1_700_000_000 },
+          { session_id: 'no-messages', title: 'N', updated_at: 1_700_009_000, last_message_at: 0 },
+        ],
+      }),
+    });
+    const threads = await listWebuiSessions(fetchImpl as never);
+    expect(threads?.map((t) => t.updatedAt)).toEqual([
+      new Date(1_700_000_000_000).toISOString(),
+      new Date(1_700_009_000_000).toISOString(),
+    ]);
+  });
+
   it('parses array and wrapped session payloads', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({
       ok: true,

@@ -1,11 +1,11 @@
-import { isUpgradedSetup, optionalStepOutcome } from '../types';
-import type { SetupFlowSnapshot, SetupStepDefinition } from '../types';
+import { isUpgradedSetup, optionalStepOutcome, type SetupFlowSnapshot, type SetupStepDefinition } from '../types';
 import { CapabilityStep } from './CapabilityStep';
 import { LlmOnboardingStep } from './LlmOnboardingStep';
 import { FoldersStep } from './FoldersStep';
 import { AssistantStackStep } from './AssistantStackStep';
 import { rendererExperiments } from '../../experiments';
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { THIS_HOST } from '../../product/thisHost';
 
 function isCapabilityComplete(ctx: SetupFlowSnapshot): boolean {
   // Acknowledgement alone advances — resource/runtime warnings are advisory.
@@ -44,7 +44,7 @@ const APP_SETUP_STEPS: SetupStepDefinition[] = [
   {
     id: 'capability',
     label: 'Machine',
-    title: 'Check this Mac',
+    title: `Check ${THIS_HOST}`,
     description:
       `${APP_NAME} runs its assistant on this machine. This checks memory, CPU, disk, and the container runtime.`,
     isComplete: isCapabilityComplete,

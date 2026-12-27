@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import http from 'node:http';
 import net from 'node:net';
 import type { ServiceCall } from '../networkMessages';
 import { checkAgentRequest, readLimitedBody } from '../../../../../src/main/services/hostBridge/requestGuard';
@@ -158,6 +159,22 @@ describe('startServiceListener', () => {
     expect(await closed).toBeNull();
     expect(writeError).toBeNull();
     expect(Buffer.concat(received).toString('latin1')).toMatch(/^HTTP\/1\.1 413 /);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('answers 413 to an oversized body sent without a declared length', async () => {
+    const { spy } = await start(ok);
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: listener!.port, method: 'POST', path: '/mcp', headers: { Authorization: `Bearer ${READ}` } },
+        (res) => resolve(res.resume().statusCode)
+      );
+      req.on('error', reject);
+      // Writing before end() makes Node send the body chunked, with no Content-Length.
+      req.write(Buffer.alloc(4 * 1024 * 1024, 'x'));
+      req.end();
+    });
+    expect(status).toBe(413);
     expect(spy).not.toHaveBeenCalled();
   });
 

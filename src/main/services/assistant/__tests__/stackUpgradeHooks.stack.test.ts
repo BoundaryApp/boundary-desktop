@@ -104,8 +104,11 @@ describe.skipIf(!hasTag())(`upgrade.sh at ${SOVEREIGN_AGENT_STACK_VERSION} throu
     const done = await run();
     expect(done.needsUser.map((n) => n.id)).toEqual(['twenty-crm-init']);
     expect(fs.readFileSync(log, 'utf8')).toMatch(/compose --profile core --profile crm exec -T twenty-db pg_dump/);
-    expect(fs.readdirSync(path.join(tree, 'data', 'twenty', 'backups'))).toEqual([
+    // v0.3.18 dumps before Twenty v2.60.3 and v0.3.22 before v2.71.0; the stub `docker` runs no
+    // container, so each hook finds twenty-server off the new image.
+    expect(fs.readdirSync(path.join(tree, 'data', 'twenty', 'backups')).sort()).toEqual([
       expect.stringMatching(/^twenty-before-v2\.60\.3-\d{4}-\d{2}-\d{2}\.sql$/),
+      expect.stringMatching(/^twenty-before-v2\.71\.0-\d{4}-\d{2}-\d{2}\.sql$/),
     ]);
   }, 60_000);
 

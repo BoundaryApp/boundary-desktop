@@ -71,15 +71,17 @@ function ExperimentRailButton({
   disabled: boolean;
 }) {
   const { label, Icon, useAttention = noAttention } = destination;
-  const attention = useAttention() && !disabled;
+  const reported = useAttention();
+  const attention = disabled ? false : reported;
+  const suffix = attention === 'live' ? ', running' : attention ? ', needs attention' : '';
   return (
     <RailButton
-      label={attention ? `${label}, needs attention` : label}
+      label={`${label}${suffix}`}
       active={active}
       onClick={onClick}
       disabled={disabled}
     >
-      {attention ? <i className="wb-attention-dot" aria-hidden="true" /> : null}
+      {attention ? <i className={attention === 'live' ? 'wb-attention-dot is-live' : 'wb-attention-dot'} aria-hidden="true" /> : null}
       <Icon />
     </RailButton>
   );

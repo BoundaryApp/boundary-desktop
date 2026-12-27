@@ -3,10 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const sendEvent = vi.fn();
 const buildCodingAccessRequest = vi.fn();
 const noteChatToolCall = vi.fn();
+const holdCodingAccessRequest = vi.fn();
 
 vi.mock('../../../../ipc', () => ({ sendEvent: (...args: unknown[]) => sendEvent(...args) }));
 vi.mock('../../coding/codingAccessRequests', () => ({
   buildCodingAccessRequest: (...args: unknown[]) => buildCodingAccessRequest(...args),
+}));
+vi.mock('../../coding/pendingCodingAccess', () => ({
+  holdCodingAccessRequest: (...args: unknown[]) => holdCodingAccessRequest(...args),
 }));
 vi.mock('../hermesChatProjects', () => ({ conversationProjectId: (id: string) => `project-of-${id}` }));
 vi.mock('../../../addons/bitwardenRuntime', () => ({ noteChatToolCall: (name: string) => noteChatToolCall(name) }));
@@ -59,6 +63,7 @@ describe('onToolComplete', () => {
     sendEvent.mockReset();
     buildCodingAccessRequest.mockReset().mockReturnValue(null);
     noteChatToolCall.mockReset();
+    holdCodingAccessRequest.mockReset().mockReturnValue(true);
   });
 
   const complete = (payload: Record<string, unknown>) =>
@@ -76,6 +81,14 @@ describe('onToolComplete', () => {
       projectId: 'project-of-sess-1',
     });
     expect(sendEvent).toHaveBeenCalledWith(sender, 'coding-folders:access-request', { path: '/elsewhere' });
+  });
+
+  it('holds the request, and sends nothing when its turn already asked for the path', () => {
+    buildCodingAccessRequest.mockReturnValue({ path: '/elsewhere' });
+    holdCodingAccessRequest.mockReturnValue(false);
+    complete({ name: 'coding_start_task', result_text: 'raw' });
+    expect(holdCodingAccessRequest).toHaveBeenCalledWith({ path: '/elsewhere' });
+    expect(sendEvent).not.toHaveBeenCalled();
   });
 
   it('reads the summary when the tool sent no result, and sends nothing when no access is needed', () => {

@@ -1,3 +1,4 @@
+import { appFirstModel } from '../../../../shared/appFirstEntry';
 import { inferenceSlotLabel } from '../../../../shared/inferenceDisplay';
 import type { ProjectInferencePin, ResolvedSessionInference } from '../../../../shared/types/inference';
 import type { InferenceChainEntry } from '../../../../shared/types/inferenceChain';
@@ -12,7 +13,7 @@ import {
   getSlotLlmConnection,
   type LlmConnection,
 } from '../../onboarding/OpenAiOnboardingStore';
-import { getAppDefaultSlot, getAppFallbacks, getAppSharedModel } from '../../inference/appInferenceChoice';
+import { getAppDefaultModel, getAppDefaultSlot, getAppFallbacks, getAppSharedModel } from '../../inference/appInferenceChoice';
 import { getSessionInference } from './hermesAgentStore';
 import { getActiveHermesProjectId, getStoredHermesProject } from './hermesProjectStore';
 import { conversationProjectId } from './hermesChatProjects';
@@ -92,7 +93,8 @@ export async function resolveAppDefault(): Promise<ResolvedSessionInference | nu
       fallbacks: getAppFallbacks(),
     };
   }
-  return buildResolved(appDefault, connection, 'app-default', getAppFallbacks());
+  const modelId = appFirstModel(getAppDefaultModel(), connection.modelId);
+  return buildResolved(appDefault, { ...connection, modelId }, 'app-default', getAppFallbacks());
 }
 
 /** The pin of the project a chat runs in; with no session, the rail's project. */

@@ -1,5 +1,5 @@
 import type { UpdateSnapshot } from '../../shared/types/updates';
-import { createIpcStore, useIpcStore } from '../lib/ipcStore';
+import { createIpcStore, followMain, useIpcStore } from '../lib/ipcStore';
 
 /**
  * The update state from main, shared by the card, the rail and the Updates tab. It listens for
@@ -10,8 +10,7 @@ export const updatesStore = createIpcStore<UpdateSnapshot | null>({
   start: (store) => {
     const api = window.electronAPI?.updates;
     if (!api) return;
-    api.onState(store.set);
-    void api.getState().then(store.set);
+    followMain(store, { read: () => api.getState(), onChange: (apply) => api.onState(apply) });
   },
 });
 

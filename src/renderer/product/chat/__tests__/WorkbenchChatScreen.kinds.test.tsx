@@ -13,6 +13,7 @@ import {
   setUpScreen,
   tearDownScreen,
 } from './workbenchChatScreenHarness';
+import { goToPage } from './goToPage';
 
 vi.mock('../HermesChatRuntimeProvider', () => import('./workbenchChatScreenMocks'));
 vi.mock('../WorkbenchThread', () => import('./workbenchChatScreenMocks'));
@@ -154,7 +155,7 @@ describe('WorkbenchChatScreen chrome', () => {
       expect(setLastOpened).toHaveBeenCalledWith({ kind: 'hermes', id: 't-new' });
     });
 
-    it('opens the roster in message mode from the DMs plus and opens the DM', async () => {
+    it("opens an agent's thread from its row in Who's here (quiet start phase 6)", async () => {
       openAgentDm.mockResolvedValue({
         success: true,
         created: false,
@@ -167,15 +168,13 @@ describe('WorkbenchChatScreen chrome', () => {
       });
       await renderScreen();
       await screen.findByText('thread:Newest plan');
-      fireEvent.click(screen.getByRole('button', { name: 'Message an agent' }));
-      const dialog = screen.getByRole('dialog', { name: 'Message an agent' });
-      expect(within(dialog).queryByText('Hermes')).toBeNull();
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Message' }));
+      const agents = screen.getByRole('group', { name: 'Agents' });
+      fireEvent.click(within(agents).getByRole('button', { name: /^Ana/ }));
       await waitFor(() => expect(openAgentDm).toHaveBeenCalledWith({ agentSlug: 'ana', projectId: 'p1' }));
       expect(createHermesChat).not.toHaveBeenCalled();
     });
 
-    it('lists the Orchestrator under Direct messages before its first DM, and opens one on click', async () => {
+    it("lists every agent in Who's here, the main agent first, before any thread, and opens one on click", async () => {
       const orchestrator = { ...ana, slug: 'orchestrator', displayName: 'Orchestrator', handle: 'orchestrator' };
       openAgentDm.mockResolvedValue({
         success: true,
@@ -191,32 +190,36 @@ describe('WorkbenchChatScreen chrome', () => {
       listThreads.mockResolvedValue({ success: true, threads: [] });
       await renderScreen();
       const row = await screen.findByRole('button', { name: /^Orchestrator/ });
-      expect(screen.queryByText('No agents yet.')).toBeNull();
-      // Other agents still wait for a DM before they get a row.
-      expect(screen.queryByRole('button', { name: /^Ana/ })).toBeNull();
+      // With no membership from main, every agent counts as in the project, with or without a thread.
+      const agents = screen.getByRole('group', { name: 'Agents' });
+      expect(
+        Array.from(agents.querySelectorAll('.wb-dm-row'))
+          .map((b) => b.textContent)
+          .slice(0, 3)
+      ).toEqual(['HermesMain agent · in every project', 'AAnaResearcher', 'OOrchestratorResearcher']);
       fireEvent.click(row);
       await waitFor(() =>
         expect(openAgentDm).toHaveBeenCalledWith({ agentSlug: 'orchestrator', projectId: 'p1' })
       );
     });
 
-    it('opens All chats in the project from the Hermes section, and the top row resets it', async () => {
+    it('opens All chats in the project from the Hermes section, and All chats from Go to resets it', async () => {
       await renderScreen();
       await screen.findByText('thread:Newest plan');
       fireEvent.click(screen.getByRole('button', { name: 'All chats in Job Search…' }));
       const list = await screen.findByRole('list', { name: 'All chats' });
       expect(
-        (screen.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement).value
+        (screen.getByRole('combobox', { name: 'Scope' }) as HTMLSelectElement).value
       ).toBe('p1');
       expect(within(list).getByText('Newest plan')).toBeTruthy();
       expect(within(list).getByText('Pricing · branch')).toBeTruthy();
       // A DM is never filed under a project (ADR 0024 §7).
       expect(within(list).queryByText('Ana')).toBeNull();
 
-      fireEvent.click(screen.getByRole('button', { name: 'All chats' }));
+      goToPage('All chats');
       const reset = await screen.findByRole('list', { name: 'All chats' });
       expect(
-        (screen.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement).value
+        (screen.getByRole('combobox', { name: 'Scope' }) as HTMLSelectElement).value
       ).toBe('');
       expect(within(reset).getByText('Ana')).toBeTruthy();
     });
@@ -224,7 +227,7 @@ describe('WorkbenchChatScreen chrome', () => {
     it('lists every kind newest first, whatever order the list arrives in', async () => {
       await renderScreen();
       await screen.findByText('thread:Newest plan');
-      fireEvent.click(screen.getByRole('button', { name: 'All chats' }));
+      goToPage('All chats');
       const list = await screen.findByRole('list', { name: 'All chats' });
       const titles = within(list)
         .getAllByRole('listitem')
@@ -235,7 +238,7 @@ describe('WorkbenchChatScreen chrome', () => {
     it('says which filters are on when nothing matches, and Clear brings everything back', async () => {
       await renderScreen();
       await screen.findByText('thread:Newest plan');
-      fireEvent.click(screen.getByRole('button', { name: 'All chats' }));
+      goToPage('All chats');
       fireEvent.click(await screen.findByRole('radio', { name: /Side chats/ }));
       fireEvent.change(screen.getByRole('searchbox', { name: 'Search all chats' }), {
         target: { value: 'nothing like this' },
@@ -252,7 +255,7 @@ describe('WorkbenchChatScreen chrome', () => {
     it('filters by agent from the agent menu and leaves All chats when a row opens', async () => {
       await renderScreen();
       await screen.findByText('thread:Newest plan');
-      fireEvent.click(screen.getByRole('button', { name: 'All chats' }));
+      goToPage('All chats');
       fireEvent.change(await screen.findByRole('combobox', { name: 'Agent' }), {
         target: { value: 'ana' },
       });
@@ -268,9 +271,9 @@ describe('WorkbenchChatScreen chrome', () => {
     it('shows a side chat from All chats as a side chat', async () => {
       await renderScreen();
       await screen.findByText('thread:Newest plan');
-      fireEvent.click(screen.getByRole('button', { name: 'All chats' }));
+      goToPage('All chats');
       expect(await screen.findByText('Side chat with Ana')).toBeTruthy();
-      fireEvent.click(screen.getByText('Pricing · branch'));
+      fireEvent.click(within(screen.getByRole('list', { name: 'All chats' })).getByText('Pricing · branch'));
       expect(await screen.findByText('thread:Pricing · branch side')).toBeTruthy();
     });
   });

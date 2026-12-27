@@ -10,6 +10,7 @@ import {
   startInspectorClosed,
   tearDownScreen,
 } from './workbenchChatScreenHarness';
+import { FILE_MANAGER } from '../../thisHost';
 
 vi.mock('../HermesChatRuntimeProvider', () => import('./workbenchChatScreenMocks'));
 vi.mock('../WorkbenchThread', () => import('./workbenchChatScreenMocks'));
@@ -28,10 +29,6 @@ stubElectronAPI({
 });
 
 const details = () => screen.queryByRole('complementary', { name: 'Details' });
-const selectedTab = () =>
-  within(details()!)
-    .getAllByRole('button')
-    .find((button) => button.classList.contains('is-on'))?.textContent;
 
 /** The project's hub plus one added folder, as main lists them. */
 function withExtraFolder() {
@@ -110,8 +107,8 @@ beforeEach(() => {
 
 afterEach(tearDownScreen);
 
-describe('File preview in the Project tab (ADR 0078 §6)', () => {
-  it('opens over the folder level, and Back returns to that level', async () => {
+describe('File preview from the left panel (quiet start decision 11)', () => {
+  it('opens in the right panel and leaves the folder level where it was', async () => {
     await renderScreen();
     await openFolder('project');
     await click('letters');
@@ -122,7 +119,7 @@ describe('File preview in the Project tab (ADR 0078 §6)', () => {
     expect(within(preview).getByText('# letters/acme.md')).toBeTruthy();
     expect(within(preview).getByText('Job Search/letters/acme.md')).toBeTruthy();
     expect(within(preview).queryByText('Changed in this chat')).toBeNull();
-    expect(document.activeElement).toBe(within(preview).getByRole('button', { name: 'Back to files' }));
+    expect(document.activeElement).toBe(preview);
 
     // Escape belongs to the center pane while focus is there.
     const outside = screen.getByRole('switch', { name: 'Tools' });
@@ -130,9 +127,11 @@ describe('File preview in the Project tab (ADR 0078 §6)', () => {
     await act(async () => fireEvent.keyDown(outside, { key: 'Escape' }));
     expect(screen.getByRole('region', { name: 'Preview acme.md' })).toBeTruthy();
 
-    await click('Back to files');
+    // The browser stays on the same level under the preview, without listing it again.
+    const crumbsUnder = screen.getByRole('navigation', { name: 'Folder path' });
+    expect(within(crumbsUnder).getByRole('button', { name: 'letters' })).toBeTruthy();
+    await click("‹ Who's here");
     expect(screen.queryByRole('region', { name: /^Preview/ })).toBeNull();
-    // The browser stayed on the same level, without listing it again.
     const crumbs = screen.getByRole('navigation', { name: 'Folder path' });
     expect(within(crumbs).getByRole('button', { name: 'letters' }).getAttribute('aria-current')).toBe('location');
     expect(listFolder).toHaveBeenCalledTimes(2);
@@ -183,7 +182,7 @@ describe('File preview in the Project tab (ADR 0078 §6)', () => {
     await click('Open');
     expect(openFile).toHaveBeenCalledWith({ projectId: 'p1', sourceId: 'project', relPath: 'plan.md', reveal: false });
     expect(screen.getByText('run.command could run a program.')).toBeTruthy();
-    await click('Show in Finder');
+    await click(`Show in ${FILE_MANAGER}`);
     expect(openFile).toHaveBeenLastCalledWith(expect.objectContaining({ reveal: true }));
   });
 
@@ -206,27 +205,29 @@ describe('File preview in the Project tab (ADR 0078 §6)', () => {
 });
 
 describe('Files line names (ADR 0078 §7)', () => {
-  it('open the inspector on the Project tab with the preview', async () => {
+  it("open the preview as details, and ‹ Who's here hides a panel the preview showed", async () => {
     startInspectorClosed();
     await renderScreen();
     expect(details()).toBeNull();
 
     await click('Files line: letters/acme.md');
     expect(details()).toBeTruthy();
-    expect(selectedTab()).toBe('Project');
+    // The preview is details: no tab strip, and ‹ Who's here above it (quiet start phase 7).
+    expect(within(details()!).queryByRole('navigation', { name: 'Inspector' })).toBeNull();
     const preview = screen.getByRole('region', { name: 'Preview acme.md' });
     expect(within(preview).getByText('Changed in this chat')).toBeTruthy();
     expect(readFile).toHaveBeenCalledWith({ projectId: 'p1', sourceId: 'project', relPath: 'letters/acme.md' });
 
-    // A second name opens while the tab stays open.
-    await click('Back to files');
+    await click("‹ Who's here");
+    expect(details()).toBeNull();
+
+    // With the panel already open, ‹ Who's here returns to the list.
+    await click('Show details');
     await click('Files line: letters/acme.md');
     expect(screen.getByRole('region', { name: 'Preview acme.md' })).toBeTruthy();
-
-    // Back shows the folder list; the request doesn't open the preview again on a later mount.
-    await click('Back to files');
-    await act(async () => fireEvent.click(screen.getAllByRole('button', { name: 'Hide details' })[0]));
-    await click('Show details');
+    await click("‹ Who's here");
+    expect(details()).toBeTruthy();
     expect(screen.queryByRole('region', { name: /^Preview/ })).toBeNull();
+    expect(within(details()!).getByRole('heading', { name: "Who's here" })).toBeTruthy();
   });
 });

@@ -1,3 +1,4 @@
+import '../../../__tests__/asMac';
 import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -65,6 +66,14 @@ describe('AddonDetail', () => {
     expect(screen.getAllByText('Needs more memory').length).toBeGreaterThan(0);
   });
 
+  it('promises no make-room install when the port is also in use, since Install stays off', async () => {
+    stubAddons([listing({ usedMiB: 10957, portInUse: true })]);
+    renderDetail();
+    expect(((await installButton()) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Turn off another add-on to free memory for this one.')).toBeTruthy();
+    expect(screen.queryByText(/^Installing gives the container engine/)).toBeNull();
+  });
+
   it('shows the port-in-use check', async () => {
     stubAddons([listing({ portInUse: true })]);
     renderDetail();
@@ -73,6 +82,15 @@ describe('AddonDetail', () => {
       screen.getByText('Something on this Mac already uses port 3000. Stop it, then check again.')
     ).toBeTruthy();
     expect(screen.getAllByText('Port in use').length).toBeGreaterThan(0);
+  });
+
+  it('names the port the fit check read from the stack .env', async () => {
+    stubAddons([listing({ portInUse: true, port: 13000 })]);
+    renderDetail();
+    await installButton();
+    expect(
+      screen.getByText('Something on this Mac already uses port 13000. Stop it, then check again.')
+    ).toBeTruthy();
   });
 
   it('asks for the agent stack in place of the fit checks while the engine is down', async () => {

@@ -15,6 +15,7 @@ import {
   setPromptWritingVoice,
   setReplyWritingVoice,
 } from './hermesAgentStore';
+import { chatIdsFor, distinctIds } from './hermesSessionIds';
 
 // Stopped and interrupted replies (run-control spec, Phase 1). Hermes saves a stopped
 // turn's streamed text but not why it ended, and it may still be winding the turn down
@@ -83,12 +84,16 @@ export function settleInterruptedTurn(
   settling.set(sessionId, settled);
 }
 
-/** Note how the newest reply ended, keyed by its durable Hermes row (spec decision 3). */
+/**
+ * Note how the newest reply ended, keyed by its durable Hermes row (spec decision 3), under the
+ * stored id: the runtime id the turn ran with is replaced when Hermes or the app restarts.
+ */
 async function recordReplyEnding(sessionId: string, ending: HermesReplyEnding): Promise<void> {
-  const history = await getHermesGatewaySession().getSessionHistory(sessionId);
+  const gateway = getHermesGatewaySession();
+  const history = await gateway.getSessionHistory(sessionId);
   const last = history[history.length - 1];
   if (last?.role === 'assistant' && last.rowId != null) {
-    setReplyEnding(sessionId, last.rowId, ending);
+    setReplyEnding(gateway.storedSessionId(sessionId), last.rowId, ending);
   }
 }
 
@@ -96,8 +101,9 @@ async function recordReplyEnding(sessionId: string, ending: HermesReplyEnding): 
 const TURN_ROW_SLACK_S = 2;
 
 /**
- * Note why a turn ended without a reply, keyed by the unanswered user row. Only when the
- * transcript ends on that user row: if Hermes saved any reply, there is nothing to note.
+ * Note why a turn ended without a reply, keyed by the unanswered user row under the stored id.
+ * Only when the transcript ends on that user row: if Hermes saved any reply, there is nothing
+ * to note.
  * Returns whether Hermes holds the turn; `startedAt` (ms) tells its row from older ones.
  */
 export async function recordNoReply(
@@ -105,10 +111,11 @@ export async function recordNoReply(
   noReply: HermesNoReply,
   startedAt = 0
 ): Promise<boolean> {
-  const history = await getHermesGatewaySession().getSessionHistory(sessionId);
+  const gateway = getHermesGatewaySession();
+  const history = await gateway.getSessionHistory(sessionId);
   const last = history[history.length - 1];
   if (last?.role === 'user' && last.rowId != null) {
-    setNoReply(sessionId, last.rowId, noReply);
+    setNoReply(gateway.storedSessionId(sessionId), last.rowId, noReply);
     return true;
   }
   const since = startedAt / 1000 - TURN_ROW_SLACK_S;
@@ -181,7 +188,11 @@ export async function recordRoomReplyWritingVoices(
   return noted;
 }
 
-/** Hydrated history with each noted reply's ending, and each unanswered turn's reason. */
+/**
+ * Hydrated history with each noted reply's ending, and each unanswered turn's reason. Reads
+ * every id the chat goes by: notes are written under the stored id, older ones under the
+ * runtime id the turn ran with.
+ */
 export function withReplyEndings(
   messages: HermesChatMessage[],
   sessionIds: Array<string | null | undefined>
@@ -189,8 +200,7 @@ export function withReplyEndings(
   const endings: Record<string, HermesReplyEnding> = {};
   const noReplies: Record<string, HermesNoReply> = {};
   const voices: Record<string, string> = {};
-  for (const id of new Set(sessionIds)) {
-    if (!id) continue;
+  for (const id of distinctIds(sessionIds.flatMap((s) => chatIdsFor(s)))) {
     Object.assign(endings, getReplyEndings(id));
     Object.assign(noReplies, getNoReplies(id));
     Object.assign(voices, getReplyWritingVoices(id));

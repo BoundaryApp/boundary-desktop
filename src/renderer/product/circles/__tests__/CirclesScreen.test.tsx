@@ -296,8 +296,8 @@ describe('the Circles destination', () => {
 
   it('leaves Chat to This Mac: its rail as it was, and no Circle anywhere', async () => {
     render(<WorkbenchChatScreen />);
-    expect(await within(rail()).findByRole('button', { name: /Mentions/ })).toBeTruthy();
-    expect(within(rail()).getByRole('button', { name: 'All chats' })).toBeTruthy();
+    expect(await within(rail()).findByRole('button', { name: 'Search and go to' })).toBeTruthy();
+    expect(within(rail()).getByText('Chats')).toBeTruthy();
     await waitFor(() => expect(chatChannels).toHaveBeenCalled());
     await act(async () => {});
     expect(screen.queryByText('Book club')).toBeNull();
@@ -1126,6 +1126,8 @@ describe('the Circles destination', () => {
       expect(box.value).toBe('The reply as Hermes wrote it');
       expect(screen.getByText('Shows as: Shared from a chat · reply from qwen3-8b')).toBeTruthy();
       expect(screen.getByText('Everyone in this Circle gets a copy that you can’t take back.')).toBeTruthy();
+      // The sheet can open before the channel list is read, and until then has only General.
+      await screen.findByRole('option', { name: 'Garden' });
       fireEvent.change(screen.getByRole('combobox', { name: 'Channel' }), { target: { value: 'garden' } });
       fireEvent.change(box, { target: { value: 'Only this part' } });
       fireEvent.click(screen.getByRole('button', { name: 'Share' }));
@@ -1210,7 +1212,7 @@ describe('the Circles destination', () => {
     expect(viewing).toHaveBeenCalledWith({ circleKey: KEY, channel: 'general', focused: document.hasFocus() });
     viewing.mockClear();
     act(() => dispatchAppCommand('go-chat'));
-    await within(rail()).findByRole('button', { name: /Mentions/ });
+    await within(rail()).findByRole('button', { name: 'Search and go to' });
     expect(viewing).toHaveBeenLastCalledWith(null);
   });
 
@@ -1224,7 +1226,7 @@ describe('the Circles destination', () => {
       more: false,
     });
     render(<Shell />);
-    await within(rail()).findByRole('button', { name: /Mentions/ });
+    await within(rail()).findByRole('button', { name: 'Search and go to' });
     await waitFor(() => expect(getState).toHaveBeenCalled());
     await act(async () => {});
     clickNotification({ circleKey: KEY, channel: 'garden', ref: { author: MAYA, id: '0123456789abcdef' } });
@@ -1240,7 +1242,7 @@ describe('the Circles destination', () => {
     const onCommand = (event: Event) => commands.push((event as CustomEvent).detail);
     window.addEventListener('boundary:command', onCommand);
     render(<Shell />);
-    await within(rail()).findByRole('button', { name: /Mentions/ });
+    await within(rail()).findByRole('button', { name: 'Search and go to' });
     await waitFor(() => expect(getState).toHaveBeenCalled());
     await act(async () => {});
     expect(() =>
@@ -1248,7 +1250,7 @@ describe('the Circles destination', () => {
     ).not.toThrow();
     window.removeEventListener('boundary:command', onCommand);
     expect(screen.queryByRole('complementary', { name: 'Circles' })).toBeNull();
-    expect(within(rail()).getByRole('button', { name: /Mentions/ })).toBeTruthy();
+    expect(within(rail()).getByRole('button', { name: 'Search and go to' })).toBeTruthy();
     expect(window.localStorage.getItem('boundary:chat-place')).toBeNull();
     expect(commands).not.toContain('go-circles');
   });
@@ -1345,7 +1347,7 @@ describe('the Circles destination', () => {
       return found;
     });
     render(<Shell />);
-    await within(rail()).findByRole('button', { name: /Mentions/ });
+    await within(rail()).findByRole('button', { name: 'Search and go to' });
     await waitFor(() => expect(getState).toHaveBeenCalled());
     await act(async () => {});
     clickNotification({ circleKey: KEY, channel: 'garden', ref: { author: target.author, id: target.id } });

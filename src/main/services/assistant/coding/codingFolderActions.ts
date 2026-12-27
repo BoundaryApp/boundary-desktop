@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,6 +32,7 @@ import { codingGrantRefuseMessage, folderFacts, refuseCodingGrantReason } from '
 import { findCodingGrant, removeCodingGrantRecord } from './codingGrantStore';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import { errorText } from '../../../../shared/utils/errorText';
+import { TRASH } from '../../../thisHost';
 
 /**
  * Removing and deleting coding folders (ADR 0028 §10, §11). Removing never touches files.
@@ -327,7 +329,7 @@ export async function deleteCodingFolder(
     await codingFolderDeps().trash(hostPath);
   } catch (error) {
     return failAudited(
-      `Coding access was removed, but ${name} couldn’t be moved to the Trash: ${
+      `Coding access was removed, but ${name} couldn’t be moved to the ${TRASH}: ${
         errorText(error)
       }`
     );
@@ -337,7 +339,22 @@ export async function deleteCodingFolder(
   return { ...listCodingGrants(), trashed: true };
 }
 
-/** Open the Trash in Finder, where a deleted folder can be put back. */
-export async function showTrash(): Promise<void> {
-  await shell.openPath(path.join(os.homedir(), '.Trash'));
+/**
+ * Open the Trash or Recycle Bin, where a deleted folder can be put back. The Recycle Bin has no
+ * folder of its own to open, so Explorer is asked for it by its shell name. Linux desktops keep
+ * the home Trash where the freedesktop.org Trash specification puts it.
+ */
+export async function showTrash(platform: NodeJS.Platform = process.platform): Promise<void> {
+  if (platform === 'win32') {
+    const program = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe');
+    const explorer = spawn(program, ['shell:RecycleBinFolder'], { detached: true, stdio: 'ignore' });
+    explorer.on('error', (error) => console.warn(`[coding] Couldn’t open the Recycle Bin: ${errorText(error)}`));
+    explorer.unref();
+    return;
+  }
+  const folder =
+    platform === 'darwin'
+      ? path.join(os.homedir(), '.Trash')
+      : path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'Trash', 'files');
+  await shell.openPath(folder);
 }

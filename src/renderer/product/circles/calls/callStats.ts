@@ -3,6 +3,7 @@
  * transport check. Pure functions of a report, so editing the check can't break a call.
  */
 import type { ADDRESS_CLASSES, CallCheckMedia, CallCheckResult } from '@boundary/circles/shared';
+import { isOneOf } from '../../../../shared/utils/isOneOf';
 
 /**
  * This Mac's tunnel endpoint as a remote candidate. Its priority is below any real candidate's,
@@ -313,7 +314,7 @@ export function readSample(before: RTCStatsReport | StatsList, after: RTCStatsRe
   if (sender) {
     const reason = sender.qualityLimitationReason;
     if (typeof reason === 'string') {
-      out.limitation = (LIMITATIONS as readonly string[]).includes(reason) ? (reason as CallSample['limitation']) : 'other';
+      out.limitation = isOneOf(LIMITATIONS, reason) ? reason : 'other';
     }
     if (typeof sender.targetBitrate === 'number') out.targetKbps = sender.targetBitrate / 1000;
     const remote =

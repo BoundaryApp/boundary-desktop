@@ -129,6 +129,13 @@ describe('askChatModelOnce', () => {
     }
   });
 
+  it('a direct plan sends the resolved model, not the account’s own, when the two differ', async () => {
+    const run = deps({ resolve: async () => ({ ...resolved, modelId: 'vendor/picked' }) });
+    await createAskChatModelOnce(run.deps)(messages, options);
+    expect(run.calls[0].url).toBe('https://cloud.test/api/v1/chat/completions');
+    expect(run.calls[0].body).toMatchObject({ model: 'vendor/picked' });
+  });
+
   it('a routed plan posts to the router with its token and a once- session key, and releases it after', async () => {
     const run = deps({ plan: async () => ({ kind: 'routed', chain: routedChain, slowestUrl: 'http://local.test/v1' }) }, () =>
       sse([content('ok'), finish('stop')], { headers: { 'x-boundary-served': 'local:' } })

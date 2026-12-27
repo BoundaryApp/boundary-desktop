@@ -1,4 +1,5 @@
-/** Host API: OS-encrypted storage and secret redaction. Re-exports only. */
+/** Host API: Boundary's config store, OS-encrypted storage and secret redaction. Re-exports only. */
+export { createConfigStore } from '../configStore';
 export {
   decryptFromBase64,
   encryptToBase64,

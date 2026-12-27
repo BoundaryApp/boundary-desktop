@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { predictWrites, type PredictFs, type Prediction, type PredictedWrite } from '../hostRunPredict';
+import { predictWrites, startupWritePaths, type PredictFs, type Prediction, type PredictedWrite } from '../hostRunPredict';
+import { hostRunDenyPathsFor } from '../hostChangeServices';
 
 type Entry = 'file' | 'dir' | { link: string };
 
@@ -219,16 +220,71 @@ describe('predictWrites', () => {
     expect(await predict('cd x && rm y')).toEqual(lasting('unreadable'));
   });
 
+  // The card would name, and the sandbox allow, a.txt in cwd rather than in x.
+  it.each([
+    'cd x && rm a.txt',
+    'cd x; rm a.txt',
+    'cd x\nrm a.txt',
+    '(cd x && rm a.txt)',
+    'if cd x; then rm a.txt; fi',
+    'pushd x && rm a.txt',
+    'builtin cd x && rm a.txt',
+    'command cd x && rm a.txt',
+    'cd x && echo y > a.txt',
+    'cd x && cat in.txt | tee a.txt',
+    'cd /u/w && rm a.txt',
+  ])('treats %j as unreadable rather than resolving the write against cwd', async (command) => {
+    expect(await predict(command)).toEqual(lasting('unreadable'));
+  });
+
   it('allows cd before a read', async () => {
     expect(await predict('cd x && ls')).toEqual({ kind: 'read' });
   });
 
-  it.each(['sudo rm x', 'su -c ls'])('refuses %s as another user', async (command) => {
-    expect(await predict(command)).toEqual(lasting('other-user'));
+  it.each([
+    ['sudo rm x', 'sudo'],
+    ['su -c ls', 'su'],
+  ])('refuses %s as another user', async (command, program) => {
+    expect(await predict(command)).toEqual({ kind: 'lasting', reason: 'other-user', program });
   });
 
-  it('refuses a shell start-up file', async () => {
-    expect(await predict('echo x >> ~/.zshrc', { '/u/.zshrc': 'file' })).toEqual(lasting('startup-item'));
+  it.each([
+    ["osascript -e 'x'", 'osascript'],
+    ['launchctl list', 'launchctl'],
+    ['/usr/bin/shortcuts run x', 'shortcuts'],
+    ['tccutil reset All', 'tccutil'],
+    ['diskutil list', 'diskutil'],
+    ['tmutil listbackups', 'tmutil'],
+    ['automator x', 'automator'],
+    ['osacompile x', 'osacompile'],
+    ['security find-generic-password', 'security'],
+    ['defaults write com.x k v', 'defaults write'],
+    ['defaults delete com.x k', 'defaults delete'],
+    ['defaults import com.x f', 'defaults import'],
+    ['defaults rename com.x a b', 'defaults rename'],
+  ])('predicts blocked programs as lasting: %s', async (command, program) => {
+    expect(await predict(command)).toEqual({ kind: 'lasting', reason: 'blocked-program', program });
+  });
+
+  it('sees a defaults write after -currentHost', async () => {
+    expect(await predict('defaults -currentHost write com.x k v')).toEqual({ kind: 'lasting', reason: 'blocked-program', program: 'defaults write' });
+  });
+
+  it('treats defaults read as a read', async () => {
+    expect(await predict('defaults read com.x')).toEqual({ kind: 'read' });
+  });
+
+  it('exports the start-up paths it guards', () => {
+    expect(startupWritePaths('/Users/u').literal).toContain('/Users/u/.zshrc');
+    expect(startupWritePaths('/Users/u').trees).toContain('/Users/u/Library/LaunchAgents');
+  });
+
+  it('refuses a shell start-up file and names the writes', async () => {
+    expect(await predict('echo x >> ~/.zshrc', { '/u/.zshrc': 'file' })).toEqual({
+      kind: 'lasting',
+      reason: 'startup-item',
+      writes: [w('/u/.zshrc', 'modify')],
+    });
   });
 
   it('refuses a launch agent', async () => {
@@ -238,7 +294,7 @@ describe('predictWrites', () => {
         '/u/Library/LaunchAgents': 'dir',
         '/u/w/p.plist': 'file',
       }),
-    ).toEqual(lasting('startup-item'));
+    ).toMatchObject({ kind: 'lasting', reason: 'startup-item' });
   });
 
   it('refuses a path in the deny lists', async () => {
@@ -248,6 +304,19 @@ describe('predictWrites', () => {
         '/u/.ssh/id_ed25519': 'file',
       }),
     ).toEqual(lasting('denied-path'));
+  });
+
+  it('treats a write under a former Standard path as a reversible change at Full', async () => {
+    const entries = { ...BASE, '/u/Library': 'dir', '/u/Library/Safari': 'dir', '/u/Library/Safari/x': 'file' } as Record<string, Entry>;
+    const at = (effective: 'standard' | 'full'): Promise<Prediction> =>
+      predictWrites('rm ~/Library/Safari/x', {
+        cwd: '/u/w',
+        home: '/u',
+        denyPaths: hostRunDenyPathsFor({ effective, home: '/u', userData: '/u/ud', stack: null, platform: 'darwin' }),
+        fs: fakeFs(entries),
+      });
+    expect(await at('full')).toMatchObject({ kind: 'change' });
+    expect(await at('standard')).toEqual(lasting('denied-path'));
   });
 
   it('refuses deleting a folder that holds a denied path', async () => {
@@ -322,7 +391,7 @@ describe('predictWrites', () => {
     ['.bash_logout', 'echo x >> ~/.bash_logout'],
     ['environment.d', 'touch ~/.config/environment.d/a.conf'],
   ])('refuses a start-up item: %s', async (_name, command) => {
-    expect(await predict(command, { '/u/w/p.plist': 'file', '/u/Library': 'dir' })).toEqual(lasting('startup-item'));
+    expect(await predict(command, { '/u/w/p.plist': 'file', '/u/Library': 'dir' })).toMatchObject({ kind: 'lasting', reason: 'startup-item' });
   });
 
   it('matches denied paths without case', async () => {

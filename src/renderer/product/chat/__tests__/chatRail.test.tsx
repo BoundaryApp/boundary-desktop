@@ -5,8 +5,6 @@ import type { HermesChatThreadSummary } from '../../../../shared/types/hermesCha
 import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 
-vi.mock('../ProjectPicker', () => ({ ProjectPicker: (): null => null }));
-
 import { ChatRail, RAIL_HERMES_LIMIT, railOrder, type ChatRailProps } from '../ChatRail';
 import { setRunningTurnsForTests } from '../runningTurns';
 import { setKanbanSnapshotForTests } from '../kanbanActivity';
@@ -49,18 +47,9 @@ function renderRail(over: Partial<ChatRailProps> = {}) {
   const props: ChatRailProps = {
     projects: [],
     activeProjectId: null,
-    connecting: false,
-    onSelectProject: vi.fn(),
-    onClearProject: vi.fn(),
-    onNewProject: vi.fn(),
-    onCreateEmptyProject: vi.fn(),
     centerMode: 'conversation',
     onOpenTask: vi.fn(),
-    onOpenTasks: vi.fn(),
-    mentionsUnseen: 0,
-    onOpenMentions: vi.fn(),
     onOpenAllChats: vi.fn(),
-    onOpenProjectPage: vi.fn(),
     agents: [hermes, ana],
     activeThreadId: null,
     sameChat: (a, b) => Boolean(a && b && a === b),
@@ -68,15 +57,6 @@ function renderRail(over: Partial<ChatRailProps> = {}) {
     hermesChats: [],
     onOpenThread: vi.fn(),
     onNewHermesChat: vi.fn(),
-    channels: [],
-    onOpenChannel: vi.fn(),
-    onNewChannel: vi.fn(),
-    personalities: [],
-    standingDmByAgent: {},
-    onOpenDm: vi.fn(),
-    onMessageAgent: vi.fn(),
-    onNewAgent: vi.fn(),
-    onOpenRoster: vi.fn(),
     error: null,
     ...over,
   };
@@ -106,41 +86,22 @@ describe('ChatRail (ADR 0023)', () => {
     expect(screen.queryByRole('button', { name: 'All Hermes chats…' })).toBeNull();
   });
 
-  it('keeps the section order: All chats, Hermes, Channels, Direct messages', () => {
-    renderRail({ hermesChats: [chat(1)], channels: [room], personalities: [ana] });
+  it("lists the main agent's chats under Chats, with no Go to rows, channels or agents (ADR 0084 §3, §8)", () => {
+    const props = renderRail({ hermesChats: [chat(1)] });
+    for (const name of ['All chats', /^Mentions/, /^Tasks/]) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
     const text = document.querySelector('.wb-nav-scroll')?.textContent ?? '';
-    const at = (s: string) => text.indexOf(s);
-    expect(at('All chats')).toBeLessThan(at('Hermes'));
-    expect(at('Hermes')).toBeLessThan(at('Channels'));
-    expect(at('Channels')).toBeLessThan(at('Direct messages'));
-    expect(at('Direct messages')).toBeLessThan(at('Ana'));
-  });
-
-  it('lists personalities only under Direct messages, and the plus picks an agent', () => {
-    const props = renderRail({ personalities: [ana], standingDmByAgent: { ana: 'dm-ana' } });
-    expect(screen.queryByText('Default · this machine')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Ana/ }));
-    expect(props.onOpenDm).toHaveBeenCalledWith('ana');
-    fireEvent.click(screen.getByRole('button', { name: 'Message an agent' }));
-    expect(props.onMessageAgent).toHaveBeenCalled();
-    expect(props.onNewHermesChat).not.toHaveBeenCalled();
+    expect(text).toContain('ChatsCtrl+N');
+    for (const gone of ['Channels', 'Direct messages', 'Ana', 'All agents…']) expect(text).not.toContain(gone);
+    fireEvent.click(screen.getByRole('button', { name: 'New Hermes chat' }));
+    expect(props.onNewHermesChat).toHaveBeenCalled();
   });
 
   it('marks the open conversation', () => {
     renderRail({ hermesChats: [chat(1), chat(2)], activeThreadId: 'h2' });
     expect(screen.getByRole('button', { name: 'Chat 2' }).className).toContain('is-on');
     expect(screen.getByRole('button', { name: 'Chat 1' }).className).not.toContain('is-on');
-  });
-
-  it('shows Mentions with the unseen count, and opens it', () => {
-    const props = renderRail({ mentionsUnseen: 3 });
-    const row = screen.getByRole('button', { name: 'Mentions, 3 new' });
-    expect(row.textContent).toContain('3');
-    fireEvent.click(row);
-    expect(props.onOpenMentions).toHaveBeenCalled();
-    cleanup();
-    renderRail({ mentionsUnseen: 0 });
-    expect(screen.getByRole('button', { name: 'Mentions' }).querySelector('.wb-rail-count')).toBeNull();
   });
 
   it('walks Hermes rows, then channels, then DMs for ⌘[ / ⌘]', () => {
@@ -160,17 +121,10 @@ describe('ChatRail (ADR 0023)', () => {
       { requestId: 'r2', sessionIds: ['s-room'], agentSlug: null, startedAt: '2026-10-02T00:00:00Z' },
       { requestId: 'r3', sessionIds: ['dm-ana'], agentSlug: 'ana', startedAt: '2026-10-02T00:00:00Z' },
     ]);
-    renderRail({
-      hermesChats: [chat(1), chat(2)],
-      channels: [room],
-      personalities: [ana],
-      standingDmByAgent: { ana: 'dm-ana' },
-    });
+    renderRail({ hermesChats: [chat(1), chat(2)] });
     expect(screen.getAllByRole('img', { name: 'Hermes is working' })).toHaveLength(1);
     expect(within(screen.getByRole('button', { name: /Chat 2/ })).getByRole('img')).toBeTruthy();
     expect(within(screen.getByRole('button', { name: /Chat 1/ })).queryByRole('img')).toBeNull();
-    expect(screen.getByRole('img', { name: 'An agent is working in #research' })).toBeTruthy();
-    expect(screen.getByRole('img', { name: 'Ana is working' })).toBeTruthy();
     setRunningTurnsForTests([]);
   });
 });
@@ -238,71 +192,5 @@ describe('Working now (kanban tasks)', () => {
     const region = screen.getByRole('region', { name: /working now/i });
     expect(region.textContent).toContain('quiet for 3m');
     expect(region.querySelector('.wb-working-dot.is-quiet')).not.toBeNull();
-  });
-
-  it('puts a working dot on the assignee\'s DM row', () => {
-    setKanbanSnapshotForTests({ available: true, checkedAt: nowS, tasks: [boardTask()] });
-    renderRail({ personalities: [ana], standingDmByAgent: { ana: 's-ana' } });
-    expect(screen.getByRole('img', { name: 'Working on: Audit dependency licenses' })).toBeTruthy();
-  });
-});
-
-describe('Tasks row (kanban tasks)', () => {
-  const nowS = Math.floor(Date.now() / 1000);
-  const boardTask = (over: Partial<KanbanTaskSummary> = {}): KanbanTaskSummary => ({
-    id: 't_1',
-    title: 'Audit dependency licenses',
-    status: 'running',
-    assignee: 'ana',
-    workspaceKind: 'scratch',
-    workspacePath: null,
-    createdBySession: null,
-    createdAt: nowS - 400,
-    startedAt: nowS - 240,
-    completedAt: null,
-    lastHeartbeatAt: nowS - 3,
-    claimExpires: nowS + 600,
-    blockKind: null,
-    failures: 0,
-    ...over,
-  });
-
-  afterEach(() => {
-    setKanbanSnapshotForTests({ available: false, tasks: [], checkedAt: 0 });
-    cleanup();
-  });
-
-  it('is absent without a board', () => {
-    renderRail();
-    expect(screen.queryByRole('button', { name: /^Tasks/ })).toBeNull();
-  });
-
-  it('counts running tasks and tasks that need you, and opens the list', () => {
-    const onOpenTasks = vi.fn();
-    setKanbanSnapshotForTests({
-      available: true,
-      checkedAt: nowS,
-      tasks: [
-        boardTask(),
-        boardTask({ id: 't_2' }),
-        boardTask({ id: 't_3', status: 'review' }),
-        boardTask({ id: 't_4', status: 'blocked', blockKind: 'dependency' }),
-        boardTask({ id: 't_5', status: 'done', completedAt: nowS - 60 }),
-      ],
-    });
-    renderRail({ onOpenTasks });
-    const row = screen.getByRole('button', { name: 'Tasks, 1 needs you, 2 running' });
-    expect(row.textContent).toBe('Tasks1 needs you2 running');
-    expect(row.querySelector('.is-needs')?.textContent).toBe('1 needs you');
-    fireEvent.click(row);
-    expect(onOpenTasks).toHaveBeenCalled();
-  });
-
-  it('shows a bare row when the board is quiet', () => {
-    setKanbanSnapshotForTests({ available: true, checkedAt: nowS, tasks: [] });
-    renderRail({ centerMode: 'tasks' });
-    const row = screen.getByRole('button', { name: 'Tasks' });
-    expect(row.getAttribute('aria-current')).toBe('page');
-    expect(row.textContent).toBe('Tasks');
   });
 });

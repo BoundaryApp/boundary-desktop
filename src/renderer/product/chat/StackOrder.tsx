@@ -1,7 +1,15 @@
-/** One model in a stack, as the chip menu and the Project tab's footer list it. */
+import { RoutePillView } from '../inference/StackList';
+import type { RoutePill } from '../inference/stackRow';
+
+/**
+ * One model in a stack, as the chip menu and the Project tab's footer list it: the model's name and
+ * its route pill, as a stack row reads in Inference (inference stack spec decision 14).
+ */
 export interface StackOrderRow {
   key: string;
-  label: string;
+  name: string;
+  pill: RoutePill;
+  /** Why it isn't used, or what Boundary knows about it: cost of a turn, else context. */
   detail: string;
 }
 
@@ -22,10 +30,11 @@ export function StackOrder({
           <span className="wb-inf-order-num" aria-hidden="true">
             {index + 1}
           </span>
-          <span>
-            {row.label}
+          <span className="wb-inf-order-text">
+            {row.name}
             <small>{row.detail}</small>
           </span>
+          <RoutePillView pill={row.pill} />
         </li>
       ))}
     </ol>

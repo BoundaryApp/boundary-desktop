@@ -4,12 +4,17 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   parseEnv,
+  parseHermesEnv,
+  quoteHermesEnvValue,
   readEnvFile,
   removeEnvLines,
+  removeHermesEnvLines,
+  upsertHermesEnvLines,
   STACK_INLINE_COMMENT_KEYS,
   stripInlineEnvComments,
   upsertEnvLines,
 } from '../stackEnv';
+import { HERMES_ENV_CASES, HERMES_ENV_QUOTED } from './hermesEnvCases';
 
 describe('parseEnv', () => {
   it('reads KEY=value, strips quotes, and skips comments', () => {
@@ -166,5 +171,72 @@ describe('stripInlineEnvComments', () => {
 
   it('keeps the line ending of a rewritten line', () => {
     expect(stripInlineEnvComments('NEO4J_USERNAME=neo4j # x\r\nA=1\n', keys)).toBe('NEO4J_USERNAME=neo4j\r\nA=1\n');
+  });
+});
+
+describe('parseHermesEnv', () => {
+  it.each(HERMES_ENV_CASES.map((c) => [JSON.stringify(c.text), c] as const))('reads %s as Hermes v1.0.0 does', (_, c) => {
+    expect(parseHermesEnv(c.text)).toEqual(c.env);
+  });
+
+  it('reads escaped quotes and backslashes, comment lines, a BOM and trailing comments', () => {
+    const env = parseHermesEnv(
+      [
+        '\uFEFF# comment',
+        'ESCAPED="say \\"hi\\" \\\\ done"',
+        'QUOTED_NOTE="q" # note',
+        "SINGLE='x # y' # note",
+        'TRAILING=value # note',
+        'HASH=foo#bar',
+      ].join('\n')
+    );
+    expect(env).toEqual({
+      ESCAPED: 'say "hi" \\ done',
+      QUOTED_NOTE: 'q',
+      SINGLE: 'x # y',
+      TRAILING: 'value',
+      HASH: 'foo#bar',
+    });
+  });
+
+  it('reads what parseEnv misreads', () => {
+    const text = 'A="x\\"y"\nB="a\\\\b"\nC="q"junk\nexport D=1 # note\n';
+    expect(parseHermesEnv(text)).toEqual({ A: 'x"y', B: 'a\\b', D: '1' });
+    expect(parseEnv(text)).not.toEqual(parseHermesEnv(text));
+  });
+});
+
+describe('quoteHermesEnvValue', () => {
+  it.each(HERMES_ENV_QUOTED.map((c) => [JSON.stringify(c.value), c] as const))('writes %s as Hermes does', (_, c) => {
+    expect(quoteHermesEnvValue(c.value)).toBe(c.written);
+    expect(parseHermesEnv(`K=${c.written}\n`).K).toBe(c.value);
+  });
+});
+
+describe('upsertHermesEnvLines', () => {
+  it('quotes values so Hermes reads them back unchanged', () => {
+    const values = { A: 'pa ss #word', B: 'say "hi" \\ done', C: "it's", D: 'plain' };
+    const next = upsertHermesEnvLines('A=old\n', values);
+    expect(next).toBe('A="pa ss #word"\nB="say \\"hi\\" \\\\ done"\nC="it\'s"\nD=plain\n');
+    expect(parseHermesEnv(next)).toEqual(values);
+  });
+
+  it('rewrites a value over several lines whole and keeps the rest byte-for-byte', () => {
+    const before = '# keep\r\nA=1\r\n\n  export B="line1\nline2" # note\nC=3';
+    expect(upsertHermesEnvLines(before, { B: 'new' })).toBe('# keep\r\nA=1\r\n\nB=new\nC=3');
+    expect(upsertHermesEnvLines(before, { C: '4', D: '5' })).toBe('# keep\r\nA=1\r\n\n  export B="line1\nline2" # note\nC=4\nD=5\n');
+  });
+
+  it('leaves the text alone when a value is already there as Hermes wrote it', () => {
+    const before = 'A="a b"\nB=x\n';
+    expect(upsertHermesEnvLines(before, { A: 'a b', B: 'x' })).toBe(before);
+  });
+});
+
+describe('removeHermesEnvLines', () => {
+  it('drops every assignment of the key, a value over several lines included', () => {
+    const before = 'A=1\nB="x\ny"\nC=3\nexport B=again\n';
+    expect(removeHermesEnvLines(before, ['B'])).toBe('A=1\nC=3\n');
+    expect(removeHermesEnvLines(before, ['missing'])).toBe(before);
   });
 });

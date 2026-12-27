@@ -18,6 +18,7 @@ import {
 } from '../builtinAddons';
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import { localStackFiles } from '../../stackHost/localStackHost';
+import { createTestAddonRuns } from './addonRunsFake';
 
 // A fake of `addon.sh` for n8n and LightRAG, from the stack at v0.3.14: scripts/addon.sh cmd_enable
 // runs `apply_flags` (step flags, builtin.flag=1), each one-shot (step start, target n8n-import),
@@ -173,6 +174,7 @@ describe.each<BuiltinAddonId>(['n8n', 'lightrag'])('%s installer', (id) => {
       checkFit: async () => fits,
       isLocalStack: () => local,
       exclusive: (work) => work(),
+      runs: createTestAddonRuns().runs,
       log,
       afterDisable: async () => {
         afterDisable += 1;

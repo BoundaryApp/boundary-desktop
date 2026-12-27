@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DirectMessage } from '../../../../../../packages/circles/src/shared/types';
 import { ME, circleMember, circleSnapshot } from '../../../../__tests__/circleFixtures';
@@ -45,6 +45,8 @@ function chatOf(extra: Partial<DirectChatView> = {}): DirectChatView {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   resetRememberedForTests();
 });
 
@@ -65,5 +67,26 @@ describe('DirectThread', () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it('scrolls to the original again on a second click on its quote, and lights it for two seconds from then', async () => {
+    vi.useFakeTimers();
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => undefined);
+    const hers: DirectMessage = { ...mine, id: '0000000000000002', author: MAYA, mine: false, text: 'Snacks?' };
+    const reply: DirectMessage = { ...mine, id: '0000000000000003', text: 'Yes', reply: { author: MAYA, id: hers.id } };
+    render(<DirectThread circle={circle} peer={MAYA} name="Maya" ended={false} chat={chatOf({ messages: [hers, reply] })} />);
+    await act(async () => undefined);
+    const lit = () => document.querySelector(`[data-message="${MAYA}/${hers.id}"]`)?.className.includes('is-highlighted');
+    const click = () => fireEvent.click(screen.getByRole('button', { name: "Go to Maya's message" }));
+    scroll.mockClear();
+    click();
+    expect(scroll).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(1_500));
+    click();
+    expect(scroll).toHaveBeenCalledTimes(2);
+    act(() => vi.advanceTimersByTime(1_500));
+    expect(lit()).toBe(true);
+    act(() => vi.advanceTimersByTime(500));
+    expect(lit()).toBe(false);
   });
 });

@@ -43,6 +43,12 @@ export function createValueStore<T>(initial: T, load: () => T = () => initial): 
   return store;
 }
 
+/** A value store backed by this Mac's local storage. */
+export interface StoredValue<T> extends ValueStore<T> {
+  /** Read storage again after something else wrote it, and tell subscribers. Writes nothing. */
+  reread(): void;
+}
+
 /** How a stored value is written to and read from its local storage string. */
 export interface StoredValueCodec<T> {
   /** Turns the stored string into a value for `accept` to check. May throw on junk. */
@@ -65,7 +71,7 @@ export function createStoredValue<T>(
   fallback: T,
   accept: (value: unknown) => value is T,
   codec: StoredValueCodec<T> = JSON_CODEC
-): ValueStore<T> {
+): StoredValue<T> {
   const read = (): T => {
     try {
       const raw = window.localStorage.getItem(key);
@@ -78,6 +84,8 @@ export function createStoredValue<T>(
   const store = createValueStore(fallback, read);
   return {
     ...store,
+    // The inner store's set, so what was read isn't written back.
+    reread: () => store.set(read()),
     set(next) {
       store.set(next);
       try {

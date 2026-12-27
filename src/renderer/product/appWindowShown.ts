@@ -13,13 +13,33 @@ const listeners = new Set<(shown: boolean) => void>();
 const shown = createIpcStore<boolean>({
   initial: true,
   start: (store) => {
-    window.electronAPI.appWindow.onShown((next) => {
+    let heard = false;
+    const follow = (next: boolean) => {
       document.body.classList.toggle(HIDDEN_CLASS, !next);
       store.set(next);
       for (const listener of [...listeners]) listener(next);
+    };
+    window.electronAPI.appWindow.onShown((next) => {
+      heard = true;
+      follow(next);
     });
+    // Main sends changes only, so a page that reloads in a hidden window asks.
+    void window.electronAPI.appWindow
+      .isShown()
+      .then((first) => {
+        if (!heard && first === false) follow(false);
+      })
+      .catch((): void => undefined);
   },
 });
+
+/**
+ * Keep the page's body class current. `ProductApp` calls this once, so animations pause
+ * whether or not anything on screen reads the signal.
+ */
+export function followAppWindowShown(): void {
+  shown.start();
+}
 
 export function useAppWindowShown(): boolean {
   return useIpcStore(shown);

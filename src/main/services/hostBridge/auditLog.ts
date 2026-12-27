@@ -25,6 +25,10 @@ export interface AuditEntry {
   pathCount?: number;
   /** Set when the predictor couldn't read the command and it ran read-only. */
   predicted?: 'unreadable';
+  /** `host_run`: the call ran through the system runner (`hostRunSystemRunner.ts`). */
+  runner?: 'system';
+  /** `host_run`: the system run went through the administrator password dialog. */
+  elevated?: true;
 }
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ServerRequest } from '../vendor/json-rpc-channel';
-import type { SignupRun } from '../../../providerSignup/signupRuns';
+import type { CatalogProviderId } from '../../../../../shared/providerCatalog';
 import {
   captureBindingFor,
   clearParkedCredentialRequests,
@@ -11,17 +11,19 @@ import {
 } from '../hermesCredentialRequests';
 
 const signup = vi.hoisted(() => ({
-  runs: [] as SignupRun[],
+  runs: [] as Array<{ sessionId: string; catalogId: CatalogProviderId }>,
   stored: {} as Record<string, string>,
   configuredSlots: new Set<string>(),
-  markConnected: vi.fn(),
+  connect: vi.fn(),
 }));
 
-vi.mock('../../../providerSignup/signupRuns', () => ({
-  getSignupRuns: () => ({
-    record: vi.fn(),
-    markConnected: signup.markConnected,
-    forSession: (ids: readonly string[]) => signup.runs.find((run) => ids.includes(run.sessionId)) ?? null,
+vi.mock('../../../providerSignup/signupRunHost', () => ({
+  getSignupRunHost: () => ({
+    runForSession: (ids: readonly string[]) => {
+      const run = signup.runs.find((r) => ids.includes(r.sessionId));
+      return run ? { catalogId: run.catalogId } : null;
+    },
+    connect: signup.connect,
   }),
 }));
 vi.mock('../hermesSessionIds', () => ({
@@ -31,19 +33,30 @@ vi.mock('../../../onboarding/OpenAiOnboardingStore', () => ({
   slotHasStoredKey: (slot: string) => signup.configuredSlots.has(slot),
 }));
 
-const connect = vi.hoisted(() => ({
-  requestVault: vi.fn(),
-  save: vi.fn(),
-  probe: vi.fn(),
+const keys = vi.hoisted(() => ({
+  here: false,
+  saved: {} as Record<string, { host: string; placeholder: string }>,
+  saves: [] as Array<Record<string, unknown>>,
+  agent: null as string | null,
+  next: 1,
 }));
-vi.mock('../hermesGatewaySession', () => ({
-  getHermesGatewaySession: () => ({ requestVault: connect.requestVault }),
+vi.mock('../../../integrationKeys/integrationKeysService', () => ({
+  integrationKeysHere: () => keys.here,
+  savedKeySummary: (name: string) => (keys.saved[name] ? { host: keys.saved[name].host } : null),
+  savedKeyFor: async (name: string) => keys.saved[name] ?? null,
+  saveKeyFromCard: async (input: { name: string; host: string; placement: { kind: string; name?: string }; key: string; agent: string | null }) => {
+    if (!/^[a-z0-9.-]+\.[a-z]+$/.test(input.host.trim())) throw new Error('Enter a site name such as api.example.com.');
+    if (input.placement.kind !== 'bearer' && input.placement.name === 'Host') throw new Error('bad name');
+    keys.saves.push(input);
+    const placeholder = `bdk_${String(keys.next++).padStart(43, '0')}`;
+    keys.saved[input.name] = { host: input.host, placeholder };
+    return { placeholder };
+  },
 }));
-vi.mock('../../../onboarding/ipcHandlers', () => ({
-  saveLlmConnectionChecked: connect.save,
-}));
-vi.mock('../../../onboarding/probeSlotHealth', () => ({
-  probeSlotHealth: connect.probe,
+const loginSaves = vi.hoisted(() => ({ sent: vi.fn(), undo: vi.fn(), choose: vi.fn(), options: vi.fn() }));
+vi.mock('../../loginSaves/loginSavesRuntime', () => ({ getLoginSaves: () => loginSaves }));
+vi.mock('../hermesAgentStore', () => ({
+  getSessionAgentSlug: () => keys.agent,
 }));
 
 function request(method: string, params: Record<string, unknown>, id = 'rpc-1') {
@@ -55,13 +68,10 @@ function request(method: string, params: Record<string, unknown>, id = 'rpc-1') 
 describe('hermesCredentialRequests', () => {
   afterEach(() => {
     clearParkedCredentialRequests();
-    signup.markConnected.mockClear();
+    signup.connect.mockReset();
     signup.runs = [];
     signup.stored = {};
     signup.configuredSlots.clear();
-    connect.requestVault.mockReset();
-    connect.save.mockReset();
-    connect.probe.mockReset();
   });
 
   it('parks a secret request without any value in the event', async () => {
@@ -76,6 +86,7 @@ describe('hermesCredentialRequests', () => {
       kind: 'secret',
       envVar: 'GITHUB_TOKEN',
       prompt: 'Needed to open PRs',
+      keysHere: false,
       replayed: false,
     });
   });
@@ -158,6 +169,52 @@ describe('hermesCredentialRequests', () => {
       ).toEqual({ success: true });
       expect(JSON.parse(respond.mock.calls[0][0].value)).toEqual({ generate: true });
       expect(listParkedCredentialRequests()).toEqual([]);
+    });
+
+    it('keeps the Bitwarden choice from Hermes, and records it before the answer goes', async () => {
+      signup.stored = { s1: 'stored-1' };
+      const { req, respond } = request('vault.create_login', params);
+      loginSaves.choose.mockImplementationOnce(() => {
+        expect(respond).not.toHaveBeenCalled();
+        return loginSaves;
+      });
+      parkCredentialRequest(req);
+      const bitwarden = { account: 'personal', chat: 'stored-1' };
+      await respondToCredentialRequest({ rpcRequestId: 'rpc-1', createLogin: { generate: true }, bitwarden });
+      expect(loginSaves.choose).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 's1', storedId: 'stored-1', origin: params.origin, identifier: params.identifier, regenerate: false }),
+        bitwarden
+      );
+      expect(respond).toHaveBeenCalledWith({ value: '{"generate":true}' });
+      expect(loginSaves.sent).toHaveBeenCalledTimes(1);
+      expect(loginSaves.undo).not.toHaveBeenCalled();
+    });
+
+    it('still answers Hermes when the Bitwarden choice can’t be recorded', async () => {
+      loginSaves.choose.mockImplementationOnce(() => {
+        throw new Error('ENOSPC');
+      });
+      const { req, respond } = request('vault.create_login', params);
+      parkCredentialRequest(req);
+      const bitwarden = { account: 'personal', chat: null as string | null };
+      const result = await respondToCredentialRequest({ rpcRequestId: 'rpc-1', createLogin: { generate: true }, bitwarden });
+      expect(result).toEqual({ success: true });
+      expect(respond).toHaveBeenCalledWith({ value: '{"generate":true}' });
+    });
+
+    it('drops the Bitwarden choice when the answer can’t be sent, and ignores one on a decline', async () => {
+      loginSaves.choose.mockReset().mockReturnValue(loginSaves);
+      loginSaves.sent.mockReset();
+      const { req } = request('vault.create_login', params);
+      parkCredentialRequest(req, () => {
+        throw new Error('gone');
+      });
+      const bitwarden = { account: 'personal', chat: null as string | null };
+      await respondToCredentialRequest({ rpcRequestId: 'rpc-1', bitwarden });
+      expect(loginSaves.choose).not.toHaveBeenCalled();
+      await respondToCredentialRequest({ rpcRequestId: 'rpc-1', createLogin: { generate: true }, bitwarden });
+      expect(loginSaves.undo).toHaveBeenCalledTimes(1);
+      expect(loginSaves.sent).not.toHaveBeenCalled();
     });
 
     it('sends a typed password as {"password": ...}', async () => {
@@ -246,7 +303,7 @@ describe('hermesCredentialRequests', () => {
         error: "This key can't be connected here.",
       });
       expect(respond).not.toHaveBeenCalled();
-      expect(connect.requestVault).not.toHaveBeenCalled();
+      expect(signup.connect).not.toHaveBeenCalled();
       expect(listParkedCredentialRequests()).toHaveLength(1);
       await respondToCredentialRequest({ rpcRequestId: 'rpc-1' });
       expect(respond).toHaveBeenCalledWith({ value: '' });
@@ -266,7 +323,7 @@ describe('hermesCredentialRequests', () => {
       capture_id: CAPTURE_ID,
     };
     const startRun = () => {
-      signup.runs = [{ sessionId: 'stored-1', catalogId: 'huggingface', startedAt: '2026-11-25T10:00:00.000Z' }];
+      signup.runs = [{ sessionId: 'stored-1', catalogId: 'huggingface' }];
       signup.stored = { 'runtime-1': 'stored-1' };
     };
 
@@ -334,32 +391,35 @@ describe('hermesCredentialRequests', () => {
     });
 
     describe('Connect', () => {
-      const KEY = 'hf_secretTOKENvalue123';
       const okConnect = () => {
-        connect.requestVault.mockResolvedValue({ name: 'HF_TOKEN', origin: 'https://huggingface.co', value: KEY });
-        connect.save.mockResolvedValue({ success: true, status: { appDefault: null } });
-        connect.probe.mockResolvedValue({ success: true, health: 'reachable', status: { appDefault: null } });
+        signup.connect.mockResolvedValue({
+          ok: true,
+          catalogId: 'huggingface',
+          displayName: 'Hugging Face',
+          health: 'reachable',
+          isDefault: false,
+        });
       };
 
-      it('answers approve first, then takes the key and connects it', async () => {
+      it('answers approve first, then hands the capture id to the run and returns its outcome', async () => {
         startRun();
         okConnect();
         const order: string[] = [];
         const respond = vi.fn(() => {
           order.push('answer');
         });
-        connect.requestVault.mockImplementation(async () => {
-          order.push('take');
-          return { name: 'HF_TOKEN', origin: 'https://huggingface.co', value: KEY };
+        signup.connect.mockImplementation(async () => {
+          order.push('connect');
+          return { ok: true, catalogId: 'huggingface', displayName: 'Hugging Face', health: 'reachable', isDefault: false };
         });
         parkCredentialRequest(request('vault.capture_secret', viewer).req, respond);
         const result = await respondToCredentialRequest({ rpcRequestId: 'rpc-1', approve: true });
         expect(respond).toHaveBeenCalledWith({ value: 'approve' });
-        expect(order).toEqual(['answer', 'take']);
-        expect(connect.requestVault).toHaveBeenCalledWith('vault.take', { id: CAPTURE_ID, session_id: 'runtime-1' });
-        expect(connect.save).toHaveBeenCalledWith(
-          expect.objectContaining({ apiKey: KEY, slot: 'provider:huggingface', makeDefault: false })
-        );
+        expect(order).toEqual(['answer', 'connect']);
+        expect(signup.connect).toHaveBeenCalledWith(['runtime-1', 'stored-1'], {
+          captureId: CAPTURE_ID,
+          slotHadKey: false,
+        });
         expect(result).toEqual({
           success: true,
           signupConnect: {
@@ -370,10 +430,32 @@ describe('hermesCredentialRequests', () => {
             isDefault: false,
           },
         });
-        expect(signup.markConnected).toHaveBeenCalledWith(['runtime-1', 'stored-1']);
-        expect(JSON.stringify(result)).not.toContain(KEY);
         expect(JSON.stringify(result)).not.toContain(CAPTURE_ID);
         expect(listParkedCredentialRequests()).toEqual([]);
+      });
+
+      it('tells the run the slot already held a key when the card said it replaces one', async () => {
+        startRun();
+        okConnect();
+        signup.configuredSlots.add('provider:huggingface');
+        parkCredentialRequest(request('vault.capture_secret', viewer).req);
+        await respondToCredentialRequest({ rpcRequestId: 'rpc-1', approve: true });
+        expect(signup.connect).toHaveBeenCalledWith(expect.anything(), { captureId: CAPTURE_ID, slotHadKey: true });
+      });
+
+      it('names the provider on a refusal from the host', async () => {
+        startRun();
+        signup.connect.mockResolvedValue({ ok: false, error: "This chat isn't a sign-up Boundary started, so the key can't be connected from here." });
+        parkCredentialRequest(request('vault.capture_secret', viewer).req);
+        expect(await respondToCredentialRequest({ rpcRequestId: 'rpc-1', approve: true })).toEqual({
+          success: true,
+          signupConnect: {
+            ok: false,
+            catalogId: 'huggingface',
+            displayName: 'Hugging Face',
+            error: "This chat isn't a sign-up Boundary started, so the key can't be connected from here.",
+          },
+        });
       });
 
       it('answers a second Connect for the same request with not-pending and takes once', async () => {
@@ -398,19 +480,7 @@ describe('hermesCredentialRequests', () => {
           errorCode: 'not-pending',
         });
         expect(respond).toHaveBeenCalledTimes(1);
-        expect(connect.requestVault).toHaveBeenCalledTimes(1);
-      });
-
-      it('refuses when Hermes withdrew the request while Connect was starting', async () => {
-        startRun();
-        okConnect();
-        const { req, respond } = request('vault.capture_secret', viewer);
-        parkCredentialRequest(req);
-        const pending = respondToCredentialRequest({ rpcRequestId: 'rpc-1', approve: true });
-        dropParkedCredentialRequest('rpc-1');
-        expect(await pending).toMatchObject({ success: false, errorCode: 'not-pending' });
-        expect(respond).not.toHaveBeenCalled();
-        expect(connect.requestVault).not.toHaveBeenCalled();
+        expect(signup.connect).toHaveBeenCalledTimes(1);
       });
 
       it('refuses a run that ended between parking and answering, before sending anything', async () => {
@@ -423,7 +493,7 @@ describe('hermesCredentialRequests', () => {
           error: "This key can't be connected here.",
         });
         expect(respond).not.toHaveBeenCalled();
-        expect(connect.requestVault).not.toHaveBeenCalled();
+        expect(signup.connect).not.toHaveBeenCalled();
         expect(listParkedCredentialRequests()).toHaveLength(1);
       });
 
@@ -443,7 +513,7 @@ describe('hermesCredentialRequests', () => {
         parkCredentialRequest(req);
         expect(await respondToCredentialRequest({ rpcRequestId: 'rpc-1' })).toEqual({ success: true });
         expect(respond).toHaveBeenCalledWith({ value: '' });
-        expect(connect.requestVault).not.toHaveBeenCalled();
+        expect(signup.connect).not.toHaveBeenCalled();
       });
 
       it('takes nothing when the answer cannot be sent', async () => {
@@ -456,28 +526,24 @@ describe('hermesCredentialRequests', () => {
           success: false,
           error: 'socket gone',
         });
-        expect(connect.requestVault).not.toHaveBeenCalled();
+        expect(signup.connect).not.toHaveBeenCalled();
         expect(listParkedCredentialRequests()).toHaveLength(1);
       });
 
-      it('returns the connect failure with the answer sent', async () => {
+      it('returns the run\'s failure with the answer sent', async () => {
         startRun();
-        okConnect();
-        connect.requestVault.mockResolvedValue({ name: 'OTHER', origin: 'https://huggingface.co', value: KEY });
+        const failure = {
+          ok: false,
+          catalogId: 'huggingface',
+          displayName: 'Hugging Face',
+          error: 'Hermes handed back something other than the key, so nothing was saved.',
+        };
+        signup.connect.mockResolvedValue(failure);
         parkCredentialRequest(request('vault.capture_secret', viewer).req);
-        const answered = await respondToCredentialRequest({ rpcRequestId: 'rpc-1', approve: true });
-        expect(answered).toEqual({
+        expect(await respondToCredentialRequest({ rpcRequestId: 'rpc-1', approve: true })).toEqual({
           success: true,
-          signupConnect: {
-            ok: false,
-            catalogId: 'huggingface',
-            displayName: 'Hugging Face',
-            error: 'Hermes handed back something other than the key, so nothing was saved.',
-          },
+          signupConnect: failure,
         });
-        expect(signup.markConnected).not.toHaveBeenCalled();
-        expect(connect.save).not.toHaveBeenCalled();
-        expect(JSON.stringify(answered)).not.toContain(KEY);
       });
     });
 
@@ -515,5 +581,121 @@ describe('hermesCredentialRequests', () => {
     const result = await respondToCredentialRequest({ rpcRequestId: 'nope', value: 'v' });
     expect(result.success).toBe(false);
     expect(result.errorCode).toBe('not-pending');
+  });
+});
+
+describe('secret requests and integration keys (ADR 0082)', () => {
+  afterEach(() => {
+    clearParkedCredentialRequests();
+    keys.here = false;
+    keys.saved = {};
+    keys.saves = [];
+    keys.agent = null;
+  });
+
+  const secret = (id = 'rpc-1', metadata: Record<string, unknown> = {}) =>
+    request('secret', { session_id: 's1', env_var: 'EXAMPLE_KEY', prompt: 'p', metadata }, id);
+
+  it('parks helpHost from an https help URL, savedKey and keysHere', () => {
+    keys.here = true;
+    keys.saved.EXAMPLE_KEY = { host: 'api.example.com', placeholder: 'bdk_x' };
+    const event = parkCredentialRequest(secret('rpc-1', { skill_name: 's', help: 'https://dash.example.com/k' }).req);
+    expect(event).toMatchObject({ helpHost: 'dash.example.com', savedKey: { host: 'api.example.com' }, keysHere: true });
+    expect(JSON.stringify(event)).not.toContain('bdk_');
+  });
+
+  it('keysHere is false and no helpHost for prose help', () => {
+    const event = parkCredentialRequest(secret('rpc-1', { help: 'See your account page' }).req);
+    expect(event?.keysHere).toBe(false);
+    expect(event?.helpHost).toBeUndefined();
+    expect(event?.savedKey).toBeUndefined();
+  });
+
+  it('keys here: saves the key and answers Hermes with the placeholder', async () => {
+    keys.here = true;
+    keys.agent = 'researcher';
+    const { req, respond } = secret();
+    parkCredentialRequest(req);
+    const result = await respondToCredentialRequest({
+      rpcRequestId: 'rpc-1',
+      value: 'sk-real',
+      integrationKey: { host: 'api.example.com', placement: { kind: 'bearer' } },
+    });
+    expect(result).toEqual({ success: true });
+    expect(respond).toHaveBeenCalledTimes(1);
+    expect(respond.mock.calls[0][0].value).toMatch(/^bdk_/);
+    expect(JSON.stringify(respond.mock.calls)).not.toContain('sk-real');
+    expect(keys.saves[0]).toMatchObject({ name: 'EXAMPLE_KEY', host: 'api.example.com', key: 'sk-real', agent: 'researcher' });
+  });
+
+  it('useSaved answers with the stored placeholder and needs no value', async () => {
+    keys.here = true;
+    keys.saved.EXAMPLE_KEY = { host: 'api.example.com', placeholder: 'bdk_saved' };
+    const { req, respond } = secret();
+    parkCredentialRequest(req);
+    expect(await respondToCredentialRequest({ rpcRequestId: 'rpc-1', integrationKey: { useSaved: true } })).toEqual({ success: true });
+    expect(respond).toHaveBeenCalledWith({ value: 'bdk_saved' });
+  });
+
+  it('useSaved fails when nothing is saved, and the request stays parked', async () => {
+    keys.here = true;
+    const { req, respond } = secret();
+    parkCredentialRequest(req);
+    expect(await respondToCredentialRequest({ rpcRequestId: 'rpc-1', integrationKey: { useSaved: true } })).toMatchObject({ success: false });
+    expect(respond).not.toHaveBeenCalled();
+    expect(listParkedCredentialRequests()).toHaveLength(1);
+  });
+
+  it.each([
+    ['no integrationKey', { value: 'sk-real' }],
+    ['an invalid host', { value: 'sk-real', integrationKey: { host: 'localhost', placement: { kind: 'bearer' as const } } }],
+    ['an invalid placement name', { value: 'sk-real', integrationKey: { host: 'api.example.com', placement: { kind: 'header' as const, name: 'Host' } } }],
+    ['no value', { integrationKey: { host: 'api.example.com', placement: { kind: 'bearer' as const } } }],
+  ])('keys here, %s: refused, nothing answered, still parked', async (_label, extra) => {
+    keys.here = true;
+    const { req, respond } = secret();
+    parkCredentialRequest(req);
+    const result = await respondToCredentialRequest({ rpcRequestId: 'rpc-1', ...extra });
+    expect(result.success).toBe(false);
+    expect(result.error).toBeTruthy();
+    expect(respond).not.toHaveBeenCalled();
+    expect(listParkedCredentialRequests()).toHaveLength(1);
+  });
+
+  it('keys here: Skip still answers an empty value', async () => {
+    keys.here = true;
+    const { req, respond } = secret();
+    parkCredentialRequest(req);
+    await respondToCredentialRequest({ rpcRequestId: 'rpc-1' });
+    expect(respond).toHaveBeenCalledWith({ value: '' });
+  });
+
+  it('keys not here: answers the real value as today and refuses integrationKey', async () => {
+    const first = secret('rpc-1');
+    parkCredentialRequest(first.req);
+    const refused = await respondToCredentialRequest({
+      rpcRequestId: 'rpc-1',
+      value: 'sk-real',
+      integrationKey: { host: 'api.example.com', placement: { kind: 'bearer' } },
+    });
+    expect(refused.success).toBe(false);
+    expect(first.respond).not.toHaveBeenCalled();
+    await respondToCredentialRequest({ rpcRequestId: 'rpc-1', value: 'sk-real' });
+    expect(first.respond).toHaveBeenCalledWith({ value: 'sk-real' });
+    expect(keys.saves).toEqual([]);
+  });
+
+  it('a second save for the same name replaces the binding', async () => {
+    keys.here = true;
+    const a = secret('rpc-a');
+    const b = secret('rpc-b');
+    parkCredentialRequest(a.req);
+    parkCredentialRequest(b.req);
+    const integrationKey = { host: 'api.example.com', placement: { kind: 'bearer' as const } };
+    await respondToCredentialRequest({ rpcRequestId: 'rpc-a', value: 'k1', integrationKey });
+    await respondToCredentialRequest({ rpcRequestId: 'rpc-b', value: 'k2', integrationKey });
+    expect(keys.saves).toHaveLength(2);
+    expect(Object.keys(keys.saved)).toEqual(['EXAMPLE_KEY']);
+    expect(b.respond.mock.calls[0][0].value).toBe(keys.saved.EXAMPLE_KEY.placeholder);
   });
 });

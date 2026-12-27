@@ -5,15 +5,16 @@ import { broadcast } from '../../windows';
 import { editProfileEnvs } from '../hermes/hermesProfilePaths';
 import { getStackFiles } from '../../stackHost/activeStack';
 import { getAssistantStackAccess } from '../AssistantStackService';
-import { removeEnvLines, upsertEnvLines } from '../stackEnv';
+import { removeHermesEnvLines, upsertHermesEnvLines } from '../stackEnv';
 import { resolveProfileForAgent } from '../hermes/hermesAgents';
 import { listStoredAgents } from '../hermes/hermesAgentStore';
 import { getHermesGatewaySession } from '../hermes/hermesGatewaySession';
 import { JsonRpcGatewayError } from '../hermes/vendor/json-rpc-channel';
 import { gatewayErrorText } from '../hermes/gatewayErrorText';
-import { calendarServerName } from './calendarModel';
+import { calendarServerName, MCP_READ_TOOLS_OVERLAY } from './calendarModel';
 import { noteCronFenceOwed, runOwedCronFence } from '../hermesCronFence';
 import { toCalendarAccountView, type StoredCalendarAccount } from './calendarStore';
+import { accessFor } from './accessFor';
 
 /**
  * Pieces both calendar providers use: input refusals and error text, the one-at-a-time queue,
@@ -57,7 +58,7 @@ export function cleanScheduledJobs(value: unknown, access: Record<string, Calend
   if (!Array.isArray(value)) return [];
   const out = new Set<string>();
   for (const slug of value) {
-    if (typeof slug === 'string' && (access[slug] ?? 'off') !== 'off') out.add(slug);
+    if (typeof slug === 'string' && accessFor(access, slug) !== 'off') out.add(slug);
   }
   return [...out].sort();
 }
@@ -77,6 +78,19 @@ export async function scheduledJobsAvailable(): Promise<boolean> {
     if (!raw) return false;
     const permissions = (JSON.parse(raw) as { permissions?: Record<string, unknown> }).permissions;
     return permissions?.cronClientAllow === true && permissions.cron === false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether the stack's Hermes honours `read_tools` on an untrusted entry: the stack checkout has
+ * the overlay that adds it (v0.3.24). An older stack, or one whose checkout can't be read, gets
+ * entries without the key, as before.
+ */
+export async function mcpReadToolsAvailable(): Promise<boolean> {
+  try {
+    return await getStackFiles().exists('stack', MCP_READ_TOOLS_OVERLAY);
   } catch {
     return false;
   }
@@ -114,7 +128,7 @@ export async function writeCalendarEntry(
 ): Promise<void> {
   const profile = profileFor(agentSlug);
   const written = await editProfileEnv(profile, (current) =>
-    upsertEnvLines(current, { [secret.envKey]: secret.value })
+    upsertHermesEnvLines(current, { [secret.envKey]: secret.value })
   );
   if (!written) return;
   // The entry names the secret's env key, not the value; the apply sends it on stdin, so the
@@ -137,7 +151,7 @@ export async function removeCalendarEntry(agentSlug: string, slug: string, envKe
     if (!(error instanceof JsonRpcGatewayError) || !/not found/i.test(error.message)) throw error;
   }
   // mcp.servers.remove leaves the key behind (spec Phase 0, S5).
-  await editProfileEnv(profile, (current) => removeEnvLines(current, [envKey]));
+  await editProfileEnv(profile, (current) => removeHermesEnvLines(current, [envKey]));
 }
 
 /**

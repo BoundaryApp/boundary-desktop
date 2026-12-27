@@ -51,6 +51,11 @@ describe('projectMove (ADR 0024)', () => {
   it('resolves chat override, then the project pin, then the app default', () => {
     expect(effectiveInference(local, null, status)).toMatchObject({ slot: 'local', source: 'project' });
     expect(effectiveInference(inherits, null, status)).toMatchObject({ slot: 'openrouter', source: 'app' });
+    expect(effectiveInference(inherits, null, { ...status, appDefaultModel: 'qwen/qwen3-8b' })).toMatchObject({
+      slot: 'openrouter',
+      modelId: 'qwen/qwen3-8b',
+      source: 'app',
+    });
     expect(
       effectiveInference(inherits, { provider: 'local', modelId: 'qwen3-32b' }, status)
     ).toMatchObject({ slot: 'local', source: 'chat' });
@@ -76,7 +81,9 @@ describe('projectMove (ADR 0024)', () => {
     });
     expect(effects.map((e) => e.kind)).toEqual(['folder', 'sources', 'history', 'cloud']);
     expect(effects[0].text).toContain('~/site');
-    expect(effects[3].text).toContain('OpenRouter');
+    expect(effects[3].text).toBe(
+      'Inference moves to the cloud: OpenRouter · deepseek-v3.2. The next reply sends this chat’s history, and any files Hermes reads, to OpenRouter.'
+    );
   });
 
   it('warns when a move sends the chat to a catalog provider', () => {
@@ -92,8 +99,22 @@ describe('projectMove (ADR 0024)', () => {
       inferenceBefore: effectiveInference(local, null, catalog),
       inferenceAfter: effectiveInference(inherits, null, catalog),
     });
-    expect(effects.at(-1)).toMatchObject({ kind: 'cloud' });
-    expect(effects.at(-1)?.text).toContain('Hugging Face');
+    expect(effects.at(-1)).toEqual({
+      kind: 'cloud',
+      text: 'Inference moves to the cloud: Hugging Face · Qwen3-8B. The next reply sends this chat’s history, and any files Hermes reads, to Hugging Face.',
+    });
+    expect(effects.at(-1)?.text).not.toContain('OpenRouter');
+  });
+
+  it('names no company when the cloud slot is a custom endpoint', () => {
+    const effects = moveEffects({
+      agentName: 'Hermes',
+      from: local,
+      to: inherits,
+      inferenceBefore: effectiveInference(local, null, status),
+      inferenceAfter: { slot: 'infrastructure', modelId: 'm', source: 'app' },
+    });
+    expect(effects.at(-1)?.text).toMatch(/any files Hermes reads, to that provider\.$/);
   });
 
   it('warns when a move sends the chat to an app default that is a confidential pool', () => {
@@ -124,7 +145,7 @@ describe('projectMove (ADR 0024)', () => {
     expect(effects.at(-1)).toEqual({ kind: 'inference', text: 'Inference stays Local · qwen3-32b.' });
   });
 
-  it('says a move to No project leaves the chat without a folder', () => {
+  it('says a move to Home leaves the chat without a folder', () => {
     const effects = moveEffects({
       agentName: 'Hermes',
       from: local,
@@ -150,7 +171,7 @@ describe('projectMove (ADR 0024)', () => {
         [local],
         'Hermes'
       )
-    ).toBe('Moved from Old to No project');
+    ).toBe('Moved from Old to Home');
     expect(
       projectMarkText(
         { ...base, kind: 'folder', fromProjectId: null, toProjectId: 'boundary' },

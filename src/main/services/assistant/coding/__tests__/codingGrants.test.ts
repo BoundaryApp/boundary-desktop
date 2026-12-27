@@ -1,3 +1,4 @@
+import { THIS_HOST } from '../../../../thisHost';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -140,6 +141,22 @@ describe('grantCoding', () => {
     expect(res.success).toBe(false);
     expect(res.error).toMatch(/can’t open/);
     expect(res.grants[0].state).toBe('not-visible');
+  });
+
+  it('fails for a folder inside an existing grant that the coding agent cannot open', async () => {
+    let visible = true;
+    const calls = fakeDeps({ verify: async () => visible });
+    const parent = folder('Code', 'mono');
+    const child = folder('Code', 'mono', 'packages', 'web');
+    await grantCoding({ projectId: 'p1', hostPath: parent, origin: 'add' });
+    visible = false;
+    const res = await grantCoding({ projectId: 'p1', hostPath: child, origin: 'chat' });
+    expect(calls.recreate).toBe(1);
+    expect(res.success).toBe(false);
+    expect(res.error).toBe(
+      `The coding agent can’t open ${child} yet. Check the folder still exists, then try again.`
+    );
+    expect(res.grants.find((grant) => grant.resource === child)?.state).toBe('not-visible');
   });
 
   it('marks every root not visible when the restart fails', async () => {
@@ -320,6 +337,7 @@ describe('setProjectFolderCoding', () => {
     fakeDeps();
     upsertStoredHermesProject(project({ id: 'p2', kind: 'empty' }));
     const res = await setProjectFolderCoding({ projectId: 'p2', enabled: true });
+    expect(res.error).toBe(`Only projects with a folder on ${THIS_HOST} can use the coding agent.`);
     expect(res.success).toBe(false);
   });
 });
@@ -413,6 +431,51 @@ describe('createCodingFolder', () => {
     expect(refused.success).toBe(false);
     const inHome = await createCodingFolder({ projectId: 'p1', parent: home, name: 'new-repo', initGit: false });
     expect(inHome.success).toBe(true);
+  });
+
+  it('fails, keeping the folder and its grant, when the coding agent cannot open it (BD-0768)', async () => {
+    const calls = fakeDeps({ verify: async () => false });
+    const res = await createCodingFolder({ projectId: 'p1', parent: folder('Code'), name: 'site', initGit: false });
+    const created = path.join(home, 'Code', 'site');
+    expect(res.success).toBe(false);
+    expect(res.error).toBe(
+      `Created ${created}, but the coding agent can’t open it yet. Check the folder still exists, then try again.`
+    );
+    expect(res.hostPath).toBe(created);
+    expect(fs.statSync(created).isDirectory()).toBe(true);
+    expect(res.grants[0]).toMatchObject({ resource: created, state: 'not-visible' });
+    expect(calls.recreate).toBe(1);
+    expect(calls.audit.at(-1)).toMatchObject({ tool: 'coding_grant', outcome: 'not visible' });
+  });
+
+  it('says the container engine only shares home for a new folder outside it', async () => {
+    fakeDeps({ verify: async () => false });
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coding-outside-')));
+    try {
+      const res = await createCodingFolder({ projectId: 'p1', parent: outside, name: 'site', initGit: false });
+      expect(res.success).toBe(false);
+      expect(res.error).toMatch(
+        new RegExp(`^Created ${path.join(outside, 'site')}, but the coding agent can’t open it\\. .*only shares your home folder`)
+      );
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('checks a new folder inside another grant without a restart, and fails when it is not visible', async () => {
+    let visible = true;
+    const calls = fakeDeps({ verify: async () => visible });
+    const parent = folder('Code', 'mono');
+    await grantCoding({ projectId: 'p1', hostPath: parent, origin: 'add' });
+    const ok = await createCodingFolder({ projectId: 'p1', parent, name: 'web', initGit: false });
+    expect(ok.success).toBe(true);
+    visible = false;
+    const res = await createCodingFolder({ projectId: 'p1', parent, name: 'api', initGit: false });
+    const created = path.join(parent, 'api');
+    expect(calls.recreate).toBe(1);
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(new RegExp(`^Created ${created}, but the coding agent can’t open it yet`));
+    expect(res.grants.find((grant) => grant.resource === created)?.state).toBe('not-visible');
   });
 
   it('does not create missing parents', async () => {

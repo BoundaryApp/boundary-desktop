@@ -4,9 +4,13 @@ import type { HermesCompletePathItem } from '../../../shared/types/hermesChat';
 import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
+import { formatReferenceValue } from './fileReferences';
 
 export type MentionItem =
+  /** A project file or folder: Hermes's `@file:` / `@folder:` reference in `text`. */
   | (HermesCompletePathItem & { kind: 'file' })
+  /** Another Hermes reference: `@diff`, `@staged`, a kind to finish (`@url:`) or a plugin's. */
+  | (HermesCompletePathItem & { kind: 'reference' })
   | {
       kind: 'agent';
       text: string;
@@ -24,6 +28,37 @@ function mentionStart(text: string): number {
   const at = text.lastIndexOf('@');
   if (at < 0 || (at > 0 && !/\s/.test(text[at - 1] ?? ''))) return -1;
   return at;
+}
+
+/** A file or folder reference with a path (`@file:a.md`, `@folder:docs/`). */
+const PATH_REFERENCE = /^@(file|folder):(.+)$/;
+/** References Hermes reads that aren't paths (`REFERENCE_PATTERN` and its plugin fallback). */
+const OTHER_REFERENCE = /^@(?:diff|staged|[a-zA-Z][a-zA-Z0-9_-]*:.*)$/;
+
+/**
+ * Sorts Hermes's `@` completions into the menu's rows. Hermes's agent-profile mentions
+ * (`@<profile>`, from `_profile_mention_items`) are dropped: the menu lists Boundary's agents
+ * itself, by name, from the same profiles.
+ */
+function mentionItemsFromHermes(items: HermesCompletePathItem[]): MentionItem[] {
+  const files: MentionItem[] = [];
+  const references: MentionItem[] = [];
+  for (const item of items) {
+    if (PATH_REFERENCE.test(item.text)) files.push({ ...item, kind: 'file' });
+    else if (OTHER_REFERENCE.test(item.text)) references.push({ ...item, kind: 'reference' });
+  }
+  return [...files, ...references];
+}
+
+/**
+ * The composer text for a picked Hermes reference, and whether it is finished. A path is quoted
+ * the way Hermes reads it back whole (`formatReferenceValue`). A bare kind such as `@file:` or
+ * `@url:` is left open so the next keys finish it.
+ */
+function referenceInsert(text: string): { insert: string; finished: boolean } {
+  const path = PATH_REFERENCE.exec(text);
+  if (path) return { insert: `@${path[1]}:${formatReferenceValue(path[2] ?? '')}`, finished: true };
+  return { insert: text, finished: !text.endsWith(':') };
 }
 
 /** Text after the last `@` that starts a word, or null when no mention is being typed. */
@@ -129,7 +164,10 @@ export function useMentionMenu({
         }));
     }
 
-    if (!activeProject) {
+    // A typed file path has no unquoted space, so once one is typed only agent names (which may
+    // have spaces) can match. Answer now: a file list for the word before the space would stay
+    // up, and Enter would pick from it, until a lookup came back empty.
+    if (!activeProject || /\s/.test(mentionQuery)) {
       setMentionItems(agentHits);
       setMentionIndex(0);
       return;
@@ -138,18 +176,15 @@ export function useMentionMenu({
     const handle = window.setTimeout(() => {
       void window.electronAPI.projects
         .completePath({
-          word: mentionQuery,
+          // With its `@`, Hermes reads the word as a reference (`_path_completion_items`):
+          // fuzzy file names, `@file:` / `@folder:`, and the reference kinds for a bare `@`.
+          word: `@${mentionQuery}`,
           cwd: activeProject.containerPath,
           sessionId: sessionId ?? undefined,
         })
         .then((result) => {
           if (cancelled) return;
-          const files: MentionItem[] = (result.success ? result.items : [])
-            .slice(0, 8)
-            .map((item) => ({
-              ...item,
-              kind: 'file' as const,
-            }));
+          const files = mentionItemsFromHermes(result.success ? result.items : []).slice(0, 8);
           setMentionItems([...agentHits, ...files]);
           setMentionIndex(0);
         });
@@ -167,11 +202,15 @@ export function useMentionMenu({
       const at = mentionStart(value);
       // Person and channel items belong to the Circle composer's own menu.
       if (at < 0 || item.kind === 'person' || item.kind === 'channel') return;
-      const insert = item.text;
-      const next = `${value.slice(0, at)}@${insert} `;
+      const { insert, finished } =
+        item.kind === 'agent' ? { insert: `@${item.text}`, finished: true } : referenceInsert(item.text);
+      const next = `${value.slice(0, at)}${insert}${finished ? ' ' : ''}`;
       aui.composer.setText(next);
-      setMentionOpen(false);
-      setMentionQuery('');
+      // An unfinished reference (`@url:`) keeps the menu open for what comes after it.
+      if (finished) {
+        setMentionOpen(false);
+        setMentionQuery('');
+      }
       inputRef.current?.focus();
       const el = inputRef.current;
       if (el) {

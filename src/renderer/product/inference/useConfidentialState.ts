@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { PoolSettings, TrustLevel } from '../../../shared/types/confidential';
 import type { AddProviderResult, ConfidentialState, PoolRanking } from '../../../shared/types/confidentialState';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
-import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
+import { createIpcStore, followMain, useIpcStore } from '../../lib/ipcStore';
 import { poolLabel, poolModelName, type PoolContext } from './entries';
 
 /**
@@ -14,18 +14,10 @@ const store = createIpcStore<ConfidentialState | null>({
   initial: null,
   start(self) {
     const { confidential } = window.electronAPI;
-    // Subscribe first so a change during the initial read isn't lost.
-    let current = true;
-    confidential.onState((next) => {
-      current = false;
-      self.set(next);
+    followMain(self, {
+      read: () => confidential.getState(),
+      onChange: (apply) => confidential.onState(apply),
     });
-    void confidential
-      .getState()
-      .then((initial): void => {
-        if (current) self.set(initial);
-      })
-      .catch((): void => undefined);
   },
 });
 
@@ -37,6 +29,8 @@ export interface ConfidentialStateApi {
   rank: (modelId: string, opts: { privateProject: boolean; projectFloor?: TrustLevel }) => Promise<PoolRanking | null>;
   /** Reads each added provider’s balance and hardware check again. */
   refresh: () => Promise<ConfidentialState>;
+  /** Runs a provider’s tool test again. */
+  retestTools: (id: string) => Promise<ConfidentialState>;
 }
 
 export function useConfidentialState(): ConfidentialStateApi {
@@ -49,6 +43,7 @@ export function useConfidentialState(): ConfidentialStateApi {
     setSettings: (settings) => confidential.setSettings(settings),
     rank: (modelId, opts) => confidential.rank({ modelId, ...opts }),
     refresh: () => confidential.refresh(),
+    retestTools: (id) => confidential.retestTools({ id }),
   };
 }
 
@@ -105,16 +100,22 @@ export function usePoolPrivacy(
   return Object.fromEntries(Object.entries(rankings).map(([modelId, ranking]) => [modelId, Boolean(ranking?.serving.length)]));
 }
 
-/** What a stack needs to name, rank and judge its pools, or undefined when pools are off. */
+/**
+ * What a stack needs to name, rank and judge its pools, or undefined when pools are off. `floor`
+ * is the lowest level its pools may use, Pool settings' chat floor unless a private project's.
+ */
 export function poolContext(
   state: ConfidentialState | null,
   rankings?: Record<string, PoolRanking | null>,
-  servesPrivate?: Record<string, boolean>
+  servesPrivate?: Record<string, boolean>,
+  floor?: TrustLevel
 ): PoolContext | undefined {
   if (state?.enabled !== true) return undefined;
   return {
     models: state.models,
     providers: state.providers,
+    floor: floor ?? state.settings.chatFloor,
+    ...(state.settings.excludedProviders ? { excluded: state.settings.excludedProviders } : {}),
     ...(rankings ? { rankings } : {}),
     ...(servesPrivate ? { servesPrivate } : {}),
   };

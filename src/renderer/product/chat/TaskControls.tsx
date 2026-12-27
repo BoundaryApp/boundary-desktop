@@ -8,6 +8,8 @@ import { WAIT_REASON_TEXT, type WaitReason } from './kanbanActivity';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui/menu';
 import { Button } from '../../components/ui/button';
 import { Textarea } from '../../components/ui/textarea';
+import { formatModKey } from '../../../shared/appCommands';
+import { isMacPlatform } from '../useAppShortcuts';
 
 // What you can do to a kanban task from its page (docs/kanban-activity-ux-study, Phase 3):
 // steer it with a note, answer it when it waits on you, and stop or retry its run. Every
@@ -279,7 +281,7 @@ export const TaskComposer: React.FC<{
             {error}
           </span>
         ) : (
-          <span className="wb-task-composer-hint">⌘↵ to send</span>
+          <span className="wb-task-composer-hint">{formatModKey('↵', isMacPlatform())} to send</span>
         )}
         <Button variant="primary" block type="submit" disabled={busy || !text.trim()}>
           {running ? 'Send to worker' : 'Comment'}

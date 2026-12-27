@@ -5,6 +5,7 @@ import { createEmailService, type EmailService } from '../emailAddon';
 import { missingSettingsMessage } from '../../../../shared/emailAccount';
 import { createEmailInstaller, type EmailInstaller } from '../emailInstaller';
 import { createEmailFakeStack, type EmailFakeStack } from './emailFake';
+import { createTestAddonRuns } from './addonRunsFake';
 
 let stack: EmailFakeStack;
 let service: EmailService;
@@ -12,6 +13,7 @@ let installer: EmailInstaller;
 let local: boolean;
 let snapshots: AddonInstallSnapshot[];
 let logs: { message: string; data: Record<string, unknown> }[];
+let host: ReturnType<typeof createTestAddonRuns>;
 
 const fits: AddonFit = { verdict: 'ok', memory: 'ok', disk: 'ok', port: 'ok', freeMiB: 4096, suggestedEngineMiB: null };
 
@@ -20,6 +22,7 @@ beforeEach(() => {
   local = false;
   snapshots = [];
   logs = [];
+  host = createTestAddonRuns();
   const deps = {
     paths: () => ({ root: stack.root, dataRoot: stack.dataRoot }),
     run: (script: 'addon.sh', args: string[], options?: Parameters<EmailFakeStack['run']>[2]) => stack.run(script, args, options),
@@ -33,7 +36,7 @@ beforeEach(() => {
     restartIndexer: async () => undefined,
     now: () => new Date('2026-11-11T10:00:00Z'),
   });
-  installer = createEmailInstaller({ ...deps, service, checkFit: async () => fits, isLocalStack: () => local });
+  installer = createEmailInstaller({ ...deps, service, runs: host.runs, checkFit: async () => fits, isLocalStack: () => local });
   installer.onChange((s) => snapshots.push(s));
 });
 
@@ -56,6 +59,11 @@ const addAccount = (mailboxes: string[] = ['INBOX']): void => {
 };
 
 describe('Get', () => {
+  it('install with no saved account rejects before any run starts', async () => {
+    await expect(installer.install('')).rejects.toThrow('Save an account before turning email on.');
+    expect(await host.store.list({})).toEqual([]);
+  });
+
   it('install runs check, enable and marks the first pass step done', async () => {
     addAccount();
     await installer.install('home');
@@ -102,6 +110,7 @@ describe('Get', () => {
       isLocalStack: () => false,
       exclusive: (work) => work(),
       log: (): void => undefined,
+      runs: createTestAddonRuns().runs,
     });
     await over.install('home');
     expect(over.snapshot()?.error?.step).toBe('check');

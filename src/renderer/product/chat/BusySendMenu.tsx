@@ -1,6 +1,8 @@
 import React from 'react';
 import { Checkbox } from '../../components/ui/checkbox';
 import { Listbox, ListboxOption } from '../../components/ui/listbox';
+import { formatModKey } from '../../../shared/appCommands';
+import { isMacPlatform } from '../useAppShortcuts';
 
 export type BusySendChoice = 'now' | 'queue' | 'cancel';
 
@@ -15,7 +17,7 @@ export const BUSY_SEND_CHOICES: ReadonlyArray<{
     id: 'now',
     label: 'Send now',
     hint: (name) => `Stops ${name} and sends this. What it wrote so far is kept.`,
-    keys: '⌘↵',
+    keys: formatModKey('↵', isMacPlatform()),
   },
   { id: 'queue', label: 'Queue', hint: (name) => `Sends when ${name} finishes this reply.`, keys: '↵' },
   { id: 'cancel', label: 'Keep editing', hint: () => 'Closes this menu. Your message stays here.', keys: 'esc' },

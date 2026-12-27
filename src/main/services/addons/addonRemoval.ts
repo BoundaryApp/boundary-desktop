@@ -1,12 +1,13 @@
-import type { AddonStep, AddonStepId } from '../../../shared/types/addons';
+import type { AddonStepId } from '../../../shared/types/addons';
+import type { StepNote } from '../runs/runProgress';
 import { StepFailed, errorLines, stderrLines } from './addonRunState';
 import { getContainerRuntime } from '../containerRuntime/resolveContainerRuntime';
 import { runCli } from '../containerRuntime/runCli';
 import type { StackFiles } from '../stackHost/types';
 import { TWENTY_STORE } from './twentyWorkspaces';
 
-// Pieces of "Remove and delete data" that don't touch the installer's snapshot. The installer
-// runs the steps (addonInstaller.ts).
+// Pieces of "Remove and delete data" that Twenty's and Actual's installers share. The installers
+// run the steps (twentyInstaller.ts, actualInstaller.ts).
 
 /**
  * The images `services` use, from `compose config --format json`, each once. Throws when the
@@ -54,14 +55,15 @@ export async function readImagesBeforeRemoval(
   }
 }
 
-/** The delete-images step: fails with what {@link readImagesBeforeRemoval} held, else removes the images. */
+/**
+ * The delete-images step: fails with what {@link readImagesBeforeRemoval} held, else removes the
+ * images. Resolves with the step's note: the images another container still uses, as `extra.kept`.
+ */
 export async function deleteImagesStep(
   name: string,
   { images, error }: ImagesToRemove,
-  removeImages: (images: string[]) => Promise<{ kept: string[] }>,
-  setStep: (id: AddonStepId, patch: Partial<AddonStep>) => void
-): Promise<void> {
-  setStep('delete-images', { status: 'running' });
+  removeImages: (images: string[]) => Promise<{ kept: string[] }>
+): Promise<Partial<Record<AddonStepId, StepNote>>> {
   if (error) throw new StepFailed('delete-images', `The stack's compose file didn't name ${name}'s images.`, error);
   let kept: string[];
   try {
@@ -69,8 +71,13 @@ export async function deleteImagesStep(
   } catch (rmError) {
     throw new StepFailed('delete-images', `${name}'s images couldn't be deleted.`, errorLines(rmError));
   }
-  const detail = kept.length ? `Kept ${kept.join(', ')}: another container uses ${kept.length === 1 ? 'it' : 'them'}.` : undefined;
-  setStep('delete-images', { status: 'done', detail, ...(kept.length ? { kept } : {}) });
+  if (!kept.length) return {};
+  return {
+    'delete-images': {
+      detail: `Kept ${kept.join(', ')}: another container uses ${kept.length === 1 ? 'it' : 'them'}.`,
+      extra: { kept },
+    },
+  };
 }
 
 /** `content` without the lines that set one of `keys`; every other line stays as it was. */

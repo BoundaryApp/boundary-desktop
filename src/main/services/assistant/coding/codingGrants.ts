@@ -47,11 +47,12 @@ import {
   removeCodingGrantRecord,
   setCodingGrantState,
 } from './codingGrantStore';
-import { codingGrantPaths, currentCodingRoots, persistCodingStackEnv } from './codingMounts';
+import { codingGrantPaths, currentCodingRoots, persistFolderStackEnv } from './codingMounts';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import { stackCapabilityRefusal } from '../../stackHost/capabilities';
 import type { IpcResult } from '../../../../shared/ipc/result';
 import { errorText } from '../../../../shared/utils/errorText';
+import { THIS_HOST } from '../../../thisHost';
 
 /**
  * Coding grants (ADR 0028): record a grant, mount it on the coding agent, restart only the
@@ -85,7 +86,7 @@ const defaultDeps: CodingGrantDeps = {
   writeOverlay: async () => {
     await writeHermesProjectsOverlay(listStoredHermesProjects());
   },
-  persistEnv: (roots) => persistCodingStackEnv(getProjectEnv(), roots),
+  persistEnv: (roots) => persistFolderStackEnv(getProjectEnv(), roots),
   recreate: recreateCodingAgentForMounts,
   verify: isCodingRootVisible,
   restartHermes: recreateHermesForProjectMounts,
@@ -119,7 +120,7 @@ function projectFolderRow(project: HermesProjectRecord): CodingGrantRow {
     origin: 'project-folder',
     createdByBoundary: false,
     state: getCodingGrantStates()[resource] ?? 'ready',
-    // Hermes already edits a project's own folder through /opt/projects/<slug>.
+    // Hermes's file tools already write in a project's own folder, coding on or off (ADR 0080).
     hermesPending: false,
   };
 }
@@ -262,11 +263,32 @@ async function busyBlocks(stopRunningTask: boolean | undefined): Promise<CodingA
   return busy.busy ? busy : null;
 }
 
-function notVisibleMessage(hostPath: string): string {
-  const home = deps.ruleOptions().home;
-  return isPathUnder(hostPath, home)
-    ? `The coding agent can’t open ${hostPath} yet. Check the folder still exists, then try again.`
-    : `The coding agent can’t open ${hostPath}. ${APP_NAME}’s container engine only shares your home folder. Move the folder under your home folder, or share its drive in the container engine’s settings, then try again.`;
+/**
+ * Why the coding agent can't open a granted folder, or null when it can. `created` words it
+ * for a folder New folder… has just made, which stays on disk either way.
+ */
+function notVisibleMessage(hostPath: string, created = false): string | null {
+  const resolved = path.resolve(hostPath);
+  if (getCodingGrantStates()[resolved] !== 'not-visible') return null;
+  const lead = created
+    ? `Created ${resolved}, but the coding agent can’t open it`
+    : `The coding agent can’t open ${resolved}`;
+  return isPathUnder(resolved, deps.ruleOptions().home)
+    ? `${lead} yet. Check the folder still exists, then try again.`
+    : `${lead}. ${APP_NAME}’s container engine only shares your home folder. Move the folder under your home folder, or share its drive in the container engine’s settings, then try again.`;
+}
+
+/** The outcome of a grant that needed no remount: its folder was already mounted. */
+const NO_REMOUNT: RemountOutcome = { success: true };
+
+/**
+ * The end of every grant, after its state is recorded and audited: the remount's error, or
+ * the not-visible message, or success.
+ */
+function finishGrant(hostPath: string, outcome: RemountOutcome, created = false): CodingFoldersResult {
+  if (!outcome.success) return remountFailure(outcome);
+  const notVisible = notVisibleMessage(hostPath, created);
+  return notVisible ? failure(notVisible) : result();
 }
 
 // --- Operations ---------------------------------------------------------------
@@ -303,15 +325,11 @@ export async function grantCoding(payload: CodingGrantPayload): Promise<CodingFo
   const auditArgs = { path: hostPath, projectId: payload.projectId, origin: payload.origin };
   if (covered) {
     await recordGrantState(hostPath, auditArgs);
-    return result();
+    return finishGrant(hostPath, NO_REMOUNT);
   }
   const outcome = await scheduleCodingRemount();
   auditCodingChange('coding_grant', auditArgs, grantStateOutcome(hostPath), remountError(outcome));
-  if (!outcome.success) return remountFailure(outcome);
-  if (getCodingGrantStates()[hostPath] === 'not-visible') {
-    return failure(notVisibleMessage(hostPath));
-  }
-  return result();
+  return finishGrant(hostPath, outcome);
 }
 
 export async function setProjectFolderCoding(
@@ -323,7 +341,7 @@ export async function setProjectFolderCoding(
   const project = getStoredHermesProject(payload.projectId);
   if (!project) return failure('Project not found.');
   if (project.kind !== 'host-folder') {
-    return failure('Only projects with a folder on this Mac can use the coding agent.');
+    return failure(`Only projects with a folder on ${THIS_HOST} can use the coding agent.`);
   }
   if (Boolean(project.codingEnabled) === payload.enabled) return result();
   if (payload.enabled) {
@@ -354,11 +372,8 @@ export async function setProjectFolderCoding(
       remountError(outcome)
     );
   }
-  if (!outcome.success) return remountFailure(outcome);
-  if (payload.enabled && getCodingGrantStates()[hostPath] === 'not-visible') {
-    return failure(notVisibleMessage(hostPath));
-  }
-  return result();
+  if (payload.enabled) return finishGrant(hostPath, outcome);
+  return outcome.success ? result() : remountFailure(outcome);
 }
 
 /**
@@ -393,7 +408,7 @@ export async function finishProjectFolderGrant(
     return null;
   }
   await recordGrantState(hostPath, args);
-  return getCodingGrantStates()[hostPath] === 'not-visible' ? notVisibleMessage(hostPath) : null;
+  return notVisibleMessage(hostPath);
 }
 
 export async function revokeCoding(payload: CodingRevokePayload): Promise<CodingFoldersResult> {
@@ -458,6 +473,7 @@ export async function retryCodingMounts(): Promise<CodingFoldersResult> {
 /**
  * The grant half of New folder… (ADR 0028 §8): give the coding agent access to a folder
  * Boundary just created, restarting it unless another grant's mount already holds the folder.
+ * Fails, keeping the folder and its grant, when the coding agent can't open it.
  */
 export async function grantNewCodingFolder(
   hostPath: string,
@@ -472,11 +488,11 @@ export async function grantNewCodingFolder(
   const auditArgs = { path: hostPath, projectId, origin: 'new-folder' };
   if (isCoveredByOtherGrant(hostPath)) {
     await recordGrantState(hostPath, auditArgs);
-    return result();
+    return finishGrant(hostPath, NO_REMOUNT, true);
   }
   const outcome = await scheduleCodingRemount();
   auditCodingChange('coding_grant', auditArgs, grantStateOutcome(hostPath), remountError(outcome));
-  return outcome.success ? result() : remountFailure(outcome);
+  return finishGrant(hostPath, outcome, true);
 }
 
 /** The result shapes and busy check that New folder… shares with grants. */

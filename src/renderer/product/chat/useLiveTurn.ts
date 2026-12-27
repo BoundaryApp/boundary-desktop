@@ -99,21 +99,65 @@ export function useLiveTurn({
   const sameChatRef = useRef(sameChat);
   sameChatRef.current = sameChat;
 
+  // Chat switches seen so far, adoption of a real id not counted (see useOnChatSwitch).
+  const switchesRef = useRef(0);
+
+  /**
+   * Loads `chatId`'s breakdown and hands it to `apply` only if that chat is still the one shown
+   * when the answer arrives. The thread stays mounted across chat switches, so a late answer
+   * would otherwise land in the chat the user moved to. A new chat with no id yet is still
+   * shown if no switch happened while the request was out.
+   */
+  const refreshBreakdown = useCallback(
+    async (chatId: string, apply: (breakdown: HermesChatContextBreakdown) => void) => {
+      const switches = switchesRef.current;
+      const breakdown = await loadBreakdown(chatId);
+      if (!breakdown) return;
+      const open = chatIdRef.current;
+      const stillShown = open ? sameChatRef.current(chatId, open) : switches === switchesRef.current;
+      if (stillShown) apply(breakdown);
+    },
+    []
+  );
+
+  /** The horizon and the meter's context figures, on open and after a turn. */
+  const applyContext = useCallback((breakdown: HermesChatContextBreakdown) => {
+    setHistoryWindow(breakdown.history ?? null);
+    setContextCategories(breakdown.categories ?? null);
+    setUsage((prev) => ({
+      ...prev,
+      contextUsed: breakdown.contextUsed,
+      contextMax: breakdown.contextMax,
+      contextPercent: breakdown.contextPercent,
+      contextEstimated: breakdown.contextEstimated,
+    }));
+  }, []);
+
+  /** After a turn: the context, and context files on finished cards. */
+  const applyBreakdown = useCallback(
+    (breakdown: HermesChatContextBreakdown) => {
+      applyContext(breakdown);
+      // Finished cards with no paths take the context files. They show again if the
+      // model restarts for an inference switch, which keeps the live turn's cards.
+      const rawFilePaths = (breakdown.contextFiles ?? []).map((f) => f.path).filter(Boolean);
+      setToolCards((prev) => withContextFiles(prev, rawFilePaths, containerPath));
+    },
+    [applyContext, containerPath]
+  );
+
   // Refreshed on open and after each turn; nothing is drawn without a reported cut.
   useEffect(() => {
     setHistoryWindow(null);
     setContextCategories(null);
     if (!isDm || !sessionId || !hasMessages) return undefined;
     let live = true;
-    void loadBreakdown(sessionId).then((breakdown) => {
-      if (!live || !breakdown) return;
-      setHistoryWindow(breakdown.history ?? null);
-      setContextCategories(breakdown.categories ?? null);
+    void refreshBreakdown(sessionId, (breakdown) => {
+      if (live) applyContext(breakdown);
     });
     return () => {
       live = false;
     };
-  }, [isDm, sessionId, hasMessages]);
+  }, [isDm, sessionId, hasMessages, refreshBreakdown, applyContext]);
 
   useEffect(() => {
     const unsubPhase = window.electronAPI.hermesChat.onChatPhase((event) => {
@@ -137,22 +181,7 @@ export function useLiveTurn({
         }
       }
       if (event.phase === 'done' && event.sessionId) {
-        void loadBreakdown(event.sessionId).then((breakdown) => {
-          if (!breakdown) return;
-          setHistoryWindow(breakdown.history ?? null);
-          setContextCategories(breakdown.categories);
-          setUsage((prev) => ({
-            ...prev,
-            contextUsed: breakdown.contextUsed,
-            contextMax: breakdown.contextMax,
-            contextPercent: breakdown.contextPercent,
-            contextEstimated: breakdown.contextEstimated,
-          }));
-          // Finished cards with no paths take the context files. They show again if the
-          // model restarts for an inference switch, which keeps the live turn's cards.
-          const rawFilePaths = (breakdown.contextFiles ?? []).map((f) => f.path).filter(Boolean);
-          setToolCards((prev) => withContextFiles(prev, rawFilePaths, containerPath));
-        });
+        void refreshBreakdown(event.sessionId, applyBreakdown);
       }
     });
 
@@ -177,11 +206,14 @@ export function useLiveTurn({
       unsubTool();
       unsubStats();
     };
-  }, [containerPath]);
+  }, [containerPath, refreshBreakdown, applyBreakdown]);
 
   useOnChatSwitch(sessionId, sameChat, () => {
+    switchesRef.current += 1;
     acceptedTurnsRef.current = new Set();
     setPhaseEvent(null);
+    // The meter shows the open chat's figures; a DM refills them from its breakdown on open.
+    setUsage(null);
     setToolCards([]);
     setTurnStats(null);
     setActiveRequestId(null);

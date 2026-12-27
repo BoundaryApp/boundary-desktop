@@ -36,7 +36,8 @@ import {
   handleHermesChatApprovalRespond,
   listPendingApprovals,
 } from './hermesApprovalIpc';
-import { listParkedCredentialRequests, respondToCredentialRequest } from './hermesCredentialRequests';
+import { listParkedCredentialRequests, loginSaveOptionsFor, respondToCredentialRequest } from './hermesCredentialRequests';
+import { getLoginSaves } from '../loginSaves/loginSavesRuntime';
 import { listParkedClarifyRequests, respondToClarifyRequest } from './hermesClarifyRequests';
 import { listRunningTurns } from './hermesRunningTurns';
 import type {
@@ -204,6 +205,14 @@ export function registerHermesChatHandlers(): void {
 
   // Requests still waiting on an answer, so a remounted thread can show them again.
   handle('hermes-chat:credential-pending', async () => listParkedCredentialRequests());
+
+  // Saving a login the agent created to Bitwarden: the card's choice, then each save's note.
+  handle('hermes-chat:login-save-options', (_event, rpcRequestId: string) => loginSaveOptionsFor(rpcRequestId));
+  handle('hermes-chat:login-saves', async () => getLoginSaves().notes());
+  handle('hermes-chat:login-save-retry', async (_event, id: string, unlocked?: boolean) =>
+    getLoginSaves().retry(id, unlocked === true)
+  );
+  handle('hermes-chat:login-save-dismiss', async (_event, id: string) => getLoginSaves().dismiss(id));
 
   // An agent's questions (Hermes `clarify`): the answers, and what still waits, so a remounted
   // thread shows it again. Answers are the person's words: no logging of them here or downstream.

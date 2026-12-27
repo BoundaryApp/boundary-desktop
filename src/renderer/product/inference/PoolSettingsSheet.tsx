@@ -1,5 +1,5 @@
 import React from 'react';
-import type { Precision, PoolSettings, TrustLevel } from '../../../shared/types/confidential';
+import { withExclusion, type Precision, type PoolSettings, type TrustLevel } from '../../../shared/types/confidential';
 import { Button } from '../../components/ui/button';
 import { NativeSelect } from '../../components/ui/native-select';
 import { Field } from '../../components/ui/field';
@@ -77,6 +77,14 @@ export const PoolSettingsSheet: React.FC<{ open: boolean; onClose: () => void; o
   const save = (patch: Partial<PoolSettings>): void => {
     setSettings({ ...settings, ...patch }).catch((): void => undefined);
   };
+  const exclusions = Object.entries(settings.excludedProviders ?? {}).flatMap(([modelId, ids]) =>
+    ids.map((providerId) => ({
+      modelId,
+      providerId,
+      model: state.models.find((model) => model.id === modelId)?.name ?? modelId,
+      provider: state.providers.find((provider) => provider.id === providerId)?.name ?? providerId,
+    }))
+  );
 
   return (
     <Sheet
@@ -158,6 +166,39 @@ export const PoolSettingsSheet: React.FC<{ open: boolean; onClose: () => void; o
           </NativeSelect>
         ) : null}
       </SwitchRow>
+      {exclusions.length > 0 ? (
+        <>
+          <p className="wb-inf-kick" id="pool-excluded-title">
+            Excluded for one model
+          </p>
+          <p className="wb-conf-note">
+            Switched off in a model’s Who serves it. Each applies to that model in every stack, project and chat.
+          </p>
+          <ul className="wb-conf-rank" aria-labelledby="pool-excluded-title">
+            {exclusions.map((exclusion) => (
+              <li key={`${exclusion.modelId}\n${exclusion.providerId}`}>
+                <span />
+                <span className="wb-inf-row-text">
+                  <b>{exclusion.provider}</b>
+                  <span>Excluded for {exclusion.model}</span>
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={`Use ${exclusion.provider} for ${exclusion.model} again`}
+                  onClick={() => {
+                    setSettings(withExclusion(settings, exclusion.modelId, exclusion.providerId, false)).catch(
+                      (): void => undefined
+                    );
+                  }}
+                >
+                  Use again
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
     </Sheet>
   );
 };

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { Button } from '../../components/ui/button';
 import type { VikunjaStoreView } from '../../../shared/types/addons';
-import { ConfirmSheet } from './AddonDetailParts';
+import { DisconnectConfirm } from './ConnectSheetParts';
 import { Panel } from './AddonPanel';
 import { VIKUNJA_ACCESS_LABEL } from './addonCopy';
 import { SharedWithCircles, type ShareWords } from './SharedServices';
 import { serviceIdOf } from '@boundary/circles/shared';
+import { THIS_HOST } from '../thisHost';
 
 // Todo lists' list stores (CR 0051 R1): this Mac's server (`main`) and each Vikunja reached by
 // URL. Agents see each under its entry, the manifest's `mcp.instances.name` with the store's slug.
@@ -59,7 +60,7 @@ export const VikunjaStores: React.FC<{
         <ul aria-label="List stores" className="flex flex-col">
           {stores.map((store) =>
             store.local ? (
-              <Row key={store.slug} store={store} label="On this Mac" detail="The web app opens in your browser, signed in." words={words}>
+              <Row key={store.slug} store={store} label={`On ${THIS_HOST}`} detail="The web app opens in your browser, signed in." words={words}>
                 <Button type="button" size="sm" disabled={busy} onClick={() => onOpen(store.slug)}>
                   Open todo lists
                 </Button>
@@ -94,21 +95,15 @@ export const VikunjaStores: React.FC<{
           Connect a list store
         </Button>
       </div>
-      <ConfirmSheet
-        open={confirm !== null}
-        busy={busy}
+      <DisconnectConfirm
         titleId="vikunja-disconnect-title"
-        title={`Disconnect ${confirm ?? ''}?`}
-        confirmLabel="Disconnect"
-        busyLabel="Disconnecting…"
-        onCancel={() => setConfirm(null)}
-        onConfirm={() => {
-          if (confirm) onDisconnect(confirm);
-          setConfirm(null);
-        }}
+        name={confirm}
+        busy={busy}
+        onClose={() => setConfirm(null)}
+        onDisconnect={onDisconnect}
       >
         {`Disconnect ${confirm ?? ''}? Agents stop using these lists. The lists stay on that server.`}
-      </ConfirmSheet>
+      </DisconnectConfirm>
     </Panel>
   );
 };

@@ -14,6 +14,9 @@ const setProjectFolderCoding = vi.fn();
 const codingAgentBusy = vi.fn();
 const newCodingFolderDefaults = vi.fn();
 let accessListener: ((event: CodingAccessRequestEvent) => void) | null = null;
+let clearedListener: ((event: { id: string }) => void) | null = null;
+const listAccessRequests = vi.fn<(sessionId: string) => Promise<CodingAccessRequestEvent[]>>(async () => []);
+const settleAccessRequest = vi.fn<(payload: { id: string }) => Promise<void>>(async () => undefined);
 
 stubElectronAPI({
   codingFolders: {
@@ -30,6 +33,14 @@ stubElectronAPI({
         accessListener = null;
       };
     },
+    onAccessRequestCleared: (callback: (event: { id: string }) => void) => {
+      clearedListener = callback;
+      return () => {
+        clearedListener = null;
+      };
+    },
+    listAccessRequests: (sessionId: string) => listAccessRequests(sessionId),
+    settleAccessRequest: (payload: { id: string }) => settleAccessRequest(payload),
   },
   projects: {
     addSourceFolder: (...args: unknown[]) => addSourceFolder(...args),
@@ -225,24 +236,53 @@ describe('CodingAccessInterrupt', () => {
 });
 
 describe('useCodingAccessRequests', () => {
-  it('shows requests for this chat once, and not again after an answer', () => {
+  beforeEach(() => {
+    listAccessRequests.mockReset().mockResolvedValue([]);
+    settleAccessRequest.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('shows this chat’s requests, and an answer drops it at once and tells main', async () => {
     const { result } = renderHook(() => useCodingAccessRequests('s1', identitySameChat));
     act(() => {
       accessListener?.(request());
-      accessListener?.(request({ id: 'a2' }));
       accessListener?.(request({ id: 'a3', sessionId: 'other' }));
     });
     expect(result.current.request?.id).toBe('a1');
     expect(result.current.queueSize).toBe(1);
     act(() => result.current.resolve(result.current.request!));
-    act(() => {
-      accessListener?.(request({ id: 'a4' }));
-    });
     expect(result.current.request).toBeNull();
-    act(() => {
-      accessListener?.(request({ id: 'a5', requestId: 'r2' }));
-    });
-    expect(result.current.request?.id).toBe('a5');
+    expect(settleAccessRequest).toHaveBeenCalledWith({ id: 'a1' });
+    await act(async () => undefined);
+  });
+
+  it('lists what main holds on mount, and drops one answered in another view', async () => {
+    listAccessRequests.mockResolvedValue([request()]);
+    const { result } = renderHook(() => useCodingAccessRequests('s1', identitySameChat));
+    await waitFor(() => expect(result.current.request?.id).toBe('a1'));
+    expect(listAccessRequests).toHaveBeenCalledWith('s1');
+    act(() => clearedListener?.({ id: 'a1' }));
+    expect(result.current.request).toBeNull();
+  });
+
+  it('keeps the same request object when a list repeats it, so the card keeps its edits', async () => {
+    const live = request();
+    let answer: (held: CodingAccessRequestEvent[]) => void = () => undefined;
+    listAccessRequests.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { result } = renderHook(() => useCodingAccessRequests('s1', identitySameChat));
+    act(() => accessListener?.(live));
+    await act(async () => answer([request()]));
+    expect(result.current.request).toBe(live);
+    expect(result.current.queueSize).toBe(1);
+  });
+
+  it('takes the listed copy of a request that came under an id this view doesn’t know', async () => {
+    let answer: (held: CodingAccessRequestEvent[]) => void = () => undefined;
+    listAccessRequests.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { result } = renderHook(() => useCodingAccessRequests('s1', identitySameChat));
+    act(() => accessListener?.(request({ sessionId: 'runtime-1' })));
+    expect(result.current.request).toBeNull();
+    await act(async () => answer([request()]));
+    expect(result.current.request?.id).toBe('a1');
   });
 
   it('drops a request whose project is no longer known (ADR 0067 §7)', () => {

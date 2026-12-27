@@ -363,7 +363,9 @@ describe('Redialling Circle devices', () => {
   const redialMs = 1_000;
   const redials = (who: Person) => (diags.get(who) ?? []).filter(({ event }) => event === 'peer.redial');
   const swarmOf = (who: Person) => who.net.diagnostics().swarm as { explicit: number };
-  const redialNow = (who: Person) => (who.net as unknown as { redial(): void }).redial();
+  const peersOf = (who: Person) =>
+    (who.net as unknown as { peers: { redial(): void; redialTimer: NodeJS.Timeout } }).peers;
+  const redialNow = (who: Person) => peersOf(who).redial();
 
   it('reconnects to a member whose network process restarted', async () => {
     const boSeeds = { identitySeed: crypto.randomBytes(32), deviceSeed: crypto.randomBytes(32) };
@@ -379,6 +381,57 @@ describe('Redialling Circle devices', () => {
     await back.net.openCircle(secrets);
     await ada.until((s) => Boolean(memberNamed(s, key, 'bo-redial')?.online));
     await back.until((s) => Boolean(memberNamed(s, key, 'ada-redial')?.online));
+  });
+
+  it('serves every Circle once started, before the first one has finished announcing', async () => {
+    const boSeeds = { identitySeed: crypto.randomBytes(32), deviceSeed: crypto.randomBytes(32) };
+    const ada = await person('ada-start', undefined, { redialMs });
+    const bo = await person('bo-start', boSeeds, { redialMs });
+    const secrets = [];
+    for (const name of ['Attic', 'Cellar']) {
+      const { key } = await ada.net.createCircle(name);
+      secrets.push(await bo.net.joinCircle((await ada.net.createInvite(key!, Date.now() + 60 * 60_000)).code));
+    }
+    const [attic, cellar] = secrets.map((secret) => secret.key!);
+    await bo.net.close();
+    await ada.until((s) => memberNamed(s, attic, 'bo-start')?.online === false);
+
+    // Bo's first Circle connects to Ada but its announce takes until the test lets it finish.
+    const back = await person('bo-start', boSeeds, { redialMs });
+    const { swarm } = back.net as unknown as { swarm: { join(...args: unknown[]): { flushed(): Promise<unknown> } } };
+    const join = swarm.join.bind(swarm);
+    let announced: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (announced = resolve));
+    vi.spyOn(swarm, 'join').mockImplementationOnce((...args) => {
+      const discovery = join(...args);
+      discovery.flushed = () => held;
+      return discovery;
+    });
+    let ready = false;
+    const opening = back.net.openCircles(secrets).then(() => (ready = true));
+
+    await ada.until((s) => Boolean(memberNamed(s, cellar, 'bo-start')?.online));
+    await back.until((s) => Boolean(memberNamed(s, cellar, 'ada-start')?.online));
+    // No offer, so 503; a Circle that isn't open yet would answer 403, as if Ada weren't a member.
+    const answer = await ada.net.requestSharedModel(cellar, back.net.snapshot().identity, { method: 'GET', path: '/v1/models' });
+    expect(answer.status).toBe(503);
+    expect(back.net.snapshot().circles.map((circle) => circle.key)).toEqual([attic, cellar]);
+    expect(ready).toBe(false);
+    announced();
+    await opening;
+  });
+
+  it('opens the other Circles when one fails to open', async () => {
+    const seeds = { identitySeed: crypto.randomBytes(32), deviceSeed: crypto.randomBytes(32) };
+    const ada = await person('ada-broken', seeds);
+    const { key: _key, ...broken } = await ada.net.createCircle('Broken');
+    const good = await ada.net.createCircle('Good');
+    await ada.net.close();
+    const log = vi.fn();
+    const back = await person('ada-broken', seeds, { log });
+    await back.net.openCircles([{ ...broken, key: 'not a key' }, good]);
+    expect(back.net.snapshot().circles.map((circle) => circle.key)).toEqual([good.key]);
+    expect(log).toHaveBeenCalledWith('circle failed to open', expect.objectContaining({ error: expect.any(String) }));
   });
 
   it('dials known devices that are not connected, and stops once they are removed', async () => {
@@ -409,8 +462,8 @@ describe('Redialling Circle devices', () => {
     expect(swarmOf(ada).explicit).toBe(0);
 
     const cleared = vi.spyOn(globalThis, 'clearInterval');
-    const timer = (ada.net as unknown as { redialTimer: NodeJS.Timeout | null }).redialTimer;
-    expect(timer).not.toBeNull();
+    const timer = peersOf(ada).redialTimer;
+    expect(timer).toBeDefined();
     await ada.net.close();
     expect(cleared).toHaveBeenCalledWith(timer);
     cleared.mockRestore();

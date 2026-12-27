@@ -4,6 +4,7 @@ import { app } from 'electron';
 import { reportAsText, type ReportEnvironment } from '../../../shared/bugReport';
 import { handle, handleResult } from '../../ipc';
 import { readDebugLogTail } from '../../persistDebugLog';
+import { dialogSavePath } from '../dialogFolders';
 import { pickSavePath } from '../saveDialog';
 import { collectReportContext } from './collectReport';
 import type { ReportIdentity } from './redactReport';
@@ -49,7 +50,7 @@ export function registerBugReportHandlers(): void {
   handleResult('bug-report:save', async (event, report) => {
     const path = await pickSavePath(event.sender, {
       title: 'Save Report',
-      defaultPath: 'boundary-report.md',
+      defaultPath: dialogSavePath('boundary-report.md'),
       filters: [{ name: 'Markdown', extensions: ['md'] }],
     });
     if (!path) return { success: true, saved: false };

@@ -32,13 +32,13 @@ import type {
   HermesNoReply,
 } from '../../../../shared/types/hermesChat';
 import { TOOLS_OFF_TURN_CONTEXT } from '../../../../shared/toolsSwitch';
-import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import { type AgentProfile, BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import type { ResolvedSessionInference } from '../../../../shared/types/inference';
 import type { MessageCompletePayload } from './vendor/gateway-contract.generated';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import type { IpcResult } from '../../../../shared/ipc/result';
-import { BOUNDARY_SESSION_SOURCE, getHermesGatewaySession } from './hermesGatewaySession';
+import { getHermesGatewaySession } from './hermesGatewaySession';
+import { listAgentChats, listAgentConversations, resetAgentSessionsForTests } from './hermesAgentSessions';
 import { isWritingVoiceCalibrationSession } from '../writingVoices/writingVoiceStore';
 import {
   resolveSessionWritingVoice,
@@ -73,7 +73,8 @@ import {
   fileThreads,
   setConversationProjectId,
 } from './hermesChatProjects';
-import { getActiveHermesProjectId } from './hermesProjectStore';
+import { getActiveHermesProjectId, getStoredHermesProject } from './hermesProjectStore';
+import type { AgentThreadScope } from '../../../../shared/agentThreads';
 import {
   getWebuiSessionHistory,
   listWebuiSessions,
@@ -82,6 +83,7 @@ import {
 } from './hermesWebuiSessions';
 import { annotateThreadsWithAgents, readAgentSoul, resolveProfileForAgent } from './hermesAgents';
 import {
+  agentThreadOf,
   chatIdsFor,
   conversationKindFor,
   distinctIds,
@@ -96,6 +98,7 @@ import {
   consumeUnconsumedPosted,
   listChannelPosts,
   getSessionAgentSlug,
+  getSessionLastSentAt,
   getFailedTurnWritingVoice,
   getPromptWritingVoice,
   getSessionWritingVoice,
@@ -103,6 +106,7 @@ import {
   getSessionSpeakers,
   getStoredAgent,
   listStoredAgents,
+  listStoredChannels,
   moveSessionRecords,
   getSessionProjectId,
   copySessionInference,
@@ -110,9 +114,10 @@ import {
   setSessionBranch,
   setChannelPostAssistantCount,
   setSessionAgentSlug,
+  setSessionLastSentAt,
   setSessionChannelId,
-  getStandingDmSessionId,
-  setStandingDmSessionId,
+  getAgentThreadId,
+  setAgentThreadId,
   getOrchestratorRecord,
   getRoomSoulSent,
   setRoomSoulSent,
@@ -136,8 +141,9 @@ import {
   reconcileChannelSessions,
 } from './hermesChannels';
 import { parseMemberMentions } from '../../../../shared/hermesMentions';
+import { mentionableChannelMembers } from './hermesProjectAgents';
 import { inferenceSlotLabel } from '../../../../shared/inferenceDisplay';
-import { newestFirst } from '../../../../shared/utils/sort';
+import { laterDate, newestFirst } from '../../../../shared/utils/sort';
 import {
   ensureResolvedInferenceReady,
   noteFallbackServed,
@@ -190,8 +196,8 @@ const webuiOnlyThreadIds = new Set<string>();
  */
 const unlistedNewChats = new Map<string, HermesChatThreadSummary>();
 
-/** The chat moved to another session, so its old stored id must not stay listed. */
-function dropUnlistedChat(sessionId: string): void {
+/** The chat was deleted or moved to another session, so its old stored id must not stay listed. */
+export function dropUnlistedChat(sessionId: string): void {
   unlistedNewChats.delete(sessionId);
   unlistedNewChats.delete(storedIdFor(sessionId));
 }
@@ -206,6 +212,32 @@ function withUnlistedNewChats(
     if (listed.has(storedIdOf(id))) unlistedNewChats.delete(id);
     else extra.push(thread);
   }
+  return [...extra, ...sessions];
+}
+
+/**
+ * Boundary's channels that Hermes doesn't list: it stores no session until the first prompt, so a
+ * channel nobody has been woken in would be missing from search and All chats. Annotating and
+ * filing give the rows their name and project, as they do for a listed channel's.
+ */
+function withUnlistedChannels(
+  sessions: HermesChatThreadSummary[],
+  storedIdOf: (id: string) => string
+): HermesChatThreadSummary[] {
+  const listed = new Set(sessions.map((s) => storedIdOf(s.id)));
+  const extra = listStoredChannels()
+    .filter((channel) => !listed.has(storedIdOf(channel.sessionId)))
+    .map((channel): HermesChatThreadSummary => ({
+      id: channel.sessionId,
+      title: `#${channel.slug}`,
+      createdAt: channel.createdAt,
+      updatedAt: channel.updatedAt,
+      source: 'boundary',
+      kind: 'channel',
+      channelId: channel.id,
+      channelSlug: channel.slug,
+      agentSlug: BUILTIN_ASSISTANT_SLUG,
+    }));
   return [...extra, ...sessions];
 }
 
@@ -448,7 +480,7 @@ async function runJsonRpcTurn(
   let ended = false;
   let visibleTokens = 0;
   let toolTurn = 0;
-  // For the skill-write card: what this turn ran before a write, and each call's start args.
+  // What this turn ran, for the skill-write card and the turn log, and each call's start args.
   const turnToolNames: string[] = [];
   const toolStartArgs = new Map<string, Record<string, unknown>>();
   const openTools = new OpenToolCalls();
@@ -519,6 +551,7 @@ async function runJsonRpcTurn(
       firstEventAt,
       visibleTokens,
       toolCalls: toolTurn,
+      toolNames: turnToolNames,
       lastEvent,
       lastEventMsAgo: lastEventAt != null ? Date.now() - lastEventAt : null,
       hermesErrors,
@@ -846,7 +879,7 @@ async function runJsonRpcTurn(
       await turnDone;
     }
   } catch (err) {
-    turnLog.end({ outcome: 'failed', error: err, visibleTokens, toolCalls: toolTurn });
+    turnLog.end({ outcome: 'failed', error: err, visibleTokens, toolCalls: toolTurn, toolNames: turnToolNames });
     throw err;
   } finally {
     if (quietTimer) clearTimeout(quietTimer);
@@ -1100,7 +1133,7 @@ async function webuiSessionsForList(
 }
 
 /**
- * One list at a time. The 12s refresh and sessions.changed bursts used to stack dozens of
+ * One list at a time. The fallback poll and sessions.changed bursts used to stack dozens of
  * lists. A call made while one runs waits for a single follow-up list that starts after it,
  * so it never gets a result fetched before a change it just made.
  */
@@ -1142,7 +1175,7 @@ async function listHermesChatThreadsOnce(): Promise<HermesChatListThreadsResult>
   try {
     const gateway = getHermesGatewaySession();
     const fetched = performance.now();
-    const [gatewayListed, webuiListed] = await Promise.all([
+    const [gatewayListed, agentChats, webuiListed] = await Promise.all([
       gateway
         .listSessions()
         .then((list) => {
@@ -1154,16 +1187,29 @@ async function listHermesChatThreadsOnce(): Promise<HermesChatListThreadsResult>
           timing.gatewayError = errorText(err);
           return null;
         }),
+      listAgentChats().then((chats) => {
+        timing.agentsMs = since(fetched);
+        return chats;
+      }),
       webuiSessionsForList(timing),
     ]);
     if (gatewayListed) lastGatewaySessions = gatewayListed;
     timing.gatewayStale = !gatewayListed && Boolean(lastGatewaySessions);
     timing.gateway = gatewayListed?.length ?? null;
     timing.webui = webuiListed?.length ?? null;
-    const gatewaySessions = gatewayListed ?? lastGatewaySessions ?? [];
+    timing.agents = agentChats.agents;
+    timing.agentsMissed = agentChats.missed;
+    timing.agentChats = agentChats.threads.length;
+    const defaultSessions = gatewayListed ?? lastGatewaySessions ?? [];
+    const inDefault = new Set(defaultSessions.map((s) => s.id));
+    const gatewaySessions = [
+      ...defaultSessions,
+      ...agentChats.threads.filter((t) => !inDefault.has(t.id)),
+    ].map(withLastSend);
     const webuiSessions = webuiListed ?? [];
     // Rooms that still hold a dead runtime id move to their stored session. Only with a
-    // real list: an empty one from a failed call would look like every room is gone.
+    // real list: an empty one from a failed call would look like every room is gone. Rooms run
+    // in the default profile, so agents' chats are left out.
     if (gatewayListed) {
       reconcileChannelSessions(gatewayListed, (id) => gateway.storedSessionId(id));
     }
@@ -1172,10 +1218,13 @@ async function listHermesChatThreadsOnce(): Promise<HermesChatListThreadsResult>
     const merged = performance.now();
     const storedIdOf = (id: string) => gateway.storedSessionId(id);
     const sessions = withFailedChats(
-      withUnlistedNewChats(
-        // Writing voice calibrations run on hidden sessions; WebUI's list may not honour that.
-        mergeHermesThreadLists(gatewaySessions, webuiSessions).filter(
-          (t) => !isWritingVoiceCalibrationSession(storedIdOf(t.id)) && !isWritingVoiceCalibrationSession(t.id)
+      withUnlistedChannels(
+        withUnlistedNewChats(
+          // Writing voice calibrations run on hidden sessions; WebUI's list may not honour that.
+          mergeHermesThreadLists(gatewaySessions, webuiSessions).filter(
+            (t) => !isWritingVoiceCalibrationSession(storedIdOf(t.id)) && !isWritingVoiceCalibrationSession(t.id)
+          ),
+          storedIdOf
         ),
         storedIdOf
       ),
@@ -1203,6 +1252,11 @@ async function listHermesChatThreadsOnce(): Promise<HermesChatListThreadsResult>
     // Gateway and WebUI failures are caught above, so this is a bug in Boundary's own code.
     return { success: false, threads: [], error: errorText(err) };
   }
+}
+
+/** `session.list` has no last-activity time, so a send from Boundary dates the chat when it is later. */
+function withLastSend(thread: HermesChatThreadSummary): HermesChatThreadSummary {
+  return { ...thread, updatedAt: laterDate(thread.updatedAt, getSessionLastSentAt(thread.id) ?? undefined) };
 }
 
 function withBranchInfo(threads: HermesChatThreadSummary[]): HermesChatThreadSummary[] {
@@ -1281,37 +1335,41 @@ export async function branchHermesChat(
 
 /**
  * A send that had no gateway session yet (or only an offline placeholder) just got one.
- * A personality without a DM claims it as its DM; one replacing its placeholder DM moves the
- * pointer. Anything else keeps its kind: a Hermes chat, or a side chat (ADR 0023).
+ * A session replacing one of the agent's threads (a placeholder, or one Hermes never stored)
+ * takes that thread's place in its scope; a personality without a Home thread claims it as one.
+ * Anything else keeps its kind: a Hermes chat, or a side chat (ADR 0023, quiet start decision 9).
  */
 export function claimNewSession(
   agentSlug: string,
   sessionId: string,
   replacing?: string
 ): HermesConversationKind {
-  // Its stored id is what lists and the DM pointer use; record the agent under it too.
+  // Its stored id is what lists and the thread pointers use; record the agent under it too.
   const stored = storedIdFor(sessionId);
   if (stored !== sessionId) setSessionAgentSlug(stored, agentSlug);
-  if (willClaimDm(agentSlug, replacing)) {
-    setStandingDmSessionId(agentSlug, stored);
-  }
+  const scope = claimScope(agentSlug, replacing);
+  if (scope !== undefined) setAgentThreadId(agentSlug, scope, stored);
   return conversationKindFor(sessionId, agentSlug);
 }
 
-/** Whether a new session for this agent (replacing `replacing`) will become its DM. */
-function willClaimDm(agentSlug: string, replacing?: string): boolean {
-  if (agentSlug === BUILTIN_ASSISTANT_SLUG) return false;
-  const standing = getStandingDmSessionId(agentSlug);
-  return !standing || (!!replacing && (standing === replacing || standing === storedIdFor(replacing)));
+/**
+ * The scope whose thread a new session for this agent (replacing `replacing`) becomes: the
+ * replaced thread's, else Home when the agent has no Home thread. Undefined: none.
+ */
+function claimScope(agentSlug: string, replacing?: string): AgentThreadScope | undefined {
+  if (agentSlug === BUILTIN_ASSISTANT_SLUG) return undefined;
+  const replaced = replacing ? agentThreadOf(replacing) : null;
+  if (replaced?.agentSlug === agentSlug) return replaced.scope;
+  return getAgentThreadId(agentSlug, null) ? undefined : null;
 }
 
-/** Session options for a send that starts an agent's session: a DM gets its history budget. */
+/** Session options for a send that starts an agent's session: a thread gets its history budget. */
 function newSessionOpts(
   agentSlug: string,
   profile: string | null,
   replacing?: string
 ): { profile: string | null; historyBudget?: number } {
-  return willClaimDm(agentSlug, replacing)
+  return claimScope(agentSlug, replacing) !== undefined
     ? { profile, historyBudget: DM_HISTORY_BUDGET }
     : { profile };
 }
@@ -1353,10 +1411,12 @@ export async function createHermesChat(
 }
 
 /**
- * A personality's one ongoing DM (ADR 0023). Returns the standing session when Hermes still has
- * it. A standing id Hermes can't find (an empty session it never stored) is repaired: the
- * agent's newest real conversation becomes its DM, or else a placeholder that the first send
- * turns into a session (claimNewSession), so no empty session is made up front.
+ * A personality's thread for a scope (ADR 0023, quiet start decision 9): its Home thread, or its
+ * thread in a project. Returns the stored session when Hermes still has it. A Home thread Hermes
+ * can't find (an empty session it never stored) is repaired: the agent's newest real
+ * conversation that isn't one of its threads becomes it. Otherwise, and for a project thread the
+ * first time, a placeholder that the first send turns into a session (claimNewSession), so no
+ * empty session is made up front. A project thread works in its project (ADR 0024 §2).
  */
 export async function openAgentDm(
   payload: HermesOpenAgentDmPayload
@@ -1368,30 +1428,37 @@ export async function openAgentDm(
   }
   const agent = getStoredAgent(agentSlug);
   if (!agent) return { success: false, error: 'That agent no longer exists.' };
+  // A project that is gone has no thread to open; the Home thread stands in.
+  const scope: AgentThreadScope =
+    payload.projectId && getStoredHermesProject(payload.projectId) ? payload.projectId : null;
+  const asThread = (thread: HermesChatThreadSummary): HermesChatThreadSummary => ({
+    ...thread,
+    agentSlug,
+    kind: 'dm',
+    agentScope: scope,
+  });
 
-  const standing = getStandingDmSessionId(agentSlug);
-  // A placeholder is an empty DM: the agent's real conversation, if it has one, comes first.
+  const standing = getAgentThreadId(agentSlug, scope);
+  // A placeholder is an empty thread: at Home the agent's real conversation, if any, comes first.
   const placeholder = standing ? dmPlaceholderIds.has(standing) : false;
   if (standing && !placeholder && !(await isMissingSession(standing, agentSlug))) {
     const known = localThreads.get(standing);
     return {
       success: true,
       created: false,
-      thread: {
+      thread: asThread({
         ...(known ?? { id: standing, title: agent.displayName }),
-        agentSlug,
-        kind: 'dm',
         projectId: conversationProjectId(standing),
-      },
+      }),
     };
   }
 
   if (standing) {
-    const newest = await newestAgentConversation(agentSlug, standing);
+    const newest = scope === null ? await newestAgentConversation(agentSlug, standing) : null;
     if (newest) {
       setSessionAgentSlug(newest.id, agentSlug);
-      setStandingDmSessionId(agentSlug, storedIdFor(newest.id));
-      const thread: HermesChatThreadSummary = { ...newest, agentSlug, kind: 'dm' };
+      setAgentThreadId(agentSlug, scope, storedIdFor(newest.id));
+      const thread = asThread(newest);
       rememberThread(thread);
       return { success: true, created: false, thread };
     }
@@ -1400,12 +1467,10 @@ export async function openAgentDm(
       return {
         success: true,
         created: false,
-        thread: {
+        thread: asThread({
           ...(known ?? { id: standing, title: `DM · ${agent.displayName}` }),
-          agentSlug,
-          kind: 'dm',
           projectId: conversationProjectId(standing),
-        },
+        }),
       };
     }
   }
@@ -1413,21 +1478,20 @@ export async function openAgentDm(
   const id = randomUUID();
   dmPlaceholderIds.add(id);
   setSessionAgentSlug(id, agentSlug);
-  setStandingDmSessionId(agentSlug, id);
-  // A new DM starts working in the folder the user is looking at (ADR 0024 §7).
-  const projectId = payload.projectId ?? null;
+  setAgentThreadId(agentSlug, scope, id);
+  // A project thread works in its project. A new Home thread starts in no folder; the user picks
+  // its Works in folder from the composer chip (ADR 0024 §7, spec open question 6).
+  const projectId = scope;
   setConversationProjectId([id], projectId);
   const now = new Date().toISOString();
-  const thread: HermesChatThreadSummary = {
+  const thread = asThread({
     id,
     title: `DM · ${agent.displayName}`,
     updatedAt: now,
     createdAt: now,
     source: 'boundary',
-    agentSlug,
-    kind: 'dm',
     projectId,
-  };
+  });
   rememberThread(thread);
   return { success: true, created: true, thread };
 }
@@ -1555,22 +1619,14 @@ async function reviveSession(
   return revived;
 }
 
-/**
- * The agent's most recent conversation other than `except`: the newest Boundary session in
- * its own profile's db (other sources there, such as board workers, aren't conversations).
- */
+/** The agent's most recent conversation other than `except`. */
 async function newestAgentConversation(
   agentSlug: string,
   except: string
 ): Promise<HermesChatThreadSummary | null> {
-  const profile = resolveProfileForAgent(agentSlug);
-  if (!profile) return null;
-  const listed = await getHermesGatewaySession()
-    .listSessions({ profile })
-    .catch((): HermesChatThreadSummary[] => []);
-  const mine = listed.filter(
-    (t) => t.id !== except && (!t.source || t.source === BOUNDARY_SESSION_SOURCE)
-  );
+  const listed = await listAgentConversations(agentSlug).catch((): HermesChatThreadSummary[] => []);
+  // The agent's threads in other scopes are never taken for its Home thread.
+  const mine = listed.filter((t) => t.id !== except && !agentThreadOf(t.id));
   mine.sort(newestFirst);
   return mine[0] ?? null;
 }
@@ -1795,7 +1851,7 @@ async function keepFailedSend(
     if (payload.rewind) {
       // Retry or Edit of a turn Hermes holds: the row stays, and carries the error.
       if (sessionId && payload.rewind.rowId != null) {
-        setNoReply(sessionId, payload.rewind.rowId, noReply);
+        setNoReply(storedIdFor(sessionId), payload.rewind.rowId, noReply);
       }
       return sessionId;
     }
@@ -2123,21 +2179,23 @@ async function startChatTurn(
   }
 
   let sessionId = payload.sessionId;
+  // An agent's chat stays that agent's: a window that has lost the chat's row sends the built-in one.
+  const recordedSlug = sessionId ? getSessionAgentSlug(sessionId) : null;
   const agentSlug =
+    (recordedSlug !== BUILTIN_ASSISTANT_SLUG && recordedSlug) ||
     payload.agentSlug?.trim() ||
-    (sessionId ? getSessionAgentSlug(sessionId) : null) ||
     BUILTIN_ASSISTANT_SLUG;
   const profile = resolveProfileForAgent(agentSlug);
   const channelEarly = resolveChannel(sessionId);
-  const channelMembers = channelEarly
-    ? listStoredAgents().filter((a) => channelEarly.memberSlugs.includes(a.slug))
-    : [];
+  // In a project's channel, only members in the project can be woken (quiet start decision 8).
+  const channelMembers = channelEarly ? mentionableChannelMembers(channelEarly, listStoredAgents()) : [];
   const wakeSlugs = channelEarly ? parseMemberMentions(userText, channelMembers) : [];
 
   // A room post that wakes nobody runs no turn.
   if (channelEarly && sessionId && wakeSlugs.length === 0) {
     appendChannelPost(channelEarly.sessionId, { content: userText, delivery: 'posted' });
     touchChannelUpdatedAt(channelEarly);
+    setSessionLastSentAt(channelEarly.sessionId, new Date(sentAt).toISOString());
     logPostWithoutTurn(requestId, sessionId);
     endRunningTurn(requestId, chatTurn);
     return {
@@ -2248,6 +2306,7 @@ async function startChatTurn(
     const writingVoiceName = messageVoice?.voiceName ?? sessionVoice?.voiceName ?? undefined;
     const turnVoiceLog = messageVoice?.log ?? sessionVoice?.log ?? null;
     beginRunningTurn(requestId, chatTurn.sessionIds, isChannel ? null : agentSlug);
+    setSessionLastSentAt(storedIdFor(sessionId), new Date(sentAt).toISOString());
     // Set once the turn waits for its local model server and is stopped there (Phase 1a).
     let withdrawn = false;
     let slot: TurnSlot | null = null;
@@ -2302,7 +2361,8 @@ async function startChatTurn(
             userText,
             controller.signal,
             toolsEnabled,
-            channel.memberSlugs,
+            // Chain wakes and the room header leave out members outside the channel's project.
+            mentionableChannelMembers(channel, listStoredAgents()).map((a) => a.slug),
             wakeSlugs,
             roomKey,
             channel.slug,
@@ -2420,6 +2480,7 @@ export function resetHermesChatSessionsForTests(): void {
   webuiOnlyThreadIds.clear();
   unlistedNewChats.clear();
   lastGatewaySessions = null;
+  resetAgentSessionsForTests();
   webuiCache = null;
   webuiChanged = false;
   webuiFetch = null;

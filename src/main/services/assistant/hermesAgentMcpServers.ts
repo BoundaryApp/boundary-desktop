@@ -1,4 +1,6 @@
 import { ADDON_SLUG_PATTERN } from '../../../shared/utils/slug';
+import { isOneOf } from '../../../shared/utils/isOneOf';
+import { isRecord } from '../../../shared/utils/isRecord';
 
 /**
  * MCP servers an agent's profile gets from the default profile. Boundary creates agent profiles
@@ -19,17 +21,17 @@ const TODOS_INSTANCE = new RegExp(`^todos-${ADDON_SLUG_PATTERN}$`);
 
 /** Whether agents get the default profile's server `name`, and lose it when it goes. */
 export function isAgentMcpServer(name: string): boolean {
-  return (AGENT_MCP_SERVERS as readonly string[]).includes(name) || TODOS_INSTANCE.test(name);
+  return isOneOf(AGENT_MCP_SERVERS, name) || TODOS_INSTANCE.test(name);
 }
 
 function serverMap(config: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
   const servers = config?.mcp_servers;
-  return servers && typeof servers === 'object' && !Array.isArray(servers) ? (servers as Record<string, unknown>) : null;
+  return isRecord(servers) ? servers : null;
 }
 
 function hasUrl(entry: unknown): entry is Record<string, unknown> {
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
-  const url = (entry as Record<string, unknown>).url;
+  if (!isRecord(entry)) return false;
+  const url = entry.url;
   return typeof url === 'string' && url.trim() !== '';
 }
 

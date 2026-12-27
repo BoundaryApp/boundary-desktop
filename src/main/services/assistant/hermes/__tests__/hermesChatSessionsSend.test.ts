@@ -106,6 +106,13 @@ beforeEach(() => {
   resetChatSessionFakes(f);
 });
 
+
+/** The agent's Home thread as the test's starting state, with the call itself forgotten. */
+function homeThread(id: string | null, slug = 'ana'): void {
+  store.setAgentThreadId(slug, null, id);
+  vi.mocked(store.setAgentThreadId).mockClear();
+}
+
 describe('startHermesChatStream WebUI seed', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -200,7 +207,7 @@ describe("startHermesChatStream with an agent's session", () => {
   });
 
   it('starts a new session for a DM Hermes never stored, and makes it the DM', async () => {
-    vi.mocked(store.getStandingDmSessionId).mockReturnValue('dm-dead');
+    homeThread('dm-dead');
     resumeSession.mockRejectedValue(new Error('session not found'));
     createSessionWithSeed.mockResolvedValue('fresh-1');
 
@@ -213,7 +220,7 @@ describe("startHermesChatStream with an agent's session", () => {
 
     expect(result).toMatchObject({ success: true, sessionId: 'fresh-1' });
     expect(createSessionWithSeed).toHaveBeenCalledWith({ profile: null, historyBudget: 8000, context: null });
-    expect(store.setStandingDmSessionId).toHaveBeenCalledWith('ana', 'fresh-1');
+    expect(store.setAgentThreadId).toHaveBeenCalledWith('ana', null, 'fresh-1');
     expect(store.setSessionAgentSlug).toHaveBeenCalledWith('fresh-1', 'ana');
     await vi.waitFor(() => expect(submitPrompt).toHaveBeenCalled());
     expect(submitPrompt.mock.calls[0][0]).toBe('fresh-1');
@@ -259,7 +266,7 @@ describe("startHermesChatStream with an agent's session", () => {
 
   it('gives a new DM session the same context', async () => {
     voiceContext.mockResolvedValueOnce('VOICE');
-    vi.mocked(store.getStandingDmSessionId).mockReturnValue('dm-dead');
+    homeThread('dm-dead');
     resumeSession.mockRejectedValue(new Error('session not found'));
     createSessionWithSeed.mockResolvedValue('fresh-2');
     await send('dm-dead');
@@ -273,7 +280,7 @@ describe("startHermesChatStream with an agent's session", () => {
       ...Object.entries(f.gw.fns).filter(([name]) => name !== 'storedSessionId'),
       ['setSessionAgentSlug', vi.mocked(store.setSessionAgentSlug)],
       ['moveSessionRecords', vi.mocked(store.moveSessionRecords)],
-      ['setStandingDmSessionId', vi.mocked(store.setStandingDmSessionId)],
+      ['setAgentThreadId', vi.mocked(store.setAgentThreadId)],
     ] as never;
     return named
       .flatMap(([name, fn]) => fn.mock.invocationCallOrder.map((at) => [at, name] as const))
@@ -284,9 +291,9 @@ describe("startHermesChatStream with an agent's session", () => {
   it('replaces a placeholder DM on its first send, in a fixed call order', async () => {
     const dm = await openAgentDm({ agentSlug: 'ana' });
     const placeholder = dm.thread!.id;
-    vi.mocked(store.getStandingDmSessionId).mockReturnValue(placeholder);
+    homeThread(placeholder);
     vi.clearAllMocks();
-    vi.mocked(store.getStandingDmSessionId).mockReturnValue(placeholder);
+    homeThread(placeholder);
     createSessionWithSeed.mockResolvedValue('fresh-p');
 
     const result = await send(placeholder);
@@ -296,13 +303,13 @@ describe("startHermesChatStream with an agent's session", () => {
     expect(resumeSession).not.toHaveBeenCalled();
     expect(createSessionWithSeed).toHaveBeenCalledWith({ profile: null, historyBudget: 8000, context: null });
     expect(store.moveSessionRecords).toHaveBeenCalledWith(placeholder, 'fresh-p');
-    expect(store.setStandingDmSessionId).toHaveBeenCalledWith('ana', 'fresh-p');
+    expect(store.setAgentThreadId).toHaveBeenCalledWith('ana', null, 'fresh-p');
     expect(callOrder()).toEqual([
       'ensureConnected',
       'createSessionWithSeed',
       'setSessionAgentSlug',
       'moveSessionRecords',
-      'setStandingDmSessionId',
+      'setAgentThreadId',
       'ensureConnected',
       'getMaxTurns',
       'getTurnLiveness',
@@ -311,7 +318,7 @@ describe("startHermesChatStream with an agent's session", () => {
   });
 
   it('replaces a DM Hermes never stored, in a fixed call order', async () => {
-    vi.mocked(store.getStandingDmSessionId).mockReturnValue('dm-dead');
+    homeThread('dm-dead');
     resumeSession.mockRejectedValue(new Error('session not found'));
     createSessionWithSeed.mockResolvedValue('fresh-3');
 
@@ -326,7 +333,7 @@ describe("startHermesChatStream with an agent's session", () => {
       'createSessionWithSeed',
       'setSessionAgentSlug',
       'moveSessionRecords',
-      'setStandingDmSessionId',
+      'setAgentThreadId',
       'ensureConnected',
       'getMaxTurns',
       'getTurnLiveness',
@@ -442,7 +449,7 @@ describe("startHermesChatStream with an agent's session", () => {
       messages: [{ role: 'user', content: 'hello' }],
     });
     await vi.waitFor(() => expect(hostChanges.noteStart).toHaveBeenCalled());
-    // Handlers of earlier turns in this file may still be registered; only this turn's key counts.
+    // Only this turn's key counts.
     const mine = hostChanges.noteStart.mock.calls.filter((c) => c[1] === 'req-attr');
     expect(mine.map((c) => [c[0], c[2]])).toEqual([
       ['dm-ana', { command: 'rm a', cwd: '/w' }],

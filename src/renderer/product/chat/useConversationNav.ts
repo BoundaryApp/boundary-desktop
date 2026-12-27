@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { agentThreadId } from '../../../shared/agentThreads';
 import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
 import type { ChannelRecord, HermesMentionRecord } from '../../../shared/types/hermesChannelTypes';
 import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
@@ -46,6 +47,8 @@ export function useConversationNav({
     | 'agents'
     | 'standingDmByAgent'
     | 'setStandingDmByAgent'
+    | 'projectThreadsByAgent'
+    | 'setProjectThreadsByAgent'
     | 'channels'
   >;
   /** The open conversation's list row, when it is listed. */
@@ -58,8 +61,16 @@ export function useConversationNav({
   showConversation: () => void;
 }) {
   const { activeThreadId, setActiveThreadId, sameChat } = ids;
-  const { threads, setThreads, setThreadError, agents, standingDmByAgent, setStandingDmByAgent } =
-    lists;
+  const {
+    threads,
+    setThreads,
+    setThreadError,
+    agents,
+    standingDmByAgent,
+    setStandingDmByAgent,
+    projectThreadsByAgent,
+    setProjectThreadsByAgent,
+  } = lists;
   const [pendingDraft, setDraftState] = useState<(PendingDraft & { key: number }) | null>(null);
   // Each hand-off gets a new key, so the open chat's thread takes it even when it doesn't remount.
   const setPendingDraft = useCallback(
@@ -89,13 +100,14 @@ export function useConversationNav({
   );
 
   const openThread = useCallback(
-    async (threadId: string) => {
+    async (threadId: string, created?: HermesChatThreadSummary) => {
       setActiveThreadId(threadId);
       showConversation();
-      const thread = threads.find((t) => t.id === threadId);
+      // A chat made just now isn't in `threads` until the next render.
+      const thread = created ?? threads.find((t) => t.id === threadId);
       if (thread?.kind === 'channel' && thread.channelId) {
         void window.electronAPI.channels.setLastOpened({ kind: 'channel', id: thread.channelId });
-      } else if (thread?.kind === 'dm' || thread?.kind === 'hermes') {
+      } else if (thread?.kind === 'dm' || thread?.kind === 'hermes' || thread?.kind === 'side') {
         void window.electronAPI.channels.setLastOpened({ kind: thread.kind, id: threadId });
       }
     },
@@ -111,8 +123,12 @@ export function useConversationNav({
     [setActiveThreadId, showConversation]
   );
 
+  /**
+   * An agent's thread for a scope (quiet start decision 9): `scope` is a project id, or null for
+   * Home; absent, the scope shown. The built-in agent has chats, not threads.
+   */
   const openDm = useCallback(
-    async (agentSlug: string): Promise<string | null> => {
+    async (agentSlug: string, scope?: string | null): Promise<string | null> => {
       setThreadError(null);
       showConversation();
       // The built-in agent has chats, not a DM: open the newest one, or an empty composer.
@@ -126,7 +142,12 @@ export function useConversationNav({
         }
         return newestHermesChat?.id ?? null;
       }
-      const standing = standingDmByAgent[agentSlug];
+      const threadScope = scope === undefined ? activeProjectId : scope;
+      const standing = agentThreadId(
+        { standingDmByAgent, projectThreadsByAgent },
+        agentSlug,
+        threadScope
+      );
       const known = standing ? threads.find((t) => sameChat(t.id, standing)) : null;
       if (known) {
         setActiveThreadId(known.id);
@@ -136,15 +157,23 @@ export function useConversationNav({
       try {
         const result = await window.electronAPI.hermesChat.openAgentDm({
           agentSlug,
-          projectId: activeProjectId,
+          projectId: threadScope,
         });
         if (!result.success || !result.thread) {
           setThreadError(result.error ?? 'Could not open DM.');
           return null;
         }
         const thread = result.thread;
+        // Main opens the Home thread when the project is gone.
+        const opened = thread.agentScope ?? null;
         setThreads((prev) => [thread, ...prev.filter((t) => t.id !== thread.id)]);
-        setStandingDmByAgent((prev) => ({ ...prev, [agentSlug]: thread.id }));
+        if (opened === null) setStandingDmByAgent((prev) => ({ ...prev, [agentSlug]: thread.id }));
+        else {
+          setProjectThreadsByAgent((prev) => ({
+            ...prev,
+            [agentSlug]: { ...(prev[agentSlug] ?? {}), [opened]: thread.id },
+          }));
+        }
         setActiveThreadId(thread.id);
         void window.electronAPI.channels.setLastOpened({ kind: 'dm', id: thread.id });
         return thread.id;
@@ -156,12 +185,14 @@ export function useConversationNav({
     [
       newestHermesChat,
       standingDmByAgent,
+      projectThreadsByAgent,
       threads,
       sameChat,
       activeProjectId,
       setThreadError,
       setThreads,
       setStandingDmByAgent,
+      setProjectThreadsByAgent,
       setActiveThreadId,
       showConversation,
     ]
@@ -264,10 +295,14 @@ export function useConversationNav({
       ]
         .filter(Boolean)
         .join('\n\n');
-      const id = agent?.builtIn ? await newHermesChat() : await openDm(m.agentSlug);
+      // The agent's thread in the room's scope (quiet start decision 9).
+      const room = lists.channels.find((c) => c.id === m.channelId);
+      const id = agent?.builtIn
+        ? await newHermesChat()
+        : await openDm(m.agentSlug, room ? (room.projectId ?? null) : undefined);
       if (id) setPendingDraft({ sessionId: id, quote });
     },
-    [agents, newHermesChat, openDm]
+    [agents, lists.channels, newHermesChat, openDm]
   );
 
   const askMentionAgain = useCallback(
@@ -305,7 +340,7 @@ export function useConversationNav({
       setThreads((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
       setPendingDraft(request.draft ? { sessionId: created.id, text: request.draft } : null);
       setJustBranchedId(created.id);
-      await openThread(created.id);
+      await openThread(created.id, created);
     },
     [activeThreadId, activeThread, conversationTitle, setThreadError, setThreads, openThread]
   );

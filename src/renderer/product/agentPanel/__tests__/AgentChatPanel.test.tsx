@@ -1,6 +1,8 @@
+import '../../../__tests__/asMac';
 import React from 'react';
 import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { loadOn } from '../../../__tests__/loadOn';
 import {
   createFakeBridge,
   fakeHermesChat,
@@ -71,12 +73,12 @@ function PanelChat() {
   return <output aria-label="panel chat">{usePanelChat() ?? 'none'}</output>;
 }
 
-async function show() {
+async function show(Host = ChatRuntimeHost, Panel = AgentChatPanel) {
   render(
-    <ChatRuntimeHost>
-      <AgentChatPanel onExpand={onExpand} />
+    <Host>
+      <Panel onExpand={onExpand} />
       <PanelChat />
-    </ChatRuntimeHost>
+    </Host>
   );
   await settle();
 }
@@ -142,6 +144,12 @@ afterEach(async () => {
 });
 
 describe('AgentChatPanel (ADR 0058 §7)', () => {
+  it('says a chat stays on this computer off macOS', async () => {
+    const [host, panel] = await loadOn('windows', () => Promise.all([import('../../chat/chatRuntimeHost'), import('../AgentChatPanel')]));
+    await show(host.ChatRuntimeHost, panel.AgentChatPanel);
+    expect(screen.getByText('Only you and Marlow see this. It stays on this computer.')).toBeTruthy();
+  });
+
   it('reads as a private chat: the line and the placeholder, and no project chip', async () => {
     await show();
     expect(screen.getByText('Only you and Marlow see this. It stays on this Mac.')).toBeTruthy();
@@ -206,7 +214,7 @@ describe('AgentChatPanel (ADR 0058 §7)', () => {
   it('lists the agent’s chats newest first with their projects, and opens the one picked', async () => {
     await show();
     const options = within(picker()).getAllByRole('option').map((option) => option.textContent);
-    expect(options).toEqual(['Plan the launch · Job Search', 'Resume summary · No project']);
+    expect(options).toEqual(['Plan the launch · Job Search', 'Resume summary · Home']);
     await act(async () => fireEvent.change(picker(), { target: { value: 's-resume' } }));
     expect(panelChat()).toBe('s-resume');
   });

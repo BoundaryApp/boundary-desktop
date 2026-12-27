@@ -1,5 +1,5 @@
-import { catalogEntry, type CatalogEntry } from '../../../shared/providerCatalog';
-import type { SignupRun } from './signupRuns';
+import { catalogEntry, type CatalogEntry, type CatalogProviderId } from '../../../shared/providerCatalog';
+import { APP_NAME } from '../../../shared/buildIdentity';
 
 export type CaptureBinding =
   | { ok: true; entry: CatalogEntry; captureId: string }
@@ -8,9 +8,9 @@ export type CaptureBinding =
 /** Hermes' id for a key handed to the viewer (`capture_` and 32 lowercase hex). */
 const CAPTURE_ID = /^capture_[0-9a-f]{32}$/;
 
-const NOT_VIEWER = 'Only a key Hermes hands to Boundary can be connected.';
+const NOT_VIEWER = `Only a key Hermes hands to ${APP_NAME} can be connected.`;
 const NO_ID = "Hermes didn't say where it stored the key. Update the agent stack and try again.";
-const NO_RUN = "This chat isn't a sign-up Boundary started, so the key can't be connected from here.";
+export const NO_RUN = `This chat isn't a sign-up ${APP_NAME} started, so the key can't be connected from here.`;
 
 /** The host of an https URL; null for any other scheme or an unreadable URL. */
 function hostOf(url: string): string | null {
@@ -30,7 +30,7 @@ function hostOf(url: string): string | null {
  */
 export function bindCapture(
   req: { sessionId: string; name?: string; origin?: string; destination?: string; captureId?: string },
-  deps: { runFor(ids: string[]): SignupRun | null; durableId(id: string): string }
+  deps: { runFor(ids: string[]): { catalogId: CatalogProviderId } | null; durableId(id: string): string }
 ): CaptureBinding {
   if (req.destination !== 'viewer') return { ok: false, reason: NOT_VIEWER };
   if (!req.captureId || !CAPTURE_ID.test(req.captureId)) return { ok: false, reason: NO_ID };
@@ -41,7 +41,7 @@ export function bindCapture(
 
   const { envName, pageUrl } = entry.apiKey;
   if (req.name !== envName) {
-    return { ok: false, reason: `Boundary expects ${entry.displayName}'s key as ${envName}, not ${req.name ?? ''}.` };
+    return { ok: false, reason: `${APP_NAME} expects ${entry.displayName}'s key as ${envName}, not ${req.name ?? ''}.` };
   }
 
   const keyHost = hostOf(pageUrl);

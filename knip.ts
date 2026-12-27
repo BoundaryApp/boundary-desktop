@@ -107,7 +107,7 @@ export default {
         // src/renderer/experiments.ts and scripts/ui-screenshot/harness.tsx, which knip does not follow.
         ...(hasExperiments ? [`${experiments}/*/{main,preload,renderer,screenshot}.ts`] : []),
       ],
-      project: ['src/**/*.{ts,tsx,css}', 'scripts/**/*.{js,mjs}', '*.ts'],
+      project: ['src/**/*.{ts,tsx,css}', 'scripts/**/*.{js,mjs,ts}', '*.ts'],
       // Forge's build entries (main, preload, host bridge, renderer index.html) come from the
       // vite.*.config.ts files forge.config.ts names, which knip's Vite plugin reads.
       vitest: {
@@ -120,16 +120,12 @@ export default {
           'src/renderer/vitest.renderer-unit.config.ts',
         ],
       },
-      // Not the drizzle plugin: it would load the experiment's drizzle config, which creates folders.
-      drizzle: false,
       // Dependencies may only shrink too: knip reports an entry here that no longer matches.
       ignoreDependencies: [
         // Imported by a store test; installed by electron-store.
         'conf',
         // Type import in forge.config.ts; installed by @electron-forge/cli.
         '@electron-forge/shared-types',
-        // Run as a CLI against an experiment's drizzle config, which knip does not load (above).
-        'drizzle-kit',
         // Loaded by file path (dist/wasm.js and privatemode.wasm), since its exports map offers neither.
         'privatemode-ai',
         // Used only by experiments; unused in a tree without them.
@@ -142,12 +138,6 @@ export default {
     'packages/circles': {
       project: ['src/**/*.ts'],
     },
-    // The test runs package: its `exports` are entries, and so are the web-host example's
-    // scripts and page, which Bun runs directly.
-    'packages/test-runs': {
-      entry: ['examples/web-host/{relay,conductor,page}.ts'],
-      project: ['src/**/*.ts', 'examples/**/*.ts'],
-    },
   },
   ignoreWorkspaces: vendoredWorkspaces,
   ignoreIssues: {
@@ -158,8 +148,9 @@ export default {
   ignoreExportsUsedInFile: { interface: true, type: true },
   // The Swift toolchain, used by test:calendar-helper; it ships with Xcode, not npm. ffmpeg
   // encodes the demo in screenshot:ui; the Screenshot workflow installs it with Homebrew.
-  // mkfifo is the POSIX tool htmlPreviewFiles.test.ts uses to make a FIFO.
-  ignoreBinaries: ['swift', 'ffmpeg', 'mkfifo', 'ssh-keygen'],
+  // mkfifo is the POSIX tool htmlPreviewFiles.test.ts uses to make a FIFO. openssl makes
+  // the self-signed certificate in certificateUntrusted.stack.test.ts.
+  ignoreBinaries: ['swift', 'ffmpeg', 'mkfifo', 'openssl', 'ssh-keygen'],
   treatConfigHintsAsErrors: true,
   preprocessor: './scripts/knip-allowances.mjs',
   preprocessorOptions: { allow: [...allow, ...allowExperiments] },

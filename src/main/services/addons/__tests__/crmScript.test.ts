@@ -119,6 +119,7 @@ describe('connectTwentyWorkspace', () => {
     ['Twenty refuses key_ro (HTTP 403) (no_access)', { reason: 'rejected', key: 'RO', status: 403 }],
     ['no answer from https://x/mcp within 20 seconds (timeout)', { reason: 'no-answer' }],
     ['no answer from https://x/mcp; check the URL (server_unreachable)', { reason: 'no-answer' }],
+    ["can't verify the certificate of Twenty at https://x: curl exit 60 (certificate_untrusted)", { reason: 'certificate' }],
     ['https://x/mcp answered HTTP 502 for key_rw (server_unreachable)', { reason: 'failed', key: 'RW', status: 502 }],
     [
       'https://x/mcp?mode=meta lists 4 tools but not get_tool_catalog learn_tools execute_tool; Hermes reaches records through those (no_catalog)',
@@ -228,6 +229,7 @@ describe('reconnectTwentyWorkspace', () => {
     ['login_refused', 'Twenty rejects key_ro (HTTP 401)', { reason: 'rejected', key: 'RO', status: 401 }],
     ['no_catalog', 'https://x/mcp?mode=meta lists 4 tools but not execute_tool; Hermes reaches records through those', { reason: 'no-catalog' }],
     ['server_unreachable', 'no answer from https://crm.example.com/mcp; check the URL', { reason: 'no-answer' }],
+    ['certificate_untrusted', "can't verify the certificate of Twenty at https://crm.example.com: curl exit 60", { reason: 'certificate' }],
     ['bad_input', 'bind: profile nope is unknown', { reason: 'invalid' }],
   ])('maps the %s error line', async (error, message, expected) => {
     const { run } = fakeAddon({ kind: 'error', error, message, step: 'check', logTail: [], lines: [] });

@@ -1,3 +1,4 @@
+import '../../../../__tests__/asMac';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import React from 'react';
@@ -86,7 +87,7 @@ function chatOf(messages: CircleMessage[], extra: Partial<CircleChatView> = {}):
 }
 
 const show = (snapshot: CircleSnapshot, chat: CircleChatView) =>
-  render(<CircleThread circle={snapshot} channel={{ id: 'general', name: 'General' }} chat={chat} />);
+  render(<CircleThread key="general" circle={snapshot} channel={{ id: 'general', name: 'General' }} chat={chat} />);
 
 // Drafts and reply targets are kept per channel for the app run; each test is a fresh run.
 afterEach(resetRememberedForTests);
@@ -256,6 +257,29 @@ describe('CircleThread', () => {
     expect(pill?.querySelector('.wb-react-count')?.textContent).toBe('1');
   });
 
+  it('counts the text’s UTF-8 bytes near the limit, and neither sends nor saves past it', () => {
+    const mine = message('Draft', { author: ME, name: 'Ada', mine: true });
+    const chat = chatOf([mine]);
+    show(circle(), chat);
+    const box = screen.getByRole('textbox', { name: 'Message Book club' });
+    // "é" takes 2 bytes of the 12,288.
+    fireEvent.change(box, { target: { value: 'é'.repeat(6_000) } });
+    expect(screen.getByText('288 bytes left')).toBeTruthy();
+    fireEvent.change(box, { target: { value: 'é'.repeat(6_200) } });
+    expect(screen.getByText('112 bytes over')).toBeTruthy();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(chat.send).not.toHaveBeenCalled();
+    // The draft stays for the user to shorten.
+    expect((box as HTMLTextAreaElement).value).toHaveLength(6_200);
+
+    fireEvent.click(within(row('Draft')).getByRole('button', { name: 'Edit' }));
+    const edit = screen.getByRole('textbox', { name: 'Edit message' });
+    fireEvent.change(edit, { target: { value: 'é'.repeat(6_200) } });
+    expect(screen.getByText('That’s longer than a message can be.')).toBeTruthy();
+    fireEvent.keyDown(edit, { key: 'Enter' });
+    expect(chat.edit).not.toHaveBeenCalled();
+  });
+
   it('tells members the user is typing once there is text', () => {
     const chat = chatOf([]);
     show(circle(), chat);
@@ -280,7 +304,7 @@ describe('CircleThread', () => {
     const { rerender } = show(circle(), first);
     // A message arrives while the channel is open in a visible but unfocused window.
     const second = chatOf([...first.messages, message('Two')], { markRead: first.markRead });
-    rerender(<CircleThread circle={circle()} channel={{ id: 'general', name: 'General' }} chat={second} />);
+    rerender(<CircleThread key="general" circle={circle()} channel={{ id: 'general', name: 'General' }} chat={second} />);
     expect(first.markRead).not.toHaveBeenCalled();
     focused.mockReturnValue(true);
     act(() => void window.dispatchEvent(new Event('focus')));
@@ -295,7 +319,7 @@ describe('CircleThread', () => {
     const { rerender } = show(circle(), first);
     expect(first.markRead).toHaveBeenCalledTimes(1);
     const reacted = chatOf(first.messages, { markRead: first.markRead, seen: 5000 });
-    rerender(<CircleThread circle={circle()} channel={{ id: 'general', name: 'General' }} chat={reacted} />);
+    rerender(<CircleThread key="general" circle={circle()} channel={{ id: 'general', name: 'General' }} chat={reacted} />);
     expect(first.markRead).toHaveBeenCalledTimes(2);
     focused.mockRestore();
   });
@@ -305,7 +329,7 @@ describe('CircleThread', () => {
     const first = chatOf([message('One')], { seen: 0 });
     const { rerender } = show(circle(), first);
     const reacted = chatOf(first.messages, { markRead: first.markRead, seen: 5000 });
-    rerender(<CircleThread circle={circle()} channel={{ id: 'general', name: 'General' }} chat={reacted} />);
+    rerender(<CircleThread key="general" circle={circle()} channel={{ id: 'general', name: 'General' }} chat={reacted} />);
     expect(first.markRead).not.toHaveBeenCalled();
     focused.mockReturnValue(true);
     act(() => void window.dispatchEvent(new Event('focus')));
@@ -415,7 +439,7 @@ describe('CircleThread reactions', () => {
     await act(async () => pending[1]('Second failed.'));
     expect(screen.getByRole('alert').textContent).toContain('Second failed.');
     click();
-    view.rerender(<CircleThread circle={circle()} channel={{ id: 'other', name: 'Other' }} chat={chat} />);
+    view.rerender(<CircleThread key="other" circle={circle()} channel={{ id: 'other', name: 'Other' }} chat={chat} />);
     await act(async () => pending[2]('Late failure.'));
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -876,7 +900,7 @@ describe('the @ menu in the Circle composer', () => {
     expect(texts[1]).toContain('Maya');
     expect(texts[1]).toContain('Online');
     expect(texts[2]).toContain('Marcus');
-    expect(texts[2]).toContain('Away');
+    expect(texts[2]).toContain('Offline');
     expect(screen.getByText('People')).toBeTruthy();
     typeInto('@mar');
     expect(optionTexts()).toHaveLength(1);
@@ -943,18 +967,49 @@ describe('the @ menu in the Circle composer', () => {
     const chat = chatOf([]);
     const snapshot = mentionable();
     const view = (id: string) => (
-      <CircleThread circle={snapshot} channel={{ id, name: id }} chat={chat} />
+      <CircleThread key={id} circle={snapshot} channel={{ id, name: id }} chat={chat} />
     );
+    const field = () => screen.getByRole('textbox', { name: 'Message Book club' }) as HTMLTextAreaElement;
     const { rerender } = render(view('general'));
-    const box = typeInto('@');
+    let box = typeInto('@');
     fireEvent.keyDown(box, { key: 'ArrowDown' });
     fireEvent.keyDown(box, { key: 'Enter' });
     rerender(view('random'));
+    box = field();
     expect(box.value).toBe('');
     rerender(view('general'));
+    box = field();
     expect(box.value).toBe('@Maya ');
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(chat.send).toHaveBeenCalledWith('@Maya ', [{ identity: MAYA, name: 'Maya' }], false));
+  });
+
+  it('keeps a draft’s picks and its closed menu while another view takes the thread’s place, until it is sent', async () => {
+    const chat = chatOf([]);
+    const first = show(mentionable(), chat);
+    fireEvent.keyDown(typeInto('@Ma'), { key: 'Enter' });
+    first.unmount();
+    const second = show(mentionable(), chat);
+    const box = screen.getByRole('textbox', { name: 'Message Book club' }) as HTMLTextAreaElement;
+    expect(box.value).toBe('@Maya ');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(chat.send).toHaveBeenLastCalledWith('@Maya ', [{ identity: MAYA, name: 'Maya' }], false));
+    await waitFor(() => expect(box.value).toBe(''));
+
+    second.unmount();
+    show(mentionable(), chat);
+    fireEvent.keyDown(typeInto('@Maya hi'), { key: 'Enter' });
+    await waitFor(() => expect(chat.send).toHaveBeenLastCalledWith('@Maya hi', [], false));
+  });
+
+  it('keeps a dismissed menu closed after the thread is shown again', () => {
+    const first = show(mentionable(), chatOf([]));
+    fireEvent.keyDown(typeInto('@'), { key: 'Escape' });
+    first.unmount();
+    show(mentionable(), chatOf([]));
+    expect((screen.getByRole('textbox', { name: 'Message Book club' }) as HTMLTextAreaElement).value).toBe('@');
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 
   it('leaves Enter to the input method while composing', () => {
@@ -1020,7 +1075,7 @@ describe('CircleThread replies', () => {
   });
   const replies = (extra: Partial<CircleSnapshot> = {}) => circle({ format: 3, ...extra });
   const view = (snapshot: CircleSnapshot, chat: CircleChatView, channel = 'general') => (
-    <CircleThread circle={snapshot} channel={{ id: channel, name: channel }} chat={chat} />
+    <CircleThread key={channel} circle={snapshot} channel={{ id: channel, name: channel }} chat={chat} />
   );
   const replyButton = (text: string) => within(row(text)).queryByRole('button', { name: 'Reply' });
   const strip = () => screen.queryByRole('group', { name: 'Reply' });

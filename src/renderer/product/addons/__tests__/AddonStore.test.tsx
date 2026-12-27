@@ -1,3 +1,4 @@
+import '../../../__tests__/asMac';
 import React, { useState } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -259,7 +260,7 @@ describe('store cards', () => {
   it.each([
     ['Install didn’t finish', listing({}, false, true, true), {}],
     ['Connected', listing(), { workspaces: [hostedWorkspace('work')] }],
-    ['Won’t fit', listing({ usedMiB: 11800 }), {}],
+    ['Won’t fit', listing({ usedMiB: 11800, engineResizable: false }), {}],
     [
       'Install failed',
       listing(),
@@ -492,7 +493,7 @@ describe('search and filters', () => {
   });
 
   it('filters Discover and says how many results the filters hide', async () => {
-    stubAddons([listing({ usedMiB: 11800 }), n8nListing(), lightragListing()]);
+    stubAddons([listing({ usedMiB: 11800, engineResizable: false }), n8nListing(), lightragListing()]);
     render(<Store />);
     await screen.findByRole('region', { name: 'Featured: Twenty CRM' });
     const filters = screen.getByRole('group', { name: 'Filters' });

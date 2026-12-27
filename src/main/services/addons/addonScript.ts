@@ -2,6 +2,7 @@ import type { AddonScriptFailure } from '../../../shared/types/addons';
 import { SCRIPT_CANCELLED, SCRIPT_NOT_STARTED, SCRIPT_TIMED_OUT } from '../stackHost/localScript';
 import type { StackCommands, StackFiles } from '../stackHost/types';
 import { isRecord } from '../../../shared/utils/isRecord';
+import { textOr } from '../../../shared/utils/coerce';
 import { redactSecrets } from '../secrets/redact';
 
 // Runs the stack's JSON-line scripts, `scripts/addon.sh`, `budget.sh`, `vault.sh` and `sessions.sh`, in JSON mode and
@@ -11,7 +12,7 @@ import { redactSecrets } from '../secrets/redact';
 //
 // Every add-on installer runs its scripts through this module.
 
-export type AddonScript = 'addon.sh' | 'crm.sh' | 'budget.sh' | 'vault.sh' | 'todo.sh' | 'web-browser-secrets.sh' | 'env.sh' | 'sessions.sh';
+export type AddonScript = 'addon.sh' | 'crm.sh' | 'budget.sh' | 'vault.sh' | 'todo.sh' | 'web-browser-secrets.sh' | 'env.sh' | 'sessions.sh' | 'alias.sh';
 
 /** A `pull`, `setup`, `budget` or other non-final line. */
 export type AddonScriptLine = { phase: string } & Record<string, unknown>;
@@ -27,6 +28,8 @@ export type AddonScriptOutcome =
       lines: AddonScriptLine[];
       /** `rate_limited`'s wait in whole seconds, when the stack knows it (CR 0028 R1). */
       retryAfter?: number;
+      /** `already_saved`'s item, `bwbroker:<account>/<id>` (`vault.sh save-login`, stack v0.3.25). */
+      handle?: string;
     }
   /**
    * The script ended without a `done` or `error` line: it crashed, couldn't start (127), ran
@@ -117,8 +120,6 @@ function parseLine(line: string): AddonScriptLine | null {
   return null;
 }
 
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-
 /**
  * Runs `bash scripts/<script> <args>` in the stack folder. Only the input's keys and the slug reach the
  * script; argv carries no credential. Values from `input` are redacted in every kept line.
@@ -147,14 +148,15 @@ export function runAddonScript(run: AddonScriptRun): Promise<AddonScriptOutcome>
       const tail = Array.isArray(done.logTail) ? done.logTail.filter((l): l is string => typeof l === 'string') : [];
       return {
         kind: 'error',
-        error: text(done.error) || 'command_failed',
-        message: text(done.message),
+        error: textOr(done.error, '') || 'command_failed',
+        message: textOr(done.message, ''),
         step: typeof done.step === 'string' ? done.step : null,
         logTail: tail.length ? tail : stderr,
         lines,
         ...(typeof done.retryAfter === 'number' && Number.isFinite(done.retryAfter) && done.retryAfter > 0
           ? { retryAfter: Math.round(done.retryAfter) }
           : {}),
+        ...(typeof done.handle === 'string' ? { handle: done.handle } : {}),
       };
     }
     return { kind: 'exited', code, logTail: stderr, lines };
@@ -190,6 +192,16 @@ export function outcomeText(outcome: AddonScriptOutcome): string {
   const last = outcome.logTail.at(-1);
   return `the script exited with code ${outcome.code} and no result${last ? `: ${last}` : ''}`;
 }
+
+/** The error name a script ended with, or null when it finished or gave none. */
+export const outcomeError = (outcome: AddonScriptOutcome): string | null => (outcome.kind === 'error' ? outcome.error : null);
+
+/**
+ * Whether a failed `addon.sh connect` left the instance stored: it fails in step `check` before it
+ * stores anything, and in a later step, such as the reload, after.
+ */
+export const storedBeforeFailure = (outcome: AddonScriptOutcome): boolean =>
+  outcome.kind === 'error' && outcome.step !== null && outcome.step !== 'check';
 
 /** What `vault.sh status`, `sync` and `requests` print: plain JSON objects, not `phase` lines. */
 export interface ScriptJsonOutcome {

@@ -27,15 +27,6 @@
   font-size: var(--size-xs);
 }
 
-.wb-direct-bytes {
-  color: var(--text-faint);
-  font-size: var(--size-2xs);
-}
-
-.wb-direct-bytes.is-over {
-  color: var(--danger);
-}
-
 .wb-direct-presence {
   display: inline-flex;
   align-items: center;

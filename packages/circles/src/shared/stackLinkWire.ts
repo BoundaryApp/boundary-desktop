@@ -1,4 +1,5 @@
 /** Messages between main and the link process for reaching a stack host over HyperDHT. */
+import { isRecord } from './utils';
 
 /** Largest `data` frame either side posts. */
 export const LINK_CHUNK_BYTES = 64 * 1024;
@@ -17,6 +18,23 @@ export type LinkFrame =
   | { t: 'end' }
   /** This side failed; the other side destroys with the code. */
   | { t: 'error'; code: string };
+
+/** Reads a message from the port as a frame, or null when it isn't a valid one. */
+export function parseLinkFrame(value: unknown): LinkFrame | null {
+  if (!isRecord(value)) return null;
+  switch (value.t) {
+    case 'data':
+      return value.b instanceof Uint8Array && value.b.length <= LINK_CHUNK_BYTES ? { t: 'data', b: value.b } : null;
+    case 'credit':
+      return typeof value.n === 'number' && Number.isSafeInteger(value.n) && value.n > 0 ? { t: 'credit', n: value.n } : null;
+    case 'end':
+      return { t: 'end' };
+    case 'error':
+      return { t: 'error', code: typeof value.code === 'string' ? value.code : 'ERR' };
+    default:
+      return null;
+  }
+}
 
 /** What both ends of a `MessageChannelMain` and the test fake share. */
 export interface LinkPort {

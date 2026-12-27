@@ -19,7 +19,7 @@ import { Button } from '../../../components/ui/button';
 import { useRereadSharedServices, useSharedServices } from '../../addons/useSharedServices';
 import { useShareWordsByAddon } from '../../addons/SharedServices';
 import { CircleSharedSection, sharedRows, SharedRowList, type SharedRow } from './CircleShared';
-import { OnlineDot } from './onlineDot';
+import { OnlineDot, presenceWord } from './onlineDot';
 
 const api = () => window.electronAPI.circles;
 
@@ -36,7 +36,7 @@ const canCall = (member: CircleMemberView, callWith: string | null | undefined):
   !member.isMe && member.online && member.identity !== callWith;
 
 function memberLine(member: CircleMemberView): string {
-  return `${member.role === 'admin' ? 'Admin · ' : ''}${member.online ? 'Online' : 'Offline'}`;
+  return `${member.role === 'admin' ? 'Admin · ' : ''}${presenceWord(member.online)}`;
 }
 
 /**
@@ -63,7 +63,7 @@ const PersonView: React.FC<{
         <span>
           <span className="who-name">{member.isMe ? 'You' : member.name}</span>
           <span className="who-meta">
-            {member.online ? 'Online' : 'Offline'}
+            {presenceWord(member.online)}
             {member.role === 'admin' ? ` · Admin in ${circle.name}` : ''}
           </span>
         </span>

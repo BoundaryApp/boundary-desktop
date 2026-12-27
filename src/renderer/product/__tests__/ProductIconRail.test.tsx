@@ -18,7 +18,7 @@ vi.mock('../whatsNew/content', () => ({
 }));
 
 const useAssistantStackStatus = vi.fn();
-const needsAttention = vi.fn(() => false);
+const needsAttention = vi.fn((): boolean | 'live' => false);
 
 vi.mock('../../experiments', () => ({
   experimentDestinations: () => [
@@ -190,6 +190,27 @@ describe('ProductIconRail experiment attention dot', () => {
     render(<ProductIconRail active="chat" />);
     const button = screen.getByRole('button', { name: 'Demo, needs attention' });
     expect(button.querySelector('.wb-attention-dot')).not.toBeNull();
+  });
+
+  it('draws the live dot and names the button "running" while useAttention returns \'live\'', () => {
+    needsAttention.mockReturnValue('live');
+    render(<ProductIconRail active="chat" />);
+    const button = screen.getByRole('button', { name: 'Demo, running' });
+    expect(button.querySelector('.wb-attention-dot.is-live')).not.toBeNull();
+  });
+
+  it('keeps the warning dot without the live class for true', () => {
+    needsAttention.mockReturnValue(true);
+    render(<ProductIconRail active="chat" />);
+    const dot = screen.getByRole('button', { name: 'Demo, needs attention' }).querySelector('.wb-attention-dot');
+    expect(dot?.classList.contains('is-live')).toBe(false);
+  });
+
+  it('shows no dot while the rail is disabled, live or not', () => {
+    needsAttention.mockReturnValue('live');
+    render(<ProductIconRail active="chat" disabled />);
+    const button = screen.getByRole('button', { name: 'Demo' });
+    expect(button.querySelector('.wb-attention-dot')).toBeNull();
   });
 
   it('shows neither while it returns false, or when a destination has no useAttention', () => {

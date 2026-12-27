@@ -7,7 +7,7 @@ import { describeReplyText } from '../../shared/replyText';
 import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
 import { useBusySendPref } from './chat/busySendPref';
 import { rendererExperiments } from '../experiments';
-import { dispatchAppCommand } from './useAppShortcuts';
+import { dispatchAppCommand, isMacPlatform } from './useAppShortcuts';
 import { CirclesProfileSection, NotificationsSettingsSection } from './circles';
 import { useDesktopAgentSwitch } from './desktopAgent/useDesktopAgentSwitch';
 import { PanelShortcutField } from './desktopAgent/PanelShortcutField';
@@ -15,6 +15,7 @@ import { APP_NAME } from '../../shared/buildIdentity';
 import { Button } from '../components/ui/button';
 import { Switch } from '../components/ui/switch';
 import type { SettingsPanelTab } from './settingsNavigation';
+import { formatModKey, formatShortcut } from '../../shared/appCommands';
 
 /** Settings' General tab: appearance, chat, notifications, experiments' sections, models and the Circles profile. */
 export const GeneralSettings: React.FC<{ onOpenTab: (tab: SettingsPanelTab) => void }> = ({ onOpenTab }) => {
@@ -50,7 +51,7 @@ export const GeneralSettings: React.FC<{ onOpenTab: (tab: SettingsPanelTab) => v
           label="When you send while an agent is replying"
           hint={
             busySend === 'queue'
-              ? 'Enter queues your message until the reply finishes. ⌘↵ stops the reply and sends now.'
+              ? `Enter queues your message until the reply finishes. ${formatModKey('↵', isMacPlatform())} stops the reply and sends now.`
               : 'Enter asks whether to send now, queue it or keep editing.'
           }
         >
@@ -88,7 +89,7 @@ export const GeneralSettings: React.FC<{ onOpenTab: (tab: SettingsPanelTab) => v
         {desktopAgent.available && desktopAgent.on ? (
           <SettingsRow
             label="Shortcut from any app"
-            hint={`Opens and closes the agent's panel while you work in another app. ⌘J works only inside ${APP_NAME}.`}
+            hint={`Opens and closes the agent's panel while you work in another app. ${formatShortcut('toggle-agent', isMacPlatform())} works only inside ${APP_NAME}.`}
           >
             <PanelShortcutField shortcut={desktopAgent.shortcut} />
           </SettingsRow>

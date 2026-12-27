@@ -10,12 +10,18 @@ const h = vi.hoisted(() => ({
   desktopAgentOn: false,
   quitting: false,
   installingUpdate: false,
+  ipcHandlers: {} as Record<string, (...args: unknown[]) => unknown>,
 }));
 
 vi.mock('electron', async () => {
   const { FakeBrowserWindow, fakeDisplay } = await import('./fakeWindow');
   return {
     app: { focus: vi.fn(), isPackaged: false },
+    ipcMain: {
+      handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
+        h.ipcHandlers[channel] = handler;
+      },
+    },
     BrowserWindow: FakeBrowserWindow,
     nativeTheme: { on: vi.fn(), shouldUseDarkColors: false, themeSource: 'system' },
     shell: { openExternal: vi.fn(async () => undefined) },
@@ -45,10 +51,8 @@ vi.mock('../persistDebugLog', () => ({
   serializeError: (error: unknown) => ({ message: String(error) }),
   fileStatForLog: () => ({}),
 }));
-vi.mock('../quit', () => ({
-  isQuitting: () => h.quitting,
-  isInstallingUpdate: () => h.installingUpdate,
-}));
+vi.mock('../quit', () => ({ isInstallingUpdate: () => h.installingUpdate }));
+vi.mock('../quitState', () => ({ isQuitting: () => h.quitting }));
 vi.mock('../services/desktopAgent/desktopAgentSetting', () => ({ desktopAgentOn: () => h.desktopAgentOn }));
 vi.mock('../services/desktopAgent/desktopAgentWindows', () => ({
   adoptDesktopAgentWindow: vi.fn(),
@@ -60,6 +64,7 @@ vi.mock('../services/desktopAgent/desktopAgentWindows', () => ({
 
 const electron = await import('electron');
 const desktopWindows = await import('../services/desktopAgent/desktopAgentWindows');
+const { persistDebugLog } = await import('../persistDebugLog');
 
 const store = createConfigStore();
 const smokeDeps = { exit: vi.fn(), log: vi.fn() };
@@ -182,6 +187,19 @@ describe('opening the main window', () => {
   });
 });
 
+describe('focus', () => {
+  // Activating the app from a focus event pulled macOS back to the window's Space after
+  // every Mission Control switch away from it.
+  it("doesn't activate the app when the window gains focus (macOS)", async () => {
+    const win = await openWindow();
+    win.emit('focus');
+    win.emit('blur');
+    expect(electron.app.focus).not.toHaveBeenCalled();
+    expect(persistDebugLog).toHaveBeenCalledWith('window', 'main window focus', { visible: win.isVisible() });
+    expect(persistDebugLog).toHaveBeenCalledWith('window', 'main window blur', {});
+  });
+});
+
 describe('saving the window position', () => {
   it('saves bounds and display on move, with one move listener (macOS)', async () => {
     h.displays = [fakeDisplay, { id: 7, workArea: { x: 2000, y: 0, width: 2560, height: 1440 } }];
@@ -270,6 +288,20 @@ describe('closing the window', () => {
     expect(win.webContents.send).toHaveBeenCalledWith('app-window:shown', false);
     win.show();
     expect(win.webContents.send).toHaveBeenCalledWith('app-window:shown', true);
+  });
+
+  // Main sends only changes, so a page that reloads while the window is hidden has to ask.
+  it('answers a page that asks whether the window is showing', async () => {
+    h.desktopAgentOn = true;
+    const createWindow = createMainWindowFactory({ store, isDevelopment: false, smokeDeps });
+    const isShown = () => h.ipcHandlers['app-window:is-shown']({});
+    await createWindow();
+    expect(await isShown()).toBe(true);
+    closeEvent(FakeBrowserWindow.made.at(-1)!);
+    expect(await isShown()).toBe(false);
+    // A window made after a hidden one starts afresh.
+    await createWindow();
+    expect(await isShown()).toBe(true);
   });
 
   // Review: hiding a full-screen window on macOS leaves its Space black.

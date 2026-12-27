@@ -98,14 +98,20 @@ describe('disconnecting the last provider', () => {
       );
     });
 
+    fireEvent.click(screen.getByRole('tab', { name: 'Connections' }));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
     });
 
+    fireEvent.click(screen.getByRole('tab', { name: 'Stack' }));
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeTruthy();
     expect(screen.getByText('Add your first model')).toBeTruthy();
     expect(onboarding.clearLlmSlot).toHaveBeenCalledWith({ slot: 'openrouter' });
     expect(screen.queryByText('setup-flow')).toBeNull();
     expect(screen.getByRole('heading', { name: 'Inference' })).toBeTruthy();
+    // The empty stack's Connect leads back to where the saved key is offered.
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Connections');
     expect(screen.getByText(/sk-or-…7f2a/)).toBeTruthy();
 
     await act(async () => {

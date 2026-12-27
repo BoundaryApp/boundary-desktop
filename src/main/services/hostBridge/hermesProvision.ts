@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { HOST_TOOLS } from './toolCatalog';
-import { upsertEnvLines } from '../assistant/stackEnv';
+import { HOST_TOOLS, type HostToolName } from './toolCatalog';
+import { upsertHermesEnvLines } from '../assistant/stackEnv';
 import { editProfileEnvs } from '../assistant/hermes/hermesProfilePaths';
 import type { StackFiles } from '../stackHost/types';
 
@@ -20,19 +20,37 @@ import type { StackFiles } from '../stackHost/types';
  */
 
 export const HERMES_BRIDGE_SERVER_KEY = 'boundary';
+
+const SAVE_TOOL: HostToolName = 'write_file';
+
+/**
+ * The Save-dialog tool under the name Hermes gives it. Hermes has its own `write_file`, which
+ * saves where the agent works, so agents are told this full name and it is pinned
+ * (`HERMES_PINNED_TOOLS_KEY`).
+ */
+export const HERMES_SAVE_TOOL_NAME = `mcp__${HERMES_BRIDGE_SERVER_KEY}__${SAVE_TOOL}`;
+
+/**
+ * Full tool names Hermes lists directly instead of behind `tool_search`. The stack's overlay
+ * (`patch-tool-search-always-include.py`) reads it; Hermes alone ignores the key.
+ */
+export const HERMES_PINNED_TOOLS_KEY = 'tools.tool_search.always_include';
 const BRIDGE_TOKEN_ENV = 'BOUNDARY_BRIDGE_TOKEN';
 const BROWSER_TOKEN_ENV = 'BOUNDARY_BROWSER_TOKEN';
 /** Above the bridge's 120 s approval timeout, so a slow approval reaches Hermes as "denied". */
 const HERMES_BRIDGE_CALL_TIMEOUT_S = 180;
 /**
  * The stack's guidance for an MCP server an app hosts (assistant docs/extending.md): a session
- * counts as healthy after one keepalive, a parked server is retried this often (the stack's
- * overlay; plain Hermes ignores the key), and connect_timeout stays at Hermes's 60 s so a bridge
- * that's down when Hermes starts is parked, where a wake can reach it, rather than abandoned.
+ * counts as healthy after one keepalive, and a parked server is retried this often (the stack's
+ * overlay; plain Hermes ignores the key). No `connect_timeout`: Hermes v1.0.0 deprecates it and
+ * logs a warning for each entry that sets it (`_warn_deprecated_timing_knobs` in
+ * tools/mcp/transport.py), and its default, `_DEFAULT_CONNECT_TIMEOUT` in tools/mcp/models.py, is
+ * the 60 s Boundary wrote, so a bridge that's down when Hermes starts is still parked, where a wake
+ * can reach it, rather than abandoned. v1.0.0 deprecates `keepalive_interval` too but still
+ * honours it, and its default is 180 s, so it stays.
  */
 export const HERMES_BRIDGE_KEEPALIVE_S = 15;
 export const HERMES_BRIDGE_PARKED_RETRY_S = 15;
-export const HERMES_BRIDGE_CONNECT_TIMEOUT_S = 60;
 
 /**
  * Fingerprint of the tool list, sent as a header Hermes ignores. Hermes keeps the tool list it
@@ -57,7 +75,6 @@ export function hostBridgeHermesConfigSets(mcpPort: number): Array<[string, stri
     [`${base}.headers.Authorization`, `Bearer \${${BRIDGE_TOKEN_ENV}}`],
     [`${base}.headers.${TOOL_CATALOG_HEADER}`, toolCatalogFingerprint()],
     [`${base}.timeout`, String(HERMES_BRIDGE_CALL_TIMEOUT_S)],
-    [`${base}.connect_timeout`, String(HERMES_BRIDGE_CONNECT_TIMEOUT_S)],
     [`${base}.keepalive_interval`, String(HERMES_BRIDGE_KEEPALIVE_S)],
     [`${base}.parked_retry_interval`, String(HERMES_BRIDGE_PARKED_RETRY_S)],
   ];
@@ -100,6 +117,6 @@ export async function writeHostBridgeTokensToProfiles(
   tokens: { mcp: string; browser: string }
 ): Promise<{ written: string[]; changed: boolean }> {
   return editProfileEnvs(files, profiles, (current) =>
-    upsertEnvLines(current, { [BRIDGE_TOKEN_ENV]: tokens.mcp, [BROWSER_TOKEN_ENV]: tokens.browser })
+    upsertHermesEnvLines(current, { [BRIDGE_TOKEN_ENV]: tokens.mcp, [BROWSER_TOKEN_ENV]: tokens.browser })
   );
 }

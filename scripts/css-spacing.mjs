@@ -1,7 +1,31 @@
 /**
  * Reads a stylesheet for scripts/check-spacing.mjs: padding, margin and gap values written as
  * raw lengths instead of `--space-*` tokens, and selectors given more than one top-level block.
+ * Also holds the stylesheet walk and comment stripping scripts/check-css-classes.mjs shares.
  */
+import { readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+
+/**
+ * @param {string} root the repository root
+ * @param {string} dir the folder to walk
+ * @returns {string[]} every stylesheet under `dir`, as paths from `root`
+ */
+export function stylesheets(root, dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : stylesheets(root, path);
+    return entry.name.endsWith('.css') ? [relative(root, path)] : [];
+  });
+}
+
+/**
+ * @param {string} css
+ * @returns {string} the stylesheet with comments as spaces of the same length, so lines survive
+ */
+export function blankComments(css) {
+  return css.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '));
+}
 
 const SPACING = /^(padding|margin)(-(top|right|bottom|left|block|inline)(-(start|end))?)?$|^(row-|column-)?gap$/;
 
@@ -32,8 +56,7 @@ export function rawLengths(value) {
  * }}
  */
 export function scanCss(css) {
-  // Comments become spaces of the same length so line numbers survive.
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '));
+  const text = blankComments(css);
   /** @type {Array<{ prelude: string; rule: boolean }>} */
   const stack = [];
   const spacing = [];

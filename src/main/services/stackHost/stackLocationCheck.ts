@@ -128,23 +128,26 @@ export async function checkStackLocation(
 
   const fingerprint = startingFingerprint(draft, deps.stored(), confirmed);
   const location = locationFrom(draft, fingerprint);
-  const result = await checkLocation(location, label, host, deps);
+  const { hostError, ...result } = await checkLocation(location, label, host, deps);
   persistDebugLog('stack-location', 'check', {
     result: result.kind,
     reason: result.kind === 'failed' ? result.reason : null,
-    hostError: result.kind === 'failed' ? (result.hostError ?? null) : null,
+    hostError: hostError ?? null,
     found: result.kind === 'needs_upgrade' ? result.found : null,
     version: deps.version,
   });
   return result;
 }
 
+/** A check, with the stack host's error code for `host_failed`, which only the debug log reads. */
+type CheckedLocation = StackLocationCheck & { hostError?: string };
+
 async function checkLocation(
   location: SshStackHostLocation,
   label: string,
   host: string,
   deps: StackLocationCheckDeps
-): Promise<StackLocationCheck> {
+): Promise<CheckedLocation> {
   let selection: SshStackSelection;
   try {
     selection = await deps.select(location);

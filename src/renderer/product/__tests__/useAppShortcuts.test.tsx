@@ -1,8 +1,7 @@
 import React from 'react';
 import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { AppCommand } from '../../../shared/appCommands';
-import { formatShortcut } from '../../../shared/appCommands';
+import { type AppCommand, formatModKey, formatShortcut } from '../../../shared/appCommands';
 import {
   dispatchAppCommand,
   matchShortcut,
@@ -44,6 +43,8 @@ describe('matchShortcut', () => {
       '[': 'prev-thread',
       ']': 'next-thread',
       p: 'find-file',
+      k: 'search',
+      '\\': 'toggle-sidebar',
     });
     expect(matchShortcut(key({ key: 'N', metaKey: true }), true)).toBe('new-chat');
   });
@@ -69,6 +70,8 @@ describe('matchShortcut', () => {
   it('formats shortcut labels per platform', () => {
     expect(formatShortcut('go-chat', true)).toBe('⌘1');
     expect(formatShortcut('new-chat', false)).toBe('Ctrl+N');
+    expect(formatModKey('↵', true)).toBe('⌘↵');
+    expect(formatModKey('↵', false)).toBe('Ctrl+↵');
   });
 });
 

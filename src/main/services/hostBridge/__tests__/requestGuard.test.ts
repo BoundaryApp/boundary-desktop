@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
-import { bearerToken, checkBridgeRequest, checkBrowserRequest, hostAllowed, queryToken, tokenMatches } from '../requestGuard';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { bearerToken, checkBridgeRequest, checkBrowserRequest, hostAllowed, queryToken, readLimitedBody, tokenMatches } from '../requestGuard';
 
 const PORT = 47123;
 const TOKEN = 'secret-token-abc';
@@ -90,5 +92,83 @@ describe('checkBrowserRequest', () => {
     expect(check('/devtools/browser/credentials?token=nope')).toMatchObject({ status: 401 });
     expect(check('/devtools/browser/credentials?token=cred-now', { origin: 'https://evil.example' })).toMatchObject({ status: 403 });
     expect(check('/devtools/browser/credentials?token=cred-now', { host: 'evil.example:4321' })).toMatchObject({ status: 421 });
+  });
+});
+
+describe('readLimitedBody', () => {
+  const LIMIT = 1024;
+  let server: http.Server | null = null;
+
+  afterEach(() => {
+    server?.closeAllConnections();
+    server?.close();
+    server = null;
+  });
+
+  /** A server that reads one body with LIMIT and answers 413 or 200, and a chunked request to it. */
+  async function open(waitFor = 1) {
+    let arrived: () => void;
+    /** Resolves once the server has read `waitFor` bytes. */
+    const received = new Promise<void>((resolve) => (arrived = resolve));
+    let read: (body: Promise<Buffer | null>) => void;
+    const body = new Promise<Buffer | null>((resolve) => (read = resolve));
+    body.catch((): void => undefined);
+    server = http.createServer((req, res) => {
+      const reading = readLimitedBody(req, LIMIT);
+      read(reading);
+      let seen = 0;
+      req.on('data', (chunk: Buffer) => {
+        seen += chunk.length;
+        if (seen >= waitFor) arrived();
+      });
+      reading.then(
+        (raw) => res.writeHead(raw === null ? 413 : 200).end(),
+        (): void => undefined
+      );
+    });
+    await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+    const client = http.request({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, method: 'POST' });
+    const status = new Promise<number | 'dropped'>((resolve) => {
+      client.on('response', (res) => resolve(res.resume().statusCode ?? 0));
+      client.on('error', () => resolve('dropped'));
+    });
+    return { client, received, body, status };
+  }
+
+  it('returns a body of exactly the limit', async () => {
+    const { client, body, status } = await open();
+    client.end(Buffer.alloc(LIMIT, 'a'));
+    expect(await body).toEqual(Buffer.alloc(LIMIT, 'a'));
+    expect(await status).toBe(200);
+  });
+
+  it('reads and drops an oversized body up to eight times the limit, so the answer arrives', async () => {
+    const { client, body, status } = await open();
+    client.end(Buffer.alloc(8 * LIMIT, 'a'));
+    expect(await body).toBeNull();
+    expect(await status).toBe(413);
+  });
+
+  it('drops the request past eight times the limit, though the client is still sending', async () => {
+    const { client, body, status } = await open();
+    client.write(Buffer.alloc(8 * LIMIT + 1, 'a'));
+    expect(await body).toBeNull();
+    expect(await status).toBe('dropped');
+  });
+
+  it('settles when the client goes away while the rest is being dropped', async () => {
+    const { client, received, body } = await open(2 * LIMIT);
+    client.write(Buffer.alloc(2 * LIMIT, 'a'));
+    await received;
+    client.destroy();
+    expect(await body).toBeNull();
+  });
+
+  it('rejects when the client goes away before the limit', async () => {
+    const { client, received, body } = await open();
+    client.write('a');
+    await received;
+    client.destroy();
+    await expect(body).rejects.toThrow('aborted');
   });
 });

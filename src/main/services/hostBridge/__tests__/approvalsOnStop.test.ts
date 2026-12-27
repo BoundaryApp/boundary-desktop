@@ -227,4 +227,19 @@ describe("pick_files' file picker on Stop", () => {
     expect(textOf(await result)).toContain('/Users/me/report.csv');
     expect(deps.addGrant).toHaveBeenCalledWith('read_file', '/Users/me/report.csv', expect.any(String));
   });
+  it('a watch calls its onStop listener once when its turn is stopped, and not after it is unhooked', () => {
+    beginRunningTurn('r1', ['chat-a'], null);
+    const hooked = approvals.watchHostBridgeStop();
+    const unhooked = approvals.watchHostBridgeStop();
+    const onHooked = vi.fn();
+    const onUnhooked = vi.fn();
+    hooked.onStop(onHooked);
+    unhooked.onStop(onUnhooked)();
+    abortTurn({ requestId: 'r1' }, 'stopped');
+    expect(onHooked).toHaveBeenCalledTimes(1);
+    expect(onUnhooked).not.toHaveBeenCalled();
+    const late = vi.fn();
+    hooked.onStop(late);
+    expect(late).toHaveBeenCalledTimes(1);
+  });
 });

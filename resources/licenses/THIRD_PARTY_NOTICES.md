@@ -1978,7 +1978,7 @@ SOFTWARE.
 
 ---
 
-- @tinfoilsh/verifier@2.0.0-rc.2 (Apache-2.0)
+- @tinfoilsh/verifier@2.1.0 (Apache-2.0)
 
 ```text
 Apache License
@@ -6588,7 +6588,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ---
 
-- privatemode-ai@1.66.0 (MIT AND BUSL-1.1)
+- privatemode-ai@1.69.0 (MIT AND BUSL-1.1)
 
 ```text
 MIT License
@@ -6616,7 +6616,7 @@ SOFTWARE.
 -----------------------------------------------------------------------------
 
 privatemode-ai is published under the MIT licence above. Its privatemode.wasm
-also contains github.com/edgelesssys/contrast/sdk v1.27.0 (Contrast), licensed
+also contains github.com/edgelesssys/contrast/sdk v1.28.2 (Contrast), licensed
 under the Business Source License 1.1 below. Its Additional Use Grant permits
 production use of that package as part of applications that use the SDK.
 Boundary uses it that way: the module checks Privatemode's attestation before

@@ -1,4 +1,4 @@
-import type { ConfidentialCatalog, PoolSettings, TrustLevel } from '../../../../shared/types/confidential';
+import { meetsLevel, type ConfidentialCatalog, type LevelCapReason, type PoolSettings, type TrustLevel } from '../../../../shared/types/confidential';
 import type {
   AddProviderCheck,
   AddProviderResult,
@@ -8,15 +8,18 @@ import type {
   PoolRanking,
   PoolStop,
   SpendEntry,
+  WithdrawnProviderView,
 } from '../../../../shared/types/confidentialState';
 import type { AdapterFailure, AttestationResult, ConfidentialAdapter } from './adapter';
+import { providerModelIds } from './catalog';
 import type { CatalogSnapshot } from './catalogStore';
 import type { ConfidentialStore } from './confidentialStore';
-import { liveProblem, rankPool, type ProviderLiveState } from './pool';
+import { effectiveLevel, liveProblem, rankPool, type ProviderLiveState } from './pool';
 import { effectivePrice, turnCost } from './prices';
 import { summarizeSpend, type SpendLog } from './spendLog';
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
 import { errorText } from '../../../../shared/utils/errorText';
+import { APP_NAME } from '../../../../shared/buildIdentity';
 
 /**
  * Owns the confidential providers the user added, their live state and the pool ranking
@@ -25,6 +28,15 @@ import { errorText } from '../../../../shared/utils/errorText';
  */
 
 export const CALL_TIMEOUT_MS = 15_000;
+
+/**
+ * The tool test's own limit. Its reply is a full model turn, sealed on some providers, and a
+ * reasoning model can take most of a minute before it calls the tool; 15 s failed Privatemode.
+ */
+export const TOOL_TEST_TIMEOUT_MS = 60_000;
+
+/** How a tool test ended, for the log: the result alone can't tell a timeout from a reply without a call. */
+type ToolTestOutcome = 'passed' | 'no-tool-call' | 'timed-out' | 'error';
 
 /** How long a provider sits out after a send fails with its own error (bad key, unreachable, 5xx). */
 export const SEND_FAILURE_COOLDOWN_MS = 5 * 60_000;
@@ -49,6 +61,13 @@ interface ConfidentialServiceDeps {
   log?: (message: string, data: Record<string, unknown>) => void;
   /** The turns pools answered; absent while the pool is off. */
   spendLog?: SpendLog;
+  /**
+   * A check found a release the catalog doesn't pin. Not awaited, since callers may hold the
+   * queue that a new catalog's checks wait in.
+   */
+  onUnreviewedRelease?: () => void;
+  /** A provider's name in the bundled catalog, for one the catalog in use no longer lists. */
+  bundledName?: (id: string) => string | null;
 }
 
 /** Whether a pool model has a provider now, for the chain entry (ADR 0047 §8). */
@@ -74,7 +93,53 @@ function unchecked(): ProviderLiveState {
     toolsWork: null,
     medianTtfbMs: null,
     livePrices: {},
+    levelCap: null,
+    levelCapReason: null,
   };
+}
+
+/**
+ * The live level cap for a check that found `level`: null when it is the catalog level or above,
+ * so a pass at the catalog level clears an earlier cap.
+ */
+function levelCapOf(
+  catalogLevel: TrustLevel,
+  level: TrustLevel | undefined,
+  reason: LevelCapReason | null | undefined
+): Pick<ProviderLiveState, 'levelCap' | 'levelCapReason'> {
+  if (level === undefined || meetsLevel(level, catalogLevel)) return { levelCap: null, levelCapReason: null };
+  return { levelCap: level, levelCapReason: reason ?? null };
+}
+
+/** What a check that failed says when the provider runs a release the catalog doesn't pin. */
+const UNPINNED = 'manifest-unpinned';
+
+/** `previous` with the hardware check's outcome; `failure` is its detail, or null for a pass. */
+function checked(previous: ProviderLiveState, failure: string | null): ProviderLiveState {
+  const { unpinned: _unpinned, ...rest } = previous;
+  return { ...rest, attestation: failure === null ? 'passed' : 'failed', ...(failure === UNPINNED ? { unpinned: true as const } : {}) };
+}
+
+/** The provider's level in a catalog that lists it. */
+function catalogLevelOf(catalog: ConfidentialCatalog | null, providerId: string): TrustLevel | undefined {
+  return catalog?.providers.find((candidate) => candidate.id === providerId)?.level;
+}
+
+/** Whether `catalog` leaves out this added provider. Without a catalog nothing says so. */
+function isWithdrawn(catalog: ConfidentialCatalog | null, providerId: string): boolean {
+  return catalog !== null && catalogLevelOf(catalog, providerId) === undefined;
+}
+
+/** What an adapter is built from, as one comparable text: the provider's pins and its model ids there. */
+function adapterInputs(catalog: ConfidentialCatalog, providerId: string): string {
+  const provider = catalog.providers.find((candidate) => candidate.id === providerId);
+  return JSON.stringify([provider?.manifestSha256 ?? [], provider?.hardwareSha256 ?? [], providerModelIds(catalog, providerId)]);
+}
+
+/** The add flow's hardware line for a provider that passed below its catalog level. */
+function cappedDetail(name: string, level: TrustLevel, reason: LevelCapReason | null): string {
+  const lead = `${LEVEL_SHORT[level]}, level ${level}`;
+  return reason === 'unreviewed-release' ? `${lead}: ${name} is running an update ${APP_NAME} hasn’t reviewed yet.` : `${lead}.`;
 }
 
 function money(value: number): string {
@@ -82,7 +147,7 @@ function money(value: number): string {
 }
 
 function unpinnedDetail(name: string): string {
-  return `${name} is running a release Boundary’s provider list doesn’t include yet, so its hardware wasn’t checked. ${name} isn’t added. Nothing was sent. Try again after Boundary updates its list.`;
+  return `${name} is running a release ${APP_NAME}’s provider list doesn’t include yet, so its hardware wasn’t checked. ${name} isn’t added. Nothing was sent. Try again after ${APP_NAME} updates its list.`;
 }
 
 function keyFailureDetail(name: string, failure: AdapterFailure): string {
@@ -91,12 +156,12 @@ function keyFailureDetail(name: string, failure: AdapterFailure): string {
   // Privatemode checks the key with its attestation call, which it refuses for an account without credit.
   if (failure.kind === 'no-balance') return `${name} says this account has no credit, so the hardware couldn’t be checked. Add credit at ${name}, then try again.`;
   // Privatemode refuses a manifest Boundary's catalog doesn't pin before anything is checked.
-  if (failure.kind === 'attestation-failed' && failure.detail === 'manifest-unpinned') return unpinnedDetail(name);
+  if (failure.kind === 'attestation-failed' && failure.detail === UNPINNED) return unpinnedDetail(name);
   // NEAR checks the key with a chat, which runs the hardware check first.
   if (failure.kind === 'attestation-failed') {
     return `${name}’s hardware check failed, so the key wasn’t checked. ${name} isn’t added. Nothing was sent.`;
   }
-  return `Boundary couldn’t reach ${name}. Check your connection and try again.`;
+  return `${APP_NAME} couldn’t reach ${name}. Check your connection and try again.`;
 }
 
 /** Closes an adapter the service no longer uses. A close that throws changes nothing. */
@@ -113,10 +178,10 @@ export class ConfidentialService {
   /** Adapters built from a decrypted key, by provider id, so a chat doesn't decrypt per request. */
   private readonly adapters = new Map<string, ConfidentialAdapter>();
   /**
-   * Bumped whenever a provider's key changes or goes (re-add, remove, key unreadable), so an
-   * adapter built from a key read before the change is never cached.
+   * Bumped whenever a provider's key changes or goes (re-add, remove, key unreadable), or its pins
+   * or model ids change, so an adapter built from what came before is never cached.
    */
-  private readonly keyGenerations = new Map<string, number>();
+  private readonly adapterGenerations = new Map<string, number>();
   private readonly now: () => number;
   /**
    * Adds, removes, settings changes and refreshes run one at a time, in the order asked, so a
@@ -151,7 +216,8 @@ export class ConfidentialService {
       providers.push({
         id: provider.id,
         name: provider.name,
-        level: provider.level,
+        level: effectiveLevel(provider.level, live),
+        catalogLevel: provider.level,
         levelReason: provider.levelReason,
         keyUrl: provider.keyUrl,
         billing: provider.billing,
@@ -168,6 +234,11 @@ export class ConfidentialService {
         problem: live ? liveProblem(live, this.now()) : null,
       });
     }
+    const withdrawn: WithdrawnProviderView[] = [];
+    for (const id of added) {
+      if (!isWithdrawn(snapshot.catalog, id)) continue;
+      withdrawn.push({ id, name: this.deps.bundledName?.(id) ?? id, keyPreview: await this.store.keyPreview(id) });
+    }
     return {
       enabled: true,
       catalog: {
@@ -178,6 +249,7 @@ export class ConfidentialService {
       },
       models: snapshot.catalog?.models ?? [],
       providers,
+      withdrawn,
       settings: this.store.settings(),
     };
   }
@@ -197,7 +269,7 @@ export class ConfidentialService {
     if (!catalog || !provider) {
       return {
         added: false,
-        checks: [{ step: 'key', ok: false, detail: 'This provider isn’t in Boundary’s provider list.' }],
+        checks: [{ step: 'key', ok: false, detail: `This provider isn’t in ${APP_NAME}’s provider list.` }],
       };
     }
     // The checks' adapter isn't the one chats use, so it is closed once they finish.
@@ -224,6 +296,7 @@ export class ConfidentialService {
       { ok: false, failure: { kind: 'unreachable' } }
     );
     if (keyResult.ok === false) {
+      if (keyResult.failure.kind === 'attestation-failed') this.noteRelease(keyResult.failure.detail);
       checks.push({ step: 'key', ok: false, detail: keyFailureDetail(name, keyResult.failure) });
       return { added: false, checks };
     }
@@ -234,30 +307,39 @@ export class ConfidentialService {
       () => adapter.verifyAttestation(null, AbortSignal.timeout(CALL_TIMEOUT_MS)),
       { ok: false, detail: 'unreachable', unreachable: true }
     );
+    this.noteRelease(attestation.ok === true ? attestation.levelReason : attestation.detail);
     if (attestation.ok === false) {
       checks.push({
         step: 'attestation',
         ok: false,
         detail:
           attestation.unreachable === true
-            ? `Boundary couldn’t reach ${name}’s hardware check. ${name} isn’t added. Nothing was sent.`
-            : attestation.detail === 'manifest-unpinned'
+            ? `${APP_NAME} couldn’t reach ${name}’s hardware check. ${name} isn’t added. Nothing was sent.`
+            : attestation.detail === UNPINNED
               ? unpinnedDetail(name)
               : `${name}’s enclave didn’t pass. ${name} isn’t added. Nothing was sent.`,
       });
       return { added: false, checks };
     }
-    checks.push({ step: 'attestation', ok: true, detail: `${LEVEL_SHORT[provider.level]}, matching level ${provider.level}.` });
+    const cap = levelCapOf(provider.level, attestation.level, attestation.levelReason);
+    checks.push({
+      step: 'attestation',
+      ok: true,
+      detail:
+        cap.levelCap === null
+          ? `${LEVEL_SHORT[provider.level]}, matching level ${provider.level}.`
+          : cappedDetail(name, cap.levelCap, cap.levelCapReason),
+    });
 
     try {
       await this.store.addProvider(id, apiKey);
     } catch (error) {
       // The store's message names the keychain, never the key.
-      const detail = errorText(error, 'Boundary couldn’t store the key.');
+      const detail = errorText(error, `${APP_NAME} couldn’t store the key.`);
       checks.push({ step: 'key', ok: false, detail });
       return { added: false, checks };
     }
-    this.keyChanged(id);
+    this.dropAdapter(id);
 
     const listed = await this.safely(() => adapter.listModels(AbortSignal.timeout(CALL_TIMEOUT_MS)), []);
     const livePrices: ProviderLiveState['livePrices'] = {};
@@ -272,7 +354,7 @@ export class ConfidentialService {
     });
     checks.push({ step: 'models', ok: modelNames.length > 0, detail: modelNames.length > 0 ? `${modelNames.join(', ')}.` : `${name} listed no models.` });
 
-    const toolsWork = await this.safely(() => adapter.testToolCall(AbortSignal.timeout(CALL_TIMEOUT_MS)), false);
+    const toolsWork = await this.testTools(id, adapter);
     checks.push(
       toolsWork
         ? { step: 'tools', ok: true, detail: 'A test tool call came back. Nothing you wrote was sent.' }
@@ -294,6 +376,7 @@ export class ConfidentialService {
       toolsWork,
       medianTtfbMs: null,
       livePrices,
+      ...cap,
     });
     await this.changed();
     return { added: true, checks };
@@ -304,7 +387,7 @@ export class ConfidentialService {
       if (!this.deps.enabled) return { enabled: false };
       this.store.removeProvider(id);
       this.live.delete(id);
-      this.keyChanged(id);
+      this.dropAdapter(id);
       return this.changed();
     });
   }
@@ -368,11 +451,31 @@ export class ConfidentialService {
     return summarizeSpend(this.deps.spendLog.entries(now), providers, now);
   }
 
-  /** A provider's catalog name and level, for naming who answered a chat. Null if the list lacks it. */
-  providerLabel(providerId: string): { name: string; level: TrustLevel } | null {
+  /**
+   * A provider's catalog name and the level it runs at now, for naming who answered a chat. Null
+   * if the list lacks it.
+   */
+  providerLabel(providerId: string): { name: string; level: TrustLevel; levelCapReason?: LevelCapReason | null } | null {
     if (!this.deps.enabled) return null;
     const provider = this.deps.catalog().catalog?.providers.find((candidate) => candidate.id === providerId);
-    return provider ? { name: provider.name, level: provider.level } : null;
+    if (!provider) return null;
+    const live = this.live.get(providerId);
+    const level = effectiveLevel(provider.level, live);
+    return { name: provider.name, level, levelCapReason: level === provider.level ? null : (live?.levelCapReason ?? null) };
+  }
+
+  /**
+   * What a chat's refusal names for a pool nobody serves: the model's catalog name, and the added
+   * providers held out only because their tool test failed, by name.
+   */
+  async poolBlocker(modelId: string): Promise<{ modelName: string; toolsFailed: string[] }> {
+    const catalog = this.deps.enabled ? this.deps.catalog().catalog : null;
+    const modelName = catalog?.models.find((model) => model.id === modelId)?.name ?? modelId;
+    const ranking = await this.rank(modelId, { privateProject: false });
+    const toolsFailed = (ranking?.excluded ?? [])
+      .filter((excluded) => excluded.reason === 'no-tools')
+      .map((excluded) => catalog?.providers.find((provider) => provider.id === excluded.providerId)?.name ?? excluded.providerId);
+    return { modelName, toolsFailed };
   }
 
   /** The pool settings, read without the keys `state()` previews. Null while the pool is off. */
@@ -409,12 +512,14 @@ export class ConfidentialService {
         ? ranking.excluded.find((excluded) => excluded.providerId === provider.id)?.reason
         : 'model-not-offered';
       if (!reason) continue;
+      const live = this.live.get(provider.id);
       providers.push({
         providerId: provider.id,
         name: provider.name,
-        level: provider.level,
+        level: effectiveLevel(provider.level, live),
         precision: offer?.precision ?? null,
         reason,
+        levelCapReason: live?.levelCap === null ? null : (live?.levelCapReason ?? null),
       });
     }
     return { modelId, floor: ranking.floor, lowestPrecision: this.store.settings().lowestPrecision, providers };
@@ -422,13 +527,14 @@ export class ConfidentialService {
 
   /**
    * The adapter for an added provider, built once from its decrypted key. Null when the
-   * provider isn't added, the pool is off, or the key can't be read.
+   * provider isn't added or the catalog doesn't list it, the pool is off, or the key can't be read.
    */
   async adapter(providerId: string): Promise<ConfidentialAdapter | null> {
     if (!this.deps.enabled || !this.store.addedProviders().includes(providerId)) return null;
+    if (catalogLevelOf(this.deps.catalog().catalog, providerId) === undefined) return null;
     const cached = this.adapters.get(providerId);
     if (cached) return cached;
-    const generation = this.keyGenerations.get(providerId) ?? 0;
+    const generation = this.adapterGenerations.get(providerId) ?? 0;
     let adapter: ConfidentialAdapter;
     try {
       const apiKey = await this.store.apiKey(providerId);
@@ -438,8 +544,8 @@ export class ConfidentialService {
       // The error text could quote the key, so it is dropped.
       return null;
     }
-    // The key changed or went while it was being read: this adapter may hold the old one.
-    if ((this.keyGenerations.get(providerId) ?? 0) !== generation) {
+    // The key or the pins changed while the key was being read: this adapter may hold the old ones.
+    if ((this.adapterGenerations.get(providerId) ?? 0) !== generation) {
       closeAdapter(adapter);
       return this.adapter(providerId);
     }
@@ -453,13 +559,58 @@ export class ConfidentialService {
 
   /**
    * Drops and closes the provider's cached adapter, and any adapter still being built from its
-   * old key. A chat already running on the dropped adapter finishes.
+   * old key or pins. A chat already sent on the dropped adapter finishes.
    */
-  private keyChanged(providerId: string): void {
+  private dropAdapter(providerId: string): void {
     const cached = this.adapters.get(providerId);
     this.adapters.delete(providerId);
     if (cached) closeAdapter(cached);
-    this.keyGenerations.set(providerId, (this.keyGenerations.get(providerId) ?? 0) + 1);
+    this.adapterGenerations.set(providerId, (this.adapterGenerations.get(providerId) ?? 0) + 1);
+  }
+
+  /** Reports a check's failure detail or level reason when it names a release the catalog doesn't pin. */
+  private noteRelease(found: string | null | undefined): void {
+    if (found === UNPINNED || found === 'unreviewed-release') this.deps.onUnreviewedRelease?.();
+  }
+
+  /**
+   * Applies a catalog that replaced `previous`, which `deps.catalog` already returns: drops each
+   * adapter built from pins or model ids that changed, then checks those providers again, which
+   * clears a failure or a level cap the old pins caused, and tells the window. It also checks a
+   * provider whose level changed, that is unpinned, or that hasn't been checked this run. The rest
+   * keep their last check, so a new date or price takes none of them out during an outage.
+   */
+  async catalogChanged(previous: ConfidentialCatalog, next: ConfidentialCatalog): Promise<void> {
+    if (!this.deps.enabled) return;
+    const changed = new Set<string>();
+    for (const id of new Set([...previous.providers, ...next.providers].map((provider) => provider.id))) {
+      if (adapterInputs(previous, id) !== adapterInputs(next, id)) this.dropAdapter(id);
+      else if (catalogLevelOf(previous, id) === catalogLevelOf(next, id)) continue;
+      changed.add(id);
+    }
+    await this.serialized(() => this.refreshLiveNow((id) => changed.has(id) || !this.live.has(id) || this.isUnpinned(id)));
+  }
+
+  /** Checks the unpinned providers again; the others keep their last check. */
+  async recheckUnpinned(): Promise<void> {
+    if (!this.deps.enabled) return;
+    await this.serialized(() => this.refreshLiveNow((id) => this.isUnpinned(id)));
+  }
+
+  private isUnpinned(id: string): boolean {
+    return this.live.get(id)?.unpinned === true;
+  }
+
+  /** Whether an added provider the catalog lists was refused because its release isn't pinned. */
+  anyUnpinned(): boolean {
+    if (!this.deps.enabled) return false;
+    const { catalog } = this.deps.catalog();
+    return this.store.addedProviders().some((id) => this.isUnpinned(id) && catalogLevelOf(catalog, id) !== undefined);
+  }
+
+  /** Sends the window the current state, for a change this class didn't make. */
+  async publishState(): Promise<void> {
+    if (this.deps.enabled) await this.changed();
   }
 
   /**
@@ -473,10 +624,32 @@ export class ConfidentialService {
       const previous = this.live.get(providerId) ?? this.restored(providerId);
       const next = this.afterFailure(previous, failure);
       if (!next) return;
+      if (failure.kind === 'attestation-failed') this.noteRelease(failure.detail);
       this.live.set(providerId, next);
       this.deps.log?.('confidential provider failed', { provider: providerId, failure: failure.kind });
       await this.changed();
     }).catch((): undefined => undefined);
+  }
+
+  /**
+   * Records the level a send-time check found a provider at, so ranking, Settings and the private
+   * stop use it until the next check. `level` null (the check reported none) or at or above the
+   * catalog's clears the cap. Nothing else about the provider changes: a level below a request's
+   * floor isn't a failure.
+   */
+  noteLevel(providerId: string, level: TrustLevel | null, reason: LevelCapReason | null): void {
+    // Applied at once rather than queued behind a refresh, so the turn that found the level is
+    // labelled with it. A refresh running meanwhile keeps it unless its own check passes.
+    if (!this.deps.enabled || !this.store.addedProviders().includes(providerId)) return;
+    const provider = this.deps.catalog().catalog?.providers.find((candidate) => candidate.id === providerId);
+    if (!provider) return;
+    this.noteRelease(reason);
+    const previous = this.live.get(providerId) ?? this.restored(providerId);
+    const cap = levelCapOf(provider.level, level ?? undefined, reason);
+    if (cap.levelCap === previous.levelCap && cap.levelCapReason === previous.levelCapReason) return;
+    this.live.set(providerId, { ...previous, ...cap });
+    this.deps.log?.('confidential provider level', { provider: providerId, levelCap: cap.levelCap, reason: cap.levelCapReason });
+    void this.serialized(() => this.changed()).catch((): undefined => undefined);
   }
 
   /** A `mid-stream` failure is a reply that broke after its head, so it is held out like no answer. */
@@ -487,7 +660,7 @@ export class ConfidentialService {
       case 'no-balance':
         return { ...previous, balance: 0 };
       case 'attestation-failed':
-        return { ...previous, attestation: 'failed' };
+        return checked(previous, failure.detail ?? '');
       case 'bad-key':
       case 'unreachable':
       case 'mid-stream':
@@ -498,7 +671,7 @@ export class ConfidentialService {
   }
 
   /**
-   * Re-reads balance and hardware evidence for every added provider. Each provider's failures
+   * Re-reads balance and hardware evidence for every added provider the catalog lists. Each provider's failures
    * stay with that provider: a key that can't be decrypted marks it key-unavailable, an adapter
    * that can't be built or a hardware check that can't be reached marks it unhealthy, and a
    * balance that can't be read is left unknown without changing health.
@@ -507,15 +680,33 @@ export class ConfidentialService {
     return this.serialized(() => this.refreshLiveNow());
   }
 
-  private async refreshLiveNow(): Promise<void> {
+  /**
+   * Checks every added provider, or those `only` names. With `only`, nobody asked for the check, so
+   * a provider it can't reach keeps its last health: marking it unhealthy would leave it out of the
+   * pool until someone refreshes Settings, long after a brief outage ends.
+   */
+  private async refreshLiveNow(only?: (id: string) => boolean): Promise<void> {
     if (!this.deps.enabled) return;
     for (const id of this.store.addedProviders()) {
-      const { next, outcome } = await this.refreshOne(id, this.live.get(id) ?? this.restored(id));
+      if (only && !only(id)) continue;
+      // A check would send it the stored key.
+      if (isWithdrawn(this.deps.catalog().catalog, id)) continue;
+      const before = this.live.get(id);
+      const refreshed = await this.refreshOne(id, before ?? this.restored(id));
+      const { outcome } = refreshed;
+      if (only && before && outcome === 'attestation-unreachable') refreshed.next.healthy = before.healthy;
+      // A check that didn't pass leaves the level to whatever was recorded while it ran.
+      const current = this.live.get(id);
+      const next =
+        refreshed.levelChecked || !current
+          ? refreshed.next
+          : { ...refreshed.next, levelCap: current.levelCap, levelCapReason: current.levelCapReason };
       this.deps.log?.('confidential provider refreshed', {
         provider: id,
         outcome,
         healthy: next.healthy,
         attestation: next.attestation,
+        levelCap: next.levelCap,
         balanceKnown: next.balance !== null,
       });
       this.live.set(id, next);
@@ -526,12 +717,12 @@ export class ConfidentialService {
   private async refreshOne(
     id: string,
     previous: ProviderLiveState
-  ): Promise<{ next: ProviderLiveState; outcome: RefreshOutcome }> {
+  ): Promise<{ next: ProviderLiveState; outcome: RefreshOutcome; levelChecked?: true }> {
     let adapter: ConfidentialAdapter;
     try {
       const apiKey = await this.store.apiKey(id);
       if (!apiKey) {
-        this.keyChanged(id);
+        this.dropAdapter(id);
         return { next: { ...previous, keyUnavailable: true }, outcome: 'key-unavailable' };
       }
       adapter = this.deps.adapterFor(id, apiKey);
@@ -547,17 +738,61 @@ export class ConfidentialService {
     if (attestation === null || (attestation.ok === false && attestation.unreachable === true)) {
       return { next: { ...previous, balance, keyUnavailable: false, healthy: false }, outcome: 'attestation-unreachable' };
     }
+    this.noteRelease(attestation.ok === true ? attestation.levelReason : attestation.detail);
+    // A pass sets the level cap from what it found; a failure keeps the last one.
+    const catalogLevel = catalogLevelOf(this.deps.catalog().catalog, id);
+    const levelChecked = attestation.ok && catalogLevel !== undefined;
+    const cap = levelChecked ? levelCapOf(catalogLevel, attestation.level, attestation.levelReason) : {};
     return {
+      ...(levelChecked ? { levelChecked: true as const } : {}),
       next: {
-        ...previous,
+        ...checked(previous, attestation.ok === true ? null : attestation.detail),
         balance,
         keyUnavailable: false,
-        attestation: attestation.ok ? 'passed' : 'failed',
         healthy: true,
         unhealthyUntil: null,
+        ...cap,
       },
       outcome: 'ok',
     };
+  }
+
+  /**
+   * Runs the tool test again for an added provider and keeps the result, so a provider whose test
+   * failed once can serve agent chats without being removed and added again.
+   */
+  retestTools(id: string): Promise<ConfidentialState> {
+    return this.serialized(async () => {
+      if (!this.deps.enabled || !this.store.addedProviders().includes(id)) return this.state();
+      let adapter: ConfidentialAdapter;
+      try {
+        const apiKey = await this.store.apiKey(id);
+        if (!apiKey) return this.state();
+        adapter = this.deps.adapterFor(id, apiKey);
+      } catch {
+        // The error text could quote the key, so it is dropped.
+        return this.state();
+      }
+      const toolsWork = await this.testTools(id, adapter).finally(() => closeAdapter(adapter));
+      this.store.setToolsWork(id, toolsWork);
+      this.live.set(id, { ...(this.live.get(id) ?? this.restored(id)), toolsWork });
+      return this.changed();
+    });
+  }
+
+  /** The tool test, with its outcome logged (metadata only). */
+  private async testTools(id: string, adapter: ConfidentialAdapter): Promise<boolean> {
+    const signal = AbortSignal.timeout(TOOL_TEST_TIMEOUT_MS);
+    const started = this.now();
+    let outcome: ToolTestOutcome;
+    try {
+      outcome = (await adapter.testToolCall(signal)) ? 'passed' : signal.aborted ? 'timed-out' : 'no-tool-call';
+    } catch {
+      // The error text could quote the request, so only the kind is kept.
+      outcome = signal.aborted ? 'timed-out' : 'error';
+    }
+    this.deps.log?.('confidential tool test', { provider: id, outcome, ms: this.now() - started });
+    return outcome === 'passed';
   }
 
   /** Live state for a provider not checked this run; the stored tool test result carries over. */

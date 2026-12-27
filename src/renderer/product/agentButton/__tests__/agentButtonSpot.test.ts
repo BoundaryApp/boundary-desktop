@@ -1,10 +1,13 @@
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  alongEdge,
   besideStyle,
+  centreFor,
   DEFAULT_SPOT,
   isBottomRight,
   nearestSpot,
+  rereadAgentButtonSpot,
   resetAgentButtonSpotForTests,
   saveAgentButtonSpot,
   sheetSide,
@@ -20,6 +23,22 @@ describe('the agent button’s spot', () => {
   });
   afterEach(() => resetAgentButtonSpotForTests());
 
+  it('reads a kept spot put back in storage', () => {
+    const { result } = renderHook(() => useAgentButtonSpot());
+    act(() => saveAgentButtonSpot({ edge: 'left', along: 0.5 }));
+    const kept = window.localStorage.getItem('boundary:agent-button') as string;
+    act(() => saveAgentButtonSpot({ edge: 'top', along: 0 }));
+
+    window.localStorage.setItem('boundary:agent-button', kept);
+    act(() => rereadAgentButtonSpot());
+    expect(result.current).toEqual({ edge: 'left', along: 0.5 });
+
+    window.localStorage.removeItem('boundary:agent-button');
+    act(() => rereadAgentButtonSpot());
+    expect(result.current).toEqual(DEFAULT_SPOT);
+    expect(window.localStorage.getItem('boundary:agent-button')).toBeNull();
+  });
+
   it('snaps to the nearest edge, at the matching place along it', () => {
     // A 1000×700 area: the centre near the left, a third of the way down.
     const spot = nearestSpot(30, 300, 1000, 700);
@@ -34,6 +53,20 @@ describe('the agent button’s spot', () => {
     expect(isBottomRight(nearestSpot(960, 690, 1000, 700))).toBe(true);
     expect(isBottomRight({ edge: 'right', along: 1 })).toBe(true);
     expect(isBottomRight({ edge: 'bottom', along: 0.5 })).toBe(false);
+  });
+
+  it('finds a centre that snaps to a wanted spot, corners included', () => {
+    for (const edge of ['top', 'right', 'bottom', 'left'] as const) {
+      for (const along of [0, 0.3, 1]) {
+        const { x, y } = centreFor({ edge, along }, 1000, 700);
+        expect(nearestSpot(x, y, 1000, 700)).toEqual({ edge, along: expect.closeTo(along, 5) });
+      }
+    }
+  });
+
+  it('measures a place along an edge without snapping it to the end', () => {
+    expect(alongEdge('bottom', 46 + 0.02 * 908, 654, 1000, 700)).toBeCloseTo(0.02);
+    expect(alongEdge('left', 46, 82, 1000, 700)).toBe(0);
   });
 
   it('places the button by proportion, so it keeps its place at any size', () => {

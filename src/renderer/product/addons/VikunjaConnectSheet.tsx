@@ -1,16 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Callout } from '../../components/ui/alert';
 import { ChoiceGroup } from '../../components/ui/choice-group';
 import { ChoiceRow } from '../../components/ui/choice-row';
 import { Field } from '../../components/ui/field';
 import { Input } from '../../components/ui/input';
 import { Radio } from '../../components/ui/radio';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
-import type { VikunjaAccess, VikunjaConnectInput, VikunjaConnectResult } from '../../../shared/types/addons';
+import type { VikunjaAccess, VikunjaConnectInput } from '../../../shared/types/addons';
+import { THIS_HOST } from '../thisHost';
 import { vikunjaSlugProblem, vikunjaUrlProblem } from '../../../shared/vikunjaStores';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { VIKUNJA_ACCESS_LABEL } from './addonCopy';
 import { connectSheetFrame } from './addonFormParts';
+import { ConnectFailure, useConnectCall } from './ConnectSheetParts';
 
 // Connects a Vikunja the person already runs as a list store (CR 0051 R1). Main passes the token to
 // `addon.sh connect vikunja`, which checks it against the server's MCP endpoint before saving. The
@@ -22,8 +23,6 @@ const ACCESS_HELP: Record<VikunjaAccess, string> = {
   write: 'Agents add, change and check off tasks. Needs a read-write token.',
 };
 
-type Failed = Extract<VikunjaConnectResult, { ok: false }>;
-
 const ConnectForm: React.FC<{
   preset: { slug: string };
   onClose(): void;
@@ -34,9 +33,7 @@ const ConnectForm: React.FC<{
   const [url, setUrl] = useState('');
   const [access, setAccess] = useState<VikunjaAccess>('write');
   const [token, setToken] = useState('');
-  const [failure, setFailure] = useState<Failed | null>(null);
-  const sheet = useSheetAction();
-  const checking = sheet.busy;
+  const { busy: checking, error, failure, edited, connect } = useConnectCall();
   // What agents see a store as, `{slug}` standing for its name; no line until main answers.
   const [entryName, setEntryName] = useState<string | null>(null);
   useEffect(() => {
@@ -52,16 +49,11 @@ const ConnectForm: React.FC<{
     };
   }, []);
 
-  const slugProblem = slug ? vikunjaSlugProblem(slug) : null;
+  const slugProblem = slug ? vikunjaSlugProblem(slug, THIS_HOST) : null;
   const urlProblem = url ? vikunjaUrlProblem(url) : null;
   const ready = Boolean(slug && url && token) && !slugProblem && !urlProblem && !checking;
-  const edited = () => {
-    setFailure(null);
-    sheet.setError(null);
-  };
 
-  const submit = async (replace: boolean) => {
-    setFailure(null);
+  const submit = (replace: boolean) => {
     const input: VikunjaConnectInput = {
       slug,
       url,
@@ -70,18 +62,10 @@ const ConnectForm: React.FC<{
       tokenRw: access === 'write' ? token : '',
       replace,
     };
-    await sheet.run(async () => {
-      const reply = await window.electronAPI.addons.vikunja.connect(input);
-      if (!reply.success) {
-        sheet.setError(reply.error ?? 'Couldn’t reach Boundary’s add-on service.');
-        return;
-      }
-      if (!reply.result.ok) {
-        setFailure(reply.result as Failed);
-        return;
-      }
-      onConnected(slug);
-    });
+    return connect(
+      () => window.electronAPI.addons.vikunja.connect(input),
+      () => onConnected(slug)
+    );
   };
 
   const tokenLabel = access === 'write' ? 'Read-write token' : 'Read-only token';
@@ -185,32 +169,16 @@ const ConnectForm: React.FC<{
         />
       </Field>
       <p className="mb-3 text-xs text-fg-faint">
-        Boundary passes the token to the agent stack, which checks it with Vikunja before saving. Boundary doesn’t keep a
+        {APP_NAME} passes the token to the agent stack, which checks it with Vikunja before saving. {APP_NAME} doesn’t keep a
         copy.
       </p>
-      {failure ? (
-        <Callout variant="destructive" className="flex flex-col gap-1">
-          <p>{failure.message}</p>
-          {failure.reason === 'exists' ? (
-            <button
-              type="button"
-              className="cursor-pointer self-start text-brand hover:underline"
-              disabled={checking}
-              onClick={() => void submit(true)}
-            >
-              Replace
-            </button>
-          ) : failure.saved ? (
-            <p className="text-xs text-fg-muted">
-              Boundary saved this list store, but the assistant didn’t reload. Agents see it after the assistant restarts.
-            </p>
-          ) : (
-            <p className="text-xs text-fg-muted">Nothing was saved.</p>
-          )}
-        </Callout>
-      ) : sheet.error ? (
-        <Callout variant="destructive">{sheet.error}</Callout>
-      ) : null}
+      <ConnectFailure
+        failure={failure}
+        error={error}
+        busy={checking}
+        savedText={`${APP_NAME} saved this list store, but the assistant didn’t reload. Agents see it after the assistant restarts.`}
+        onReplace={() => void submit(true)}
+      />
     </Sheet>
   );
 };

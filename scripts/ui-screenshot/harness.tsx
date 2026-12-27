@@ -15,6 +15,8 @@ import '@fontsource/ibm-plex-mono/latin-400.css';
 import '@fontsource/ibm-plex-mono/latin-500.css';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import type { ProjectAgentMembership } from '../../src/shared/projectAgents';
+import type { ListedModel } from '../../src/shared/types/onboarding';
 import type { AddonCatalogEntry, AddonListing, BitwardenOverview } from '../../src/shared/types/addons';
 import type { AssistantStackStatus } from '../../src/shared/types/assistantStack';
 import type {
@@ -26,24 +28,22 @@ import type {
   DirectMessage,
 } from '@boundary/circles/shared';
 import type { HermesChatMessage, HermesChatThreadSummary } from '../../src/shared/types/hermesChat';
-import type { AgentProfile } from '../../src/shared/types/hermesAgentTypes';
+import { type AgentProfile, BUILTIN_ASSISTANT_SLUG } from '../../src/shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../src/shared/types/hermesChannelTypes';
 import type {
   HermesProjectRecord,
   HermesProjectRemoveInspect,
 } from '../../src/shared/types/hermesProjectTypes';
-import { BUILTIN_ASSISTANT_SLUG } from '../../src/shared/types/hermesAgentTypes';
 import { BUILTIN_AGENT_FALLBACK } from '../../src/shared/hermesAgentIdentity';
 import { circleMember, circleSnapshot, runningCircles } from '../../src/renderer/__tests__/circleFixtures';
 import { ProductReadyShell } from '../../src/renderer/product/ProductReadyShell';
 import type { ProductDestination } from '../../src/renderer/product/destinations';
+import { LAST_LINE, NOW } from '../lib/harnessConstants.mjs';
 import './harness.css';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') === 'light' ? 'light' : 'dark';
 
-/** shoot.mjs fixes the page clock to this moment, so relative times read the same each run. */
-const NOW = Date.parse('2026-11-09T10:30:00Z');
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 const agoSeconds = (minutes: number) => Math.round((NOW - minutes * 60_000) / 1000);
 
@@ -65,6 +65,9 @@ const project = (id: string, name: string, minutes: number): HermesProjectRecord
   createdAt: ago(minutes),
   updatedAt: ago(minutes),
 });
+/** `?members=1`: Editor has been added to Community Garden and Researcher hasn't. */
+const membersShown = params.get('members') === '1';
+const projectAgents: ProjectAgentMembership = { since: ago(60 * 24 * 30), byProject: { garden: ['editor'] }, newAgents: [] };
 const projects = [project('garden', 'Community Garden', 60 * 24 * 20), project('thesis', 'Thesis', 60 * 24 * 40)];
 
 const OPEN_CHAT = 'chat-rota';
@@ -124,7 +127,7 @@ const REPLY = [
   '',
   'The second week shifts everyone by one row, so the beds rotate too. I saved it to `rota.md` in the project folder.',
   '',
-  'Want me to post it in #volunteers?',
+  LAST_LINE,
 ].join('\n');
 const ROTA_PATH = '/workspace/garden/rota.md';
 
@@ -134,6 +137,9 @@ const ROTA_PATH = '/workspace/garden/rota.md';
  */
 const demo = params.get('scene') === 'demo';
 (window as unknown as { uiShotQuestion: string }).uiShotQuestion = QUESTION;
+/** `?desktop=1` turns the desktop agent button on, and `?access=1` commands on this computer. */
+const desktopShown = params.get('desktop') === '1';
+const hostAccess = params.get('access') === '1';
 
 const history: HermesChatMessage[] = demo
   ? []
@@ -202,6 +208,9 @@ function playTurn(requestId: string): void {
   steps.push([end, () => emit('onChatEnd', { ...base, finishReason: 'stop' })]);
   for (const [at, step] of steps) setTimeout(step, at);
 }
+
+/** Lets a check send the page an event as main would, such as an approval request. */
+(window as unknown as { harnessEmit: typeof emit }).harnessEmit = emit;
 
 /** An on* subscription that never fires, with its unsubscribe. */
 const subscribe = (): (() => void) => () => undefined;
@@ -590,9 +599,26 @@ const sharedServicesView: SharedServicesView = {
 const withState = <T extends object>(value: T) => () => Promise.resolve({ success: true, state: circleState, ...value });
 
 /** Bridge namespaces whose calls need a real-looking reply; the rest are inert. */
+/** The Inference screen has a connected OpenRouter account; the models and prices are invented. */
+const inferenceShown = params.get('view') === 'inference';
+const cloudModel = (id: string, displayName: string, contextLength: number, prompt: number, completion: number): ListedModel => ({
+  id,
+  displayName,
+  contextLength,
+  pricing: { promptPerToken: String(prompt / 1e6), completionPerToken: String(completion / 1e6) },
+});
+const cloudModels = [
+  cloudModel('example/meadow-large', 'Meadow Large', 200_000, 3, 15),
+  cloudModel('example/meadow-small', 'Meadow Small', 200_000, 0.8, 4),
+  cloudModel('example/orchard-70b', 'Orchard 70B', 131_072, 0.4, 0.6),
+  cloudModel('example/willow-coder', 'Willow Coder', 262_144, 0.3, 1.2),
+];
+
 const bridge: Record<string, Record<string, unknown>> = {
   hermesChat: {
     listThreads: ok({ success: true, threads }),
+    // No question waits for an answer; the waiting marks read this list on mount.
+    listPendingClarifyRequests: ok([]),
     // The zone line's tools: files stay in the stack, web search goes through the search gate.
     listTools: ok({ success: true, tools: ['read_file', 'write_file', 'mcp__searxng__searxng_web_search', 'mcp__searxng__web_url_read'] }),
     getHistory: ({ sessionId }: { sessionId: string }) =>
@@ -602,6 +628,8 @@ const bridge: Record<string, Record<string, unknown>> = {
           : { success: true, sessionId: OPEN_CHAT, messages: history }
       ),
     listMentions: ok({ success: true, mentions: [] }),
+    // Nothing left the chat, so the ring in its top bar reads Nothing left.
+    getCrossings: ok({ success: true, crossings: { since: ago(60 * 24 * 30), entries: [] } }),
     listProjectMarks: ok([]),
     getSessionInference: ok({
       resolved: { slot: 'local', modelId: 'qwen3:14b', providerDisplayName: 'Local', provenance: 'app-default', configured: true, health: 'reachable', needsRestart: false },
@@ -609,6 +637,8 @@ const bridge: Record<string, Record<string, unknown>> = {
     }),
     listPendingApprovals: ok([]),
     listPendingCredentialRequests: ok([]),
+    getLoginSaveOptions: ok(null),
+    listLoginSaves: ok([]),
     getContextBreakdown: ok({ success: false }),
     startChat: (payload: { requestId: string }) => {
       playTurn(payload.requestId);
@@ -618,10 +648,12 @@ const bridge: Record<string, Record<string, unknown>> = {
     onChatTool: listen('onChatTool'),
     onChatChunk: listen('onChatChunk'),
     onChatEnd: listen('onChatEnd'),
+    onChatApproval: listen('onChatApproval'),
+    onChatCredentialRequest: listen('onChatCredentialRequest'),
   },
   ...(historyExported || historyReview ? { chatHistory } : {}),
   agents: {
-    list: ok({ success: true, agents, standingDmByAgent: { [BUILTIN_ASSISTANT_SLUG]: builtinDmShown ? BUILTIN_DM : null, researcher: 'dm-researcher', editor: 'dm-editor' } }),
+    list: ok({ success: true, agents, standingDmByAgent: { [BUILTIN_ASSISTANT_SLUG]: builtinDmShown ? BUILTIN_DM : null, researcher: 'dm-researcher', editor: 'dm-editor' }, ...(membersShown ? { projectAgents } : {}) }),
     // The Agent tab's Soul section shows when the excerpt isn't the start of the role.
     getSoul: ok({
       success: true,
@@ -676,10 +708,24 @@ const bridge: Record<string, Record<string, unknown>> = {
   kanban: {
     snapshot: ok({ available: true, tasks: [], checkedAt: Math.round(NOW / 1000) }),
   },
-  // The desktop agent button stays off, so the in-app agent button shows as before.
+  // Off unless asked for, so the in-app agent button shows as before.
   desktopAgent: {
-    get: ok({ available: false, on: false, hidden: false, shortcut: null }),
+    get: ok({ available: desktopShown, on: desktopShown, hidden: false, shortcut: null }),
   },
+  ...(hostAccess
+    ? {
+        hostBridge: {
+          getHostAccess: ok({
+            available: true,
+            level: 'standard',
+            effective: 'standard',
+            fullDiskAccess: 'unchecked',
+            unavailableReason: null,
+            hidden: [],
+          }),
+        },
+      }
+    : {}),
   codingFolders: {
     list: ok({ success: true, managed: true, grants: [] }),
     busy: ok({ busy: false, sessions: [] }),
@@ -739,14 +785,25 @@ const bridge: Record<string, Record<string, unknown>> = {
   writingCheck: {
     detectorStatus: ok({ available: false }),
   },
+  // No agent sign-ups have run.
+  providerSignup: { runs: ok([]) },
   onboarding: {
     probeSlotHealth: ok({ health: 'reachable' }),
     getStatus: ok({
       configured: true,
       encryptionAvailable: true,
       appDefault: 'local',
-      slots: { local: { configured: true, modelId: 'qwen3:14b', health: 'reachable', endpointUrl: 'http://127.0.0.1:11434/v1' } },
+      slots: {
+        local: { configured: true, modelId: 'qwen3:14b', health: 'reachable', endpointUrl: 'http://127.0.0.1:11434/v1' },
+        ...(inferenceShown ? { openrouter: { configured: true, modelId: cloudModels[0].id, health: 'reachable', endpointUrl: 'https://openrouter.ai/api/v1' } } : {}),
+      },
     }),
+    ...(inferenceShown
+      ? {
+          getAppSwitch: ok({ appSwitch: null }),
+          listConfiguredEndpointModels: ok({ success: true, models: cloudModels }),
+        }
+      : {}),
   },
 };
 /**

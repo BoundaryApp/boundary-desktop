@@ -34,6 +34,8 @@ import { circlesHost } from '../../../../../packages/circles/src/main/circlesHos
 import { addonAccessChanged, boundaryCircleSharing, configureCircleSharing, instanceUpstream } from '../circleSharing';
 import { sharedServiceGrants } from '@boundary/circles/main';
 import { instanceAccessChanged } from '../../addons/accessChanges';
+import { syncTwentyWorkspaceIdentity } from '../../addons/twentyWorkspaceIdentity';
+import { THIS_HOST } from '../../../thisHost';
 
 vi.mock('electron', () => ({ app: { getPath: () => '/user-data' } }));
 const actualBudgets = vi.hoisted(() => ({
@@ -54,6 +56,10 @@ vi.mock('../../addons/addonShare', () => ({ readShareableAddons: vi.fn(async () 
 vi.mock('../../addons/actualRuntime', () => ({ getActualService: vi.fn() }));
 vi.mock('../../addons/actualAddon', () => ({ readActualFlags: vi.fn() }));
 vi.mock('../../onboarding/OpenAiOnboardingStore', () => ({ getSlotLlmConnection: vi.fn() }));
+vi.mock('../../addons/twentyWorkspaceIdentity', async (importActual) => ({
+  ...(await importActual<typeof import('../../addons/twentyWorkspaceIdentity')>()),
+  syncTwentyWorkspaceIdentity: vi.fn(async () => 'skipped'),
+}));
 vi.mock('../../addons/crmKeys', async (importActual) => {
   const actual = await importActual<typeof import('../../addons/crmKeys')>();
   const mocked = {
@@ -235,7 +241,7 @@ describe("Boundary's Circles sharing pieces", () => {
       await expect(services.mintKeys('twenty.main', 'Ada', 'read')).rejects.toMatchObject({
         name: 'CrmKeyError',
         reason: 'no_stack',
-        message: 'The agent stack isn’t on this Mac.',
+        message: `The agent stack isn’t on ${THIS_HOST}.`,
       });
       await expect(services.revokeKeys('twenty.main', ['k1'])).rejects.toMatchObject({ reason: 'no_stack' });
       expect(createMemberKey).not.toHaveBeenCalled();
@@ -534,6 +540,18 @@ describe("Boundary's Circles sharing pieces", () => {
         expect(JSON.stringify(vi.mocked(persistDebugLog).mock.calls)).not.toContain(OWNER.password);
       });
 
+      it('checks a sign-in without reading the workspace first, and says to connect again when the stack can’t pick it', async () => {
+        const { logins, stored } = memoryLogins({});
+        vi.mocked(hostedOwnerLogins).mockReturnValue(logins);
+        vi.mocked(listAddonInstances).mockResolvedValue([instance()]);
+        vi.mocked(checkOwnerLogin).mockRejectedValueOnce(new CrmKeyError('ambiguous_workspace'));
+        await expect(boundaryCircleSharing().services.setOwnerLogin('twenty.acme', OWNER)).rejects.toThrow(
+          'can’t tell which one is crm-acme. Connect crm-acme again'
+        );
+        expect(syncTwentyWorkspaceIdentity).not.toHaveBeenCalled();
+        expect(stored().acme).toBeUndefined();
+      });
+
       it('won’t keep a sign-in for this Mac’s Twenty or a workspace the stack doesn’t share', async () => {
         await expect(boundaryCircleSharing().services.setOwnerLogin('twenty.main', OWNER)).rejects.toThrow('hosted workspace');
         vi.mocked(listAddonInstances).mockResolvedValue([instance({ endpoint: true })]);
@@ -787,13 +805,22 @@ describe("Boundary's Circles sharing pieces", () => {
     vi.mocked(refuseCodingGrantReason).mockReturnValueOnce('home');
     expect(folders.refuseMessage('/x')).toBe('Your home folder is too broad to share. Choose a folder inside it.');
     vi.mocked(refuseCodingGrantReason).mockReturnValueOnce('boundary-data');
-    expect(folders.refuseMessage('/x')).toBe(`That folder holds ${APP_NAME}’s own data, which stays on this Mac.`);
+    expect(folders.refuseMessage('/x')).toBe(`That folder holds ${APP_NAME}’s own data, which stays on ${THIS_HOST}.`);
     vi.mocked(refuseCodingGrantReason).mockReturnValueOnce('contains-boundary-data');
-    expect(folders.refuseMessage('/x')).toBe(`That folder holds ${APP_NAME}’s own data, which stays on this Mac.`);
+    expect(folders.refuseMessage('/x')).toBe(`That folder holds ${APP_NAME}’s own data, which stays on ${THIS_HOST}.`);
   });
 });
 
 describe('configureCircleSharing', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(tryResolveAssistantRoot).mockReturnValue({ root: '/stack' });
+    vi.mocked(getAssistantStackAccess).mockReturnValue({
+      runScript,
+      scriptEnv: async () => ({ PATH: '/usr/bin' }),
+    } as unknown as ReturnType<typeof getAssistantStackAccess>);
+  });
+
   it('readies a shared instance again whenever an add-on reports an access change', async () => {
     shareableAddons.list = [ACTUAL_ADDON];
     vi.mocked(sharedServiceGrants).mockResolvedValue([{ service: 'actual.home', level: 'write' }]);

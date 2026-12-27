@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FakeBridge } from '../../../__tests__/fakeBridge';
 import type {
@@ -15,12 +15,15 @@ let bridge: FakeBridge;
 let contextFiles: HermesChatContextFile[] = [];
 /** Set to make the next breakdown call reject, as a failed IPC call does. */
 let breakdownFails = false;
+/** Set to hold breakdown calls until the test resolves them, as a slow gateway does. */
+let heldBreakdowns: Array<() => void> | null = null;
 
 function installBridge() {
   ({ bridge } = installChatBridge('s1', {
     hermesChat: {
       getContextBreakdown: async (): Promise<HermesChatBreakdownResult> => {
         if (breakdownFails) throw new Error('main went away');
+        if (heldBreakdowns) await new Promise<void>((resolve) => heldBreakdowns!.push(resolve));
         return {
           success: true,
           breakdown: {
@@ -55,12 +58,12 @@ const project = {
   containerPath: '/work/notes',
 } as never;
 
-const Harness: React.FC = () => {
+const Harness: React.FC<{ sessionId?: string }> = ({ sessionId = 's1' }) => {
   const runtime = useLocalRuntime(adapter);
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <WorkbenchThread
-        {...threadProps({ sessionId: 's1', activeProject: project, projects: [project], activeProjectId: 'p1' })}
+        {...threadProps({ sessionId, activeProject: project, projects: [project], activeProjectId: 'p1' })}
       />
     </AssistantRuntimeProvider>
   );
@@ -74,6 +77,7 @@ describe('WorkbenchThread live tool cards', () => {
     cleanup();
     contextFiles = [];
     breakdownFails = false;
+    heldBreakdowns = null;
     expect(bridge.unfaked).toEqual([]);
   });
 
@@ -96,6 +100,38 @@ describe('WorkbenchThread live tool cards', () => {
     await bridge.emit('hermes-chat:phase', { ...turn, phase: 'restarting' });
     const path = await screen.findByText('plan.md');
     expect(within(path.closest('li')!).getByText('Reveal')).toBeTruthy();
+  });
+
+  it('clears the context meter when the user switches chats', async () => {
+    const { container, rerender } = render(<Harness />);
+    await bridge.emit('hermes-chat:phase', { ...turn, phase: 'preparing' });
+    await bridge.emit('hermes-chat:phase', { ...turn, phase: 'done' });
+    expect(container.querySelector('.wb-meter')?.textContent).toContain('10 / 100');
+
+    await act(async () => rerender(<Harness sessionId="s2" />));
+
+    expect(container.querySelector('.wb-meter')).toBeNull();
+  });
+
+  it('drops a finished turn’s breakdown that arrives after the user switched chats', async () => {
+    heldBreakdowns = [];
+    const { container, rerender } = render(<Harness />);
+    await bridge.emit('hermes-chat:phase', { ...turn, phase: 'preparing' });
+    await bridge.emit('hermes-chat:tool', { ...turn, toolId: 't1', name: 'read_file', status: 'done' });
+    await bridge.emit('hermes-chat:phase', { ...turn, phase: 'done' });
+    expect(heldBreakdowns).toHaveLength(1);
+
+    await act(async () => rerender(<Harness sessionId="s2" />));
+    await act(async () => heldBreakdowns!.forEach((resolve) => resolve()));
+
+    expect(container.querySelector('.wb-meter')).toBeNull();
+
+    // Back in s1, the next turn's breakdown still fills the meter.
+    await act(async () => rerender(<Harness sessionId="s1" />));
+    await bridge.emit('hermes-chat:phase', { requestId: 'r2', sessionId: 's1', phase: 'preparing' });
+    await bridge.emit('hermes-chat:phase', { requestId: 'r2', sessionId: 's1', phase: 'done' });
+    await act(async () => heldBreakdowns!.forEach((resolve) => resolve()));
+    expect(container.querySelector('.wb-meter')).not.toBeNull();
   });
 
   it('leaves no unhandled rejection when the breakdown after a turn fails', async () => {

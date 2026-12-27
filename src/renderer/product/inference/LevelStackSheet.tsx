@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
-import { isVisibleChatProvider } from '../../../shared/inferenceDisplay';
 import type { TrustLevel } from '../../../shared/types/confidential';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
 import { Sheet } from '../../components/ui/sheet';
 import { useInferenceStatus } from '../../onboarding/inferenceStatus';
 import { useCirclesState } from '../circles';
-import { chainCandidates, entryKey, type ChainContext } from './entries';
+import { entryKey, type ChainContext } from './entries';
 import { openInference } from './inferenceNavigation';
-import { describeStackHere, levelRefuses, removeEntry } from './stack';
-import { AddModelList, buildRungs, EntryDetails, StackList } from './StackList';
+import { describeStackHere, levelRefuses, removeEntry, replaceEntry } from './stack';
+import { alsoAvailable, modelOptions, switchRefusal, type ModelFilter } from './models';
+import { ModelPanel, ModelsTab } from './ModelsTab';
+import { buildRungs, EntryDetails, StackList } from './StackList';
+import { EVERY_SLOT, useListedModels } from './useListedModels';
 import { poolContext, usePoolPrivacy, usePoolRankings, useConfidentialState } from './useConfidentialState';
 import { Button } from '../../components/ui/button';
 import { errorText } from '../../../shared/utils/errorText';
@@ -55,6 +57,9 @@ export const LevelStackSheet: React.FC<LevelStackSheetProps> = ({
   const [list, setList] = useState(initial);
   const [selected, setSelected] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [modelFilter, setModelFilter] = useState<ModelFilter>('all');
+  const [modelQuery, setModelQuery] = useState('');
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -65,7 +70,16 @@ export const LevelStackSheet: React.FC<LevelStackSheetProps> = ({
     ...(privacyLocked && projectFloor ? { projectFloor } : {}),
   });
   const poolPrivacy = usePoolPrivacy(confidential, list, privacyLocked ? projectFloor : undefined);
-  const ctx: ChainContext = { slots: status?.slots ?? {}, circles, pools: poolContext(confidential, rankings, poolPrivacy) };
+  const floor =
+    privacyLocked && confidential?.enabled === true ? (projectFloor ?? confidential.settings.privateFloor) : undefined;
+  // Every configured slot's listing, so the models to add are named and priced.
+  const listed = useListedModels([...list, ...EVERY_SLOT], status?.slots ?? {});
+  const ctx: ChainContext = {
+    slots: status?.slots ?? {},
+    circles,
+    pools: poolContext(confidential, rankings, poolPrivacy, floor),
+    listed,
+  };
   const described = describeStackHere(list, ctx);
   const rungs = buildRungs(list, ctx, described);
   const refuses = (next: InferenceChainEntry[]) => levelRefuses(next, { privacyLocked });
@@ -98,9 +112,15 @@ export const LevelStackSheet: React.FC<LevelStackSheetProps> = ({
     }
   };
 
-  const candidates = chainCandidates(list[0] ?? null, list.slice(1), ctx).filter(
-    (view) => view.entry.slot === 'peer' || view.entry.slot === 'confidential' || isVisibleChatProvider(view.entry.slot)
-  );
+  // The models to add and a row's other routes, as the Models tab lists them, ranked with this
+  // level's pool floor (inference stack spec decisions 7, 8 and 14).
+  const models = modelOptions(list, ctx);
+  const chosenIndex = chosen ? list.indexOf(chosen.entry) : -1;
+  const chosenModel = models.find((model) => model.id === selectedModel) ?? null;
+  const stopAdding = () => {
+    setAdding(false);
+    setSelectedModel(null);
+  };
 
   return (
     <Sheet
@@ -114,20 +134,37 @@ export const LevelStackSheet: React.FC<LevelStackSheetProps> = ({
       backdropClassName="wb-inf-level-backdrop"
       error={error}
       actions={
-        <Button variant="secondary" block type="button" onClick={adding ? () => setAdding(false) : onClose}>
+        <Button variant="secondary" block type="button" onClick={adding ? stopAdding : onClose}>
           {adding ? 'Back' : 'Done'}
         </Button>
       }
     >
       <p className="wb-sheet-help">{lede}</p>
       {adding ? (
-        <AddModelList
-          candidates={candidates}
-          onAdd={(entry) => {
-            setAdding(false);
-            void change([...list, entry]);
-          }}
-        />
+        <>
+          <ModelsTab
+            models={models}
+            filter={modelFilter}
+            query={modelQuery}
+            onFilter={setModelFilter}
+            onQuery={setModelQuery}
+            selected={selectedModel}
+            onSelect={setSelectedModel}
+          />
+          {chosenModel ? (
+            <ModelPanel
+              key={chosenModel.id}
+              model={chosenModel}
+              locked={busy}
+              onAdd={(entry) => {
+                stopAdding();
+                setSelected(entryKey(entry));
+                void change([...list, entry]);
+              }}
+              onClose={() => setSelectedModel(null)}
+            />
+          ) : null}
+        </>
       ) : (
         <>
           <StackList
@@ -159,15 +196,25 @@ export const LevelStackSheet: React.FC<LevelStackSheetProps> = ({
               key={selected}
               rung={chosen}
               circles={circles}
-              canRemove={!busy && list.length > 1 && !refuses(removeEntry(list, list.indexOf(chosen.entry)))}
+              canRemove={!busy && list.length > 1 && !refuses(removeEntry(list, chosenIndex))}
               onRemove={() => {
                 setSelected(null);
-                void change(removeEntry(list, list.indexOf(chosen.entry)));
+                void change(removeEntry(list, chosenIndex));
               }}
               onClose={() => setSelected(null)}
               showSources={showSources}
               privateProject={privacyLocked}
               projectFloor={privacyLocked ? projectFloor : undefined}
+              also={{
+                routes: alsoAvailable(models, chosen.entry, ctx),
+                // The level's rules hold: a pool or a member's model can't come first here.
+                refusal: (route) => switchRefusal(route, list, chosenIndex, refuses),
+                locked: busy,
+                onSwitch: (entry) => {
+                  setSelected(entryKey(entry));
+                  void change(replaceEntry(list, chosenIndex, entry));
+                },
+              }}
             />
           ) : null}
         </>

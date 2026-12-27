@@ -134,4 +134,33 @@ describe('two mirrors of one shared folder', () => {
     await sam.until(() => gone(path.join(sam.root, 'brief.md')));
     expect((await sam.folders.file(secrets.key, 'brief.md'))?.deleted).toBe(true);
   });
+
+  // Replication is sparse: a Mac whose mirror starts after two changes fetches only the current
+  // one, so the older version stays on its author's Mac until someone opens it.
+  it('downloads only the current version on a Mac whose mirror starts after two changes', async () => {
+    const maya = mac('maya-v');
+    const sam = mac('sam-v');
+    const secrets = await maya.folders.create('Versions', 'editor');
+    const key = secrets.key;
+    await sam.folders.open({ ...secrets, namespace: 'sam-v' });
+    const left = (maya.store as unknown as { replicate(i: boolean): Duplex }).replicate(true);
+    const right = (sam.store as unknown as { replicate(i: boolean): Duplex }).replicate(false);
+    left.pipe(right).pipe(left);
+    closers.push(async () => {
+      left.destroy();
+      right.destroy();
+    });
+
+    await maya.folders.put(key, 'm.txt', Buffer.from('one'), null, 1000);
+    await maya.folders.put(key, 'm.txt', Buffer.from('two'), 1, 1100);
+    await sam.until(async () => (await sam.folders.history(key, { path: 'm.txt' })).length === 2);
+    const [v2, v1] = await sam.folders.history(key, { path: 'm.txt' });
+    expect(await sam.folders.hasVersion(key, v1)).toBe(false);
+    expect(await sam.folders.hasVersion(key, v2)).toBe(false);
+
+    await startMirror(sam, key);
+    await sam.until(() => has(path.join(sam.root, 'm.txt'), 'two'));
+    expect(await sam.folders.hasVersion(key, v2)).toBe(true);
+    expect(await sam.folders.hasVersion(key, v1)).toBe(false);
+  });
 });

@@ -40,10 +40,7 @@ export function registerDesktopAgentSettingHandlers(store: DesktopAgentStore, sh
     const refused = accelerator === null ? null : panelShortcutError(accelerator);
     if (refused) return { success: false, error: refused };
     const result = desktopAgentOn(store) ? registerPanelShortcut(accelerator) : { ok: true };
-    if (!result.ok) {
-      store.set('desktopAgentShortcut', null);
-      return { success: false, error: result.error ?? 'That shortcut can’t be used.' };
-    }
+    if (!result.ok) return { success: false, error: result.error ?? 'That shortcut can’t be used.' };
     store.set('desktopAgentShortcut', accelerator);
     return { success: true };
   });

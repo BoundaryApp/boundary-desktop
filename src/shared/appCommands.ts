@@ -12,8 +12,10 @@ export type AppCommand =
   | 'prev-thread'
   | 'next-thread'
   | 'report-bug'
+  | 'toggle-sidebar'
   | 'toggle-inspector'
-  | 'find-file';
+  | 'find-file'
+  | 'search';
 
 export interface AppCommandDefinition {
   id: AppCommand;
@@ -34,10 +36,14 @@ export const APP_COMMANDS: AppCommandDefinition[] = [
   { id: 'prev-thread', label: 'Previous Conversation', accelerator: 'CmdOrCtrl+[' },
   { id: 'next-thread', label: 'Next Conversation', accelerator: 'CmdOrCtrl+]' },
   { id: 'report-bug', label: 'Report a Bug…', accelerator: 'CmdOrCtrl+Shift+B' },
+  // ADR 0084 §1: shows the chat's left panel over the chat, or hides a pinned one.
+  { id: 'toggle-sidebar', label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+\\' },
   // ⌥⌘I is Toggle Developer Tools in the View menu (ADR 0069 §1).
   { id: 'toggle-inspector', label: 'Toggle Details', accelerator: 'CmdOrCtrl+Alt+0' },
   // ADR 0078 §5: the Project tab's name search. Boundary has no Print, so ⌘P is free.
   { id: 'find-file', label: 'Find a File…', accelerator: 'CmdOrCtrl+P' },
+  // ADR 0084 §8: the chat screen's search and Go to palette.
+  { id: 'search', label: 'Search and Go To…', accelerator: 'CmdOrCtrl+K' },
 ];
 
 /** Human label for a command's shortcut, e.g. "⌘N", "⇧⌘B" or "⌥⌘0" on macOS, "Ctrl+Shift+B" elsewhere. */
@@ -50,6 +56,11 @@ export function formatShortcut(id: AppCommand, isMac: boolean): string {
   const alt = parts.includes('Alt');
   if (isMac) return `${alt ? '⌥' : ''}${shift ? '⇧' : ''}⌘${key}`;
   return `Ctrl+${alt ? 'Alt+' : ''}${shift ? 'Shift+' : ''}${key}`;
+}
+
+/** Label for ⌘ or Ctrl with `key`, for a key that isn't an app command: "⌘↵" on macOS, "Ctrl+↵" elsewhere. */
+export function formatModKey(key: string, isMac: boolean): string {
+  return isMac ? `⌘${key}` : `Ctrl+${key}`;
 }
 
 /** The shortcut in `aria-keyshortcuts` form, e.g. "Meta+Shift+B". */

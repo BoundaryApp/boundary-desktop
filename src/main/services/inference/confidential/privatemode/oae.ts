@@ -20,6 +20,7 @@ import { gcm } from '@noble/ciphers/aes.js';
 import { expand, extract } from '@noble/hashes/hkdf.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { concatBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils.js';
+import { isRecord } from '../../../../../shared/utils/isRecord';
 
 export const ENCRYPTED_CONTENT_TYPE = 'application/vnd.privatemode.encrypted-body';
 const SECRET_BYTES = 32;
@@ -197,7 +198,7 @@ function parseAppHeader(plaintext: Uint8Array): AppHeader {
   } catch {
     throw new OaeError('unreadable app header');
   }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new OaeError('unreadable app header');
+  if (!isRecord(parsed)) throw new OaeError('unreadable app header');
   return parsed as AppHeader;
 }
 

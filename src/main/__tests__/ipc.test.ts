@@ -1,10 +1,9 @@
-import { ipcMain } from 'electron';
+import { ipcMain, type WebContents } from 'electron';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const persistDebugLog = vi.hoisted(() => vi.fn());
 vi.mock('../persistDebugLog', () => ({ persistDebugLog }));
 
-import type { WebContents } from 'electron';
 import { handle, handleResult, sendEvent, watchIpcPayloads } from '../ipc';
 
 type Registered = (event: unknown, ...args: unknown[]) => unknown;

@@ -34,7 +34,8 @@ function entry(overrides: Partial<HostChangeEntry> = {}): HostChangeEntry {
 }
 
 function view(overrides: Partial<HostAccessView> = {}): HostAccessView {
-  return { available: true, level: 'standard', unavailableReason: null, hidden: [], ...overrides };
+  const level = overrides.level ?? 'standard';
+  return { available: true, level, effective: level, fullDiskAccess: null, unavailableReason: null, hidden: [], ...overrides };
 }
 
 let hostBridge: Record<string, ReturnType<typeof vi.fn>>;

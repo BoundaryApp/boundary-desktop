@@ -1,17 +1,17 @@
 import type { VikunjaInstance, VikunjaStoreView } from './types/addons';
+import type { HostNoun } from './hostRunLabel';
 import { ADDON_SLUG } from './utils/slug';
 
 // Rules for a Todo lists list store (a Vikunja instance, CR 0051 R1) that main and the connect
 // sheet share, so the sheet refuses what main would.
 
-const MAIN_SLUG_REFUSED = 'main is this Mac’s server. Pick another name.';
 const BAD_SLUG = 'Start the name with a letter, and use up to 31 lowercase letters, numbers and dashes.';
 const BAD_URL = 'Enter the Vikunja address, starting with http:// or https://.';
 const URL_CREDENTIALS = 'Leave the user name and password out of the address. The token signs in.';
 
 /** The person-facing line for a slug that can't name a list store, or null. */
-export function vikunjaSlugProblem(slug: string): string | null {
-  if (slug === 'main') return MAIN_SLUG_REFUSED;
+export function vikunjaSlugProblem(slug: string, host: HostNoun = 'this Mac'): string | null {
+  if (slug === 'main') return `main is ${host}’s server. Pick another name.`;
   return ADDON_SLUG.test(slug) ? null : BAD_SLUG;
 }
 
