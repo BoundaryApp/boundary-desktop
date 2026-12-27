@@ -61,7 +61,7 @@ const NoReplyLine: React.FC<{
   speakerName: string;
   onRetry?: () => void;
 }> = ({ noReply, speakerName, onRetry }) => (
-  <p className="wb-turn-note" role="status">
+  <p className="wb-turn-note" role="status" data-reason={noReply.reason}>
     <i className="wb-ending-mark" aria-hidden="true" />
     {noReply.reason === 'unreachable' && noReply.error ? (
       <span>{noReply.error}</span>

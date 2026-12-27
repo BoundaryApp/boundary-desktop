@@ -3,7 +3,14 @@ import { removalStepIds } from '../../../shared/types/addons';
 import { EMAIL_ENTRY } from './addonCatalog';
 import { StepFailed } from './addonRunState';
 import { readEmailFlags, type EmailService } from './emailAddon';
-import { SCRIPT_STEP_OF, createScriptAddonOps, type ScriptAddonDeps, type ScriptAddonRuns } from './scriptAddonInstaller';
+import {
+  SCRIPT_STEP_OF,
+  createScriptAddonOps,
+  scriptAddonInstallerOf,
+  type ScriptAddonDeps,
+  type ScriptAddonOps,
+  type ScriptAddonRuns,
+} from './scriptAddonInstaller';
 import { stackFilesAt } from '../stackHost/activeStack';
 
 // Get, Turn off, Turn on and Remove and delete data for email (stack v0.3.13), through
@@ -25,49 +32,39 @@ export interface EmailInstaller extends ScriptAddonRuns {
 }
 
 export function createEmailInstaller(deps: EmailInstallerDeps): EmailInstaller {
-  const ops = createScriptAddonOps({
+  const { service } = deps;
+  // The closures reach `ops`, which is assigned before any run can call them.
+  const ops: ScriptAddonOps = createScriptAddonOps({
     id: 'email',
     name: EMAIL_ENTRY.name,
     stepOf: SCRIPT_STEP_OF,
     deps,
     failureText: (outcome) =>
       outcome.kind === 'error' && outcome.error === 'missing_settings' ? missingSettingsMessage(outcome.message) : null,
+    installWork: async (signal) => {
+      const outcome = await service.enable({ onLine: ops.onLine });
+      if (outcome.kind === 'error' && outcome.error === 'missing_settings') {
+        throw new StepFailed('start', missingSettingsMessage(outcome.message), outcome.logTail);
+      }
+      ops.check(outcome, 'start', signal);
+    },
+    removal: {
+      plan: async () => ({ steps: removalStepIds('email', {}), facts: {} }),
+      step: async (step) => {
+        if (step === 'stop') {
+          if ((await readEmailFlags(stackFilesAt(deps.paths().root))).enabled) await ops.disable('stop');
+        } else if (step === 'delete-data') {
+          ops.check(await deps.run('addon.sh', ['remove', 'email', '--delete-data', '--json'], { timeoutMs: 600_000 }), 'delete-data');
+        }
+      },
+    },
   });
-  const { state, check, disable, onLine } = ops;
-  const { setStep, markDone } = state;
-  const { service } = deps;
-
-  async function runRemoval(): Promise<void> {
-    setStep('stop', { status: 'running' });
-    if ((await readEmailFlags(stackFilesAt(deps.paths().root))).enabled) await disable('stop');
-    setStep('stop', { status: 'done' });
-    setStep('delete-data', { status: 'running' });
-    check(await deps.run('addon.sh', ['remove', 'email', '--delete-data', '--json'], { timeoutMs: 600_000 }), 'delete-data');
-    setStep('delete-data', { status: 'done' });
-  }
 
   return {
+    ...scriptAddonInstallerOf(ops),
     install: (account) => {
       if (!isEmailSlug(account)) return Promise.reject(new Error('Save an account before turning email on.'));
-      return ops.installRun(async (signal) => {
-        setStep('start', { status: 'running' });
-        const outcome = await service.enable({ onLine });
-        if (outcome.kind === 'error' && outcome.error === 'missing_settings') {
-          throw new StepFailed('start', missingSettingsMessage(outcome.message), outcome.logTail);
-        }
-        check(outcome, 'start', signal);
-        markDone(['start', 'setup']);
-      });
+      return ops.installRun();
     },
-
-    cancel: ops.cancel,
-    undo: ops.undo,
-    start: ops.start,
-    turnOff: ops.turnOff,
-
-    remove: () => ops.removeRun(async () => ({ steps: removalStepIds('email', {}), work: runRemoval })),
-
-    snapshot: ops.snapshot,
-    onChange: ops.onChange,
   };
 }

@@ -22,6 +22,7 @@ import {
   WhatItRuns,
 } from './AddonDetailParts';
 import { hostOf } from '../../../shared/utils/endpointUrl';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { callIpc, useAddonActions, useRefreshOnOpen } from './addonPageActions';
 import { Panel } from './AddonPanel';
 import { StoppedAddonCallout } from './AddonStoppedAlert';
@@ -38,12 +39,13 @@ import {
 import { startAddonInstall, useAddonInstall, useAddonListing } from './useAddons';
 import { AddonFromYourCircles, SharedWithCircles, shareWordsOf, type ShareWords } from './SharedServices';
 import { serviceIdOf } from '@boundary/circles/shared';
+import { THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
 
 // Actual Budget's page (spec decisions 18–24): one row per connected budget under the name agents
 // use, Get for this Mac's server and Connect a budget for one the person already runs. Rows come
 // from the stack's index; their sign-in state from `budget.sh status`, run when this page opens.
 
-const PASSWORD_COPIED = 'Server password copied. Boundary clears it from the clipboard in 60 seconds.';
+const PASSWORD_COPIED = `Server password copied. ${APP_NAME} clears it from the clipboard in 60 seconds.`;
 
 const BudgetRow: React.FC<{
   budget: ActualBudget;
@@ -61,7 +63,7 @@ const BudgetRow: React.FC<{
     <li className="flex flex-col gap-2 border-t border-line py-3 first:border-t-0" aria-label={budgetName(budget)}>
       <div className="flex flex-wrap items-center gap-2">
         <code className="font-mono text-xs text-fg">{budgetName(budget)}</code>
-        <span className="text-xs text-fg-faint">{budget.local ? 'This Mac' : hostOf(budget.server)}</span>
+        <span className="text-xs text-fg-faint">{budget.local ? THIS_HOST_TITLE : hostOf(budget.server)}</span>
         {budget.state === 'ok' ? (
           <Pill variant="ok" dot>
             Signed in
@@ -246,7 +248,7 @@ export const ActualDetail: React.FC<{
           {serverOn && listing.stopped && !running ? <StoppedAddonCallout listing={listing} /> : null}
           {serverOn && !running && overview && local.length === 0 ? (
             <Callout className="flex flex-col gap-2">
-              <p>This Mac’s server has a budget that isn’t connected yet.</p>
+              <p>{THIS_HOST_TITLE}’s server has a budget that isn’t connected yet.</p>
               <div>
                 <Button type="button" size="sm" onClick={() => setPreset({ server: 'local' })}>
                   Connect one
@@ -297,25 +299,25 @@ export const ActualDetail: React.FC<{
           {serverSetUp ? (
             <AddonSwitchPanel
               listing={listing}
-              title="This Mac’s server"
+              title={`${THIS_HOST_TITLE}’s server`}
               lead={
                 serverOn
-                  ? 'Turning it off stops the server. Its budgets stay on this Mac and come back when you turn it on. Budgets on other servers stay connected.'
-                  : 'Off. Its budgets are still on this Mac.'
+                  ? `Turning it off stops the server. Its budgets stay on ${THIS_HOST} and come back when you turn it on. Budgets on other servers stay connected.`
+                  : `Off. Its budgets are still on ${THIS_HOST}.`
               }
               locked={busy || running}
               canTurnOn={canGet}
               offOpen={dialog?.kind === 'off'}
               busy={busy}
               offTitleId="actual-off-title"
-              offTitle="Turn off this Mac’s Actual server?"
+              offTitle={`Turn off ${THIS_HOST}’s Actual server?`}
               offText={`The server stops. ${
                 !local.length
                   ? ''
                   : remote.length
                     ? `Agents still see ${local.map(budgetName).join(', ')}, but its tools fail until you turn the server on again. `
                     : `${local.map(budgetName).join(', ')} can’t be used until you turn it on again. `
-              }${remote.length ? `${remote.map(budgetName).join(', ')} stays connected. ` : ''}Its budgets stay on this Mac.`}
+              }${remote.length ? `${remote.map(budgetName).join(', ')} stays connected. ` : ''}Its budgets stay on ${THIS_HOST}.`}
               onDialog={(kind) => setDialog(kind && { kind })}
               onTurnOff={() => void turnOff()}
               onTurnOn={get}
@@ -351,9 +353,9 @@ export const ActualDetail: React.FC<{
           {serverSetUp || !remote.length ? (
             <WhatItRuns listing={listing} />
           ) : (
-            <Panel title="On this Mac">
+            <Panel title={`On ${THIS_HOST}`}>
               <p className="text-xs leading-relaxed text-fg-muted">
-                For a budget on another server, this Mac runs only the two containers that give agents its tools.
+                For a budget on another server, {THIS_HOST} runs only the two containers that give agents its tools.
               </p>
             </Panel>
           )}
@@ -380,12 +382,12 @@ export const ActualDetail: React.FC<{
         <RemoveDataSheet
           id="actual"
           installed={listing.installed}
-          title="Remove this Mac’s Actual server and delete its budgets?"
+          title={`Remove ${THIS_HOST}’s Actual server and delete its budgets?`}
           images={{ downloadBytes: entry.downloadBytes, again: 'Getting it again' }}
           onClose={() => setDialog(null)}
           onStarted={onInstallStarted}
         >
-          {`This Mac’s budgets have no other copy. Removing deletes the server’s data folder, its password and every budget on it. It can’t be undone.${
+          {`${THIS_HOST_TITLE}’s budgets have no other copy. Removing deletes the server’s data folder, its password and every budget on it. It can’t be undone.${
             remote.length ? ` ${remote.map(budgetName).join(', ')} stays connected.` : ''
           }`}
         </RemoveDataSheet>

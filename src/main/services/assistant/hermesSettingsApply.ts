@@ -40,7 +40,7 @@ import { agentMcpEnvPlan, defaultMcpServerEntries, staleAgentMcpEntries } from '
 import { readHermesProfileConfig, type DesiredHermesProfile } from './hermesConfigApply';
 import { runOwedCronFence } from './hermesCronFence';
 import { getMacCalendarAccount } from './calendar/calendarStore';
-import { MAC_CALENDAR_SERVER, macCalendarUrlSets } from './calendar/calendarModel';
+import { calendarReadToolsEntries, MAC_CALENDAR_SERVER, MCP_READ_TOOLS_OVERLAY, macCalendarUrlSets } from './calendar/calendarModel';
 import { rewriteLlmUrlForContainer } from './rewriteLlmUrlForContainer';
 import {
   planAppInferenceChain,
@@ -70,24 +70,26 @@ import { wakeHermesBridgeServer } from '../hostBridge/hermesWake';
 import { resolveApiServerKey, resolveHermesStackEndpoints } from './hermes/hermesEndpoints';
 import {
   HERMES_BRIDGE_SERVER_KEY,
+  HERMES_PINNED_TOOLS_KEY,
+  HERMES_SAVE_TOOL_NAME,
   hostBridgeCdpUrl,
   profileGetsBoundaryBrowser,
   hostBridgeHermesConfigSets,
   writeHostBridgeTokensToProfiles,
 } from '../hostBridge/hermesProvision';
 import {
-  hermesProfileEnvRel,
+  readHermesProfileEnv,
   removeEnvValuesFromProfiles,
   writeEnvValuesToProfiles,
 } from './hermes/hermesProfilePaths';
 import { errorText, errorName } from '../../../shared/utils/errorText';
 import {
+  currentOrSeededServices,
   emitProgress,
   emitStage,
   errorSnapshot,
   getAssistantStackLifecycle,
   readySnapshot,
-  seedServiceProgress,
   setLifecycle,
 } from './stackLifecycle';
 import { isAssistantStackReady, runBoundaryCompose, waitUntilAssistantHealthy } from './stackCompose';
@@ -167,7 +169,7 @@ export async function copyAgentMcpEnv(
   if (agents.length === 0) return { changed: false };
   try {
     const defaultConfig = await readHermesProfileConfig(files, '');
-    const defaultEnv = await readStackEnv(files, 'data', hermesProfileEnvRel(''));
+    const defaultEnv = await readHermesProfileEnv(files, '');
     const configs = agentConfigs ?? (await readAgentConfigs(files, agents));
     let changed = false;
     const names = new Set<string>();
@@ -241,6 +243,9 @@ function allHermesProfiles(): string[] {
  * - The host bridge entry: every profile. Boundary's browser: every profile but `api-server`.
  * - The `calendar-mac` entry's url, so it follows the bridge to a new port: the profiles in
  *   `macCalendarProfiles`, whose agents have access to the Mac's calendars and so have the entry.
+ * - `read_tools` on each `calendar-<slug>` entry the default profile or an agent's profile already
+ *   has, when `mcpReadTools` says the stack honours the key (CR 0059 R1), so calendars connected
+ *   before Boundary wrote it stop asking before reads.
  */
 export function desiredHermesConfig(input: {
   profiles: readonly string[];
@@ -259,6 +264,8 @@ export function desiredHermesConfig(input: {
   macCalendarProfiles?: ReadonlySet<string>;
   /** The agents' configs, to find the copied entries the default profile no longer has. */
   agentConfigs?: AgentConfigs;
+  /** The stack has the `read_tools` overlay (v0.3.24). */
+  mcpReadTools?: boolean;
 }): DesiredHermesProfile[] {
   const mcpEntries = defaultMcpServerEntries(input.defaultConfig);
   return input.profiles.map((profile) => {
@@ -297,7 +304,9 @@ export function desiredHermesConfig(input: {
       set.push(...hostBridgeHermesConfigSets(input.bridge.mcpPort));
       if (input.macCalendarProfiles?.has(profile)) set.push(...macCalendarUrlSets(input.bridge.mcpPort));
     }
-    const entries = agent ? [...mcpEntries] : [];
+    const entries: Array<[string, unknown]> = agent ? [...mcpEntries] : [];
+    const ownConfig = profile === '' ? input.defaultConfig : agent ? input.agentConfigs?.[profile] : undefined;
+    if (input.mcpReadTools && ownConfig) entries.push(...calendarReadToolsEntries(ownConfig.mcp_servers));
     const removeEntries = agent ? staleAgentMcpEntries(input.agentConfigs?.[profile], input.defaultConfig) : [];
     if (input.modelId && (input.routed || input.routerEntryProfiles?.has(profile))) {
       entries.push([
@@ -317,13 +326,16 @@ export function desiredHermesConfig(input: {
       ...(removeEntries.length ? { removeEntries } : {}),
       // The stack's bootstrap gives the default profile its skills folder; Boundary's own agent
       // profiles need it for write-in-voice (ADR 0056 §9). The default profile and the agents pin
-      // the app's rules skill (ADR 0075). Both keys checked with _validate_config_key.
+      // the app's rules skill (ADR 0075). Both keys checked with _validate_config_key. The pinned
+      // tools key is the stack's, and Hermes's validator doesn't know it.
       ...(agent || profile === ''
         ? {
             listIncludes: [
               ...(agent ? ([['skills.external_dirs', '/opt/skills']] as Array<[string, string]>) : []),
               ['skills.external_dirs', APP_RULES_SKILL_DIR],
               ['skills.auto_load', APP_RULES_SKILL_NAME],
+              // Listed directly, beside Hermes's own `write_file`; the skill says which to use.
+              [HERMES_PINNED_TOOLS_KEY, HERMES_SAVE_TOOL_NAME],
             ] as Array<[string, string]>,
           }
         : {}),
@@ -455,7 +467,7 @@ async function applyLlmConnectionOnce(
     report(
       readySnapshot(
         local ? 'Local stack ready (LLM env files updated when present).' : 'Assistant stack is ready.',
-        getAssistantStackLifecycle().services.length ? getAssistantStackLifecycle().services : await seedServiceProgress()
+        await currentOrSeededServices()
       )
     );
   let apiKey: string | undefined;
@@ -669,6 +681,7 @@ async function writeSettingsForModel(options: {
       routerEntryProfiles,
       macCalendarProfiles: macCalendarProfiles(),
       agentConfigs,
+      mcpReadTools: await files.exists('stack', MCP_READ_TOOLS_OVERLAY).catch(() => false),
     }),
     { required: options.local ? [] : HERMES_CONFIG_PROFILES }
   );

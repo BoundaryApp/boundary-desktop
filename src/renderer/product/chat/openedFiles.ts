@@ -1,4 +1,5 @@
 import { createStoredValue } from '../../lib/valueStore';
+import { isRecord } from '../../../shared/utils/isRecord';
 
 // The Project tab's "You opened" group (ADR 0078 §3): files the user previewed, opened or added
 // to a message from the panel, per project, and the view the user picked there. Only the renderer
@@ -25,7 +26,7 @@ function isOpenedFile(value: unknown): value is OpenedFile {
 }
 
 function isOpenedByProject(value: unknown): value is OpenedByProject {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!isRecord(value)) return false;
   return Object.values(value).every((rows) => Array.isArray(rows) && rows.every(isOpenedFile));
 }
 
@@ -59,10 +60,8 @@ const viewChoices = createStoredValue<Record<string, FilesView>>(
   VIEWS_STORAGE_KEY,
   {},
   (value): value is Record<string, FilesView> =>
-    Boolean(value) &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    Object.values(value as object).every((view) => view === 'recent' || view === 'all')
+    isRecord(value) &&
+    Object.values(value).every((view) => view === 'recent' || view === 'all')
 );
 
 /** The view the user picked for the project's Files (ADR 0078 §2), or null while they haven't. */

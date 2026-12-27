@@ -80,9 +80,9 @@ import { persistDebugLog } from '../../persistDebugLog';
 import { ComposeTimeline, composeServiceFor, composeTimeoutMessage } from './composeTimeline';
 import type { StartKind } from '../../../shared/startupTiming';
 import { activeAssistantStackIdentity } from './assistantStackIdentity';
-import { codingStackEnv } from './coding/codingMounts';
+import { folderStackEnv } from './coding/codingMounts';
 import { hermesProjectsOverlayExists, resolveHermesProjectsOverlayPath } from './hermes/hermesProjectsOverlay';
-import { buildEngineOverlayYaml, ENGINE_OVERLAY_FILENAME } from './engineOverlay';
+import { buildEngineOverlayYaml, composeIncludePaths, ENGINE_OVERLAY_FILENAME } from './engineOverlay';
 import { type RuntimeKind } from '../containerRuntime/types';
 import { errorText } from '../../../shared/utils/errorText';
 import {
@@ -200,7 +200,8 @@ function buildComposeFileArgs(overlayPath: string, engineOverlayPath: string | n
 
 /**
  * Writes the engine overlay for `kind` and returns its path, or removes a stale one and returns
- * null when `kind` needs none (engineOverlay.ts, change request 0041). Runs before every compose
+ * null when `kind` needs none (engineOverlay.ts, change request 0041). Reads the stack's
+ * `docker-compose.yml` and every file its `include:` list names. Runs before every compose
  * call, so a switch between Docker and Podman, or a pinned stack that no longer needs it, takes
  * effect at the next call.
  */
@@ -209,13 +210,17 @@ export function syncEngineOverlay(
   root: string,
   overlayPath = path.join(resolveAssistantStackHome(), ENGINE_OVERLAY_FILENAME)
 ): string | null {
-  let composeText = '';
-  try {
-    composeText = fs.readFileSync(path.join(root, BOUNDARY_ASSISTANT_BASE_COMPOSE_FILE), 'utf8');
-  } catch {
-    // No compose file: compose itself reports that.
-  }
-  const yaml = buildEngineOverlayYaml(kind, composeText);
+  const read = (relPath: string): string | null => {
+    try {
+      return fs.readFileSync(path.join(root, relPath), 'utf8');
+    } catch {
+      // No compose file: compose itself reports that.
+      return null;
+    }
+  };
+  const base = read(BOUNDARY_ASSISTANT_BASE_COMPOSE_FILE) ?? '';
+  const included = composeIncludePaths(base).map(read);
+  const yaml = buildEngineOverlayYaml(kind, [base, ...included.filter((text): text is string => text !== null)]);
   if (!yaml) {
     fs.rmSync(overlayPath, { force: true });
     return null;
@@ -441,7 +446,8 @@ export async function buildBoundaryComposeContext(options: {
       OPENCODE_WORKSPACE_HOST: workspaceRoot,
       // Coding folders (ADR 0028 §4, change request 0003): opencode-mcp's allowlist, Hermes's
       // write-safe root, "the app will ask" for coding and context roots, and project aliases.
-      ...codingStackEnv(),
+      // Folder projects (ADR 0080): write-safe roots that aren't coding roots.
+      ...(await folderStackEnv()),
       COMPOSE_PROFILES: await boundaryComposeProfilesCsv(),
       // The Hermes bootstraps register the shared database's SQL MCP. setup.sh --db writes
       // this into .env, but an install already on the pinned tag doesn't re-run setup.

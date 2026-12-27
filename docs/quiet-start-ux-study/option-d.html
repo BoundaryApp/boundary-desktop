@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quiet start: option D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: shipped product, quiet, the app's own chrome.
+   IDEA: the first screen is a chat; projects, channels and agents appear when the user goes looking or makes one.
+   COLOUR and TYPE: Boundary tokens (ADR 0014 contrast), IBM Plex Sans/Mono.
+   LAYOUT: tour strip on top, window below, notes under it. */
+:root{color-scheme:dark;
+--bg:#0d0d0f;--rail:#111113;--panel:#161618;--hover:#1d1d22;--line:#2a2a30;--text:#f5f5f7;--muted:#c4c4cc;--faint:#9e9ea8;
+--accent:#8b87f8;--accent-dim:#26244a;--ok:#86c089;--warn:#e0b36a;--warn-dim:#2a2214;
+--shadow:0 12px 40px rgba(0,0,0,.5);
+--ui:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+:root[data-theme=light]{color-scheme:light;
+--bg:#f3f1ea;--rail:#fffcf6;--panel:#fffcf6;--hover:#ece8dc;--line:#e3dfd3;--text:#1c1b17;--muted:#5c594f;--faint:#7a766c;
+--accent:#4b47c9;--accent-dim:#e6e4f7;--ok:#3d6b40;--warn:#8a5a1a;--warn-dim:#f5ecdc;--shadow:0 12px 40px rgba(28,27,23,.18)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:13px/1.45 var(--ui);-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:left}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:4px}
+.mono{font-family:var(--mono);font-size:11.5px}
+[hidden]{display:none!important}
+
+/* Tour strip */
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:14px max(2vw,16px) 10px}
+.bar h1{font-size:15px;font-weight:600;margin:0 8px 0 0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;padding:2px;background:var(--rail)}
+.seg button{padding:5px 10px;border-radius:5px;color:var(--muted);white-space:nowrap}
+.seg button.on{background:var(--hover);color:var(--text)}
+.tour{display:flex;align-items:center;gap:10px;padding:0 max(2vw,16px) 12px;flex-wrap:wrap}
+.steps{display:flex;gap:4px}
+.steps button{width:28px;height:28px;border-radius:50%;border:1px solid var(--line);color:var(--muted);font-weight:500;text-align:center}
+.steps button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.cap{flex:1 1 320px;color:var(--muted);min-height:20px}
+.cap b{color:var(--text);font-weight:600}
+.spacer{flex:1}
+
+/* Window */
+.win{margin:0 max(2vw,16px);border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:var(--shadow);display:grid;grid-template-columns:52px auto minmax(0,1fr);height:min(720px,calc(100vh - 130px));min-height:560px;position:relative}
+.icons{background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0}
+.lights{display:flex;gap:4px;margin-bottom:14px}.lights i{width:8px;height:8px;border-radius:50%;background:var(--line)}
+.ib{width:32px;height:32px;border-radius:7px;display:grid;place-items:center;color:var(--faint)}
+.ib.on{background:var(--hover);color:var(--text)}
+.ib svg{width:17px;height:17px}
+.icons .grow{flex:1}
+
+/* Chat rail */
+.rail{width:236px;background:var(--rail);border-right:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;transition:width .18s}
+.rail.tucked{width:0;border-right:0}
+.rail .in{flex:1;overflow:auto;padding:10px 8px 8px}
+.rail .foot{border-top:1px solid var(--line);padding:6px 8px;display:flex;gap:4px;align-items:center;position:relative}
+.row{display:flex;align-items:center;gap:8px;width:100%;padding:5px 8px;border-radius:6px;color:var(--muted);white-space:nowrap;min-height:28px}
+.row:hover{background:var(--hover);color:var(--text)}
+.row.on{background:var(--hover);color:var(--text)}
+.row .t{flex:1;overflow:hidden;text-overflow:ellipsis}
+.row .k{color:var(--faint);font-size:11px}
+.row .n{font-size:11px;background:var(--accent);color:#fff;border-radius:9px;padding:0 6px;font-weight:500}
+.row .hint{color:var(--faint);font-size:11.5px}
+.row.sub{padding-left:26px}
+.row.pri{color:var(--text);font-weight:500}
+.sect{display:flex;align-items:center;gap:6px;padding:14px 8px 4px;color:var(--faint);font-size:11.5px;font-weight:500}
+.sect .t{flex:1}
+.sect .add{width:20px;height:20px;border-radius:4px;display:grid;place-items:center;color:var(--faint)}
+.sect .add:hover{background:var(--hover);color:var(--text)}
+.chev{display:inline-block;width:10px;color:var(--faint);font-size:10px}
+.empty{color:var(--faint);font-size:12px;padding:4px 8px 6px}
+.empty button{color:var(--accent)}
+.box{border:1px dashed var(--line);border-radius:8px;padding:10px;color:var(--muted);font-size:12px;margin:2px 0 6px}
+.box .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}
+.mini{white-space:nowrap;height:24px;padding:0 9px;border-radius:5px;border:1px solid var(--line);background:var(--panel);font-size:12px;color:var(--text)}
+.mini.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.link{color:var(--accent);font-size:12px}
+.mk{width:16px;height:16px;flex:none;display:grid;place-items:center;font-size:11px;font-weight:600}
+.mk.chat{color:var(--accent)}
+.mk.chan{color:var(--faint);font-family:var(--mono)}
+.mk.av{border-radius:50%;background:var(--hover);color:var(--muted);font-size:9px;border:1px solid var(--line)}
+.mk.face{color:var(--accent)}
+.mk.dir{color:var(--faint)}
+.dm{display:flex;flex-direction:column;line-height:1.2;overflow:hidden}
+.dm small{color:var(--faint);font-size:11px}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.tabs{display:flex;gap:2px;background:var(--hover);border-radius:7px;padding:2px;margin:0 0 8px}
+.tabs button{flex:1;text-align:center;padding:4px 0;border-radius:5px;color:var(--muted);font-size:12px}
+.tabs button.on{background:var(--panel);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.back{color:var(--faint);font-size:12px;padding:2px 8px 6px;display:block}
+.phead{padding:2px 8px 8px;font-weight:600;font-size:14px;display:flex;gap:8px;align-items:center}
+.phead small{display:block;font-weight:400;color:var(--faint);font-size:11.5px}
+
+/* Main */
+.main{display:flex;flex-direction:column;min-height:0;position:relative}
+.top{height:44px;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--line)}
+.top.clear{border-bottom-color:transparent}
+.top .title{font-weight:500}
+.crumb{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:12px;border:1px solid var(--line);color:var(--muted);font-size:12px}
+.crumb:hover{background:var(--hover);color:var(--text)}
+.tog{width:28px;height:28px;border-radius:6px;display:grid;place-items:center;color:var(--faint)}
+.tog:hover{background:var(--hover);color:var(--text)}
+.thread{flex:1;overflow:auto;padding:24px 0}
+.col{max-width:640px;margin:0 auto;padding:0 24px}
+.me{margin:0 0 18px auto;max-width:78%;background:var(--hover);border-radius:12px;padding:9px 12px;width:fit-content}
+.bot{margin:0 0 18px;color:var(--text)}
+.bot .who{display:flex;gap:6px;align-items:center;color:var(--faint);font-size:12px;margin-bottom:4px}
+.bot p{margin:0 0 8px;color:var(--muted)}
+.composer{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:10px 12px 8px}
+.composer .ph{color:var(--faint);min-height:22px;padding:2px 2px 10px}
+.composer .ph.typed{color:var(--text)}
+.composer .bar2{display:flex;align-items:center;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:12px;border:1px solid var(--line);color:var(--muted);font-size:12px;white-space:nowrap}
+.chip:hover{background:var(--hover);color:var(--text)}
+.send{width:28px;height:28px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;margin-left:auto}
+.dock{padding:10px 0 16px}
+.welcome{flex:1;display:flex;flex-direction:column;justify-content:center;padding-bottom:8vh}
+.welcome h2{font-size:24px;font-weight:500;margin:0 0 18px;text-align:center;letter-spacing:-.01em}
+.welcome h2 .mk{display:inline-grid;width:26px;height:26px;font-size:20px;vertical-align:-4px;margin-right:6px}
+.starts{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+.starts .chip{height:28px;padding:0 12px;border-radius:14px}
+
+/* Menus and overlays */
+.menu{position:absolute;z-index:20;background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:var(--shadow);padding:5px;width:280px}
+.menu .mi{display:flex;gap:10px;align-items:flex-start;width:100%;padding:7px 9px;border-radius:6px}
+.menu .mi:hover{background:var(--hover)}
+.menu .mi b{font-weight:500;display:block}
+.menu .mi small{color:var(--faint);font-size:11.5px;display:block}
+.menu .mi .k{margin-left:auto;color:var(--faint);font-size:11px}
+.menu .sep{border-top:1px solid var(--line);margin:5px 0}
+.menu .lab{color:var(--faint);font-size:11px;padding:6px 9px 3px}
+.menu .note{color:var(--faint);font-size:11.5px;padding:6px 9px}
+.peek{position:absolute;top:0;bottom:0;left:52px;z-index:15;box-shadow:var(--shadow)}
+.edge{position:absolute;top:0;bottom:0;left:52px;width:8px;z-index:5}
+.pal{position:absolute;left:50%;top:70px;transform:translateX(-50%);width:440px;z-index:25}
+.pal input{width:100%;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 11px;outline:none}
+
+/* The element the tour wants clicked next */
+.go{position:relative}
+.go::after{content:"";position:absolute;inset:-3px;border-radius:9px;border:2px solid var(--accent);animation:pulse 1.6s ease-in-out infinite;pointer-events:none}
+@keyframes pulse{0%,100%{opacity:.25}50%{opacity:1}}
+.hide-hints .go::after{display:none}
+
+.ph2{display:flex;gap:4px;align-items:center}
+.grp{color:var(--faint);font-size:11px;font-weight:500;padding:10px 8px 3px;text-transform:uppercase;letter-spacing:.04em}
+.tdot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);vertical-align:2px}
+.tip{position:absolute;z-index:30;width:210px;background:var(--accent);color:#fff;border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:var(--shadow)}
+.tip::before{content:"";position:absolute;top:14px;left:-5px;width:10px;height:10px;background:var(--accent);transform:rotate(45deg)}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.lcard{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:12px 12px 10px}
+.lcard h4{margin:0;font-size:13.5px;font-weight:600}
+.lcard p{margin:2px 0 8px;color:var(--faint);font-size:12px}
+.litem{display:flex;align-items:center;gap:8px;padding:5px 2px;border-top:1px solid var(--line)}
+.litem .dm{flex:1}
+.lcard .link{display:block;margin-top:8px}
+.rail{position:relative}
+.peek>.rail{height:100%}
+.rail .menu{width:220px}
+/* Notes */
+.notes{max-width:900px;margin:22px auto 60px;padding:0 max(2vw,16px);color:var(--muted)}
+.notes h3{color:var(--text);font-size:14px;margin:22px 0 6px}
+.notes p{margin:0 0 10px}
+.notes ul{margin:0 0 10px;padding-left:20px}.notes li{margin:0 0 6px}
+.notes table{border-collapse:collapse;width:100%;font-size:12.5px;margin:6px 0 10px}
+.notes td,.notes th{border-top:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}
+.notes th{color:var(--faint);font-weight:500}
+.rec{display:inline-block;font-size:11px;color:var(--ok);border:1px solid var(--ok);border-radius:9px;padding:0 6px;margin-left:6px}
+
+/* Option D panel */
+.pnl{display:flex;flex-direction:column;width:248px}
+.pnl.tucked{width:0}
+.hd{height:40px;flex:none;display:flex;align-items:flex-end;gap:2px;padding:0 6px 0 10px;border-bottom:1px solid var(--line)}
+.tb{display:flex;gap:14px;flex:1;align-self:stretch;align-items:flex-end}
+.tb button{padding:0 1px 9px;color:var(--faint);border-bottom:2px solid transparent;margin-bottom:-1px;font-weight:500;white-space:nowrap}
+.tb button.on{color:var(--text);border-bottom-color:var(--accent)}
+.tb button.solo{border-bottom-color:transparent}
+.tb .c{font-size:10.5px;background:var(--accent);color:#fff;border-radius:8px;padding:0 5px;margin-left:3px;vertical-align:1px}
+.tb button.new{animation:slidein .5s ease-out}
+@keyframes slidein{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+.hd .tog{margin-bottom:6px}
+.mid{flex:1;overflow:auto;padding:6px 8px}
+.dockp{flex:none;max-height:48%;display:flex;flex-direction:column;border-top:1px solid var(--line);background:var(--rail)}
+.dockp.new{animation:dockin .45s ease-out}
+@keyframes dockin{from{opacity:0}to{opacity:1}}
+.dh{display:flex;align-items:center;gap:6px;padding:7px 10px 5px 8px;color:var(--faint);font-size:11.5px;font-weight:500}
+.dh .t{flex:1}
+.dh button.lbl{display:flex;gap:4px;align-items:center;color:var(--faint);font-weight:500}
+.dl{overflow:auto;padding:0 8px 8px}
+.tw{width:16px;height:16px;display:grid;place-items:center;color:var(--faint);font-size:9px;border-radius:4px;flex:none}
+.tw:hover{background:var(--hover);color:var(--text)}
+.tw.none{visibility:hidden}
+.kids{position:relative;margin-left:15px;padding-left:9px;border-left:1px solid var(--line)}
+.kids .row{padding-left:6px;min-height:26px;font-size:12.5px}
+.cnt{color:var(--faint);font-size:11px}
+.pnl .row .dm{flex:1}
+.need{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
+.dm small.ask{color:var(--accent)}
+.mid .empty{padding:6px 8px}
+.rule{color:var(--faint);font-size:11px;padding:8px 8px 2px}
+.peek .pnl{height:100%}
+.tip.r::before{left:-5px;top:14px}
+</style>
+</head>
+<body>
+<div class="bar">
+  <h1>Option D · Tucked panel, tabs when needed</h1>
+  <span class="spacer"></span>
+  <div class="seg" id="hints"><button data-h="on" class="on">Hints</button><button data-h="off">No hints</button></div>
+  <div class="seg" id="theme"><button data-t="dark" class="on">Dark</button><button data-t="light">Light</button></div>
+</div>
+<div class="tour"><div class="steps" id="steps"></div><div class="cap" id="cap"></div></div>
+<div class="win" id="win"></div>
+
+<div class="notes">
+  <h3>Layout rules that keep the panel still</h3>
+  <ul>
+    <li><b>The tab row is always there.</b> It is the panel's header from the first launch, with Chats as its only tab. Projects and Agents slide into that row sideways when they arrive, so nothing below them moves.</li>
+    <li><b>Channels are docked at the bottom.</b> The dock appears with the first channel and grows upwards to about half the panel, then scrolls on its own. Chats added above never push it, and channels added to it never push the chats. Its heading collapses it, and each channel's arrow collapses that channel; both are remembered.</li>
+    <li><b>Chats under a channel are indented</b> beneath it on a guide line. These are the side chats branched from the channel's messages (ADR 0023 §4). A collapsed channel shows how many it holds.</li>
+    <li><b>Nothing appears at the top of a list on its own.</b> Something waiting on the user marks the chat or channel it's in, with a dot and a line saying who asked, and adds a count to the tab. Today's Mentions and Tasks rows and the earlier Needs you group are gone from the Chats tab.</li>
+    <li><b>Rows don't reorder under the pointer.</b> While the pointer is over the panel, a chat that gets a new message keeps its place; the list re-sorts when the pointer leaves. A new chat is inserted at the top of the chats list, which is the one movement the user caused.</li>
+    <li><b>New is one button.</b> The <b>+</b> in the header opens Chat (⌘N), Channel, Project and Agent, each with a line on what it is. New chat is no longer the panel's heading, and search is left out of this round.</li>
+  </ul>
+  <h3>Still open</h3>
+  <p>Whether the dock shows every channel in the Chats and Agents tabs (as mocked) or only channels with no project. Whether a pinned panel should also remember its width. Where search goes when it comes back: a row under the tabs would push the lists, so a header button that opens ⌘K is the likelier choice.</p>
+  <p>The earlier options are in the <a href="prototype.html" style="color:var(--accent)">first prototype</a>.</p>
+</div>
+
+<script>
+const AGENT='Mira';
+const I={
+  chat:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5h12v8H9l-4 3v-3H4z"/></svg>',
+  inf:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="12" height="12" rx="2"/><path d="M8 8h4v4H8z"/></svg>',
+  svc:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="11" y="3" width="6" height="6" rx="1"/><rect x="3" y="11" width="6" height="6" rx="1"/><rect x="11" y="11" width="6" height="6" rx="1"/></svg>',
+  res:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 16V9M10 16V4M16 16v-5"/></svg>',
+  gear:'<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="2.5"/><path d="M10 3v2M10 15v2M3 10h2M15 10h2M5 5l1.4 1.4M13.6 13.6L15 15M5 15l1.4-1.4M13.6 6.4L15 5"/></svg>',
+  side:'<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M8 4v12"/></svg>',
+  up:'<svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 15V5M5 10l5-5 5 5"/></svg>',
+  pin:'<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M7 3h6l-1 5 3 3H5l3-3zM10 11v6"/></svg>',
+  plus:'<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 4v12M4 10h12"/></svg>',
+};
+const mk={
+  chat:'<span class="mk chat"><svg viewBox="0 0 16 16" width="14" height="14"><path fill="currentColor" d="M2 3h12v8H7l-3 3v-3H2z"/></svg></span>',
+  side:'<span class="mk" style="color:var(--faint)"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2 1.6"><path d="M2 3h12v8H7l-3 3v-3H2z"/></svg></span>',
+  face:'<span class="mk face"><svg viewBox="0 0 16 16" width="15" height="15"><circle cx="8" cy="8" r="7" fill="currentColor"/><circle cx="5.6" cy="7" r="1.1" fill="var(--rail)"/><circle cx="10.4" cy="7" r="1.1" fill="var(--rail)"/></svg></span>',
+  chan:'<span class="mk chan">#</span>',
+  dir:'<span class="mk dir"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4h4l1.5 1.5H14v7H2z"/></svg></span>',
+  av:(l)=>`<span class="mk av">${l}</span>`,
+};
+const g=(n)=>n==null?'':`data-go="${n}"`;
+const gc=(n)=>n==null?'':'go';
+
+/* Live state: which channels and the dock are open. Survives step changes. */
+const S={dock:true,open:{launch:true,research:false}};
+
+function icons(){return `<nav class="icons"><div class="lights"><i></i><i></i><i></i></div>
+<span class="ib on">${I.chat}</span><span class="ib">${I.inf}</span><span class="ib">${I.svc}</span><span class="ib">${I.res}</span><span class="grow"></span><span class="ib">${I.gear}</span></nav>`}
+
+/* Rows */
+const chatRow=(c,on)=>`<button class="row ${c.t===on?'on':''}">${c.side?mk.side:mk.chat}<span class="dm"><span>${c.t}</span>${c.ask?`<small class="ask">${c.ask}</small>`:c.sub?`<small>${c.sub}</small>`:''}</span>${c.ask?'<span class="need"></span>':''}</button>`;
+function chanBlock(ch,on,go){
+  const open=S.open[ch.slug]&&ch.kids.length;
+  const tw=ch.kids.length?`<span class="tw" data-tog="${ch.slug}" title="${open?'Collapse':'Expand'}">${open?'▾':'▸'}</span>`:`<span class="tw none">▸</span>`;
+  const head=`<div class="row ${on===ch.slug?'on':''} ${gc(go)}" ${g(go)} style="gap:4px;padding-left:2px">${tw}${mk.chan}<span class="dm"><span>${ch.slug}</span>${ch.ask?`<small class="ask">${ch.ask}</small>`:`<small>${ch.sub}</small>`}</span>${ch.ask?'<span class="need"></span>':''}${!open&&ch.kids.length?`<span class="cnt">${ch.kids.length}</span>`:''}</div>`;
+  return head+(open?`<div class="kids">${ch.kids.map(k=>chatRow({...k,side:1},on)).join('')}</div>`:'');
+}
+
+/* Data */
+const C={
+  launchDraft:{t:'Launch email draft'},laptops:{t:'Compare two laptops'},weekend:{t:'Weekend plan'},
+  receipts:{t:'Receipts for March'},packing:{t:'Trip packing list'},homepage:{t:'Homepage copy review'},
+};
+const FEW=[C.launchDraft,C.laptops,C.weekend];
+const WEEK=[C.packing,C.homepage,C.launchDraft,C.receipts,C.laptops,C.weekend];
+const CH={
+  launch0:{slug:'launch',sub:'Ada, Theo and Mira',kids:[]},
+  launch:{slug:'launch',sub:'Ada, Theo and Mira',kids:[{t:'Logo options'},{t:'Subject line ideas'},{t:'Send-time test'}]},
+  research:{slug:'research',sub:'Ada and Mira',kids:[{t:'Competitor pricing'},{t:'Survey summary'}]},
+};
+const launchAsk={...CH.launch,ask:'Ada asked you: which logo?'};
+const MONTH=[{...C.homepage,ask:'Theo is waiting for your approval'},C.packing,C.launchDraft,C.receipts,C.laptops,C.weekend];
+
+/* The panel */
+function panel(o){
+  const names={0:'Chats',1:'Projects',2:'Agents'};
+  const tabs=(o.tabs||[0]).map(i=>`<button class="${o.tab===i?'on':''} ${(o.tabs||[0]).length===1?'solo':''} ${o.fresh===i?'new':''} ${o.tabGo&&o.tabGo[i]!=null?'go':''}" ${o.tabGo?g(o.tabGo[i]):''}>${names[i]}${o.count&&o.count[i]?`<span class="c">${o.count[i]}</span>`:''}</button>`).join('');
+  const hd=`<div class="hd"><div class="tb">${tabs}</div>
+    <button class="tog ${gc(o.newGo)}" ${g(o.newGo)} title="New (⌘N for a chat)">${I.plus}</button>
+    <button class="tog ${gc(o.pinGo)}" ${g(o.pinGo)} title="${o.pinned?'Hide sidebar ⌘\\':'Keep sidebar open'}">${o.pinned?I.side:I.pin}</button></div>`;
+  const dock=o.chans?`<div class="dockp ${o.freshDock?'new':''}"><div class="dh"><button class="lbl" data-dock="1">${S.dock?'▾':'▸'} ${o.dockTitle||'Channels'}</button><span class="t"></span>${!S.dock?`<span class="cnt">${o.chans.length}</span>`:''}</div>${S.dock?`<div class="dl">${o.chans.map((c,i)=>chanBlock(c,o.on,o.chanGo&&o.chanGo[i])).join('')}</div>`:''}</div>`:'';
+  const inner=`${hd}<div class="mid">${o.body}</div>${dock}`;
+  if(o.pinned) return `<aside class="rail pnl">${inner}${o.menu||''}</aside>${o.tip||''}`;
+  return `<aside class="rail pnl tucked"></aside>`+(o.peek?`<div class="peek"><aside class="rail pnl">${inner}</aside></div>`:'');
+}
+const chats=(list,on)=>list.map(c=>chatRow(c,on)).join('');
+
+/* Main area */
+function composer(o={}){return `<div class="composer ${gc(o.go)}" ${g(o.go)}><div class="ph">${o.ph}</div><div class="bar2"><span class="chip">Auto ▾</span><span class="send">${I.up}</span></div></div>`}
+const tuckTop=(go)=>`<div class="top clear"><button class="tog ${gc(go)}" ${g(go)} title="Show sidebar ⌘\\">${I.side}</button></div>`;
+function welcome(o={}){return `<div class="main">${o.top||''}<div class="welcome"><div class="col">
+  <h2>${mk.face}Good morning. What are we working on?</h2>${composer({ph:`Message ${AGENT}…`})}
+  <div class="starts"><span class="chip">Plan something</span><span class="chip">Write a draft</span><span class="chip">Work in a folder…</span><span class="chip">Summarise a file</span></div></div></div></div>`}
+const crumb=(n)=>`<span class="crumb">${mk.dir} ${n} ▾</span>`;
+function thread(title,proj,chan){return `<div class="main"><div class="top"><span class="title">${title}</span>${crumb(proj||'No project')}</div>
+  <div class="thread"><div class="col">
+    <div class="me">${chan?'@Ada can you pull three logo options from the brand folder?':'Help me plan the launch email for the new site. It goes out on the 18th.'}</div>
+    <div class="bot"><div class="who">${chan?mk.av('A')+' Ada':mk.face+' '+AGENT}</div>
+      <p>${chan?'Three options are in the thread below. The second one reads best at small sizes. Which should go in the header?':'Here\'s an outline: a subject line under 50 characters, one paragraph on what changed, three screenshots, and a single button to the site.'}</p></div>
+  </div></div><div class="dock"><div class="col">${composer({ph:'Reply…'})}</div></div></div>`}
+const newMenu=(go,pick)=>`<div class="menu" style="top:40px;left:96px;width:240px">
+  ${[['chat','Chat',`Ask ${AGENT} anything`,'⌘N'],['chan','Channel…','A room where several agents work together'],['dir','Project…','Chats, channels and files about one thing'],['av','Agent…','A specialist with its own ongoing thread']]
+    .map(([m,t,s,k])=>`<button class="mi ${pick===t?'go':''}" ${pick===t?g(go):''}>${m==='av'?mk.av('+'):mk[m]}<span><b>${t}</b><small>${s}</small></span>${k?`<span class="k">${k}</span>`:''}</button>`).join('')}</div>`;
+const tip=(text,top)=>`<div class="tip r" style="left:306px;top:${top}px">${text}</div>`;
+const projList=(go)=>`<button class="row ${gc(go)}" ${g(go)}>${mk.dir}<span class="t">boundary-site</span><span class="cnt">4</span></button><button class="row">${mk.dir}<span class="t">Taxes 2026</span><span class="cnt">1</span></button>`;
+const inProj=`<button class="back">‹ Projects</button><div class="phead">${mk.dir}<span>boundary-site<small>~/Sites/boundary-site</small></span></div>`+chats([C.homepage,C.launchDraft],'Launch email draft')+`<div class="rule"></div><button class="row hint" style="font-size:12px">Files and settings…</button>`;
+const agentsBody=`<button class="row">${mk.face}<span class="dm"><span>${AGENT}</span><small>Main agent · answers New chat</small></span></button>`
+  +`<button class="row">${mk.av('A')}<span class="dm"><span>Ada</span><small>Researcher</small></span></button>`
+  +`<button class="row">${mk.av('T')}<span class="dm"><span>Theo</span><small>Editor</small></span></button>`
+  +`<div class="rule">History</div><button class="row"><span class="mk" style="color:var(--faint)">@</span><span class="t">Mentions</span><span class="cnt">2 new</span></button>`;
+
+const STEPS=[
+  {cap:`<b>First launch.</b> The panel is tucked; the window is the icon rail and a centred composer. Click the sidebar button (or hover the left edge, or press ⌘\\).`,
+   view:()=>icons()+panel({})+welcome({top:tuckTop(1)})},
+  {cap:`<b>A few days in, the panel peeks over the chat.</b> The header is the tab row, with Chats as its only tab, then <b>+</b> and the pin. No search, no New chat heading. Pin it.`,
+   view:()=>icons()+panel({peek:1,tab:0,body:chats(FEW),pinGo:2})+welcome({top:tuckTop()})},
+  {cap:`<b>Pinned.</b> The panel sits beside the chat and stays open across launches. <b>+</b> is the one way to make anything. Click it.`,
+   view:()=>icons()+panel({pinned:1,tab:0,body:chats(FEW,'Launch email draft'),newGo:3})+thread('Launch email draft')},
+  {cap:`<b>The New menu</b> names each kind of thing with a line on what it is. Pick Channel.`,
+   view:()=>icons()+panel({pinned:1,tab:0,body:chats(FEW,'Launch email draft'),menu:newMenu(4,'Channel…')})+thread('Launch email draft')},
+  {cap:`<b>The first channel opens a dock at the bottom.</b> The chats above didn't move. Channels collect here as they're made, so the chat list never shifts to make room. Click <b>launch</b>.`,
+   view:()=>icons()+panel({pinned:1,tab:0,body:chats(FEW),chans:[CH.launch0],freshDock:1,on:'launch',chanGo:[5]})+thread('#launch','No project',1)},
+  {cap:`<b>A week in.</b> Chats branched from a channel are indented under it on a guide line. Try the arrows: <b>launch</b> and <b>research</b> expand and collapse, and so does the whole dock from its heading. Collapsed channels show a count. Then click <b>+</b>.`,
+   view:()=>icons()+panel({pinned:1,tab:0,body:chats(WEEK),chans:[CH.launch,CH.research],on:'Logo options',newGo:6})+thread('Logo options','No project',1)},
+  {cap:`<b>New project.</b> Pick Project.`,
+   view:()=>icons()+panel({pinned:1,tab:0,body:chats(WEEK),chans:[CH.launch,CH.research],on:'Logo options',menu:newMenu(7,'Project…')})+thread('Logo options','No project',1)},
+  {cap:`<b>Projects slides into the tab row.</b> The row was already there, so nothing below moves. A note explains it once. Click <b>Projects</b>.`,
+   view:()=>icons()+panel({pinned:1,tabs:[0,1],tab:0,fresh:1,tabGo:{1:8},body:chats(WEEK,'Launch email draft'),chans:[CH.launch,CH.research],tip:tip('<b>Projects have a tab now.</b> Their chats and channels also stay where they are under Chats.',44)})+thread('Launch email draft','boundary-site')},
+  {cap:`<b>Projects tab.</b> One row per project with a count. The channel dock stays put. Click <b>boundary-site</b>.`,
+   view:()=>icons()+panel({pinned:1,tabs:[0,1],tab:1,body:projList(9)+`<button class="row hint" style="font-size:12px">${mk.dir}<span class="t">New project…</span></button>`,chans:[CH.launch,CH.research]})+thread('Launch email draft','boundary-site')},
+  {cap:`<b>Inside a project</b> the chats are that project's, and the dock shows only its channels. Same layout, same places. Click <b>Chats</b> to jump a month ahead.`,
+   view:()=>icons()+panel({pinned:1,tabs:[0,1],tab:1,tabGo:{0:10},body:inProj,chans:[CH.launch],dockTitle:'Channels in boundary-site',on:'Launch email draft'})+thread('Launch email draft','boundary-site')},
+  {cap:`<b>A month in.</b> Agents joined the tab row when a second agent was added. Things waiting on the user mark the row they're in, with a dot and who asked, and the Chats tab counts them. No group appears at the top, so nothing is pushed down. Click <b>Agents</b>.`,
+   view:()=>icons()+panel({pinned:1,tabs:[0,1,2],tab:0,count:{0:2},tabGo:{2:11},body:chats(MONTH,'Launch email draft'),chans:[launchAsk,CH.research]})+thread('Launch email draft','boundary-site')},
+  {cap:`<b>Agents tab.</b> Each agent opens its own ongoing thread (today's direct messages); the main agent says it answers New chat. Mentions history is the one extra row. The channel dock is unchanged.`,
+   view:()=>icons()+panel({pinned:1,tabs:[0,1,2],tab:2,count:{0:2},body:agentsBody,chans:[launchAsk,CH.research]})+thread('Launch email draft','boundary-site')},
+];
+
+let step=0;
+const win=document.getElementById('win');
+function render(){
+  document.getElementById('steps').innerHTML=STEPS.map((_,i)=>`<button class="${i===step?'on':''}" data-s="${i}">${i+1}</button>`).join('');
+  document.getElementById('cap').innerHTML=STEPS[step].cap;
+  win.innerHTML=STEPS[step].view();
+  history.replaceState(null,'',`#${step+1}`);
+}
+document.getElementById('steps').onclick=e=>{const b=e.target.closest('button');if(!b)return;step=+b.dataset.s;render()};
+win.onclick=e=>{
+  const t=e.target.closest('[data-tog]');if(t){S.open[t.dataset.tog]=!S.open[t.dataset.tog];render();return}
+  const d=e.target.closest('[data-dock]');if(d){S.dock=!S.dock;render();return}
+  const go=e.target.closest('[data-go]');if(go){step=+go.dataset.go;render()}
+};
+document.getElementById('theme').onclick=e=>{const b=e.target.closest('button');if(!b)return;document.documentElement.dataset.theme=b.dataset.t;document.querySelectorAll('#theme button').forEach(x=>x.classList.toggle('on',x===b))};
+document.getElementById('hints').onclick=e=>{const b=e.target.closest('button');if(!b)return;document.body.classList.toggle('hide-hints',b.dataset.h==='off');document.querySelectorAll('#hints button').forEach(x=>x.classList.toggle('on',x===b))};
+document.addEventListener('keydown',e=>{if(e.key==='ArrowRight'&&step<STEPS.length-1){step++;render()}if(e.key==='ArrowLeft'&&step>0){step--;render()}});
+const m=location.hash.match(/^#(\d+)$/);if(m)step=Math.min(+m[1]-1,STEPS.length-1);
+render();
+</script>
+</body>
+</html>

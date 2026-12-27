@@ -15,7 +15,8 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  │    │              └── 0033 Inference chains and a host-side router (amends 0016 §4)
  │    │                   ├── 0035 Turn admission and a model gate in the router (proposed, would amend 0033 §5–6)
  │    │                   ├── 0047 Confidential providers in pools, routed by expected cost (proposed, would amend 0033 §2, §4–7)
- │    │                   │    └── 0081 Boundary zones: who could read each route out of a chat
+ │    │                   │    ├── 0081 Boundary zones: who could read each route out of a chat
+ │    │                   │    └── 0083 Inference is a stack of models; providers are connections (amends 0047 §1)
  │    │                   └── 0074 A slot for each catalog provider (proposed, would amend 0015 §1, 0033 §1, §4)
  │    ├── 0003 Workbench chrome (A + B affordances + light theme)
  │    │    ├── 0013 Project sources inspector (H + I)
@@ -27,6 +28,7 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  │    │    ├── 0020 Centered transcript column
  │    │    │    ├── 0021 Right-aligned user turns and message hover rows
  │    │    │    └── 0030 Hermes's board is a view of Tasks
+ │    │    │         └── 0086 Step plans: the app holds an agent's plan to the user's rules (proposed)
  │    │    └── 0018 Design tokens and primitives
  │    │         ├── 0019 Onboarding in the workbench frame
  │    │         │    └── 0029 A full-window start-up screen (supersedes 0019 §6)
@@ -49,7 +51,8 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  │    ├── 0023 Chat types: Hermes home, one-thread DMs, side chats, Mentions (supersedes 0007 §1–3)
  │    ├── 0024 Chats belong to projects (amends 0003, 0017 §3, 0023)
  │    │    ├── 0025 WebUI chats are filed by their workspace (amends 0024 §9)
- │    │    └── 0067 Removing a project (proposed, amends 0024)
+ │    │    ├── 0067 Removing a project (proposed, amends 0024)
+ │    │    └── 0084 Quiet start: where you are and who is here (amends 0014 §1, 0023 §2–3, §6, 0024 §3–4, §7–8, 0069 §2–4, 0078 §4–7)
  │    ├── 0070 Moving chat history between installs (proposed)
  │    └── 0011 Resources is an icon-rail destination
  │         └── 0012 Host Compose inventory lives on Resources
@@ -58,14 +61,16 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  │    ├── 0040 Developer-only agent access to app state
  │    ├── 0045 The Mac's calendars reach agents through the host bridge (proposed)
  │    ├── 0065 The browser relay has a second client for the credential backend (proposed, amends 0027)
- │    └── 0077 The agent can act anywhere on the host; Boundary sets friction by consequence (amends 0027 §7)
- │         └── 0079 `host_run` on Windows: a low-integrity, write-restricted token (amends 0077 §5–7 on Windows; not built)
+ │    ├── 0077 The agent can act anywhere on the host; Boundary sets friction by consequence (amends 0027 §7)
+ │    │    └── 0079 `host_run` on Windows: a low-integrity, write-restricted token (amends 0077 §5–7 on Windows; not built)
+ │    └── 0082 Integration keys stay in Boundary and reach APIs through the host bridge
  ├── 0031 Checks on the stack contract and on drift
  │    ├── 0062 The stack runs on a stack host, local or reached over SSH (proposed)
  │    │    └── 0073 Folders on a remote stack: file tools for sources, a synced copy for coding (proposed)
  │    └── 0071 Import boundaries between areas (proposed)
  ├── 0046 Long-running actions can be cancelled or undone
- │    └── 0055 The container engine is sized to what is turned on (proposed)
+ │    ├── 0055 The container engine is sized to what is turned on (proposed)
+ │    └── 0085 Long-running work is a durable run that resumes after a relaunch
  └── 0032 Circles: invite-only groups that network peer to peer
       ├── 0034 Sharing a local model with a Circle
       │     ├── 0036 A shared model as the app default (amends 0033 §5)
@@ -102,7 +107,7 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
 | [0011](0011-resources-destination.md) | Accepted | Resources is an icon-rail destination |
 | [0012](0012-resources-compose-inventory.md) | Accepted | Host Compose inventory lives on Resources |
 | [0013](0013-project-sources-inspector.md) | Accepted | Project sources are a right-rail inspector |
-| [0014](0014-tabbed-inspector.md) | Accepted | Right rail is a tabbed inspector |
+| [0014](0014-tabbed-inspector.md) | Accepted · §1 amended by 0084 | Right rail is a tabbed inspector |
 | [0015](0015-inference-provider-slots.md) | Accepted | Two stored inference connections, Settings is the destination |
 | [0016](0016-chat-inference-override.md) | Accepted · §4 amended by 0033 | Chat inference override and honest apply |
 | [0017](0017-project-inference-pin.md) | Accepted | Project inference pin and resolve order |
@@ -111,8 +116,8 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
 | [0020](0020-centered-transcript-column.md) | Proposed | Centered transcript column |
 | [0021](0021-right-aligned-user-turns.md) | Proposed | Right-aligned user turns and message hover rows |
 | [0022](0022-run-control-in-the-composer.md) | Proposed | Run control in the composer |
-| [0023](0023-chat-types-and-hermes-home.md) | Accepted | Chat types: Hermes home, one-thread DMs, side chats, and Mentions |
-| [0024](0024-chats-belong-to-projects.md) | Accepted · §9 amended by 0025 | Chats belong to projects |
+| [0023](0023-chat-types-and-hermes-home.md) | Accepted · §2–3, §6 amended by 0084 | Chat types: Hermes home, one-thread DMs, side chats, and Mentions |
+| [0024](0024-chats-belong-to-projects.md) | Accepted · §9 amended by 0025; §3–4, §7–8 by 0084 | Chats belong to projects |
 | [0025](0025-webui-chats-filed-by-workspace.md) | Accepted | WebUI chats are filed by their workspace |
 | [0026](0026-model-key-lives-in-proxy-memory.md) | Accepted | The model key lives in the proxy's memory, not on disk |
 | [0027](0027-host-bridge.md) | Accepted | A host bridge gives Hermes the host's browser and capabilities |
@@ -157,7 +162,7 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
 | [0066](0066-choice-cards-chips-and-segments.md) | Proposed | Choice cards, chips and segments |
 | [0067](0067-removing-a-project.md) | Proposed | Removing a project |
 | [0068](0068-menus-and-listboxes.md) | Proposed | Menus and listboxes |
-| [0069](0069-inspector-closed-by-default.md) | Proposed | The inspector starts closed and opens on request |
+| [0069](0069-inspector-closed-by-default.md) | Proposed · §2–4 amended by 0084 | The inspector starts closed and opens on request |
 | [0070](0070-moving-chat-history-between-installs.md) | Proposed | Moving chat history between installs |
 | [0071](0071-import-boundaries-between-areas.md) | Proposed | Import boundaries between areas |
 | [0072](0072-sharing-connected-instances.md) | Proposed · would amend 0048 §5, §10, §12 | Sharing a connected instance with a Circle |
@@ -166,10 +171,15 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
 | [0075](0075-agent-souls-and-the-app-rules-skill.md) | Accepted · amends 0008 §7, 0010 §4, §6 | Agent souls belong to the person; the app's rules move to a pinned skill |
 | [0076](0076-any-shareable-add-on.md) | Proposed · would amend 0072 §6, §8 | Any add-on with a share block can be shared with a Circle |
 | [0077](0077-host-access-by-consequence.md) | Accepted · amends 0027 §7 | The agent can act anywhere on the host; Boundary sets friction by consequence |
-| [0078](0078-files-in-the-project-tab.md) | Accepted · amends 0013 §3, 0014 §1–2, §4, 0069 §6 | Files in the Project tab, and no Session tab |
+| [0078](0078-files-in-the-project-tab.md) | Accepted · amends 0013 §3, 0014 §1–2, §4, 0069 §6; §4–7 amended by 0084 | Files in the Project tab, and no Session tab |
 | [0079](0079-host-run-on-windows.md) | Accepted · amends 0077 §5–7 on Windows | `host_run` on Windows: a low-integrity, write-restricted token |
 | [0080](0080-folder-projects-at-their-own-path.md) | Accepted · amends 0013, 0028 §3, 0067 | Folder projects appear to the agent at their own path |
 | [0081](0081-boundary-zones.md) | Accepted | Boundary zones: who could read each route out of a chat |
+| [0082](0082-integration-keys-through-the-host-bridge.md) | Accepted | Integration keys stay in Boundary and reach APIs through the host bridge |
+| [0083](0083-a-stack-of-models.md) | Accepted · amends 0047 §1 | Inference is a stack of models; providers are connections |
+| [0084](0084-quiet-start-chat-screen.md) | Accepted · amends 0014 §1, 0023 §2–3, §6, 0024 §3–4, §7–8, 0069 §2–4, 0078 §4–7 | Quiet start: the chat screen says where you are and who is here |
+| [0085](0085-long-running-work-is-a-durable-run.md) | Accepted | Long-running work is a durable run that resumes after a relaunch |
+| [0086](0086-step-plans.md) | Proposed | Step plans: the app holds an agent's plan to the user's rules |
 
 ## Host bridge research
 

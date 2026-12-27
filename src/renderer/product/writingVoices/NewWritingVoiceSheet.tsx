@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
+import { appFirstModel } from '../../../shared/appFirstEntry';
 import { formatInferenceChipTitle } from '../../../shared/inferenceDisplay';
 import { poolTitle, useConfidentialState } from '../inference/useConfidentialState';
 import { useInferenceStatus } from '../../onboarding/inferenceStatus';
@@ -15,7 +16,7 @@ import { Textarea } from '../../components/ui/textarea';
 import { Input } from '../../components/ui/input';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
 import { errorText } from '../../../shared/utils/errorText';
-import { WRITING_VOICE_ENOUGH_LONG_PIECES, WRITING_VOICE_LONG_PIECE_WORDS } from '../../../shared/writingVoiceLimits';
+import { WRITING_VOICE_ENOUGH_LONG_PIECES, WRITING_VOICE_LONG_PIECE_WORDS, WRITING_VOICE_NAME_MAX } from '../../../shared/writingVoiceLimits';
 
 const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 /** Spelled out under ten, as the rest of the copy does. */
@@ -66,9 +67,8 @@ function useCalibratingModel(): string {
   if (first?.slot === 'confidential') return poolTitle(confidential, first.modelId ?? '');
   if (first) return 'a model shared with you';
   const slot = status?.appDefault ? status.slots[status.appDefault] : undefined;
-  return status?.appDefault && slot?.configured && slot.modelId
-    ? formatInferenceChipTitle(status.appDefault, slot.modelId)
-    : '';
+  const modelId = appFirstModel(status?.appDefaultModel, slot?.modelId);
+  return status?.appDefault && slot?.configured && modelId ? formatInferenceChipTitle(status.appDefault, modelId) : '';
 }
 
 export const NewWritingVoiceSheet: React.FC<{
@@ -175,7 +175,7 @@ export const NewWritingVoiceSheet: React.FC<{
       </p>
       <label className="wb-field">
         <span>Name</span>
-        <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
+        <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={WRITING_VOICE_NAME_MAX} />
       </label>
       <div
         className="wb-voice-drop"

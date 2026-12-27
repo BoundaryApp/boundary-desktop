@@ -11,15 +11,19 @@ const getSessionAgentSlug = vi.fn();
 const setSessionAgentSlug = vi.fn();
 const getStandingDmMap = vi.fn();
 const setStandingDmSessionId = vi.fn();
-const getStandingDmSessionId = vi.fn();
+/** Each agent's project threads, by slug and project id (quiet start decision 9). */
+const projectThreads = vi.hoisted(() => ({ map: {} as Record<string, Record<string, string | null>> }));
 const getStoredAgent = vi.fn();
 const getChannelBySessionId = vi.fn();
 const storedIds = new Map<string, string>();
 const upsertStoredAgent = vi.fn();
+const noteAgentMade = vi.fn();
 const describeProfile = vi.fn();
 const configureProfile = vi.fn();
 const setSessionTitle = vi.fn();
 const dataRoot = vi.hoisted(() => ({ dir: '' }));
+const persistDebugLog = vi.hoisted(() => vi.fn());
+vi.mock('../../../../persistDebugLog', () => ({ persistDebugLog }));
 
 vi.mock('../hermesAgentStore', () => ({
   getSessionAgentSlug: (...args: unknown[]) => getSessionAgentSlug(...args),
@@ -28,10 +32,15 @@ vi.mock('../hermesAgentStore', () => ({
   setSessionChannelId: vi.fn(),
   getStandingDmMap: (...args: unknown[]) => getStandingDmMap(...args),
   setStandingDmSessionId: (...args: unknown[]) => setStandingDmSessionId(...args),
-  getStandingDmSessionId: (...args: unknown[]) => getStandingDmSessionId(...args),
+  getAgentThreadMaps: () => ({
+    standingDmByAgent: (getStandingDmMap() as Record<string, string | null> | undefined) ?? {},
+    projectThreadsByAgent: projectThreads.map,
+  }),
   getChannelBySessionId: (...args: unknown[]) => getChannelBySessionId(...args),
   getStoredChannel: vi.fn().mockReturnValue(null),
   listStoredChannels: vi.fn().mockReturnValue([]),
+  noteAgentMade: (...args: unknown[]) => noteAgentMade(...args),
+  getProjectAgentMembership: () => ({ since: '2026-12-01T00:00:00.000Z', byProject: {}, newAgents: [] as string[] }),
   listStoredAgents: vi.fn().mockReturnValue([
     {
       slug: 'assistant',
@@ -98,7 +107,6 @@ describe('annotateThreadsWithAgents (ADR 0023)', () => {
     storedIds.clear();
     standing = {};
     getStandingDmMap.mockImplementation(() => ({ ...standing }));
-    getStandingDmSessionId.mockImplementation((slug: string) => standing[slug] ?? null);
     setStandingDmSessionId.mockImplementation((slug: string, id: string | null) => {
       standing[slug] = id;
     });
@@ -144,6 +152,43 @@ describe('annotateThreadsWithAgents (ADR 0023)', () => {
     // The transcript lives in that profile, so it stays the agent's side chat.
     expect(byId['gone-1']).toMatchObject({ kind: 'side', agentSlug: 'deleted-agent' });
     expect(threads).toHaveLength(6);
+  });
+
+  it('marks each agent thread with its scope, and lists one whose project is gone as a side chat', async () => {
+    standing = { ana: 'ana-home' };
+    projectThreads.map = { ana: { site: 'ana-site', gone: 'ana-gone' } };
+    for (const id of ['ana-home', 'ana-site', 'ana-gone', 'ana-side']) meta.set(id, 'ana');
+    const projects = await import('../hermesProjectStore');
+    projects.resetHermesProjectsStoreForTests();
+    projects.upsertStoredHermesProject({
+      id: 'site',
+      name: 'site',
+      hostPath: '/Users/u/Sites/site',
+      containerPath: '/opt/projects/site',
+      slug: 'site',
+      kind: 'host-folder',
+      createdAt: 'c',
+      updatedAt: 'c',
+    });
+    const { annotateThreadsWithAgents } = await import('../hermesAgents');
+    try {
+      const byId = Object.fromEntries(
+        annotateThreadsWithAgents([
+          { id: 'ana-home', title: 'DM · Ana', updatedAt: at(1) },
+          { id: 'ana-site', title: 'DM · Ana', updatedAt: at(2) },
+          { id: 'ana-gone', title: 'DM · Ana', updatedAt: at(3) },
+          { id: 'ana-side', title: 'Side', updatedAt: at(4) },
+        ]).map((t) => [t.id, t])
+      );
+      expect(byId['ana-home']).toMatchObject({ kind: 'dm', agentScope: null });
+      expect(byId['ana-site']).toMatchObject({ kind: 'dm', agentScope: 'site' });
+      expect(byId['ana-gone']).toMatchObject({ kind: 'side', agentSlug: 'ana' });
+      expect(byId['ana-gone']).not.toHaveProperty('agentScope');
+      expect(byId['ana-side']).toMatchObject({ kind: 'side' });
+    } finally {
+      projectThreads.map = {};
+      projects.resetHermesProjectsStoreForTests();
+    }
   });
 
   it('turns every pre-0023 Assistant session into a Hermes chat and never pins one', async () => {
@@ -239,6 +284,8 @@ describe('createHermesAgent', () => {
     const result = await listHermesAgents();
     expect(result.success).toBe(true);
     expect(result.agents.map((agent) => agent.slug)).toEqual(['assistant', 'scout']);
+    // Found in the registry: new to project membership only once membership has begun.
+    expect(noteAgentMade).toHaveBeenCalledWith('scout', { ifStarted: true });
   });
 
   it('lists only stored agents when the registry file is missing or unreadable', async () => {
@@ -257,6 +304,8 @@ describe('createHermesAgent', () => {
     const { createHermesAgent } = await import('../hermesAgents');
     const result = await createHermesAgent({ displayName: 'Researcher', role: 'Finds sources.' });
     expect(result.success).toBe(true);
+    // Made at Home: in no project until added to one (quiet start decision 8).
+    expect(noteAgentMade).toHaveBeenCalledWith(result.agent?.slug);
     await vi.waitFor(() =>
       expect(setUpNewHermesProfile).toHaveBeenCalledWith(result.agent?.slug)
     );
@@ -326,11 +375,32 @@ describe('createHermesAgentFromExport (ADR 0070 §6)', () => {
 
   it('creates nothing when the profile folder or an agent already has the slug', async () => {
     fs.mkdirSync(path.join(dataRoot.dir, 'hermes', 'profiles', 'writer-2'), { recursive: true });
+    fs.writeFileSync(path.join(dataRoot.dir, 'hermes', 'profiles', 'writer-2', 'SOUL.md'), '# Writer\n');
     const { createHermesAgentFromExport } = await import('../hermesAgents');
     expect(await createHermesAgentFromExport(exported, null)).toEqual({ kind: 'exists' });
     expect(await createHermesAgentFromExport({ ...exported, slug: 'assistant' }, null)).toMatchObject({ kind: 'failed' });
     expect(createProfile).not.toHaveBeenCalled();
     expect(upsertStoredAgent).not.toHaveBeenCalled();
+  });
+
+  it('fails and names a folder under the slug that isn’t a profile, which Hermes would refuse', async () => {
+    fs.mkdirSync(path.join(dataRoot.dir, 'hermes', 'profiles', 'writer-2', 'memories'), { recursive: true });
+    const { createHermesAgentFromExport } = await import('../hermesAgents');
+    const result = await createHermesAgentFromExport(exported, null);
+    expect(result).toMatchObject({ kind: 'failed', error: expect.stringContaining('hermes/profiles/writer-2') });
+    expect(createProfile).not.toHaveBeenCalled();
+    expect(upsertStoredAgent).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(dataRoot.dir, 'hermes', 'profiles', 'writer-2', 'memories'))).toBe(true);
+  });
+
+  it('leaves a deleted profile’s folder to Hermes, which replaces it', async () => {
+    const profiles = path.join(dataRoot.dir, 'hermes', 'profiles');
+    fs.mkdirSync(path.join(profiles, 'writer-2'), { recursive: true });
+    fs.mkdirSync(path.join(profiles, '.deleted'), { recursive: true });
+    fs.writeFileSync(path.join(profiles, '.deleted', 'writer-2'), 'deleted\n');
+    const { createHermesAgentFromExport } = await import('../hermesAgents');
+    expect((await createHermesAgentFromExport(exported, null)).kind).toBe('created');
+    expect(createProfile).toHaveBeenCalledOnce();
   });
 
   it('fails when the gateway can’t make the profile, so the import reports the agent as not created', async () => {
@@ -361,7 +431,7 @@ describe('updateHermesAgent (ADR 0010 §4)', () => {
     vi.clearAllMocks();
     dataRoot.dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-agent-edit-')), 'data');
     getStoredAgent.mockImplementation((slug: string) => (slug === 'ana' ? ana : null));
-    getStandingDmSessionId.mockReturnValue('dm-ana');
+    getStandingDmMap.mockReturnValue({ ana: 'dm-ana' });
     configureProfile.mockResolvedValue({ ok: true });
     setSessionTitle.mockResolvedValue(undefined);
     describeProfile.mockResolvedValue({ soul: null });
@@ -528,6 +598,7 @@ describe('reading and saving a whole soul (ADR 0075 §4)', () => {
     const result = await saveAgentSoul({ slug: 'scout', text: '# Scout\n\nNew.\n', baseHash: soulHash('# Scout\n\nOld.\n') });
     expect(result).toEqual({ success: true, hash: soulHash('# Scout\n\nNew.\n') });
     expect(fs.readFileSync(scoutSoul(), 'utf8')).toBe('# Scout\n\nNew.\n');
+    expect(persistDebugLog).toHaveBeenCalledWith('agent-soul', 'soul saved', { slug: 'scout' });
   });
 
   it('force overwrites despite a changed file', async () => {
@@ -568,6 +639,17 @@ describe('historyBudgetFor (CR 0002 R1)', () => {
     expect(historyBudgetFor('side-ana')).toBeUndefined();
     expect(historyBudgetFor('chat-1')).toBeUndefined();
     expect(historyBudgetFor('unknown')).toBeUndefined();
+  });
+
+  it("gives an agent's project thread the budget too (quiet start decision 9)", async () => {
+    projectThreads.map = { ana: { site: 'site-ana' } };
+    getSessionAgentSlug.mockImplementation((id: string) => (id === 'site-ana' ? 'ana' : null));
+    try {
+      const { historyBudgetFor, DM_HISTORY_BUDGET } = await import('../hermesSessionIds');
+      expect(historyBudgetFor('site-ana')).toBe(DM_HISTORY_BUDGET);
+    } finally {
+      projectThreads.map = {};
+    }
   });
 
   it('knows a DM by its runtime id too', async () => {

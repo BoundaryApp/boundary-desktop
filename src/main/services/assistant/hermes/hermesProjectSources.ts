@@ -28,12 +28,14 @@ import {
   buildNextStep,
   catalogIsFresh,
   indexKind,
+  isOutsideSource,
   loadSources,
   pathCoveredByRoots,
   refuseAddFolderReason,
   refuseMessage,
   rowsForSources,
   slugifySourceId,
+  sourceHostPath,
   splitColonPaths,
   SOURCES_NAME,
   type MountRoots,
@@ -41,6 +43,7 @@ import {
   writeSourcesYamlToHub,
 } from './projectSourcesModel';
 import { samePath } from '../../hostPaths';
+import { THIS_HOST } from '../../../thisHost';
 import { hasStackCapability, stackCapabilityRefusal } from '../../stackHost/capabilities';
 import { errorText } from '../../../../shared/utils/errorText';
 import type { IpcResult } from '../../../../shared/ipc/result';
@@ -122,7 +125,7 @@ function dropFailedSource(projectRoot: string, sourceId: string, createdFile: bo
     fs.rmSync(path.join(projectRoot, SOURCES_NAME), { force: true });
     return;
   }
-  writeSourcesFile(projectRoot, remaining);
+  writeSourcesYamlToHub(projectRoot, remaining);
 }
 
 function libraryProjectsRoot(): string {
@@ -180,10 +183,6 @@ export async function inspectHermesProjectSources(
   }
 }
 
-function writeSourcesFile(projectRoot: string, sources: HermesSourceSpec[]): void {
-  writeSourcesYamlToHub(projectRoot, sources);
-}
-
 export async function addHermesProjectSourceFolder(
   projectId: string,
   chosenPath?: string
@@ -195,7 +194,7 @@ export async function addHermesProjectSourceFolder(
     const dialogResult = await pickPaths(null, {
       properties: ['openDirectory', 'createDirectory'],
       title: 'Attach a source',
-      message: 'Choose a folder on this Mac — file context, not a second project',
+      message: `Choose a folder on ${THIS_HOST} — file context, not a second project`,
     });
     if (!dialogResult) return { success: false, canceled: true };
     picked = dialogResult[0];
@@ -254,7 +253,7 @@ export async function addHermesProjectSourceFolder(
     exclude: [],
   });
   try {
-    writeSourcesFile(project.hostPath, next);
+    writeSourcesYamlToHub(project.hostPath, next);
   } catch (err) {
     return {
       success: false,
@@ -283,7 +282,7 @@ export async function removeHermesProjectSource(
     return { success: false, error: `Source ${sourceId} was not listed.` };
   }
   try {
-    writeSourcesFile(project.hostPath, next);
+    writeSourcesYamlToHub(project.hostPath, next);
   } catch (err) {
     return {
       success: false,
@@ -291,10 +290,12 @@ export async function removeHermesProjectSource(
     };
   }
 
-  const hostPath =
-    removed.path === '.' || !removed.path.startsWith('/')
-      ? project.hostPath
-      : path.resolve(removed.path);
+  // A source inside the project rides on the project's own mount; only an outside one was
+  // mounted for itself.
+  if (!isOutsideSource(removed)) {
+    return { success: true, inspect: await inspectProject(project.id) };
+  }
+  const hostPath = sourceHostPath(project.hostPath, removed);
   const mounts = await readMountRoots();
   const stillListed = listedExtraSourcePaths().some((item) => samePath(item, hostPath));
   if (stillListed || pathCoveredByRoots(hostPath, mounts.codingRoots)) {
@@ -327,10 +328,12 @@ export async function revealHermesProjectSource(
   if (!spec) {
     return { success: false, error: `Source ${sourceId} was not listed.` };
   }
-  const hostPath =
-    spec.path === '.' || !spec.path.startsWith('/')
-      ? project.hostPath
-      : path.resolve(spec.path);
+  let hostPath: string;
+  try {
+    hostPath = sourceHostPath(project.hostPath, spec);
+  } catch (err) {
+    return { success: false, error: errorText(err) };
+  }
   if (!fs.existsSync(hostPath)) {
     return { success: false, error: `Folder not found: ${hostPath}` };
   }

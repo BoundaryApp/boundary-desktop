@@ -15,6 +15,7 @@
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { bytesToHex, hexToBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { ml_kem768_x25519 as XWing } from '@noble/post-quantum/hybrid.js';
+import { isRecord } from '../../../../../shared/utils/isRecord';
 
 export interface PremSealed {
   body: { encryptedInference: string; cipherText: string; nonce: string; model: string; stream: boolean };
@@ -100,8 +101,8 @@ export function openFrame(data: string, sharedSecret: Uint8Array, requestNonce: 
     } catch {
       frame = undefined;
     }
-    if (frame && typeof frame === 'object' && !Array.isArray(frame)) {
-      const { nonce, data: inner } = frame as { nonce?: unknown; data?: unknown };
+    if (isRecord(frame)) {
+      const { nonce, data: inner } = frame;
       if (typeof nonce === 'string' && NONCE_HEX.test(nonce)) opened = open(inner, sharedSecret, hexToBytes(nonce));
     }
   }

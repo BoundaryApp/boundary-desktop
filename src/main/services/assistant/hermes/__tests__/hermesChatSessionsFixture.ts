@@ -13,6 +13,7 @@
  * back to the defaults below before each test, so give each one its default as `vi.fn(impl)`.
  */
 import { vi } from 'vitest';
+import type { HermesGatewaySession } from '../hermesGatewaySession';
 import { fakeGatewaySession } from './fakeGatewaySession';
 
 /**
@@ -34,8 +35,8 @@ export function createChatSessionFakes() {
       submitPrompt: vi.fn(async (..._args: unknown[]): Promise<{ status: string | null }> => ({ status: 'streaming' })),
       storedSessionId: vi.fn((id: string) => id),
       cancelPrompt: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
-      getLiveStatus: vi.fn(),
-      getTurnLiveness: vi.fn(),
+      getLiveStatus: vi.fn<HermesGatewaySession['getLiveStatus']>(),
+      getTurnLiveness: vi.fn<HermesGatewaySession['getTurnLiveness']>(),
       setApprovalNotifier: vi.fn(),
       setCredentialRequestNotifier: vi.fn(),
       setStoredIdArchive: vi.fn(),
@@ -96,11 +97,12 @@ export type ChatSessionFakes = ReturnType<typeof createChatSessionFakes>;
 /**
  * Puts the file's fakes back as `createChatSessionFakes` made them: every `vi.fn` to its
  * default, no last-applied model, no room souls sent. An answer one test sets on, say,
- * `resumeSession` would otherwise reach the next test. Gateway handlers stay: the module under
- * test registers them once, when it is imported.
+ * `resumeSession` would otherwise reach the next test. Gateway handlers go too: a turn an earlier
+ * test left open keeps its handlers, which would count this test's events again.
  */
 export function resetChatSessionFakes(f: ChatSessionFakes): void {
   resetModuleMocks(f);
+  f.gw.clearHandlers();
   f.state.lastApplied = null;
   f.roomSoulsSent.clear();
   f.resetAgentStore();

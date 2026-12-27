@@ -61,6 +61,7 @@ describe('engine control on a host without engineControl', () => {
       hostBytes: vi.fn(),
       diskFreeBytes: vi.fn(),
       portInUse: vi.fn(),
+      addonPort: vi.fn(),
       runtimeKind: vi.fn(),
     };
     const entry = { id: 'twenty', services: [] as string[], reserveMiB: 2048, downloadBytes: 1e9, port: { default: 3000 } };

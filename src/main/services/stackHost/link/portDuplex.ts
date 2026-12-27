@@ -2,6 +2,7 @@ import { Duplex } from 'node:stream';
 import {
   CreditWindow,
   LINK_CHUNK_BYTES,
+  parseLinkFrame,
   ReceiveWindow,
   type LinkFrame,
   type LinkPort,
@@ -102,11 +103,6 @@ export function portDuplex(port: LinkPort): Duplex {
   });
 
   const onData = (b: Uint8Array) => {
-    if (peerEnded) return;
-    if (!(b instanceof Uint8Array) || b.length > LINK_CHUNK_BYTES) {
-      duplex.destroy(linkError('LINK_PROTOCOL', 'The peer sent a malformed data frame'));
-      return;
-    }
     try {
       receiveWindow.received(b.length);
     } catch (err) {
@@ -118,17 +114,19 @@ export function portDuplex(port: LinkPort): Duplex {
     else unconsumed += b.length;
   };
 
-  port.on('message', ({ data: frame }) => {
+  port.on('message', ({ data: message }) => {
     if (portClosed || duplex.destroyed) return;
-    switch (frame?.t) {
+    if (peerEnded && message?.t === 'data') return;
+    const frame = parseLinkFrame(message);
+    if (!frame) {
+      duplex.destroy(linkError('LINK_PROTOCOL', 'The peer sent a malformed frame'));
+      return;
+    }
+    switch (frame.t) {
       case 'data':
         onData(frame.b);
         return;
       case 'credit':
-        if (!Number.isSafeInteger(frame.n) || frame.n <= 0) {
-          duplex.destroy(linkError('LINK_PROTOCOL', 'The peer sent a malformed credit frame'));
-          return;
-        }
         sendWindow.grant(frame.n);
         pump();
         return;
@@ -138,12 +136,7 @@ export function portDuplex(port: LinkPort): Duplex {
         duplex.push(null);
         return;
       case 'error':
-        duplex.destroy(
-          linkError(typeof frame.code === 'string' ? frame.code : 'ERR', 'The link peer failed')
-        );
-        return;
-      default:
-        duplex.destroy(linkError('LINK_PROTOCOL', 'The peer sent an unknown frame'));
+        duplex.destroy(linkError(frame.code, 'The link peer failed'));
     }
   });
 

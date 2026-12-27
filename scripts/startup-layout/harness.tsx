@@ -7,7 +7,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { seedServiceProgress } from '../../src/shared/assistantStackLifecycle';
 import { StartupScreen } from '../../src/renderer/product/startup/StartupScreen';
-import './harness.css';
+import '../lib/harness.css';
 
 const params = new URLSearchParams(window.location.search);
 if (params.get('theme') === 'light') document.documentElement.dataset.theme = 'light';
@@ -39,6 +39,6 @@ createRoot(document.getElementById('root') as HTMLElement).render(
   <StartupScreen
     variant="launch"
     stage="compose"
-    services={seedServiceProgress()}
+    services={seedServiceProgress(['n8n', 'lightrag'])}
   />
 );

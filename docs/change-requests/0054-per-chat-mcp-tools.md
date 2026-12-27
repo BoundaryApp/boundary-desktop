@@ -1,7 +1,7 @@
 # 0054 · One chat's MCP tools: turning a tool off for a chat, and the chat behind a call
 
 **Serves:** [ADR 0077](../adr/0077-host-access-by-consequence.md) and the [host access spec](../host-access-ux-study/spec.md) ("Settings → Computer access", phase 2).
-**Status:** draft, not sent
+**Status:** R1 and R2 accepted as upstream Hermes requests; not built in the stack
 
 ## Background
 
@@ -22,6 +22,8 @@ Boundary's host bridge is one MCP server (`boundary`) that every Hermes session 
 
 **Boundary fallback:** the chip offers the level only, which covers every chat (Off in Settings or the chip). The Tools switch keeps its current behaviour.
 
+> **Stack reply (accepted as an upstream request, not built):** holding a per-session exclusion across restarts and applying it when the agent is built touches three or four Hermes files, more than the stack carries as an overlay. An upstream issue is drafted (not filed) asking for `tools.configure` with `scope: "session"`, with this acceptance check. The fallback stands.
+
 **Priority:** Wanted.
 
 ## R2 · Name the session in each MCP tool call
@@ -33,5 +35,7 @@ Boundary's host bridge is one MCP server (`boundary`) that every Hermes session 
 **Acceptance:** a stand-in MCP server registered with the opt-in sees both keys on every `tools/call`; the session id matches the id `session.create` returned to the client and the `session_id` on that call's `tool.start` event; two chats calling the same tool at once report their own ids.
 
 **Boundary fallback:** match each bridge call to the `tool.start` event Boundary sees for `mcp__boundary__host_run` (same arguments, within a short window). A call with no match, which happens when a session has tool progress off, goes to an unattributed entry in Recent changes, with no per-turn Undo line.
+
+> **Stack reply (accepted as an upstream request, not built):** in Hermes v0.23.6 the call is in `tools/mcp/handlers.py` (`_call_tool_racing_stdio_death`), and the image's MCP SDK takes `meta=` on `call_tool`, so the session id is a small change. The turn id isn't reachable there: it lives on the agent, which the MCP tool handler doesn't receive, and the stack hasn't checked that it equals `message.start`'s `turn_id`. The upstream draft names `hermes/session_id`, `hermes/turn_id` and the `send_session_meta` opt-in. The fallback stands.
 
 **Priority:** Wanted. Blocking for per-turn Undo without the fallback.

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isSkillApprovalOff,
   parsePendingSkillWrites,
+  parseSkillApproval,
   pendingSkillDiff,
   readsWeb,
   skillDescription,
@@ -165,6 +167,19 @@ describe('parsePendingSkillWrites', () => {
       parsePendingSkillWrites('Skill write approval is off (skills.write_approval). Enable it with /skills approval on')
     ).toBeNull();
     expect(parsePendingSkillWrites('')).toBeNull();
+  });
+});
+
+describe('the gate’s own replies', () => {
+  it('reads on and off from a bare /skills approval reply, and nothing else', () => {
+    expect(parseSkillApproval('skills.write_approval = on\nSet with: /skills approval <on|off>')).toBe(true);
+    expect(parseSkillApproval('skills.write_approval = off\nSet with: /skills approval <on|off>')).toBe(false);
+    expect(parseSkillApproval('No pending skills writes.')).toBeNull();
+  });
+
+  it('knows the reply /skills pending gives with the gate off', () => {
+    expect(isSkillApprovalOff('Skill write approval is off (skills.write_approval). Enable it with /skills approval on')).toBe(true);
+    expect(isSkillApprovalOff('No pending skills writes.')).toBe(false);
   });
 });
 

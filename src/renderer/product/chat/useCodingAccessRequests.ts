@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef } from 'react';
 import type { SameChat } from './chatIdentity';
 import type { CodingAccessRequestEvent } from '../../../shared/types/codingFolders';
+import { usePendingQueue } from './usePendingQueue';
 
 /**
- * Coding-access requests for the open chat (ADR 0028 §9), oldest first. A path asked for twice
- * in the same turn shows once, and a path the user answered isn't asked again that turn.
+ * Coding-access requests for the open chat (ADR 0028 §9), oldest first. Main holds each until it
+ * is answered, and asks for a path once a turn; each mount or switch lists the open chat's.
  * With `knownProjectIds`, a request filed under a project that's gone is dropped (ADR 0067 §7),
  * once the project list has loaded at least once; a request with no project is always kept.
  */
@@ -22,34 +23,45 @@ export function useCodingAccessRequests(
     listedRef.current &&
     !knownProjectIds.has(projectId);
 
-  const [requests, setRequests] = useState<CodingAccessRequestEvent[]>([]);
-  const [answered, setAnswered] = useState<Set<string>>(() => new Set());
+  const { items, drop, respond } = usePendingQueue({
+    subscribe: ({ add, clear }) => {
+      const offRequest = window.electronAPI.codingFolders.onAccessRequest(add);
+      const offCleared = window.electronAPI.codingFolders.onAccessRequestCleared(({ id }) => clear(id));
+      return () => {
+        offRequest();
+        offCleared();
+      };
+    },
+    // No `listCovers`: main leaves out a folder that has access, which the card's own grant gives
+    // it before the card is done.
+    list: sessionId ? () => window.electronAPI.codingFolders.listAccessRequests(sessionId) : null,
+    listKey: sessionId,
+    key: (item: CodingAccessRequestEvent) => item.id,
+    // The card starts over when its request changes, so a held one stays as it is unless only the
+    // listed copy carries an id this view knows the chat by.
+    upsert: (held, item) =>
+      held.some((other) => other.id === item.id)
+        ? held.map((other) => (other.id === item.id && !sameChat(other.sessionId, item.sessionId) ? item : other))
+        : [...held, item],
+    settle: async (item: CodingAccessRequestEvent, _answer: null) => {
+      await window.electronAPI.codingFolders.settleAccessRequest({ id: item.id });
+      return {};
+    },
+    isSettled: () => true,
+  });
 
-  useEffect(
-    () =>
-      window.electronAPI.codingFolders.onAccessRequest((event) => {
-        const key = `${event.requestId}:${event.hostPath}`;
-        setRequests((prev) =>
-          prev.some((item) => `${item.requestId}:${item.hostPath}` === key)
-            ? prev
-            : [...prev, event]
-        );
-      }),
-    []
+  const mine = items.filter(
+    (item) => sessionId !== null && sameChat(item.sessionId, sessionId) && !projectGone(item.projectId)
   );
 
-  const mine = requests.filter(
-    (item) =>
-      sessionId !== null &&
-      sameChat(item.sessionId, sessionId) &&
-      !projectGone(item.projectId) &&
-      !answered.has(`${item.requestId}:${item.hostPath}`)
+  /** The user answered it, either way: it leaves this view now, and the others when main says so. */
+  const resolve = useCallback(
+    (request: CodingAccessRequestEvent) => {
+      drop(request.id);
+      void respond(request, null).catch((): void => undefined);
+    },
+    [drop, respond]
   );
-
-  const resolve = useCallback((request: CodingAccessRequestEvent) => {
-    setAnswered((prev) => new Set(prev).add(`${request.requestId}:${request.hostPath}`));
-    setRequests((prev) => prev.filter((item) => item.id !== request.id));
-  }, []);
 
   return { request: mine[0] ?? null, queueSize: mine.length, resolve };
 }

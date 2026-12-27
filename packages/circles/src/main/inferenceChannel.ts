@@ -2,6 +2,7 @@
  * The `inference` channel between two members' devices (ADR 0034 §2): a member asks another's
  * gateway for one of their shared models.
  */
+import { shortKey } from '../shared';
 import { isId, isString, type GatewayLink, type LinkResponse, type LinkSpec } from './gatewayLink';
 import type { GatewayRequest } from './inferenceGateway';
 
@@ -19,7 +20,7 @@ export const INFERENCE_LINK: LinkSpec<GatewayRequest> = {
   },
   events: { link: 'link', call: 'shared' },
   describe: (request) => ({
-    circle: request.circle.slice(0, 8),
+    circle: shortKey(request.circle),
     method: request.method,
     path: request.path,
     bodyBytes: Buffer.byteLength(request.body ?? ''),

@@ -261,6 +261,14 @@ async function configureInstance(
 }
 
 /**
+ * Stores non-secret settings on an instance with `addon.sh configure <sid> --instance <slug>`,
+ * merged into what it holds (`apply_instance` without `--replace`). Doesn't reload Hermes.
+ */
+export async function setInstanceSettings(stack: StackScripts, sid: string, slug: string, fields: Record<string, string>): Promise<void> {
+  await configureInstance(stack, sid, slug, fields);
+}
+
+/**
  * Stores one key on an instance with `addon.sh configure <sid> --instance <slug>` and
  * `{"<name>": "<value>"}` on stdin. `configure` merges into the instance (`apply_instance`
  * without replace), so its other settings, keys and `trust`, `share` and `bind` stay, and it runs

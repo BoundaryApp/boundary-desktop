@@ -4,7 +4,8 @@ import { BOUNDARY_PLATFORM_HINT, BOUNDARY_PLATFORM_HINT_KEY } from '../hermesPla
 
 describe('Boundary platform hint', () => {
   it('keys the hint by the source Boundary sessions are created with', () => {
-    expect(BOUNDARY_PLATFORM_HINT_KEY).toBe(`platform_hints.${BOUNDARY_SESSION_SOURCE}`);
+    expect(BOUNDARY_SESSION_SOURCE).toBe('boundary');
+    expect(BOUNDARY_PLATFORM_HINT_KEY).toBe('platform_hints.boundary');
   });
 
   it('stays plain text, which hermes config set stores as it is', () => {

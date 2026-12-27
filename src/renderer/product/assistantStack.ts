@@ -4,7 +4,7 @@ import type {
   AssistantStackLifecycleSnapshot,
   AssistantStackStatus,
 } from '../../shared/types/assistantStack';
-import { createIpcStore, useIpcStore } from '../lib/ipcStore';
+import { createIpcStore, followMain, useIpcStore } from '../lib/ipcStore';
 import { errorText } from '../../shared/utils/errorText';
 
 /**
@@ -16,22 +16,18 @@ import { errorText } from '../../shared/utils/errorText';
 
 const lifecycleStore = createIpcStore<AssistantStackLifecycleSnapshot>({
   initial: createLifecycleSnapshot('idle'),
-  start: (store) => {
-    let pushed = false;
-    window.electronAPI.assistantStack.onLifecycle((snapshot) => {
-      pushed = true;
-      const phaseChanged = snapshot.phase !== store.get().phase;
-      store.set(snapshot);
-      if (phaseChanged) void refreshAssistantStackStatus();
-    });
-    void window.electronAPI.assistantStack
-      .getLifecycle()
-      .then((snapshot) => {
-        // A pushed snapshot is newer than this answer.
-        if (snapshot && !pushed) store.set(snapshot);
-      })
-      .catch((): void => undefined);
-  },
+  start: (store) =>
+    followMain(store, {
+      read: () => window.electronAPI.assistantStack.getLifecycle(),
+      // A bridge stubbed in part can answer nothing.
+      accept: Boolean,
+      onChange: (apply) =>
+        window.electronAPI.assistantStack.onLifecycle((snapshot) => {
+          const phaseChanged = snapshot.phase !== store.get().phase;
+          apply(snapshot);
+          if (phaseChanged) void refreshAssistantStackStatus();
+        }),
+    }),
 });
 
 interface StatusState {

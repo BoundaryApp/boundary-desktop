@@ -17,6 +17,7 @@ import { CodingBusyButtons, CodingBusyWarning } from './CodingBusyChoice';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { Checkbox } from '../../components/ui/checkbox';
 import { CODING_COPY } from './codingCopy';
+import { THIS_HOST } from '../thisHost';
 
 /**
  * Coding-access card (ADR 0028 §9, mock flow 3). A coding task asked for a folder outside the
@@ -223,7 +224,7 @@ export const CodingAccessInterrupt: React.FC<CodingAccessInterruptProps> = ({
               />
               {gitAvailable
                 ? 'Start a git repo, so every change can be undone'
-                : `Git isn’t installed on this Mac, so ${APP_NAME} can’t start a repo`}
+                : `Git isn’t installed on ${THIS_HOST}, so ${APP_NAME} can’t start a repo`}
             </label>
           ) : null}
           <ul className="wb-coding-access-list">

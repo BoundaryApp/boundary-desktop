@@ -16,6 +16,7 @@ import { isRecord } from '../../../shared/utils/isRecord';
 import type { StackScripts } from './addonInstances';
 import type { ShareableAddon } from './addonShare';
 import { runScriptJson, type AddonScript } from './addonScript';
+import { THIS_HOST } from '../../thisHost';
 
 /** Why a call failed: the protocol's error names, `no_stack`, and `unexpected` for anything else. */
 export type MemberKeyFailure =
@@ -23,6 +24,7 @@ export type MemberKeyFailure =
   | 'login_refused'
   | 'no_access'
   | 'server_unreachable'
+  | 'certificate_untrusted'
   | 'not_found'
   | 'bad_input'
   | 'command_failed'
@@ -30,14 +32,16 @@ export type MemberKeyFailure =
   | 'unexpected';
 
 const MESSAGES: Record<MemberKeyFailure, string> = {
-  local_off: 'That server isn’t running on this Mac. Turn it on and try again.',
+  local_off: `That server isn’t running on ${THIS_HOST}. Turn it on and try again.`,
   login_refused: 'The server refused the owner’s sign-in.',
   no_access: 'That account can’t manage keys on this server.',
   server_unreachable: 'The server isn’t answering.',
+  certificate_untrusted:
+    'The agent stack couldn’t verify the HTTPS certificate at the server’s address, so it didn’t sign in. The server may be answering normally.',
   not_found: 'The server has no key with that id.',
   bad_input: 'The agent stack refused the key command.',
   command_failed: 'The server refused the request.',
-  no_stack: 'The agent stack isn’t on this Mac.',
+  no_stack: `The agent stack isn’t on ${THIS_HOST}.`,
   unexpected: 'The agent stack answered with something this version of the app can’t read.',
 };
 

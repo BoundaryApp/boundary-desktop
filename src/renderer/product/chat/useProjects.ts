@@ -18,8 +18,7 @@ import type { ChatScreenSnapshot } from './chatScreenCache';
 import { conversationTitle as conversationTitleFor } from './conversationKinds';
 import type { MoveProjectTarget } from './MoveProjectSheet';
 import type { ChatIds } from './useChatIds';
-import type { ChatLists } from './useChatLists';
-import { keepIfEqual } from './useChatLists';
+import { type ChatLists, keepIfEqual } from './useChatLists';
 
 const PROJECT_TOAST_MS = 8000;
 
@@ -74,14 +73,14 @@ export function useProjects({
   ids,
   lists,
   activeAgent,
-  showCenter,
+  onCreated,
 }: {
   cached: ChatScreenSnapshot | null;
   ids: Pick<ChatIds, 'activeThreadId' | 'sameChat'>;
   lists: Pick<ChatLists, 'threads' | 'setThreads' | 'setChannels' | 'agents'>;
   activeAgent: AgentProfile | null;
-  /** Opens the project page after a create. */
-  showCenter: (mode: 'project') => void;
+  /** After a create, with the new project shown: opens its empty composer (ADR 0084 §2). */
+  onCreated: () => void;
 }) {
   const { activeThreadId, sameChat } = ids;
   const { threads, setThreads, setChannels, agents } = lists;
@@ -141,7 +140,7 @@ export function useProjects({
     void refreshProjects();
   }, [refreshProjects]);
 
-  /** Show a project in the rail. Navigation only: no chat's folder changes (ADR 0024 §3). */
+  /** Show a scope in the rail. Navigation only: no chat's folder changes (ADR 0024 §3). */
   const showProject = useCallback(async (projectId: string | null) => {
     setActiveProjectId(projectId);
     mainActiveIdRef.current = projectId;
@@ -208,11 +207,11 @@ export function useProjects({
         }
         applyProjectsResult(result, true);
         setEmptyProjectOpen(false);
-        // A new project opens on its page; no open chat moves into it (ADR 0024).
-        showCenter('project');
+        // A new project opens on its empty composer; no open chat moves into it (ADR 0024).
+        onCreated();
       });
     },
-    [emptyProjectSheet, applyProjectsResult, showCenter]
+    [emptyProjectSheet, applyProjectsResult, onCreated]
   );
 
   // Folder-first create (0005), confirmed in a sheet with the coding switch (ADR 0028 §12).
@@ -239,12 +238,79 @@ export function useProjects({
   const [newProjectCodingBusy, setNewProjectCodingBusy] = useState<CodingAgentBusy | null>(null);
   const [newProjectCodingError, setNewProjectCodingError] = useState<string | null>(null);
 
+  // A create that was running before a relaunch: main reopens it with the form it was sent
+  // with, and the sheet follows its events instead of an awaited call.
+  const [resumed, setResumed] = useState<NewProjectInput | null>(null);
+  const [resumedRunId, setResumedRunId] = useState<string | null>(null);
+  const resumedHandledRef = useRef<string | null>(null);
+  const { adopt, ended: stepsEnded } = newProjectSteps;
+  const resumedRunning = resumedRunId !== null && !stepsEnded;
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const result = await window.electronAPI.projects.createRunning();
+      if (cancelled || !result.success || !result.running) return;
+      const running = result.running;
+      setNewProjectFolder({ success: true, hostPath: running.hostPath, name: running.name });
+      setResumed({ name: running.name, coding: running.coding });
+      setResumedRunId(running.runId);
+      adopt(running);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [adopt]);
+
+  useEffect(() => {
+    if (!resumedRunId || !stepsEnded || resumedHandledRef.current === resumedRunId) return;
+    resumedHandledRef.current = resumedRunId;
+    if (stepsEnded.success === false) {
+      if (stepsEnded.gaveUp) {
+        // Give up closes the sheet; the project isn't made.
+        newProjectSteps.clear();
+        setNewProjectFolder(null);
+        setResumed(null);
+        setResumedRunId(null);
+        void window.electronAPI.projects.createDismiss({ runId: resumedRunId });
+        return;
+      }
+      newProjectSteps.fail();
+      newProjectSheet.setError(stepsEnded.error || 'Could not create project.');
+      return;
+    }
+    const { projectId, codingError } = stepsEnded;
+    void (async () => {
+      await refreshProjects();
+      mainActiveIdRef.current = projectId;
+      setActiveProjectId(projectId);
+      onCreated();
+      if (codingError) {
+        setNewProjectCodingError(codingError);
+        return;
+      }
+      newProjectSteps.clear();
+      setNewProjectFolder(null);
+      setResumed(null);
+      setResumedRunId(null);
+      void window.electronAPI.projects.createDismiss({ runId: resumedRunId });
+    })();
+  }, [resumedRunId, stepsEnded, newProjectSteps, newProjectSheet, refreshProjects, onCreated]);
+
+  /** Drops a resumed run's record in main once its sheet is closed or replaced. */
+  const dismissResumed = useCallback(() => {
+    if (resumedRunId) void window.electronAPI.projects.createDismiss({ runId: resumedRunId });
+    setResumed(null);
+    setResumedRunId(null);
+  }, [resumedRunId]);
+
   const handleCreateNewProject = useCallback(
     async (input: NewProjectInput) => {
       const hostPath = newProjectFolder?.hostPath;
       if (!hostPath) return;
       setNewProjectCodingBusy(null);
       setNewProjectCodingError(null);
+      dismissResumed();
       const runId = newProjectSteps.begin(input.coding);
       setConnecting(true);
       try {
@@ -270,12 +336,18 @@ export function useProjects({
               setNewProjectCodingBusy(result.codingBusy);
               return;
             }
+            if (result.gaveUp) {
+              // Give up closes the sheet; main forgot the run when it answered.
+              newProjectSteps.clear();
+              setNewProjectFolder(null);
+              return;
+            }
             newProjectSteps.fail();
             newProjectSheet.setError(result.error ?? 'Could not create project.');
             return;
           }
           applyProjectsResult(result, true);
-          showCenter('project');
+          onCreated();
           if (result.codingError) {
             // The project is open behind the sheet; the sheet stays to say why coding is off.
             setNewProjectCodingError(result.codingError);
@@ -288,7 +360,7 @@ export function useProjects({
         setConnecting(false);
       }
     },
-    [newProjectFolder, newProjectSheet, newProjectSteps, applyProjectsResult, showCenter]
+    [newProjectFolder, newProjectSheet, newProjectSteps, applyProjectsResult, onCreated, dismissResumed]
   );
 
   /**
@@ -377,7 +449,7 @@ export function useProjects({
           return;
         }
         applyMoves(result.moved.map((m) => ({ sessionId: m.sessionId, projectId })));
-        const name = projects.find((p) => p.id === projectId)?.name ?? 'No project';
+        const name = projects.find((p) => p.id === projectId)?.name ?? 'Home';
         setMoveTarget(null);
         if (result.moved.length > 0) {
           setProjectToast({
@@ -439,15 +511,23 @@ export function useProjects({
     },
     newProject: {
       folder: newProjectFolder,
-      busy: newProjectSheet.busy,
+      busy: newProjectSheet.busy || resumedRunning,
       error: newProjectSheet.error,
       pick: (): void => void handleNewProject(),
       steps: newProjectSteps.steps,
+      waiting: newProjectSteps.waiting,
+      resumed,
+      giveUp: () => {
+        const runId = resumedRunId ?? newProjectSteps.currentRunId();
+        if (runId) void window.electronAPI.projects.createGiveUp({ runId });
+      },
       codingBusy: newProjectCodingBusy,
       codingError: newProjectCodingError,
       create: (input: NewProjectInput): void => void handleCreateNewProject(input),
       cancel: () =>
         newProjectSheet.dismiss(() => {
+          if (resumedRunning) return;
+          dismissResumed();
           setNewProjectFolder(null);
           setNewProjectCodingBusy(null);
           setNewProjectCodingError(null);

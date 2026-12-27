@@ -28,6 +28,7 @@ import {
 } from './bundledPaths';
 import { buildBundledRuntimeEnv, ensureContainersConf } from './containersConf';
 import { PodmanMachineService, createPodmanMachineService } from './PodmanMachineService';
+import { getEngineCreateRuns } from './engineCreateRuns';
 import {
   clearRuntimeProvisionProgress,
   setRuntimeProvisionProgress,
@@ -277,7 +278,7 @@ async function defaultEnsureBundledMachine(
   paths: NonNullable<ReturnType<typeof resolveBundledRuntimePaths>>,
   env: NodeJS.ProcessEnv
 ): Promise<{ apiEndpoint: string; dockerHost: string }> {
-  const service = createPodmanMachineService(paths, env, execFileAsync, await bundledEngineMiB());
+  const service = createPodmanMachineService(paths, env, execFileAsync, await bundledEngineMiB(), getEngineCreateRuns());
   const result = await service.ensureRunning((message, stage) => {
     persistDebugLog('runtime', 'podman provision progress', { message, stage: stage ?? null });
     setRuntimeProvisionProgress(message, stage);

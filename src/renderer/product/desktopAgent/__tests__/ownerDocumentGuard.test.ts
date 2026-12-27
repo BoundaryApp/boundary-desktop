@@ -79,6 +79,9 @@ function sourceFiles(dir: string): string[] {
   return existsSync(root) ? walk(root) : [];
 }
 
+// assistant-ui's Copy button writes through the page's navigator.
+const PAGE_CLIPBOARD = /\bnavigator\.clipboard\b|\bActionBarPrimitive\.Copy\b/;
+
 // Any UI can end up in the panel, and a direct write had three different failure styles.
 describe('clipboard writes in UI code', () => {
   it('go through useCopyText', () => {
@@ -90,7 +93,7 @@ describe('clipboard writes in UI code', () => {
         readFileSync(resolve(src, file), 'utf8')
           .split('\n')
           .map((text, index) => ({ text, line: index + 1 }))
-          .filter(({ text }) => /\bnavigator\.clipboard\b/.test(text) && !text.trim().startsWith('*') && !text.trim().startsWith('//'))
+          .filter(({ text }) => PAGE_CLIPBOARD.test(text) && !text.trim().startsWith('*') && !text.trim().startsWith('//'))
           .map(({ line, text }) => `${file}:${line} ${text.trim()}`)
       );
     expect(offending).toEqual([]);

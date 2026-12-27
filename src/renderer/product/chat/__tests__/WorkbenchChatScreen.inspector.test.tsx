@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dispatchAppCommand } from '../../useAppShortcuts';
 import { INSPECTOR_OPEN_STORAGE_KEY } from '../inspectorOpenPref';
 import {
-  inspectSources,
   renderScreen,
   setInspectorBeside,
   setUpScreen,
@@ -16,41 +15,7 @@ vi.mock('../WorkbenchThread', () => import('./workbenchChatScreenMocks'));
 
 const details = () => screen.queryByRole('complementary', { name: 'Details' });
 const stored = () => window.localStorage.getItem(INSPECTOR_OPEN_STORAGE_KEY);
-const selectedTab = () =>
-  within(details()!)
-    .getAllByRole('button')
-    .find((button) => button.classList.contains('is-on'))?.textContent;
 
-/** The Project tab's fixture with one extra folder the agent can't see. */
-function withUnmountedExtra() {
-  inspectSources.mockResolvedValue({
-    success: true,
-    inspect: {
-      projectId: 'p1',
-      registryExists: true,
-      stale: false,
-      sources: [
-        {
-          id: 'project',
-          path: '.',
-          hostPath: '/Users/ada/Documents/Job Search',
-          retrieval: 'files',
-          visibility: 'hub',
-          isHub: true,
-        },
-        {
-          id: 'notes-vault',
-          path: '/Users/ada/Notes/this-project',
-          hostPath: '/Users/ada/Notes/this-project',
-          retrieval: 'files',
-          visibility: 'unmounted',
-          isHub: false,
-        },
-      ],
-      index: [],
-    },
-  });
-}
 
 describe('The inspector starts closed and opens on request (ADR 0069)', () => {
   beforeEach(setUpScreen);
@@ -95,30 +60,16 @@ describe('The inspector starts closed and opens on request (ADR 0069)', () => {
     expect(details()).toBeNull();
   });
 
-  it('opens on the Check tab when a reply is sent to it', async () => {
+  it('opens the check as details when a reply is sent to it, and ‹ Who\'s here hides it again', async () => {
     startInspectorClosed();
     await renderScreen();
 
     fireEvent.click(screen.getByRole('button', { name: 'Check writing' }));
 
     await waitFor(() => expect(details()).toBeTruthy());
-    expect(selectedTab()).toBe('Check');
-  });
-
-  it('shows a source warning on the toggle and opens on its banner', async () => {
-    startInspectorClosed();
-    withUnmountedExtra();
-    await renderScreen();
-
-    const toggle = await screen.findByRole('button', {
-      name: 'Show details: notes-vault isn’t visible yet.',
-    });
-    expect(toggle.querySelector('.wb-insp-toggle-dot')).toBeTruthy();
-
-    fireEvent.click(toggle);
-
-    expect(selectedTab()).toBe('Project');
-    expect(within(details()!).getByText('notes-vault isn’t visible yet.')).toBeTruthy();
+    expect(within(details()!).getByText('Writing check')).toBeTruthy();
+    fireEvent.click(within(details()!).getByRole('button', { name: "‹ Who's here" }));
+    expect(details()).toBeNull();
   });
 
   describe('below 1280px', () => {

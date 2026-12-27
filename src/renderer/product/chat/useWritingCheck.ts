@@ -6,23 +6,18 @@ import type { WritingCheckRequest } from './WritingCheckPane';
 const FOCUS_MS = 2400;
 
 /**
- * The chat screen's writing check (writing check spec, phase 2): the reply last sent to the
- * inspector's Check tab, for the conversation it came from. Opening another conversation hides
- * it; coming back before another check shows it again.
+ * The chat screen's writing check (writing check spec, phase 2): the reply or file last checked,
+ * shown as the right panel's details. It stays through a change of conversation, as the details
+ * do (quiet start decision 12), until another check replaces it.
  */
-export function useWritingCheck(conversationKey: string) {
-  const [state, setState] = useState<{ key: string; check: WritingCheckRequest } | null>(null);
+export function useWritingCheck() {
+  const [check, setCheck] = useState<WritingCheckRequest | null>(null);
 
   const request = useCallback(
-    (check: Omit<WritingCheckRequest, 'seq'>) =>
-      setState((previous) => ({
-        key: conversationKey,
-        check: { ...check, seq: (previous?.check.seq ?? 0) + 1 },
-      })),
-    [conversationKey]
+    (next: Omit<WritingCheckRequest, 'seq'>) =>
+      setCheck((previous) => ({ ...next, seq: (previous?.seq ?? 0) + 1 })),
+    []
   );
-
-  const close = useCallback(() => setState(null), []);
 
   /** Shows a file's result, or why it couldn't be read; a cancelled pick changes nothing. */
   const showFile = useCallback(
@@ -78,9 +73,8 @@ export function useWritingCheck(conversationKey: string) {
   }, []);
 
   return {
-    check: state?.key === conversationKey ? state.check : null,
+    check,
     request,
-    close,
     showReply,
     checkFile,
     pickFile,

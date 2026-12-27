@@ -8,6 +8,16 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** `value` when it is a plain object, else an empty one, so its fields can be read and checked one by one. */
+export function recordOf(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
+/** Whether `value` is one of `list`'s items, narrowed to them: the check for an `as const` list. */
+export function isOneOf<const T extends readonly unknown[]>(list: T, value: unknown): value is T[number] {
+  return list.includes(value);
+}
+
 /** The calendar day on this device as `YYYY-MM-DD`, e.g. when daily limits start over. */
 export function localDay(now: Date): string {
   const month = String(now.getMonth() + 1).padStart(2, '0');

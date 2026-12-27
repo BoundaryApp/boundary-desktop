@@ -7,7 +7,7 @@ import {
   type ModelPrice,
   type PoolSettings,
 } from '../../../../../shared/types/confidential';
-import { choosePoolProvider, liveProblem, rankPool, type ProviderLiveState, type RankPoolInput } from '../pool';
+import { choosePoolProvider, effectiveLevel, liveProblem, rankPool, type ProviderLiveState, type RankPoolInput } from '../pool';
 
 const NOW = Date.parse('2026-11-08T12:00:00Z');
 
@@ -47,6 +47,8 @@ function liveOk(overrides: Partial<ProviderLiveState> = {}): ProviderLiveState {
     toolsWork: true,
     medianTtfbMs: null,
     livePrices: {},
+    levelCap: null,
+    levelCapReason: null,
     ...overrides,
   };
 }
@@ -80,6 +82,29 @@ describe('rankPool', () => {
     expect(reason(rankPool(input()), 'chutes')).toBe('not-added');
   });
 
+  it('drops a provider excluded for the model before ranking, with excluded', () => {
+    const ranking = rankPool(input({}, { excludedProviders: { qwen: ['near'] } }));
+    expect(serving(ranking)).toEqual(['prem']);
+    expect(reason(ranking, 'near')).toBe('excluded');
+    // A list for another model changes nothing here.
+    expect(serving(rankPool(input({}, { excludedProviders: { glmflash: ['near'] } })))).toEqual(['near', 'prem']);
+  });
+
+  it('gives excluded after not added and before every other reason', () => {
+    const settings = { excludedProviders: { qwen: ['chutes', 'phala', 'prem'] } };
+    const ranking = rankPool(input({ addedProviders: ['prem', 'near', 'phala'] }, settings));
+    expect(reason(ranking, 'chutes')).toBe('not-added');
+    // Phala is level C, below the B floor; the user's choice comes first.
+    expect(reason(ranking, 'phala')).toBe('excluded');
+    expect(reason(ranking, 'prem')).toBe('excluded');
+    expect(reason(rankPool(input({ addedProviders: ['prem', 'near', 'phala'] })), 'phala')).toBe('below-level');
+  });
+
+  it('applies an exclusion to a private project’s ranking too', () => {
+    const ranking = rankPool(input({ privateProject: true, projectFloor: 'C' }, { excludedProviders: { qwen: ['near'] } }));
+    expect(serving(ranking)).toEqual(['prem']);
+  });
+
   it('leaves out providers that carry no offer for the model', () => {
     expect(rankPool(input()).excluded.map((e) => e.providerId)).not.toContain('privatemode');
   });
@@ -91,6 +116,29 @@ describe('rankPool', () => {
     expect(reason(locked, 'prem')).toBe('below-level');
     expect(reason(locked, 'near')).toBe('below-level');
     expect(serving(rankPool(input({ privateProject: true, projectFloor: 'B' })))).toEqual(['near', 'prem']);
+  });
+
+  it('ranks a provider by the lower of its catalog level and its level cap', () => {
+    const glm = (privateProject: boolean, cap: ProviderLiveState['levelCap']) =>
+      rankPool(
+        input({
+          modelId: 'glmflash',
+          addedProviders: ['privatemode'],
+          privateProject,
+          providers: { privatemode: liveOk({ levelCap: cap, levelCapReason: cap === null ? null : 'unreviewed-release' }) },
+        })
+      );
+    expect(reason(glm(true, 'B'), 'privatemode')).toBe('below-level');
+    expect(serving(glm(false, 'B'))).toEqual(['privatemode']);
+    expect(serving(glm(true, null))).toEqual(['privatemode']);
+  });
+
+  it('effectiveLevel never raises a level', () => {
+    expect(effectiveLevel('A', liveOk({ levelCap: 'B' }))).toBe('B');
+    expect(effectiveLevel('B', liveOk({ levelCap: 'A' }))).toBe('B');
+    expect(effectiveLevel('C', liveOk({ levelCap: 'B' }))).toBe('C');
+    expect(effectiveLevel('A', null)).toBe('A');
+    expect(effectiveLevel('A', undefined)).toBe('A');
   });
 
   it('reports one reason, the first in order', () => {

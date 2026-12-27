@@ -21,6 +21,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { promisify } from 'node:util';
 import { captureFrames, createProbeLog } from './syncFsProbe';
+import { isRecord } from '../../shared/utils/isRecord';
 
 const WINDOW_MS = 1_000;
 /** A window with this many calls is logged by itself. */
@@ -297,9 +298,7 @@ export function fsTargets(op: string, args: unknown[]): unknown[] {
  * none is given) and, for spawn, execFile and fork, the program itself.
  */
 export function spawnTargets(op: string, args: unknown[], cwd: () => string): unknown[] {
-  const options = args.find(
-    (arg): arg is { cwd?: unknown } => typeof arg === 'object' && arg !== null && !Array.isArray(arg)
-  );
+  const options = args.find(isRecord);
   const folder = options?.cwd ?? cwd();
   const runsFile = !op.startsWith('exec') || op.startsWith('execFile');
   return runsFile ? [folder, args[0]] : [folder];

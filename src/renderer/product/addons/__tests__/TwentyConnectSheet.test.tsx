@@ -131,6 +131,18 @@ describe('TwentyConnectSheet', () => {
     expect(await screen.findByText('The stack isn’t running.')).toBeTruthy();
   });
 
+  it('names an unverified certificate instead of saying there was no answer', async () => {
+    const { fill, submit, addons } = open();
+    addons.twenty.connect.mockResolvedValueOnce({
+      success: true,
+      result: { ok: false, reason: 'certificate', message: "can't verify the certificate of Twenty at https://crm.example.com: curl exit 60", checks: [] },
+    });
+    fill('https://crm.example.com', 'work', 'rw-key');
+    fireEvent.click(submit());
+    expect(await screen.findByText('Couldn’t verify the certificate at https://crm.example.com')).toBeTruthy();
+    expect(screen.getByText('Nothing was saved.')).toBeTruthy();
+  });
+
   it('a name that already exists in the stack offers Replace it', async () => {
     const { fill, submit, addons, dialog } = open();
     addons.twenty.connect.mockResolvedValue({

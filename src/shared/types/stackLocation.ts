@@ -1,4 +1,4 @@
-import { STACK_CAPABILITY_FEATURES, type StackCapability } from '../stackCapabilities';
+import { MAC_CALENDARS_FEATURE, STACK_CAPABILITY_FEATURES, type StackCapability } from '../stackCapabilities';
 import type { ListenerVia, SshKeyRef, SshStackHostLocation, StackHostLocation } from './stackHostLocation';
 import { joinNames } from '../utils/format';
 import type { IpcOutcome } from '../ipc/result';
@@ -52,29 +52,29 @@ export type StackLocationCheck =
       reason: 'invalid' | 'key_unavailable' | 'connect_failed' | 'auth_failed' | 'not_a_stack' | 'host_failed' | 'listener_not_found' | 'listener_unreachable' | 'listener_refused';
       label: string;
       message: string;
-      /** For `host_failed`: the stack host's error code. */
-      hostError?: string;
     };
 
 export interface StackInstallJobStep {
   id: string;
   label: string;
   status: 'waiting' | 'running' | 'done';
+  /** A running step's live detail line, such as a step `install.sh` names that the plan doesn't. */
+  detail?: string;
 }
 
 /** The install or upgrade running, or last run, on another computer. */
 export interface StackInstallJobState {
   /** The location it runs against, as stored (`JSON.stringify`). */
   key: string;
-  hostLabel: string;
   host: string;
   kind: 'install' | 'upgrade';
   version: string;
+  phase: 'running' | 'done' | 'failed';
   /**
-   * `interrupted`: nothing runs here, but an `install.sh` run was being followed when Boundary
-   * closed; **Follow it** picks it up. Such a job has no steps.
+   * Set while the run waits on something: `connection` (Give up is offered) or `answer`, when it
+   * couldn't tell whether the install started on the host (Try again and Give up are offered).
    */
-  phase: 'running' | 'done' | 'failed' | 'interrupted';
+  waiting?: 'connection' | 'answer';
   steps: StackInstallJobStep[];
   /** True once no new step came for the no-progress time, when **Stop** appears. */
   stoppable: boolean;
@@ -84,6 +84,8 @@ export interface StackInstallJobState {
     version: string;
     needsUser: { message: string; version: string }[];
     notices: { message: string; version: string }[];
+    /** A remark on how the run ended, such as that its report was gone. */
+    note?: string;
   };
   error?: {
     code: string;
@@ -154,11 +156,12 @@ export function installStepLabel(id: string, hostLabel: string, version: string)
 /**
  * The features a stack on another computer can't offer yet, from the features of every
  * capability a remote host lacks (`STACK_CAPABILITY_FEATURES`), as one phrase for the page's note.
+ * Off macOS there are no Mac calendars to miss, so `hasMacCalendars` false leaves them out.
  */
-export function remoteStackMissingFeatures(): string {
-  const features = (Object.keys(STACK_CAPABILITY_FEATURES) as StackCapability[]).flatMap(
-    (capability) => STACK_CAPABILITY_FEATURES[capability]
-  );
+export function remoteStackMissingFeatures(hasMacCalendars: boolean): string {
+  const features = (Object.keys(STACK_CAPABILITY_FEATURES) as StackCapability[])
+    .flatMap((capability) => STACK_CAPABILITY_FEATURES[capability])
+    .filter((feature) => hasMacCalendars || feature !== MAC_CALENDARS_FEATURE);
   const phrase = joinNames(features);
   return phrase.charAt(0).toUpperCase() + phrase.slice(1);
 }

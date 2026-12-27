@@ -27,7 +27,6 @@ describe('hostBridgeHermesConfigSets', () => {
       ['mcp_servers.boundary.headers.Authorization', 'Bearer ${BOUNDARY_BRIDGE_TOKEN}'],
       ['mcp_servers.boundary.headers.X-Boundary-Tool-Catalog', toolCatalogFingerprint()],
       ['mcp_servers.boundary.timeout', '180'],
-      ['mcp_servers.boundary.connect_timeout', '60'],
       ['mcp_servers.boundary.keepalive_interval', '15'],
       ['mcp_servers.boundary.parked_retry_interval', '15'],
     ]);

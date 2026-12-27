@@ -1,7 +1,11 @@
 /**
  * Recreating stack services to apply a change: the web search mode, project and coding mounts, and the add-ons' MCP servers.
  */
-import { ASSISTANT_STACK_HEALTH_INTERVAL_MS } from '../../../shared/assistantStackConstants';
+import {
+  ASSISTANT_STACK_HEALTH_INTERVAL_MS,
+  ASSISTANT_STACK_HERMES_BOOT_TIMEOUT_MS,
+  ASSISTANT_STACK_UP_TIMEOUT_MS,
+} from '../../../shared/assistantStackConstants';
 import { isWebSearchMode, type WebSearchModeState } from '../../../shared/webSearchMode';
 import { WEB_SEARCH_MODE_ENV, findWebSearchModeOverrides } from './webSearchModeOverrides';
 import { boundaryComposeProfileArgs } from '../addons/addonComposeState';
@@ -42,8 +46,7 @@ export async function getWebSearchModeState(): Promise<WebSearchModeState> {
 /**
  * Replace a running hermes: `run` its compose commands, announce the replacement, then wait for
  * health. The start path and the settings restart don't use this: start announces after the
- * health wait, and the settings restart restarts rather than recreates and uses the full
- * stack-start budget.
+ * health wait, and the settings restart restarts rather than recreates.
  */
 async function replaceHermes(options: {
   reason: HermesReplacedReason;
@@ -59,7 +62,7 @@ async function replaceHermes(options: {
     notifyHermesReplaced(options.reason);
     options.onHealthWait?.();
     const ports = getStoredAssistantPorts();
-    await waitUntilAssistantHealthy(ports, 120_000);
+    await waitUntilAssistantHealthy(ports, ASSISTANT_STACK_HERMES_BOOT_TIMEOUT_MS);
     await options.afterHealthy?.(ports);
     return { success: true };
   } catch (error) {
@@ -163,7 +166,9 @@ export async function recreateHermesForProjectMounts(
             // A new coding folder needs both coding services for its mount.
             ...(codingAgent ? ['opencode', 'opencode-mcp'] : aliasesChanged ? ['opencode-mcp'] : []),
           ],
-          { timeout: 180_000 }
+          // Compose starts hermes-webui only once hermes is healthy, so this covers Hermes's whole
+          // boot. A Hermes that never gets healthy ends compose sooner, by its healthcheck.
+          { timeout: ASSISTANT_STACK_UP_TIMEOUT_MS }
         );
       }
     },

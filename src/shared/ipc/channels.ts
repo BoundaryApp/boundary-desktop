@@ -7,6 +7,7 @@
  * `window.electronAPI` takes its types from here.
  */
 import type { ChatCrossingsResult } from '../chatCrossingLedger';
+import type { LoginSaveNote, LoginSaveOptions } from '../types/loginSaves';
 import type { SkillWriteOutcome, SkillWriteResolvePayload, StagedSkillWrite } from '../skillWrites';
 import type {
   CirclesEventChannels,
@@ -26,6 +27,7 @@ import type {
   StackOwnModel,
 } from '../types/stackLocation';
 import type { InferenceStack } from '../types/inferenceChain';
+import type { RunProgressView } from '../types/runs';
 import type { DesktopAgentSpot } from '../types/desktopAgent';
 import type { AppCommand } from '../appCommands';
 import type { StackHostCapabilities } from '../stackCapabilities';
@@ -53,6 +55,11 @@ import type {
   ActualBudgetsResult,
   ActualConnectInput,
   AddonInstallOptions,
+  AliasAccount,
+  AliasAction,
+  AliasConnectInput,
+  AliasConnectResult,
+  EmailAlias,
   ActualConnectResult,
   ActualOverview,
   AddonScriptResult,
@@ -128,7 +135,7 @@ import type {
   CodingRemoveFolderPayload,
   CodingRevokePayload,
 } from '../types/codingFolders';
-import type { ProjectCreateProgressEvent } from '../types/projectCreate';
+import type { ProjectCreateProgressEvent, ProjectCreateRunning } from '../types/projectCreate';
 import type { ComposeInventorySnapshot } from '../types/composeInventory';
 import type {
   HermesSessionWritingVoice,
@@ -183,6 +190,9 @@ import type {
   HermesAgentSoulResult,
   HermesAgentSoulTextResult,
   HermesAgentSaveSoulPayload,
+  HermesProjectAgentAddPayload,
+  HermesProjectAgentPayload,
+  HermesProjectAgentResult,
   HermesAgentSaveSoulResult,
   HermesAgentsListResult,
   HermesAgentUpdatePayload,
@@ -309,6 +319,7 @@ import type {
   SetupProgress,
 } from '../types/setupProgress';
 import type { AppBadge } from '../appBadge';
+import type { IntegrationKeySummary } from '../types/integrationKeys';
 import type {
   WritingVoiceCheckSummary,
   WritingVoiceCreatePayload,
@@ -338,6 +349,8 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'confidential:set-settings': (args: PoolSettings) => ConfidentialState;
   'confidential:rank': (args: { modelId: string; privateProject: boolean; projectFloor?: TrustLevel }) => PoolRanking | null;
   'confidential:refresh': () => ConfidentialState;
+  /** Runs an added provider's tool test again and keeps the result. */
+  'confidential:retest-tools': (args: { id: string }) => ConfidentialState;
   'addons:list': () => AddonListing[];
   /** `access` is the local workspace's setting, written before the restart step. */
   'addons:install': (id: AddonId, options?: AddonInstallOptions) => IpcResult;
@@ -395,6 +408,18 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'addons:vikunja-account': () => { username: string } | null;
   /** Copies that account's password to the clipboard, which clears after 60 s. It stays in main. */
   'addons:vikunja-copy-password': () => IpcResult;
+  /** The connected email alias accounts, without keys. Reads the add-on's store; no request leaves this computer. */
+  'addons:alias-accounts': () => AliasAccount[];
+  /** The key goes to `addon.sh`'s stdin only; main keeps no copy. The first account also turns the add-on on. */
+  'addons:alias-connect': (input: AliasConnectInput) => IpcResult<{ result: AliasConnectResult }>;
+  /** The account's aliases stay on the service. */
+  'addons:alias-disconnect': (slug: string) => IpcResult;
+  /** Asks the alias service for the aliases the stack made on an account. */
+  'addons:alias-list': (slug: string) => IpcResult<{ aliases: EmailAlias[] }>;
+  /** Turns one alias on or off, or deletes it on the service. */
+  'addons:alias-change': (slug: string, id: string, action: AliasAction) => IpcResult;
+  /** Copies LightRAG's WebUI password (user `admin`) to the clipboard, which clears after 60 s. It stays in main. */
+  'addons:lightrag-copy-password': () => IpcResult;
   /** Bitwarden's accounts and requests as main last read them. */
   'addons:bitwarden-overview': () => BitwardenOverview;
   /** Runs `vault.sh status --json` and `requests --json`, then answers as `bitwarden-overview`. */
@@ -425,6 +450,14 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'addons:running-work': () => RunningWorkItem[];
   /** The installer's current snapshot, so a reopened page shows a run in progress. */
   'addons:snapshot': () => AddonInstallSnapshot | null;
+  /** Every listed durable run's progress view, newest first (ADR 0085 §3). */
+  'runs:list': () => RunProgressView[];
+  /** Stop, where main still allows it (ADR 0046 §6). A waiting run is given up and shows cancelled. */
+  'runs:stop': (runId: string) => IpcResult;
+  /** Try again: re-enters a failed run at its failed step. */
+  'runs:retry': (runId: string) => IpcResult;
+  /** Give up a waiting or failed run. */
+  'runs:give-up': (runId: string) => IpcResult;
   /** The unread count on the app's icon; main ignores a malformed badge. */
   'app-badge:set': (badge: AppBadge) => void;
   /** **Keep the agent button on the desktop** (ADR 0058 §17): whether this platform has it, and its position. */
@@ -442,6 +475,8 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'desktop-agent:show-window': () => void;
   /** The shortcut that toggles the panel from any app, or null for none (ADR 0058 §11). */
   'desktop-agent:set-shortcut': (accelerator: string | null) => IpcResult;
+  /** Whether Boundary's window is showing now; `app-window:shown` carries the changes. */
+  'app-window:is-shown': () => boolean;
   'appearance:get-theme': () => ThemePreference;
   'appearance:set-theme': (preference: ThemePreference) => IpcResult;
   'crash-reports:get': () => CrashReportsView;
@@ -452,7 +487,7 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'media:get-access': () => MediaAccess;
   /** Shows the macOS prompt for one device if it hasn't been answered, then reports its status. */
   'media:request-access': (device: MediaDevice) => MediaAccessStatus;
-  /** Opens System Settings at the camera or microphone privacy pane. */
+  /** Opens the system's camera or microphone privacy settings (macOS and Windows); rejects when they can't be opened. */
   'media:open-privacy-settings': (device: MediaDevice) => void;
   /** Whether this window is in a call, so quitting can ask first. */
   'calls:live': (live: boolean) => void;
@@ -514,10 +549,10 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
     kind: 'install' | 'upgrade';
     leaveOutModels: boolean;
   }) => StackInstallStartResult;
-  /** **Follow it**: follows the install that was running when Boundary closed. */
-  'stack-location:follow-install': () => StackInstallStartResult;
-  /** **Forget it**: drops that install without following it. False while an install runs. */
-  'stack-location:forget-install': () => boolean;
+  /** **Give up**: ends a run waiting for its connection or an answer. False when there is nothing to give up. */
+  'stack-location:give-up-install': () => boolean;
+  /** **Try again**: retries a run waiting for an answer. False when there is nothing to retry. */
+  'stack-location:retry-install': () => boolean;
   /** True when the stop was sent; only once **Stop** is offered. */
   'stack-location:stop-install': () => boolean;
   'stack-location:switch': (location: StackHostLocation) => StackLocationSwitchResult;
@@ -543,6 +578,10 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'provider-signup:start': (payload: { catalogId: string; profile: SignupProfile }) => StartSignupRunResult;
   /** The newest sign-up run per provider, without run ids. */
   'provider-signup:runs': () => SignupRunRecord[];
+  /** The card's first message went out in the chat: the run's recipe no longer needs sending. */
+  'provider-signup:sent': (payload: { threadId: string }) => void;
+  /** Send it: the recipe again for the open, unsent sign-up of a provider. */
+  'provider-signup:resend': (payload: { catalogId: string }) => StartSignupRunResult;
 
   'whats-new:get-state': () => WhatsNewSnapshot | null;
   'whats-new:mark-seen': (version: string) => void;
@@ -563,7 +602,6 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'updates:move-to-applications': () => void;
 
   'resources:get-snapshot': () => HostResourceSnapshot;
-  'resources:get-compose-inventory': () => ComposeInventorySnapshot;
   'resources:subscribe-compose-inventory': () => IpcResult;
   'resources:unsubscribe-compose-inventory': () => IpcResult;
 
@@ -585,9 +623,15 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'host-bridge:rotate-tokens': () => IpcResult;
   'host-bridge:host-access': () => HostAccessView;
   'host-bridge:host-access-set': (level: HostAccessLevel) => HostAccessView;
+  /** macOS: opens System Settings at Privacy & Security → Full Disk Access (host access phase 4). */
+  'host-bridge:open-full-disk-access': () => void;
   'host-bridge:changes-list': (sessionId?: string) => HostChangesListing;
   'host-bridge:changes-undo-turn': (sessionId: string, turnKey: string, force?: string[]) => UndoResult;
   'host-bridge:changes-undo-entry': (id: string, force?: string[]) => UndoResult;
+  /** Integration keys Boundary holds (ADR 0082 §6). Never the key or its placeholder. */
+  'integration-keys:list': () => IntegrationKeySummary[];
+  /** Remove a key: its placeholder stops working and every profile's `.env` loses the variable. */
+  'integration-keys:remove': (name: string) => { removed: boolean };
 
   'calendars:list': () => CalendarListResult;
   'calendars:prepare': () => CalendarPrepareResult;
@@ -673,6 +717,12 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
     payload: HermesChatCredentialRespondPayload
   ) => HermesChatRespondResult;
   'hermes-chat:credential-pending': () => HermesChatCredentialRequestEvent[];
+  /** What a waiting new-login card can save to; null when it shows no choice. */
+  'hermes-chat:login-save-options': (rpcRequestId: string) => LoginSaveOptions | null;
+  'hermes-chat:login-saves': () => LoginSaveNote[];
+  /** `unlocked`: the account was unlocked for this try. */
+  'hermes-chat:login-save-retry': (id: string, unlocked?: boolean) => void;
+  'hermes-chat:login-save-dismiss': (id: string) => void;
   'hermes-chat:clarify-respond': (payload: HermesChatClarifyRespondPayload) => HermesChatRespondResult;
   'hermes-chat:clarify-pending': () => HermesChatClarifyRequestEvent[];
   'hermes-chat:approval-pending': (sessionId?: string) => HermesChatApprovalEvent[];
@@ -693,6 +743,8 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'hermes-agents:reveal-soul': (payload: HermesAgentSoulPayload) => IpcResult;
   'hermes-agents:soul-text': (payload: HermesAgentSoulPayload) => HermesAgentSoulTextResult;
   'hermes-agents:save-soul': (payload: HermesAgentSaveSoulPayload) => HermesAgentSaveSoulResult;
+  'hermes-agents:add-to-project': (payload: HermesProjectAgentAddPayload) => HermesProjectAgentResult;
+  'hermes-agents:remove-from-project': (payload: HermesProjectAgentPayload) => HermesProjectAgentResult;
   'hermes-agents:set-writing-voices': (
     slug: string,
     voices: AgentWritingVoices
@@ -716,6 +768,12 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'hermes-projects:list': () => HermesProjectsListResult;
   'hermes-projects:pick-folder': () => IpcResult<{ hostPath?: string; canceled?: boolean }>;
   'hermes-projects:create-host': (payload: HermesProjectCreateHostPayload) => HermesProjectResult;
+  /** The folder create in progress, or one that ended and wasn't dismissed (ADR 0085). */
+  'hermes-projects:create-running': () => IpcResult<{ running: ProjectCreateRunning | null }>;
+  /** Gives up a create that waits for the stack; `runId` is its progress key. */
+  'hermes-projects:create-give-up': (payload: { runId: string }) => IpcResult;
+  /** Takes an ended create off the list. */
+  'hermes-projects:create-dismiss': (payload: { runId: string }) => IpcResult;
   'hermes-projects:create-empty': (payload: HermesProjectCreateEmptyPayload) => HermesProjectResult;
   'hermes-projects:select': (payload: HermesProjectSelectPayload) => HermesProjectResult;
   'hermes-projects:change-folder': (payload: HermesProjectChangeFolderPayload) => HermesProjectResult;
@@ -810,6 +868,8 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'coding-folders:check-new-folder': (payload: { parent: string; name: string }) => CodingNewFolderCheck;
   'coding-folders:pick-parent': (payload?: { defaultPath?: string }) => IpcResult<{ canceled?: boolean; hostPath?: string }>;
   'coding-folders:inspect-folder': (payload: { hostPath: string }) => CodingFolderInspect;
+  'coding-folders:access-pending': (sessionId: string) => CodingAccessRequestEvent[];
+  'coding-folders:access-settle': (payload: { id: string }) => void;
 }
 
 /**
@@ -832,6 +892,8 @@ export interface IpcEventChannels extends CirclesEventChannels {
   /** The confidential pool's providers or settings changed. */
   'confidential:state': ConfidentialState;
   'addons:progress': AddonInstallSnapshot;
+  /** The listed durable runs' progress views changed. */
+  'runs:changed': RunProgressView[];
   /** What the stack host can do changed, such as callbacks from an SSH host turning on. */
   'stack-host:capabilities-changed': StackHostCapabilities;
   /** The add-on changes waiting for an assistant restart, whenever the list changes. */
@@ -881,6 +943,8 @@ export interface IpcEventChannels extends CirclesEventChannels {
   /** A skill write left main: answered here or elsewhere, or Hermes no longer holds it. */
   'hermes-chat:skill-write-cleared': { pendingId: string };
   'hermes-chat:credential-request': HermesChatCredentialRequestEvent;
+  /** Every login save with a note to show, each time one changes. */
+  'hermes-chat:login-saves-changed': LoginSaveNote[];
   'hermes-chat:clarify-request': HermesChatClarifyRequestEvent;
   /** A clarify request left main without an answer from here (withdrawn, or its socket dropped). */
   'hermes-chat:clarify-cleared': { rpcRequestId: string };
@@ -898,6 +962,8 @@ export interface IpcEventChannels extends CirclesEventChannels {
   'writing-voices:changed': void;
   'hermes-projects:create-progress': ProjectCreateProgressEvent;
   'coding-folders:access-request': CodingAccessRequestEvent;
+  /** A request the user answered; every view drops its card. */
+  'coding-folders:access-request-cleared': { id: string };
 }
 
 export type IpcChannel = keyof IpcInvokeChannels;

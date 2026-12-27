@@ -25,6 +25,11 @@ const h = vi.hoisted(() => {
       calendarHelper: step('calendarHelper'),
       experiments: step('experiments'),
       circlesNetwork: step('circlesNetwork'),
+      addonRuns: vi.fn(() => void order.push('addonRuns')),
+      stackInstallRuns: vi.fn(() => void order.push('stackInstallRuns')),
+      engineCreateRuns: vi.fn(() => void order.push('engineCreateRuns')),
+      signupRuns: vi.fn(() => void order.push('signupRuns')),
+      projectCreateRuns: vi.fn(() => void order.push('projectCreateRuns')),
       stackLink: step('stackLink'),
       usedServices: step('usedServices'),
       circles: step('circles'),
@@ -89,6 +94,11 @@ async function loadQuit(platform: NodeJS.Platform = 'darwin') {
   vi.resetModules();
   Object.defineProperty(process, 'platform', { value: platform, configurable: true });
   const quit = await import('../quit');
+  // In the order index.ts registers them; index.test.ts holds it to that.
+  const { registerRunHost } = await import('../services/runs/runHosts');
+  for (const host of ['addonRuns', 'stackInstallRuns', 'engineCreateRuns', 'signupRuns', 'projectCreateRuns'] as const) {
+    registerRunHost({ progress: () => null, suspendForQuit: h.steps[host] });
+  }
   const onSpy = vi.spyOn(process, 'on').mockImplementation(((event: string, fn: Handler) => {
     h.processHandlers[event] = fn;
     return process;
@@ -132,6 +142,11 @@ describe('runQuitTeardown', () => {
       'calendarHelper',
       'experiments',
       'circlesNetwork',
+      'addonRuns',
+      'stackInstallRuns',
+      'engineCreateRuns',
+      'signupRuns',
+      'projectCreateRuns',
       'stackLink',
       'usedServices',
       'circles',
@@ -140,7 +155,62 @@ describe('runQuitTeardown', () => {
       'bundledMachine',
       'dockerDestroy',
     ]);
-    expect(Object.keys(stepMs)).toHaveLength(13);
+    expect(Object.keys(stepMs)).toHaveLength(14);
+  });
+
+  it('suspends add-on runs before the stack stops', async () => {
+    const quit = await loadQuit();
+    await quit.runQuitTeardown();
+    const at = (step: string) => h.order.indexOf(step);
+    expect(at('addonRuns')).toBe(at('stackLink') - 5);
+    expect(at('addonRuns')).toBeLessThan(at('assistantStack'));
+  });
+
+  it('suspends the SSH install host right after the add-on host, before the stack stops', async () => {
+    const quit = await loadQuit();
+    await quit.runQuitTeardown();
+    const at = (step: string) => h.order.indexOf(step);
+    expect(at('stackInstallRuns')).toBe(at('addonRuns') + 1);
+    expect(at('stackInstallRuns')).toBeLessThan(at('stackLink'));
+    expect(at('stackInstallRuns')).toBeLessThan(at('assistantStack'));
+  });
+
+  it('suspends engine creation before the bundled machine stops', async () => {
+    const quit = await loadQuit();
+    await quit.runQuitTeardown();
+    const at = (step: string) => h.order.indexOf(step);
+    expect(at('engineCreateRuns')).toBe(at('stackInstallRuns') + 1);
+    expect(at('engineCreateRuns')).toBeLessThan(at('bundledMachine'));
+  });
+
+  it('suspends the sign-up host right after engine creation, before the stack stops', async () => {
+    const quit = await loadQuit();
+    await quit.runQuitTeardown();
+    const at = (step: string) => h.order.indexOf(step);
+    expect(at('signupRuns')).toBe(at('engineCreateRuns') + 1);
+    expect(at('signupRuns')).toBeLessThan(at('stackLink'));
+    expect(at('signupRuns')).toBeLessThan(at('assistantStack'));
+  });
+
+  it('suspends the folder create host right after the sign-up host, before the stack stops', async () => {
+    const quit = await loadQuit();
+    await quit.runQuitTeardown();
+    const at = (step: string) => h.order.indexOf(step);
+    expect(at('projectCreateRuns')).toBe(at('signupRuns') + 1);
+    expect(at('projectCreateRuns')).toBeLessThan(at('stackLink'));
+    expect(at('projectCreateRuns')).toBeLessThan(at('assistantStack'));
+  });
+
+  it('a run host that fails to suspend is logged and does not stop the others', async () => {
+    const quit = await loadQuit();
+    h.steps.addonRuns.mockImplementationOnce(() => {
+      throw new Error('add-on host broke');
+    });
+    await quit.runQuitTeardown();
+    expect(h.persistDebugLog).toHaveBeenCalledWith('startup', 'quit step failed', { step: 'runHosts', message: 'Error: add-on host broke' });
+    for (const step of ['stackInstallRuns', 'engineCreateRuns', 'signupRuns', 'projectCreateRuns', 'assistantStack'] as const) {
+      expect(h.steps[step]).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('logs a failed step and still runs the rest', async () => {
@@ -220,7 +290,7 @@ describe('before-quit', () => {
     const event = { preventDefault: vi.fn() };
     h.appHandlers['before-quit'](event);
     expect(event.preventDefault).toHaveBeenCalled();
-    expect(quit.isQuitting()).toBe(true);
+    expect((await import('../quitState')).isQuitting()).toBe(true);
     expect(h.closeDesktopAgentWindowsForGood).toHaveBeenCalled();
     expect(h.mainWindow!.show).toHaveBeenCalled();
     expect(h.steps.assistantStack).not.toHaveBeenCalled();
@@ -241,12 +311,23 @@ describe('before-quit', () => {
     h.appHandlers['before-quit']({ preventDefault: vi.fn() });
     await vi.advanceTimersByTimeAsync(500);
     expect(h.confirmQuit).toHaveBeenCalled();
-    expect(quit.isQuitting()).toBe(false);
+    expect((await import('../quitState')).isQuitting()).toBe(false);
     expect(h.steps.assistantStack).not.toHaveBeenCalled();
   });
 });
 
 describe('before-quit with experiment warnings', () => {
+  it('gives the host files the warnings and the quitting flag', async () => {
+    const quit = await loadQuit();
+    const state = await import('../quitState');
+    quit.registerQuitHandlers({ isDevelopment: false, saveDisplay: () => undefined });
+    h.warnings = ['A run is going.'];
+    expect(state.quitWarnings()).toEqual(['A run is going.']);
+    expect(state.isQuitting()).toBe(false);
+    quit.stopStackThen(() => undefined);
+    expect(state.isQuitting()).toBe(true);
+  });
+
   it('asks before quitting while an experiment warns', async () => {
     const quit = await loadQuit();
     quit.registerQuitHandlers({ isDevelopment: false, saveDisplay: vi.fn() });
@@ -256,7 +337,7 @@ describe('before-quit with experiment warnings', () => {
     h.appHandlers['before-quit'](e);
     await vi.advanceTimersByTimeAsync(500);
     expect(h.confirmQuit).toHaveBeenCalledWith(expect.any(Function), ['A run is going.']);
-    expect(quit.isQuitting()).toBe(false);
+    expect((await import('../quitState')).isQuitting()).toBe(false);
   });
 
   it('quits at once with no call and no warning', async () => {
@@ -264,7 +345,7 @@ describe('before-quit with experiment warnings', () => {
     quit.registerQuitHandlers({ isDevelopment: false, saveDisplay: vi.fn() });
     h.appHandlers['before-quit']({ preventDefault: vi.fn() });
     expect(h.confirmQuit).not.toHaveBeenCalled();
-    expect(quit.isQuitting()).toBe(true);
+    expect((await import('../quitState')).isQuitting()).toBe(true);
   });
 
   it('shows the call and the run warning together', async () => {
@@ -275,7 +356,7 @@ describe('before-quit with experiment warnings', () => {
     h.appHandlers['before-quit']({ preventDefault: vi.fn() });
     await vi.advanceTimersByTimeAsync(500);
     expect(h.confirmQuit).toHaveBeenCalledWith(expect.any(Function), ['A run is going.']);
-    expect(quit.isQuitting()).toBe(true);
+    expect((await import('../quitState')).isQuitting()).toBe(true);
   });
 });
 

@@ -8,7 +8,11 @@ const pathWithBun = [join(homedir(), '.bun', 'bin'), process.env[pathKey]]
   .filter(Boolean)
   .join(delimiter);
 
-execSync('bun install', {
+// Every workflow installs through here, so the lockfile is frozen as in check.mjs and land: an
+// install that would change bun.lock fails instead of resolving versions nobody locked.
+// BOUNDARY_UNFROZEN_INSTALL=1 lets a local run update bun.lock after editing package.json.
+const frozen = process.env.BOUNDARY_UNFROZEN_INSTALL !== '1';
+execSync(frozen ? 'bun install --frozen-lockfile' : 'bun install', {
   stdio: 'inherit',
   env: { ...process.env, [pathKey]: pathWithBun },
 });

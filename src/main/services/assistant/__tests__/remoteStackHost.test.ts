@@ -57,7 +57,8 @@ describe('a stack on another computer', () => {
     host = createFakeSshStackHost({ ports: { apiServer: 50123 } });
     state.selection = { ok: true, host };
     fakes.runCompose.mockReset().mockResolvedValue({ stdout: '', stderr: '' });
-    fetchMock.mockClear();
+    // A test below makes fetch answer not-ok; every test starts with a stack that answers.
+    fetchMock.mockReset().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
   });
 
@@ -117,8 +118,6 @@ describe('a stack on another computer', () => {
 
   describe('when the connection drops while ready', () => {
     beforeEach(async () => {
-      // An earlier test leaves fetch answering not-ok.
-      fetchMock.mockResolvedValue({ ok: true });
       await ensureAssistantStackRunning();
       vi.useFakeTimers();
     });

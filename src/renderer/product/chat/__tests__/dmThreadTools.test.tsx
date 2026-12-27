@@ -206,6 +206,17 @@ describe('DM long-thread tools (chat types Phase 7a)', () => {
     expect(getContextBreakdown).toHaveBeenCalledWith({ sessionId: 's-dm' });
   });
 
+  it('fills the context meter from the breakdown when the DM opens', async () => {
+    getContextBreakdown.mockResolvedValueOnce({
+      success: true,
+      breakdown: { categories: [], contextUsed: 6100, contextMax: 100000, contextPercent: 6.1, contextEstimated: false },
+    });
+    const { container } = render(<Dm />);
+    await screen.findByText('Two more.');
+    await act(async () => undefined);
+    expect(container.querySelector('.wb-meter')?.textContent).toContain('6.1K / 100K');
+  });
+
   it('says so when the earlier part is summarised (7b)', async () => {
     getContextBreakdown.mockResolvedValueOnce({
       success: true,

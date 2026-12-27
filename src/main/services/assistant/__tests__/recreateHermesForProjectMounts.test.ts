@@ -28,7 +28,9 @@ vi.mock('../localStackMode', async (importOriginal) => ({
   isLocalAssistantStackMode: () => isLocalAssistantStackMode(),
 }));
 
+import { ASSISTANT_STACK_HERMES_BOOT_TIMEOUT_MS } from '../../../../shared/assistantStackConstants';
 import { recreateHermesForProjectMounts } from '../AssistantStackService';
+import { resetHermesProjectsStoreForTests, upsertStoredHermesProject } from '../hermes/hermesProjectStore';
 import { onHermesReplaced } from '../hermesLifecycle';
 import { composeCalls, dockerRuntime } from './stackServiceMocks';
 
@@ -72,6 +74,28 @@ describe('recreateHermesForProjectMounts', () => {
     expect(env.COMPOSE_PROFILES?.split(',')).toContain('research');
   });
 
+  it('passes each folder project’s path as a write root, from the project list as it is then', async () => {
+    isLocalAssistantStackMode.mockReturnValue(false);
+    resetHermesProjectsStoreForTests();
+    upsertStoredHermesProject({
+      id: 'p1',
+      name: 'Notes',
+      slug: 'notes',
+      hostPath: '/Users/ada/Notes',
+      containerPath: '/Users/ada/Notes',
+      kind: 'host-folder',
+      createdAt: '',
+      updatedAt: '',
+    });
+    await recreateHermesForProjectMounts();
+    resetHermesProjectsStoreForTests();
+    await recreateHermesForProjectMounts();
+    const [mounted, removed] = composeCalls(runCompose);
+    expect(mounted.env.HERMES_EXTRA_WRITE_ROOTS).toBe(':/Users/ada/Notes');
+    expect(mounted.env.CODING_EXTRA_ROOTS).toBe('');
+    expect(removed.env.HERMES_EXTRA_WRITE_ROOTS).toBe('');
+  });
+
   it('routes web searches through search-gate and starts its profile', async () => {
     isLocalAssistantStackMode.mockReturnValue(false);
     await recreateHermesForProjectMounts();
@@ -92,6 +116,31 @@ describe('recreateHermesForProjectMounts', () => {
     fs.writeFileSync(path.join(checkout.root, '.env'), 'HERMES_TERMINAL_BACKEND=local\n', 'utf8');
     expect(await recreateHermesForProjectMounts()).toEqual({ success: true });
     expect(upServices()).toEqual(['hermes']);
+  });
+
+  // Compose starts hermes-webui only once hermes is healthy, so `up` lasts as long as Hermes's boot.
+  // On a busy Mac that was 245 s and 309 s.
+  it('lets a slow Hermes boot finish instead of ending compose', async () => {
+    isLocalAssistantStackMode.mockReturnValue(false);
+    runCompose.mockImplementation((_runtime: unknown, _args: string[], options: { timeout: number }) =>
+      new Promise((resolve, reject) => {
+        const killed = setTimeout(() => reject(new Error('Command failed: docker compose up')), options.timeout);
+        setTimeout(() => {
+          clearTimeout(killed);
+          resolve({ stdout: '', stderr: '' });
+        }, 309_000);
+      })
+    );
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const pending = recreateHermesForProjectMounts();
+      // The compose context reads real files first; the clock moves once `up` runs.
+      while (!runCompose.mock.calls.length) await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(310_000);
+      expect(await pending).toEqual({ success: true });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   describe('telling add-ons', () => {
@@ -125,7 +174,7 @@ describe('recreateHermesForProjectMounts', () => {
         const pending = recreateHermesForProjectMounts();
         await vi.advanceTimersByTimeAsync(0);
         expect(replaced.mock.calls).toEqual([['project-mounts']]);
-        await vi.advanceTimersByTimeAsync(130_000);
+        await vi.advanceTimersByTimeAsync(ASSISTANT_STACK_HERMES_BOOT_TIMEOUT_MS + 10_000);
         expect((await pending).success).toBe(false);
         expect(replaced.mock.calls).toEqual([['project-mounts']]);
       } finally {

@@ -71,6 +71,15 @@ export function useCirclesOpen(): OpenState {
 }
 
 /**
+ * Read the stored place and last channels again, after a kept value was put back in storage.
+ * Writes nothing and goes nowhere.
+ */
+export function rereadCirclesOpen(): void {
+  state = null;
+  for (const listener of listeners) listener();
+}
+
+/**
  * Open a Circle on `channel`, or on the one last open there, and go to the Circles destination.
  * Every link into a Circle comes through here (ADR 0052 §6). The call view gives way, since it
  * takes the place the Circle shows in; the call goes on in the bar.

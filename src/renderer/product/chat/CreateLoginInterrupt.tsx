@@ -6,6 +6,7 @@ import type {
 import { InterruptCard } from '../../components/ui/interrupt-card';
 import { credentialKicker, credentialNote, credentialWhy } from './credentialCopy';
 import { CredentialNote } from './CredentialInterrupt';
+import { LoginSaveRow, useLoginSavePick } from './LoginSaveRow';
 import { Input } from '../../components/ui/input';
 
 interface CreateLoginInterruptProps {
@@ -31,6 +32,7 @@ export const CreateLoginInterrupt: React.FC<CreateLoginInterruptProps> = ({
 }) => {
   const [ownPassword, setOwnPassword] = useState(false);
   const [password, setPassword] = useState('');
+  const [save, setSave] = useLoginSavePick(request.rpcRequestId);
   const passwordRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -48,8 +50,9 @@ export const CreateLoginInterrupt: React.FC<CreateLoginInterruptProps> = ({
     if (!canApprove) return;
     const createLogin = ownPassword ? { password } : ({ generate: true } as const);
     setPassword('');
-    onRespond({ createLogin });
-  }, [canApprove, onRespond, ownPassword, password]);
+    // `chat` is filled in where the answer is sent.
+    onRespond({ createLogin, ...(save ? { bitwarden: { account: save.on ? save.account : null, chat: null } } : {}) });
+  }, [canApprove, onRespond, ownPassword, password, save]);
 
   const decline = useCallback(() => {
     if (busy) return;
@@ -93,6 +96,7 @@ export const CreateLoginInterrupt: React.FC<CreateLoginInterruptProps> = ({
           </label>
         </div>
       ) : null}
+      {save ? <LoginSaveRow pick={save} disabled={busy} onPick={setSave} /> : null}
       <CredentialNote id="wb-create-login-note" note={credentialNote(request)} error={error} />
       <div className="wb-approve-actions">
         <button type="submit" className="run" disabled={!canApprove}>

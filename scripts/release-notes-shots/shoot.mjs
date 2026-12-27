@@ -13,17 +13,13 @@
  * <image>.json with that anchor's box. An image with no scene, or an anchor that isn't on the
  * page, fails the run.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { serveHarness } from '../lib/serveHarness.mjs';
+import { NOW, VIEWPORT } from '../lib/harnessConstants.mjs';
+import { runHarness } from '../lib/harnessRun.mjs';
 import { anchorBoxesFor } from './markers.mjs';
 import { SCENES, withExtraScenes } from './scenes.mjs';
-
-/** Matches the harness's own window and clock, so a shot looks like the published ones. */
-const VIEWPORT = { width: 1440, height: 900 };
-const NOW = new Date('2026-11-09T10:30:00Z');
 
 const args = process.argv.slice(2);
 const dir = path.resolve(args[0] ?? process.env.BOUNDARY_RELEASE_NOTES_DIR ?? '');
@@ -88,69 +84,66 @@ if (missing.length > 0) {
 }
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'ui-screenshot');
-const siteDir = mkdtempSync(path.join(tmpdir(), 'release-notes-shots-'));
 
-const { url, browser, close } = await serveHarness({
-  root,
-  outDir: siteDir,
-  // The harness bundles the content being shot, so a scene can show the notes themselves.
-  releaseNotesDir: dir,
-  build: { minify: false, chunkSizeWarningLimit: 100_000 },
-});
+await runHarness(
+  {
+    root,
+    name: 'release-notes-shots',
+    themes: ['dark'],
+    // The shots go beside each release's notes, not to a folder of their own.
+    out: false,
+    // A page error is printed but doesn't fail the run on its own: a render that really broke
+    // leaves a blank screenshot, and reading the scene's anchors then fails below.
+    pageErrors: 'warn',
+    // The window and clock the published shots use.
+    pageOptions: { viewport: VIEWPORT, deviceScaleFactor: 2, colorScheme: 'dark', reducedMotion: 'reduce', locale: 'en-US', timezoneId: 'UTC' },
+    serve: {
+      // The harness bundles the content being shot, so a scene can show the notes themselves.
+      releaseNotesDir: dir,
+      build: { minify: false, chunkSizeWarningLimit: 100_000 },
+    },
+  },
+  async ({ url, newPage, fail }) => {
+    for (const shot of wanted) {
+      const scene = scenes[shot.image];
+      const page = await newPage({}, shot.image);
+      try {
+        await page.clock.setFixedTime(NOW);
+        await page.goto(`${url}?theme=dark&view=${scene.view}${scene.query ? `&${scene.query}` : ''}`);
+        for (const step of scene.steps ?? []) {
+          if (step.click) await page.locator(`[data-guide-anchor="${step.click}"]`).first().click();
+          if (step.clickText) await page.getByText(step.clickText, { exact: true }).first().click();
+          if (step.clickLabel) await page.getByLabel(step.clickLabel, { exact: true }).first().click();
+          if (step.fill) await page.getByLabel(step.fill[0], { exact: true }).first().fill(step.fill[1]);
+          if (step.press) await page.keyboard.press(step.press);
+          if (step.scrollText) await page.getByText(step.scrollText, { exact: true }).first().scrollIntoViewIfNeeded();
+          if (step.hover) await page.locator(`[data-guide-anchor="${step.hover}"]`).first().hover();
+          if (step.wait) await page.waitForTimeout(step.wait);
+        }
+        await page.evaluate(() => document.fonts.ready);
+        await page.waitForLoadState('networkidle');
+        await page.waitForTimeout(300);
 
-let failures = 0;
-for (const shot of wanted) {
-  const scene = scenes[shot.image];
-  const page = await browser.newPage({
-    viewport: VIEWPORT,
-    deviceScaleFactor: 2,
-    colorScheme: 'dark',
-    reducedMotion: 'reduce',
-    locale: 'en-US',
-    timezoneId: 'UTC',
-  });
-  // A page error is printed but doesn't fail the run on its own: a render that really broke
-  // leaves a blank screenshot, and reading the scene's anchors then fails below.
-  page.on('pageerror', (error) => console.warn(`${shot.image}: page error: ${error.message}`));
+        const folder = path.join(dir, shot.owner);
+        mkdirSync(folder, { recursive: true });
+        await page.screenshot({ path: path.join(folder, `${shot.image}.png`) });
 
-  try {
-    await page.clock.setFixedTime(NOW);
-    await page.goto(`${url}?theme=dark&view=${scene.view}${scene.query ? `&${scene.query}` : ''}`);
-    for (const step of scene.steps ?? []) {
-      if (step.click) await page.locator(`[data-guide-anchor="${step.click}"]`).first().click();
-      if (step.clickText) await page.getByText(step.clickText, { exact: true }).first().click();
-      if (step.clickLabel) await page.getByLabel(step.clickLabel, { exact: true }).first().click();
-      if (step.fill) await page.getByLabel(step.fill[0], { exact: true }).first().fill(step.fill[1]);
-      if (step.press) await page.keyboard.press(step.press);
-      if (step.scrollText) await page.getByText(step.scrollText, { exact: true }).first().scrollIntoViewIfNeeded();
-      if (step.hover) await page.locator(`[data-guide-anchor="${step.hover}"]`).first().hover();
-      if (step.wait) await page.waitForTimeout(step.wait);
-    }
-    await page.evaluate(() => document.fonts.ready);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(300);
-
-    const folder = path.join(dir, shot.owner);
-    mkdirSync(folder, { recursive: true });
-    await page.screenshot({ path: path.join(folder, `${shot.image}.png`) });
-
-    const named = shot.anchors.filter((anchor) => anchor);
-    if (named.length > 0) {
-      const unknown = named.filter((anchor) => !(scene.anchors ?? []).includes(anchor));
-      if (unknown.length > 0) {
-        throw new Error(`Scene "${shot.image}" doesn't list these anchors: ${unknown.join(', ')}`);
+        const named = shot.anchors.filter((anchor) => anchor);
+        if (named.length > 0) {
+          const unknown = named.filter((anchor) => !(scene.anchors ?? []).includes(anchor));
+          if (unknown.length > 0) {
+            throw new Error(`Scene "${shot.image}" doesn't list these anchors: ${unknown.join(', ')}`);
+          }
+          const boxes = await anchorBoxesFor(page, named);
+          writeFileSync(path.join(folder, `${shot.image}.json`), `${JSON.stringify(boxes, null, 2)}\n`);
+        }
+        console.log(`${shot.owner}/${shot.image}.png`);
+      } catch (error) {
+        console.error(`${shot.owner}/${shot.image}: ${error.message}`);
+        fail();
+      } finally {
+        await page.close();
       }
-      const boxes = await anchorBoxesFor(page, named);
-      writeFileSync(path.join(folder, `${shot.image}.json`), `${JSON.stringify(boxes, null, 2)}\n`);
     }
-    console.log(`${shot.owner}/${shot.image}.png`);
-  } catch (error) {
-    console.error(`${shot.owner}/${shot.image}: ${error.message}`);
-    failures += 1;
-  } finally {
-    await page.close();
   }
-}
-
-await close();
-process.exit(failures > 0 ? 1 : 0);
+);

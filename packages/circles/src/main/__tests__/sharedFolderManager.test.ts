@@ -6,6 +6,7 @@ import type { LocalSharedFolder } from '../circlesStore';
 import type { FolderDeviceIntro } from '../folderOps';
 import type { CircleRecordChange, FolderReply, FolderRequest } from '../networkMessages';
 import { FOLDER_JOINS_APP, FOLDER_OFFERS_APP, SharedFolderManager, type SharedFolderDeps } from '../sharedFolderManager';
+import { THIS_HOST } from '../thisHost';
 
 const hex = (char: string, length = 64) => char.repeat(length);
 const HOME = '/Users/jordan';
@@ -145,13 +146,14 @@ describe('sharing', () => {
     expect(t.requests.filter((r) => r.op === 'folder-set-role')).toEqual([
       { op: 'folder-set-role', key: FOLDER, identity: SAM, role: 'manager', name: 'Sam' },
     ]);
-    await expect(t.manager.history(hex('6'))).rejects.toThrow('isn’t on this Mac');
+    await expect(t.manager.history(hex('6'))).rejects.toThrow(`isn’t on ${THIS_HOST}`);
   });
 
   it('starts an empty folder in ~/Circles/<Circle>/, with names made safe as folder names', async () => {
     const t = setup();
     const done = await t.manager.share(STUDIO, { name: 'Spring / Summer: list', source: null, role: 'reader' });
     expect(done.root).toBe(path.join(HOME, 'Circles', 'Studio', 'Spring   Summer  list'));
+    expect(t.manager.circleRoot('Mom/Dad: Home')).toBe(path.join(HOME, 'Circles', 'Mom Dad  Home'));
     expect(t.records.get(`${STUDIO}/${FOLDER_OFFERS_APP}`)?.[0].value).toMatchObject({ role: 'reader', files: 0, bytes: 0 });
   });
 
@@ -175,7 +177,7 @@ describe('adding an offered folder', () => {
     expect(ops(t.requests)).toEqual(['folder-open', 'folder-mirror', 'folder-intro']);
     expect(t.requests[0]).toMatchObject({ folder: { key: FOLDER, encryptionKey: hex('e') } });
     expect(t.records.get(`${STUDIO}/${FOLDER_JOINS_APP}`)).toEqual([{ identity: ME, key: FOLDER, value: intro(ME, hex('c')) }]);
-    await expect(t.manager.add(STUDIO, FOLDER, '/tmp/again')).rejects.toThrow('already on this Mac');
+    await expect(t.manager.add(STUDIO, FOLDER, '/tmp/again')).rejects.toThrow(`already on ${THIS_HOST}`);
   });
 
   it('refuses an offer that is malformed or names another folder', async () => {
@@ -344,6 +346,32 @@ describe('as a manager', () => {
     await settled(t.manager);
     expect(ops(t.requests)).toEqual(['folder-summary']);
   });
+
+  it('remembers whether this person may write, saving only when that changes', async () => {
+    const opts = { summary: summary({ role: null }) };
+    const t = setup(opts);
+    t.offer(goodOffer);
+    await t.manager.add(STUDIO, FOLDER, '/tmp/cover');
+    const seen: Array<boolean | undefined> = [];
+    for (const role of [null, 'reader', 'reader', 'editor', 'reader'] as const) {
+      opts.summary = summary({ role });
+      const before = t.saved.length;
+      await t.manager.reconcile(FOLDER);
+      seen.push(t.saved.length > before ? t.saved.at(-1)!.writable : undefined);
+    }
+    expect(seen).toEqual([undefined, false, undefined, true, false]);
+    expect(t.saved.at(-1)).toMatchObject({ root: '/tmp/cover', name: 'Cover art' });
+  });
+
+  it('waits until this device can write, after a reader is made a manager', async () => {
+    // A reader's device stops being a writer, so the new manager can't append until another
+    // manager adds it back. Its own join request is the one it would try to add.
+    const t = await managing({ summary: summary({ writable: false, writers: [{ identity: SAM, writer: hex('b') }] }) });
+    t.manager.onJoinRecord(join(ME, intro(ME, hex('c'))));
+    await settled(t.manager);
+    expect(ops(t.requests)).toEqual(['folder-summary']);
+    expect(t.logs).not.toContain('shared folder reconcile failed');
+  });
 });
 
 describe('starting', () => {
@@ -408,6 +436,43 @@ describe('reconciling around a Circles restart', () => {
     expect(ops(t.requests)).toEqual(['folder-open', 'folder-mirror', 'folder-summary']);
   });
 
+  it('runs again after start when a reconcile begun while Circles were down reaches the new process first', async () => {
+    // Main holds a request until the new network process is ready, then starts the manager in
+    // the same tick; start's folder-open follows the held request.
+    let ready!: () => void;
+    let down = false;
+    let up = Promise.resolve();
+    const t = setup();
+    t.saved.push(stored);
+    const opened = new Set<string>();
+    const manager = new SharedFolderManager({
+      ...((t.manager as unknown as { deps: SharedFolderDeps }).deps),
+      request: async (body) => {
+        if (down) await up;
+        t.requests.push(body);
+        if (body.op === 'folder-open') opened.add(body.folder.key);
+        if (body.op === 'folder-summary' && !opened.has(body.key)) throw new Error('That folder isn’t open.');
+        if (body.op === 'folder-summary') return { summary: summary() };
+        return {};
+      },
+    });
+    await manager.start();
+    // Circles stop.
+    opened.clear();
+    down = true;
+    up = new Promise<void>((resolve) => (ready = resolve));
+    t.requests.length = 0;
+    const held = manager.reconcile(FOLDER);
+    await Promise.resolve();
+    // Circles are ready again.
+    down = false;
+    ready();
+    const started = manager.start();
+    await Promise.all([held, started]);
+    expect(t.logs).not.toContain('shared folder reconcile failed');
+    expect(ops(t.requests)).toEqual(['folder-summary', 'folder-open', 'folder-mirror', 'folder-summary']);
+  });
+
   it('runs a reconcile again when one was asked for while busy', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -445,6 +510,57 @@ describe('reconciling around a Circles restart', () => {
     await t.manager.reconcile(FOLDER);
     expect(t.logs).toEqual(['shared folder reconcile failed']);
     // The request that failed, and the error's name, never its message.
-    expect(t.logged.at(-1)?.data).toEqual({ folder: FOLDER.slice(0, 12), step: 'folder-summary', error: 'Error' });
+    expect(t.logged.at(-1)?.data).toEqual({ folder: FOLDER.slice(0, 8), step: 'folder-summary', error: 'Error' });
+  });
+});
+
+describe('pausing a folder’s sync on this Mac', () => {
+  const ROOT = `${HOME}/Circles/Studio/Cover art`;
+  const added = async () => {
+    const t = setup();
+    t.offer(goodOffer);
+    await t.manager.add(STUDIO, FOLDER, ROOT);
+    t.requests.length = 0;
+    return t;
+  };
+
+  it('pause stops the mirror without forgetting it, and resume mirrors it at its root again', async () => {
+    const t = await added();
+    await t.manager.pause(FOLDER);
+    await t.manager.pause(FOLDER);
+    expect(t.requests).toEqual([{ op: 'folder-unmirror', key: FOLDER, forget: false }]);
+    await t.manager.resume(FOLDER);
+    await t.manager.resume(FOLDER);
+    expect(t.requests).toEqual([
+      { op: 'folder-unmirror', key: FOLDER, forget: false },
+      { op: 'folder-mirror', key: FOLDER, root: ROOT },
+    ]);
+  });
+
+  it('start skips a paused folder', async () => {
+    const t = await added();
+    await t.manager.pause(FOLDER);
+    t.requests.length = 0;
+    await t.manager.start();
+    expect(ops(t.requests)).toEqual(['folder-open']);
+  });
+
+  it('remove clears a pause', async () => {
+    const t = await added();
+    await t.manager.pause(FOLDER);
+    await t.manager.remove(FOLDER, { trash: false });
+    t.requests.length = 0;
+    await t.manager.add(STUDIO, FOLDER, ROOT);
+    expect(ops(t.requests)).toContain('folder-mirror');
+    t.requests.length = 0;
+    await t.manager.resume(FOLDER);
+    expect(t.requests).toEqual([]);
+  });
+
+  it('pause and resume refuse a folder this Mac hasn’t added', async () => {
+    const t = setup();
+    await expect(t.manager.pause(FOLDER)).rejects.toThrow(`That folder isn’t on ${THIS_HOST}.`);
+    await expect(t.manager.resume(FOLDER)).rejects.toThrow(`That folder isn’t on ${THIS_HOST}.`);
+    expect(t.requests).toEqual([]);
   });
 });

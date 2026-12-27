@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { BitwardenConnectInput } from '../../../../shared/types/addons';
 import {
@@ -10,6 +12,8 @@ import {
   stackHasSignInBrowser,
   type BitwardenService,
 } from '../bitwardenAddon';
+import type { AddonScriptOutcome } from '../addonScript';
+import { scriptDone, scriptError } from './addonShOutput';
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import { createBitwardenFakeStack, type BitwardenFakeStack } from './bitwardenFake';
 
@@ -666,5 +670,69 @@ describe('parsing', () => {
     expect(await stackHasSignInBrowser(files)).toBe(false);
     files.files.set('stack:addons/bitwarden/addon.json', '{');
     expect(await stackHasSignInBrowser(files)).toBe(false);
+  });
+});
+
+describe('saving a login the agent created (CR 0049 R3)', () => {
+  const input = {
+    account: 'home',
+    handle: 'vault_0123456789ab',
+    profile: 'researcher',
+    origin: 'https://new.example.com',
+    identifier: 'sam@example.com',
+    replace: false,
+  };
+  const answer = (outcome: AddonScriptOutcome) => {
+    stack.run = async (script, args) => {
+      stack.calls.push({ script, args });
+      return outcome;
+    };
+  };
+  const ITEM = 'bwbroker:home/1';
+
+  it('runs save-login with the event’s values, and --replace only when asked', async () => {
+    answer(scriptDone({ account: 'home', origin: input.origin, identifier: input.identifier, handle: ITEM, created: true }));
+    expect(await service.saveLogin(input)).toEqual({ ok: true, handle: ITEM, created: true });
+    const args = ['save-login', '--account', 'home', '--handle', input.handle, '--origin', input.origin, '--identifier', input.identifier, '--profile', 'researcher'];
+    expect(stack.calls.at(-1)).toEqual({ script: 'vault.sh', args: [...args, '--json'] });
+    await service.saveLogin({ ...input, replace: true });
+    expect(stack.calls.at(-1)?.args).toEqual([...args, '--replace', '--json']);
+  });
+
+  it('names the stack’s error, with the item already_saved found', async () => {
+    answer({ ...(scriptError('already_saved', 'home already has this login') as Extract<AddonScriptOutcome, { kind: 'error' }>), handle: ITEM });
+    expect(await service.saveLogin(input)).toEqual({ ok: false, error: 'already_saved', handle: ITEM });
+    answer(scriptError('account_locked', 'home is locked'));
+    expect(await service.saveLogin(input)).toEqual({ ok: false, error: 'account_locked', handle: null });
+  });
+
+  it('tells a script that never started from one that ended without an answer', async () => {
+    answer({ kind: 'exited', code: 127, logTail: [], lines: [] });
+    expect(await service.saveLogin(input)).toMatchObject({ error: 'command_failed' });
+    answer({ kind: 'exited', code: 124, logTail: [], lines: [] });
+    expect(await service.saveLogin(input)).toMatchObject({ error: 'no_result' });
+  });
+
+  it('logs the outcome without the account, site, username or a handle', async () => {
+    answer(scriptError('login_changed', `${input.handle} no longer matches`));
+    await service.saveLogin(input);
+    expect(logs.at(-1)).toEqual({ message: 'save-login', data: { replace: false, ok: false, error: 'login_changed', created: null, ms: expect.any(Number) } });
+  });
+
+  it('offers accounts only while Bitwarden is on and the stack has save-login', async () => {
+    const vaultSh = (body: string) => {
+      fs.mkdirSync(path.join(stack.root, 'scripts'), { recursive: true });
+      fs.writeFileSync(path.join(stack.root, 'scripts', 'vault.sh'), body);
+    };
+    stack.setEnabled(true);
+    stack.addTerminalAccount('home', { state: 'unlocked' });
+    stack.refused = [{ file: 'old.json', error: 'bad_file' }];
+    await service.refresh();
+    vaultSh('case "$1" in\n  sync) shift; cmd_sync "$@" ;;\nesac\n');
+    expect(await service.saveAccounts()).toEqual([]);
+    vaultSh('case "$1" in\n  save-login) shift; cmd_save_login "$@" ;;\nesac\n');
+    expect((await service.saveAccounts()).map((a) => a.slug)).toEqual(['home']);
+    stack.setEnabled(false);
+    expect(await service.saveAccounts()).toEqual([]);
   });
 });

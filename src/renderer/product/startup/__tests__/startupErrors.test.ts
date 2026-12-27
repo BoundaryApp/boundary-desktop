@@ -55,6 +55,19 @@ describe('describeStartupError', () => {
     expect(describeStartupError(raw).kind).toBe('slow-start');
   });
 
+  it.each([
+    ['no space left on device', 'This Mac is out of disk space', 'This computer is out of disk space', 'title'],
+    ['port is already allocated', 'Something else on this Mac is', 'Something else on this computer is', 'body'],
+    ['only one VM can be active', 'This Mac can run one', 'This computer can run one', 'body'],
+    ['did not become healthy', 'A busy or slow Mac can', 'A busy or slow computer can', 'body'],
+    ['Compose timed out. Still waiting on: Hermes API (boundary-hermes)', 'A busy Mac can', 'A busy computer can', 'body'],
+  ] as const)('names the computer for %s', (raw, onMac, elsewhere, part) => {
+    expect(describeStartupError(raw, 'this Mac')[part]).toContain(onMac);
+    const other = describeStartupError(raw, 'this computer');
+    expect(other[part]).toContain(elsewhere);
+    expect(`${other.title} ${other.body}`).not.toMatch(/\bMac\b/);
+  });
+
   it('handles a missing message', () => {
     expect(describeStartupError(undefined).kind).toBe('unknown');
   });

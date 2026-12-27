@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isPathUnder, relativeInside } from '../hostPaths';
 import { ALL_STACK_CAPABILITIES } from '../../../shared/stackCapabilities';
 import type { AssistantStackPorts } from '../../../shared/types/assistantStack';
 import { writeFileAtomic } from '../../fsAtomic';
@@ -55,8 +56,7 @@ export function localStackFiles(deps: LocalStackRoots): StackFiles {
     }
     const root = base(location);
     const full = path.resolve(root, relPath);
-    const rel = path.relative(root, full);
-    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    if (!isPathUnder(full, root)) {
       throw new Error(`Stack file path is outside ${location}: ${relPath}`);
     }
     return full;
@@ -104,8 +104,8 @@ export function localStackFiles(deps: LocalStackRoots): StackFiles {
         if (isMissing(error)) return null;
         throw error;
       }
-      const rel = path.relative(realRoot, real);
-      if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+      const rel = relativeInside(realRoot, real);
+      if (rel === null) return null;
       return rel.split(path.sep).join('/');
     },
     async list(location, relPath) {

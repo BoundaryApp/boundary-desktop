@@ -1,5 +1,5 @@
 import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from '../../../../shared/types/hermesAgentTypes';
-import { broadcast } from '../../windows';
+import { notifyAgentsChanged } from './agentsChanged';
 
 type NameSource = () => string | null;
 
@@ -18,7 +18,7 @@ export function setBuiltinAgentNameSource(next: NameSource | null): void {
 
 /** Tells open windows to list agents again, after the source's answer changed. */
 export function notifyBuiltinAgentNameChanged(): void {
-  broadcast('hermes-agents:changed');
+  notifyAgentsChanged();
 }
 
 /** The agent with the source's name, if it is the built-in agent and the source has one. */

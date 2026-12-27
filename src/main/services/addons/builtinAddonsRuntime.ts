@@ -1,8 +1,9 @@
 import { persistDebugLog } from '../../persistDebugLog';
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
-import { LIGHTRAG_ENTRY, N8N_ENTRY } from './addonCatalog';
+import { ADDON_ENTRIES } from './addonCatalog';
 import { checkAddonFit } from './addonFitCheck';
 import { runExclusive } from './addonLock';
+import { getAddonRuns } from './addonRuns';
 import {
   createBuiltinAddonInstaller,
   createBuiltinAddonService,
@@ -34,7 +35,7 @@ async function stopNeo4j(log: ReturnType<typeof logFor>): Promise<void> {
 }
 
 function createInstaller(id: BuiltinAddonId): BuiltinAddonInstaller {
-  const entry = id === 'n8n' ? N8N_ENTRY : LIGHTRAG_ENTRY;
+  const entry = ADDON_ENTRIES[id];
   const log = logFor(id);
   const service = createBuiltinAddonService(id, { paths: stackPaths, run: runOnStack, log });
   return createBuiltinAddonInstaller(id, entry.name, {
@@ -44,6 +45,7 @@ function createInstaller(id: BuiltinAddonId): BuiltinAddonInstaller {
     checkFit: async () => (await checkAddonFit(entry)).fit,
     isLocalStack: isLocalAssistantStackMode,
     exclusive: runExclusive,
+    runs: getAddonRuns(),
     log,
     afterDisable: id === 'lightrag' ? () => stopNeo4j(log) : async () => {},
   });

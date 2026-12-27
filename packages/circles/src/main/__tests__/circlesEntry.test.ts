@@ -1,4 +1,9 @@
 import { describe, expect, it } from 'vitest';
+// quit.ts loads most of Circles through the entry; loading it first is the order the app uses.
+// Both are static imports because a cold load can take over 30s on a busy machine, and time
+// spent in an `await import()` inside a test counts against that test's timeout.
+import '../../../../../src/main/quit';
+import * as circles from '..';
 
 /** Every value name other areas may import from Circles' main-process entry. */
 const NAMES = [
@@ -9,6 +14,8 @@ const NAMES = [
   'defaultSharedFolderRoot',
   'listSharedFolders',
   'removeSharedFolder',
+  'pauseSharedFolder',
+  'resumeSharedFolder',
   'resolveSharedFolderConflict',
   'setSharedFolderRole',
   'shareFolder',
@@ -58,6 +65,7 @@ const NAMES = [
   'postCircleMessage',
   'presentCircleKeys',
   'reactCircleMessage',
+  'readOnlySharedFolderRoots',
   'registerCirclesHandlers',
   'removeCircleChannel',
   'removeCircleMember',
@@ -90,18 +98,13 @@ const NAMES = [
   'usedServiceKinds',
 ];
 
-// The first test loads quit.ts and most of Circles cold: about 1.5s alone, but past the
-// default 5s when the full suite has the machine busy.
-describe("Circles' main-process entry", { timeout: 30_000 }, () => {
-  it('loads after the app code that imports it, with every name defined', async () => {
-    // quit.ts loads most of Circles through the entry; loading it first is the order the app uses.
-    await import('../../../../../src/main/quit');
-    const circles: Record<string, unknown> = await import('..');
-    for (const name of NAMES) expect(circles[name], name).toBeDefined();
+describe("Circles' main-process entry", () => {
+  it('loads after the app code that imports it, with every name defined', () => {
+    const entry: Record<string, unknown> = circles;
+    for (const name of NAMES) expect(entry[name], name).toBeDefined();
   });
 
-  it('exports only the names other areas use', async () => {
-    const circles = await import('..');
+  it('exports only the names other areas use', () => {
     expect(Object.keys(circles).sort()).toEqual([...NAMES].sort());
   });
 });

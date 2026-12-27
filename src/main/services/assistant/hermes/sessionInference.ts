@@ -17,6 +17,7 @@ import type {
   ResolvedSessionInference,
   TurnWindow,
 } from '../../../../shared/types/inference';
+import { THIS_HOST } from '../../../thisHost';
 import { probeSlotHealth } from '../../onboarding/probeSlotHealth';
 import { getSlotLlmConnection } from '../../onboarding/OpenAiOnboardingStore';
 import { keepChainFallbacks } from '../../inference/appInferenceChoice';
@@ -47,6 +48,7 @@ import {
   clearSessionInference,
   closeSessionTurnWindow,
   getSessionInference,
+  getStoredSessionAlias,
   listPoolServedTurns,
   listSessionInferenceMarks,
   listSessionTurnWindows,
@@ -549,12 +551,20 @@ export function noteTurnEnded(sessionIds: readonly string[], startedAt: number, 
 }
 
 /**
+ * The key this chat's requests carry to the router. Hermes sends its agent's session id, the
+ * chat's stored id, while a turn runs under the gateway's runtime id; the alias table ties them.
+ */
+function routerKeyFor(sessionId: string): string {
+  return getStoredSessionAlias(sessionId) ?? sessionId;
+}
+
+/**
  * The router's answer for this turn: the session's own record first, else the latest of any
  * session, and only one for a request sent since the turn began. Hermes titles a chat and reviews
  * its memory after a turn with the chat's session key, and those requests can go to another entry.
  */
 function servedThisTurn(sessionId: string, turnStartedAt: number): RouterServed | null {
-  for (const served of [latestInferenceRouterServed(sessionId), latestInferenceRouterServed()]) {
+  for (const served of [latestInferenceRouterServed(routerKeyFor(sessionId)), latestInferenceRouterServed()]) {
     if (served && served.requestedAt >= turnStartedAt) return served;
   }
   return null;
@@ -573,7 +583,7 @@ function notePoolServed(
   poolTurn: RouterPoolTurn,
   windowStartedAt: number | null
 ): void {
-  if (!served?.pool || served.sessionKey !== sessionId) return;
+  if (!served?.pool || served.sessionKey !== routerKeyFor(sessionId)) return;
   const label = poolProviderLabel(served.pool.providerId);
   if (!label) return;
   appendPoolServedTurn(sessionId, {
@@ -583,6 +593,7 @@ function notePoolServed(
     providerId: served.pool.providerId,
     providerName: label.name,
     level: label.level,
+    ...(label.levelCapReason ? { levelCapReason: label.levelCapReason } : {}),
     moved: poolTurn.moved ?? served.pool.moved,
     mixedProviders: poolTurn.mixedProviders,
   });
@@ -606,7 +617,8 @@ export function noteFallbackServed(
 ): void {
   const last = listSessionInferenceMarks(sessionId).at(-1);
   const latest = servedThisTurn(sessionId, turnStartedAt);
-  notePoolServed(sessionId, latest, turnStartedAt, takeInferenceRouterPoolTurn(sessionId, turnStartedAt), windowStartedAt);
+  const poolTurn = takeInferenceRouterPoolTurn(routerKeyFor(sessionId), turnStartedAt);
+  notePoolServed(sessionId, latest, turnStartedAt, poolTurn, windowStartedAt);
   const applied = getLastAppliedLlm();
   const served: Pick<RouterServed, 'slot' | 'modelId' | 'peer' | 'fellBack'> | null = latest
     ? latest
@@ -654,7 +666,7 @@ async function wordsServed(served: TurnServed): Promise<WordsServed | null> {
   } else {
     route = { kind: 'cloud', name: inferenceSlotLabel(served.slot) };
   }
-  const verdict = modelRouteZone(route);
+  const verdict = modelRouteZone(route, THIS_HOST);
   return { destination: verdict.destination, zone: verdict.zone, fellBack: served.fellBack };
 }
 
@@ -665,7 +677,7 @@ async function wordsServed(served: TurnServed): Promise<WordsServed | null> {
  * replied or not: the prompt was sent. True when something was added.
  */
 export async function noteWordsCrossing(sessionId: string, turnStartedAt: number): Promise<boolean> {
-  const own = latestInferenceRouterServed(sessionId);
+  const own = latestInferenceRouterServed(routerKeyFor(sessionId));
   const applied = getLastAppliedLlm();
   const served: TurnServed | null =
     own && own.requestedAt >= turnStartedAt

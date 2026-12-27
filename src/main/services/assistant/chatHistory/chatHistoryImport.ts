@@ -72,6 +72,11 @@ export async function readBoundaryHistoryFile(folder: string): Promise<BoundaryF
   const lists = [data.agents, data.channels, data.projects, data.writingVoices];
   const maps = [data.sessions, data.standingDmByAgent, data.channelPosts];
   if (!lists.every(isArray) || !maps.every(isRecord)) return { kind: 'unreadable' };
+  // Per-scope agent threads came later: a file without them is read as having none.
+  const projectThreads = data.projectThreadsByAgent;
+  if (projectThreads !== undefined && !(isRecord(projectThreads) && Object.values(projectThreads).every(isRecord))) {
+    return { kind: 'unreadable' };
+  }
   const sessions = Object.values(data.sessions as Record<string, unknown>);
   if (!sessions.every((s) => isRecord(s) && typeof s.profile === 'string')) return { kind: 'unreadable' };
   const agents = data.agents as unknown[];

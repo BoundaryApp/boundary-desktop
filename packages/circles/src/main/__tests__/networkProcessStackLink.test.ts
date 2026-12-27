@@ -1,3 +1,4 @@
+// @own-worker: loads the network entry, which starts once per process.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { networkProcessHarness } from './networkProcessHarness';
 

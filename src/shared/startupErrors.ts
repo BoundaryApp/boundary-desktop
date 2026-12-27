@@ -1,4 +1,5 @@
 import { APP_NAME } from './buildIdentity';
+import { machineWord, type HostNoun } from './hostRunLabel';
 /**
  * Plain-language versions of assistant-stack start-up errors (ADR 0029). The raw
  * message stays available under Show details; this is what the user reads first.
@@ -32,9 +33,9 @@ export interface StartupErrorDescription {
 interface Rule {
   kind: StartupErrorKind;
   test: RegExp;
-  title: string;
+  title: string | ((host: HostNoun) => string);
   /** `null` uses the raw message, for errors already written for users. */
-  body: string | null | ((message: string) => string);
+  body: string | null | ((message: string, host: HostNoun) => string);
 }
 
 /**
@@ -70,10 +71,12 @@ const CONTAINER_LOG_SECTIONS = /\n\n--- [\w.-]+ logs, last lines ---\n[\s\S]*$/;
 /** The first container a timed-out start was still waiting on (composeTimeoutMessage). */
 const STILL_WAITING_ON = /Still waiting on: (.+?) \((?=boundary-)/;
 
-function slowStartBody(message: string): string {
+const hostTitle = (host: HostNoun): string => host.replace('this', 'This');
+
+function slowStartBody(message: string, host: HostNoun): string {
   const waiting = STILL_WAITING_ON.exec(message)?.[1];
   if (waiting) {
-    return `${waiting} didn’t report ready before the time limit, so the start stopped. A busy Mac can cause this. Try again, and if it stops at the same place, the details show its last log lines.`;
+    return `${waiting} didn’t report ready before the time limit, so the start stopped. A busy ${machineWord(host)} can cause this. Try again, and if it stops at the same place, the details show its last log lines.`;
   }
   return 'The first start downloads and builds every tool, and this one ran past the time limit. Try again: finished downloads are kept, so the next start picks up where this one stopped.';
 }
@@ -84,7 +87,7 @@ const RULES: Rule[] = [
   {
     kind: 'disk',
     test: /no space left on device|ENOSPC/i,
-    title: 'This Mac is out of disk space',
+    title: (host) => `${hostTitle(host)} is out of disk space`,
     body: 'Your tools need room for their downloads. Free up some space, then try again.',
   },
   {
@@ -97,14 +100,14 @@ const RULES: Rule[] = [
     kind: 'runtime',
     test: /only one VM can be active/i,
     title: 'Another container engine is running',
-    body: `This Mac can run one Podman machine at a time. If another copy of ${APP_NAME} is open, quit it. Otherwise stop the other machine, then try again.`,
+    body: (_message, host) => `${hostTitle(host)} can run one Podman machine at a time. If another copy of ${APP_NAME} is open, quit it. Otherwise stop the other machine, then try again.`,
   },
   {
     kind: 'port',
     test: /port is already allocated|address already in use|EADDRINUSE/i,
     title: `Another app is using a port ${APP_NAME} needs`,
-    body:
-      'Something else on this Mac is using one of the network ports your tools need, often another copy of these tools or a developer server. Quit it, then try again.',
+    body: (_message, host) =>
+      `Something else on ${host} is using one of the network ports your tools need, often another copy of these tools or a developer server. Quit it, then try again.`,
   },
   {
     kind: 'runtime',
@@ -155,8 +158,8 @@ const RULES: Rule[] = [
     kind: 'health',
     test: /did not become healthy|did not answer on/i,
     title: 'Your assistant didn’t respond in time',
-    body:
-      'The assistant didn’t answer its health check before the time limit. A busy or slow Mac can cause this. Try again, and if it happens again, the details show what it was doing.',
+    body: (_message, host) =>
+      `The assistant didn’t answer its health check before the time limit. A busy or slow ${machineWord(host)} can cause this. Try again, and if it happens again, the details show what it was doing.`,
   },
   {
     // Before 'setup': the tail of a timed-out `up` can name config.yaml.
@@ -179,7 +182,11 @@ const RULES: Rule[] = [
   },
 ];
 
-export function describeStartupError(raw: string | null | undefined): StartupErrorDescription {
+/** `host` names the computer the app runs on, as in `hostRunLabel`. */
+export function describeStartupError(
+  raw: string | null | undefined,
+  host: HostNoun = 'this Mac'
+): StartupErrorDescription {
   const message = (raw ?? '').trim().replace(CONTAINER_LOG_SECTIONS, '');
   const rule = RULES.find((r) => r.test.test(message));
   if (!rule) {
@@ -189,6 +196,7 @@ export function describeStartupError(raw: string | null | undefined): StartupErr
       body: 'Something went wrong while starting your tools. Try again, and if it fails the same way, the details show what happened.',
     };
   }
-  const body = typeof rule.body === 'function' ? rule.body(message) : (rule.body ?? message);
-  return { kind: rule.kind, title: rule.title, body };
+  const body = typeof rule.body === 'function' ? rule.body(message, host) : (rule.body ?? message);
+  const title = typeof rule.title === 'function' ? rule.title(host) : rule.title;
+  return { kind: rule.kind, title, body };
 }

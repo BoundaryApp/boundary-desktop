@@ -1,6 +1,7 @@
 import { shell, systemPreferences, type Session } from 'electron';
 import type { MediaAccess, MediaAccessStatus, MediaDevice } from '../../shared/types/media';
 import { handle } from '../ipc';
+import { isOneOf } from '../../shared/utils/isOneOf';
 
 /**
  * Web permissions the app's own page may use. `media` is camera and microphone through
@@ -39,7 +40,7 @@ export function installPermissionHandlers(session: Session, isAppUrl: (url: stri
 const MEDIA_DEVICES: readonly MediaDevice[] = ['camera', 'microphone'];
 
 function isMediaDevice(value: unknown): value is MediaDevice {
-  return MEDIA_DEVICES.includes(value as MediaDevice);
+  return isOneOf(MEDIA_DEVICES, value);
 }
 
 /** Linux leaves media to the browser layer, so it has nothing to report. */
@@ -67,12 +68,20 @@ export async function requestMediaAccess(
   return readStatus(device, platform);
 }
 
-const PRIVACY_PANE_URL: Record<MediaDevice, string> = {
-  camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
-  microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+/** Each system's address for a device's privacy settings. Linux has no common one. */
+const PRIVACY_PANE_URLS: Partial<Record<NodeJS.Platform, Record<MediaDevice, string>>> = {
+  darwin: {
+    camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
+    microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+  },
+  // From https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings
+  win32: {
+    camera: 'ms-settings:privacy-webcam',
+    microphone: 'ms-settings:privacy-microphone',
+  },
 };
 
-export function registerMediaHandlers(): void {
+export function registerMediaHandlers(platform: NodeJS.Platform = process.platform): void {
   handle('media:get-access', () => getMediaAccess());
   handle('media:request-access', (_event, device: unknown) => {
     if (!isMediaDevice(device)) throw new Error('Unknown media device.');
@@ -81,6 +90,8 @@ export function registerMediaHandlers(): void {
   // The renderer names only the device; the URL comes from the table above.
   handle('media:open-privacy-settings', async (_event, device: unknown) => {
     if (!isMediaDevice(device)) throw new Error('Unknown media device.');
-    await shell.openExternal(PRIVACY_PANE_URL[device]);
+    const urls = PRIVACY_PANE_URLS[platform];
+    if (!urls) throw new Error('This system has no privacy settings address.');
+    await shell.openExternal(urls[device]);
   });
 }

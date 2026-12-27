@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import '../../__tests__/macWindow';
 import { CalendarsPanel } from '../CalendarsPanel';
 import { calendarsApi, macAccount, macCalendars, openSignIn, reportProgress, stubCalendars } from './calendarsHarness';
 
@@ -90,6 +91,11 @@ describe('CalendarsPanel', () => {
     expect(screen.getByText(/two-factor authentication turned on first/)).toBeTruthy();
   });
 
+  it('says the password stays on this Mac', async () => {
+    await openSignIn();
+    expect(screen.getByRole('dialog').textContent).toContain('The password stays on this Mac and goes only to iCloud.');
+  });
+
   it('fills the password field from the walkthrough', async () => {
     await openSignIn();
     fireEvent.click(screen.getByRole('button', { name: 'Show me how' }));
@@ -160,7 +166,7 @@ describe('CalendarsPanel', () => {
     calendarsApi.list.mockResolvedValue({ success: true, accounts: [personal] });
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
     act(() => reportProgress({ slug: 'personal', step: 'access' }));
-    expect(await screen.findByText('Personal connected. Hermes can read it and asks before changes.')).toBeTruthy();
+    expect(await screen.findByText('Personal connected. Hermes can read and change it, and asks you first.')).toBeTruthy();
     expect(calendarsApi.connect).toHaveBeenCalledWith({
       provider: 'icloud',
       url: '',
@@ -210,6 +216,45 @@ describe('CalendarsPanel', () => {
     render(<CalendarsPanel />);
     fireEvent.click(await screen.findByRole('button', { name: 'Change access' }));
     expect(screen.queryByRole('switch')).toBeNull();
+  });
+
+  it('says reads ask too on a stack before read_tools', async () => {
+    calendarsApi.list.mockResolvedValue({ success: true, accounts: [personal], scheduledJobsAvailable: true });
+    render(<CalendarsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Change access' }));
+    expect(screen.getByText(/asks you before it reads or changes the calendar\. Always allow on a read/)).toBeTruthy();
+    expect(screen.getByText(/only where you chose Always allow for that kind of read/)).toBeTruthy();
+  });
+
+  it('says reads don\'t ask on a stack that honours read_tools (CR 0059 R1)', async () => {
+    calendarsApi.list.mockResolvedValue({
+      success: true,
+      accounts: [personal],
+      scheduledJobsAvailable: true,
+      readsWithoutAsking: true,
+    });
+    render(<CalendarsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Change access' }));
+    expect(
+      screen.getByText('Each agent gets its own access. It reads the calendar without asking, and asks you before each change.')
+    ).toBeTruthy();
+    expect(screen.getByText(/can read Personal in them, and can’t change it there\./)).toBeTruthy();
+    expect(screen.queryByText(/Always allow/)).toBeNull();
+  });
+
+  it('says a new calendar\'s reads don\'t ask on a stack that honours read_tools', async () => {
+    calendarsApi.list.mockResolvedValue({ success: true, accounts: [], readsWithoutAsking: true });
+    calendarsApi.test.mockResolvedValue({ status: 'ok', url: 'https://caldav.icloud.com/', calendars: personal.calendars });
+    calendarsApi.connect.mockResolvedValue({ success: true, account: { ...personal, access: { assistant: 'change' } } });
+    await openSignIn();
+    fireEvent.change(screen.getByLabelText('App-specific password'), { target: { value: 'abcd-efgh-ijkl-mnop' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Test sign-in' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    calendarsApi.list.mockResolvedValue({ success: true, accounts: [personal], readsWithoutAsking: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(
+      await screen.findByText('Personal connected. Hermes can read and change it, and asks you before each change.')
+    ).toBeTruthy();
   });
 
   it('shows the cloud notice when an agent with access runs on a cloud model', async () => {

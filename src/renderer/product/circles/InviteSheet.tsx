@@ -15,6 +15,7 @@ import { Sheet } from '../../components/ui/sheet';
 import { useCopyText } from '../../components/ui/ownerDocument';
 import { useAction } from './useCircles';
 import { joinNames } from '../../../shared/utils/format';
+import { THIS_HOST_TITLE } from '../thisHost';
 
 /**
  * Invites to one Circle. Main keeps a code on the device that made it until the invite is over,
@@ -252,7 +253,7 @@ export function InviteSheet({
             <p className="text-xs text-fg-faint">
               {shownCode.kept
                 ? 'Copy it again from the list below until it’s used, revoked or expired.'
-                : 'This Mac couldn’t keep the code, so copy it now.'}
+                : `${THIS_HOST_TITLE} couldn’t keep the code, so copy it now.`}
             </p>
             {shownCode.stillOpen ? (
               <p className="text-xs text-danger">The earlier code for this name is still open. Revoke it below.</p>

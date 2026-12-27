@@ -16,9 +16,12 @@ import {
   tearDownScreen,
   undoProjectMove,
 } from './workbenchChatScreenHarness';
+import { goToPage } from './goToPage';
 
 vi.mock('../HermesChatRuntimeProvider', () => import('./workbenchChatScreenMocks'));
 vi.mock('../WorkbenchThread', () => import('./workbenchChatScreenMocks'));
+
+const scopeHead = () => document.querySelector('.wb-scope-head') as HTMLElement;
 
 describe('WorkbenchChatScreen chrome', () => {
   beforeEach(setUpScreen);
@@ -77,28 +80,45 @@ describe('WorkbenchChatScreen chrome', () => {
       });
     });
 
-    it('opens a project page from the picker and leaves the open chat where it is', async () => {
+    it('switches scope from the header without moving the open chat (ADR 0084 §2)', async () => {
       await renderScreen();
       await screen.findByText('thread:Plan the launch');
-      // The rail lists only the shown project's chats.
+      // The rail lists only the shown scope's chats.
       expect(screen.queryByRole('button', { name: 'Hero rewrite' })).toBeNull();
 
-      fireEvent.click(screen.getByRole('button', { name: 'Go to project' }));
+      fireEvent.click(within(scopeHead()).getByRole('button', { name: 'Job Search' }));
+      const options = within(screen.getByRole('listbox')).getAllByRole('option');
+      expect(options.map((o) => o.textContent)).toEqual([
+        expect.stringContaining('Home'),
+        expect.stringContaining('Job Search'),
+        expect.stringContaining('Landing site'),
+      ]);
+      expect(options[1].getAttribute('aria-selected')).toBe('true');
+      expect(options[2].textContent).toContain('~/code/site');
       fireEvent.click(screen.getByRole('option', { name: /Landing site/ }));
 
       await waitFor(() => expect(selectProject).toHaveBeenCalledWith({ projectId: 'p2' }));
       for (const [payload] of selectProject.mock.calls) {
         expect(payload).not.toHaveProperty('sessionId');
       }
-      expect(await screen.findByLabelText('Start a chat in Landing site')).toBeTruthy();
+      // Nothing was open in Landing site yet: its empty composer.
+      expect(await screen.findByText('thread:New chat')).toBeTruthy();
       expect(screen.getAllByRole('button', { name: 'Hero rewrite' }).length).toBeGreaterThan(0);
       expect(moveToProject).not.toHaveBeenCalled();
+
+      // The house goes to Home; back in Job Search, its last chat opens again.
+      fireEvent.click(within(scopeHead()).getByRole('button', { name: 'Home' }));
+      await waitFor(() => expect(selectProject).toHaveBeenLastCalledWith({ projectId: null }));
+      expect(within(scopeHead()).queryAllByRole('button', { name: 'Home' })).toHaveLength(1);
+      fireEvent.click(within(scopeHead()).getByRole('button', { name: 'Home' }));
+      fireEvent.click(screen.getByRole('option', { name: /Job Search/ }));
+      expect(await screen.findByText('thread:Plan the launch')).toBeTruthy();
     });
 
     it('brings the rail to a chat opened from another project without selecting it in main', async () => {
       await renderScreen();
       await screen.findByText('thread:Plan the launch');
-      fireEvent.click(screen.getByRole('button', { name: 'All chats' }));
+      goToPage('All chats');
       const list = await screen.findByRole('list', { name: 'All chats' });
       fireEvent.click(within(list).getByText('Hero rewrite'));
       expect(await screen.findByText('thread:Hero rewrite')).toBeTruthy();
@@ -115,7 +135,7 @@ describe('WorkbenchChatScreen chrome', () => {
       undoProjectMove.mockResolvedValue({ success: true, moved: [] });
       await renderScreen();
       await screen.findByText('thread:Plan the launch');
-      fireEvent.click(screen.getByRole('button', { name: 'All chats' }));
+      goToPage('All chats');
       await screen.findByRole('list', { name: 'All chats' });
       fireEvent.click(screen.getByRole('checkbox', { name: 'Select Hero rewrite' }));
       fireEvent.click(screen.getByRole('button', { name: 'Move to project…' }));
@@ -124,15 +144,15 @@ describe('WorkbenchChatScreen chrome', () => {
       // The sheet reads a source count, never the full inspect that reads every file.
       await waitFor(() => expect(countProjectSources).toHaveBeenCalledWith({ projectId: 'p1' }));
       const inspectsBefore = inspectSources.mock.calls.length;
-      fireEvent.click(within(dialog).getByRole('option', { name: /No project/ }));
+      fireEvent.click(within(dialog).getByRole('option', { name: /^Home/ }));
       expect(within(dialog).getByText(/works without a project folder/)).toBeTruthy();
       expect(inspectSources.mock.calls.length).toBe(inspectsBefore);
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Move to No project' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Move to Home' }));
 
       await waitFor(() =>
         expect(moveToProject).toHaveBeenCalledWith({ sessionIds: ['t-site'], projectId: null })
       );
-      const toast = await screen.findByText('Moved to No project');
+      const toast = await screen.findByText('Moved to Home');
       fireEvent.click(within(toast).getByRole('button', { name: 'Undo' }));
       await waitFor(() =>
         expect(undoProjectMove).toHaveBeenCalledWith({
@@ -144,7 +164,7 @@ describe('WorkbenchChatScreen chrome', () => {
   });
 
   describe('removing a project (ADR 0067)', () => {
-    it('removing the active project leaves the picker on No project', async () => {
+    it('removing the active project leaves the header on Home', async () => {
       inspectRemoveProject.mockResolvedValue({
         success: true,
         projectId: 'p1',
@@ -153,7 +173,6 @@ describe('WorkbenchChatScreen chrome', () => {
         hostPath: '/Users/ada/Documents/Job Search',
         requiresTypedName: false,
       });
-      // A second project keeps the picker on screen; with none left the rail shows its empty state.
       const site = {
         id: 'p2',
         name: 'Landing site',
@@ -178,8 +197,7 @@ describe('WorkbenchChatScreen chrome', () => {
       });
       await renderScreen();
       await screen.findByText('thread:Plan the launch');
-      const picker = screen.getByRole('button', { name: 'Go to project' });
-      expect(picker.textContent).toContain('Job Search');
+      expect(within(scopeHead()).getByRole('button', { name: 'Job Search' })).toBeTruthy();
 
       openMenu(screen.getByRole('button', { name: 'Project actions' }));
       fireEvent.click(screen.getByRole('menuitem', { name: 'Remove project…' }));
@@ -187,10 +205,11 @@ describe('WorkbenchChatScreen chrome', () => {
 
       await waitFor(() => expect(removeProject).toHaveBeenCalledWith({ projectId: 'p1' }));
       await waitFor(() =>
-        expect(screen.getByRole('button', { name: 'Go to project' }).textContent).toContain(
-          'No project'
-        )
+        expect(within(scopeHead()).queryByRole('button', { name: 'Job Search' })).toBeNull()
       );
+      // At Home the header is the one Home ▾ button, with no house before it.
+      const home = within(scopeHead()).getByRole('button', { name: 'Home' });
+      expect(home.getAttribute('aria-haspopup')).toBe('listbox');
       expect(screen.queryByRole('heading', { name: 'Remove Job Search?' })).toBeNull();
     });
   });
@@ -202,12 +221,13 @@ describe('WorkbenchChatScreen chrome', () => {
       setStackCapabilitiesForTests({ hostFolders: false });
       listProjects.mockResolvedValue({ success: true, projects: [], activeId: null, connecting: false });
       await renderScreen();
+      fireEvent.click(within(scopeHead()).getByRole('button', { name: 'Home' }));
 
       expect(
         await screen.findByText("Your agent runs on another computer, so it can't use folders on this one.")
       ).toBeTruthy();
       expect(screen.queryByText(/Could not load projects|no folder on this computer/)).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Choose folder…' })).toBeNull();
+      expect(screen.queryByRole('button', { name: /New project…/ })).toBeNull();
     });
   });
 });

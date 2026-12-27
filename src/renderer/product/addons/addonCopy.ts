@@ -11,6 +11,9 @@ import type {
   TwentyWorkspace,
   VikunjaAccess,
 } from '../../../shared/types/addons';
+import { APP_NAME } from '../../../shared/buildIdentity';
+import type { TwoWayAddon } from './addonCapabilities';
+import { THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
 
 // Words and figures for the Add-ons screens (docs/addons-ux-study/prototype.html). Memory is
 // in GiB, as the engine's size is set; downloads and disk are decimal GB, as Finder shows them.
@@ -35,6 +38,12 @@ interface AddonFacts {
   passwordEnvKey: string | null;
   /** What the finished install says in place of the agents' tools, for an add-on agents don't reach. */
   doneLine?: string;
+  /** The setup step's name, when it isn't "First-time setup". */
+  setupName?: string;
+  /** The removal's step that disconnects accounts, for an add-on that has one. */
+  disconnect?: { name: string; detail: string };
+  /** What the removal's delete-data step deletes. */
+  deletedData: string;
 }
 
 export const ADDON_FACTS: Record<AddonId, AddonFacts> = {
@@ -49,6 +58,7 @@ export const ADDON_FACTS: Record<AddonId, AddonFacts> = {
       'Database migrations, a workspace, the owner account, and a read-only and a read-write key for agents',
     tryAsking: 'Who did I meet from Acme last month?',
     passwordEnvKey: 'TWENTY_PASSWORD',
+    deletedData: 'Postgres data and attachments',
   },
   actual: {
     shortName: 'Actual',
@@ -60,6 +70,11 @@ export const ADDON_FACTS: Record<AddonId, AddonFacts> = {
     setupDetail: 'A generated server password and a first budget',
     tryAsking: 'How much did I spend on groceries last month?',
     passwordEnvKey: null,
+    disconnect: {
+      name: `Disconnecting ${THIS_HOST}’s budgets`,
+      detail: 'Their entries and stored sign-ins. Budgets on other servers stay',
+    },
+    deletedData: `${THIS_HOST_TITLE}’s server and its budgets`,
   },
   bitwarden: {
     shortName: 'Bitwarden',
@@ -72,6 +87,11 @@ export const ADDON_FACTS: Record<AddonId, AddonFacts> = {
     setupDetail: 'The agents’ tools, without restarting the assistant',
     tryAsking: 'Sign in to my electricity account and download last month’s bill.',
     passwordEnvKey: null,
+    disconnect: {
+      name: 'Disconnecting the accounts',
+      detail: 'Their API keys, master passwords and bw data. Nothing in Bitwarden changes',
+    },
+    deletedData: 'The add-on’s store and the broker’s data',
   },
   email: {
     shortName: 'Email',
@@ -79,6 +99,8 @@ export const ADDON_FACTS: Record<AddonId, AddonFacts> = {
     setupDetail: 'The indexer reads the mailboxes you chose',
     tryAsking: 'What did Pat say about the venue?',
     passwordEnvKey: null,
+    setupName: 'First pass started',
+    deletedData: 'The index, the drafts queue and the stored passwords',
   },
   vikunja: {
     shortName: 'Todo lists',
@@ -90,6 +112,7 @@ export const ADDON_FACTS: Record<AddonId, AddonFacts> = {
     setupDetail: 'The database schema, the account and the agents’ two tokens',
     tryAsking: 'Add “renew passport” to my todo list, due Friday.',
     passwordEnvKey: null,
+    deletedData: 'Every list and task, the vikunja database schema and attachments',
   },
   n8n: {
     shortName: 'n8n',
@@ -99,6 +122,7 @@ export const ADDON_FACTS: Record<AddonId, AddonFacts> = {
     tryAsking: null,
     passwordEnvKey: null,
     doneLine: 'Agents don’t reach n8n. Open it and create the owner account to build workflows.',
+    deletedData: 'Workflows, credentials, run history and research reports',
   },
   lightrag: {
     shortName: 'LightRAG',
@@ -110,6 +134,19 @@ export const ADDON_FACTS: Record<AddonId, AddonFacts> = {
     setupDetail: 'The agents’ tools, without restarting the assistant',
     tryAsking: 'What do my documents say about the lease renewal?',
     passwordEnvKey: null,
+    deletedData: 'The add-on’s settings. The index and graph stay',
+  },
+  'email-alias': {
+    shortName: 'Email aliases',
+    // ../assistant addons/email-alias/addon.json `mcp.tools` and `mcp.profiles`: default and browser.
+    tools: {
+      lead: '3 tools per account, for the Assistant and its browser. It makes an alias without asking you first. Other agents and scheduled jobs don’t get them.',
+      names: ['alias_create', 'alias_list', 'alias_disable'],
+    },
+    setupDetail: 'The agents’ tools, without restarting the assistant',
+    tryAsking: 'Sign me up for example.com with an email alias.',
+    passwordEnvKey: null,
+    deletedData: 'The connected accounts and their API keys. Aliases stay on the service',
   },
 };
 
@@ -135,7 +172,9 @@ export const ACTUAL_ACCESS_HELP: Record<ActualAccess, string> = {
   write: 'Chats also get the tools that add, change and delete transactions, categories and rules.',
 };
 
-export const OWNER_PASSWORD_COPIED = 'Owner password copied. Boundary clears it from the clipboard in 60 seconds.';
+export const PASSWORD_COPIED = `Password copied. ${APP_NAME} clears it from the clipboard in 60 seconds.`;
+
+export const OWNER_PASSWORD_COPIED = `Owner password copied. ${APP_NAME} clears it from the clipboard in 60 seconds.`;
 
 /** Which of a hosted workspace's two keys Boundary holds. */
 export function keysText(w: Pick<TwentyWorkspace, 'hasReadKey' | 'hasWriteKey'>): string {
@@ -152,7 +191,7 @@ const NOT_RUNNING_LABEL = 'Not running';
 export function stoppedCopy(name: string): { title: string; body: string } {
   return {
     title: `${name} isn’t running`,
-    body: `It’s installed, but its containers aren’t running. Start it to bring its tools back to your agents, or mark it as not installed. Its data stays on this Mac either way.`,
+    body: `It’s installed, but its containers aren’t running. Start it to bring its tools back to your agents, or mark it as not installed. Its data stays on ${THIS_HOST} either way.`,
   };
 }
 
@@ -200,13 +239,13 @@ function fitPill(fit: AddonFit): { tone: PillTone; label: string } {
   if (fit.disk === 'over') return { tone: 'destructive', label: 'Needs more disk' };
   if (fit.port === 'over') return { tone: 'destructive', label: 'Port in use' };
   if (fit.verdict === 'tight') return { tone: 'warn', label: 'Fits, tight' };
-  return { tone: 'default', label: 'Fits this Mac' };
+  return { tone: 'default', label: `Fits ${THIS_HOST}` };
 }
 
 export function stepName(entry: AddonCatalogEntry, id: AddonStepId): string {
   switch (id) {
     case 'check':
-      return 'Checking this Mac';
+      return `Checking ${THIS_HOST}`;
     case 'download':
       return 'Downloading';
     case 'start':
@@ -214,11 +253,11 @@ export function stepName(entry: AddonCatalogEntry, id: AddonStepId): string {
     case 'answer':
       return 'Checking it answers';
     case 'setup':
-      return entry.id === 'email' ? 'First pass started' : 'First-time setup';
+      return ADDON_FACTS[entry.id].setupName ?? 'First-time setup';
     case 'connect':
       return 'Connecting the first budget';
     case 'disconnect':
-      return entry.id === 'bitwarden' ? 'Disconnecting the accounts' : 'Disconnecting this Mac’s budgets';
+      return ADDON_FACTS[entry.id].disconnect?.name ?? 'Disconnecting';
     case 'restart':
       return 'Restart the assistant';
     case 'stop':
@@ -234,48 +273,41 @@ export function stepName(entry: AddonCatalogEntry, id: AddonStepId): string {
   }
 }
 
+/** The port the add-on publishes on: the one the fit check read from the stack's `.env`, else the catalog default. */
+export function listingPort(listing: AddonListing): number | null {
+  return listing.facts.port ?? listing.entry.port?.default ?? null;
+}
+
 export function stepDetail(
-  entry: AddonCatalogEntry,
+  listing: AddonListing,
   step: AddonStep,
   kind: AddonInstallSnapshot['kind'] = 'install'
 ): string {
   if (step.status === 'running' && step.detail) return step.detail;
+  const { entry } = listing;
+  const port = listingPort(listing);
   switch (step.id) {
     case 'check':
-      return entry.port ? `Memory, disk, port ${entry.port.default}` : 'Memory and disk';
+      return port ? `Memory, disk, port ${port}` : 'Memory and disk';
     case 'download':
       return entry.services.join(', ');
     case 'start':
       return entry.services.length === 1 ? entry.services[0]! : `${entry.services.length} containers`;
     case 'answer':
-      return entry.port ? `localhost:${entry.port.default}` : 'Health check';
+      return port ? `localhost:${port}` : 'Health check';
     case 'setup':
       return ADDON_FACTS[entry.id].setupDetail;
     case 'connect':
       return 'With Look things up, as budget-<name>-ro';
     case 'disconnect':
-      return entry.id === 'bitwarden'
-        ? 'Their API keys, master passwords and bw data. Nothing in Bitwarden changes'
-        : 'Their entries and stored sign-ins. Budgets on other servers stay';
+      return ADDON_FACTS[entry.id].disconnect?.detail ?? '';
     case 'restart':
       return kind === 'remove' ? 'So agents drop crm-main' : 'So agents can use the new tools';
     case 'stop':
     case 'remove-containers':
       return entry.services.join(', ');
     case 'delete-data':
-      return entry.id === 'actual'
-        ? 'This Mac’s server and its budgets'
-        : entry.id === 'bitwarden'
-          ? 'The add-on’s store and the broker’s data'
-          : entry.id === 'email'
-            ? 'The index, the drafts queue and the stored passwords'
-            : entry.id === 'vikunja'
-              ? 'Every list and task, the vikunja database schema and attachments'
-              : entry.id === 'n8n'
-                ? 'Workflows, credentials, run history and research reports'
-                : entry.id === 'lightrag'
-                  ? 'The add-on’s settings. The index and graph stay'
-                  : 'Postgres data and attachments';
+      return ADDON_FACTS[entry.id].deletedData;
     case 'delete-keys':
       return 'The crm-main workspace file and the owner sign-in';
     case 'delete-images':
@@ -333,31 +365,24 @@ export function freedText(entry: AddonCatalogEntry, s: AddonInstallSnapshot): st
   return `Its data is deleted.${disk}${memory}`;
 }
 
-/** Add-ons that can run on this Mac or connect to one the person already runs (store decision 14). */
-export type TwoWayAddon = 'actual' | 'twenty' | 'vikunja';
-
-/** Todo lists offers both ways only on a stack with list stores, which its listing says. */
-export const isTwoWay = (id: AddonId, listing?: AddonListing | null): id is TwoWayAddon =>
-  id === 'actual' || id === 'twenty' || (id === 'vikunja' && Boolean(listing?.listStores));
-
 /** What each way does, for the store's choice and the detail page's two cards. */
 export const SETUP_WAYS: Record<TwoWayAddon, { here: string; connect: string; connectFacts: string[]; connectLabel: string }> = {
   actual: {
     here: 'Actual runs beside your assistant with a first budget, connected so agents can look things up. You type nothing.',
-    connect: 'Agents sign in to an Actual server you already run. Nothing runs on this Mac.',
+    connect: `Agents sign in to an Actual server you already run. Nothing runs on ${THIS_HOST}.`,
     connectFacts: ['Nothing to download', 'Needs the server address and password'],
     connectLabel: 'Connect a budget',
   },
   twenty: {
-    here: 'Twenty runs in the container engine beside your assistant. Records stay on this Mac. There’s no account to set up: Twenty opens signed in as you.',
+    here: `Twenty runs in the container engine beside your assistant. Records stay on ${THIS_HOST}. There’s no account to set up: Twenty opens signed in as you.`,
     connect:
-      'Your agents use a Twenty that runs somewhere else, such as Twenty’s cloud or your company’s server. Nothing runs on this Mac.',
+      `Your agents use a Twenty that runs somewhere else, such as Twenty’s cloud or your company’s server. Nothing runs on ${THIS_HOST}.`,
     connectFacts: ['No containers', 'No memory', 'Needs an API key'],
     connectLabel: 'Connect a workspace',
   },
   vikunja: {
     here: 'Vikunja runs beside your assistant, with its data in the shared database. Agents and the web app sign in for you.',
-    connect: 'Agents use a Vikunja you already run, such as your own server or your team’s. Nothing runs on this Mac.',
+    connect: `Agents use a Vikunja you already run, such as your own server or your team’s. Nothing runs on ${THIS_HOST}.`,
     connectFacts: ['No containers', 'No memory', 'Needs an API token'],
     connectLabel: 'Connect a list store',
   },

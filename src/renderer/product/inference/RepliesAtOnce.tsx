@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { RepliesAtOnce } from '../../../shared/types/hermesChat';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
 
@@ -74,7 +75,7 @@ export const RepliesAtOnceRow: React.FC<{ endpointUrl?: string; modelId?: string
           max={16}
           size="sm"
           className="w-[56px]"
-          title="Chats the local model answers together. A send beyond this waits in Boundary until a reply ends."
+          title={`Chats the local model answers together. A send beyond this waits in ${APP_NAME} until a reply ends.`}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={commit}

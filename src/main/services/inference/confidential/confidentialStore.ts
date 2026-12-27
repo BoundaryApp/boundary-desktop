@@ -8,6 +8,8 @@ import {
   tryDecryptFromBase64,
 } from '../../secrets/osEncryption';
 import { secretPreview } from '../../secrets/secretPreview';
+import { isRecord } from '../../../../shared/utils/isRecord';
+import { APP_NAME } from '../../../../shared/buildIdentity';
 
 /**
  * Which confidential providers the user added, their API keys (encrypted with the OS keychain,
@@ -34,6 +36,11 @@ const FLOORS = ['A', 'B', 'C'];
 const PRECISIONS = ['bf16', 'fp8', 'fp4'];
 const THRESHOLDS = [10, 20, 50];
 
+export function keychainUnavailableText(platform: NodeJS.Platform = process.platform): string {
+  const keychain = platform === 'darwin' ? 'Your Mac’s keychain' : 'Your system keychain';
+  return `${keychain} isn’t available, so ${APP_NAME} can’t store the key.`;
+}
+
 export class ConfidentialStore {
   private readonly store: StoreLike<StoredConfidential>;
 
@@ -52,7 +59,7 @@ export class ConfidentialStore {
 
   async addProvider(id: string, apiKey: string): Promise<void> {
     if (!(await isOsEncryptionAvailable())) {
-      throw new Error('Your Mac’s keychain isn’t available, so Boundary can’t store the key.');
+      throw new Error(keychainUnavailableText());
     }
     const encrypted = await encryptToBase64(apiKey);
     this.store.set('keys', { ...this.store.get('keys'), [id]: encrypted });
@@ -115,7 +122,31 @@ function normalizeSettings(value: unknown): PoolSettings {
     allowUnstatedPrecision: bool(stored.allowUnstatedPrecision, d.allowUnstatedPrecision),
     preferOneProvider: bool(stored.preferOneProvider, d.preferOneProvider),
     preferThresholdPercent: pick(stored.preferThresholdPercent, THRESHOLDS, d.preferThresholdPercent),
+    ...exclusions(stored.excludedProviders),
   };
+}
+
+/** Longer than any catalog id; keeps a bad write from storing an arbitrary blob. */
+const MAX_ID_LENGTH = 200;
+
+function isId(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= MAX_ID_LENGTH;
+}
+
+/**
+ * The per-model exclusions that are well formed: string ids under a model id, without repeats.
+ * Anything else is dropped, and a model whose list ends up empty is left out, so a file without
+ * the field and one with only bad entries both read as no exclusions.
+ */
+function exclusions(value: unknown): Pick<PoolSettings, 'excludedProviders'> {
+  if (!isRecord(value)) return {};
+  const map: Record<string, string[]> = {};
+  for (const [modelId, ids] of Object.entries(value)) {
+    if (!isId(modelId) || !Array.isArray(ids)) continue;
+    const list = [...new Set(ids.filter(isId))];
+    if (list.length > 0) map[modelId] = list;
+  }
+  return Object.keys(map).length > 0 ? { excludedProviders: map } : {};
 }
 
 function pick<T>(value: unknown, allowed: unknown[], fallback: T): T {

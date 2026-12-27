@@ -10,16 +10,16 @@
  *   node scripts/check-spacing.mjs            check every stylesheet
  *   node scripts/check-spacing.mjs --list F   print each raw value and duplicate in F
  */
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scanCss } from './css-spacing.mjs';
+import { scanCss, stylesheets } from './css-spacing.mjs';
 
 /** @type {Record<string, { spacing: number; duplicates: number }>} */
 const allow = {
   'src/renderer/product/circles/chat/circleChat.css': { spacing: 8, duplicates: 0 },
-  'src/renderer/product/chat/workbench.css': { spacing: 97, duplicates: 8 },
-  'src/renderer/product/inference/inference.css': { spacing: 21, duplicates: 0 },
+  'src/renderer/product/chat/workbench.css': { spacing: 92, duplicates: 8 },
+  'src/renderer/product/inference/inference.css': { spacing: 20, duplicates: 0 },
   'src/renderer/product/resources.css': { spacing: 9, duplicates: 0 },
   'src/renderer/product/startup/startup.css': { spacing: 1, duplicates: 0 },
 };
@@ -35,15 +35,6 @@ if (existsSync(experimentAllowances)) {
   Object.assign(allow, JSON.parse(readFileSync(experimentAllowances, 'utf8')).spacing ?? {});
 }
 
-/** @param {string} dir @returns {string[]} */
-function stylesheets(dir) {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : stylesheets(path);
-    return entry.name.endsWith('.css') ? [relative(root, path)] : [];
-  });
-}
-
 const listIndex = process.argv.indexOf('--list');
 if (listIndex >= 0) {
   const file = process.argv[listIndex + 1];
@@ -57,7 +48,7 @@ const problems = [];
 let spacingTotal = 0;
 let duplicateTotal = 0;
 const seen = new Set();
-for (const file of stylesheets(join(root, 'src')).sort()) {
+for (const file of stylesheets(root, join(root, 'src')).sort()) {
   if (skip.has(file)) continue;
   seen.add(file);
   const { spacing, duplicates } = scanCss(readFileSync(join(root, file), 'utf8'));

@@ -8,11 +8,11 @@ import type {
 import { isVisibleChatProvider } from '../../../shared/inferenceDisplay';
 import { isStoredSlotId, storedSlotIds } from '../../../shared/inferenceSlots';
 import { chainEntryKey } from '../../../shared/inferenceChainKey';
+import { appFirstEntry } from '../../../shared/appFirstEntry';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { HEX_KEY_PATTERN } from '@boundary/circles/shared';
 import {
   appChoiceStorage,
-  ensureV2Document,
   getOpenAiOnboardingStatus,
   storedChainSlots,
 } from '../onboarding/OpenAiOnboardingStore';
@@ -26,21 +26,31 @@ export interface ChainSlots {
 }
 
 export function getAppDefaultSlot(): InferenceSlotId | null {
-  ensureV2Document();
   return appChoiceStorage.appDefault();
 }
 
 export function getAppSharedModel(): InferenceChainEntry | null {
-  ensureV2Document();
   return appChoiceStorage.shared();
 }
 
 export function getAppFallbacks(): InferenceChainEntry[] {
-  ensureV2Document();
   return appChoiceStorage.fallbacks();
 }
 
-export async function setAppDefault(slot: InferenceSlotId): Promise<SetAppDefaultResult> {
+/** The model the app's first entry names on its slot, or null for the slot's own model. */
+export function getAppDefaultModel(): string | null {
+  return appChoiceStorage.appDefaultModel();
+}
+
+/**
+ * Make a slot the app default. `modelId` names another model of that account for the first entry;
+ * blank or absent uses the slot's own model and follows it when it changes.
+ */
+export async function setAppDefault(slot: InferenceSlotId, modelId?: string): Promise<SetAppDefaultResult> {
+  const model = modelId?.trim() ?? '';
+  if (model.length > 200) {
+    return { success: false, error: 'That model id is too long.', status: await getOpenAiOnboardingStatus() };
+  }
   const slots = storedChainSlots();
   if (!(await slots.configured(slot))) {
     return {
@@ -49,7 +59,7 @@ export async function setAppDefault(slot: InferenceSlotId): Promise<SetAppDefaul
       status: await getOpenAiOnboardingStatus(),
     };
   }
-  appChoiceStorage.setAppDefault(slot);
+  appChoiceStorage.setAppDefault(slot, model);
   appChoiceStorage.setShared(null);
   return {
     success: true,
@@ -67,7 +77,6 @@ export async function setAppSharedModel(
   entry: InferenceChainEntry,
   { only = false }: { only?: boolean } = {}
 ): Promise<SetAppSharedModelResult> {
-  ensureV2Document();
   const shared = entry.slot === 'confidential' ? wellFormedPoolEntry(entry) : wellFormedSharedEntry(entry);
   if (!shared) {
     return {
@@ -90,17 +99,22 @@ export async function setAppSharedModel(
 /** Everything choosing a default can change, so a cancelled switch can put it back. */
 export interface AppInferenceChoice {
   appDefault: InferenceSlotId | null;
+  appDefaultModel: string | null;
   shared: InferenceChainEntry | null;
   fallbacks: InferenceChainEntry[];
 }
 
 export function readAppInferenceChoice(): AppInferenceChoice {
-  return { appDefault: getAppDefaultSlot(), shared: getAppSharedModel(), fallbacks: getAppFallbacks() };
+  return {
+    appDefault: getAppDefaultSlot(),
+    appDefaultModel: getAppDefaultModel(),
+    shared: getAppSharedModel(),
+    fallbacks: getAppFallbacks(),
+  };
 }
 
-export function restoreAppInferenceChoice({ appDefault, shared, fallbacks }: AppInferenceChoice): void {
-  ensureV2Document();
-  appChoiceStorage.setAppDefault(appDefault);
+export function restoreAppInferenceChoice({ appDefault, appDefaultModel, shared, fallbacks }: AppInferenceChoice): void {
+  appChoiceStorage.setAppDefault(appDefault, appDefaultModel);
   appChoiceStorage.setShared(shared);
   appChoiceStorage.setFallbacks(fallbacks);
 }
@@ -115,7 +129,6 @@ export function dropAppEntries(
   isGone: (entry: InferenceChainEntry) => boolean,
   providerTrusted: (providerId: string) => boolean
 ): void {
-  ensureV2Document();
   const shared = getAppSharedModel();
   const fallbacks = getAppFallbacks().filter(
     (entry) =>
@@ -137,7 +150,7 @@ export function dropAppEntries(
         : connected(entry.slot)
   );
   if (next?.slot === 'peer') appChoiceStorage.setShared(next);
-  else if (next && next.slot !== 'confidential') appChoiceStorage.setAppDefault(next.slot);
+  else if (next && next.slot !== 'confidential') appChoiceStorage.setAppDefault(next.slot, next.modelId);
   else appChoiceStorage.setAppDefault(storedSlotIds().find(connected) ?? null);
   appChoiceStorage.setFallbacks(fallbacks.filter((entry) => entry !== next));
 }
@@ -219,9 +232,7 @@ export async function keepChainFallbacks(
  * the next send pushes the chain to the router (ADR 0033 §9).
  */
 export async function setAppFallbacks(entries: InferenceChainEntry[]): Promise<SetAppFallbacksResult> {
-  ensureV2Document();
-  const appDefault = appChoiceStorage.appDefault();
-  const kept = await keepChainFallbacks(getAppSharedModel() ?? (appDefault ? { slot: appDefault } : null), entries);
+  const kept = await keepChainFallbacks(appFirstEntry(readAppInferenceChoice()), entries);
   if (kept.ok === false) {
     return { success: false, error: kept.error, status: await getOpenAiOnboardingStatus() };
   }

@@ -14,6 +14,7 @@ import { ChoiceRow } from '../../components/ui/choice-row';
 import { Radio } from '../../components/ui/radio';
 import { StackCapabilityNote, useStackCapability } from '../stackCapabilities';
 import { CODING_COPY, codingHermesAsksLine } from './codingCopy';
+import { THIS_HOST } from '../thisHost';
 
 /**
  * Add a folder to a project (ADR 0028, mock flow 1): pick it, choose Code in it or Use as
@@ -140,7 +141,7 @@ export const AddFolderSheet: React.FC<AddFolderSheetProps> = ({
     >
       {step === 'pick' ? (
         <>
-          <h2 id="wb-add-folder-title">Choose a folder on this Mac</h2>
+          <h2 id="wb-add-folder-title">Choose a folder on {THIS_HOST}</h2>
           <p className="wb-sheet-lede">
             Pick a repo the coding agent should work in, or a folder of notes {agentName} should read.
             You choose what agents can do with it next. Starting something new? Create an

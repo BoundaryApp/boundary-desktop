@@ -397,3 +397,19 @@ describe('rewriteHermesProjectsOverlay (ADR 0080 §8)', () => {
     expect(await rewriteHermesProjectsOverlay([{ ...own, containerPath: own.hostPath }])).toEqual({ changed: true });
   });
 });
+
+describe('integration keys folder (ADR 0082 §4)', () => {
+  const keysDir = '/Users/me/Library/Application Support/Boundary/assistant-stack/integration-keys';
+
+  it('mounts the keys folder read-only on hermes-worker only', () => {
+    const doc = load(buildHermesProjectsOverlayYaml([], [], null, null, keysDir)) as {
+      services: Record<string, { volumes: string[] }>;
+    };
+    expect(doc.services['hermes-worker'].volumes).toEqual([`${keysDir}:/opt/boundary/keys:ro`]);
+    expect(Object.keys(doc.services)).toEqual(['hermes-worker']);
+  });
+
+  it('adds nothing without a keys folder', () => {
+    expect(buildHermesProjectsOverlayYaml([], [], null, null)).toContain('services: {}');
+  });
+});

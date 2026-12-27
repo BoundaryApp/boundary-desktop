@@ -71,9 +71,56 @@ describe('formatLastThirtyDays', () => {
   });
 });
 
+describe('a provider below its catalog level', () => {
+  it('says on its Settings row why, and when it returns', () => {
+    expect(CONFIDENTIAL_COPY.levelCap('unreviewed-release', 'A')).toBe(
+      'Running an update Boundary hasn’t reviewed yet. Hardware checked; the code inside isn’t. Back to level A once Boundary reviews it.'
+    );
+  });
+
+  it('says in a private stop why it is at its level for now', () => {
+    expect(CONFIDENTIAL_COPY.privateStop.levelCap('unreviewed-release', 'Privatemode', 'B')).toBe(
+      'Privatemode is running an update Boundary hasn’t reviewed, so it’s level B for now.'
+    );
+  });
+
+  it('names the move to another provider', () => {
+    expect(CONFIDENTIAL_COPY.tookOver('P', 'below-level')).toBe('P took over: running an update Boundary hasn’t reviewed');
+  });
+
+  it('marks a change of level in a chat, down and back, saying why only when a check gave a reason', () => {
+    const capped = { level: 'B' as const, levelCapReason: 'unreviewed-release' as const };
+    expect(CONFIDENTIAL_COPY.levelChanged('Privatemode', capped, { level: 'A' })).toBe(
+      'Privatemode dropped to level B: it’s running an update Boundary hasn’t reviewed yet.'
+    );
+    expect(CONFIDENTIAL_COPY.levelChanged('Privatemode', { level: 'A' }, capped)).toBe('Privatemode is back to level A.');
+    expect(CONFIDENTIAL_COPY.levelChanged('Tinfoil', { level: 'A' }, { level: 'B' })).toBe('Tinfoil is level A now.');
+    expect(CONFIDENTIAL_COPY.levelChanged('Tinfoil', { level: 'C' }, { level: 'B' })).toBe('Tinfoil is level C now.');
+    expect(CONFIDENTIAL_COPY.levelChanged('Privatemode', { level: 'A' }, { level: 'A' })).toBeNull();
+  });
+});
+
 describe('the private project stop', () => {
   it('names the project’s level, and the model when no added provider carries it', () => {
     expect(CONFIDENTIAL_COPY.privateStop.title('A')).toBe('No provider you’ve added meets this project’s level A.');
     expect(CONFIDENTIAL_COPY.privateStop.noneAdded('Qwen 3.8 27B')).toBe('You haven’t added a provider that carries Qwen 3.8 27B.');
+  });
+});
+
+describe('a failed hardware check', () => {
+  it('says a release waits for review, and that the provider comes back by itself', () => {
+    expect(CONFIDENTIAL_COPY.problem('attestation-failed', 'Privatemode', null, true)).toEqual({
+      label: 'Waiting for review',
+      tone: 'warn',
+      text: 'Privatemode is running an update that changed its hardware settings. Boundary won’t use it until the change is reviewed. It comes back by itself.',
+    });
+  });
+
+  it('is a failure otherwise', () => {
+    expect(CONFIDENTIAL_COPY.problem('attestation-failed', 'Privatemode', null)).toEqual({
+      label: 'Check failed',
+      tone: 'bad',
+      text: 'Privatemode’s hardware check failed. It isn’t used until a check passes. Nothing was sent.',
+    });
   });
 });

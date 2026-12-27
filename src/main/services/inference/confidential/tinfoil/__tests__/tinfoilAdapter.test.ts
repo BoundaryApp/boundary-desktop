@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { UsageError, VerificationError } from '@tinfoilsh/verifier';
+import { UsageError, VerificationError, type Pin } from '@tinfoilsh/verifier';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PinMismatchError, type PinnedFetch } from '../pinnedFetch';
 import { createTinfoilAdapter, mapTinfoilError } from '../tinfoilAdapter';
@@ -45,18 +45,23 @@ function sse(events: string[]): Response {
   return new Response(events.map((e) => `data: ${e}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
 }
 
-type Verified = Awaited<ReturnType<TinfoilVerifierLike['verifyV3']>>;
+type Verified = NonNullable<Awaited<ReturnType<TinfoilVerifierLike['verifyV3']>>['verifiedFacts']>;
+
+/** A rejection as the verifier throws it; the adapter reads only its layer. */
+function rejection(message: string, layer: string): VerificationError {
+  return new VerificationError(message, { layer, report: {} } as unknown as ConstructorParameters<typeof VerificationError>[1]);
+}
 
 function fakeTinfoil(opts: { chat?: ChatHandler; attestation?: (nonce: string) => Response | Promise<Response>; verified?: () => Verified | Promise<Verified> } = {}) {
   const chats: ChatCall[] = [];
   const attestations: { nonce: string; headers: Record<string, string> }[] = [];
   let verified: () => Verified | Promise<Verified> = opts.verified ?? ((): Verified => ({ tlsPublicKeyFP: FP, codeTag: 'v0.0.176', freshnessExpiresAt: new Date('2026-11-19T00:00:00Z') }));
-  const verifyV3 = vi.fn(async (doc: Uint8Array, nonce: Uint8Array, repo: string): Promise<Verified> => {
-    expect(repo).toBe(REPO);
+  const verifyV3 = vi.fn(async (doc: Uint8Array, nonce: Uint8Array, pin: Pin): Promise<{ verifiedFacts: Verified }> => {
+    expect(pin).toEqual({ repo: REPO });
     // The fake document is the nonce the adapter sent, so a document for another nonce fails.
     const sent = new TextDecoder().decode(doc);
-    if (sent !== Buffer.from(nonce).toString('hex')) throw new VerificationError('nonce mismatch', { layer: 'envelope' });
-    return verified();
+    if (sent !== Buffer.from(nonce).toString('hex')) throw rejection('nonce mismatch', 'envelope');
+    return { verifiedFacts: await verified() };
   });
   const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     init?.signal?.throwIfAborted();
@@ -353,7 +358,7 @@ describe('chat', () => {
     const log = vi.fn();
     const t = fakeTinfoil({
       verified: () => {
-        throw new VerificationError('measurement mismatch for https://example.invalid tk-SECRETMARKER', { layer: 'provenance' });
+        throw rejection('measurement mismatch for https://example.invalid tk-SECRETMARKER', 'provenance');
       },
     });
     const adapter = adapterFor(t, { log });
@@ -366,7 +371,7 @@ describe('chat', () => {
   it('reads a layer it doesn’t know as other, and a usage error as verifier', async () => {
     const t = fakeTinfoil({
       verified: () => {
-        throw new VerificationError('x', { layer: 'something new' });
+        throw rejection('x', 'something new');
       },
     });
     expect(await adapterFor(t).chat(chatBody(), signal())).toEqual({ ok: false, failure: { kind: 'attestation-failed', detail: 'other' } });
@@ -641,7 +646,7 @@ describe('concurrent attestations', () => {
     await adapter.chat(chatBody(), signal());
     vi.setSystemTime(new Date('2026-11-15T12:05:00Z'));
     t.setVerified(() => {
-      throw new VerificationError('x', { layer: 'quote' });
+      throw rejection('x', 'quote');
     });
     expect(await adapter.verifyAttestation(null, signal())).toEqual({ ok: false, detail: 'quote' });
     expect(t.closed).toEqual([FP]);
@@ -702,7 +707,7 @@ describe('other methods', () => {
   it('checkKey reports a failed hardware check as such', async () => {
     const t = fakeTinfoil({
       verified: () => {
-        throw new VerificationError('x', { layer: 'quote' });
+        throw rejection('x', 'quote');
       },
     });
     expect(await adapterFor(t).checkKey(signal())).toEqual({ ok: false, failure: { kind: 'attestation-failed', detail: 'quote' } });

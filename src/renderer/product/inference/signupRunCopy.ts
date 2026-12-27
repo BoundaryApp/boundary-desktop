@@ -12,6 +12,8 @@ export function signupRunLines(_entry: CatalogEntry, view: SignupRunView): Signu
   switch (view.state) {
     case 'connected':
       return { text: "The agent's sign-up connected this key.", tone: 'ok' };
+    case 'unsent':
+      return { text: "The sign-up request wasn't sent.", tone: 'warn' };
     case 'running':
       return {
         text: view.step

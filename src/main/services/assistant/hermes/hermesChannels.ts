@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { listAgentThreads } from '../../../../shared/agentThreads';
 import { toUnixSeconds } from '../../../../shared/messageTime';
 import { uniqueSlug } from '../../../../shared/utils/slug';
 import { newestFirst } from '../../../../shared/utils/sort';
@@ -8,24 +9,23 @@ import type {
   HermesSetLastOpenedPayload,
   HermesSetLastOpenedResult,
 } from '../../../../shared/types/hermesChat';
-import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
-import type {
-  ChannelPostRecord,
-  ChannelRecord,
-  HermesChannelAddMemberPayload,
-  HermesChannelAddMemberResult,
-  HermesChannelCreatePayload,
-  HermesChannelCreateResult,
-  HermesChannelDeletePayload,
-  HermesChannelDeleteResult,
-  HermesChannelRenamePayload,
-  HermesChannelRenameResult,
-  HermesChannelsListResult,
-  HermesMakeChannelFromChatPayload,
-  HermesMakeChannelFromChatResult,
+import { type AgentProfile, BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
+import {
+  type ChannelPostRecord,
+  type ChannelRecord,
+  type HermesChannelAddMemberPayload,
+  type HermesChannelAddMemberResult,
+  type HermesChannelCreatePayload,
+  type HermesChannelCreateResult,
+  type HermesChannelDeletePayload,
+  type HermesChannelDeleteResult,
+  type HermesChannelRenamePayload,
+  type HermesChannelRenameResult,
+  type HermesChannelsListResult,
+  type HermesMakeChannelFromChatPayload,
+  type HermesMakeChannelFromChatResult,
+  channelSlugFromTitle,
 } from '../../../../shared/types/hermesChannelTypes';
-import { channelSlugFromTitle } from '../../../../shared/types/hermesChannelTypes';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 
 import { distinctIds, storedIdFor } from './hermesSessionIds';
 import { listStoredHermesProjects } from './hermesProjectStore';
@@ -38,7 +38,7 @@ import {
   getSessionAgentSlug,
   getSessionChannelId,
   getSessionProjectId,
-  getStandingDmMap,
+  getAgentThreadMaps,
   getStoredAgent,
   getStoredChannel,
   listSessionsForChannel,
@@ -51,7 +51,7 @@ import {
   setSessionAgentSlug,
   setSessionChannelId,
   setSessionProjectIds,
-  setStandingDmSessionId,
+  setAgentThreadId,
   upsertStoredChannel,
 } from './hermesAgentStore';
 import { errorText } from '../../../../shared/utils/errorText';
@@ -64,6 +64,11 @@ function uniqueChannelSlug(base: string, exceptId?: string): string {
       .filter((c) => c.id !== exceptId)
       .map((c) => c.slug)
   );
+}
+
+/** A room's name as typed, without its leading `#`s and the spaces around them; may be empty. */
+function roomTitle(raw: string): string {
+  return raw.replace(/^[#\s]+/, '').trimEnd();
 }
 
 function normalizeMemberSlugs(slugs: string[] | undefined): string[] {
@@ -99,7 +104,7 @@ export function setHermesLastOpened(
 ): HermesSetLastOpenedResult {
   const kind = payload.kind;
   const id = payload.id?.trim();
-  if (!id || (kind !== 'hermes' && kind !== 'dm' && kind !== 'channel')) {
+  if (!id || (kind !== 'hermes' && kind !== 'dm' && kind !== 'side' && kind !== 'channel')) {
     return { success: false, error: 'Invalid last-opened payload.' };
   }
   // A chat may be open under its runtime id; the landing compares against stored ids.
@@ -111,7 +116,7 @@ export function setHermesLastOpened(
 export async function createHermesChannel(
   payload: HermesChannelCreatePayload
 ): Promise<HermesChannelCreateResult> {
-  const title = payload.title.trim().replace(/^#/, '');
+  const title = roomTitle(payload.title);
   if (!title) {
     return { success: false, error: 'Channel name is required.' };
   }
@@ -145,7 +150,7 @@ export async function createHermesChannel(
   const channel: ChannelRecord = {
     id: channelId,
     slug,
-    title: title.startsWith('#') ? title.slice(1) : title,
+    title,
     sessionId,
     memberSlugs,
     projectId: payload.projectId ?? null,
@@ -174,56 +179,43 @@ export async function createHermesChannel(
   return { success: true, channel, thread };
 }
 
-/** The room and agent a membership change names, or why the change can't be made. */
-function membershipTarget(
-  payload: HermesChannelAddMemberPayload
-): { channel: ChannelRecord; agentSlug: string } | { error: string } {
+/**
+ * Changes one agent's membership of a room. `update` returns the new members, the array it was
+ * given when nothing changes, or an error.
+ */
+function changeMembers(
+  payload: HermesChannelAddMemberPayload,
+  update: (members: string[], agentSlug: string) => string[] | { error: string }
+): HermesChannelAddMemberResult {
   const channelId = payload.channelId?.trim();
   const agentSlug = payload.agentSlug?.trim();
-  if (!channelId || !agentSlug) return { error: 'Missing channel or agent.' };
+  if (!channelId || !agentSlug) return { success: false, error: 'Missing channel or agent.' };
   const channel = getStoredChannel(channelId);
-  if (!channel) return { error: 'Channel not found.' };
-  return { channel, agentSlug };
+  if (!channel) return { success: false, error: 'Channel not found.' };
+  const memberSlugs = update(channel.memberSlugs, agentSlug);
+  if ('error' in memberSlugs) return { success: false, error: memberSlugs.error };
+  if (memberSlugs === channel.memberSlugs) return { success: true, channel };
+  const next: ChannelRecord = { ...channel, memberSlugs, updatedAt: new Date().toISOString() };
+  upsertStoredChannel(next);
+  return { success: true, channel: next };
 }
 
 export function addHermesChannelMember(
   payload: HermesChannelAddMemberPayload
 ): HermesChannelAddMemberResult {
-  const target = membershipTarget(payload);
-  if ('error' in target) return { success: false, error: target.error };
-  const { channel, agentSlug } = target;
-  if (!getStoredAgent(agentSlug)) {
-    return { success: false, error: 'Agent not found.' };
-  }
-  if (channel.memberSlugs.includes(agentSlug)) {
-    return { success: true, channel };
-  }
-  const next: ChannelRecord = {
-    ...channel,
-    memberSlugs: [...channel.memberSlugs, agentSlug],
-    updatedAt: new Date().toISOString(),
-  };
-  upsertStoredChannel(next);
-  return { success: true, channel: next };
+  return changeMembers(payload, (members, agentSlug) => {
+    if (!getStoredAgent(agentSlug)) return { error: 'Agent not found.' };
+    return members.includes(agentSlug) ? members : [...members, agentSlug];
+  });
 }
 
 /** Take an agent out of a room. It can no longer be woken there (0008); the room stays. */
 export function removeHermesChannelMember(
   payload: HermesChannelAddMemberPayload
 ): HermesChannelAddMemberResult {
-  const target = membershipTarget(payload);
-  if ('error' in target) return { success: false, error: target.error };
-  const { channel, agentSlug } = target;
-  if (!channel.memberSlugs.includes(agentSlug)) {
-    return { success: true, channel };
-  }
-  const next: ChannelRecord = {
-    ...channel,
-    memberSlugs: channel.memberSlugs.filter((slug) => slug !== agentSlug),
-    updatedAt: new Date().toISOString(),
-  };
-  upsertStoredChannel(next);
-  return { success: true, channel: next };
+  return changeMembers(payload, (members, agentSlug) =>
+    members.includes(agentSlug) ? members.filter((slug) => slug !== agentSlug) : members
+  );
 }
 
 /**
@@ -239,7 +231,7 @@ export async function renameHermesChannel(
   if (!channel) {
     return { success: false, error: 'Channel not found.' };
   }
-  const title = (payload.title ?? '').trim().replace(/^#/, '').trim();
+  const title = roomTitle(payload.title ?? '');
   if (!title) {
     return { success: false, error: 'Channel name is required.' };
   }
@@ -301,7 +293,7 @@ export function makeChannelFromHermesChat(
   payload: HermesMakeChannelFromChatPayload
 ): HermesMakeChannelFromChatResult {
   const sessionId = payload.sessionId?.trim();
-  const title = payload.title.trim().replace(/^#/, '');
+  const title = roomTitle(payload.title);
   if (!sessionId) {
     return { success: false, error: 'Missing session id.' };
   }
@@ -419,10 +411,10 @@ export function reconcileChannelSessions(
   return moved;
 }
 
+/** A session that becomes a room stops being any agent's thread, in every scope. */
 function clearStandingPinsForSession(sessionId: string): void {
-  const map = getStandingDmMap();
-  for (const [slug, id] of Object.entries(map)) {
-    if (id === sessionId) setStandingDmSessionId(slug, null);
+  for (const thread of listAgentThreads(getAgentThreadMaps())) {
+    if (thread.id === sessionId) setAgentThreadId(thread.agentSlug, thread.scope, null);
   }
 }
 

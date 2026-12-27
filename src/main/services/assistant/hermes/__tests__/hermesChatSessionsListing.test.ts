@@ -106,6 +106,45 @@ describe('listHermesChatThreads', () => {
     expect((await listHermesChatThreads()).threads).toEqual([]);
   });
 
+  describe('a channel nobody has been woken in', () => {
+    // Hermes stores no session until its first prompt, so session.list leaves the channel's out.
+    const channel = {
+      id: 'c1',
+      slug: 'launch',
+      title: 'launch',
+      sessionId: 's-launch',
+      memberSlugs: ['assistant'],
+      projectId: 'p1',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-02T00:00:00.000Z',
+    };
+
+    it('is listed from Boundary’s own record, also with nothing kept in memory', async () => {
+      store.upsertStoredChannel(channel);
+      listSessions.mockResolvedValue([{ id: 'chat-1', title: 'Plan', updatedAt: '2026-01-03T00:00:00.000Z' }]);
+
+      const { threads } = await listHermesChatThreads();
+      expect(threads.map((t) => t.id).sort()).toEqual(['chat-1', 's-launch']);
+      expect(threads.find((t) => t.id === 's-launch')).toMatchObject({
+        title: '#launch',
+        kind: 'channel',
+        channelId: 'c1',
+        channelSlug: 'launch',
+        updatedAt: '2026-01-02T00:00:00.000Z',
+      });
+    });
+
+    it('is listed once when Hermes lists it, and not after it is deleted', async () => {
+      store.upsertStoredChannel(channel);
+      listSessions.mockResolvedValue([{ id: 's-launch', title: '#launch' }]);
+      expect((await listHermesChatThreads()).threads.map((t) => t.id)).toEqual(['s-launch']);
+
+      store.deleteStoredChannel('c1');
+      listSessions.mockResolvedValue([]);
+      expect((await listHermesChatThreads()).threads).toEqual([]);
+    });
+  });
+
   it('merges WebUI-only sessions when gateway is empty', async () => {
     listSessions.mockResolvedValue([]);
     listWebuiSessions.mockResolvedValue([

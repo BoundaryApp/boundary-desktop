@@ -1,3 +1,4 @@
+// @own-worker: loads the network entry, which starts once per process.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

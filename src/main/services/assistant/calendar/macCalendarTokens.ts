@@ -4,7 +4,7 @@ import { persistDebugLog } from '../../../persistDebugLog';
 import { encryptToBase64, tryDecryptFromBase64 } from '../../secrets/osEncryption';
 import { ensureHostBridgeStarted, setCalendarTokens } from '../../hostBridge/hostBridgeService';
 import { requireStackCapability } from '../../stackHost/capabilities';
-import { removeCalendarEntry, writeCalendarEntry } from './calendarCommon';
+import { mcpReadToolsAvailable, removeCalendarEntry, writeCalendarEntry } from './calendarCommon';
 import { MAC_ACCOUNT_SLUG, MAC_TOKEN_ENV, macCalendarMcpEntry } from './calendarModel';
 import { getMacCalendarAccount, saveCalendarAccount } from './calendarStore';
 
@@ -42,7 +42,7 @@ export async function grantMac(agentSlug: string, access: CalendarAccess): Promi
     agentSlug,
     MAC_ACCOUNT_SLUG,
     { envKey: MAC_TOKEN_ENV, value: token },
-    macCalendarMcpEntry({ mcpPort, access })
+    macCalendarMcpEntry({ mcpPort, access, readTools: await mcpReadToolsAvailable() })
   );
 }
 

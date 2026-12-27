@@ -7,6 +7,8 @@ import type {
 } from '../../../../shared/types/hermesChat';
 import type { ServerRequest } from './vendor/json-rpc-channel';
 import { ParkedRequests, type ParkedResponder } from './parkedRequests';
+import { isOneOf } from '../../../../shared/utils/isOneOf';
+import { isRecord } from '../../../../shared/utils/isRecord';
 
 const parked = new ParkedRequests<HermesChatApprovalEvent>();
 
@@ -21,10 +23,7 @@ const VALID_CHOICES: readonly HermesApprovalChoice[] = [
 ];
 
 export function isHermesApprovalChoice(value: unknown): value is HermesApprovalChoice {
-  return (
-    typeof value === 'string' &&
-    (VALID_CHOICES as readonly string[]).includes(value)
-  );
+  return isOneOf(VALID_CHOICES, value);
 }
 
 /** Filter gateway-offered choices by allow_session / allow_permanent. */
@@ -50,15 +49,15 @@ export function filterApprovalChoices(
 
 /** The `mcp` block of an approval, or undefined when it's missing or malformed. */
 export function parseApprovalMcp(value: unknown): HermesApprovalMcpCall | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const raw = value as Record<string, unknown>;
+  if (!isRecord(value)) return undefined;
+  const raw = value;
   if (typeof raw.server !== 'string' || !raw.server) return undefined;
   if (typeof raw.tool !== 'string' || !raw.tool) return undefined;
   const args = raw.arguments;
   return {
     server: raw.server,
     tool: raw.tool,
-    arguments: args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : null,
+    arguments: isRecord(args) ? args : null,
     ...(typeof raw.tool_call_id === 'string' ? { toolCallId: raw.tool_call_id } : {}),
   };
 }

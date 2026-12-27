@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { FEATURE_FLAGS, flagDescription } from '../../shared/featureFlags';
 import { createFeatureFlags, type FeatureFlagStore } from '../featureFlags';
+import { THIS_HOST } from '../thisHost';
 
 function memoryStore(initial: Record<string, unknown> = {}): FeatureFlagStore & { data: Record<string, unknown> } {
   const data = { ...initial };
@@ -79,5 +81,14 @@ describe('feature flags', () => {
     off();
     flags.set(NAME, false);
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('names the computer in a description', () => {
+    const flag = FEATURE_FLAGS.find((f) => f.name === 'BOUNDARY_HOST_RUN');
+    if (!flag) throw new Error('missing flag');
+    expect(flagDescription(flag, 'this Mac')).toMatch(/^Adds Commands on this Mac to Settings/);
+    expect(flagDescription(flag, 'this computer')).toMatch(/^Adds Commands on this computer to Settings/);
+    const shown = createFeatureFlags({ env: {}, store: memoryStore() }).view().flags.find((f) => f.name === flag.name);
+    expect(shown?.description).toBe(flagDescription(flag, THIS_HOST));
   });
 });

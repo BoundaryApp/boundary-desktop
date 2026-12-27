@@ -1,4 +1,6 @@
 import type { HermesChatCredentialRequestEvent } from '../../../shared/types/hermesChat';
+import { APP_NAME } from '../../../shared/buildIdentity';
+import { THIS_HOST } from '../thisHost';
 
 type Req = Pick<
   HermesChatCredentialRequestEvent,
@@ -59,10 +61,10 @@ export function credentialWhy(req: Req): string {
     }
     case 'vault.capture_secret':
       if (req.destination !== 'env' && req.signup) {
-        return `The agent created a key${keyEnding(req)} on ${req.site ?? req.origin} and wants to hand it to Boundary to connect ${req.signup.displayName}.`;
+        return `The agent created a key${keyEnding(req)} on ${req.site ?? req.origin} and wants to hand it to ${APP_NAME} to connect ${req.signup.displayName}.`;
       }
       if (req.destination !== 'env' && req.signupRefusal) {
-        return `The agent wants to hand a key${keyEnding(req)} from ${req.site ?? req.origin} to Boundary. ${req.signupRefusal}`;
+        return `The agent wants to hand a key${keyEnding(req)} from ${req.site ?? req.origin} to ${APP_NAME}. ${req.signupRefusal}`;
       }
       return req.destination === 'env'
         ? `The agent found a key${keyEnding(req)} on ${req.site ?? req.origin} and wants to save it as ${req.name} for its own use.`
@@ -88,8 +90,8 @@ export function credentialNote(req: Req): string {
     case 'vault.capture_secret':
       if (req.destination !== 'env' && req.signup) {
         return req.signup.replaces
-          ? `Replaces the ${req.signup.displayName} key Boundary already has. The model never sees the key.`
-          : 'Boundary stores it encrypted on this computer. The model never sees the key.';
+          ? `Replaces the ${req.signup.displayName} key ${APP_NAME} already has. The model never sees the key.`
+          : `${APP_NAME} stores it encrypted on this computer. The model never sees the key.`;
       }
       if (req.destination !== 'env') return 'Nothing is saved. The model never sees the key.';
       return req.replaces
@@ -112,4 +114,18 @@ export function credentialValueLabel(req: Pick<Req, 'kind' | 'envVar'>): string 
     case 'vault.capture_secret':
       return 'Key';
   }
+}
+
+/** Integration keys (ADR 0082 §2): the **Secret needed** card when Boundary keeps the key. */
+export const USED_FOR_HINT = `${APP_NAME} adds the key only to requests to this site.`;
+
+export const KEYS_NOT_HERE_WARNING =
+  `This stack doesn't run on ${THIS_HOST}, so ${APP_NAME} can't keep the key from the agent. Code the agent runs could print it.`;
+
+export function integrationKeyNote(host: string): string {
+  return `The agent gets a stand-in. ${APP_NAME} keeps the key and adds it to requests to ${host || 'the site above'}.`;
+}
+
+export function savedKeyLine(envVar: string | undefined, host: string): string {
+  return `You saved a key for ${envVar ?? 'this'} used with ${host}.`;
 }

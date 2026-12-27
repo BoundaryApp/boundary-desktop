@@ -12,7 +12,9 @@ import { Readable } from 'node:stream';
 import { buffer, json, uint, type Encoding, type State } from 'compact-encoding';
 import Protomux, { type ProtomuxChannel, type ProtomuxMessage } from 'protomux';
 import type { SecretStream } from 'hyperswarm';
+import { shortKey } from '../shared';
 import type { GatewaySink } from './gatewayCommon';
+import { isRecord } from '../shared/utils';
 
 /** What a consumer gets back: the provider's status and a stream of its reply bytes. */
 export interface LinkResponse {
@@ -93,10 +95,10 @@ const isHeaderValue = (value: unknown): value is string => isString(value) && HE
  * values. Undefined when none are left. A bad entry is dropped, not the whole message.
  */
 export function linkHeaders(value: unknown): Record<string, string> | undefined {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  if (!isRecord(value)) return undefined;
   const kept: Record<string, string> = {};
   let count = 0;
-  for (const [name, text] of Object.entries(value as Record<string, unknown>)) {
+  for (const [name, text] of Object.entries(value)) {
     if (count >= MAX_HEADERS) break;
     const key = name.toLowerCase();
     if (!HEADER_NAME_RE.test(key) || !isHeaderValue(text) || text.length > MAX_HEADER_VALUE) continue;
@@ -153,6 +155,8 @@ export class GatewayLink<R extends { id: number }> {
   private readonly pending = new Map<number, Pending>();
   private nextId = 1;
   private isClosed = false;
+  /** The device as diagnostics carry it. */
+  private readonly shortDevice: string | null;
   private readonly attachedAt = Date.now();
   private openedAt: number | null = null;
   private made = 0;
@@ -173,7 +177,7 @@ export class GatewayLink<R extends { id: number }> {
       onclose: (isRemote) => link.onClosed(isRemote),
     });
     if (!channel) {
-      diag?.(`${spec.events.link}.attach-skipped`, { device: device.slice(0, 8) });
+      diag?.(`${spec.events.link}.attach-skipped`, { device: shortKey(device) });
       return null;
     }
     const link: GatewayLink<R> = new GatewayLink(spec, channel, device, gateway, onClose, diag);
@@ -190,6 +194,7 @@ export class GatewayLink<R extends { id: number }> {
     private readonly diag?: LinkDiag
   ) {
     this.channel = channel;
+    this.shortDevice = shortKey(device);
     // The order of addMessage calls is the wire format; both sides must match.
     this.send = {
       request: channel.addMessage({ encoding: json, onmessage: (value) => this.onRequest(value) }) as ProtomuxMessage<R>,
@@ -207,14 +212,14 @@ export class GatewayLink<R extends { id: number }> {
     const waitStarted = Date.now();
     const { link: linkEvent, call } = this.spec.events;
     if (!(await this.channel.fullyOpened())) {
-      this.diag?.(`${linkEvent}.request-not-open`, { device: this.device.slice(0, 8), waitedMs: Date.now() - waitStarted });
+      this.diag?.(`${linkEvent}.request-not-open`, { device: this.shortDevice, waitedMs: Date.now() - waitStarted });
       throw new Error('The provider is not connected.');
     }
     if (signal?.aborted) throw new Error('cancelled');
     const id = this.nextId++;
     this.made++;
     this.diag?.(`${call}.request`, {
-      device: this.device.slice(0, 8),
+      device: this.shortDevice,
       id,
       ...this.spec.describe(request),
       openWaitMs: Date.now() - waitStarted,
@@ -230,7 +235,7 @@ export class GatewayLink<R extends { id: number }> {
           this.pending.delete(id);
           this.send.cancel.send({ id });
           this.diag?.(`${call}.cancel`, {
-            device: this.device.slice(0, 8),
+            device: this.shortDevice,
             id,
             afterHead: entry.body !== null,
             bytes: entry.bytes,
@@ -252,7 +257,7 @@ export class GatewayLink<R extends { id: number }> {
     // Reads don't pull from the provider; Protomux has no per-channel flow control.
     entry.body = new Readable({ read: () => undefined });
     this.diag?.(`${this.spec.events.call}.head`, {
-      device: this.device.slice(0, 8),
+      device: this.shortDevice,
       id: head.id,
       status: head.status,
       contentType: head.contentType,
@@ -282,7 +287,7 @@ export class GatewayLink<R extends { id: number }> {
     this.pending.delete(end.id);
     const error = isString(end.error) ? new Error(end.error) : null;
     this.diag?.(`${this.spec.events.call}.end`, {
-      device: this.device.slice(0, 8),
+      device: this.shortDevice,
       id: end.id,
       gotHead: entry.body !== null,
       error: error?.message ?? null,
@@ -301,7 +306,7 @@ export class GatewayLink<R extends { id: number }> {
   private onRequest(value: unknown): void {
     const request = this.spec.parse(value);
     if (!request) {
-      this.diag?.(`${this.spec.events.link}.bad-request`, { device: this.device.slice(0, 8) });
+      this.diag?.(`${this.spec.events.link}.bad-request`, { device: this.shortDevice });
       return;
     }
     this.served++;
@@ -330,13 +335,13 @@ export class GatewayLink<R extends { id: number }> {
 
   private onOpened(): void {
     this.openedAt = Date.now();
-    this.diag?.(`${this.spec.events.link}.open`, { device: this.device.slice(0, 8), afterMs: this.openedAt - this.attachedAt });
+    this.diag?.(`${this.spec.events.link}.open`, { device: this.shortDevice, afterMs: this.openedAt - this.attachedAt });
   }
 
   private onClosed(isRemote: boolean): void {
     this.isClosed = true;
     this.diag?.(`${this.spec.events.link}.close`, {
-      device: this.device.slice(0, 8),
+      device: this.shortDevice,
       isRemote,
       everOpened: this.openedAt !== null,
       openMs: this.openedAt === null ? null : Date.now() - this.openedAt,

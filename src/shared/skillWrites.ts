@@ -5,6 +5,9 @@
  * sends `/skills approve|reject <id>`.
  */
 
+import { isRecord } from './utils/isRecord';
+import { isOneOf } from './utils/isOneOf';
+
 export type SkillWriteAction = 'create' | 'patch' | 'edit' | 'write_file' | 'remove_file' | 'delete';
 
 export interface SkillWriteOp {
@@ -67,7 +70,7 @@ export const SKILL_MANAGE_TOOL = 'skill_manage';
 const ACTIONS: readonly SkillWriteAction[] = ['create', 'patch', 'edit', 'write_file', 'remove_file', 'delete'];
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  return isRecord(value) ? value : null;
 }
 
 /** The pending id of a staged `skill_manage` result (an object, or its JSON text). */
@@ -90,10 +93,10 @@ function readOp(raw: unknown): SkillWriteOp | null {
   if (!op) return null;
   const action = op.action;
   const name = op.name;
-  if (typeof action !== 'string' || !ACTIONS.includes(action as SkillWriteAction)) return null;
+  if (!isOneOf(ACTIONS, action)) return null;
   if (typeof name !== 'string' || !name) return null;
   const text = (key: string) => (typeof op[key] === 'string' ? (op[key] as string) : undefined);
-  const out: SkillWriteOp = { action: action as SkillWriteAction, name };
+  const out: SkillWriteOp = { action, name };
   const fields: Array<[keyof SkillWriteOp, string]> = [
     ['content', 'content'],
     ['category', 'category'],
@@ -185,6 +188,20 @@ export function parsePendingSkillWrites(output: string): PendingSkillWriteLine[]
     if (match) lines.push({ pendingId: match[1], background: Boolean(match[2]), summary: match[3].trim() });
   }
   return lines;
+}
+
+/**
+ * Whether a `/skills pending` reply says the gate is off (tui_gateway/methods_tools.py
+ * `_cmd_skills`), which Hermes says only when nothing waits.
+ */
+export function isSkillApprovalOff(output: string): boolean {
+  return /^Skill write approval is off/i.test(output.trim());
+}
+
+/** The gate as a bare `/skills approval` reply states it; null for any other reply. */
+export function parseSkillApproval(output: string): boolean | null {
+  const state = /^skills\.write_approval = (on|off)\b/.exec(output.trim())?.[1];
+  return state ? state === 'on' : null;
 }
 
 /**

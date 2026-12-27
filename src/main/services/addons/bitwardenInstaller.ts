@@ -1,9 +1,16 @@
-import type { AddonStepId, BitwardenOverview } from '../../../shared/types/addons';
-import { isAddonScriptFailure, removalStepIds } from '../../../shared/types/addons';
+import { type AddonStepId, isAddonScriptFailure, removalStepIds } from '../../../shared/types/addons';
 import { BITWARDEN_ENTRY } from './addonCatalog';
 import { StepFailed } from './addonRunState';
+import type { AddonRemovalFacts } from './addonRuns';
 import { readBitwardenEnabled, type BitwardenService } from './bitwardenAddon';
-import { SCRIPT_STEP_OF, createScriptAddonOps, type ScriptAddonDeps, type ScriptAddonRuns } from './scriptAddonInstaller';
+import {
+  SCRIPT_STEP_OF,
+  createScriptAddonOps,
+  scriptAddonInstallerOf,
+  type ScriptAddonDeps,
+  type ScriptAddonOps,
+  type ScriptAddonRuns,
+} from './scriptAddonInstaller';
 import { stackFilesAt } from '../stackHost/activeStack';
 
 // Get, Turn off and Remove and delete data for Bitwarden (spec decisions 26 and 32), through
@@ -22,62 +29,56 @@ export interface BitwardenInstaller extends ScriptAddonRuns {
   remove(): Promise<void>;
 }
 
+/** The removal's journaled facts: the accounts to disconnect and how many stay, as planned. */
+function plannedSlugs(facts: AddonRemovalFacts): string[] {
+  return Array.isArray(facts.disconnect) ? facts.disconnect : [];
+}
+
+function stayedDetail(facts: AddonRemovalFacts): string | undefined {
+  const left = typeof facts.left === 'number' ? facts.left : 0;
+  return left ? `${left === 1 ? 'One account' : `${left} accounts`} added at the terminal stayed. Remove them there.` : undefined;
+}
+
 export function createBitwardenInstaller(deps: BitwardenInstallerDeps): BitwardenInstaller {
-  const ops = createScriptAddonOps({ id: 'bitwarden', name: BITWARDEN_ENTRY.name, stepOf: STEP_OF, deps });
-  const { state, check, disable, onLine } = ops;
-  const { setStep, markDone } = state;
   const { service } = deps;
-
-  async function runRemoval(overview: BitwardenOverview): Promise<void> {
-    const { root } = deps.paths();
-    const ours = overview.accounts.filter((a) => a.slug && a.canDisconnect);
-    if (ours.length) {
-      setStep('disconnect', { status: 'running' });
-      for (const account of ours) {
-        const result = await service.disconnectUnlocked(account.slug!);
-        if (isAddonScriptFailure(result) && result.error !== 'not_found') {
-          throw new StepFailed('disconnect', `Couldn’t disconnect ${account.slug}: ${result.error}: ${result.message}`, []);
-        }
-      }
-      setStep('disconnect', { status: 'done' });
-    }
-    setStep('stop', { status: 'running' });
-    if (await readBitwardenEnabled(stackFilesAt(root))) await disable('stop');
-    setStep('stop', { status: 'done' });
-    setStep('delete-data', { status: 'running' });
-    check(await deps.run('addon.sh', ['remove', 'bitwarden', '--delete-data', '--json'], { timeoutMs: 600_000 }), 'delete-data');
-    const left = overview.accounts.filter((a) => !a.canDisconnect).length;
-    setStep('delete-data', {
-      status: 'done',
-      detail: left ? `${left === 1 ? 'One account' : `${left} accounts`} added at the terminal stayed. Remove them there.` : undefined,
-    });
-  }
-
-  return {
-    install: () =>
-      ops.installRun(async (signal) => {
-        setStep('start', { status: 'running' });
-        check(await service.enable({ onLine }), 'start', signal);
-        markDone(['start', 'setup']);
-      }),
-
-    cancel: ops.cancel,
-    undo: ops.undo,
-    start: ops.start,
-    turnOff: ops.turnOff,
-
-    remove: () =>
-      ops.removeRun(async () => {
-        // The accounts as the stack has them now, so every one Boundary can remove is disconnected.
+  // The closures reach `ops`, which is assigned before any run can call them.
+  const ops: ScriptAddonOps = createScriptAddonOps({
+    id: 'bitwarden',
+    name: BITWARDEN_ENTRY.name,
+    stepOf: STEP_OF,
+    deps,
+    installWork: async (signal) => {
+      ops.check(await service.enable({ onLine: ops.onLine }), 'start', signal);
+    },
+    removal: {
+      // The accounts as the stack has them when the removal starts, journaled, so a resumed run
+      // disconnects these and not ones connected since.
+      plan: async () => {
         const overview = await service.refresh();
-        const accounts = overview.accounts.some((a) => a.slug && a.canDisconnect);
+        const ours = overview.accounts.flatMap((a) => (a.slug && a.canDisconnect ? [a.slug] : []));
         return {
-          steps: removalStepIds('bitwarden', { disconnect: accounts }),
-          work: () => runRemoval(overview),
+          steps: removalStepIds('bitwarden', { disconnect: ours.length > 0 }),
+          facts: { disconnect: ours, left: overview.accounts.filter((a) => !a.canDisconnect).length },
         };
-      }),
+      },
+      step: async (step, facts) => {
+        if (step === 'disconnect') {
+          for (const slug of plannedSlugs(facts)) {
+            const result = await service.disconnectUnlocked(slug);
+            // A slug already gone is done: an earlier run may have disconnected it.
+            if (isAddonScriptFailure(result) && result.error !== 'not_found') {
+              throw new StepFailed('disconnect', `Couldn’t disconnect ${slug}: ${result.error}: ${result.message}`, []);
+            }
+          }
+        } else if (step === 'stop') {
+          if (await readBitwardenEnabled(stackFilesAt(deps.paths().root))) await ops.disable('stop');
+        } else if (step === 'delete-data') {
+          ops.check(await deps.run('addon.sh', ['remove', 'bitwarden', '--delete-data', '--json'], { timeoutMs: 600_000 }), 'delete-data');
+          return stayedDetail(facts);
+        }
+      },
+    },
+  });
 
-    snapshot: ops.snapshot,
-    onChange: ops.onChange,
-  };
+  return scriptAddonInstallerOf(ops);
 }

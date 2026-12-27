@@ -1,9 +1,10 @@
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { loadYaml } from '../loadYaml';
-import { isBoundaryCdpUrl } from '../hostBridge/hermesProvision';
-import { hermesProfileConfigRel, hermesProfileEnvRel } from './hermes/hermesProfilePaths';
+import { HERMES_PINNED_TOOLS_KEY, isBoundaryCdpUrl } from '../hostBridge/hermesProvision';
+import { hermesProfileConfigRel } from './hermes/hermesProfilePaths';
 import type { StackFiles } from '../stackHost/types';
+import { isRecord } from '../../../shared/utils/isRecord';
 
 /**
  * Boundary's one path for writing Hermes profile settings. Boundary works out what each profile
@@ -40,6 +41,12 @@ export interface HermesProfileWrites {
   /** Through Hermes's own `set_config_value`, which `hermes config set` uses. */
   set: Array<[string, string]>;
   entries: Array<[string, unknown]>;
+  /**
+   * For each list in `entries`, the values it must contain. The program adds these to the list it
+   * finds in the file, so names the stack added since the plan, or a config only the container
+   * can read, are kept. `entries` holds the whole list the plan expects.
+   */
+  listIncludes?: Array<[string, string[]]>;
   /** Dotted keys the profile has that the program deletes, before it writes `entries`. */
   remove: string[];
 }
@@ -63,6 +70,9 @@ const HERMES_LIVE_ENTRIES = new Set([
   // config caches keyed by the file's signature, so new sessions see a change (ADR 0075).
   'skills.auto_load',
   'skills.external_dirs',
+  // Part of each new session's tool list, whose cache is keyed by the config file's version
+  // (tools/schemas.py `_tool_defs_cache_key`). A session already open keeps its list.
+  HERMES_PINNED_TOOLS_KEY,
 ]);
 
 /**
@@ -85,7 +95,7 @@ export async function readHermesProfileConfig(
   try {
     const parsed = loadYaml(text);
     if (parsed === undefined || parsed === null) return {};
-    return typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    return isRecord(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -112,61 +122,11 @@ export function hermesEnvRefNames(desired: DesiredHermesProfile, current: Record
   return [...new Set(names)];
 }
 
-/**
- * Hermes's own `.env` reading (agent/secret_scope.py `_parse_env_text`): optional `export `,
- * `#` comment lines, a trailing ` # …` on unquoted values, single quotes taken as is, and double
- * quotes with `\"` and `\\` escapes, which is how `save_env_value` quotes a value.
- */
-export function parseHermesEnv(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const raw of text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)) {
-    let line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
-    if (line.startsWith('export ')) line = line.slice('export '.length).trimStart();
-    const eq = line.indexOf('=');
-    const key = eq < 0 ? '' : line.slice(0, eq).trim();
-    if (key) out[key] = hermesEnvValue(line.slice(eq + 1));
-  }
-  return out;
-}
-
-function hermesEnvValue(raw: string): string {
-  const value = raw.trim();
-  const quote = value[0];
-  if (quote !== '"' && quote !== "'") return value.split(/\s+#/, 1)[0].trim();
-  let close = -1;
-  for (let i = 1; i < value.length; i++) {
-    if (quote === '"' && value[i] === '\\') {
-      i++;
-      continue;
-    }
-    if (value[i] === quote) {
-      close = i;
-      break;
-    }
-  }
-  // A trailing ` # …` after the closing quote is a comment; anything else keeps the whole text.
-  const quoted = close > 0 && value.slice(close + 1).trimStart().startsWith('#') ? value.slice(0, close + 1) : value;
-  if (quoted.length < 2 || quoted.at(-1) !== quote) return quoted;
-  const inner = quoted.slice(1, -1);
-  return quote === "'" ? inner : inner.replace(/\\(["\\])/g, '$1');
-}
-
-/** A profile's `.env` as Hermes reads it; `{}` when it is missing or unreadable. */
-export async function readHermesProfileEnv(files: StackFiles, profile: string): Promise<Record<string, string>> {
-  try {
-    const text = await files.readText('data', hermesProfileEnvRel(profile));
-    return text === null ? {} : parseHermesEnv(text);
-  } catch {
-    return {};
-  }
-}
-
 function valueAt(config: Record<string, unknown>, key: string): unknown {
   let node: unknown = config;
   for (const part of key.split('.')) {
-    if (!node || typeof node !== 'object' || Array.isArray(node)) return undefined;
-    node = (node as Record<string, unknown>)[part];
+    if (!isRecord(node)) return undefined;
+    node = node[part];
   }
   return node;
 }
@@ -228,20 +188,34 @@ export function planHermesProfileWrites(
     if (at >= 0) entries[at] = [key, next];
     else entries.push([key, next]);
   }
+  const listIncludes = [...lists.keys()].map((key): [string, string[]] => [
+    key,
+    (desired.listIncludes ?? []).filter(([k]) => k === key).map(([, value]) => value),
+  ]);
   // Only keys the profile has: an unreadable config removes nothing.
   const remove = (desired.removeEntries ?? []).filter((key) => current !== null && valueAt(current, key) !== undefined);
-  return { profile: desired.profile, set, entries, remove };
+  return { profile: desired.profile, set, entries, ...(listIncludes.length ? { listIncludes } : {}), remove };
 }
 
 export function hasHermesWrites(writes: HermesProfileWrites): boolean {
   return writes.set.length > 0 || writes.entries.length > 0 || writes.remove.length > 0;
 }
 
+/**
+ * An untrusted MCP entry's `read_tools` list: the stack overlay reads it from config.yaml on each
+ * gated call (cached by file signature), so a change applies to the next call (CR 0059 R1).
+ */
+const MCP_READ_TOOLS_KEY = /^mcp_servers\.[^.]+\.read_tools$/;
+
+function isLiveEntry(key: string): boolean {
+  return HERMES_LIVE_ENTRIES.has(key) || MCP_READ_TOOLS_KEY.test(key);
+}
+
 /** True when a write changes something Hermes reads only at start-up. */
 export function hermesWritesNeedRestart(writes: readonly HermesProfileWrites[]): boolean {
   return writes.some(
     (w) =>
-      w.entries.some(([key]) => !HERMES_LIVE_ENTRIES.has(key)) ||
+      w.entries.some(([key]) => !isLiveEntry(key)) ||
       w.set.some(([key]) => !HERMES_LIVE_KEYS.has(key)) ||
       // Hermes reads mcp_servers at start-up (tools/mcp_tool_config.py).
       w.remove.some((key) => !HERMES_LIVE_ENTRIES.has(key))
@@ -337,6 +311,7 @@ for item in plan["profiles"]:
                 if isinstance(node, dict) and parts[-1] in node:
                     del node[parts[-1]]
                     removed += 1
+            includes = dict(item.get("listIncludes") or [])
             for key, value in item["entries"]:
                 node = config
                 parts = key.split(".")
@@ -346,6 +321,9 @@ for item in plan["profiles"]:
                         child = {}
                         node[part] = child
                     node = child
+                existing = node.get(parts[-1])
+                if key in includes and isinstance(existing, list):
+                    value = list(existing) + [v for v in includes[key] if v not in existing]
                 node[parts[-1]] = value
             if item["entries"] or removed:
                 atomic_yaml_write(str(config_path), config)
@@ -360,7 +338,7 @@ print("${RESULT_PREFIX}" + json.dumps({"profiles": results}))
 
 /** What goes on stdin: the plan as a Python string literal, then the program. */
 export function buildHermesConfigApplyInput(writes: readonly HermesProfileWrites[]): string {
-  const plan = { profiles: writes.map(({ profile, set, entries, remove }) => ({ profile, set, entries, remove })) };
+  const plan = { profiles: writes.map(({ profile, set, entries, listIncludes, remove }) => ({ profile, set, entries, listIncludes, remove })) };
   // A JSON string literal is a valid Python string literal.
   return `PLAN_JSON = ${JSON.stringify(JSON.stringify(plan))}\n${HERMES_CONFIG_APPLY_PROGRAM}`;
 }

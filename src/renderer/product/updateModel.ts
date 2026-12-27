@@ -1,4 +1,4 @@
-import type { UpdateSnapshot } from '../../shared/types/updates';
+import { LAST_CALL_SECONDS, type UpdateSnapshot } from '../../shared/types/updates';
 import { APP_NAME } from '../../shared/buildIdentity';
 
 /**
@@ -136,7 +136,7 @@ export function describeUpdate(
     });
   }
   if (state.waiting.length > 0) {
-    return describe('waiting', 'brand', waitingTitle(remainingTasks(state)), 'You get 30 seconds to stop it after the last one.', {
+    return describe('waiting', 'brand', waitingTitle(remainingTasks(state)), `You get ${LAST_CALL_SECONDS} seconds to stop it after the last one.`, {
       actions: [
         { id: 'restart-now', label: 'Restart now' },
         { id: 'cancel-waiting', label: 'Cancel restart' },

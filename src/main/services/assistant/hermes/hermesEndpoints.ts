@@ -1,5 +1,5 @@
 import { getStackEndpoints, getStackFiles } from '../../stackHost/activeStack';
-import { readStackEnv } from '../stackEnv';
+import { readHermesEnv, readStackEnv } from '../stackEnv';
 import { hermesProfileEnvRel } from './hermesProfilePaths';
 
 export interface HermesDashboardCredentials {
@@ -44,16 +44,19 @@ export async function resolveDashboardHandoffSecret(): Promise<string | null> {
   return secret.length >= 32 ? secret : null;
 }
 
-/** Files that may hold the api-server profile's key, as `[location, path]`, first match wins. */
+/**
+ * Files that may hold the api-server profile's key, as `[location, path, reader]`, first match
+ * wins: the profile's `.env`, which Hermes reads, then the compose env file.
+ */
 const API_SERVER_ENV_FILES = [
-  ['data', hermesProfileEnvRel('api-server')],
-  ['stack', 'compose/hermes/api-server.env'],
+  ['data', hermesProfileEnvRel('api-server'), readHermesEnv],
+  ['stack', 'compose/hermes/api-server.env', readStackEnv],
 ] as const;
 
 export async function resolveApiServerKey(): Promise<string | null> {
   const files = getStackFiles();
-  for (const [location, rel] of API_SERVER_ENV_FILES) {
-    const key = (await readStackEnv(files, location, rel)).API_SERVER_KEY?.trim();
+  for (const [location, rel, read] of API_SERVER_ENV_FILES) {
+    const key = (await read(files, location, rel)).API_SERVER_KEY?.trim();
     if (key) return key;
   }
   return (await readProjectEnv()).API_SERVER_KEY?.trim() || null;

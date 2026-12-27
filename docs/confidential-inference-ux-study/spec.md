@@ -19,6 +19,7 @@
 | 5 Spend log and help page | Built behind the BOUNDARY_CONFIDENTIAL_POOL feature flag; live check pending | 3 |
 | 6 Prem and NEAR AI adapters against live accounts | Built behind the BOUNDARY_CONFIDENTIAL_POOL feature flag; live check pending | 2; user's accounts; the six fake-adapter assumptions in ADR 0047 |
 | 7 Tinfoil and Privatemode adapters | Built behind the BOUNDARY_CONFIDENTIAL_POOL feature flag; Privatemode at level A with its manifest pinned in the catalog; live check pending | 6; user's accounts |
+| Published catalog (ADR 0047 decision 4) | Built; fetching starts in the first build that pins the catalog's public keys; live check pending | 2 |
 | Venice adapter (level C) | Built behind the BOUNDARY_CONFIDENTIAL_POOL feature flag; attestation checked against recorded evidence; chat probe and live check pending | 6; user's Venice account |
 
 ## Goal
@@ -35,7 +36,7 @@ A user adds accounts at confidential providers with their own keys, puts a confi
    - **Key** names where to make a key and says the key is stored with the keychain and goes only to that provider. A provider-specific note goes here, such as Prem's 38,000-token limit on new accounts.
    - **Check** runs four checks and lists each: key accepted (with balance), hardware checked against the level, models listed, and a test tool call. A failed hardware check doesn't add the provider. A failed tool call adds it but says pools skip it for chats that use tools.
 4. **A pool is a rung in the Chat stack.** It's labelled **Confidential** and the model's name. Its detail line gives the provider count, the provider new chats go to and a cost per turn. Selecting it opens the side panel: providers that serve, cheapest first, with prices and a cost per turn; providers that don't, each with one reason; and the settings the pool follows. A pool can be first only in the app stack; chat and project stacks refuse a pool in first place.
-5. **One reason per provider that isn't used,** checked in the order ADR 0047 decision 7 filters: not added, below the trust level, precision, then what's wrong now (rate limit, balance, failed check).
+5. **One reason per provider that isn't used,** checked in the order ADR 0047 decision 7 filters: not added, below the trust level, precision, then what's wrong now (rate limit, balance, failed check). A provider the user excluded for that model comes right after not added ([inference stack spec](../inference-stack-ux-study/spec.md) decision 15).
 6. **The cost per turn is labelled as an estimate** with the turn it assumes: 75,000 tokens in, 60% cached, 2,500 out.
 7. **Pool settings is one sheet for all pools.** It holds the lowest level for chats (B by default), the lowest level for private projects (A by default), the lowest precision (fp8 by default), whether providers that don't state precision count (on by default), and **Prefer one provider** with its threshold (10, 20 or 50%).
 8. **Trust levels are shown as a lettered badge everywhere a provider is named,** with the level's name in its tooltip and full text in pool settings, the add flow and the help page.

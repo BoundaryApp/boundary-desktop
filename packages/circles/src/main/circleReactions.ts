@@ -6,10 +6,11 @@ import {
   type CircleMessageRef,
   type CircleReaction,
   isMessageId,
+  HEX_KEY_PATTERN,
+  isName,
 } from '../shared';
 import { isRecordName } from './circleOps';
 import type { CircleRecordEntry } from './networkMessages';
-import { HEX_KEY_PATTERN, isName } from '../shared';
 
 export interface ReactionRecordValue {
   channel: string;

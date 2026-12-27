@@ -95,6 +95,11 @@ export interface BitwardenFakeStack {
   startBroker(): void;
   enabled(): boolean;
   setEnabled(on: boolean): void;
+  /**
+   * Holds the next `addon.sh <command> bitwarden` until `release`, before it does anything.
+   * `reached` resolves once that call arrives.
+   */
+  holdNext(command: string): { reached: Promise<void>; release(): void };
   /** An account added at the terminal: a file with no store entry. */
   addTerminalAccount(slug: string, account: Partial<FakeAccount>): void;
   /** An account connected before v0.3.14: a store entry, refused with missing_client_id. */
@@ -207,6 +212,8 @@ export function createBitwardenFakeStack(): BitwardenFakeStack {
     return account;
   }
 
+  const holds = new Map<string, { arrive: () => void; wait: Promise<void> }>();
+
   const stack: BitwardenFakeStack = {
     root,
     dataRoot,
@@ -228,6 +235,12 @@ export function createBitwardenFakeStack(): BitwardenFakeStack {
       const [command, id] = args;
       const slug = args[args.indexOf(script === 'addon.sh' ? '--instance' : '--slug') + 1] ?? '';
       if (script === 'addon.sh' && id === 'bitwarden') {
+        const hold = command ? holds.get(command) : undefined;
+        if (hold && command) {
+          holds.delete(command);
+          hold.arrive();
+          await hold.wait;
+        }
         switch (command) {
           case 'enable': {
             const lines: AddonScriptLine[] = [
@@ -315,6 +328,14 @@ export function createBitwardenFakeStack(): BitwardenFakeStack {
       for (const a of stack.accounts.values()) if (a.unlock === 'manual') a.state = 'locked';
     },
 
+    holdNext(command) {
+      let arrive!: () => void;
+      let release!: () => void;
+      const reached = new Promise<void>((resolve) => (arrive = resolve));
+      const wait = new Promise<void>((resolve) => (release = resolve));
+      holds.set(command, { arrive, wait });
+      return { reached, release };
+    },
     enabled: () => /BITWARDEN_ENABLED=1/.test(fs.readFileSync(path.join(root, '.env'), 'utf8')),
     setEnabled(on) {
       fs.writeFileSync(path.join(root, '.env'), `BITWARDEN_ENABLED=${on ? 1 : 0}\n`);

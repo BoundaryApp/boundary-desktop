@@ -7,7 +7,7 @@ import { getLlmConnection } from '../onboarding/OpenAiOnboardingStore';
 import { getAppSharedModel } from '../inference/appInferenceChoice';
 import { isAssistantStackSetupComplete, markAssistantStackSetupComplete } from './AssistantStackStore';
 import { persistDebugLog } from '../../persistDebugLog';
-import { seedServiceProgress, setLifecycle } from './stackLifecycle';
+import { seedInstalledServices, setLifecycle } from './stackLifecycle';
 import { buildAssistantStackStatus } from './stackCompose';
 import { ensureAssistantStackRunning } from './stackStart';
 import { applyLlmConnectionToHermes } from './hermesSettingsApply';
@@ -66,7 +66,7 @@ export async function ensureAssistantStackOnLaunch(): Promise<void> {
   setLifecycle(
     createLifecycleSnapshot('starting', {
       message: 'Starting assistant services…',
-      services: await seedServiceProgress({ state: 'pending', phase: 'waiting', statusText: 'Waiting…', progress: 0 }),
+      services: await seedInstalledServices({ state: 'pending', phase: 'waiting', statusText: 'Waiting…', progress: 0 }),
     })
   );
   await ensureAssistantStackAndApplyLlm();

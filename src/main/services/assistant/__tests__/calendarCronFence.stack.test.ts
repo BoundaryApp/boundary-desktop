@@ -3,13 +3,15 @@
  * stack v0.3.20). Runs only under `bun run test:stack`.
  *
  * The fence runs in a throwaway container from the running Hermes container's image, with the
- * stack checkout's bootstrap script, `profile_config.py`, `addon_manifest.py` and `addons/`
+ * stack checkout's bootstrap script, `profile_config.py`, `addon_manifest.py` (with the
+ * `addonspec` package it imports from v0.3.24), the bootstrap helpers v0.3.24 added and `addons/`
  * mounted read-only, as `hermes-api-bootstrap` mounts them, and `HERMES_BOOTSTRAP_ONLY=cron-fence`
  * as `scripts/cron-fence.sh` sets it. `HERMES_HOME` is a folder under the container's /tmp holding
  * one profile written from Boundary's own entry builders, so no real profile or data folder is
  * mounted. Add-on stores aren't mounted either; the CalDAV address is fenced by its manifest.
  */
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { calendarMcpEntry, macCalendarMcpEntry } from '../calendar/calendarModel';
@@ -57,6 +59,15 @@ async function fence(target: StackTarget, servers: Record<string, unknown>): Pro
   const image = await run(target.docker, ['inspect', '-f', '{{.Config.Image}}', target.container]);
   if (image.code !== 0) throw new Error(`docker inspect ${target.container} failed: ${image.stderr.trim()}`);
   const mount = (from: string, to: string) => ['-v', `${path.join(target.root, from)}:${to}:ro`];
+  // Mounted when the checkout has them, as hermes-api-bootstrap does from v0.3.24: the addonspec
+  // package addon_manifest.py imports, the profile rule, and the cron fence the bootstrap runs
+  // (with instance_reconcile.py, which it imports beside it).
+  const optional = [
+    ['scripts/lib/addonspec', '/bootstrap/addonspec'],
+    ['scripts/lib/hermes_profiles.sh', '/bootstrap/hermes_profiles.sh'],
+    ['compose/hermes/cron_fence.py', '/bootstrap/cron_fence.py'],
+    ['compose/hermes/instance_reconcile.py', '/bootstrap/instance_reconcile.py'],
+  ].flatMap(([from, to]) => (fs.existsSync(path.join(target.root, from)) ? mount(from, to) : []));
   const out = await run(
     target.docker,
     [
@@ -64,6 +75,7 @@ async function fence(target: StackTarget, servers: Record<string, unknown>): Pro
       ...mount('compose/hermes/bootstrap-api-profile.sh', '/bootstrap/bootstrap-api-profile.sh'),
       ...mount('compose/hermes/profile_config.py', '/bootstrap/profile_config.py'),
       ...mount('scripts/lib/addon_manifest.py', '/bootstrap/addon_manifest.py'),
+      ...optional,
       ...mount('addons', '/bootstrap/addons'),
       image.stdout.trim(),
       '-c', SCRIPT,
@@ -79,7 +91,7 @@ async function fence(target: StackTarget, servers: Record<string, unknown>): Pro
 }
 
 const caldav = (slug: string, cronFence: 'fenced' | 'allowed') =>
-  calendarMcpEntry({ slug, url: 'https://caldav.example.com/', username: 'sam@example.com', access: 'read', cronFence });
+  calendarMcpEntry({ slug, url: 'https://caldav.example.com/', username: 'sam@example.com', access: 'read', cronFence, readTools: false });
 
 describe.skipIf(!probe.ok)(`calendar entries' cron_fence mark${probe.ok ? '' : skipNote(probe)}`, () => {
   const target = (probe.ok ? probe.target : null) as StackTarget;
@@ -87,7 +99,7 @@ describe.skipIf(!probe.ok)(`calendar entries' cron_fence mark${probe.ok ? '' : s
   it('keeps calendar-mac and a fenced CalDAV entry out of cron and lets an allowed one in', async () => {
     const { cron, log } = await fence(target, {
       [HERMES_BRIDGE_SERVER_KEY]: { url: 'http://host.docker.internal:47001/mcp' },
-      'calendar-mac': macCalendarMcpEntry({ mcpPort: 47001, access: 'read' }),
+      'calendar-mac': macCalendarMcpEntry({ mcpPort: 47001, access: 'read', readTools: false }),
       'calendar-personal': caldav('personal', 'allowed'),
       'calendar-work': caldav('work', 'fenced'),
     });

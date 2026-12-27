@@ -151,3 +151,15 @@ export function checklistStepFor(message: string): 0 | 1 | 2 | null {
   if (/^Checking/i.test(message)) return 2;
   return null;
 }
+
+export type FolderAccess = 'Can edit' | 'Read only' | 'Not visible';
+
+/**
+ * The access tag on a Folders row in the project's panel (quiet start decision 4, ADR 0078 §4):
+ * what agents can do in the folder, apart from whether the coding agent works there.
+ */
+export function folderAccess(row: HermesSourceRow, view: FolderRowView): FolderAccess {
+  if (view.notVisible || row.visibility === 'unmounted') return 'Not visible';
+  if (row.visibility === 'readonly' && !view.coding) return 'Read only';
+  return 'Can edit';
+}

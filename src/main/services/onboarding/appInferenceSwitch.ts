@@ -1,3 +1,4 @@
+import { appFirstEntry, appFirstModel } from '../../../shared/appFirstEntry';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
 import type {
   AppSwitchEvent,
@@ -32,6 +33,7 @@ interface ActiveSwitch {
   state: AppSwitchState;
   controller: AbortController;
   prior: AppInferenceChoice;
+  startedAt: number;
   /** Hermes is running the previous default, so undoing unread settings needs no restart. */
   priorIsApplied: boolean;
 }
@@ -49,15 +51,21 @@ function update(mine: ActiveSwitch, state: AppSwitchState): void {
 
 function finish(mine: ActiveSwitch, error?: string): void {
   if (active === mine) active = null;
+  // Slots only. A switch is refused while another runs, and a restart can hold one for minutes.
+  persistDebugLog('assistant-stack', 'App default switch ended', {
+    from: mine.state.previous?.slot ?? null,
+    to: mine.state.target.slot,
+    ms: Date.now() - mine.startedAt,
+  });
   publish({ appSwitch: null, ...(error ? { error } : {}) });
 }
 
-async function isApplied({ appDefault, shared }: AppInferenceChoice): Promise<boolean> {
+async function isApplied({ appDefault, appDefaultModel, shared }: AppInferenceChoice): Promise<boolean> {
   const last = getLastAppliedLlm();
   if (!last) return false;
   if (shared) return last.slot === shared.slot && last.modelId === shared.modelId?.trim();
   if (!appDefault || last.slot !== appDefault) return false;
-  return (await getSlotLlmConnection(appDefault))?.modelId === last.modelId;
+  return appFirstModel(appDefaultModel, (await getSlotLlmConnection(appDefault))?.modelId) === last.modelId;
 }
 
 export function currentAppSwitch(): AppSwitchEvent {
@@ -74,14 +82,22 @@ export async function switchAppInference(
   write: () => Promise<AppSwitchResult>
 ): Promise<AppSwitchResult> {
   if (active) {
+    const { target: running, stage } = active.state;
+    persistDebugLog('assistant-stack', 'App default switch refused: one is running', {
+      to: target.slot,
+      runningTo: running.slot,
+      stage,
+      runningMs: Date.now() - active.startedAt,
+    });
     return { success: false, error: 'The app default is still changing.', status: await getOpenAiOnboardingStatus() };
   }
   const prior = readAppInferenceChoice();
-  const previous = prior.shared ?? (prior.appDefault ? { slot: prior.appDefault } : null);
+  const previous = appFirstEntry(prior);
   const mine: ActiveSwitch = {
     state: { target, previous, phase: 'switching', stage: 'preparing' },
     controller: new AbortController(),
     prior,
+    startedAt: Date.now(),
     priorIsApplied: false,
   };
   active = mine;

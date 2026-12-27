@@ -3,15 +3,18 @@ import { cleanup, render } from '@testing-library/react';
 import { vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { clearChatScreenSnapshot } from '../chatScreenCache';
+import { resetScopeMemoryForTests } from '../scopeMemory';
 import { resetCodingFoldersStoreForTests } from '../codingFoldersStore';
 import {
   INSPECTOR_OPEN_STORAGE_KEY,
   INSPECTOR_SIDE_QUERY,
   resetInspectorOpenPrefForTests,
 } from '../inspectorOpenPref';
+import { LEFT_PANEL_STORAGE_KEY, resetLeftPanelPrefForTests } from '../leftPanelPref';
 import { resetKeptWritableForTests } from '../projectSourceWarnings';
 import { OPENED_FILES_STORAGE_KEY, resetFilesViewChoicesForTests, resetOpenedFilesForTests } from '../openedFiles';
 import { WorkbenchChatScreen } from '../WorkbenchChatScreen';
+import { WHOS_HERE_STORAGE_KEY, resetWhosHerePrefForTests } from '../whosHerePref';
 import * as ipcCalls from './ipcCalls';
 
 /**
@@ -40,6 +43,8 @@ const listAgents = vi.fn();
 const createHermesChat = vi.fn();
 const openAgentDm = vi.fn();
 const createAgent = vi.fn();
+const addAgentToProject = vi.fn();
+const removeAgentFromProject = vi.fn();
 const updateAgent = vi.fn();
 const listChannels = vi.fn();
 const createChannel = vi.fn();
@@ -56,6 +61,7 @@ const moveToProject = vi.fn();
 const undoProjectMove = vi.fn();
 const listProjectMarks = vi.fn();
 const countProjectSources = vi.fn();
+const searchFiles = vi.fn();
 const sessionsChanged = new Set<() => void>();
 
 stubElectronAPI({
@@ -82,6 +88,7 @@ stubElectronAPI({
     ),
   },
   projects: {
+    createRunning: vi.fn().mockResolvedValue({ success: true, running: null }),
     list: ipcCalls.track((...args: unknown[]) => listProjects(...args)),
     select: ipcCalls.track((...args: unknown[]) => selectProject(...args)),
     pickFolder: vi.fn(),
@@ -97,6 +104,7 @@ stubElectronAPI({
     revealSource: ipcCalls.track((...args: unknown[]) => revealSource(...args)),
     refreshIndex: ipcCalls.track((...args: unknown[]) => refreshIndex(...args)),
     countSources: ipcCalls.track((...args: unknown[]) => countProjectSources(...args)),
+    searchFiles: ipcCalls.track((...args: unknown[]) => searchFiles(...args)),
   },
   agents: {
     onChanged: () => () => {},
@@ -107,6 +115,8 @@ stubElectronAPI({
       vi.fn().mockResolvedValue({ success: true, excerpt: null, canOpen: false })
     ),
     revealSoul: ipcCalls.track(vi.fn().mockResolvedValue({ success: true })),
+    addToProject: ipcCalls.track((...args: unknown[]) => addAgentToProject(...args)),
+    removeFromProject: ipcCalls.track((...args: unknown[]) => removeAgentFromProject(...args)),
   },
   channels: {
     list: ipcCalls.track((...args: unknown[]) => listChannels(...args)),
@@ -136,12 +146,15 @@ const screenMocks = [
   grantCodingFolder, removeSource, revealSource, refreshIndex, createHostProject, changeFolder,
   inspectRemoveProject, removeProject,
   selectProject, listAgents, createHermesChat, openAgentDm, createAgent, updateAgent,
+  addAgentToProject, removeAgentFromProject,
   listChannels, createChannel, addChannelMember, renameChannel, deleteChannel, deleteFailedChat,
   makeChannelFromHermesChat, setLastOpened, createEmptyProject, listMentions, markMentionsSeen,
-  moveToProject, undoProjectMove, listProjectMarks, countProjectSources,
+  moveToProject, undoProjectMove, listProjectMarks, countProjectSources, searchFiles,
 ];
 
 export {
+  addAgentToProject,
+  removeAgentFromProject,
   listThreads,
   listProjects,
   inspectSources,
@@ -159,6 +172,7 @@ export {
   createAgent,
   updateAgent,
   listChannels,
+  createChannel,
   renameChannel,
   deleteChannel,
   deleteFailedChat,
@@ -169,6 +183,7 @@ export {
   moveToProject,
   undoProjectMove,
   countProjectSources,
+  searchFiles,
   sessionsChanged,
 };
 
@@ -181,10 +196,13 @@ export async function renderScreen() {
 /** One project with only its hub, two Hermes chats in it, and the built-in agent. */
 export function setUpScreen() {
   clearChatScreenSnapshot();
+  resetScopeMemoryForTests();
   // Most tests work in the inspector, so they start with it open (ADR 0069 §2). Tests of the
   // closed default call `startInspectorClosed` after this.
   window.localStorage.setItem(INSPECTOR_OPEN_STORAGE_KEY, 'open');
   resetInspectorOpenPrefForTests();
+  window.localStorage.removeItem(WHOS_HERE_STORAGE_KEY);
+  resetWhosHerePrefForTests();
   window.localStorage.removeItem(OPENED_FILES_STORAGE_KEY);
   resetOpenedFilesForTests();
   resetFilesViewChoicesForTests();
@@ -279,6 +297,7 @@ export function setUpScreen() {
   markMentionsSeen.mockResolvedValue({ success: true });
   listProjectMarks.mockResolvedValue([]);
   countProjectSources.mockResolvedValue(0);
+  searchFiles.mockResolvedValue({ success: true, matches: [], total: 0, truncated: false });
   createHermesChat.mockResolvedValue({
     success: true,
     thread: {
@@ -301,6 +320,8 @@ export async function tearDownScreen() {
   resetKeptWritableForTests();
   window.localStorage.removeItem(INSPECTOR_OPEN_STORAGE_KEY);
   resetInspectorOpenPrefForTests();
+  window.localStorage.removeItem(LEFT_PANEL_STORAGE_KEY);
+  resetLeftPanelPrefForTests();
 }
 
 const realMatchMedia = window.matchMedia;

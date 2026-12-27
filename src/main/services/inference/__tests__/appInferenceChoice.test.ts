@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   appChoiceStorage,
+  clearLlmSlot,
   clearOpenAiConfig,
   getLlmConnection,
   getOpenAiOnboardingStatus,
@@ -8,11 +9,14 @@ import {
 } from '../../onboarding/OpenAiOnboardingStore';
 import {
   dropAppEntries,
+  getAppDefaultModel,
   getAppDefaultSlot,
   getAppFallbacks,
   getAppSharedModel,
   setAppDefault,
   setAppFallbacks,
+  readAppInferenceChoice,
+  restoreAppInferenceChoice,
   setAppSharedModel,
 } from '../appInferenceChoice';
 import { MANUAL_LLM_CAPABILITIES, OAUTH_LLM_CAPABILITIES } from '../../../../shared/llmConnectionDefaults';
@@ -142,5 +146,81 @@ describe('dropAppEntries with catalog slots (ADR 0074 §8, §9)', () => {
     dropAppEntries(() => false, () => false);
 
     expect(getAppFallbacks()).toEqual([{ slot: 'provider:huggingface' }]);
+  });
+});
+
+describe('an app first entry that names a model of its account', () => {
+  const openRouter = () =>
+    saveLlmConnection({
+      endpointUrl: 'https://openrouter.ai/api/v1',
+      apiKey: 'sk-or-key',
+      modelId: 'anthropic/claude',
+      provider: 'openrouter',
+      capabilities: OAUTH_LLM_CAPABILITIES,
+    });
+
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    await clearOpenAiConfig();
+    await openRouter();
+  });
+
+  it('stores the model and serves it in place of the account’s own', async () => {
+    expect((await setAppDefault('openrouter', ' qwen/qwen3-8b ')).success).toBe(true);
+    expect(getAppDefaultModel()).toBe('qwen/qwen3-8b');
+    expect((await getLlmConnection())?.modelId).toBe('qwen/qwen3-8b');
+    expect((await getOpenAiOnboardingStatus()).appDefaultModel).toBe('qwen/qwen3-8b');
+  });
+
+  it('goes back to the account’s own model when set without one', async () => {
+    await setAppDefault('openrouter', 'qwen/qwen3-8b');
+    await setAppDefault('openrouter');
+    expect(getAppDefaultModel()).toBeNull();
+    expect((await getLlmConnection())?.modelId).toBe('anthropic/claude');
+    expect((await getOpenAiOnboardingStatus()).appDefaultModel).toBeUndefined();
+  });
+
+  it('stores no model for a blank id and refuses one over 200 characters', async () => {
+    expect((await setAppDefault('openrouter', ' ')).success).toBe(true);
+    expect(getAppDefaultModel()).toBeNull();
+    expect((await setAppDefault('openrouter', 'm'.repeat(201))).success).toBe(false);
+    expect(getAppDefaultModel()).toBeNull();
+  });
+
+  it('is cleared by a shared model or pool taking the first place', async () => {
+    await setAppDefault('openrouter', 'qwen/qwen3-8b');
+    await setAppSharedModel({ slot: 'confidential', modelId: 'qwen3-8b' });
+    expect(getAppDefaultModel()).toBeNull();
+  });
+
+  it('survives a read and restore of the choice', async () => {
+    await setAppDefault('openrouter', 'qwen/qwen3-8b');
+    const choice = readAppInferenceChoice();
+    await setAppDefault('openrouter');
+    restoreAppInferenceChoice(choice);
+    expect(getAppDefaultModel()).toBe('qwen/qwen3-8b');
+  });
+
+  it('keeps a promoted fallback’s model when the first entry goes', async () => {
+    const gone = { slot: 'peer' as const, modelId: 'm', peer: { circleId: 'c'.repeat(64), providerId: 'b'.repeat(64) } };
+    await setAppSharedModel(gone);
+    appChoiceStorage.setFallbacks([{ slot: 'openrouter', modelId: 'y/model' }]);
+    dropAppEntries((entry) => entry.slot === 'peer', () => true);
+    expect(getAppDefaultSlot()).toBe('openrouter');
+    expect(getAppDefaultModel()).toBe('y/model');
+  });
+
+  it('is cleared when its account is disconnected', async () => {
+    await setAppDefault('openrouter', 'qwen/qwen3-8b');
+    await clearLlmSlot('openrouter');
+    expect(getAppDefaultModel()).toBeNull();
+  });
+
+  it('checks fallbacks against the model the first entry names', async () => {
+    await setAppDefault('openrouter', 'qwen/qwen3-8b');
+    expect((await setAppFallbacks([{ slot: 'openrouter' }])).success).toBe(true);
+    expect(getAppFallbacks()).toEqual([{ slot: 'openrouter' }]);
+    expect((await setAppFallbacks([{ slot: 'openrouter', modelId: 'qwen/qwen3-8b' }])).success).toBe(true);
+    expect(getAppFallbacks()).toEqual([]);
   });
 });

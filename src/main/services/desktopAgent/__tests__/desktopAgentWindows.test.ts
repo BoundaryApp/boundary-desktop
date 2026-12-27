@@ -12,6 +12,7 @@ import {
   initDesktopAgentWindows,
   isDesktopAgentWindow,
   moveButtonToCorner,
+  placeDesktopAgentWindows,
   resetDesktopAgentWindowsForTests,
   setButtonHidden,
   type DesktopAgentWindow,
@@ -34,6 +35,8 @@ function fakeWindow(): DesktopAgentWindow & Record<string, any> {
       for (const fn of listeners.closed ?? []) fn();
     }),
     isDestroyed: () => win.destroyed,
+    isVisible: () => true,
+    isFocused: () => false,
     setBounds: vi.fn((next: typeof win.bounds) => {
       win.bounds = next;
     }),
@@ -55,6 +58,9 @@ function memoryStore(): DesktopAgentStore & { values: Record<string, unknown> } 
     get: (key: string) => values[key] as never,
     set: (key: string, value: unknown) => {
       values[key] = value;
+    },
+    delete: (key: string) => {
+      delete values[key];
     },
   };
 }
@@ -78,6 +84,23 @@ beforeEach(() => {
       getDisplayNearestPoint: () => display,
     },
     onHiddenChange: hiddenHeard,
+  });
+});
+
+describe('placeDesktopAgentWindows', () => {
+  it('moves both windows to a spot and size put back in the store', () => {
+    const [button, panel] = [fakeWindow(), fakeWindow()];
+    adoptDesktopAgentWindow(button, BUTTON_WINDOW);
+    adoptDesktopAgentWindow(panel, PANEL_WINDOW);
+    store.set('desktopAgentSpot', { displayId: 1, edge: 'left', along: 0 });
+    store.set('desktopAgentPanelSize', { width: 420, height: 600 });
+    placeDesktopAgentWindows();
+    expect(button.bounds).toEqual({ x: 16, y: 25 + 16, width: 60, height: 60 });
+    expect(panel.bounds).toMatchObject({ x: 16, width: 420, height: 600 });
+  });
+
+  it('does nothing with neither window open', () => {
+    expect(() => placeDesktopAgentWindows()).not.toThrow();
   });
 });
 

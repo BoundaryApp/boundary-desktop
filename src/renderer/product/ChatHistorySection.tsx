@@ -8,12 +8,14 @@ import type {
 } from '../../shared/types/chatHistory';
 import { errorText } from '../../shared/utils/errorText';
 import { joinNames } from '../../shared/utils/format';
+import { APP_NAME } from '../../shared/buildIdentity';
 import { Callout } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { ChoiceRow } from '../components/ui/choice-row';
 import { Sheet } from '../components/ui/sheet';
 import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
+import { FILE_MANAGER, THIS_HOST } from './thisHost';
 
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -144,7 +146,7 @@ export const ChatHistorySection: React.FC = () => {
             type="button"
             onClick={() => void window.electronAPI.chatHistory.reveal(state.folder)}
           >
-            Show in Finder
+            Show in {FILE_MANAGER}
           </Button>
         </Callout>
       ) : null}
@@ -257,7 +259,7 @@ function ImportResult({
       <ImportCounts profiles={state.profiles} />
       {state.olderStack ? (
         <p>
-          This agent stack is older than the one Boundary expects. A chat whose title is already used here fails instead
+          This agent stack is older than the one {APP_NAME} expects. A chat whose title is already used here fails instead
           of being renamed. Update the stack, then import again.
         </p>
       ) : null}
@@ -281,7 +283,7 @@ function ImportResult({
 function ReapplyLines({ state }: { state: Extract<ChatHistoryState, { phase: 'imported' }> }) {
   const { reapplied } = state;
   if (!reapplied) {
-    return <p>The folder has no Boundary records, so imported chats show under their agent without a project or room.</p>;
+    return <p>The folder has no {APP_NAME} records, so imported chats show under their agent without a project or room.</p>;
   }
   const parts: string[] = [];
   if (reapplied.sessions) parts.push(`projects, rooms and other details for ${plural(reapplied.sessions, 'chat', 'chats')}`);
@@ -292,8 +294,8 @@ function ReapplyLines({ state }: { state: Extract<ChatHistoryState, { phase: 'im
       {parts.length ? <p>Also brought across {joinNames(parts)}.</p> : null}
       {reapplied.projectsNotFound.length ? (
         <p>
-          {joinNames(reapplied.projectsNotFound)} {reapplied.projectsNotFound.length === 1 ? 'isn’t a project' : 'aren’t projects'} on
-          this Mac, so {reapplied.projectsNotFound.length === 1 ? 'its' : 'their'} chats are under No project.
+          {joinNames(reapplied.projectsNotFound)} {reapplied.projectsNotFound.length === 1 ? 'isn’t a project' : 'aren’t projects'} on{' '}
+          {THIS_HOST}, so {reapplied.projectsNotFound.length === 1 ? 'its' : 'their'} chats are at Home.
         </p>
       ) : null}
     </>
@@ -364,11 +366,11 @@ function ImportReview({
         </div>
       ) : null}
       {state.boundaryFile === 'missing' ? (
-        <p className="m-0 text-ui">This folder has no Boundary records, so chats arrive without their projects and rooms.</p>
+        <p className="m-0 text-ui">This folder has no {APP_NAME} records, so chats arrive without their projects and rooms.</p>
       ) : null}
       {state.boundaryFile === 'unreadable' ? (
         <p className="m-0 text-ui">
-          Boundary couldn’t read boundary.json in this folder, so chats arrive without their projects and rooms, and missing
+          {APP_NAME} couldn’t read boundary.json in this folder, so chats arrive without their projects and rooms, and missing
           agents can’t be created.
         </p>
       ) : null}

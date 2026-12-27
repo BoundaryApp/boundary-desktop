@@ -2,6 +2,7 @@ import {
   CreditWindow,
   LINK_CHUNK_BYTES,
   LinkOverrunError,
+  parseLinkFrame,
   ReceiveWindow,
   type LinkFrame,
   type LinkPort,
@@ -110,15 +111,16 @@ export function bridgeStreamToPort(
     closePort();
   };
 
-  port.on('message', ({ data: frame }) => {
+  port.on('message', ({ data: message }) => {
     if (portClosed) return;
     // After the stream is gone only credit matters: it lets the last pending bytes out.
-    if (stream.destroyed && frame?.t !== 'credit') return;
-    switch (frame?.t) {
+    if (stream.destroyed && message?.t !== 'credit') return;
+    if (peerEnded && message?.t === 'data') return;
+    const frame = parseLinkFrame(message);
+    if (!frame) return fail('LINK_PROTOCOL');
+    switch (frame.t) {
       case 'data': {
         const b = frame.b;
-        if (peerEnded) return;
-        if (!(b instanceof Uint8Array) || b.length > LINK_CHUNK_BYTES) return fail('LINK_PROTOCOL');
         try {
           receiveWindow.received(b.length);
         } catch (err) {
@@ -130,7 +132,6 @@ export function bridgeStreamToPort(
         return;
       }
       case 'credit':
-        if (!Number.isSafeInteger(frame.n) || frame.n <= 0) return fail('LINK_PROTOCOL');
         sendWindow.grant(frame.n);
         pump();
         return;
@@ -140,9 +141,6 @@ export function bridgeStreamToPort(
         return;
       case 'error':
         stream.destroy();
-        return;
-      default:
-        fail('LINK_PROTOCOL');
     }
   });
   port.on('close', () => {

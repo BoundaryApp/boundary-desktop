@@ -82,10 +82,28 @@ function TabsTrigger({
 
 /**
  * A panel holds focusable controls first, so it isn't a Tab stop of its own; pass `tabIndex`
- * to make it one. An inactive panel is rendered empty and hidden.
+ * to make it one. An inactive panel is rendered empty and hidden. With `keepMounted` it keeps
+ * its children and is only hidden, so state inside it (a sign-in waiting on the browser, an open
+ * sheet) outlives a visit to another tab.
  */
-function TabsContent({ className, tabIndex, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) {
-  return <TabsPrimitive.Content data-slot="tabs-content" className={cn(className)} {...props} tabIndex={tabIndex} />
+function TabsContent({
+  className,
+  tabIndex,
+  keepMounted = false,
+  value,
+  ...props
+}: Omit<React.ComponentProps<typeof TabsPrimitive.Content>, "forceMount"> & { keepMounted?: boolean }) {
+  const select = React.useContext(TabsSelect)
+  return (
+    <TabsPrimitive.Content
+      data-slot="tabs-content"
+      className={cn(className)}
+      value={value}
+      {...props}
+      {...(keepMounted ? { forceMount: true as const, hidden: select?.value !== value } : {})}
+      tabIndex={tabIndex}
+    />
+  )
 }
 
 export { Tabs, TabsList, TabsTrigger, TabsContent }

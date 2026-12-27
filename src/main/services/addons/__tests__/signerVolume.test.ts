@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { V0317_COMPOSE } from '../../assistant/__tests__/engineOverlayFixture';
+import { SPLIT_BASE_COMPOSE, SPLIT_BITWARDEN_COMPOSE, V0317_COMPOSE } from '../../assistant/__tests__/engineOverlayFixture';
 import { removeStaleSignerVolume, SIGNER_VOLUME_NAME, volumeMountOption, type SignerVolumeDeps } from '../signerVolume';
 import type { RuntimeKind } from '../../containerRuntime/types';
 
@@ -8,7 +8,7 @@ const OVERLAY_O = 'mode=1777,size=1m,context=system_u:object_r:container_file_t:
 /** `{{json .Options}}` as Podman prints it for a local tmpfs volume. */
 const options = (o: string) => JSON.stringify({ device: 'tmpfs', o, type: 'tmpfs' });
 
-function deps(over: { kind?: RuntimeKind; compose?: string; inspect?: () => Promise<string>; rm?: () => Promise<string> } = {}) {
+function deps(over: { kind?: RuntimeKind; compose?: string | string[]; inspect?: () => Promise<string>; rm?: () => Promise<string> } = {}) {
   const cli = vi.fn(async (args: string[]) => {
     if (args[1] === 'inspect') return (over.inspect ?? (async () => options(OVERLAY_O)))();
     if (args[1] === 'rm') return (over.rm ?? (async () => `${SIGNER_VOLUME_NAME}\n`))();
@@ -17,7 +17,7 @@ function deps(over: { kind?: RuntimeKind; compose?: string; inspect?: () => Prom
   const log = vi.fn();
   const value: SignerVolumeDeps = {
     runtimeKind: async () => over.kind ?? 'podman',
-    composeText: async () => over.compose ?? V0317_COMPOSE,
+    composeTexts: async () => [over.compose ?? V0317_COMPOSE].flat(),
     cli,
     log,
   };
@@ -95,5 +95,10 @@ describe('removeStaleSignerVolume', () => {
     const d = deps({ compose: fixed });
     expect(await removeStaleSignerVolume(d.value)).toBe('no_override');
     expect(d.cli).not.toHaveBeenCalled();
+  });
+
+  it("finds the volume in the stack's included Bitwarden compose file", async () => {
+    const d = deps({ compose: [SPLIT_BASE_COMPOSE, SPLIT_BITWARDEN_COMPOSE], inspect: async () => options('mode=1777,size=1m') });
+    expect(await removeStaleSignerVolume(d.value)).toBe('removed');
   });
 });

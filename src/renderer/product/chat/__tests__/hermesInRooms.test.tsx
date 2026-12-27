@@ -2,6 +2,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
+import { openMenu } from '../../../__tests__/openMenu';
 import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 
@@ -68,73 +69,67 @@ describe('Hermes in channels (ADR 0023 §9)', () => {
     expect(onCreate).toHaveBeenLastCalledWith(expect.objectContaining({ memberSlugs: [] }));
   });
 
-  it('adds and removes members, Hermes included, from the Room tab', () => {
-    const onAddMember = vi.fn();
-    const onRemoveMember = vi.fn();
+  const channelDetails = (channel: ChannelRecord, agents: AgentProfile[], extra: Partial<React.ComponentProps<typeof RightInspector>> = {}) =>
     render(
       <RightInspector
-        centerMode="conversation"
-        kind="channel"
-        activeChannel={room}
-        activeAgent={null}
-        agents={[hermes, ana, ben]}
-        threadId="s-room"
-        projectTab={{
-          project: null,
-          inspect: null,
-          connecting: false,
-          rpcAvailable: true,
-          onChangeFolder: () => undefined,
-          onChooseFolder: () => undefined,
-          onRevealHub: () => undefined,
-          onRevealSource: () => undefined,
-          onRefreshIndex: () => undefined,
-          onAddFolder: () => undefined,
-          onRemoveSource: () => undefined,
-        }}
+        whosHere={null}
+        details={{ kind: 'channel', channel, waiting: [] }}
+        onBack={() => undefined}
+        agents={agents}
         onAddToChannel={() => undefined}
-        onAddMember={onAddMember}
-        onRemoveMember={onRemoveMember}
+        onAddMember={() => undefined}
+        onRemoveMember={() => undefined}
+        {...extra}
       />
     );
+
+  it('adds and removes members, Hermes included, from channel details', async () => {
+    const onAddMember = vi.fn();
+    const onRemoveMember = vi.fn();
+    channelDetails(room, [hermes, ana, ben], { onAddMember, onRemoveMember });
     expect(screen.getByText('Default agent')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Remove Hermes from #research' }));
     expect(onRemoveMember).toHaveBeenCalledWith('ch1', 'assistant');
 
-    const add = screen.getByRole('group', { name: 'Add a member' });
-    expect(within(add).queryByText('Ana')).toBeNull();
-    fireEvent.click(within(add).getByRole('button', { name: 'Add Ben to #research' }));
+    openMenu(screen.getByRole('button', { name: 'Add a member…' }));
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).queryByText('Ana')).toBeNull();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Ben/ }));
     expect(onAddMember).toHaveBeenCalledWith('ch1', 'ben');
   });
 
-  it('offers Hermes for a room it is not in', () => {
+  it('offers Hermes for a room it is not in', async () => {
+    channelDetails({ ...room, memberSlugs: ['ana'] }, [ana, hermes]);
+    openMenu(screen.getByRole('button', { name: 'Add a member…' }));
+    expect(await screen.findByRole('menuitem', { name: /Hermes/ })).toBeTruthy();
+  });
+
+  it('channel details show what waits there, Rename and Delete, and no project link (quiet start decision 10)', () => {
+    const onRenameChannel = vi.fn();
+    const onDeleteChannel = vi.fn();
     render(
       <RightInspector
-        centerMode="conversation"
-        kind="channel"
-        activeChannel={{ ...room, memberSlugs: ['ana'] }}
-        activeAgent={null}
-        agents={[ana, hermes]}
-        threadId="s-room"
-        projectTab={{
-          project: null,
-          inspect: null,
-          connecting: false,
-          rpcAvailable: true,
-          onChangeFolder: () => undefined,
-          onChooseFolder: () => undefined,
-          onRevealHub: () => undefined,
-          onRevealSource: () => undefined,
-          onRefreshIndex: () => undefined,
-          onAddFolder: () => undefined,
-          onRemoveSource: () => undefined,
+        whosHere={null}
+        details={{
+          kind: 'channel',
+          channel: room,
+          waiting: [
+            { key: 'c1', kind: 'clarify', row: { type: 'channel', id: 'ch1' }, scope: null, who: 'Ana', line: 'Ana asked you: which logo?' },
+          ],
         }}
+        onBack={() => undefined}
+        agents={[hermes, ana]}
         onAddToChannel={() => undefined}
-        onAddMember={() => undefined}
-        onRemoveMember={() => undefined}
+        onRenameChannel={onRenameChannel}
+        onDeleteChannel={onDeleteChannel}
       />
     );
-    expect(screen.getByRole('button', { name: 'Add Hermes to #research' })).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Waiting for you' })).getByText('Ana asked you: which logo?')).toBeTruthy();
+    expect(screen.queryByText('Project →')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Rename…' }));
+    expect(onRenameChannel).toHaveBeenCalledWith(room);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
+    expect(onDeleteChannel).toHaveBeenCalledWith(room);
   });
 
   it('lets the roster add Hermes to a channel', () => {

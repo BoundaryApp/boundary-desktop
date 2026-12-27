@@ -14,21 +14,26 @@
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import type { CircleSnapshot,
-  FolderScan,
-  SharedFolderChange,
-  SharedFolderConflict,
-  SharedFolderFile,
-  SharedFolderOnMac,
-  SharedFolderListing,
-  SharedFolderProblem as FolderProblem } from '../shared';
+import { type CircleSnapshot,
+  type FolderScan,
+  type SharedFolderChange,
+  type SharedFolderConflict,
+  type SharedFolderFile,
+  type SharedFolderOnMac,
+  type SharedFolderListing,
+  type SharedFolderProblem as FolderProblem,
+  HEX_KEY_PATTERN,
+  isName,
+  MAX_NAME_LENGTH,
+  shortKey,
+} from '../shared';
 import type { LocalSharedFolder } from './circlesStore';
 import { isCount, isFolderIntro, type FolderDeviceIntro, type FolderRole } from './folderOps';
 import type { FolderSummary } from './folderRuntime';
 import type { CircleRecordChange, FolderReply, FolderRequest } from './networkMessages';
-import { HEX_KEY_PATTERN, isName, MAX_NAME_LENGTH } from '../shared';
 import { circlesHost } from './circlesHost';
 import { errorName } from './errorKind';
+import { THIS_HOST } from './thisHost';
 
 export const FOLDER_OFFERS_APP = 'folders';
 export const FOLDER_JOINS_APP = 'folder-joins';
@@ -123,6 +128,8 @@ export class SharedFolderManager {
   private readonly running = new Map<string, Promise<void>>();
   /** Folders asked to reconcile while one was running: it runs once more when it ends. */
   private readonly again = new Set<string>();
+  /** Folders whose sync on this Mac is paused; see `pause`. Kept across a Circles restart. */
+  private readonly paused = new Set<string>();
   /**
    * Settles once the latest `start` has opened and mirrored this Mac's folders in the network
    * process. After a Circles restart, main's folder list still holds every folder, but the new
@@ -136,9 +143,14 @@ export class SharedFolderManager {
     return this.deps.home ?? os.homedir();
   }
 
+  /** The folder that holds a Circle's folders by default: `~/Circles/<Circle>`. */
+  circleRoot(circleName: string): string {
+    return path.join(this.home, 'Circles', asFolderName(circleName));
+  }
+
   /** Where a folder added from `circle` lives by default: `~/Circles/<Circle>/<folder>`. */
   defaultRoot(circleName: string, folderName: string): string {
-    return path.join(this.home, 'Circles', asFolderName(circleName), asFolderName(folderName));
+    return path.join(this.circleRoot(circleName), asFolderName(folderName));
   }
 
   /** Why `hostPath` can't be shared as it is, or null. Checked before the share sheet's People step. */
@@ -177,9 +189,10 @@ export class SharedFolderManager {
     for (const folder of this.local.values()) {
       try {
         await this.deps.request({ op: 'folder-open', folder: folder.secrets });
+        if (this.paused.has(folder.secrets.key)) continue;
         await this.deps.request({ op: 'folder-mirror', key: folder.secrets.key, root: folder.root });
       } catch (error) {
-        this.deps.log('shared folder failed to open', { folder: folder.secrets.key.slice(0, 12), error: errorName(error) });
+        this.deps.log('shared folder failed to open', { folder: shortKey(folder.secrets.key), error: errorName(error) });
       }
     }
   }
@@ -212,7 +225,7 @@ export class SharedFolderManager {
     }
     const { folder } = await this.deps.request({ op: 'folder-create', name: asFolderName(input.name), role: input.role });
     if (!folder) throw new Error('The folder wasn’t created.');
-    const local: LocalSharedFolder = { circle, circleName, name: asFolderName(input.name), secrets: folder, root };
+    const local: LocalSharedFolder = { circle, circleName, name: asFolderName(input.name), secrets: folder, root, writable: true };
     await this.deps.save(local);
     this.local.set(folder.key, local);
     await this.deps.request({ op: 'folder-mirror', key: folder.key, root });
@@ -258,7 +271,7 @@ export class SharedFolderManager {
 
   /** Add an offered folder to this Mac at `root`, and ask its managers to let this device write. */
   async add(circle: string, key: string, root: string): Promise<void> {
-    if (this.local.has(key)) throw new Error('That folder is already on this Mac.');
+    if (this.local.has(key)) throw new Error(`That folder is already on ${THIS_HOST}.`);
     const record = (await this.deps.listRecords(circle, FOLDER_OFFERS_APP)).find((r) => r.key === key);
     const offer = record ? parseFolderOffer(record.value) : null;
     if (!offer || offer.key !== key) throw new Error('That folder isn’t shared in this Circle any more.');
@@ -283,6 +296,7 @@ export class SharedFolderManager {
 
   /** Stop syncing a folder here. Its files stay unless `trash` moves them to the Trash (§12). */
   async remove(key: string, opts: { trash: boolean }): Promise<void> {
+    this.paused.delete(key);
     const ended = this.ended.get(key);
     if (ended) {
       // A folder from a Circle this Mac left: only the record goes, unless asked for the files.
@@ -309,17 +323,18 @@ export class SharedFolderManager {
   async onCircleRemoved(circle: string): Promise<void> {
     for (const local of [...this.local.values()].filter((folder) => folder.circle === circle)) {
       const key = local.secrets.key;
+      this.paused.delete(key);
       try {
         await this.deps.request({ op: 'folder-unmirror', key, forget: true });
         await this.deps.request({ op: 'folder-close', key });
       } catch (error) {
-        this.deps.log('shared folder failed to close', { folder: key.slice(0, 12), error: errorName(error) });
+        this.deps.log('shared folder failed to close', { folder: shortKey(key), error: errorName(error) });
       }
       this.local.delete(key);
       const ended: LocalSharedFolder = { ...local, ended: this.now() };
       this.ended.set(key, ended);
       await this.deps.save(ended).catch((error: unknown) => {
-        this.deps.log('shared folder failed to save', { folder: key.slice(0, 12), error: errorName(error) });
+        this.deps.log('shared folder failed to save', { folder: shortKey(key), error: errorName(error) });
       });
     }
   }
@@ -394,13 +409,18 @@ export class SharedFolderManager {
   private async reconcileOnce(key: string): Promise<void> {
     // The request a failure came from, since an error's name alone (often just `Error`) can't say.
     let step = 'open';
+    let opened: Promise<void> | null = null;
     try {
-      await this.opened;
+      opened = this.opened;
+      await opened;
       const local = this.local.get(key);
       if (!local) return;
       step = 'folder-summary';
       const { summary } = await this.deps.request({ op: 'folder-summary', key });
-      if (!summary || summary.role !== 'manager') return;
+      if (summary) await this.saveWritable(key, summary);
+      // A device that can't write yet (a reader just made a manager) can't append; another
+      // manager adds it, and the view change that follows reconciles again.
+      if (!summary || summary.role !== 'manager' || !summary.writable) return;
       const members = new Set(this.deps.circles().find((c) => c.key === local.circle)?.members.map((m) => m.identity) ?? []);
       if (members.size === 0) return;
       const me = this.deps.identity();
@@ -422,8 +442,48 @@ export class SharedFolderManager {
         await this.deps.request({ op: 'folder-add-writer', key, intro });
       }
     } catch (error) {
-      this.deps.log('shared folder reconcile failed', { folder: key.slice(0, 12), step, error: errorName(error) });
+      // Circles restarted during this run: main held the request until the new network process
+      // was ready, so it can arrive before `start` reopens the folder. Run again once it has.
+      if (opened && opened !== this.opened) {
+        this.again.add(key);
+        return;
+      }
+      this.deps.log('shared folder reconcile failed', { folder: shortKey(key), step, error: errorName(error) });
     }
+  }
+
+  /** Remember whether this person may write in the folder, for `readOnlySharedFolderRoots`. */
+  private async saveWritable(key: string, summary: FolderSummary): Promise<void> {
+    // Looked up again: the folder may have been removed while the summary was fetched.
+    const local = this.local.get(key);
+    if (!local || summary.role === null) return;
+    const writable = summary.role !== 'reader';
+    if (local.writable === writable) return;
+    const next: LocalSharedFolder = { ...local, writable };
+    this.local.set(key, next);
+    await this.deps.save(next).catch((error: unknown) => {
+      this.deps.log('shared folder failed to save', { folder: shortKey(key), error: errorName(error) });
+    });
+  }
+
+  /**
+   * Pause this Mac's sync of a folder it has added. The folder keeps replicating its changes, so
+   * its view and history stay current, but the mirror stops writing them to disk and downloading
+   * their contents until `resume`. A Circles restart keeps it paused.
+   */
+  async pause(key: string): Promise<void> {
+    this.requireLocal(key);
+    if (this.paused.has(key)) return;
+    await this.deps.request({ op: 'folder-unmirror', key, forget: false });
+    this.paused.add(key);
+  }
+
+  /** Start syncing a paused folder again; the mirror catches up from what it knew. */
+  async resume(key: string): Promise<void> {
+    const local = this.requireLocal(key);
+    if (!this.paused.has(key)) return;
+    await this.deps.request({ op: 'folder-mirror', key, root: local.root });
+    this.paused.delete(key);
   }
 
   /** The files in a folder this Mac has added. */
@@ -455,8 +515,10 @@ export class SharedFolderManager {
     await this.deps.request({ op: 'folder-resolve', key, copy, keep });
   }
 
-  private requireLocal(key: string): void {
-    if (!this.local.has(key)) throw new Error('That folder isn’t on this Mac.');
+  private requireLocal(key: string): LocalSharedFolder {
+    const local = this.local.get(key);
+    if (!local) throw new Error(`That folder isn’t on ${THIS_HOST}.`);
+    return local;
   }
 
   /** Where this Mac keeps a folder, or null when it hasn't added it. */
@@ -475,7 +537,7 @@ export class SharedFolderManager {
 
   private circleName(circle: string): string {
     const found = this.deps.circles().find((c) => c.key === circle);
-    if (!found) throw new Error('That Circle isn’t open on this Mac.');
+    if (!found) throw new Error(`That Circle isn’t open on ${THIS_HOST}.`);
     return found.name;
   }
 }

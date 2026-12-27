@@ -1,3 +1,4 @@
+import '../../../__tests__/asMac';
 import React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -89,27 +90,35 @@ describe('ComposerZoneLineView', () => {
     expect(line.getAttribute('aria-label')).toBe('Where the next message goes: Inside the boundary');
   });
 
-  it('shows each outside tool and opens each route’s destination and reason', () => {
+  it('sums the tools up on the line and lists each group in the popover', () => {
     render(
       <ComposerZoneLineView
         words={LOCAL_WORDS}
-        tools={toolRoutes(['read_file', 'mcp__searxng__searxng_web_search', 'notes_sync'])}
+        tools={toolRoutes(['read_file', 'memory', 'mcp__searxng__searxng_web_search', 'web_search', 'notes_sync'])}
         toolsEnabled
       />
     );
     const line = screen.getByRole('button', { name: /Where the next message goes/ });
     expect(line.getAttribute('aria-label')).toBe(
-      'Where the next message goes: Words: inside, on this Mac · Web search: outside · notes_sync: outside · Other tools: inside'
+      'Where the next message goes: Words: inside, on this Mac · Tools: 3 outside, 2 inside'
     );
+    expect(line.querySelectorAll('.wb-zone-part')).toHaveLength(2);
     fireEvent.click(line);
     const pop = screen.getByRole('dialog', { name: 'Where the next message goes' });
-    const rows = within(pop).getAllByRole('listitem').map((row) => row.textContent);
-    expect(rows).toEqual([
-      'Your words and the replyLocal · qwen3:8bThe model runs on this Mac.',
-      'Web searchSearch engines, through your search gateThe search engine sees each query.',
-      'notes_syncUnknownBoundary doesn’t know where this tool sends data.',
-      'Other toolsYour stackThis tool reads and writes inside your stack.',
+    const out = within(pop).getByRole('region', { name: 'Tools that send data out' });
+    expect(out.querySelector('.wb-zone-tools-head')?.textContent).toBe('Tools that send data out · 3 tools');
+    expect([...out.querySelectorAll('summary')].map((row) => row.textContent)).toEqual([
+      'Web searchSearch engines, through your search gate; Web search services',
+      'notes_syncUnknown',
     ]);
+    // The reason and the group's tool names sit inside the row, shown when it's opened.
+    const web = out.querySelector('details')!;
+    expect(web.open).toBe(false);
+    expect(web.textContent).toContain('Tools: mcp__searxng__searxng_web_search, web_search');
+    const inside = within(pop).getByRole('region', { name: 'Tools that stay inside' });
+    expect(inside.querySelector('.wb-zone-tools-head')?.textContent).toBe('Tools that stay inside · 2 tools');
+    expect(inside.querySelector('summary')?.textContent).toBe('2 toolsYour stack');
+    expect(inside.textContent).toContain('read_file, memory');
   });
 
   it('names a fallback to a lower zone', () => {

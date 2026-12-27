@@ -8,6 +8,7 @@ import type { AddonScriptLine, AddonScriptOutcome } from '../addonScript';
 import { addonDone, addonRemoveRefusal } from './addonShOutput';
 import { createVikunjaService } from '../vikunjaAddon';
 import { createVikunjaInstaller, type VikunjaInstaller } from '../vikunjaInstaller';
+import { createTestAddonRuns } from './addonRunsFake';
 
 // A fake of `addon.sh` for vikunja, from the stack's main (c1bb98a, ships in 0.3.15):
 // scripts/addon.sh cmd_enable runs `run_hook prepare` (step prepare), `apply_flags` (step flags,
@@ -81,6 +82,7 @@ beforeEach(() => {
     checkFit: async () => fits,
     isLocalStack: () => local,
     exclusive: (work) => work(),
+    runs: createTestAddonRuns().runs,
     log: () => undefined,
     afterEnable: async () => {
       afterEnable += 1;
@@ -260,6 +262,7 @@ describe('with list stores', () => {
       checkFit: async () => fits,
       isLocalStack: () => false,
       exclusive: (work) => work(),
+      runs: createTestAddonRuns().runs,
       log: () => undefined,
       afterEnable: async () => undefined,
       afterDisable: async () => undefined,

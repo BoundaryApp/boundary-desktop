@@ -3,10 +3,9 @@
  * member offline at the time never sees them. Main limits how often this device sends them and
  * checks what arrives before the renderer sees it.
  */
-import { type CircleChatMark, type CircleMessageRef, isMessageId, TYPING_SEND_EVERY_MS } from '../shared';
+import { type CircleChatMark, type CircleMessageRef, HEX_KEY_PATTERN, isMessageId, TYPING_SEND_EVERY_MS } from '../shared';
 import { isRecordName } from './circleOps';
 import { onCircleSignal, sendCircleSignal } from './circlesService';
-import { HEX_KEY_PATTERN } from '../shared';
 import { circlesHost } from './circlesHost';
 
 const TYPING_TOPIC = 'chat.typing';

@@ -27,7 +27,7 @@ import type {
 } from './networkMessages';
 import { reportFatalErrors } from './networkFatal';
 import { processHealth } from './processHealth';
-import type { LinkPort } from '../shared';
+import { shortKey, type LinkPort } from '../shared';
 import { createStackLinkMode } from './stackLinkMode';
 import { runUnorderedProbe } from './unorderedProbe';
 
@@ -103,7 +103,7 @@ async function openNetwork(storageDir: string, bootstrap: string[] | undefined, 
   swarm = new Hyperswarm(bootstrap ? { bootstrap } : {});
   swarm.on('connection', (connection, peer) => {
     store?.replicate(connection);
-    log('peer connected', { peer: peer.publicKey.toString('hex').slice(0, 12), peers: swarm?.connections.size });
+    log('peer connected', { peer: shortKey(peer.publicKey.toString('hex')), peers: swarm?.connections.size });
     connection.once('close', () => log('peer disconnected', { peers: swarm?.connections.size }));
     connection.on('error', (err: unknown) => log('peer connection error', { error: errorMessage(err) }));
     if (probe) runUnorderedProbe(connection, (summary) => log('unordered probe', { ...summary }));
@@ -211,12 +211,7 @@ async function startCircles(message: Extract<MainToNetwork, { type: 'circles-sta
     onStatus: folderChanged,
     log,
   });
-  for (const secrets of message.circles) {
-    // One Circle that won't open shouldn't keep the others offline.
-    await net.openCircle(secrets).catch((err: unknown) => {
-      log('circle failed to open', { circle: secrets.key?.slice(0, 12) ?? null, error: errorMessage(err) });
-    });
-  }
+  await net.openCircles(message.circles);
   post({ type: 'circles-ready', snapshot: net.snapshot() });
   diag('net.circles-open', { circles: message.circles.length, ms: Date.now() - started, ...net.diagnostics() });
   startHeartbeat(net);

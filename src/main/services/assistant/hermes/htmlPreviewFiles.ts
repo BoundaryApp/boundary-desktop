@@ -13,6 +13,7 @@ import { resolveActiveAssistantRoot } from '../resolveAssistantRoot';
 import { listStoredHermesProjects } from './hermesProjectStore';
 import { projectContainerPaths } from '../../../../shared/hermesToolPaths';
 import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
+import { APP_NAME } from '../../../../shared/buildIdentity';
 import { stackCapabilityRefusal } from '../../stackHost/capabilities';
 
 /**
@@ -29,7 +30,7 @@ export interface PreviewRoots {
 }
 
 const TOO_LARGE = 'That page is larger than 2 MB.';
-const OUTSIDE = 'That file is outside the folders Boundary can open.';
+const OUTSIDE = `That file is outside the folders ${APP_NAME} can open.`;
 
 /**
  * The roots for these projects: each folder project at its container path and, once it has

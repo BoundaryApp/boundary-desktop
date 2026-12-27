@@ -1,7 +1,7 @@
-import type { PoolMoveReason, TrustLevel } from '../../../../shared/types/confidential';
+import { meetsLevel, type LevelCapReason, type PoolMoveReason, type TrustLevel } from '../../../../shared/types/confidential';
 import type { SpendEntry } from '../../../../shared/types/confidentialState';
 import type { ChainAttemptOutcome } from '../chain/chainAttempts';
-import { failureMovesOn, type AdapterChatResult, type AdapterFailure, type ConfidentialAdapter } from './adapter';
+import { ADAPTER_CLOSED, failureMovesOn, type AdapterChatResult, type AdapterFailure, type ConfidentialAdapter } from './adapter';
 import { CALL_TIMEOUT_MS, type ConfidentialService } from './confidentialService';
 import { choosePoolProvider } from './pool';
 import { costOfCounts, usageCounts } from './prices';
@@ -44,9 +44,20 @@ interface SessionEntry {
    * move says why, even before the provider's cooldown reaches the ranking.
    */
   brokeOff?: string;
-  /** Provider and model pairs (`providerId\u0000providerModelId`) whose hardware check passed in this session. */
-  attested: Set<string>;
+  /**
+   * Provider and model pairs (`providerId\u0000providerModelId`) whose hardware check passed in
+   * this session, with the level it found when it reported one.
+   */
+  attested: Map<string, LevelFound>;
 }
+
+/** The level a passing check reported; both null when it reported none (the catalog level stands). */
+interface LevelFound {
+  level: TrustLevel | null;
+  levelReason: LevelCapReason | null;
+}
+
+type Attestation = ({ status: 'passed' } & LevelFound) | { status: 'failed'; detail: string } | { status: 'unreachable' };
 
 /** Sessions remember their provider and checked hardware, oldest dropped first. */
 class PoolSessions {
@@ -58,8 +69,8 @@ class PoolSessions {
 
   /** The session's entry, created and moved to newest. A null session gets a throwaway entry. */
   touch(session: string | null): SessionEntry {
-    if (!session) return { providerId: null, attested: new Set() };
-    const entry = this.map.get(session) ?? { providerId: null, attested: new Set<string>() };
+    if (!session) return { providerId: null, attested: new Map() };
+    const entry = this.map.get(session) ?? { providerId: null, attested: new Map<string, LevelFound>() };
     this.map.delete(session);
     this.map.set(session, entry);
     if (this.map.size > SESSION_LIMIT) {
@@ -68,6 +79,10 @@ class PoolSessions {
     }
     return entry;
   }
+}
+
+function attestedKey(providerId: string, providerModelId: string): string {
+  return `${providerId}\u0000${providerModelId}`;
 }
 
 const CLIENT_CLOSED: PoolSendResult = { ok: false, outcome: { kind: 'failed-mid-stream', detail: 'client closed' } };
@@ -125,7 +140,7 @@ function callerTimedOut(signal: AbortSignal): boolean {
 const HEADER_TIMEOUT: PoolSendResult = { ok: false, outcome: { kind: 'header-timeout' } };
 
 export function createPoolSender(deps: {
-  service: Pick<ConfidentialService, 'rank' | 'adapter' | 'noteFailure' | 'state'>;
+  service: Pick<ConfidentialService, 'rank' | 'adapter' | 'noteFailure' | 'noteLevel' | 'state'>;
   log?: (message: string, data: Record<string, unknown>) => void;
   /** Gets one entry per served reply, when its body ends, errors or is cancelled. */
   recordSpend?: (entry: SpendEntry) => void;
@@ -135,41 +150,47 @@ export function createPoolSender(deps: {
   let lastPicked: string | null = null;
 
   /**
-   * Whether the provider's hardware check passed, failed, or couldn't run: the adapter said
-   * unreachable, threw, or didn't answer in time.
+   * Whether the provider's hardware check passed, and at what level when it reported one; failed;
+   * or couldn't run: the adapter said unreachable, threw, or didn't answer in time. A fresh pass
+   * tells the service the level it found, which clears an earlier cap when it reported none.
    */
   async function attest(
     adapter: ConfidentialAdapter,
     entry: SessionEntry,
     providerModelId: string,
     signal: AbortSignal
-  ): Promise<'passed' | 'failed' | 'unreachable'> {
-    const key = `${adapter.providerId}\u0000${providerModelId}`;
-    if (entry.attested.has(key)) return 'passed';
+  ): Promise<Attestation> {
+    const key = attestedKey(adapter.providerId, providerModelId);
+    const cached = entry.attested.get(key);
+    if (cached) return { status: 'passed', ...cached };
     const checked = await withTimeout(
-      async (attempt): Promise<'passed' | 'failed' | 'unreachable'> => {
+      async (attempt): Promise<Attestation> => {
         try {
           const result = await adapter.verifyAttestation(providerModelId, attempt);
-          if (result.ok === true) return 'passed';
-          return result.unreachable === true ? 'unreachable' : 'failed';
+          if (result.ok === true) return { status: 'passed', level: result.level ?? null, levelReason: result.levelReason ?? null };
+          return result.unreachable === true ? { status: 'unreachable' } : { status: 'failed', detail: result.detail };
         } catch {
-          return 'unreachable';
+          return { status: 'unreachable' };
         }
       },
       signal,
       CALL_TIMEOUT_MS
     );
-    if (checked.kind !== 'value') return 'unreachable';
-    if (checked.value === 'passed') entry.attested.add(key);
-    return checked.value;
+    if (checked.kind !== 'value') return { status: 'unreachable' };
+    const found = checked.value;
+    if (found.status === 'passed') {
+      entry.attested.set(key, { level: found.level, levelReason: found.levelReason });
+      deps.service.noteLevel(adapter.providerId, found.level, found.levelReason);
+    }
+    return found;
   }
 
   /** The provider's answer, or `unreachable` when it throws or sends nothing before the head timeout. */
-  async function chat(adapter: ConfidentialAdapter, body: string, signal: AbortSignal): Promise<AdapterChatResult> {
+  async function chat(adapter: ConfidentialAdapter, body: string, signal: AbortSignal, minLevel: TrustLevel): Promise<AdapterChatResult> {
     const answered = await withTimeout(
       async (attempt): Promise<AdapterChatResult> => {
         try {
-          return await adapter.chat(body, attempt);
+          return await adapter.chat(body, attempt, { minLevel });
         } catch {
           // The error text could quote the request, so only the kind is kept.
           return { ok: false, failure: { kind: 'unreachable' } };
@@ -275,30 +296,70 @@ export function createPoolSender(deps: {
         if (entry.providerId === providerId) entry.providerId = null;
         moved = reason;
       };
+      /**
+       * The provider runs below the request's floor now. That isn't a failure: the service records
+       * the level, so ranking leaves the provider out of pools at this floor and keeps it in lower ones.
+       */
+      /** Providers tried this send, and how many of them were below the floor. */
+      let tried = 0;
+      let below = 0;
+      const belowLevel = (providerId: string): void => {
+        if (entry.providerId === providerId) entry.providerId = null;
+        moved = 'below-level';
+        below += 1;
+      };
 
       for (const candidate of order) {
         const { providerId } = candidate;
         if (signal.aborted) return stop(providerId, false);
-        const adapter = await deps.service.adapter(providerId);
+        tried += 1;
+        const providerModelId = candidate.offer.providerModelId;
+        let adapter = await deps.service.adapter(providerId);
+        let attested: Attestation = { status: 'unreachable' };
+        // A new catalog can replace the adapter while it checks. Its pass was for the old pins, so
+        // the one that replaced it checks too.
+        while (adapter) {
+          attested = await attest(adapter, entry, providerModelId, signal);
+          const latest = await deps.service.adapter(providerId);
+          if (latest === adapter) break;
+          entry.attested.delete(attestedKey(providerId, providerModelId));
+          adapter = latest;
+        }
         if (!adapter) {
-          // The key can't be read now; the next refresh marks it, so nothing is noted here.
+          if (signal.aborted) return stop(providerId, false);
+          // The key can't be read now, or the provider was removed or withdrawn. The next refresh
+          // marks an unreadable key, so nothing is noted here.
           moved = 'bad-key';
           continue;
         }
-        const providerModelId = candidate.offer.providerModelId;
-        const attested = await attest(adapter, entry, providerModelId, signal);
-        if (attested !== 'passed') {
+        if (attested.status !== 'passed') {
           if (signal.aborted) return stop(providerId, true);
-          if (attested === 'unreachable') moveOn(providerId, { kind: 'unreachable' }, 'unreachable');
-          else moveOn(providerId, { kind: 'attestation-failed' }, 'attestation-failed');
+          if (attested.status === 'unreachable') moveOn(providerId, { kind: 'unreachable' }, 'unreachable');
+          else moveOn(providerId, { kind: 'attestation-failed', detail: attested.detail }, 'attestation-failed');
           continue;
         }
-        const result = await chat(adapter, JSON.stringify({ ...body, model: providerModelId }), signal);
+        if (attested.level !== null && !meetsLevel(attested.level, ranking.floor)) {
+          // Not kept for the session, so a later turn checks again once the provider is back.
+          entry.attested.delete(attestedKey(providerId, providerModelId));
+          belowLevel(providerId);
+          continue;
+        }
+        const result = await chat(adapter, JSON.stringify({ ...body, model: providerModelId }), signal, ranking.floor);
         if (signal.aborted) {
           if (result.ok === true) void result.response.body?.cancel().catch((): undefined => undefined);
           return stop(providerId, true);
         }
         if (result.ok === true) {
+          // The adapter may have checked again inside the chat and found another level.
+          if (result.level !== undefined) {
+            const found: LevelFound = { level: result.level, levelReason: result.levelReason ?? null };
+            const key = attestedKey(providerId, providerModelId);
+            const cached = entry.attested.get(key);
+            if (cached?.level !== found.level || cached.levelReason !== found.levelReason) {
+              entry.attested.set(key, found);
+              deps.service.noteLevel(providerId, found.level, found.levelReason);
+            }
+          }
           if (!stickyServes) lastPicked = providerId;
           entry.providerId = providerId;
           entry.brokeOff = undefined;
@@ -321,6 +382,19 @@ export function createPoolSender(deps: {
           return { ok: true, response, providerId, providerModelId, moved };
         }
         const { failure } = result;
+        if (failure.kind === 'unreachable' && failure.detail === ADAPTER_CLOSED) {
+          // Its pins changed before the chat went out, which doesn't count against the provider.
+          entry.attested.delete(attestedKey(providerId, providerModelId));
+          moved = 'unreachable';
+          continue;
+        }
+        if (failure.kind === 'attestation-failed' && failure.detail === 'below-level') {
+          // The adapter checked again mid-session and found a lower level: the session's pass goes.
+          entry.attested.delete(attestedKey(providerId, providerModelId));
+          deps.service.noteLevel(providerId, failure.level ?? null, failure.levelReason ?? null);
+          belowLevel(providerId);
+          continue;
+        }
         if (failure.kind === 'mid-stream') {
           // The provider answered but its reply couldn't be read: count it, and don't try another.
           entry.providerId = providerId;
@@ -335,6 +409,11 @@ export function createPoolSender(deps: {
           return { ok: false, outcome: overflow ? { kind: 'status', status, contextOverflow: true } : { kind: 'status', status } };
         }
         moveOn(providerId, failure, failure.kind);
+      }
+      // Every provider ran below the request's floor: say so, so the router's error names it.
+      if (tried > 0 && below === tried) {
+        log(null, moved, 'below-level');
+        return { ok: false, outcome: { kind: 'unreachable', detail: 'below-level' } };
       }
       log(null, moved, 'unreachable');
       return { ok: false, outcome: { kind: 'unreachable' } };

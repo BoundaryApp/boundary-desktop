@@ -18,11 +18,6 @@ const REVOKED = `Calendar access was turned off in System Settings. Agents can�
 const RESTART_FAILED = 'Couldn’t restart the calendar helper.';
 const ASK_FAILED = 'Couldn’t ask for calendar access. Try again.';
 
-/** Every calendar ticked except Birthdays and subscribed calendars. */
-export function defaultTicked(calendars: readonly MacCalendarSummary[]): string[] {
-  return calendars.filter((c) => c.kind !== 'birthdays' && c.kind !== 'subscribed').map((c) => c.id);
-}
-
 function OpenPrivacySettings() {
   const [error, setError] = useState<string | null>(null);
   const open = async () => {

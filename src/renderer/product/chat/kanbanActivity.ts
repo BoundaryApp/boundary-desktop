@@ -13,7 +13,7 @@ import {
 } from '../../../shared/types/hermesKanban';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { taskGaveUp, taskNeedsYou } from '../../../shared/kanbanTaskState';
-import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
+import { createIpcStore, followMain, useIpcStore } from '../../lib/ipcStore';
 import type { WorkingDotTone } from './WorkingDot';
 
 // Kanban tasks from main (hermesKanban). One subscription for the whole renderer, as in
@@ -40,11 +40,10 @@ const snapshots = createIpcStore<KanbanSnapshot>({
   initial: { available: false, tasks: [], checkedAt: 0 },
   start: (store) => {
     openRequests.start();
-    window.electronAPI.kanban.onSnapshot(store.set);
-    void window.electronAPI.kanban
-      .snapshot()
-      .then(store.set)
-      .catch((): void => undefined);
+    followMain(store, {
+      read: () => window.electronAPI.kanban.snapshot(),
+      onChange: (apply) => window.electronAPI.kanban.onSnapshot(apply),
+    });
   },
 });
 

@@ -18,7 +18,7 @@
  * registers at its listener again.
  */
 import { randomBytes } from 'node:crypto';
-import { serviceKindOf, type ServiceForward, type ServiceKeysAck, type ServiceKeysPayload, type ShareLevel } from '../shared';
+import { serviceKindOf, shortKey, type ServiceForward, type ServiceKeysAck, type ServiceKeysPayload, type ShareLevel } from '../shared';
 import type { KeyCheck } from './serviceKeyCheck';
 import { createSerialQueue, slugify } from '../shared/utils';
 import type { ServiceListener } from './serviceListener';
@@ -299,7 +299,7 @@ export function createUsedServices(deps: UsedServicesDeps) {
       if (gone.length === 0) return;
       const dropped: UsedService[] = [];
       for (const entry of gone) {
-        const at = { slug: entry.slug, circle: entry.circle.slice(0, 8) };
+        const at = { slug: entry.slug, circle: shortKey(entry.circle) };
         const registry = deps.registry(kindOf(entry.service));
         try {
           if (!registry) throw new Error('The agent stack folder could not be found.');
@@ -400,7 +400,7 @@ export function createUsedServices(deps: UsedServicesDeps) {
           deps.log('shared service used', {
             slug,
             service: input.service,
-            circle: input.circle.slice(0, 8),
+            circle: shortKey(input.circle),
             trust: trustOf(input.provider),
             direct: entry.direct === true,
             ms: Date.now() - started,
@@ -451,7 +451,7 @@ export function createUsedServices(deps: UsedServicesDeps) {
           for (const entry of entries) await requireRegistry(entry.service).setTrust(entry.slug, trust);
           // One Hermes reload takes every add-on's change.
           await requireRegistry(entries[0]!.service).reload();
-          deps.log('shared service trust changed', { provider: provider.slice(0, 8), trust, services: entries.length });
+          deps.log('shared service trust changed', { provider: shortKey(provider), trust, services: entries.length });
         })
       ),
 
@@ -466,7 +466,7 @@ export function createUsedServices(deps: UsedServicesDeps) {
         deps.exclusive(async () => {
           const handout: HandedOutKeys = { ...payload, circle, provider };
           const ack: ServiceKeysAck = { service: payload.service, read: payload.read.id };
-          const at = { service: payload.service, circle: circle.slice(0, 8) };
+          const at = { service: payload.service, circle: shortKey(circle) };
           if ((await deps.checkKey(handout.url, handout.read.token)) === 'refused') {
             deps.log('shared service keys refused', at);
             return ack;
@@ -502,7 +502,7 @@ export function createUsedServices(deps: UsedServicesDeps) {
           const handouts = await deps.loadHandouts();
           const kept = handouts.filter((other) => !same(other, circle, provider, service));
           if (kept.length !== handouts.length) await deps.saveHandouts(kept);
-          deps.log('shared service keys withdrawn', { service, circle: circle.slice(0, 8), used: entry !== undefined });
+          deps.log('shared service keys withdrawn', { service, circle: shortKey(circle), used: entry !== undefined });
           return { service, withdrawn: true };
         })
       ),

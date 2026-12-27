@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_POOL_SETTINGS, type CatalogOffer, type ModelPrice, type PoolSettings } from '../../../../../shared/types/confidential';
+import { DEFAULT_POOL_SETTINGS, type CatalogOffer, type LevelCapReason, type ModelPrice, type PoolSettings, type TrustLevel } from '../../../../../shared/types/confidential';
 import type { ConfidentialState, PoolRanking, SpendEntry } from '../../../../../shared/types/confidentialState';
 import type { AdapterFailure, ConfidentialAdapter } from '../adapter';
 import { createFakeAdapter, type FakeAdapterScript } from '../fakeAdapter';
@@ -57,6 +57,7 @@ function setup(
     rank: vi.fn(async () => current),
     adapter: vi.fn(async (id: string) => adapters[id] ?? null),
     noteFailure: vi.fn<(id: string, failure: AdapterFailure) => void>(),
+    noteLevel: vi.fn<(id: string, level: TrustLevel | null, reason: LevelCapReason | null) => void>(),
     state: vi.fn(async () => state),
   };
   const log = vi.fn<(message: string, data: Record<string, unknown>) => void>();
@@ -192,7 +193,49 @@ describe('createPoolSender', () => {
     const { sender, service } = setup({ near, prem: spied('prem') }, ['near', 'prem']);
     expect(await sender.send('qwen', body, signal(), ctx())).toMatchObject({ ok: true, providerId: 'prem', moved: 'attestation-failed' });
     expect(near.chat).not.toHaveBeenCalled();
-    expect(service.noteFailure).toHaveBeenCalledWith('near', { kind: 'attestation-failed' });
+    // The detail tells the service a release the catalog doesn't pin from any other failed check.
+    expect(service.noteFailure).toHaveBeenCalledWith('near', { kind: 'attestation-failed', detail: 'scripted hardware check failure' });
+  });
+
+  describe('an adapter replaced while it was checking', () => {
+    /** The first adapter's check swaps in `next`, as a new catalog would. */
+    function replacing(next: ConfidentialAdapter | null) {
+      const old = spied('near');
+      const adapters: Record<string, ConfidentialAdapter> = { near: old, prem: spied('prem') };
+      const check = old.verifyAttestation.getMockImplementation()!;
+      old.verifyAttestation.mockImplementation(async (model, attempt) => {
+        if (next) adapters.near = next;
+        else delete adapters.near;
+        return check(model, attempt);
+      });
+      return { old, ...setup(adapters, ['near', 'prem']) };
+    }
+
+    it('checks and sends on the new one', async () => {
+      const next = spied('near');
+      const { old, sender } = replacing(next);
+      expect(await sender.send('qwen', body, signal(), ctx())).toMatchObject({ ok: true, providerId: 'near' });
+      expect(old.chat).not.toHaveBeenCalled();
+      expect(next.verifyAttestation).toHaveBeenCalledTimes(1);
+      expect(next.chat).toHaveBeenCalledTimes(1);
+    });
+
+    it('moves on when the new one fails, or there is none', async () => {
+      const failing = replacing(spied('near', { attestation: 'fail' }));
+      expect(await failing.sender.send('qwen', body, signal(), ctx())).toMatchObject({ ok: true, providerId: 'prem' });
+      expect(failing.old.chat).not.toHaveBeenCalled();
+      const gone = replacing(null);
+      expect(await gone.sender.send('qwen', body, signal(), ctx())).toMatchObject({ ok: true, providerId: 'prem' });
+      expect(gone.old.chat).not.toHaveBeenCalled();
+    });
+
+    it('counts nothing against a provider whose adapter was closed before the chat went out', async () => {
+      const near = spied('near');
+      near.chat.mockResolvedValue({ ok: false, failure: { kind: 'unreachable', detail: 'closed' } });
+      const { sender, service } = setup({ near, prem: spied('prem') }, ['near', 'prem']);
+      expect(await sender.send('qwen', body, signal(), ctx())).toMatchObject({ ok: true, providerId: 'prem' });
+      expect(service.noteFailure).not.toHaveBeenCalled();
+    });
   });
 
   it('moves on as unreachable when the hardware check can’t run', async () => {
@@ -209,6 +252,92 @@ describe('createPoolSender', () => {
     const { sender, service } = setup({ near, prem: spied('prem') }, ['near', 'prem']);
     expect(await sender.send('qwen', body, signal(), ctx())).toMatchObject({ ok: true, providerId: 'prem', moved: 'unreachable' });
     expect(service.noteFailure).toHaveBeenCalledWith('near', { kind: 'unreachable' });
+  });
+
+  describe('a level found below the catalog’s', () => {
+    const atFloor = (floor: TrustLevel, ids: string[]): PoolRanking => ({ ...ranking(ids), floor });
+
+    it('moves on from a session check that finds the provider below the floor, without counting a failure', async () => {
+      const privatemode = spied('privatemode', { level: 'B' });
+      const near = spied('near');
+      const { sender, service, setRanking } = setup({ privatemode, near }, []);
+      setRanking(atFloor('A', ['privatemode', 'near']));
+      const result = await sender.send('qwen', body, signal(), ctx({ privateProject: true }));
+      expect(result).toMatchObject({ ok: true, providerId: 'near', moved: 'below-level' });
+      expect(service.noteLevel).toHaveBeenCalledWith('privatemode', 'B', 'unreviewed-release');
+      expect(service.noteFailure).not.toHaveBeenCalled();
+      expect(privatemode.chat).not.toHaveBeenCalled();
+    });
+
+    it('says the pool failed for level when every provider was below the floor', async () => {
+      const privatemode = spied('privatemode', { level: 'B' });
+      const { sender, setRanking } = setup({ privatemode }, []);
+      setRanking(atFloor('A', ['privatemode']));
+      expect(await sender.send('qwen', body, signal(), ctx({ privateProject: true }))).toEqual({
+        ok: false,
+        outcome: { kind: 'unreachable', detail: 'below-level' },
+      });
+    });
+
+    it('serves at a level that meets the floor, and records it', async () => {
+      const privatemode = spied('privatemode', { level: 'B' });
+      const { sender, service, setRanking } = setup({ privatemode }, []);
+      setRanking(atFloor('B', ['privatemode']));
+      expect(await sender.send('qwen', body, signal(), ctx())).toMatchObject({ ok: true, providerId: 'privatemode' });
+      expect(service.noteLevel).toHaveBeenCalledWith('privatemode', 'B', 'unreviewed-release');
+      expect(privatemode.chat).toHaveBeenCalledWith(expect.any(String), expect.any(AbortSignal), { minLevel: 'B' });
+    });
+
+    it('records a pass at the catalog level, so an earlier cap clears', async () => {
+      const near = spied('near');
+      const { sender, service } = setup({ near }, ['near']);
+      await sender.send('qwen', body, signal(), ctx());
+      expect(service.noteLevel).toHaveBeenCalledWith('near', null, null);
+    });
+
+    it('records a level the adapter found mid-session when it still meets the floor', async () => {
+      const privatemode = spied('privatemode');
+      const { sender, service, setRanking } = setup({ privatemode }, []);
+      setRanking(atFloor('B', ['privatemode']));
+      await sender.send('qwen', body, signal(), ctx());
+      expect(service.noteLevel).toHaveBeenLastCalledWith('privatemode', null, null);
+      privatemode.chat.mockResolvedValueOnce({ ok: true, response: Response.json({ choices: [] }), level: 'B', levelReason: 'unreviewed-release' });
+      expect(await sender.send('qwen', body, signal(), ctx())).toMatchObject({ ok: true, providerId: 'privatemode' });
+      expect(service.noteLevel).toHaveBeenLastCalledWith('privatemode', 'B', 'unreviewed-release');
+    });
+
+    it('checks again on the next turn after a session check found the provider below the floor', async () => {
+      const privatemode = spied('privatemode', { level: 'B' });
+      const near = spied('near');
+      const { sender, setRanking } = setup({ privatemode, near }, []);
+      setRanking(atFloor('A', ['privatemode', 'near']));
+      await sender.send('qwen', body, signal(), ctx({ privateProject: true }));
+      // Privatemode is back at A: the session's earlier B pass must not keep it out.
+      privatemode.verifyAttestation.mockResolvedValue({ ok: true });
+      privatemode.chat.mockResolvedValue({ ok: true, response: Response.json({ choices: [] }) });
+      setRanking(atFloor('A', ['privatemode']));
+      expect(await sender.send('qwen', body, signal(), ctx({ privateProject: true }))).toMatchObject({ ok: true, providerId: 'privatemode' });
+      expect(privatemode.verifyAttestation).toHaveBeenCalledTimes(2);
+    });
+
+    it('moves on when the adapter re-attests mid-session below the floor, and checks again next time', async () => {
+      const below: AdapterFailure = { kind: 'attestation-failed', detail: 'below-level', level: 'B', levelReason: 'unreviewed-release' };
+      const privatemode = spied('privatemode', { chatResults: ['ok', below] });
+      const near = spied('near');
+      const { sender, service, setRanking } = setup({ privatemode, near }, []);
+      setRanking(atFloor('A', ['privatemode', 'near']));
+      expect(await sender.send('qwen', body, signal(), ctx({ privateProject: true }))).toMatchObject({ ok: true, providerId: 'privatemode' });
+      expect(privatemode.chat).toHaveBeenLastCalledWith(expect.any(String), expect.any(AbortSignal), { minLevel: 'A' });
+      const second = await sender.send('qwen', body, signal(), ctx({ privateProject: true }));
+      expect(second).toMatchObject({ ok: true, providerId: 'near', moved: 'below-level' });
+      expect(service.noteLevel).toHaveBeenCalledWith('privatemode', 'B', 'unreviewed-release');
+      expect(service.noteFailure).not.toHaveBeenCalled();
+      expect(privatemode.verifyAttestation).toHaveBeenCalledTimes(1);
+      // The session's pass for Privatemode went with the refusal, so its next use checks again.
+      setRanking(atFloor('A', ['privatemode']));
+      await sender.send('qwen', body, signal(), ctx({ privateProject: true }));
+      expect(privatemode.verifyAttestation).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('a client abort doesn’t count against the provider', async () => {
@@ -235,7 +364,7 @@ describe('createPoolSender', () => {
     const hung = <T,>(ignoresSignal = false) =>
       (...args: unknown[]): Promise<T> =>
         new Promise<T>((_resolve, reject) => {
-          const s = args.at(-1) as AbortSignal;
+          const s = args[1] as AbortSignal;
           if (!ignoresSignal) s.addEventListener('abort', () => reject(new Error('aborted')));
         });
 

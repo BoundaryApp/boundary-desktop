@@ -2,10 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copyOwnerPassword, LOGIN_LINK_TIMEOUT_MS, readOwnerLogin, twentyLoginLink, twentyPort } from '../twentySignIn';
+import { copyOwnerPassword, LOGIN_LINK_TIMEOUT_MS, readOwnerLogin, twentyLoginLink } from '../twentySignIn';
 import { stackFilesAt } from '../../stackHost/activeStack';
 import { fakeSecretClipboard } from './secretClipboardFake';
-import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import { signedInLocalSettings, writeTwentyWorkspace, twentyWorkspacesDir } from './twentyStoreFixtures';
 
 import { localStackEndpoints } from '../../stackHost/localStackHost';
@@ -37,17 +36,6 @@ beforeEach(() => {
 afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
   vi.useRealTimers();
-});
-
-describe('twentyPort', () => {
-  it('reads TWENTY_PORT from the stack .env', async () => {
-    expect(await twentyPort(createFakeStackFiles({ 'stack:.env': 'TWENTY_PORT=3456\n' }))).toBe(3456);
-  });
-
-  it('falls back to 3000 when the port is missing or invalid', async () => {
-    expect(await twentyPort(createFakeStackFiles())).toBe(3000);
-    expect(await twentyPort(createFakeStackFiles({ 'stack:.env': 'TWENTY_PORT=70000\n' }))).toBe(3000);
-  });
 });
 
 describe('readOwnerLogin', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  crossingLineText,
+  crossingGroups,
+  crossingSummaryText,
   crossingsOf,
   crossingsZone,
   turnCrossings,
@@ -17,7 +18,7 @@ describe('turnCrossings', () => {
       { name: 'mcp__boundary__clipboard_read' },
     ];
     expect(turnCrossings(calls)).toEqual([]);
-    expect(crossingLineText(turnCrossings(calls))).toBeNull();
+    expect(crossingSummaryText(turnCrossings(calls))).toBeNull();
     expect(crossingsZone([])).toBeNull();
   });
 
@@ -34,28 +35,56 @@ describe('turnCrossings', () => {
       { kind: 'web-search', zone: 'outside', count: 2, hosts: [] },
       { kind: 'page-read', zone: 'outside', count: 3, hosts: ['example.com', 'news.example.org'] },
     ]);
-    expect(crossingLineText(crossings)).toBe(
-      'Left the boundary: 2 web searches, 3 page reads (example.com, news.example.org)'
+    expect(crossingSummaryText(crossings)).toBe(
+      'Left the boundary: 3 page reads (example.com and 1 more), 2 web searches'
     );
   });
 
-  it('names an unknown tool and says its destination is unknown', () => {
+  it('names a lone unknown tool and groups MCP tools by server', () => {
     const crossings = turnCrossings([
       { name: 'notes_sync', args: { text: SECRET } },
       { name: 'mcp__crm__lookup', args: { name: SECRET } },
       { name: 'mcp__crm__lookup', args: { name: 'x' } },
     ]);
-    expect(crossingLineText(crossings)).toBe(
-      'Left the boundary: 1 notes_sync call (destination unknown), 2 crm: lookup calls (destination unknown)'
-    );
+    expect(crossingSummaryText(crossings)).toBe('Left the boundary: 2 crm calls, 1 notes_sync call');
   });
 
-  it('shows three hosts and counts the rest', () => {
+  it('keeps a busy turn to two groups and counts the calls in the rest', () => {
+    const calls: TurnToolCall[] = [
+      { name: 'tool_describe' },
+      { name: 'tool_describe' },
+      { name: 'tool_search' },
+      ...Array.from({ length: 8 }, () => ({ name: 'mcp__budget_my_finances__get_transactions' })),
+      { name: 'tool_call' },
+      ...Array.from({ length: 3 }, () => ({ name: 'mcp__budget_my_finances__batch_update_transactions' })),
+      ...Array.from({ length: 2 }, () => ({ name: 'mcp__budget_my_finances__get_accounts' })),
+      { name: 'terminal', args: { command: 'ls' } },
+    ];
+    const crossings = turnCrossings(calls);
+    expect(crossingSummaryText(crossings)).toBe('Left the boundary: 13 budget_my_finances calls, 4 tool calls and 1 more');
+    const groups = crossingGroups(crossings);
+    expect(groups.map((group) => [group.label, group.count, group.unknown])).toEqual([
+      ['budget_my_finances', 13, true],
+      ['Tool calls', 4, true],
+      ['Commands', 1, false],
+    ]);
+    expect(groups[0].tools).toEqual([
+      { name: 'get_transactions', count: 8 },
+      { name: 'batch_update_transactions', count: 3 },
+      { name: 'get_accounts', count: 2 },
+    ]);
+    expect(groups[1].tools).toEqual([
+      { name: 'tool_describe', count: 2 },
+      { name: 'tool_search', count: 1 },
+      { name: 'tool_call', count: 1 },
+    ]);
+  });
+
+  it('names the first host on the line and keeps every host for the details', () => {
     const hosts = ['a.example', 'b.example', 'c.example', 'd.example', 'e.example'];
     const crossings = turnCrossings(hosts.map((host) => ({ name: 'mcp__searxng__web_url_read', args: { url: `https://${host}/` } })));
-    expect(crossingLineText(crossings)).toBe(
-      'Left the boundary: 5 page reads (a.example, b.example, c.example and 2 more)'
-    );
+    expect(crossingSummaryText(crossings)).toBe('Left the boundary: 5 page reads (a.example and 4 more)');
+    expect(crossingGroups(crossings)[0].hosts).toEqual(hosts);
   });
 
   it('never carries a tool argument other than the URL host', () => {
@@ -69,8 +98,8 @@ describe('turnCrossings', () => {
       { name: 'unknown_tool', args: { body: SECRET, url: 'https://hidden.example/' } },
     ];
     const crossings = turnCrossings(calls);
-    const stored = JSON.stringify(crossings);
-    const line = crossingLineText(crossings) ?? '';
+    const stored = JSON.stringify([crossings, crossingGroups(crossings)]);
+    const line = crossingSummaryText(crossings) ?? '';
     for (const text of [stored, line]) {
       expect(text).not.toContain('Dana');
       expect(text).not.toContain('surprise');

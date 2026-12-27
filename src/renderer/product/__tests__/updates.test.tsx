@@ -80,6 +80,14 @@ const Rail: React.FC = () => (useUpdates()?.version ? <UpdateRailButton /> : nul
 describe('updates', () => {
   beforeEach(() => {
     openUpdates.mockClear();
+    // Stubs stay on the shared fake; without this, a stack upgrade one test stubs shows in the next.
+    stubElectronAPI({
+      assistantStack: {
+        getUpgradeResult: () => new Promise<never>(() => undefined),
+        dismissUpgradeResult: () => new Promise<never>(() => undefined),
+        onReady: () => (): void => undefined,
+      },
+    });
   });
   afterEach(() => {
     // Unmount while fake timers are installed; RTL's own cleanup runs after this hook.
@@ -103,6 +111,42 @@ describe('updates', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Restart to update' }));
     });
     expect(api.restart).toHaveBeenCalledWith({ force: false });
+  });
+
+  it('shows a rejected action on the card instead of dropping it, and clears it on the next try', async () => {
+    const { api } = mockApi(base);
+    api.download.mockRejectedValueOnce(
+      new Error("Error invoking remote method 'updates:download': Error: The feed didn’t answer.")
+    );
+    await mount(card);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    });
+    expect(screen.getByRole('alert').textContent).toBe('Couldn’t start the download. The feed didn’t answer.');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('shows a rejected Restart to update on the card', async () => {
+    const { api } = mockApi({ ...base, phase: 'ready' });
+    api.restart.mockRejectedValueOnce(new Error('Squirrel refused'));
+    await mount(card);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Restart to update' }));
+    });
+    expect(screen.getByRole('alert').textContent).toBe('Couldn’t restart. Squirrel refused');
+  });
+
+  it('shows a rejected action on the Updates page', async () => {
+    const { api } = mockApi({ ...base, blocked: 'not-in-applications', showCard: false });
+    api.moveToApplications.mockRejectedValueOnce(new Error('Error invoking remote method \'updates:move-to-applications\': Error: Permission denied'));
+    await mount(<UpdatesPanel />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Move to Applications' }));
+    });
+    expect(screen.getByRole('alert').textContent).toBe('Couldn’t move Boundary to Applications. Permission denied');
   });
 
   it('fills the bar and the ring with the download, then loops while Squirrel checks', async () => {

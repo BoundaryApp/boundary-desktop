@@ -1,3 +1,4 @@
+import '../../../__tests__/asMac';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';

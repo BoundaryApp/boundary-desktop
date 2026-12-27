@@ -6,6 +6,11 @@ import type { HermesProjectRecord } from '../../../../../shared/types/hermesProj
 const h = vi.hoisted(() => ({
   persistDebugLog: vi.fn(),
   gatewayList: vi.fn(),
+  host: {
+    running: vi.fn(),
+    giveUp: vi.fn(),
+    dismiss: vi.fn(),
+  },
   remote: false,
   capabilities: {
     hostFolders: true,
@@ -41,6 +46,11 @@ vi.mock('../../resolveAssistantRoot', async (importOriginal) => {
     },
   };
 });
+
+vi.mock('../hermesProjects', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../hermesProjects')>()),
+  getProjectCreateRuns: () => h.host,
+}));
 
 import { registerProjectHandlers } from '../hermesProjectsIpc';
 import {
@@ -122,5 +132,44 @@ describe('hermes-projects:list on this computer', () => {
     expect(result.success).toBe(true);
     expect(result.projects.map((p) => p.id)).toEqual([garden.id]);
     expect(result.activeId).toBe(garden.id);
+  });
+});
+
+describe('the folder create channels', () => {
+  const running = {
+    runId: 'key-1',
+    name: 'notes',
+    hostPath: '/Users/me/notes',
+    coding: false,
+    event: { runId: 'key-1', steps: [{ id: 'mount', status: 'running' as const }] },
+  };
+
+  beforeEach(() => {
+    h.host.running.mockReset();
+    h.host.giveUp.mockReset();
+    h.host.dismiss.mockReset();
+  });
+
+  it('answers create-running from the host', async () => {
+    h.host.running.mockReturnValue(running);
+    expect(await registered('hermes-projects:create-running')({})).toEqual({ success: true, running });
+
+    h.host.running.mockReturnValue(null);
+    expect(await registered('hermes-projects:create-running')({})).toEqual({ success: true, running: null });
+  });
+
+  it('gives up by progress key, and says so when the host cannot', async () => {
+    h.host.giveUp.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+    expect(await registered('hermes-projects:create-give-up')({}, { runId: 'key-1' })).toEqual({ success: true });
+    expect(h.host.giveUp).toHaveBeenCalledWith('key-1');
+    expect(await registered('hermes-projects:create-give-up')({}, { runId: 'key-1' })).toMatchObject({
+      success: false,
+    });
+  });
+
+  it('dismisses by progress key', async () => {
+    expect(await registered('hermes-projects:create-dismiss')({}, { runId: 'key-1' })).toEqual({ success: true });
+    expect(h.host.dismiss).toHaveBeenCalledWith('key-1');
   });
 });

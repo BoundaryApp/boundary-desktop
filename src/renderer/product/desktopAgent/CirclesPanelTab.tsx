@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { generalChannel, type CircleChannel, type CircleSnapshot } from '@boundary/circles/shared';
+import { type CircleChannel, type CircleSnapshot } from '@boundary/circles/shared';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import {
   CircleThread,
@@ -8,7 +8,6 @@ import {
   CirclesProblem,
   circleRowUnread,
   circleChannel,
-  directPeer,
   directSlot,
   rememberChannel,
   useCirclesOpen,
@@ -17,8 +16,8 @@ import {
   useCircleViewing,
   useCirclesState,
   useDirectChat,
-  useDirectConversations,
   useDirectUnread,
+  useOpenSlot,
 } from '../circles';
 import { openSettings } from '../settingsNavigation';
 import { dispatchAppCommand } from '../useAppShortcuts';
@@ -35,17 +34,11 @@ const byName = (a: CircleSnapshot, b: CircleSnapshot): number => a.name.localeCo
  * (ADR 0058 §13); the screen's own open Circle stays as it was.
  */
 const PanelCircle: React.FC<{ circle: CircleSnapshot; channels: CircleChannel[] | undefined }> = ({ circle, channels: read }) => {
-  const channels = read?.length ? read : [generalChannel()];
   const slot = circleChannel(useCirclesOpen(), circle.key);
-  const conversations = useDirectConversations(circle.key) ?? [];
-  const asked = directPeer(slot);
-  const member = asked ? circle.members.find((item) => item.identity === asked && !item.isMe) : undefined;
-  const conversation = asked ? conversations.find((item) => item.peer === asked) : undefined;
-  const peer = member || conversation ? asked : null;
-  const channel = channels.find((item) => item.id === slot) ?? channels[0];
+  const { channels, channel, conversations, peer, name, ended, pending, viewing } = useOpenSlot(circle, read, slot);
   const chat = useCircleChat(circle.key, channel.id);
   const direct = useDirectChat(circle.key, peer ?? '');
-  useCircleViewing(circle.key, peer ? directSlot(peer) : channel.id, 'panel');
+  useCircleViewing(circle.key, viewing, 'panel');
 
   return (
     <div className="wb-panel-circle">
@@ -57,7 +50,7 @@ const PanelCircle: React.FC<{ circle: CircleSnapshot; channels: CircleChannel[] 
           size="sm"
           className="wb-agent-panel-picker"
           aria-label="Conversation"
-          value={peer ? directSlot(peer) : channel.id}
+          value={viewing ?? slot}
           onChange={(event) => rememberChannel(circle.key, event.target.value)}
         >
           <optgroup label="Channels">
@@ -79,17 +72,10 @@ const PanelCircle: React.FC<{ circle: CircleSnapshot; channels: CircleChannel[] 
         </NativeSelect>
       </div>
       <div className="wb-agent-panel-thread">
-        {peer ? (
-          <DirectThread
-            key={`${circle.key}/${peer}`}
-            circle={circle}
-            peer={peer}
-            name={conversation?.name || member?.name || ''}
-            ended={conversation?.ended ?? !member}
-            chat={direct}
-          />
+        {pending ? null : peer ? (
+          <DirectThread key={`${circle.key}/${peer}`} circle={circle} peer={peer} name={name} ended={ended} chat={direct} />
         ) : (
-          <CircleThread compact circle={circle} channel={channel} chat={chat} />
+          <CircleThread key={`${circle.key}/${channel.id}`} compact circle={circle} channel={channel} chat={chat} />
         )}
       </div>
     </div>

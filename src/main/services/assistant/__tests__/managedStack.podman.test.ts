@@ -226,7 +226,7 @@ describe.skipIf(!enabled)('managed agent stack on bundled Podman', () => {
   });
 
   it.skipIf(!bitwarden)('gets Bitwarden, and bitwarden-broker and bitwarden-signin run', async () => {
-    const { getAddonInstaller } = await import('../../addons/addonInstaller');
+    const { getAddonInstaller } = await import('../../addons/addonRouter');
     const { runCompose } = await import('../../containerRuntime');
     const { runCli } = await import('../../containerRuntime');
     const installer = getAddonInstaller();

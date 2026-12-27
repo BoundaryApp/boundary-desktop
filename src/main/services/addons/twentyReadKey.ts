@@ -7,6 +7,9 @@
  * the read-write key can't make it. `crm.sh key create --slug <slug> --access read` signs in as
  * the owner instead, with the login on stdin from stack v0.3.20. The key is stored with
  * `addon.sh configure`, which keeps the instance's other settings; the login is never kept.
+ *
+ * From stack v0.3.24 the sign-in reads the workspace's id and own address with its key first, so an
+ * owner who can enter several workspaces on that server gets the right one (CR 0060).
  */
 import type { TwentyReadKeyResult } from '../../../shared/types/addons';
 import { errorText } from '../../../shared/utils/errorText';
@@ -14,6 +17,8 @@ import type { StackFiles } from '../stackHost/types';
 import { setInstanceKey, type StackScripts } from './addonInstances';
 import { createMemberKey, CrmKeyError, ownerLoginTransport, revokeMemberKey, type KeyTarget, type OwnerLogin } from './crmKeys';
 import { listTwentyWorkspaces } from './twentyWorkspaces';
+import { ambiguousWorkspaceText } from './twentyWorkspaceIdentity';
+import { THIS_HOST } from '../../thisHost';
 
 /** The name Twenty shows for the key, under Settings, then APIs & Webhooks. */
 export const readKeyName = (slug: string): string => `Boundary read-only key (crm-${slug})`;
@@ -33,7 +38,7 @@ const refused = (message: string): TwentyReadKeyResult => ({ ok: false, message 
 async function refusal(files: StackFiles, slug: string): Promise<string | null> {
   const workspace = (await listTwentyWorkspaces(files)).find((w) => w.slug === slug);
   if (!workspace) return `crm-${slug} isn’t connected any more.`;
-  if (workspace.local) return `crm-${slug} is this Mac’s Twenty.`;
+  if (workspace.local) return `crm-${slug} is ${THIS_HOST}’s Twenty.`;
   if (workspace.hasReadKey) return `crm-${slug} already has a read-only key.`;
   if (!workspace.hasWriteKey) return `crm-${slug} has no read-write key.`;
   return null;
@@ -60,6 +65,7 @@ export async function makeTwentyReadKey(deps: TwentyReadKeyDeps, slug: string, o
   try {
     key = await createMemberKey(deps.stack, { ...target, name: readKeyName(slug), access: 'read' });
   } catch (error) {
+    if (error instanceof CrmKeyError && error.reason === 'ambiguous_workspace') return refused(ambiguousWorkspaceText(slug));
     if (error instanceof CrmKeyError) return refused(error.message);
     throw error;
   }

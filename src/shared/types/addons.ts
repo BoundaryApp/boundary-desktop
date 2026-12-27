@@ -1,13 +1,14 @@
 import type { AddonFit, AddonHostFacts } from '../addonFit';
 import { APP_NAME } from '../buildIdentity';
+import { isOneOf } from '../utils/isOneOf';
 
 /** Add-ons this build knows. A store or IPC call can carry an id from another build. */
-export const ADDON_IDS = ['twenty', 'actual', 'bitwarden', 'email', 'vikunja', 'n8n', 'lightrag'] as const;
+export const ADDON_IDS = ['twenty', 'actual', 'bitwarden', 'email', 'vikunja', 'n8n', 'lightrag', 'email-alias'] as const;
 
 export type AddonId = (typeof ADDON_IDS)[number];
 
 export function isAddonId(value: unknown): value is AddonId {
-  return typeof value === 'string' && (ADDON_IDS as readonly string[]).includes(value);
+  return isOneOf(ADDON_IDS, value);
 }
 
 export interface AddonCatalogEntry {
@@ -98,6 +99,7 @@ export function installStepIds(id: AddonId, input: { remote?: boolean } = {}): A
     case 'vikunja':
     case 'n8n':
     case 'lightrag':
+    case 'email-alias':
       // Through `addon.sh enable`: nothing to download and nothing to connect.
       return ['check', 'start', 'setup'];
   }
@@ -145,6 +147,7 @@ export function removalStepIds(id: AddonId, input: RemovalStepsInput): AddonStep
     case 'vikunja':
     case 'n8n':
     case 'lightrag':
+    case 'email-alias':
       // `disable`, then `remove <id> --delete-data`.
       return ['stop', 'delete-data'];
   }
@@ -155,7 +158,8 @@ export interface AddonInstallSnapshot {
   id: AddonId;
   kind: 'install' | 'remove';
   steps: AddonStep[];
-  error?: { step: AddonStepId; message: string; logTail: string[] };
+  /** `retry: false`: Try again can't redo the run, and the message says where to go instead. */
+  error?: { step: AddonStepId; message: string; logTail: string[]; retry?: false };
   /** The user asked to cancel and the run is stopping. */
   cancelling?: boolean;
   /**
@@ -280,6 +284,7 @@ export type VikunjaConnectError =
   | 'login_refused'
   | 'no_mcp'
   | 'server_unreachable'
+  | 'certificate_untrusted'
   | 'timeout'
   | 'ro_can_write'
   | 'rw_cant_write'
@@ -291,6 +296,58 @@ export type VikunjaConnectError =
  * stored it (step `register` or `reload`) and no undo removed it. Agents see it after a restart.
  */
 export type VikunjaConnectResult = { ok: true } | { ok: false; reason: VikunjaConnectError; message: string; saved: boolean };
+
+/** The alias services the stack's `email-alias` add-on connects (its `service` setting). */
+export type AliasServiceId = 'simplelogin' | 'addy';
+
+/** A connected email alias account, without its API key. */
+export interface AliasAccount {
+  /** The agent sees it as `alias-<slug>`. */
+  slug: string;
+  service: AliasServiceId;
+  /** The service's host for display; '' when the stored address doesn't parse. */
+  host: string;
+  /** The domain new aliases use; '' when the service picks. */
+  domain: string;
+}
+
+/** An alias the stack made on an account, from `alias.sh list`. */
+export interface EmailAlias {
+  id: string;
+  address: string;
+  /** The site's host. */
+  origin: string;
+  /** `YYYY-MM-DD`. */
+  created: string;
+  enabled: boolean;
+}
+
+/** What the renderer sends to connect an alias account. The key goes to `addon.sh`'s stdin only. */
+export interface AliasConnectInput {
+  slug: string;
+  service: AliasServiceId;
+  url: string;
+  apiKey: string;
+  domain: string;
+  /** Replace an account of the same name (`addon.sh connect --force`). */
+  replace: boolean;
+}
+
+/** The connect errors (`alias.sh connect`, `addon.sh`), or `failed` for anything else. */
+export type AliasConnectError =
+  | 'bad_input'
+  | 'login_refused'
+  | 'server_unreachable'
+  | 'timeout'
+  | 'service_error'
+  | 'exists'
+  | 'failed';
+
+/** `saved`: the account is stored though the connect failed, as when Hermes didn't reload. */
+export type AliasConnectResult = { ok: true } | { ok: false; reason: AliasConnectError; message: string; saved: boolean };
+
+/** What a person can do to one alias from its row. */
+export type AliasAction = 'enable' | 'disable' | 'delete';
 
 /** What the agent may do in a Twenty workspace: look things up (`read`) or make changes (`write`). */
 export type TwentyAccess = 'read' | 'write';
@@ -315,7 +372,7 @@ export type TwentyConnectResult =
   | { ok: true; checks: string[] }
   | {
       ok: false;
-      reason: 'no-answer' | 'rejected' | 'exists' | 'no-catalog' | 'invalid' | 'failed';
+      reason: 'no-answer' | 'certificate' | 'rejected' | 'exists' | 'no-catalog' | 'invalid' | 'failed';
       key?: 'RW' | 'RO';
       status?: number;
       message: string;

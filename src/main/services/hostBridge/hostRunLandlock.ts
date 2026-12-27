@@ -1,5 +1,6 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
+import { isPathUnder, samePath } from '../hostPaths';
 import type { PredictedWrite } from './hostRunPredict';
 
 /**
@@ -92,11 +93,11 @@ export const TREE_WRITE: LandlockRight[] = [
 const DEV_WRITABLE = ['/dev/null', '/dev/zero'];
 
 function within(p: string, root: string): boolean {
-  return p === root || p.startsWith(root === '/' ? '/' : `${root}/`);
+  return isPathUnder(p, root);
 }
 
 function strictlyAbove(dir: string, p: string): boolean {
-  return p !== dir && within(p, dir);
+  return !samePath(p, dir) && within(p, dir);
 }
 
 /** Real paths of those that exist, with the given ones kept as well so a link can't stand in for them. */

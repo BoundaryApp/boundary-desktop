@@ -157,17 +157,34 @@ describe('media access', () => {
     expect(handlers.has('media:get-access')).toBe(true);
   });
 
-  it('opens the privacy pane for each device and refuses others', async () => {
-    registerMediaHandlers();
+  /** The privacy settings handler as registered on that system. */
+  function openOn(platform: NodeJS.Platform) {
+    vi.mocked(shell.openExternal).mockClear();
+    registerMediaHandlers(platform);
     const handlers = new Map(vi.mocked(ipcMain.handle).mock.calls.map(([channel, fn]) => [channel, fn]));
     const open = handlers.get('media:open-privacy-settings')!;
-    await open({} as never, 'microphone');
-    await open({} as never, 'camera');
-    expect(vi.mocked(shell.openExternal).mock.calls).toEqual([
-      ['x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'],
-      ['x-apple.systempreferences:com.apple.preference.security?Privacy_Camera'],
-    ]);
-    await expect(async () => open({} as never, 'screen')).rejects.toThrow('Unknown media device.');
+    return async (device: string) => open({} as never, device);
+  }
+
+  it.each([
+    [
+      'darwin',
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
+    ],
+    ['win32', 'ms-settings:privacy-microphone', 'ms-settings:privacy-webcam'],
+  ] as const)('opens the privacy pane for each device on %s and refuses others', async (platform, microphone, camera) => {
+    const open = openOn(platform);
+    await open('microphone');
+    await open('camera');
+    expect(vi.mocked(shell.openExternal).mock.calls).toEqual([[microphone], [camera]]);
+    await expect(open('screen')).rejects.toThrow('Unknown media device.');
     expect(shell.openExternal).toHaveBeenCalledTimes(2);
+  });
+
+  it('opens nothing on Linux, which has no address for it', async () => {
+    const open = openOn('linux');
+    await expect(open('microphone')).rejects.toThrow('no privacy settings address');
+    expect(shell.openExternal).not.toHaveBeenCalled();
   });
 });

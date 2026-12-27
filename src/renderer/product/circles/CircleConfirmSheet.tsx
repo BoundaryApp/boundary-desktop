@@ -2,6 +2,8 @@ import React from 'react';
 import type { CircleMemberView, CircleSnapshot } from '@boundary/circles/shared';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { useAction } from './useCircles';
+import { THIS_HOST } from '../thisHost';
+import { APP_NAME } from '../../../shared/buildIdentity';
 
 /** Leaving, deleting and removing someone each ask first, from the Circle tab and the Circles screen. */
 
@@ -31,7 +33,7 @@ function confirmCopy(pending: CircleConfirm | null, circle: CircleSnapshot, busy
     return {
       title: `Leave ${circle.name}?`,
       label: busy ? 'Leaving…' : 'Leave',
-      help: 'Its chats leave this Mac with it, and your direct messages in this Circle are deleted from this Mac. Your messages stay in the Circle, and you’d need a new invite to come back. If no admin is online, the leave finishes the next time one is, while Boundary is open on this Mac.',
+      help: `Its chats leave ${THIS_HOST} with it, and your direct messages in this Circle are deleted from ${THIS_HOST}. Your messages stay in the Circle, and you’d need a new invite to come back. If no admin is online, the leave finishes the next time one is, while ${APP_NAME} is open on ${THIS_HOST}.`,
     };
   }
   return {
@@ -52,6 +54,11 @@ export function CircleConfirmSheet({
 }) {
   const confirm = useAction();
   const copy = confirmCopy(pending, circle, confirm.busy);
+  // The component stays mounted while closed, so the error would show on the next open.
+  const close = () => {
+    confirm.setError(null);
+    onClose();
+  };
   const run = async () => {
     if (!pending) return;
     const result = await confirm.run(() => {
@@ -64,10 +71,7 @@ export function CircleConfirmSheet({
   return (
     <Sheet
       open={pending !== null}
-      onClose={() => {
-        confirm.setError(null);
-        onClose();
-      }}
+      onClose={close}
       busy={confirm.busy}
       titleId={`circle-confirm-${circle.key}`}
       title={copy.title}
@@ -75,7 +79,7 @@ export function CircleConfirmSheet({
       actions={
         <SheetConfirmActions
           busy={confirm.busy}
-          onCancel={onClose}
+          onCancel={close}
           tone="danger"
           confirmLabel={copy.label}
           onConfirm={() => void run()}

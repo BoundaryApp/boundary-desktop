@@ -2,8 +2,8 @@ import { app } from 'electron';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import { INSTANCE_NAME, SENTRY_DSN } from '../../shared/buildIdentity';
-import { isCallLive } from '../callQuit';
 import { persistDebugLog } from '../persistDebugLog';
+import { relaunchApp, restartRefusal } from '../restartToApply';
 import { broadcast } from '../services/windows';
 import { registerCrashReportsHandlers } from './ipc';
 import { createCrashReportsSetting, type CrashReportsSetting, type CrashReportsStore } from './setting';
@@ -33,18 +33,8 @@ export function registerCrashReports(): void {
     setting,
     available: SENTRY_DSN !== '',
     active: crashReportsActive,
-    // Same rules as the feature-flags tab: a relaunch armed before a quit the call dialog cancels
-    // would fire on the next quit, and under `bun run dev` it would lose the dev server.
-    restartRefusal: () =>
-      !app.isPackaged
-        ? 'Development build: quit and run bun run dev again.'
-        : isCallLive()
-          ? 'End the call first, then restart.'
-          : null,
-    relaunch: () => {
-      app.relaunch();
-      app.quit();
-    },
+    restartRefusal,
+    relaunch: relaunchApp,
     changed: () => broadcast('crash-reports:changed'),
   });
 }

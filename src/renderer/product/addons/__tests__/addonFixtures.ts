@@ -9,6 +9,8 @@ import type {
   AddonListing,
   AddonStep,
   AddonStepId,
+  AliasAccount,
+  EmailAlias,
   TwentyWorkspace,
   VikunjaStoreView,
 } from '../../../../shared/types/addons';
@@ -206,6 +208,31 @@ export function lightragListing(installed = false): AddonListing {
   return { entry: lightrag, installed, canRemoveData: true, leftover: false, stopped: false, fit: assessAddonFit(lightrag, roomy), facts: roomy };
 }
 
+/** The catalog's Email aliases entry as main sends it (addonCatalog.ts). */
+const emailAlias: AddonCatalogEntry = {
+  id: 'email-alias',
+  name: 'Email aliases',
+  summary: 'A separate email address for a site the Assistant signs you up to, when you ask for one.',
+  version: '1.0.0',
+  profile: 'email-alias',
+  flags: ['EMAIL_ALIAS_ENABLED'],
+  services: ['alias-mcp'],
+  reserveMiB: 64,
+  limitMiB: 256,
+  downloadBytes: 100_000_000,
+  port: null,
+  restartsHermes: false,
+  account: null,
+};
+
+/** Email aliases' listing; `installed` means `EMAIL_ALIAS_ENABLED` is 1, `dataLeft` that accounts are stored while it's off. */
+export function emailAliasListing(installed = false, dataLeft = false): AddonListing {
+  return { entry: emailAlias, installed, canRemoveData: true, leftover: false, stopped: false, dataLeft, fit: assessAddonFit(emailAlias, roomy), facts: roomy };
+}
+
+export const aliasAccount: AliasAccount = { slug: 'home', service: 'simplelogin', host: 'app.simplelogin.io', domain: '' };
+export const siteAlias: EmailAlias = { id: '7', address: 'k3x9@alias.example', origin: 'shop.example.com', created: '2026-12-22', enabled: true };
+
 const STEP_IDS: AddonStepId[] = ['check', 'download', 'start', 'answer', 'setup', 'restart'];
 
 /** A snapshot in the installer's step order; steps before `at` are done. */
@@ -286,6 +313,7 @@ export interface AddonsFake {
     ReturnType<typeof vi.fn>
   >;
   vikunja: Record<'open' | 'account' | 'copyPassword' | 'instances' | 'connect' | 'disconnect', ReturnType<typeof vi.fn>>;
+  alias: Record<'accounts' | 'connect' | 'disconnect' | 'list' | 'change', ReturnType<typeof vi.fn>>;
   pending: ReturnType<typeof vi.fn>;
   applyPending: ReturnType<typeof vi.fn>;
   /** Sends the pending list as main's `addons:pending-changed` would. */
@@ -317,6 +345,8 @@ export function stubAddons(
     bitwarden?: BitwardenOverview;
     email?: EmailOverview;
     vikunjaStores?: VikunjaStoreView[];
+    aliasAccounts?: AliasAccount[];
+    aliases?: EmailAlias[];
     /** The agent entry name pattern the stack's manifest gives list stores. */
     vikunjaEntryName?: string;
   } = {}
@@ -408,6 +438,13 @@ export function stubAddons(
       entryName: vi.fn(async () => options.vikunjaEntryName ?? 'todos-{slug}'),
       connect: vi.fn(async () => ({ success: true, result: { ok: true } })),
       disconnect: vi.fn(ok),
+    },
+    alias: {
+      accounts: vi.fn(async () => options.aliasAccounts ?? []),
+      connect: vi.fn(async () => ({ success: true, result: { ok: true } })),
+      disconnect: vi.fn(ok),
+      list: vi.fn(async () => ({ success: true, aliases: options.aliases ?? [] })),
+      change: vi.fn(ok),
     },
     snapshot: vi.fn(async () => options.current ?? null),
     install: vi.fn(ok),

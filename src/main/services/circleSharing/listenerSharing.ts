@@ -25,6 +25,9 @@ import {
   type StackScripts,
 } from '../addons/addonInstances';
 import { instanceUpstream } from './instanceUpstream';
+import { hostNoun } from '../../../shared/hostRunLabel';
+
+const THIS_HOST = hostNoun(process.platform === 'darwin');
 
 export interface ListenerSharingDeps {
   /** The add-on's short id, such as `actual`. */
@@ -68,13 +71,13 @@ export interface ListenerSharing {
 
 export function createListenerSharing(deps: ListenerSharingDeps): ListenerSharing {
   const ADDON = deps.addon;
-  const NOT_CONNECTED_TEXT = `That ${deps.noun} isn’t connected on this Mac any more.`;
+  const NOT_CONNECTED_TEXT = `That ${deps.noun} isn’t connected on ${THIS_HOST} any more.`;
   const NO_WRITE_TEXT = `This ${deps.noun} can’t be shared with changes allowed. Update the agent stack and try again.`;
   const ADDON_OFF_TEXT = `Turn ${deps.title} on before you share a ${deps.noun}.`;
   const UNREACHABLE_TEXT = `${deps.title}’s sharing listeners can’t be reached. Restart the agent stack and try again.`;
   const requireStack = async (): Promise<StackScripts> => {
     const stack = await deps.stack();
-    if (!stack) throw new Error('No agent stack is set up on this Mac.');
+    if (!stack) throw new Error(`No agent stack is set up on ${THIS_HOST}.`);
     return stack;
   };
 

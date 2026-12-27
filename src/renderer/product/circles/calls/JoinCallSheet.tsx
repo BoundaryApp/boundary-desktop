@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { MediaAccessStatus, MediaDevice } from '../../../../shared/types/media';
+import { APP_NAME } from '../../../../shared/buildIdentity';
 import { Sheet } from '../../../components/ui/sheet';
 import { watchLevel } from './audioLevel';
 import { openMedia } from './deviceFallback';
@@ -8,21 +9,38 @@ import { DevicePickers } from './DevicePickers';
 import { Button } from '../../../components/ui/button';
 import './calls.css';
 import { Switch } from '../../../components/ui/switch';
+import { PRIVACY_SETTINGS_PATH, SETTINGS_APP } from '../../thisHost';
 
 const blocked = (status: MediaAccessStatus) => status === 'denied' || status === 'restricted';
 
 const stopAll = (stream: MediaStream | null) => stream?.getTracks().forEach((track) => track.stop());
 
-const DeniedLine: React.FC<{ device: MediaDevice }> = ({ device }) => (
-  <div className="wb-join-denied">
-    <p className="wb-sheet-help">
-      Boundary can't use the {device}. Turn it on in System Settings › Privacy & Security.
-    </p>
-    <Button variant="secondary" block type="button" onClick={() => void window.electronAPI.media.openPrivacySettings(device)}>
-      Open System Settings
-    </Button>
-  </div>
-);
+const DeniedLine: React.FC<{ device: MediaDevice }> = ({ device }) => {
+  const [failed, setFailed] = useState(false);
+  const open = async () => {
+    setFailed(false);
+    try {
+      await window.electronAPI.media.openPrivacySettings(device);
+    } catch {
+      setFailed(true);
+    }
+  };
+  return (
+    <div className="wb-join-denied">
+      <p className="wb-sheet-help">
+        {APP_NAME} can't use the {device}. Turn it on in {PRIVACY_SETTINGS_PATH}.
+      </p>
+      <Button variant="secondary" block type="button" onClick={() => void open()}>
+        Open {SETTINGS_APP}
+      </Button>
+      {failed ? (
+        <p className="wb-sheet-error" role="alert">
+          Couldn’t open {SETTINGS_APP}.
+        </p>
+      ) : null}
+    </div>
+  );
+};
 
 const Preview: React.FC<{ stream: MediaStream }> = ({ stream }) => {
   const ref = useRef<HTMLVideoElement>(null);

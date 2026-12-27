@@ -223,6 +223,12 @@ describe('host files', () => {
     });
   });
 
+  it('read the quit state from a file that imports nothing, since quit.ts loads the registry', () => {
+    const root = resolve(__dirname, '../..');
+    expect(readFileSync(join(root, 'src/main/quitState.ts'), 'utf8')).not.toMatch(/^import\b|\bfrom\s*'/m);
+    expect(readFileSync(join(root, 'src/main/host/restart.ts'), 'utf8')).not.toContain("'../quit'");
+  });
+
   it('never import the experiment registries at runtime', () => {
     const root = resolve(__dirname, '../..');
     for (const dir of ['src/main/host', 'src/renderer/host']) {

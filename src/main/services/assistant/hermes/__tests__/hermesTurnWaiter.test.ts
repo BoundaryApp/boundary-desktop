@@ -84,6 +84,25 @@ describe('waitForTurnOutcome', () => {
     await expect(outcome).resolves.toEqual({ outcome: 'refused', code: 'private-refused' });
   });
 
+  // A new chat is named by its stored id (createHermesChat) and sent under its runtime id, so the
+  // gate refuses under the runtime id. Waiting on the stored id alone ran out the timeout.
+  it('resolves refused for a chat waited on by its stored id and refused under its runtime id', async () => {
+    const outcome = waitForTurnOutcome('st', { timeoutMs: 10_000, clock });
+    noteTurnGated({ sessionId: 'rt', errorCode: 'apply-failed' });
+    await expect(outcome).resolves.toEqual({ outcome: 'refused', code: 'apply-failed' });
+  });
+
+  it('counts a refusal under the runtime id that came before a wait on the stored id', async () => {
+    // Past the refusals earlier tests kept, which share this fake clock.
+    await vi.advanceTimersByTimeAsync(1_000);
+    const since = Date.now();
+    noteTurnGated({ sessionId: 'rt', errorCode: 'private-refused' });
+    await expect(waitForTurnOutcome('st', { timeoutMs: 10_000, since, clock })).resolves.toEqual({
+      outcome: 'refused',
+      code: 'private-refused',
+    });
+  });
+
   it('ignores a gate refusal for another chat', async () => {
     const outcome = waitForTurnOutcome('rt', { timeoutMs: 1_000, clock });
     noteTurnGated({ sessionId: 'other', errorCode: 'private-refused' });

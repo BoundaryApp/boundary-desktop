@@ -1,3 +1,4 @@
+import { isOneOf } from './utils/isOneOf';
 /**
  * Who answers Hermes's `searxng_web_search` and `web_url_read` (the stack's
  * HERMES_WEB_SEARCH_MODE, docs/searxng.md "Search modes" in the stack). `private` is SearXNG
@@ -11,7 +12,7 @@ export type WebSearchMode = (typeof WEB_SEARCH_MODES)[number];
 export const DEFAULT_WEB_SEARCH_MODE: WebSearchMode = 'private';
 
 export function isWebSearchMode(value: unknown): value is WebSearchMode {
-  return typeof value === 'string' && (WEB_SEARCH_MODES as readonly string[]).includes(value);
+  return isOneOf(WEB_SEARCH_MODES, value);
 }
 
 export interface WebSearchModeState {

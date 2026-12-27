@@ -381,6 +381,44 @@ describe('hermesProjectsMerge', () => {
   });
 });
 
+describe('the name the user gave a project', () => {
+  const merge = (name: string, id = 'p_notes', kind: HermesProjectRecord['kind'] = 'empty') =>
+    syncProjectsFromGateway({
+      stored: [
+        stored({
+          id: 'b-notes',
+          name: 'Field Notes',
+          slug: 'field-notes',
+          kind,
+          hermesProjectId: 'fs:/opt/projects/field-notes',
+        }),
+      ],
+      previousActiveId: null,
+      dataRoot: DATA_ROOT,
+      now: NOW,
+      gateway: {
+        activeId: null,
+        projects: [{ id, slug: 'field-notes', name, primaryPath: '/opt/projects/field-notes' }],
+      },
+    }).projects[0];
+
+  it('stays when Hermes only has the folder’s name for it', () => {
+    // Listed before it was ever active, and after set_active made its row (projects_library.py).
+    for (const id of ['fs:/opt/projects/field-notes', 'p_notes']) {
+      expect(merge('field-notes', id)).toMatchObject({
+        name: 'Field Notes',
+        hermesProjectId: id,
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      });
+    }
+    expect(merge('field-notes', 'p_notes', 'host-folder').name).toBe('Field Notes');
+  });
+
+  it('gives way to a name set in Hermes', () => {
+    expect(merge('Garden notes')).toMatchObject({ name: 'Garden notes', updatedAt: NOW });
+  });
+});
+
 describe('folder projects at their own path (ADR 0080)', () => {
   const own = (partial: Partial<HermesProjectRecord> = {}) =>
     stored({

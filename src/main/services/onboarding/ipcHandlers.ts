@@ -258,7 +258,10 @@ async function listConfiguredEndpointModels(
 
 async function setAppDefaultHandler(input: SetAppDefaultInput): Promise<SetAppDefaultResult> {
   if (!slotAccepted(input.slot)) return UNKNOWN_SLOT;
-  return switchAppInference({ slot: input.slot }, () => setAppDefault(input.slot));
+  const modelId = typeof input.modelId === 'string' ? input.modelId : undefined;
+  return switchAppInference({ slot: input.slot, ...(modelId?.trim() ? { modelId: modelId.trim() } : {}) }, () =>
+    setAppDefault(input.slot, modelId)
+  );
 }
 
 async function setAppSharedModelHandler(input: SetAppSharedModelInput): Promise<SetAppSharedModelResult> {

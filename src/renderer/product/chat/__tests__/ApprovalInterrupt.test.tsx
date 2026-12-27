@@ -132,6 +132,38 @@ describe('ApprovalInterrupt', () => {
     expect(onRespond).toHaveBeenCalledWith('once');
   });
 
+  it('shows a calendar read with Allow, and keeps this session and Always allow in More', () => {
+    const onRespond = vi.fn();
+    render(
+      <ApprovalInterrupt
+        approval={event({
+          command: "MCP tool 'caldav_get_events' on UNTRUSTED server 'calendar-personal' wants to run",
+          toolName: undefined,
+          choices: ['once', 'session', 'always', 'deny'],
+          mcp: {
+            server: 'calendar-personal',
+            tool: 'caldav_get_events',
+            arguments: { calendar_name: 'Work', start: '2026-10-23', end: '2026-10-24' },
+          },
+        })}
+        queueSize={1}
+        onRespond={onRespond}
+      />
+    );
+
+    expect(screen.getByText('Read events')).toBeTruthy();
+    expect(screen.getByText('Personal › Work')).toBeTruthy();
+    expect(screen.queryByText(/UNTRUSTED/)).toBeNull();
+
+    openMenu(screen.getByRole('button', { name: 'More' }));
+    expect(screen.getByRole('menuitem', { name: /Allow this session/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: /Always allow/ }));
+    expect(screen.getByRole('heading', { name: 'Always allow: Read events?' })).toBeTruthy();
+    expect(screen.queryByText(/caldav_get_events/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    expect(onRespond).toHaveBeenCalledWith('always');
+  });
+
   it('uses the generic card for a calendar call it can’t describe', () => {
     render(
       <ApprovalInterrupt

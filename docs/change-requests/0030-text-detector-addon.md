@@ -1,7 +1,7 @@
 # 0030 · An AI text detector add-on, and a way for Boundary to call it without a chat turn
 
 **Serves:** [writing check spec](../writing-check-ux-study/spec.md), phase 5.
-**Status:** R1–R2 accepted with changes, build started on the stack side (11 Nov 2026) · R3 Later
+**Status:** R1–R2 released in v0.3.14, with changes · R3 Later
 
 ## Background
 

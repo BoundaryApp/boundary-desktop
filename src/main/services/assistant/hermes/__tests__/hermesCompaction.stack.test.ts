@@ -41,6 +41,14 @@ function userTurnsIn(messages: HermesChatMessage[]): number[] {
   return [...found].sort((a, b) => a - b);
 }
 
+type CompressResult = {
+  status?: string;
+  before_messages?: number;
+  after_messages?: number;
+  removed?: number;
+  summary?: { headline?: string; note?: string | null };
+};
+
 const ALL_TURNS = Array.from({ length: TURNS }, (_, i) => i + 1);
 
 describe.skipIf(!probe.ok)(`Hermes compaction and history reads${skipNote(probe)}`, () => {
@@ -48,7 +56,7 @@ describe.skipIf(!probe.ok)(`Hermes compaction and history reads${skipNote(probe)
   let client: JsonRpcGatewayClient;
   let runtimeId = '';
   let storedId = '';
-  let compressed: { status?: string; before_messages?: number; after_messages?: number; removed?: number } = {};
+  let compressed: CompressResult = {};
 
   beforeAll(async () => {
     client = await session.ensureConnected();
@@ -58,8 +66,14 @@ describe.skipIf(!probe.ok)(`Hermes compaction and history reads${skipNote(probe)
     });
     storedId = session.storedSessionId(runtimeId);
     // The client's default timeout is shorter than a local model's summary call.
-    compressed = (await client.request('session.compress', { session_id: runtimeId }, COMPRESS_TIMEOUT_MS)) as typeof compressed;
-  }, COMPRESS_TIMEOUT_MS + 60_000);
+    const compress = async (): Promise<CompressResult> =>
+      (await client.request('session.compress', { session_id: runtimeId }, COMPRESS_TIMEOUT_MS)) as CompressResult;
+    compressed = await compress();
+    // Since Hermes v1.0.0 a failed summary call answers `status: "aborted"` and leaves every message
+    // in place. That is the stack's compression model failing (seen once while the rest of the
+    // suite was using the model), not a history-read change, so try once more before judging.
+    if (compressed.status === 'aborted') compressed = await compress();
+  }, 2 * COMPRESS_TIMEOUT_MS + 60_000);
 
   afterAll(async () => {
     try {
@@ -72,7 +86,7 @@ describe.skipIf(!probe.ok)(`Hermes compaction and history reads${skipNote(probe)
   });
 
   it('compacts the seeded chat', () => {
-    expect(compressed.status).toBe('compressed');
+    expect(compressed.status, `${compressed.summary?.headline ?? ''} ${compressed.summary?.note ?? ''}`).toBe('compressed');
     expect(compressed.after_messages).toBeLessThan(compressed.before_messages ?? 0);
   });
 

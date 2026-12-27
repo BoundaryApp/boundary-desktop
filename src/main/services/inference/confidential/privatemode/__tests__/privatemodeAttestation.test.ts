@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { attestPrivatemode, classifyClientError, parseSecret, type PrivatemodeWasm, type PrivatemodeWasmClient } from '../privatemodeAttestation';
+import { attestPrivatemode, classifyClientError, hardwareSha256Of, parseSecret, type PrivatemodeWasm, type PrivatemodeWasmClient } from '../privatemodeAttestation';
 
 /**
  * The attestation against a stand-in for Privatemode's WebAssembly client. The stand-in follows
@@ -12,8 +12,13 @@ import { attestPrivatemode, classifyClientError, parseSecret, type PrivatemodeWa
  */
 
 const MANIFEST = readFileSync(path.join(__dirname, 'fixtures', 'manifest.json'));
-/** v1.66.0's manifest, byte for byte as the CDN and the GitHub release serve it. */
-const MANIFEST_SHA256 = '28bf838e62995e6296828ef78ae82c4f7aa25a189d177ded1c362d943a815c6c';
+/** v1.70.0's manifest, byte for byte as the CDN and the GitHub release serve it. */
+const MANIFEST_SHA256 = 'c56cd6f5b77bf411034995f5f8688962ed5b3be2452597981747377a233bf73f';
+/** v1.70.0 with every measurement and one policy changed: a new release on the same hardware settings. */
+const NEW_CODE = readFileSync(path.join(__dirname, 'fixtures', 'manifest-new-code.json'));
+/** v1.70.0 with `snp[0].GuestPolicy.Debug` set: a release that loosens a hardware setting. */
+const NEW_HARDWARE = readFileSync(path.join(__dirname, 'fixtures', 'manifest-new-hardware.json'));
+const json = (bytes: Buffer): unknown => JSON.parse(bytes.toString('utf8'));
 const MISMATCH = 'active manifest does not match expected manifest';
 const API_KEY = 'pm-SECRETMARKER';
 const NOW = Date.parse('2026-11-15T12:00:00Z');
@@ -51,8 +56,56 @@ function cdn(response: () => Response | Promise<Response> = () => new Response(M
   });
 }
 
-const run = (wasm: PrivatemodeWasm, fetchImpl = cdn(), signal = new AbortController().signal, manifestPins: readonly string[] = [MANIFEST_SHA256]) =>
-  attestPrivatemode({ apiKey: API_KEY, manifestPins, fetch: fetchImpl as unknown as typeof fetch, wasm: async () => wasm, signal, now: NOW });
+const run = (
+  wasm: PrivatemodeWasm,
+  fetchImpl = cdn(),
+  signal = new AbortController().signal,
+  manifestPins: readonly string[] = [MANIFEST_SHA256],
+  hardwarePins: readonly string[] = []
+) => attestPrivatemode({ apiKey: API_KEY, manifestPins, hardwarePins, fetch: fetchImpl as unknown as typeof fetch, wasm: async () => wasm, signal, now: NOW });
+
+describe('hardwareSha256Of', () => {
+  const v169 = hardwareSha256Of(json(MANIFEST));
+
+  it('ignores the code: measurements and policies', () => {
+    expect(v169).toMatch(/^[0-9a-f]{64}$/);
+    expect(hardwareSha256Of(json(NEW_CODE))).toBe(v169);
+  });
+
+  it('changes with a hardware setting', () => {
+    expect(hardwareSha256Of(json(NEW_HARDWARE))).not.toBe(v169);
+  });
+
+  it('doesn’t depend on key order', () => {
+    const reverse = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(reverse);
+      if (value === null || typeof value !== 'object') return value;
+      return Object.fromEntries(Object.entries(value).reverse().map(([k, v]) => [k, reverse(v)]));
+    };
+    expect(hardwareSha256Of(reverse(json(MANIFEST)))).toBe(v169);
+  });
+
+  it('includes keys Boundary doesn’t know yet', () => {
+    const manifest = json(MANIFEST) as { ReferenceValues: { snp: Record<string, unknown>[] } };
+    manifest.ReferenceValues.snp[0].NewSetting = true;
+    expect(hardwareSha256Of(manifest)).not.toBe(v169);
+  });
+
+  it('is null when two keys differ only in case, which a case-insensitive decoder could read as one', () => {
+    const top = json(MANIFEST) as Record<string, unknown>;
+    top.referenceValues = { snp: [] };
+    expect(hardwareSha256Of(top)).toBeNull();
+    const nested = json(MANIFEST) as { ReferenceValues: { snp: Record<string, unknown>[] } };
+    nested.ReferenceValues.snp[0].guestPolicy = { Debug: true };
+    expect(hardwareSha256Of(nested)).toBeNull();
+  });
+
+  it('is null for a manifest without reference values, or with a platform list that isn’t a list of objects', () => {
+    for (const bad of [{}, null, [], { ReferenceValues: [] }, { ReferenceValues: { snp: {} } }, { ReferenceValues: { snp: [1] } }]) {
+      expect(hardwareSha256Of(bad)).toBeNull();
+    }
+  });
+});
 
 describe('attestPrivatemode', () => {
   it('fetches the manifest keylessly, attests with it, then exports and closes', async () => {
@@ -62,6 +115,7 @@ describe('attestPrivatemode', () => {
       ok: true,
       version: 'v1.64.0',
       manifestSha256: MANIFEST_SHA256,
+      level: 'A',
       secret: { id: 'secret-id-1', data: new Uint8Array(Buffer.alloc(32, 3)), expiresAt: NOW + 45 * 60 * 1000 },
     });
     expect(s.calls).toEqual(['initialize', 'updateSecret', 'exportSecret', 'close']);
@@ -104,10 +158,43 @@ describe('attestPrivatemode', () => {
     expect(t.initialize).not.toHaveBeenCalled();
   });
 
+  it('attests a release whose hardware settings are pinned at level B, against the fetched bytes', async () => {
+    const s = standIn();
+    const hardwarePins = [hardwareSha256Of(json(MANIFEST)) as string];
+    const result = await run(s.wasm, cdn(() => new Response(NEW_CODE)), undefined, [MANIFEST_SHA256], hardwarePins);
+    expect(result).toMatchObject({ ok: true, level: 'B', manifestSha256: createHash('sha256').update(NEW_CODE).digest('hex') });
+    expect(s.initialize).toHaveBeenCalledWith(NEW_CODE.toString('base64'), 'apiKey', API_KEY, 'https://api.privatemode.ai', false);
+  });
+
+  it('refuses a release whose hardware settings aren’t pinned, without starting the client', async () => {
+    const s = standIn();
+    const hardwarePins = [hardwareSha256Of(json(MANIFEST)) as string];
+    expect(await run(s.wasm, cdn(() => new Response(NEW_HARDWARE)), undefined, [MANIFEST_SHA256], hardwarePins)).toEqual({
+      ok: false,
+      failure: { kind: 'attestation-failed', detail: 'manifest-unpinned' },
+      manifestSha256: createHash('sha256').update(NEW_HARDWARE).digest('hex'),
+    });
+    expect(s.initialize).not.toHaveBeenCalled();
+  });
+
+  it('fails an unpinned manifest whose reference values are malformed, without starting the client', async () => {
+    for (const body of ['{"Policies":{}}', '{"ReferenceValues":{"snp":{}}}', 'not json']) {
+      const s = standIn();
+      const digest = createHash('sha256').update(body).digest('hex');
+      expect(await run(s.wasm, cdn(() => new Response(body)), undefined, [MANIFEST_SHA256], [hardwareSha256Of(json(MANIFEST)) as string])).toEqual({
+        ok: false,
+        failure: { kind: 'attestation-failed', detail: 'manifest' },
+        manifestSha256: digest,
+      });
+      expect(s.initialize).not.toHaveBeenCalled();
+    }
+  });
+
   it('reports a client that won’t load as unreachable', async () => {
     const result = await attestPrivatemode({
       apiKey: API_KEY,
       manifestPins: [MANIFEST_SHA256],
+      hardwarePins: [],
       fetch: cdn() as unknown as typeof fetch,
       wasm: async () => {
         throw new Error('no wasm');

@@ -5,11 +5,14 @@ import { requireStackCapability } from '../stackHost/capabilities';
 /**
  * Data under the stack's `data/` that a new release may migrate in place, with no way back:
  * Hermes state (stack v0.3.3 moves Hermes to v0.22), n8n's SQLite store (n8n 2.x migrates it
- * forward on first start), LightRAG's storage and graph, and the shared Postgres cluster, which
- * the stopped containers leave consistent on disk. The stack's CHANGELOG asks for a copy of
- * each, taken with the containers stopped, before the pin moves.
+ * forward on first start), LightRAG's storage and graph, the shared Postgres cluster, which
+ * the stopped containers leave consistent on disk, and OpenCode's config and data (OpenCode 2.x,
+ * stack v0.3.23, clears the event table in `opencode.db` and rewrites every session on its first
+ * start, forward only). The stack's CHANGELOG asks for a copy of each, taken with the containers
+ * stopped, before the pin moves. The stack's own v0.3.23 hook backs up OpenCode's named volume,
+ * which Boundary's overlay replaces with `data/opencode`, so the hook finds nothing to copy here.
  */
-const UPGRADE_BACKUP_DATA_DIRS: readonly string[] = ['hermes', 'n8n', 'rag_storage', 'neo4j', 'db'];
+const UPGRADE_BACKUP_DATA_DIRS: readonly string[] = ['hermes', 'n8n', 'rag_storage', 'neo4j', 'db', 'opencode'];
 
 /**
  * Copy the data directories in {@link UPGRADE_BACKUP_DATA_DIRS} to `<backupsRoot>/<name>`,
@@ -46,6 +49,7 @@ export async function backupStackDataBeforeUpgrade(options: {
   }
   // Only a complete copy gets the final name.
   await fs.promises.rm(target, { recursive: true, force: true });
+  // eslint-disable-next-line no-restricted-syntax -- A folder, not a file.
   await fs.promises.rename(partial, target);
 
   for (const entry of await fs.promises.readdir(backupsRoot)) {

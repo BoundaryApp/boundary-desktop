@@ -38,6 +38,8 @@ describe('broadcast', () => {
       show: vi.fn(),
       hide: vi.fn(),
       close: vi.fn(),
+      isVisible: () => true,
+      isFocused: () => false,
       setBounds: vi.fn(),
       getBounds: () => ({ x: 0, y: 0, width: 60, height: 60 }),
       on: vi.fn(),

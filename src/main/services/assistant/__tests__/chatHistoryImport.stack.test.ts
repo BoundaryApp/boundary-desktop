@@ -21,6 +21,7 @@ import { runSessionsImport, type SessionsImportProfileLine } from '../chatHistor
 import {
   hermesPython,
   makeHermesHome,
+  makeHermesProfile,
   makeStackCopy,
   removeStackCopy,
   runHermesPython,
@@ -243,11 +244,9 @@ print(json.dumps(out))
         addWritingVoice: () => undefined,
         // As `sessions_move.py profiles` lists them: the folders under profiles/.
         listProfiles: async () => fs.readdirSync(path.join(fresh, 'profiles')).filter((n) => !n.startsWith('.')),
-        // Hermes's profiles.create makes profiles/<slug>/ before it replies (checked in the image).
+        // Hermes's profiles.create makes the profile before it replies (checked in the image).
         createAgent: async (agent) => {
-          const dir = path.join(fresh, 'profiles', agent.slug);
-          fs.mkdirSync(dir);
-          fs.chmodSync(dir, 0o777);
+          makeHermesProfile(fresh, agent.slug);
           souls[agent.slug] = agent.soul;
           store.agents.push({ slug: agent.slug, displayName: agent.displayName, handle: agent.handle, role: agent.role, builtIn: false, createdAt: agent.createdAt });
           return { kind: 'created' };

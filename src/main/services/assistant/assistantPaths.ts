@@ -9,6 +9,7 @@ import { readEnvFile } from './stackEnv';
 import { hermesDataPath, hermesProfileConfigRel, profileDirRel } from './hermes/hermesProfilePaths';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { errorText } from '../../../shared/utils/errorText';
+import { isRecord } from '../../../shared/utils/isRecord';
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -119,10 +120,11 @@ export function resolveProvisionMarkerPath(): string {
 
 /**
  * Add-on folders the core Hermes bootstraps bind-mount from `ASSISTANT_DATA_ROOT` (stack
- * v0.3.13; `addons/caldav` from v0.3.15; `addons/vikunja` from v0.3.21), whether or not the add-on is on. A missing bind source
- * fails `up` on Podman, and the stack creates them only from `scripts/addon-dirs.sh` and the
- * add-ons' `ensure` commands, which Boundary doesn't run. Mode 0700, as `addon-dirs.sh` makes
- * them, since `secrets/` holds API keys and passwords.
+ * v0.3.13; `addons/caldav` from v0.3.15; `addons/vikunja` from v0.3.21; `addons/email-alias` from
+ * v0.3.24), whether or not the add-on is on. A missing bind source fails `up` on Podman, and the
+ * stack creates them only from `scripts/addon-dirs.sh` and the add-ons' `ensure` commands, which
+ * Boundary doesn't run. Mode 0700, as `addon-dirs.sh` makes them, since `secrets/` holds API keys
+ * and passwords.
  */
 const ADDON_MOUNT_SOURCES = [
   'addons/twenty/instances',
@@ -133,6 +135,8 @@ const ADDON_MOUNT_SOURCES = [
   'addons/caldav/secrets',
   'addons/vikunja/instances',
   'addons/vikunja/secrets',
+  'addons/email-alias/instances',
+  'addons/email-alias/secrets',
   'addons/email/config',
   'addons/email/instances',
   'addons/email/secrets',
@@ -181,8 +185,8 @@ const MINIMAL_OPENCODE_CONFIG = `{
       "timeout": 10000
     },
     "gptr": {
-      "type": "sse",
-      "url": "http://gptr-mcp:8000/sse",
+      "type": "remote",
+      "url": "http://gptr-mcp:8000/mcp",
       "enabled": true,
       "timeout": 300000
     }
@@ -205,9 +209,47 @@ const MINIMAL_OPENCODE_CONFIG = `{
 }
 `;
 
+const GPTR_SSE_URL = 'http://gptr-mcp:8000/sse';
+const GPTR_HTTP_URL = 'http://gptr-mcp:8000/mcp';
+
+/**
+ * OpenCode 2.x (stack v0.3.23) has no SSE client for MCP and drops a `"type": "sse"` entry
+ * without an error; `gptr-mcp` serves streamable HTTP at `/mcp` from the same release. When
+ * the checkout's template has the `/mcp` entry, an SSE entry for gptr-mcp moves to it, the way
+ * the stack's `ensure_opencode_local_config` (scripts/lib/local-files.sh) moves the checkout's
+ * own file. A v0.3.22 template still has `/sse`, and its gptr-mcp serves nothing at `/mcp`, so
+ * the file is left alone there. Other entries are never touched.
+ *
+ * Returns the rewritten file, or null when nothing changes.
+ */
+export function migrateOpenCodeGptrEntry(configText: string, templateText: string): string | null {
+  let config: unknown;
+  let template: unknown;
+  try {
+    config = JSON.parse(configText);
+    template = JSON.parse(templateText);
+  } catch {
+    return null;
+  }
+  const gptrOf = (doc: unknown): Record<string, unknown> | null => {
+    const mcp = doc && typeof doc === 'object' ? (doc as { mcp?: unknown }).mcp : null;
+    const gptr = mcp && typeof mcp === 'object' ? (mcp as { gptr?: unknown }).gptr : null;
+    return isRecord(gptr) ? gptr : null;
+  };
+  const wanted = gptrOf(template);
+  if (wanted?.type !== 'remote' || wanted.url !== GPTR_HTTP_URL) return null;
+  const current = gptrOf(config);
+  if (current?.type !== 'sse' || current.url !== GPTR_SSE_URL) return null;
+  current.type = 'remote';
+  current.url = GPTR_HTTP_URL;
+  return `${JSON.stringify(config, null, 2)}\n`;
+}
+
 /**
  * OpenCode requires opencode.local.json (gitignored upstream). Prefer the
  * project file when present; otherwise write a Boundary-managed stub under data.
+ * The checkout's own file is migrated by the stack's setup.sh; Boundary's stub is
+ * migrated here (migrateOpenCodeGptrEntry).
  */
 export async function ensureOpenCodeConfigFile(
   assistantRoot: string,
@@ -228,6 +270,12 @@ export async function ensureOpenCodeConfigFile(
     } else {
       await fs.promises.writeFile(boundaryConfig, MINIMAL_OPENCODE_CONFIG, 'utf8');
     }
+  } else if (fs.existsSync(checkoutTemplate)) {
+    const migrated = migrateOpenCodeGptrEntry(
+      await fs.promises.readFile(boundaryConfig, 'utf8'),
+      await fs.promises.readFile(checkoutTemplate, 'utf8')
+    );
+    if (migrated !== null) await fs.promises.writeFile(boundaryConfig, migrated, 'utf8');
   }
 
   return boundaryConfig;

@@ -19,9 +19,8 @@ bun run dev
 ```
 
 On first launch Boundary walks through setup: it checks for a container engine, asks you to
-connect a model (a local LLM server, OpenRouter, or an endpoint on a hosted GPU provider such as
-Baseten), then downloads a pinned release of the agent stack into its user data folder and
-starts it.
+connect a model, such as a local LLM server or OpenRouter, then downloads a pinned release of the
+agent stack into its user data folder and starts it.
 
 ### Developing against your own stack checkout
 

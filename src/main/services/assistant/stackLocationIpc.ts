@@ -10,15 +10,7 @@ import { StackLinkKeyError } from '../stackHost/link/linkErrors';
 import { stackLinkPublicKey } from '../stackHost/link/stackLinkKey';
 import { closeStackHost } from '../stackHost/activeStack';
 import { checkStackLocation, getStackLocationState } from '../stackHost/stackLocationCheck';
-import {
-  clearFinishedStackInstallJob,
-  followStoredInstall,
-  forgetStoredInstall,
-  getStackInstallJob,
-  setStackInstallJobListener,
-  startStackInstall,
-  stopStackInstall,
-} from '../stackHost/stackInstallJob';
+import { getStackInstallRuns } from '../stackHost/stackInstallRuns';
 import { readStackHostLocation, stackLocationFixedByEnv } from '../stackHost/stackHostLocation';
 import {
   ensureAssistantStackRunning,
@@ -45,7 +37,7 @@ const switchDeps: StackLocationSwitchDeps = {
     }
   },
   fixedByEnv: stackLocationFixedByEnv,
-  installRunning: () => getStackInstallJob()?.phase === 'running',
+  installRunning: () => getStackInstallRuns().installRunning(),
 };
 
 /**
@@ -67,20 +59,21 @@ export async function pickStackKeyFile(): Promise<string | null> {
 
 /** The stack location page's calls (remote stack plan, phase 5). */
 export function registerStackLocationHandlers(): void {
-  setStackInstallJobListener((state) => broadcast('stack-location:job', state));
+  const runs = getStackInstallRuns();
+  runs.onJob((state) => broadcast('stack-location:job', state));
 
-  handle('stack-location:get-state', async () => getStackLocationState(getStackInstallJob()));
+  handle('stack-location:get-state', async () => getStackLocationState(runs.job()));
   handle('stack-location:check', async (_event, { draft, confirmedFingerprint }) => {
     // A new check replaces the last one's result, a finished install's included.
-    clearFinishedStackInstallJob();
+    runs.clearFinished();
     return checkStackLocation(draft, confirmedFingerprint);
   });
   handleResult('stack-location:start-install', async (_event, { location, kind, leaveOutModels }) =>
-    startStackInstall(location, { kind, leaveOutModels })
+    runs.start(location, { kind, leaveOutModels })
   );
-  handleResult('stack-location:follow-install', async () => followStoredInstall());
-  handle('stack-location:forget-install', async () => forgetStoredInstall());
-  handle('stack-location:stop-install', async () => stopStackInstall());
+  handle('stack-location:stop-install', async () => runs.stop());
+  handle('stack-location:give-up-install', async () => runs.giveUp());
+  handle('stack-location:retry-install', async () => runs.retry());
   handleResult('stack-location:switch', async (_event, location) => switchStackLocation(location, switchDeps));
   handle('stack-location:pick-key-file', async () => pickStackKeyFile());
   handleResult('stack-location:link-key', async () => {

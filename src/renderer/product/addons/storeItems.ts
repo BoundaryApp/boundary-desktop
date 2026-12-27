@@ -10,6 +10,7 @@ import type {
 import { bitwardenAttention } from './useBitwarden';
 import { emailAttention } from './useEmail';
 import { ADDON_FACTS, engineDown, inProgress, overallPercent, waitingForRestart } from './addonCopy';
+import { canMakeRoom, canOpen } from './addonCapabilities';
 
 // What the add-on store shows for each entry (docs/addon-store-ux-study/spec.md), from the catalog.
 
@@ -112,12 +113,13 @@ const FACTS: Record<
     tryAsking: ADDON_FACTS.lightrag.tryAsking,
     keywords: ['rag', 'documents', 'files', 'pdf', 'graph', 'neo4j', 'notes'],
   },
+  'email-alias': {
+    category: 'work',
+    staysLocal: false,
+    tryAsking: ADDON_FACTS['email-alias'].tryAsking,
+    keywords: ['email', 'alias', 'aliases', 'simplelogin', 'addy', 'anonaddy', 'hide my email', 'sign up', 'privacy', 'spam'],
+  },
 };
-
-/** n8n and LightRAG: built into the stack, turned on and off by `addon.sh` like the rest. */
-export function isBuiltinAddon(id: AddonId): id is 'n8n' | 'lightrag' {
-  return id === 'n8n' || id === 'lightrag';
-}
 
 /** Installed here or set to run: what the Installed page lists and counts. */
 export function isInstalled(state: StoreState): boolean {
@@ -136,42 +138,76 @@ export function onServicesHome(item: StoreItem): boolean {
 /** The line for an add-on used only through accounts on other servers. */
 const CONNECTED = 'Connected';
 
-/**
- * Whether the add-on has something connected here, or data from before (Twenty's workspace
- * files, Actual's index rows and its server's stored password).
- */
-function connections(
-  listing: AddonListing,
-  workspaces: TwentyWorkspace[] | null,
-  actual: ActualOverview | null,
-  bitwarden: BitwardenOverview | null,
-  email: EmailOverview | null
-): { remote: boolean; offData: boolean } {
-  // Todo lists' lists stay in the shared database while it's off, and n8n's workflows in its volume.
-  // Todo lists used only through list stores on other servers reads as connected.
-  if (listing.entry.id === 'vikunja') return { remote: Boolean(listing.remoteOnly), offData: Boolean(listing.dataLeft) };
-  if (listing.entry.id === 'n8n') return { remote: false, offData: Boolean(listing.dataLeft) };
-  // LightRAG's index and graph stay too, but `remove` can't delete them, so off is plain off.
-  if (listing.entry.id === 'lightrag') return { remote: false, offData: false };
-  // Email's accounts and index stay here while it's off.
-  if (listing.entry.id === 'email') return { remote: false, offData: Boolean(email?.accounts.length) };
-  // Bitwarden's accounts live on Bitwarden's servers; their files stay here while it's off.
-  if (listing.entry.id === 'bitwarden') return { remote: false, offData: Boolean(bitwarden?.accounts.length) };
-  if (listing.entry.id === 'actual') {
-    return { remote: Boolean(actual?.budgets.some((b) => !b.local)), offData: Boolean(actual?.localSetUp) };
-  }
-  return { remote: Boolean(workspaces?.some((w) => !w.local)), offData: Boolean(workspaces?.some((w) => w.local)) };
+/** What the store reads about an add-on beyond its listing and install run. */
+interface Overviews {
+  workspaces: TwentyWorkspace[] | null;
+  actual: ActualOverview | null;
+  bitwarden: BitwardenOverview | null;
+  email: EmailOverview | null;
 }
 
+/**
+ * Per add-on: whether it has something connected elsewhere (`remote`), data from before here
+ * (`offData`, such as Twenty's workspace files or Actual's index rows and stored password), and
+ * whether something needs the person.
+ */
+const READS: Record<
+  AddonId,
+  {
+    connections(listing: AddonListing, o: Overviews): { remote: boolean; offData: boolean };
+    attention(o: Overviews): boolean;
+  }
+> = {
+  twenty: {
+    connections: (_, { workspaces }) => ({
+      remote: Boolean(workspaces?.some((w) => !w.local)),
+      offData: Boolean(workspaces?.some((w) => w.local)),
+    }),
+    attention: () => false,
+  },
+  actual: {
+    connections: (_, { actual }) => ({
+      remote: Boolean(actual?.budgets.some((b) => !b.local)),
+      offData: Boolean(actual?.localSetUp),
+    }),
+    attention: ({ actual }) =>
+      Boolean(actual?.budgets.some((b) => b.state !== null && b.state !== 'ok' && b.state !== 'server_off')),
+  },
+  // Bitwarden's accounts live on Bitwarden's servers; their files stay here while it's off.
+  bitwarden: {
+    connections: (_, { bitwarden }) => ({ remote: false, offData: Boolean(bitwarden?.accounts.length) }),
+    attention: ({ bitwarden }) => bitwardenAttention(bitwarden),
+  },
+  // Email's accounts and index stay here while it's off.
+  email: {
+    connections: (_, { email }) => ({ remote: false, offData: Boolean(email?.accounts.length) }),
+    attention: ({ email }) => emailAttention(email),
+  },
+  // Todo lists' lists stay in the shared database while it's off. Todo lists used only through
+  // list stores on other servers reads as connected.
+  vikunja: {
+    connections: (listing) => ({ remote: Boolean(listing.remoteOnly), offData: Boolean(listing.dataLeft) }),
+    attention: () => false,
+  },
+  // n8n's workflows stay in its volume.
+  n8n: {
+    connections: (listing) => ({ remote: false, offData: Boolean(listing.dataLeft) }),
+    attention: () => false,
+  },
+  // LightRAG's index and graph stay too, but `remove` can't delete them, so off is plain off.
+  lightrag: {
+    connections: () => ({ remote: false, offData: false }),
+    attention: () => false,
+  },
+  // Email aliases' accounts stay stored while it's off.
+  'email-alias': {
+    connections: (listing) => ({ remote: false, offData: Boolean(listing.dataLeft) }),
+    attention: () => false,
+  },
+};
+
 /** The card's state for a catalog add-on: a run under way first, then installed, then the fit. */
-function addonStoreState(
-  listing: AddonListing,
-  install: AddonInstallSnapshot | null,
-  workspaces: TwentyWorkspace[] | null,
-  actual: ActualOverview | null,
-  bitwarden: BitwardenOverview | null,
-  email: EmailOverview | null
-): StoreState {
+function addonStoreState(listing: AddonListing, install: AddonInstallSnapshot | null, o: Overviews): StoreState {
   if (inProgress(install)) {
     if (install.error) {
       return { kind: 'view', line: install.kind === 'remove' ? 'Removal failed' : 'Install failed', tone: 'danger', ours: true };
@@ -181,18 +217,19 @@ function addonStoreState(
     return { kind: 'installing', percent: overallPercent(install) };
   }
   if (listing.installed && listing.stopped) return { kind: 'start' };
-  // n8n and LightRAG open on ports Boundary assigns, not one the catalog names.
-  if (listing.installed) return { kind: 'on', canOpen: listing.entry.port !== null || isBuiltinAddon(listing.entry.id) };
+  if (listing.installed) return { kind: 'on', canOpen: canOpen(listing.entry.id) };
   // Connected budgets on other servers run Actual's MCP containers here, so it's on; without
   // this Mac's server there's nothing to open.
-  if (listing.entry.id === 'actual' && actual?.enabled && actual.budgets.some((b) => !b.local)) {
+  if (listing.entry.id === 'actual' && o.actual?.enabled && o.actual.budgets.some((b) => !b.local)) {
     return { kind: 'on', canOpen: false };
   }
   if (listing.leftover) return { kind: 'view', line: 'Install didn’t finish', tone: 'warn', ours: true };
-  const { remote, offData } = connections(listing, workspaces, actual, bitwarden, email);
+  const { remote, offData } = READS[listing.entry.id].connections(listing, o);
   if (remote) return { kind: 'view', line: CONNECTED, tone: 'ok', ours: true };
   if (offData) return { kind: 'off-data' };
   if (engineDown(listing)) return { kind: 'view', line: 'Stack not running', tone: 'muted' };
+  // Its page offers Make room and install; the store's Get sheet doesn't make room.
+  if (canMakeRoom(listing)) return { kind: 'view', line: 'Needs more memory', tone: 'warn' };
   if (listing.fit.verdict === 'over') return { kind: 'view', line: 'Won’t fit', tone: 'danger' };
   return { kind: 'get' };
 }
@@ -206,20 +243,16 @@ export function addonStoreItem(
   email: EmailOverview | null = null
 ): StoreItem {
   const { entry } = listing;
+  const o: Overviews = { workspaces, actual, bitwarden, email };
   return {
     key: entry.id,
     name: entry.name,
     summary: entry.summary,
     reserveMiB: entry.reserveMiB,
     // With the engine down nothing is known, so the Fits filter doesn't hide it.
-    fits: listing.installed || engineDown(listing) || listing.fit.verdict !== 'over',
-    state: addonStoreState(listing, install, workspaces, actual, bitwarden, email),
-    attention:
-      entry.id === 'actual'
-        ? Boolean(actual?.budgets.some((b) => b.state !== null && b.state !== 'ok' && b.state !== 'server_off'))
-        : entry.id === 'bitwarden'
-          ? bitwardenAttention(bitwarden)
-          : entry.id === 'email' && emailAttention(email),
+    fits: listing.installed || engineDown(listing) || listing.fit.verdict !== 'over' || canMakeRoom(listing),
+    state: addonStoreState(listing, install, o),
+    attention: READS[entry.id].attention(o),
     ...FACTS[entry.id],
   };
 }

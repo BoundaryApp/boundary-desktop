@@ -1,12 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const flags = vi.hoisted(() => ({ on: true, listeners: new Set<() => void>() }));
 const broadcast = vi.hoisted(() => vi.fn());
+const fda = vi.hoisted(() => ({ value: 'missing' as 'granted' | 'missing', checks: 0 }));
 
 vi.mock('electron', () => ({ app: { getPath: () => '/Users/me/Library/Application Support/Boundary' } }));
 vi.mock('../../windows', () => ({ broadcast }));
 vi.mock('../../assistant/stackAccess', () => ({
   getLocalStackPaths: () => ({ root: '/Users/me/stack', dataRoot: '/Users/me/stack/data' }),
+}));
+vi.mock('../fullDiskAccess', () => ({
+  checkFullDiskAccess: () => {
+    fda.checks += 1;
+    return fda.value;
+  },
 }));
 vi.mock('../../../featureFlags', () => ({
   isFeatureFlagOn: () => flags.on,
@@ -20,6 +27,9 @@ vi.mock('../../../featureFlags', () => ({
 
 import {
   buildHostAccessView,
+  currentEffectiveHostLevel,
+  effectiveHostLevel,
+  getHostAccessView,
   hostChangesOn,
   hostRunListed,
   hostRunRefusal,
@@ -27,12 +37,13 @@ import {
   onHostAccessChange,
   setHostAccessLevel,
 } from '../hostAccess';
-import { getHostAccessLevel } from '../hostBridgeStore';
+import { getHostAccessLevel, readHostAccessLevel } from '../hostBridgeStore';
 
 const base = {
   platform: 'darwin' as NodeJS.Platform,
   flagOn: true,
-  level: 'standard' as const,
+  level: 'standard' as 'standard' | 'full',
+  fullDiskAccess: 'missing' as 'granted' | 'missing',
   home: '/Users/me',
   userData: '/Users/me/Library/Application Support/Boundary',
   stack: { root: '/Users/me/stack', dataRoot: '/Users/me/stack/data' },
@@ -40,6 +51,7 @@ const base = {
 
 beforeEach(() => {
   flags.on = true;
+  fda.value = 'missing';
   setHostAccessLevel('off');
   broadcast.mockClear();
 });
@@ -57,6 +69,24 @@ describe('host access level', () => {
     expect(setHostAccessLevel('standard').level).toBe('standard');
     expect(getHostAccessLevel()).toBe('standard');
     expect(isHostRunListed()).toBe(true);
+  });
+
+  it('stores Full and reads an unknown stored value as Off', () => {
+    expect(setHostAccessLevel('full').level).toBe('full');
+    expect(getHostAccessLevel()).toBe('full');
+    expect(isHostRunListed()).toBe(true);
+    expect(readHostAccessLevel('full')).toBe('full');
+    expect(readHostAccessLevel('standard')).toBe('standard');
+    expect(readHostAccessLevel('everything')).toBe('off');
+    expect(readHostAccessLevel(undefined)).toBe('off');
+    expect(readHostAccessLevel(3)).toBe('off');
+  });
+
+  it('runs at the level in effect: Full needs the grant on this Mac', () => {
+    setHostAccessLevel('full');
+    expect(currentEffectiveHostLevel()).toBe(process.platform === 'darwin' ? 'standard' : 'full');
+    fda.value = 'granted';
+    expect(currentEffectiveHostLevel()).toBe('full');
   });
 
   it('tells listeners and windows about a level change, and not about a repeat', () => {
@@ -113,6 +143,21 @@ describe('hostRunRefusal', () => {
   });
 });
 
+describe('effectiveHostLevel', () => {
+  it('runs Full on macOS only with Full Disk Access', () => {
+    expect(effectiveHostLevel({ level: 'full', platform: 'darwin', fullDiskAccess: () => 'granted' })).toBe('full');
+    expect(effectiveHostLevel({ level: 'full', platform: 'darwin', fullDiskAccess: () => 'missing' })).toBe('standard');
+  });
+
+  it('runs Full at once on Linux and checks no grant below Full', () => {
+    const check = vi.fn(() => 'missing' as const);
+    expect(effectiveHostLevel({ level: 'full', platform: 'linux', fullDiskAccess: check })).toBe('full');
+    expect(effectiveHostLevel({ level: 'standard', platform: 'darwin', fullDiskAccess: check })).toBe('standard');
+    expect(effectiveHostLevel({ level: 'off', platform: 'darwin', fullDiskAccess: check })).toBe('off');
+    expect(check).not.toHaveBeenCalled();
+  });
+});
+
 describe('hostChangesOn', () => {
   const state = { platform: 'darwin' as NodeJS.Platform, flagOn: true, level: 'standard' as const };
 
@@ -122,6 +167,10 @@ describe('hostChangesOn', () => {
     expect(hostChangesOn({ ...state, level: 'off' })).toBe(false);
     expect(hostChangesOn({ ...state, platform: 'linux' })).toBe(true);
     expect(hostChangesOn({ ...state, platform: 'win32' })).toBe(false);
+  });
+
+  it('keeps originals at Full too', () => {
+    expect(hostChangesOn({ ...state, level: 'full' })).toBe(true);
   });
 });
 
@@ -165,6 +214,43 @@ describe('buildHostAccessView', () => {
     expect(buildHostAccessView({ ...base, platform: 'win32' }).available).toBe(false);
   });
 
+  it('lists the floor only at Full with Full Disk Access', () => {
+    const view = buildHostAccessView({ ...base, level: 'full', fullDiskAccess: 'granted' });
+    expect(view).toMatchObject({ level: 'full', effective: 'full', fullDiskAccess: 'granted' });
+    expect(view.hidden).toHaveLength(1);
+    expect(view.hidden[0].label).toMatch(/own data and the agent stack’s settings$/);
+  });
+
+  it('keeps the Standard groups at Full without Full Disk Access', () => {
+    const view = buildHostAccessView({ ...base, level: 'full', fullDiskAccess: 'missing' });
+    expect(view).toMatchObject({ level: 'full', effective: 'standard', fullDiskAccess: 'missing' });
+    expect(view.hidden).toHaveLength(5);
+  });
+
+  it('reports the grant as unchecked below Full on macOS, and as missing at Full when none was given', () => {
+    expect(buildHostAccessView(base)).toMatchObject({ effective: 'standard', fullDiskAccess: 'unchecked' });
+    expect(buildHostAccessView({ ...base, level: 'off' })).toMatchObject({ fullDiskAccess: 'unchecked' });
+    const { fullDiskAccess: _omitted, ...noGrant } = base;
+    expect(buildHostAccessView({ ...noGrant, level: 'full' })).toMatchObject({ effective: 'standard', fullDiskAccess: 'missing' });
+  });
+
+  it('applies Full at once on Linux, with no grant to report', () => {
+    const view = buildHostAccessView({
+      ...base,
+      level: 'full',
+      platform: 'linux',
+      home: '/home/me',
+      userData: '/home/me/.config/Boundary',
+      stack: { root: '/home/me/stack', dataRoot: '/home/me/stack/data' },
+    });
+    expect(view).toMatchObject({ effective: 'full', fullDiskAccess: null });
+    expect(view.hidden.map((group) => group.paths)).toEqual([['~/.config/Boundary', '~/stack/.env', '~/stack/data', '~/.local/share/containers']]);
+  });
+
+  it('says why Full can’t run with the stack on another computer', () => {
+    expect(buildHostAccessView({ ...base, level: 'full', stack: null }).unavailableReason).toMatch(/agent stack runs on this computer/);
+  });
+
   it('says why Standard can’t run with the stack on another computer', () => {
     expect(buildHostAccessView({ ...base, stack: null }).unavailableReason).toMatch(/agent stack runs on this computer/);
     expect(buildHostAccessView({ ...base, stack: null, level: 'off' }).unavailableReason).toBeNull();
@@ -176,5 +262,52 @@ describe('host_run’s name in Hermes', () => {
     const { HERMES_BRIDGE_SERVER_KEY } = await import('../hermesProvision');
     const { HOST_RUN_HERMES_NAME } = await import('../../../../shared/hostRunLabel');
     expect(HOST_RUN_HERMES_NAME).toBe(`mcp__${HERMES_BRIDGE_SERVER_KEY}__host_run`);
+  });
+});
+
+describe('getHostAccessView on macOS', () => {
+  const realPlatform = process.platform;
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    fda.checks = 0;
+  });
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: realPlatform });
+  });
+
+  it('checks the grant only while the stored level is Full', () => {
+    setHostAccessLevel('standard');
+    fda.checks = 0;
+    expect(getHostAccessView()).toMatchObject({ level: 'standard', fullDiskAccess: 'unchecked' });
+    expect(fda.checks).toBe(0);
+    setHostAccessLevel('full');
+    fda.checks = 0;
+    expect(getHostAccessView()).toMatchObject({ level: 'full', effective: 'standard', fullDiskAccess: 'missing' });
+    expect(fda.checks).toBe(1);
+  });
+
+  it('tells every window when the grant changes, and not when it reads the same view again', () => {
+    setHostAccessLevel('full');
+    broadcast.mockClear();
+    getHostAccessView();
+    expect(broadcast).not.toHaveBeenCalled();
+    fda.value = 'granted';
+    const view = getHostAccessView();
+    expect(view).toMatchObject({ effective: 'full', fullDiskAccess: 'granted' });
+    expect(broadcast).toHaveBeenCalledTimes(1);
+    expect(broadcast).toHaveBeenCalledWith('host-bridge:host-access-changed', view);
+    getHostAccessView();
+    expect(broadcast).toHaveBeenCalledTimes(1);
+    fda.value = 'missing';
+    getHostAccessView();
+    expect(broadcast).toHaveBeenCalledTimes(2);
+    expect(broadcast).toHaveBeenLastCalledWith('host-bridge:host-access-changed', expect.objectContaining({ effective: 'standard' }));
+  });
+
+  it('broadcasts a level change once', () => {
+    setHostAccessLevel('standard');
+    broadcast.mockClear();
+    setHostAccessLevel('full');
+    expect(broadcast).toHaveBeenCalledTimes(1);
   });
 });

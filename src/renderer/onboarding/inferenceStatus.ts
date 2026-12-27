@@ -1,6 +1,5 @@
 import type { InferenceChainEntry } from '../../shared/types/inferenceChain';
-import type { InferenceProvidersStatus } from '../../shared/types/onboarding';
-import { emptyInferenceProvidersStatus } from '../../shared/types/onboarding';
+import { type InferenceProvidersStatus, emptyInferenceProvidersStatus } from '../../shared/types/onboarding';
 import { createIpcStore, useIpcStore } from '../lib/ipcStore';
 import { errorText } from '../../shared/utils/errorText';
 

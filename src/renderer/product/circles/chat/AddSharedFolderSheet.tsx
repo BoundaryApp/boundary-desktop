@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useState } from 'react';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import type { CircleSnapshot, SharedFolderListing  } from '@boundary/circles/shared';
+import { errorText } from '../../../../shared/utils/errorText';
 import { abbreviateHome, formatBytes } from '../../../../shared/utils/format';
 import { Callout } from '../../../components/ui/alert';
 import { Field } from '../../../components/ui/field';
@@ -14,6 +15,7 @@ import { StackCapabilityNote, useStackCapability } from '../../stackCapabilities
 import { Input } from '../../../components/ui/input';
 import { NativeSelect } from '../../../components/ui/native-select';
 import { useAction } from '../useCircles';
+import { THIS_HOST } from '../../thisHost';
 
 const api = () => window.electronAPI.circles;
 
@@ -22,7 +24,9 @@ type UseIn = 'project' | 'existing' | 'none';
 /**
  * Add a folder offered in a Circle to this Mac (shared folders spec, Flows: Adding): where it
  * goes, and whether it becomes a project (the default, decision 5). Nothing downloads before this.
- * `onAdded` gets the new project's id, or null for none.
+ * `onAdded` gets the project's id, or null for none. When the folder was added but its project step
+ * failed, it is called with null, the sheet stays open to retry that step alone, and a retry that
+ * works calls it again with the id.
  */
 export const AddSharedFolderSheet: React.FC<{
   circle: CircleSnapshot;
@@ -40,10 +44,13 @@ export const AddSharedFolderSheet: React.FC<{
   }, [hostFolders]);
   const [projects, setProjects] = useState<Array<{ id: string; name: string }>>([]);
   const [existingId, setExistingId] = useState('');
+  // Where the folder went, once it is on this Mac and only its project is left to do.
+  const [addedAt, setAddedAt] = useState<string | null>(null);
   const { busy, error, run, setError } = useAction();
   const folderKey = folder?.key;
   const folderName = folder?.name;
 
+  useEffect(() => setAddedAt(null), [folderKey]);
   useEffect(() => {
     if (!folderKey || !folderName) return;
     setUseIn(hostFolders ? 'project' : 'none');
@@ -75,40 +82,59 @@ export const AddSharedFolderSheet: React.FC<{
     setRoot(`${chosen.hostPath.replace(/\/+$/, '')}/${folder.name}`);
   };
 
-  const add = async () => {
-    if (!root) return;
-    const result = await run(async () => {
-      const added = await api().folderAdd({ circle: circle.key, key: folder.key, root });
-      if (added.success === false) return added;
-      let projectId: string | null = null;
+  const location = addedAt ?? root;
+
+  /** The chosen project's id once it has the folder at `at`, null for no project, or why it failed. */
+  const useInProject = async (at: string): Promise<{ projectId: string | null } | { failed: string }> => {
+    if (useIn === 'none') return { projectId: null };
+    const what = useIn === 'project' ? 'the project wasn’t created' : 'it wasn’t added to the project';
+    const failed = (reason = 'unknown error') => ({ failed: `${folder.name} is on ${THIS_HOST}, but ${what}: ${reason}` });
+    try {
       if (useIn === 'project') {
-        const project = await window.electronAPI.projects.createHost({ hostPath: root, name: folder.name });
-        // The folder is on this Mac either way; a project that failed can be made later.
-        if (!project.success) {
-          onAdded(null);
-          return {
-            success: false,
-            error: `${folder.name} is on this Mac, but the project wasn’t created: ${project.error ?? 'unknown error'}`,
-          };
-        }
-        projectId = project.project?.id ?? null;
-      } else if (useIn === 'existing' && existingId) {
-        // An extra folder in that project, read by Hermes (ADR 0028's reference folders).
-        const attached = await window.electronAPI.projects.addSourceFolder({ projectId: existingId, hostPath: root });
-        if (!attached.success) {
-          onAdded(null);
-          return {
-            success: false,
-            error: `${folder.name} is on this Mac, but it wasn’t added to the project: ${attached.error ?? 'unknown error'}`,
-          };
-        }
-        projectId = existingId;
+        const made = await window.electronAPI.projects.createHost({ hostPath: at, name: folder.name });
+        return made.success ? { projectId: made.project?.id ?? null } : failed(made.error);
       }
-      return { success: true, projectId };
+      // An extra folder in that project, read by Hermes (ADR 0028's reference folders).
+      const attached = await window.electronAPI.projects.addSourceFolder({ projectId: existingId, hostPath: at });
+      return attached.success ? { projectId: existingId } : failed(attached.error);
+    } catch (error) {
+      return failed(errorText(error));
+    }
+  };
+
+  const add = async () => {
+    if (!location) return;
+    if (addedAt && useIn === 'none') {
+      onClose();
+      return;
+    }
+    const result = await run(async () => {
+      if (!addedAt) {
+        const added = await api().folderAdd({ circle: circle.key, key: folder.key, root: location });
+        if (added.success === false) return added;
+      }
+      const used = await useInProject(location);
+      if ('projectId' in used) return { success: true, projectId: used.projectId };
+      // The folder is on this Mac either way, so the caller hears of it once and a retry skips it.
+      if (!addedAt) {
+        setAddedAt(location);
+        onAdded(null);
+      }
+      return { success: false, error: used.failed };
     });
     if (!result || result.success === false) return;
     onClose();
     onAdded(result.projectId);
+  };
+
+  const confirmLabel = (): string => {
+    if (addedAt) {
+      if (useIn === 'none') return 'Done';
+      if (useIn === 'project') return busy ? 'Creating…' : 'Create project';
+      return busy ? 'Adding…' : 'Add to project';
+    }
+    if (busy) return 'Adding…';
+    return folder.offered ? `Add and download ${formatBytes(folder.offered.bytes)}` : 'Add and download';
   };
 
   const size = folder.offered ? `, ${formatBytes(folder.offered.bytes)}` : '';
@@ -118,14 +144,14 @@ export const AddSharedFolderSheet: React.FC<{
       onClose={onClose}
       busy={busy}
       titleId="wb-add-shared-folder"
-      title={`Add ${folder.name} to this Mac`}
+      title={`Add ${folder.name} to ${THIS_HOST}`}
       error={error}
       actions={
         <SheetConfirmActions
           busy={busy}
           onCancel={onClose}
-          confirmDisabled={!root || (useIn === 'existing' && !existingId)}
-          confirmLabel={busy ? 'Adding…' : folder.offered ? `Add and download ${formatBytes(folder.offered.bytes)}` : 'Add and download'}
+          confirmDisabled={!location || (useIn === 'existing' && !existingId)}
+          confirmLabel={confirmLabel()}
           onConfirm={() => void add()}
         />
       }
@@ -136,8 +162,8 @@ export const AddSharedFolderSheet: React.FC<{
       </p>
       <Field label="Location" htmlFor="wb-add-shared-folder-root">
         <span className="wb-add-shared-root">
-          <Input id="wb-add-shared-folder-root" type="text" className="flex-1 font-mono" value={root ? abbreviateHome(root) : ''} readOnly />
-          <Button variant="secondary" block type="button" disabled={busy} onClick={() => void change()}>
+          <Input id="wb-add-shared-folder-root" type="text" className="flex-1 font-mono" value={location ? abbreviateHome(location) : ''} readOnly />
+          <Button variant="secondary" block type="button" disabled={busy || addedAt !== null} onClick={() => void change()}>
             Change…
           </Button>
         </span>
@@ -182,7 +208,7 @@ export const AddSharedFolderSheet: React.FC<{
         {reader
           ? 'You can read it; your copy is read-only.'
           : `You can edit it. What you and your agents write here goes to everyone in ${circle.name} who added it.`}{' '}
-        If you leave {circle.name}, your copy stays on this Mac.
+        If you leave {circle.name}, your copy stays on {THIS_HOST}.
       </Callout>
     </Sheet>
   );

@@ -109,6 +109,29 @@ function changeLabel(verb: string, targets: string[]): string | null {
 /** How labels name the computer: "this Mac" on macOS, "this computer" elsewhere. */
 export type HostNoun = 'this Mac' | 'this computer';
 
+export function hostNoun(isMac: boolean): HostNoun {
+  return isMac ? 'this Mac' : 'this computer';
+}
+
+/** The noun without "this", for "the Mac" and "a busy computer". */
+export function machineWord(host: HostNoun): 'Mac' | 'computer' {
+  return host === 'this Mac' ? 'Mac' : 'computer';
+}
+
+/**
+ * The app that shows files, for "Show in …". Linux desktops each ship their own (Files, Dolphin,
+ * Thunar), so there it has no name.
+ */
+export function fileManagerName(os: 'mac' | 'windows' | 'other'): string {
+  if (os === 'mac') return 'Finder';
+  return os === 'windows' ? 'File Explorer' : 'your file manager';
+}
+
+/** What the system calls the place deleted files wait in, after "the". */
+export function trashName(isWindows: boolean): 'Recycle Bin' | 'Trash' {
+  return isWindows ? 'Recycle Bin' : 'Trash';
+}
+
 /** The label for one stage that starts a command, or null when Boundary has no words for it. */
 function describeStage(words: string[], host: HostNoun): string | null {
   const [first, ...args] = words;
@@ -130,7 +153,7 @@ function describeStage(words: string[], host: HostNoun): string | null {
     case 'uname':
       return host === 'this Mac' ? 'Read the macOS version' : 'Read the system version';
     case 'uptime':
-      return `Checked how long ${host === 'this Mac' ? 'the Mac' : 'the computer'} has been on`;
+      return `Checked how long the ${machineWord(host)} has been on`;
     case 'last':
       return 'Read restart and login history';
     case 'df':

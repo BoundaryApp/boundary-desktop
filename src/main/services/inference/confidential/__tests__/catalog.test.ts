@@ -169,6 +169,30 @@ describe('parseCatalog', () => {
       expect(pinned.ok && pinned.catalog.providers.map((p) => [p.id, p.level])).toEqual([['privatemode', 'A']]);
     });
 
+    it('keeps hardware pins beside manifest pins, without repeats', () => {
+      const result = parseCatalog(catalogFixture({ providers: [provider({ manifestSha256: [pin], hardwareSha256: [other, other] })] }));
+      expect(result.ok && result.dropped).toEqual([]);
+      expect(result.ok && result.catalog.providers[0].hardwareSha256).toEqual([other]);
+    });
+
+    it.each([
+      ['an empty list', []],
+      ['upper-case hex', [pin.toUpperCase()]],
+      ['a non-string entry', [1]],
+    ])('drops a provider whose hardware pins are %s', (_label, value) => {
+      const result = parseCatalog(catalogFixture({ providers: [provider({ manifestSha256: [pin], hardwareSha256: value })] }));
+      expect(result.ok && result.catalog.providers).toEqual([]);
+      expect(result.ok && result.dropped).toEqual([
+        { providerId: 'prem', reason: 'hardwareSha256 must be a non-empty list of lowercase SHA-256 hex digests' },
+      ]);
+    });
+
+    it('drops a provider with hardware pins but no manifest pins', () => {
+      const result = parseCatalog(catalogFixture({ providers: [provider({ id: 'privatemode', hardwareSha256: [other] })] }));
+      expect(result.ok && result.catalog.providers).toEqual([]);
+      expect(result.ok && result.dropped).toEqual([{ providerId: 'privatemode', reason: 'hardwareSha256 needs manifestSha256' }]);
+    });
+
     it('keeps Privatemode at level B without pins, and other providers at level A without them', () => {
       const result = parseCatalog(catalogFixture({ providers: [provider({ id: 'privatemode' }), provider({ id: 'near', level: 'A' })] }));
       expect(result.ok && result.catalog.providers.map((p) => [p.id, p.level])).toEqual([['privatemode', 'B'], ['near', 'A']]);

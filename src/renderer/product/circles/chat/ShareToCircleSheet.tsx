@@ -3,6 +3,7 @@ import {
   GENERAL_CHANNEL_ID,
   generalChannel,
   MAX_MESSAGE_TEXT_BYTES,
+  messageTextBytes,
   type CircleChannel,
   type CircleSnapshot,
 } from '@boundary/circles/shared';
@@ -11,6 +12,7 @@ import { NativeSelect } from '../../../components/ui/native-select';
 import { Textarea } from '../../../components/ui/textarea';
 import { useAction } from '../useCircles';
 import './circleChat.css';
+import { THIS_HOST } from '../../thisHost';
 
 /** What a Hermes chat message offers to share: its text, who wrote it and, for a reply, the model. */
 export interface CircleShareDraft {
@@ -48,8 +50,6 @@ function saveLast(key: string, channel: string): void {
   }
 }
 
-const bytesOf = (text: string): number => new TextEncoder().encode(text).length;
-
 /**
  * Share one Hermes chat message to a Circle channel (Circle chats spec decision 14). Only the
  * text in the box is posted, and only when the user presses Share.
@@ -63,32 +63,40 @@ export const ShareToCircleSheet: React.FC<{
   onShared: (target: CircleShareTarget) => void;
 }> = ({ draft, circles, channels, onClose, onShared }) => {
   const writable = useMemo(() => circles.filter((circle) => circle.writable && !circle.needsUpdate), [circles]);
-  const [circleKey, setCircleKey] = useState('');
-  const [channel, setChannel] = useState(GENERAL_CHANNEL_ID);
+  /** Where the share goes; null until this draft has started on a Circle. */
+  const [place, setPlace] = useState<{ circleKey: string; channel: string } | null>(null);
   const [text, setText] = useState('');
   const { busy, error, run, setError } = useAction();
 
   // Each open starts from the message's text and the last place shared to.
   useEffect(() => {
     if (!draft) return;
+    setText(draft.text);
+    setPlace(null);
+    setError(null);
+  }, [draft]);
+
+  // Once per draft, when there is a Circle to start on: `writable` changes with every Circles
+  // update, and only the user moves a share after that.
+  useEffect(() => {
+    if (!draft || place || writable.length === 0) return;
     const last = readLast();
     const start = writable.find((circle) => circle.key === last?.key) ?? writable[0];
-    setCircleKey(start?.key ?? '');
-    setChannel(start && last?.key === start.key ? last.channel : GENERAL_CHANNEL_ID);
-    setText(draft.text);
-    setError(null);
-  }, [draft, writable]);
+    setPlace({ circleKey: start.key, channel: last?.key === start.key ? last.channel : GENERAL_CHANNEL_ID });
+  }, [draft, place, writable]);
 
-  const circle = writable.find((item) => item.key === circleKey) ?? null;
-  const channelList = channels[circleKey]?.length ? channels[circleKey] : [generalChannel()];
-  const chosen = channelList.find((item) => item.id === channel) ?? channelList[0];
-  const bytes = bytesOf(text);
+  // Null when the place can't take the share now. The user then chooses again; it never moves by itself.
+  const circle = writable.find((item) => item.key === place?.circleKey) ?? null;
+  const loadedChannels = circle ? channels[circle.key] : undefined;
+  const channelList = loadedChannels?.length ? loadedChannels : [generalChannel()];
+  const chosen = (circle && channelList.find((item) => item.id === place?.channel)) || null;
+  const bytes = messageTextBytes(text);
   const tooLong = bytes > MAX_MESSAGE_TEXT_BYTES;
   const from =
     draft?.role === 'assistant' && draft.model ? `Shared from a chat · reply from ${draft.model}` : 'Shared from a chat';
 
   const share = async () => {
-    if (!draft || !circle || busy || !text.trim() || tooLong) return;
+    if (!draft || !circle || !chosen || busy || !text.trim() || tooLong) return;
     const shared = { role: draft.role, ...(draft.role === 'assistant' && draft.model ? { model: draft.model } : {}) };
     const result = await run(() => window.electronAPI.circles.chatPost({ key: circle.key, channel: chosen.id, text, shared }));
     if (!result || result.success === false) return;
@@ -108,26 +116,28 @@ export const ShareToCircleSheet: React.FC<{
         <SheetConfirmActions
           busy={busy}
           confirmLabel={busy ? 'Sharing…' : 'Share'}
-          confirmDisabled={!circle || !text.trim() || tooLong}
+          confirmDisabled={!circle || !chosen || !text.trim() || tooLong}
           onCancel={onClose}
           onConfirm={() => void share()}
         />
       }
     >
       {writable.length === 0 ? (
-        <p className="wb-sheet-help">None of your Circles can take messages from this Mac yet.</p>
+        <p className="wb-sheet-help">None of your Circles can take messages from {THIS_HOST} yet.</p>
       ) : (
         <div className="wb-circle-share">
           <div className="wb-circle-share-pick">
             <label>
               <span>Circle</span>
               <NativeSelect
-                value={circleKey}
-                onChange={(event) => {
-                  setCircleKey(event.target.value);
-                  setChannel(GENERAL_CHANNEL_ID);
-                }}
+                value={circle?.key ?? ''}
+                onChange={(event) => setPlace({ circleKey: event.target.value, channel: GENERAL_CHANNEL_ID })}
               >
+                {circle ? null : (
+                  <option value="" disabled>
+                    Choose a Circle
+                  </option>
+                )}
                 {writable.map((item) => (
                   <option key={item.key} value={item.key}>
                     {item.name}
@@ -137,7 +147,16 @@ export const ShareToCircleSheet: React.FC<{
             </label>
             <label>
               <span>Channel</span>
-              <NativeSelect value={chosen.id} onChange={(event) => setChannel(event.target.value)}>
+              <NativeSelect
+                value={chosen?.id ?? ''}
+                disabled={!circle}
+                onChange={(event) => circle && setPlace({ circleKey: circle.key, channel: event.target.value })}
+              >
+                {chosen ? null : (
+                  <option value="" disabled>
+                    {circle && !loadedChannels ? 'Loading channels…' : 'Choose a channel'}
+                  </option>
+                )}
                 {channelList.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name}

@@ -2,25 +2,11 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
-import type { ProjectSourcesRailProps } from '../ProjectSourcesRail';
 import { RightInspector } from '../RightInspector';
 import type { WritingCheckRequest } from '../WritingCheckPane';
 
 stubElectronAPI({ agents: { getSoul: vi.fn(async () => ({ success: false })), revealSoul: vi.fn() } });
 
-const projectTab: Omit<ProjectSourcesRailProps, 'role'> = {
-  project: null,
-  inspect: null,
-  connecting: false,
-  rpcAvailable: true,
-  onChangeFolder: (): void => undefined,
-  onChooseFolder: (): void => undefined,
-  onRevealHub: (): void => undefined,
-  onRevealSource: (): void => undefined,
-  onRefreshIndex: (): void => undefined,
-  onAddFolder: (): void => undefined,
-  onRemoveSource: (): void => undefined,
-};
 
 const FLAGGED = [
   'Great question! Remote work has become a pivotal part of the business landscape.',
@@ -36,19 +22,23 @@ const PLAIN = [
   'waiting on it.',
 ].join(' ');
 
-function inspector(check: WritingCheckRequest | null, handlers: Partial<Record<'onCloseCheck' | 'onShowCheckedReply', () => void>> = {}) {
+const builtin = {
+  slug: 'assistant',
+  builtIn: true,
+  displayName: 'Marlow',
+  handle: 'marlow',
+  role: 'Assistant',
+  createdAt: '2026-01-01T00:00:00.000Z',
+};
+
+function inspector(check: WritingCheckRequest | null, handlers: Partial<Record<'onBack' | 'onShowCheckedReply', () => void>> = {}) {
   return (
     <RightInspector
-      centerMode="conversation"
-      kind="hermes"
-      activeChannel={null}
-      activeAgent={null}
-      agents={[]}
-      threadId="t1"
-      projectTab={projectTab}
+      whosHere={<p>Who is here</p>}
+      details={check ? { kind: 'check', check } : null}
+      onBack={handlers.onBack ?? (() => undefined)}
+      agents={[builtin]}
       onAddToChannel={() => undefined}
-      writingCheck={check}
-      onCloseCheck={handlers.onCloseCheck ?? (() => undefined)}
       onShowCheckedReply={handlers.onShowCheckedReply ?? (() => undefined)}
     />
   );
@@ -63,14 +53,14 @@ const request = (markdown: string, seq = 1): WritingCheckRequest => ({
 
 const marks = () => document.querySelectorAll('.wb-check-prose mark');
 
-describe('Writing check in the inspector', () => {
+describe('Writing check as details', () => {
   afterEach(cleanup);
 
-  it('has no Check tab until a reply is checked, then opens on it', () => {
+  it("shows a check in place of Who's here", () => {
     const { rerender } = render(inspector(null));
-    expect(screen.queryByRole('button', { name: 'Check' })).toBeNull();
+    expect(screen.getByText('Who is here')).toBeTruthy();
     rerender(inspector(request(FLAGGED)));
-    expect(screen.getByRole('button', { name: 'Check' }).className).toContain('is-on');
+    expect(screen.queryByText('Who is here')).toBeNull();
     expect(screen.getByText('Writing check')).toBeTruthy();
     expect(screen.getByText('Reply · Today 11:42')).toBeTruthy();
   });
@@ -107,21 +97,14 @@ describe('Writing check in the inspector', () => {
     expect(marks().length).toBe(0);
   });
 
-  it('closes, and shows the reply in the chat', async () => {
-    const onCloseCheck = vi.fn();
+  it("shows the reply in the chat, and goes back with ‹ Who's here", async () => {
+    const onBack = vi.fn();
     const onShowCheckedReply = vi.fn();
-    render(inspector(request(FLAGGED), { onCloseCheck, onShowCheckedReply }));
+    render(inspector(request(FLAGGED), { onBack, onShowCheckedReply }));
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Show in chat' })));
     expect(onShowCheckedReply).toHaveBeenCalledWith('m1');
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Close check' })));
-    expect(onCloseCheck).toHaveBeenCalled();
-  });
-
-  it('returns to the Check tab when another reply is checked', async () => {
-    const { rerender } = render(inspector(request(FLAGGED, 1)));
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Project' })));
-    expect(screen.getByRole('button', { name: 'Check' }).className).not.toContain('is-on');
-    rerender(inspector(request(PLAIN, 2)));
-    expect(screen.getByRole('button', { name: 'Check' }).className).toContain('is-on');
+    expect(screen.queryByRole('button', { name: 'Close check' })).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: "‹ Who's here" })));
+    expect(onBack).toHaveBeenCalled();
   });
 });

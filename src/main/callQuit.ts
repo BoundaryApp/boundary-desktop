@@ -1,6 +1,7 @@
 import type { MessageBoxOptions } from 'electron';
 import { handle } from './ipc';
 import { onPageGone, type PageEvents } from './services/windows';
+import { APP_NAME } from '../shared/buildIdentity';
 
 type ShowDialog = (options: MessageBoxOptions) => Promise<{ response: number }>;
 
@@ -78,7 +79,7 @@ export async function confirmQuit(show: ShowDialog, warnings: string[]): Promise
   try {
     const { response } = await show({
       type: 'question',
-      message: callLive ? "You're in a call" : 'Quit Boundary?',
+      message: callLive ? "You're in a call" : `Quit ${APP_NAME}?`,
       detail: [...(callLive ? ['Quitting leaves it.'] : []), ...warnings].join('\n\n'),
       buttons: ['Quit', 'Cancel'],
       defaultId: 0,

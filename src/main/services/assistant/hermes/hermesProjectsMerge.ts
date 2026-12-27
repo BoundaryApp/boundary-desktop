@@ -28,6 +28,15 @@ export function hostPathForLibrarySlug(dataRoot: string, slug: string): string {
   return path.join(dataRoot, 'projects', slug);
 }
 
+/**
+ * The name to show for a library project. Hermes calls one it finds on disk, and the row its first
+ * `set_active` makes, by the folder's name (stack `projects_library.py`), so that name never
+ * replaces the one the user gave. Any other name was set in Hermes and stands.
+ */
+function libraryProjectName(gatewayName: string, slug: string, storedName: string): string {
+  return gatewayName && gatewayName !== slug ? gatewayName : storedName;
+}
+
 function findStoredMatch(
   stored: readonly HermesProjectRecord[],
   gateway: GatewayProjectInfo
@@ -111,7 +120,7 @@ function mergeGatewayProjectsIntoStore(options: {
         relToLibrary === '' ||
         (!relToLibrary.startsWith('..') && !path.isAbsolute(relToLibrary));
       const isHostOutsideLibrary = existing.kind === 'host-folder' && !isUnderLibrary;
-      const name = gp.name || existing.name;
+      const name = libraryProjectName(gp.name, slug, existing.name);
       // Moved to its own path, its row not yet re-pointed (ADR 0080 §8): the record's path stands.
       const movedOut = existing.kind === 'host-folder' && !isLibraryContainerPath(existing.containerPath);
       const hostPath = isHostOutsideLibrary

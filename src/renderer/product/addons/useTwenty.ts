@@ -1,5 +1,5 @@
 import type { TwentyWorkspace } from '../../../shared/types/addons';
-import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
+import { createIpcStore, followMain, useIpcStore } from '../../lib/ipcStore';
 import { errorText } from '../../../shared/utils/errorText';
 import { callIpc, lineFromIpc } from './addonPageActions';
 import type { IpcResult } from '../../../shared/ipc/result';
@@ -48,16 +48,15 @@ export function useTwentyWorkspaces(): TwentyWorkspace[] | null {
 
 const pending = createIpcStore<string[]>({
   initial: [],
-  start: (store) => {
-    window.electronAPI.addons.onPendingChanged((next) => {
-      store.set(next);
-      void reloadTwenty();
-    });
-    void window.electronAPI.addons
-      .pending()
-      .then((current) => store.set(current))
-      .catch((): void => undefined);
-  },
+  start: (store) =>
+    followMain(store, {
+      read: () => window.electronAPI.addons.pending(),
+      onChange: (apply) =>
+        window.electronAPI.addons.onPendingChanged((next) => {
+          apply(next);
+          void reloadTwenty();
+        }),
+    }),
 });
 
 /** The changes that take effect at the next assistant restart, one line each. */

@@ -328,9 +328,9 @@ describe('setHostPorts', () => {
 });
 
 describe('the stack’s files', () => {
-  it('reads the flags, with the default port for a bad one', async () => {
-    stack.setEnv({ ACTUAL_MCP_ENABLED: 'true', ACTUAL_LOCAL_ENABLED: '0', ACTUAL_PORT: 'x' });
-    expect(await readActualFlags(stack.files)).toEqual({ enabled: true, local: false, hostPorts: false, port: 5006 });
+  it('reads the flags', async () => {
+    stack.setEnv({ ACTUAL_MCP_ENABLED: 'true', ACTUAL_LOCAL_ENABLED: '0' });
+    expect(await readActualFlags(stack.files)).toEqual({ enabled: true, local: false, hostPorts: false });
   });
 
   it('reads write access from bind.default only, ignoring an older row’s access field', async () => {

@@ -134,8 +134,11 @@ export interface CirclesInvokeChannels {
   'circles:service-access': (input: { circle: string; provider: string; service: string; access: ShareLevel }) => CirclesResult;
   /** Why a folder can't be shared as it is, or null; checked before the share sheet's People step. */
   'circles:folder-check': (input: { path: string }) => { problem: SharedFolderProblem | null };
-  /** Where a folder added from a Circle lives by default: `~/Circles/<Circle>/<folder>`. */
-  'circles:folder-default-root': (input: { circle: string; name: string }) => string;
+  /**
+   * Where a folder added from a Circle lives by default: `~/Circles/<Circle>/<folder>`, with both
+   * names made safe as folder names. With no `name`, the Circle's folder.
+   */
+  'circles:folder-default-root': (input: { circle: string; name?: string }) => string;
   'circles:folder-share': (input: ShareFolderInput) => CirclesResult<{ key: string; root: string }>;
   /** Add an offered folder to this Mac at `root`; `key` is the folder's. */
   'circles:folder-add': (input: { circle: string; key: string; root: string }) => CirclesResult;

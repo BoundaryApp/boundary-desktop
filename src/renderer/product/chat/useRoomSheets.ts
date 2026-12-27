@@ -29,7 +29,7 @@ export function roomForChat(
 
 /**
  * Rooms (ADR 0010 §3, 0008): create one, make one from the open Hermes chat, rename, delete,
- * add an agent from its card, and change members from the Room tab.
+ * add an agent from its card, and change members from channel details.
  */
 export function useRoomSheets({
   ids,
@@ -48,6 +48,7 @@ export function useRoomSheets({
   activeProjectId: string | null;
   activeChannel: ChannelRecord | null;
   openThread: (threadId: string) => Promise<void>;
+  /** Switches to the scope, opening its last conversation or its empty composer. */
   goToProject: (projectId: string | null) => void;
   showConversation: () => void;
 }) {
@@ -156,7 +157,7 @@ export function useRoomSheets({
     [renaming, renameSheet, setChannels, setThreads]
   );
 
-  // Room tab membership. Errors surface on the rail like other thread errors.
+  // Channel details' membership. Errors surface on the rail like other thread errors.
   const changeMember = useCallback(
     async (change: 'add' | 'remove', channelId: string, agentSlug: string): Promise<boolean> => {
       setThreadError(null);

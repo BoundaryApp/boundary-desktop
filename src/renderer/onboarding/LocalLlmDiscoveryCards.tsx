@@ -1,10 +1,15 @@
 import React, { useState } from 'react';
-import type { DiscoveredLocalLlm } from '../../shared/types/onboarding';
-import { hasLoadedLocalLlmModel, preferredLocalLlmModelId } from '../../shared/localLlm';
+import type { DiscoveredLocalLlm, DiscoveredLocalLlmModel } from '../../shared/types/onboarding';
+import { localLlmLoadingNotice, preferredLocalLlmModelId } from '../../shared/localLlm';
 import { Button } from '../components/ui/button';
 import { Pill } from '../components/ui/badge';
 import { ChoiceRow } from './ChoiceRow';
 import { ModelPicker } from './ModelPicker';
+import { THIS_HOST } from '../product/thisHost';
+
+function modelLabel(model: DiscoveredLocalLlmModel): string {
+  return `${model.id} (${model.loaded ? 'loaded' : 'not loaded'})`;
+}
 
 interface LocalLlmDiscoveryCardsProps {
   endpoints: DiscoveredLocalLlm[];
@@ -24,19 +29,18 @@ export const LocalLlmDiscoveryCards: React.FC<LocalLlmDiscoveryCardsProps> = ({
     <div className="flex flex-col gap-3">
       {endpoints.map((endpoint) => {
         const isSelected = selectedUrl === endpoint.baseUrl;
-        const canAdopt = hasLoadedLocalLlmModel(endpoint);
-        const loaded = endpoint.models.filter((model) => model.loaded);
-        const available = endpoint.models.filter((model) => !model.loaded);
+        const canAdopt = endpoint.models.length > 0;
         const defaultModelId = preferredLocalLlmModelId(endpoint) ?? '';
         const selectedModelId = selectedModels[endpoint.baseUrl] ?? defaultModelId;
+        const selectedModel = endpoint.models.find((model) => model.id === selectedModelId);
 
         return (
           <ChoiceRow
             key={endpoint.baseUrl}
-            title={`${endpoint.displayName} on this Mac`}
+            title={`${endpoint.displayName} on ${THIS_HOST}`}
             badge={
               <Pill variant={canAdopt ? 'ok' : 'warn'} dot>
-                {canAdopt ? 'Detected' : 'No model loaded'}
+                {canAdopt ? 'Detected' : 'No models'}
               </Pill>
             }
             description={
@@ -56,27 +60,28 @@ export const LocalLlmDiscoveryCards: React.FC<LocalLlmDiscoveryCardsProps> = ({
               </Button>
             }
           >
-            {loaded.length > 1 && canAdopt ? (
+            {endpoint.models.length > 1 ? (
               <ModelPicker
-                models={loaded.map((model) => ({ id: model.id, displayName: model.id }))}
+                models={endpoint.models.map((model) => ({
+                  id: model.id,
+                  displayName: modelLabel(model),
+                }))}
                 selectedModelId={selectedModelId}
                 onSelect={(modelId) =>
                   setSelectedModels((current) => ({ ...current, [endpoint.baseUrl]: modelId }))
                 }
-                label="Loaded model"
+                label="Model"
               />
             ) : null}
-            {(loaded.length === 1 || available.length > 0 || !canAdopt) && (
-              <div className="space-y-1 text-xs text-fg-muted">
-                {loaded.length === 1 && <p>Loaded: {loaded[0].id}</p>}
-                {available.length > 0 && (
-                  <p className="text-fg-faint">
-                    Downloaded: {available.map((model) => model.id).join(', ')}
-                  </p>
-                )}
-                {!canAdopt && <p>Load a model in {endpoint.displayName}, then it will appear here.</p>}
-              </div>
-            )}
+            <div className="space-y-1 text-xs text-fg-muted">
+              {endpoint.models.length === 1 && <p>Model: {modelLabel(endpoint.models[0])}</p>}
+              {!canAdopt && (
+                <p>Download a model in {endpoint.displayName}, then it will appear here.</p>
+              )}
+              {isSelected && selectedModel && !selectedModel.loaded && (
+                <p role="status">{localLlmLoadingNotice(selectedModel.id)}</p>
+              )}
+            </div>
             <p className="text-xs text-fg-faint">
               A local model shares memory and GPU with the assistant on this machine.
             </p>

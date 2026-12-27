@@ -22,7 +22,17 @@ const modules = import.meta.glob<{ default: MainExperiment }>('../experiments/*/
   eager: true,
 });
 
-const experiments: MainExperiment[] = Object.values(modules).map((module) => module.default);
+export interface NamedExperiment {
+  /** The experiment's folder name. */
+  id: string;
+  experiment: MainExperiment;
+}
+
+const named: NamedExperiment[] = Object.entries(modules).map(([path, module]) => ({
+  id: path.split('/').at(-2) ?? path,
+  experiment: module.default,
+}));
+const experiments: MainExperiment[] = named.map((entry) => entry.experiment);
 
 export function registerExperiments(): void {
   for (const experiment of experiments) {
@@ -36,9 +46,22 @@ export async function startExperimentsBeforeWindow(): Promise<void> {
   }
 }
 
-/** Runs every experiment's `stop`, all at once. Never rejects. */
+/** Runs every experiment's `stop`, all at once, and logs each one that rejects. Never rejects. */
 export async function stopExperiments(): Promise<void> {
-  await Promise.allSettled(experiments.map(async (experiment) => experiment.stop?.()));
+  await stopEach(named);
+}
+
+/** `stopExperiments` over a given list, so tests can pass their own experiments. */
+export async function stopEach(list: readonly NamedExperiment[]): Promise<void> {
+  const results = await Promise.allSettled(list.map(async ({ experiment }) => experiment.stop?.()));
+  results.forEach((result, index) => {
+    if (result.status === 'rejected') {
+      persistDebugLog('startup', 'experiment stop failed', {
+        experiment: list[index].id,
+        ...serializeError(result.reason),
+      });
+    }
+  });
 }
 
 /**

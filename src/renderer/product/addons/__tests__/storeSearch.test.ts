@@ -47,7 +47,7 @@ describe('searchBuiltIns', () => {
 
 describe('applyStoreFilters', () => {
   it('drops what won’t fit, what leaves this Mac, and what’s installed', () => {
-    const big = addonStoreItem(listing({ usedMiB: 11800 }), null, []);
+    const big = addonStoreItem(listing({ usedMiB: 11800, engineResizable: false }), null, []);
     expect(applyStoreFilters([big, n8n, rag], { ...NO_FILTERS, fits: true })).toEqual([n8n, rag]);
     expect(applyStoreFilters(all, { ...NO_FILTERS, local: true })).toEqual([twenty, rag]);
     const on = addonStoreItem(listing({}, true), null, [localWorkspace()]);

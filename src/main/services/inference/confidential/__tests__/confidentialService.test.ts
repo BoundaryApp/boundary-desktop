@@ -27,12 +27,14 @@ vi.mock('../../../secrets/osEncryption', () => ({
   replaceCiphertext: (): null => null,
 }));
 
-import type { ConfidentialAdapter } from '../adapter';
+import type { AttestationResult, ConfidentialAdapter } from '../adapter';
+import { CatalogSource } from '../catalogSource';
 import type { CatalogSnapshot } from '../catalogStore';
-import { ConfidentialService, SEND_FAILURE_COOLDOWN_MS } from '../confidentialService';
-import { ConfidentialStore, type StoredConfidential } from '../confidentialStore';
+import { ConfidentialService, SEND_FAILURE_COOLDOWN_MS, TOOL_TEST_TIMEOUT_MS } from '../confidentialService';
+import { ConfidentialStore, keychainUnavailableText, type StoredConfidential } from '../confidentialStore';
 import { createDevAdapter, loadDevCatalog } from '../devProviders';
 import { createPoolSender } from '../poolSender';
+import { THIS_HOST } from '../../../../thisHost';
 import { SPEND_WINDOW_MS, SpendLog } from '../spendLog';
 
 const devCatalog = loadDevCatalog(path.resolve(__dirname, '../../../../../../resources')) as ConfidentialCatalog;
@@ -77,6 +79,10 @@ function setup(
     adapterFor?: AdapterFor;
     now?: () => number;
     spendLog?: SpendLog;
+    /** Read on every call, for tests that change the catalog. */
+    liveSnap?: () => CatalogSnapshot;
+    onUnreviewedRelease?: () => void;
+    bundledName?: (id: string) => string | null;
   } = {}
 ) {
   const raw = opts.raw ?? memoryStore();
@@ -85,12 +91,14 @@ function setup(
   const service = new ConfidentialService({
     enabled: opts.enabled ?? true,
     store: new ConfidentialStore(raw),
-    catalog: () => opts.snap ?? snapshot(),
+    catalog: opts.liveSnap ?? (() => opts.snap ?? snapshot()),
     adapterFor: opts.adapterFor ?? ((id, key) => createDevAdapter(id, catalog, key)),
     now: opts.now ?? (() => Date.parse('2026-11-09T00:00:00Z')),
     onChange: (state) => changes.push(state),
     log,
     ...(opts.spendLog ? { spendLog: opts.spendLog } : {}),
+    ...(opts.onUnreviewedRelease ? { onUnreviewedRelease: opts.onUnreviewedRelease } : {}),
+    ...(opts.bundledName ? { bundledName: opts.bundledName } : {}),
   });
   return { raw, service, changes, log };
 }
@@ -314,6 +322,33 @@ describe('ConfidentialService', () => {
     expect(ranking?.excluded).toContainEqual({ providerId: 'near', reason: 'not-added' });
   });
 
+  it('skips a provider excluded for the model at every level, and only for that model', async () => {
+    const { service, raw } = setup();
+    await service.addProvider('prem', 'key-a');
+    await service.addProvider('near', 'key-b');
+    const state = enabled(await service.setSettings({ ...DEFAULT_POOL_SETTINGS, excludedProviders: { qwen: ['near'] } }));
+    expect(state.settings.excludedProviders).toEqual({ qwen: ['near'] });
+    expect(raw.data.settings.excludedProviders).toEqual({ qwen: ['near'] });
+    const chat = await service.rank('qwen', { privateProject: false });
+    expect(chat?.serving.map((c) => c.providerId)).toEqual(['prem']);
+    expect(chat?.excluded).toContainEqual({ providerId: 'near', reason: 'excluded' });
+    const project = await service.rank('qwen', { privateProject: true, projectFloor: 'C' });
+    expect(project?.serving.map((c) => c.providerId)).not.toContain('near');
+
+    // Excluding the last one leaves nobody serving it, like any pool nobody serves.
+    await service.setSettings({ ...DEFAULT_POOL_SETTINGS, excludedProviders: { qwen: ['near', 'prem'] } });
+    expect(await service.poolStatus('qwen', { projectFloor: 'C' })).toEqual({
+      serves: false,
+      servesPrivate: false,
+      contextLength: null,
+    });
+    const stop = await service.privateStop('qwen', { projectFloor: 'C' });
+    expect(stop?.providers.map((p) => [p.providerId, p.reason])).toEqual([
+      ['prem', 'excluded'],
+      ['near', 'excluded'],
+    ]);
+  });
+
   it('reports no catalog: available false and rank null', async () => {
     const { service } = setup({
       snap: snapshot({ catalog: null, publishedAt: null, lastRefresh: { status: 'bad-signature', at: 1 } }),
@@ -322,6 +357,13 @@ describe('ConfidentialService', () => {
     expect(state.catalog).toEqual({ available: false, publishedAt: null, stale: false, signatureFailed: true });
     expect(state.providers).toEqual([]);
     expect(await service.rank('qwen', { privateProject: false })).toBeNull();
+  });
+
+  it('calls no provider withdrawn when there is no catalog to say so', async () => {
+    const raw = memoryStore();
+    raw.data.added = ['prem'];
+    const { service } = setup({ raw, snap: snapshot({ catalog: null, publishedAt: null }) });
+    expect(enabled(await service.state()).withdrawn).toEqual([]);
   });
 
   it('calls onChange after add, remove and settings changes', async () => {
@@ -364,6 +406,64 @@ describe('ConfidentialService', () => {
     expect(first.raw.data.toolsWork).toEqual({});
   });
 
+  describe('the tool test', () => {
+    /** Dev adapters whose tool test answers `works()` at the time it runs. */
+    const toolsBy =
+      (works: () => boolean | Promise<boolean>): AdapterFor =>
+      (id, key) => ({ ...createDevAdapter(id, catalog, key), testToolCall: async () => works() });
+
+    it('gets its own longer limit, and logs how it ended', async () => {
+      const timeout = vi.spyOn(AbortSignal, 'timeout');
+      const { service, log } = setup({ adapterFor: toolsBy(() => false) });
+      await service.addProvider('prem', 'key-a');
+      expect(timeout).toHaveBeenCalledWith(TOOL_TEST_TIMEOUT_MS);
+      expect(TOOL_TEST_TIMEOUT_MS).toBeGreaterThan(15_000);
+      expect(log).toHaveBeenCalledWith('confidential tool test', { provider: 'prem', outcome: 'no-tool-call', ms: 0 });
+      timeout.mockRestore();
+    });
+
+    it('logs a test the limit stopped as timed out, and one that threw as an error, without its text', async () => {
+      const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort());
+      const first = setup({ adapterFor: toolsBy(() => false) });
+      await first.service.addProvider('prem', 'key-a');
+      timeout.mockRestore();
+      expect(first.log).toHaveBeenCalledWith('confidential tool test', { provider: 'prem', outcome: 'timed-out', ms: 0 });
+
+      const second = setup({ adapterFor: toolsBy(() => Promise.reject(new Error('quotes key-a'))) });
+      await second.service.addProvider('prem', 'key-a');
+      expect(second.log).toHaveBeenCalledWith('confidential tool test', { provider: 'prem', outcome: 'error', ms: 0 });
+      expect(JSON.stringify(second.log.mock.calls)).not.toContain('key-a');
+    });
+
+    it('runs again on request, and a pass brings the provider back into agent chats', async () => {
+      let works = false;
+      const { service, raw, changes } = setup({ adapterFor: toolsBy(() => works) });
+      await service.addProvider('prem', 'key-a');
+      expect((await service.rank('qwen', { privateProject: false }))?.excluded).toContainEqual({ providerId: 'prem', reason: 'no-tools' });
+
+      works = true;
+      const state = enabled(await service.retestTools('prem'));
+      expect(state.providers.find((p) => p.id === 'prem')?.live?.toolsWork).toBe(true);
+      expect(raw.data.toolsWork).toEqual({ prem: true });
+      expect(changes.at(-1)).toEqual(state);
+      expect((await service.rank('qwen', { privateProject: false }))?.serving.map((c) => c.providerId)).toEqual(['prem']);
+    });
+
+    it('does nothing for a provider that isn’t added', async () => {
+      const { service, raw, log } = setup();
+      await service.retestTools('prem');
+      expect(raw.data.toolsWork).toBeUndefined();
+      expect(log).not.toHaveBeenCalledWith('confidential tool test', expect.anything());
+    });
+  });
+
+  it('names a pool’s model and the providers held out only by a failed tool test', async () => {
+    const { service } = setup();
+    await service.addProvider('prem', 'notools-key');
+    expect(await service.poolBlocker('qwen')).toEqual({ modelName: expect.any(String), toolsFailed: ['Prem'] });
+    expect((await service.poolBlocker('qwen')).modelName).not.toBe('qwen');
+  });
+
   it('returns the checks that passed when the keychain is unavailable, and stores nothing', async () => {
     keychain.available = false;
     const { service, raw } = setup();
@@ -374,7 +474,7 @@ describe('ConfidentialService', () => {
       ['attestation', true],
       ['key', false],
     ]);
-    expect(result.checks[2].detail).toBe('Your Mac’s keychain isn’t available, so Boundary can’t store the key.');
+    expect(result.checks[2].detail).toBe(keychainUnavailableText());
     expect(raw.data.added).toEqual([]);
     expect(raw.data.keys).toEqual({});
   });
@@ -405,6 +505,7 @@ describe('ConfidentialService', () => {
         outcome: 'key-unavailable',
         healthy: true,
         attestation: 'passed',
+        levelCap: null,
         balanceKnown: true,
       });
       expect(JSON.stringify(log.mock.calls)).not.toMatch(/key-a|key-b|unreadable/);
@@ -776,6 +877,498 @@ describe('ConfidentialService', () => {
     });
   });
 
+  describe('a level cap from the hardware check', () => {
+    /** Privatemode's check reports whatever `result` holds when it runs. */
+    function capped() {
+      const box: { result: AttestationResult } = { result: { ok: true, level: 'B', levelReason: 'unreviewed-release' } };
+      const adapterFor: AdapterFor = (id, key) => ({
+        ...createDevAdapter(id, catalog, key),
+        ...(id === 'privatemode' ? { verifyAttestation: async () => box.result } : {}),
+      });
+      return { box, ...setup({ adapterFor }) };
+    }
+    const privatemodeView = async (service: ConfidentialService) =>
+      enabled(await service.state()).providers.find((p) => p.id === 'privatemode');
+
+    it('a private turn that finds Privatemode below the project’s level leaves the stop ready for the chat', async () => {
+      const { box, service } = capped();
+      box.result = { ok: true };
+      await service.addProvider('privatemode', 'pm-key');
+      expect((await service.poolStatus('glmflash', { projectFloor: 'A' })).servesPrivate).toBe(true);
+      box.result = { ok: true, level: 'B', levelReason: 'unreviewed-release' };
+      const sender = createPoolSender({ service });
+      const body = { messages: [{ role: 'user', content: 'hi' }], stream: false };
+      const ctx = { sessionKey: 'chat-1', privateProject: true, projectFloor: 'A' as const, tools: true };
+      expect(await sender.send('glmflash', body, new AbortController().signal, ctx)).toEqual({
+        ok: false,
+        outcome: { kind: 'unreachable', detail: 'below-level' },
+      });
+      // What the chat reads once the failed turn ends: no private route, and why.
+      expect((await service.poolStatus('glmflash', { projectFloor: 'A' })).servesPrivate).toBe(false);
+      expect((await service.privateStop('glmflash', { projectFloor: 'A' }))?.providers).toEqual([
+        expect.objectContaining({ providerId: 'privatemode', level: 'B', reason: 'below-level', levelCapReason: 'unreviewed-release' }),
+      ]);
+    });
+
+    it('adds a provider that passes at level B, saying why, and shows it at B', async () => {
+      const { service, raw } = capped();
+      const result = await service.addProvider('privatemode', 'pm-key');
+      expect(result.added).toBe(true);
+      expect(result.checks[1]).toEqual({
+        step: 'attestation',
+        ok: true,
+        detail: 'Hardware checked, level B: Privatemode is running an update Boundary hasn’t reviewed yet.',
+      });
+      expect(raw.data.added).toEqual(['privatemode']);
+      expect(await privatemodeView(service)).toMatchObject({
+        level: 'B',
+        catalogLevel: 'A',
+        live: { levelCap: 'B', levelCapReason: 'unreviewed-release' },
+      });
+      expect(service.providerLabel('privatemode')).toEqual({ name: 'Privatemode', level: 'B', levelCapReason: 'unreviewed-release' });
+    });
+
+    it('sets the cap at a refresh, and clears it when a later check passes at the catalog level', async () => {
+      const { service, box } = capped();
+      box.result = { ok: true };
+      await service.addProvider('privatemode', 'pm-key');
+      expect(await privatemodeView(service)).toMatchObject({ level: 'A', live: { levelCap: null, levelCapReason: null } });
+      box.result = { ok: true, level: 'B', levelReason: 'unreviewed-release' };
+      await service.refreshLive();
+      expect(await privatemodeView(service)).toMatchObject({ level: 'B', live: { levelCap: 'B' } });
+      box.result = { ok: true };
+      await service.refreshLive();
+      expect(await privatemodeView(service)).toMatchObject({ level: 'A', live: { levelCap: null, levelCapReason: null } });
+      expect((await service.rank('glmflash', { privateProject: true, projectFloor: 'A' }))?.serving.map((c) => c.providerId)).toEqual(['privatemode']);
+    });
+
+    it('keeps the cap through a check that can’t run or fails', async () => {
+      const { service, box } = capped();
+      await service.addProvider('privatemode', 'pm-key');
+      box.result = { ok: false, detail: 'aborted', unreachable: true };
+      await service.refreshLive();
+      expect(await privatemodeView(service)).toMatchObject({ level: 'B', problem: 'unhealthy', live: { levelCap: 'B', healthy: false } });
+      box.result = { ok: false, detail: 'verifier' };
+      await service.refreshLive();
+      expect(await privatemodeView(service)).toMatchObject({ level: 'B', problem: 'attestation-failed', live: { levelCap: 'B', attestation: 'failed' } });
+    });
+
+    it('ranks a capped provider out of a level-A pool and into a level-B one', async () => {
+      const { service } = capped();
+      await service.addProvider('privatemode', 'pm-key');
+      const atA = await service.rank('glmflash', { privateProject: true, projectFloor: 'A' });
+      expect(atA?.excluded).toContainEqual({ providerId: 'privatemode', reason: 'below-level' });
+      expect((await service.rank('glmflash', { privateProject: false }))?.serving.map((c) => c.providerId)).toEqual(['privatemode']);
+    });
+
+    it('lists a capped provider in a private stop at its found level, with why', async () => {
+      const { service } = capped();
+      await service.addProvider('privatemode', 'pm-key');
+      expect(await service.privateStop('glmflash', { projectFloor: 'A' })).toEqual({
+        modelId: 'glmflash',
+        floor: 'A',
+        lowestPrecision: DEFAULT_POOL_SETTINGS.lowestPrecision,
+        providers: [{ providerId: 'privatemode', name: 'Privatemode', level: 'B', precision: null, reason: 'below-level', levelCapReason: 'unreviewed-release' }],
+      });
+    });
+
+    it('noteLevel applies at once, and a refresh that can’t reach the check meanwhile keeps it', async () => {
+      let release!: (result: AttestationResult) => void;
+      let held = false;
+      const adapterFor: AdapterFor = (id, key) => ({
+        ...createDevAdapter(id, catalog, key),
+        ...(id === 'privatemode'
+          ? { verifyAttestation: () => (held ? new Promise<AttestationResult>((resolve) => (release = resolve)) : Promise.resolve({ ok: true } as AttestationResult)) }
+          : {}),
+      });
+      const { service } = setup({ adapterFor });
+      await service.addProvider('privatemode', 'pm-key');
+      held = true;
+      const refreshing = service.refreshLive();
+      await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+      service.noteLevel('privatemode', 'B', 'unreviewed-release');
+      expect(service.providerLabel('privatemode')).toEqual({ name: 'Privatemode', level: 'B', levelCapReason: 'unreviewed-release' });
+      release({ ok: false, detail: 'aborted', unreachable: true });
+      await refreshing;
+      expect(service.providerLabel('privatemode')).toEqual({ name: 'Privatemode', level: 'B', levelCapReason: 'unreviewed-release' });
+    });
+
+    it('noteLevel sets the cap below the catalog level and clears it at the catalog level', async () => {
+      const { service, box } = capped();
+      box.result = { ok: true };
+      await service.addProvider('privatemode', 'pm-key');
+      // Refreshes that can't reach the check keep the cap, so they only wait for noteLevel here.
+      box.result = { ok: false, detail: 'aborted', unreachable: true };
+      service.noteLevel('privatemode', 'B', 'unreviewed-release');
+      await service.refreshLive();
+      expect(await privatemodeView(service)).toMatchObject({ level: 'B', live: { levelCap: 'B', levelCapReason: 'unreviewed-release', attestation: 'passed' } });
+      service.noteLevel('privatemode', 'A', null);
+      await service.refreshLive();
+      expect(await privatemodeView(service)).toMatchObject({ level: 'A', live: { levelCap: null, levelCapReason: null } });
+    });
+  });
+
+  describe('a changed catalog', () => {
+    const OLD_PIN = 'a'.repeat(64);
+    const NEW_PIN = 'b'.repeat(64);
+
+    function withPins(manifestSha256: string[], hardwareSha256 = ['c'.repeat(64)]): ConfidentialCatalog {
+      return { ...catalog, providers: catalog.providers.map((p) => (p.id === 'privatemode' ? { ...p, manifestSha256, hardwareSha256 } : p)) };
+    }
+
+    /**
+     * Privatemode runs the release `box.running`: an adapter passes when its pins, read as it is
+     * built, hold it, at level B when `box.levelB`. Others are dev stand-ins. Each adapter records
+     * its pins and whether it was closed.
+     */
+    function deployed(pins: string[]) {
+      const box = { catalog: withPins(pins), running: OLD_PIN, levelB: false };
+      const built: { id: string; pins: string[]; adapter: ConfidentialAdapter; close: ReturnType<typeof vi.fn> }[] = [];
+      const onUnreviewedRelease = vi.fn();
+      const adapterFor: AdapterFor = (id, key) => {
+        const adapterPins = box.catalog.providers.find((p) => p.id === id)?.manifestSha256 ?? [];
+        const close = vi.fn();
+        const verifyAttestation = async (): Promise<AttestationResult> => {
+          if (adapterPins.includes(box.running)) return { ok: true };
+          return box.levelB ? { ok: true, level: 'B', levelReason: 'unreviewed-release' } : { ok: false, detail: 'manifest-unpinned' };
+        };
+        const adapter = { ...createDevAdapter(id, box.catalog, key), close, ...(id === 'privatemode' ? { verifyAttestation } : {}) };
+        built.push({ id, pins: adapterPins, adapter, close });
+        return adapter;
+      };
+      const made = setup({ adapterFor, liveSnap: () => snapshot({ catalog: box.catalog, publishedAt: box.catalog.publishedAt }), onUnreviewedRelease });
+      const swap = (next: ConfidentialCatalog): Promise<void> => {
+        const previous = box.catalog;
+        box.catalog = next;
+        return made.service.catalogChanged(previous, next);
+      };
+      return { ...made, box, built, swap, onUnreviewedRelease };
+    }
+    const view = async (service: ConfidentialService) => enabled(await service.state()).providers.find((p) => p.id === 'privatemode');
+    const ranked = async (service: ConfidentialService) => (await service.rank('glmflash', { privateProject: false }))?.serving.map((c) => c.providerId);
+
+    it('uses new pins without a restart', async () => {
+      const { service, box, built, swap } = deployed([OLD_PIN]);
+      await service.addProvider('privatemode', 'pm-key');
+      const old = await service.adapter('privatemode');
+      box.running = NEW_PIN;
+      await service.refreshLive();
+      expect(await view(service)).toMatchObject({ problem: 'attestation-failed', live: { unpinned: true } });
+      expect(service.anyUnpinned()).toBe(true);
+      await swap(withPins([OLD_PIN, NEW_PIN]));
+      const next = await service.adapter('privatemode');
+      expect(next).not.toBe(old);
+      expect(built.find((b) => b.adapter === next)?.pins).toEqual([OLD_PIN, NEW_PIN]);
+      const after = await view(service);
+      expect(after?.problem).toBeNull();
+      expect(after?.live).not.toHaveProperty('unpinned');
+      expect(service.anyUnpinned()).toBe(false);
+      expect(await ranked(service)).toContain('privatemode');
+    });
+
+    it('closes only the adapters whose pins or model ids changed', async () => {
+      const { service, built, swap } = deployed([OLD_PIN]);
+      for (const id of ['privatemode', 'near', 'prem']) {
+        await service.addProvider(id, `${id}-key`);
+        await service.adapter(id);
+      }
+      const cached = new Map(await Promise.all(['privatemode', 'near', 'prem'].map(async (id) => [id, await service.adapter(id)] as const)));
+      const closed = () => [...cached].filter(([, adapter]) => built.find((b) => b.adapter === adapter)?.close.mock.calls.length).map(([id]) => id);
+      const pinned = withPins([OLD_PIN]);
+      const reworked = (id: string, change: (offer: ConfidentialCatalog['providers'][number]['offers'][string]) => object): ConfidentialCatalog => ({
+        ...pinned,
+        providers: pinned.providers.map((p) =>
+          p.id === id ? { ...p, offers: Object.fromEntries(Object.entries(p.offers).map(([model, offer]) => [model, { ...offer, ...change(offer) }])) } : p
+        ),
+      });
+      await swap(reworked('near', () => ({ price: { inputPerM: 7, cachedInputPerM: null, outputPerM: 7 } })));
+      expect(closed()).toEqual([]);
+      await swap(reworked('near', (offer) => ({ providerModelId: `${offer.providerModelId}-v2` })));
+      expect(closed()).toEqual(['near']);
+      const hardware = withPins([OLD_PIN], ['d'.repeat(64)]);
+      await swap({ ...hardware, providers: hardware.providers.map((p) => (p.id === 'near' ? reworked('near', (offer) => ({ providerModelId: `${offer.providerModelId}-v2` })).providers.find((n) => n.id === 'near')! : p)) });
+      expect(closed()).toEqual(['privatemode', 'near']);
+    });
+
+    it('lets a chat on the old adapter finish', async () => {
+      const { service, built, swap } = deployed([OLD_PIN]);
+      await service.addProvider('privatemode', 'pm-key');
+      const sender = createPoolSender({ service });
+      const body = { messages: [{ role: 'user', content: 'hi' }], stream: true };
+      const sent = await sender.send('glmflash', body, new AbortController().signal, { sessionKey: 'chat-1', privateProject: false, tools: false });
+      if (sent.ok === false) throw new Error('not sent');
+      const serving = built.at(-1);
+      await swap(withPins([NEW_PIN]));
+      expect(serving?.close).toHaveBeenCalledTimes(1);
+      expect(await sent.response.text()).toContain('[DONE]');
+    });
+
+    it('stops serving once a pin is withdrawn', async () => {
+      const { service, swap } = deployed([OLD_PIN]);
+      await service.addProvider('privatemode', 'pm-key');
+      expect(await ranked(service)).toContain('privatemode');
+      await swap(withPins([NEW_PIN]));
+      expect(await ranked(service)).not.toContain('privatemode');
+      expect((await view(service))?.problem).toBe('attestation-failed');
+    });
+
+    it('stops serving a provider the new catalog leaves out', async () => {
+      const { service, swap } = deployed([OLD_PIN]);
+      await service.addProvider('privatemode', 'pm-key');
+      const next = withPins([OLD_PIN]);
+      await swap({ ...next, providers: next.providers.filter((p) => p.id !== 'privatemode') });
+      expect(await ranked(service)).not.toContain('privatemode');
+      expect(service.anyUnpinned()).toBe(false);
+    });
+
+    it('reports an unreviewed release from a refresh, an add and a chat', async () => {
+      const { service, box, onUnreviewedRelease } = deployed([OLD_PIN]);
+      box.running = NEW_PIN;
+      expect((await service.addProvider('privatemode', 'pm-key')).added).toBe(false);
+      expect(onUnreviewedRelease).toHaveBeenCalledTimes(1);
+      box.levelB = true;
+      expect((await service.addProvider('privatemode', 'pm-key')).added).toBe(true);
+      expect(onUnreviewedRelease).toHaveBeenCalledTimes(2);
+      await service.refreshLive();
+      expect(onUnreviewedRelease).toHaveBeenCalledTimes(3);
+      box.levelB = false;
+      await service.refreshLive();
+      expect(onUnreviewedRelease).toHaveBeenCalledTimes(4);
+      service.noteLevel('privatemode', 'B', 'unreviewed-release');
+      expect(onUnreviewedRelease).toHaveBeenCalledTimes(5);
+      service.noteFailure('privatemode', { kind: 'attestation-failed', detail: 'manifest-unpinned' });
+      service.noteFailure('privatemode', { kind: 'attestation-failed', detail: 'verifier' });
+      await service.setSettings({ ...DEFAULT_POOL_SETTINGS });
+      expect(onUnreviewedRelease).toHaveBeenCalledTimes(6);
+    });
+
+    it('reports an unreviewed release found by the key check', async () => {
+      const onUnreviewedRelease = vi.fn();
+      const adapterFor: AdapterFor = (id, key) => ({
+        ...createDevAdapter(id, catalog, key),
+        checkKey: async () => ({ ok: false, failure: { kind: 'attestation-failed', detail: 'manifest-unpinned' } }),
+      });
+      const { service } = setup({ adapterFor, onUnreviewedRelease });
+      await service.addProvider('privatemode', 'pm-key');
+      expect(onUnreviewedRelease).toHaveBeenCalledTimes(1);
+    });
+
+    it('sets unpinned from a chat’s check, and clears it on another failure but not an unreachable one', async () => {
+      const box: { result: AttestationResult } = { result: { ok: true } };
+      const adapterFor: AdapterFor = (id, key) => ({ ...createDevAdapter(id, catalog, key), verifyAttestation: async () => box.result });
+      const { service } = setup({ adapterFor });
+      await service.addProvider('privatemode', 'pm-key');
+      box.result = { ok: false, detail: 'manifest-unpinned' };
+      const sender = createPoolSender({ service });
+      await sender.send('glmflash', { messages: [], stream: false }, new AbortController().signal, { sessionKey: 'chat-1', privateProject: false, tools: false });
+      box.result = { ok: false, detail: 'aborted', unreachable: true };
+      await service.refreshLive();
+      expect(service.anyUnpinned()).toBe(true);
+      box.result = { ok: false, detail: 'verifier' };
+      await service.refreshLive();
+      expect(service.anyUnpinned()).toBe(false);
+      expect((await view(service))?.problem).toBe('attestation-failed');
+    });
+
+    /** Every check answers as unreachable while `box.down`; `checks` lists the providers checked. */
+    function flaky() {
+      const box = { catalog: withPins([OLD_PIN]), down: false, unpinned: false };
+      const checks: string[] = [];
+      const adapterFor: AdapterFor = (id, key) => ({
+        ...createDevAdapter(id, box.catalog, key),
+        verifyAttestation: async (): Promise<AttestationResult> => {
+          checks.push(id);
+          if (box.down) return { ok: false, detail: 'timeout', unreachable: true };
+          return id === 'privatemode' && box.unpinned ? { ok: false, detail: 'manifest-unpinned' } : { ok: true };
+        },
+      });
+      const made = setup({ adapterFor, liveSnap: () => snapshot({ catalog: box.catalog, publishedAt: box.catalog.publishedAt }) });
+      const swap = (next: ConfidentialCatalog): Promise<void> => {
+        const previous = box.catalog;
+        box.catalog = next;
+        return made.service.catalogChanged(previous, next);
+      };
+      return { ...made, box, checks, swap };
+    }
+
+    it('checks no provider again when only the date changed, and tells the window', async () => {
+      const { service, checks, changes, swap } = flaky();
+      await service.addProvider('near', 'near-key');
+      checks.length = 0;
+      const told = changes.length;
+      await swap({ ...withPins([OLD_PIN]), publishedAt: '2027-01-01T00:00:00Z' });
+      expect(checks).toEqual([]);
+      expect(changes.length).toBe(told + 1);
+    });
+
+    it('checks a provider whose level or pins changed, and keeps it serving when the check can’t be reached', async () => {
+      const { service, box, checks, swap } = flaky();
+      await service.addProvider('near', 'near-key');
+      await service.addProvider('privatemode', 'pm-key');
+      checks.length = 0;
+      box.down = true;
+      await swap(withPins([OLD_PIN, NEW_PIN]));
+      expect(checks).toEqual(['privatemode']);
+      expect(await ranked(service)).toEqual(expect.arrayContaining(['near', 'privatemode']));
+      const lowered = withPins([OLD_PIN, NEW_PIN]);
+      await swap({ ...lowered, providers: lowered.providers.map((p) => (p.id === 'near' ? { ...p, level: 'C' as const } : p)) });
+      expect(checks).toEqual(['privatemode', 'near']);
+    });
+
+    it('checks every added provider that hasn’t been checked this run', async () => {
+      const { service, raw, box, checks } = flaky();
+      await service.addProvider('near', 'near-key');
+      checks.length = 0;
+      const fresh = setup({
+        raw,
+        adapterFor: (id, key) => ({
+          ...createDevAdapter(id, box.catalog, key),
+          verifyAttestation: async () => {
+            checks.push(id);
+            return { ok: true };
+          },
+        }),
+      });
+      await fresh.service.catalogChanged(catalog, { ...catalog, publishedAt: '2027-01-01T00:00:00Z' });
+      expect(checks).toEqual(['near']);
+    });
+
+    it('rechecks only unpinned providers, and an outage meanwhile takes none out', async () => {
+      const { service, box, checks } = flaky();
+      await service.addProvider('near', 'near-key');
+      await service.addProvider('privatemode', 'pm-key');
+      box.unpinned = true;
+      await service.refreshLive();
+      checks.length = 0;
+      box.down = true;
+      await service.recheckUnpinned();
+      expect(checks).toEqual(['privatemode']);
+      expect(await ranked(service)).toEqual(['near']);
+      box.down = false;
+      box.unpinned = false;
+      await service.recheckUnpinned();
+      expect(await ranked(service)).toContain('privatemode');
+    });
+
+    it('gives no adapter for a provider the catalog no longer lists', async () => {
+      const { service, swap } = flaky();
+      await service.addProvider('near', 'near-key');
+      expect(await service.adapter('near')).not.toBeNull();
+      const next = withPins([OLD_PIN]);
+      await swap({ ...next, providers: next.providers.filter((p) => p.id !== 'near') });
+      expect(await service.adapter('near')).toBeNull();
+    });
+
+    describe('that withdraws an added provider', () => {
+      const without = (id: string): ConfidentialCatalog => ({ ...catalog, providers: catalog.providers.filter((p) => p.id !== id) });
+
+      /** NEAR and Prem added, then NEAR withdrawn. `built` names each adapter built since. */
+      async function withdrawn() {
+        const box = { catalog };
+        const built: string[] = [];
+        const made = setup({
+          liveSnap: () => snapshot({ catalog: box.catalog }),
+          adapterFor: (id, key) => {
+            built.push(id);
+            return createDevAdapter(id, catalog, key);
+          },
+          bundledName: (id) => catalog.providers.find((p) => p.id === id)?.name ?? null,
+        });
+        const swap = (next: ConfidentialCatalog): Promise<void> => {
+          const previous = box.catalog;
+          box.catalog = next;
+          return made.service.catalogChanged(previous, next);
+        };
+        await made.service.addProvider('near', 'near-secret-key-1234');
+        await made.service.addProvider('prem', 'prem-key');
+        built.length = 0;
+        await swap(without('near'));
+        return { ...made, built, swap };
+      }
+
+      it('lists it as withdrawn, by its bundled name and with its key’s preview, and not among the providers', async () => {
+        const { changes } = await withdrawn();
+        const state = enabled(changes.at(-1)!);
+        expect(state.withdrawn).toEqual([
+          { id: 'near', name: catalog.providers.find((p) => p.id === 'near')!.name, keyPreview: expect.objectContaining({ configured: true }) },
+        ]);
+        expect(state.providers.map((p) => p.id)).not.toContain('near');
+        expect(JSON.stringify(state)).not.toContain('near-secret-key-1234');
+      });
+
+      it('never serves a chat with it', async () => {
+        const { service } = await withdrawn();
+        expect(await service.adapter('near')).toBeNull();
+        const ranking = await service.rank('qwen', { privateProject: false });
+        expect(ranking?.serving.map((c) => c.providerId)).toEqual(['prem']);
+        expect(ranking?.excluded.map((e) => e.providerId)).not.toContain('near');
+      });
+
+      it('sends it no key when the providers are checked again', async () => {
+        const { service, built } = await withdrawn();
+        await service.refreshLive();
+        expect(built).toContain('prem');
+        expect(built).not.toContain('near');
+      });
+
+      it('removes it with its key', async () => {
+        const { service, raw } = await withdrawn();
+        const state = enabled(await service.removeProvider('near'));
+        expect(state.withdrawn).toEqual([]);
+        expect(raw.data.added).toEqual(['prem']);
+        expect(Object.keys(raw.data.keys)).toEqual(['prem']);
+        expect(raw.data.toolsWork).not.toHaveProperty('near');
+      });
+
+      it('uses it again once a catalog lists it', async () => {
+        const { service, built, swap } = await withdrawn();
+        await swap(catalog);
+        expect(built).toContain('near');
+        expect(enabled(await service.state()).withdrawn).toEqual([]);
+        expect(await service.adapter('near')).not.toBeNull();
+      });
+
+      it('falls back to its id when the build doesn’t name it', async () => {
+        const raw = memoryStore();
+        raw.data.added = ['near'];
+        const { service } = setup({ raw, snap: snapshot({ catalog: without('near') }) });
+        expect(enabled(await service.state()).withdrawn).toMatchObject([{ id: 'near', name: 'near' }]);
+      });
+    });
+
+    it('changes nothing while the pool is off', async () => {
+      const { service, changes } = setup({ enabled: false });
+      await service.recheckUnpinned();
+      await service.catalogChanged(catalog, withPins([NEW_PIN]));
+      await service.publishState();
+      expect(service.anyUnpinned()).toBe(false);
+      expect(changes).toEqual([]);
+    });
+
+    it('recovers on the hourly tick when an old chat’s failure lands after the new pins passed', async () => {
+      const { service, box, swap } = deployed([OLD_PIN]);
+      await service.addProvider('privatemode', 'pm-key');
+      box.running = NEW_PIN;
+      vi.useFakeTimers();
+      try {
+        const store = { load: vi.fn(), snapshot: () => snapshot({ catalog: null }), refresh: vi.fn(async () => snapshot({ catalog: null })) };
+        const source = new CatalogSource({ bundled: withPins([OLD_PIN, NEW_PIN]), store: store as never });
+        await swap(withPins([OLD_PIN, NEW_PIN]));
+        source.start({ onChange: vi.fn(), onNotices: vi.fn(), recheck: () => void service.refreshLive(), recheckUnpinned: () => void service.recheckUnpinned(), anyUnpinned: () => service.anyUnpinned() });
+        await vi.advanceTimersByTimeAsync(0);
+        expect((await view(service))?.problem).toBeNull();
+        service.noteFailure('privatemode', { kind: 'attestation-failed', detail: 'manifest-unpinned' });
+        await vi.advanceTimersByTimeAsync(0);
+        expect((await view(service))?.problem).toBe('attestation-failed');
+        await vi.advanceTimersByTimeAsync(3_600_000);
+        expect((await view(service))?.problem).toBeNull();
+        source.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   describe('poolSettings', () => {
     it('reads the stored settings, and null while the pool is off', async () => {
       const { service } = setup();
@@ -820,9 +1413,9 @@ describe('ConfidentialService', () => {
         floor: 'A',
         lowestPrecision: DEFAULT_POOL_SETTINGS.lowestPrecision,
         providers: [
-          { providerId: 'prem', name: 'Prem', level: 'B', precision: null, reason: 'below-level' },
-          { providerId: 'chutes', name: 'Chutes', level: 'C', precision: 'fp8', reason: 'below-level' },
-          { providerId: 'tinfoil', name: 'Tinfoil', level: 'B', precision: null, reason: 'model-not-offered' },
+          { providerId: 'prem', name: 'Prem', level: 'B', precision: null, reason: 'below-level', levelCapReason: null },
+          { providerId: 'chutes', name: 'Chutes', level: 'C', precision: 'fp8', reason: 'below-level', levelCapReason: null },
+          { providerId: 'tinfoil', name: 'Tinfoil', level: 'A', precision: null, reason: 'model-not-offered', levelCapReason: null },
         ],
       });
       expect(JSON.stringify(stop)).not.toMatch(/key-a|key-c|key-t/);
@@ -848,7 +1441,7 @@ describe('ConfidentialService', () => {
       expect(result).toMatchObject({ ok: true, providerId: 'prem', moved: 'rate-limited' });
       if (result.ok === false) throw new Error('send failed');
       expect(JSON.stringify(await result.response.json())).toContain(
-        'This reply came from Prem’s dev stand-in. No provider was called and nothing you wrote left this Mac.'
+        `This reply came from Prem’s dev stand-in. No provider was called and nothing you wrote left ${THIS_HOST}.`
       );
       // The chat stays on Prem; NEAR AI sits out its minute.
       expect(await sender.send('qwen', body, new AbortController().signal, ctx)).toMatchObject({ ok: true, providerId: 'prem', moved: null });

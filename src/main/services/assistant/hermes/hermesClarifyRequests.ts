@@ -7,6 +7,7 @@ import type {
 import type { ServerRequest } from './vendor/json-rpc-channel';
 import { ParkedRequests, type ParkedResponder } from './parkedRequests';
 import { persistDebugLog } from '../../../persistDebugLog';
+import { filledText } from '../../../../shared/utils/coerce';
 
 /**
  * Hermes's `clarify` tool asks the person one to five questions through one `clarify` server
@@ -36,10 +37,6 @@ const RECOMMENDED_SUFFIX = '(Recommended)';
 
 const parked = new ParkedRequests<HermesChatClarifyRequestEvent>();
 
-function text(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() ? value.trim() : null;
-}
-
 function stripRecommended(choice: string): { label: string; recommended: boolean } {
   const trimmed = choice.trim();
   if (trimmed.toLowerCase().endsWith(RECOMMENDED_SUFFIX.toLowerCase())) {
@@ -51,9 +48,9 @@ function stripRecommended(choice: string): { label: string; recommended: boolean
 function parseQuestion(raw: unknown, fallbackQid: string): HermesChatClarifyQuestion | null {
   if (!raw || typeof raw !== 'object') return null;
   const entry = raw as Record<string, unknown>;
-  const question = text(entry.question);
+  const question = filledText(entry.question)?.trim();
   if (!question) return null;
-  const qid = text(entry.qid) ?? fallbackQid;
+  const qid = filledText(entry.qid)?.trim() ?? fallbackQid;
   const choices: string[] = [];
   let recommended: string | undefined;
   if (Array.isArray(entry.choices)) {
@@ -94,7 +91,7 @@ export function parkClarifyRequest(
 ): HermesChatClarifyRequestEvent | null {
   if (request.method !== CLARIFY_METHOD) return null;
   const params = request.params ?? {};
-  const sessionId = text(params.session_id);
+  const sessionId = filledText(params.session_id)?.trim();
   if (!sessionId) return null;
 
   if (!Array.isArray(params.questions)) return null;

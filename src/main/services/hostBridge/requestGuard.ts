@@ -57,7 +57,7 @@ export function hostAllowed(host: string | undefined, port: number): boolean {
 const INVALID_TOKEN: GuardFailure = { status: 401, reason: 'Missing or invalid bearer token.' };
 
 /** The Origin and Host checks, which come before any token check. */
-function checkCaller(headers: IncomingHttpHeaders, port: number): GuardFailure | null {
+export function checkCaller(headers: IncomingHttpHeaders, port: number): GuardFailure | null {
   if (headers.origin !== undefined) {
     return { status: 403, reason: 'Requests from web pages are not accepted.' };
   }
@@ -121,21 +121,32 @@ export function checkAgentRequest(
   return agent === null ? INVALID_TOKEN : { agent };
 }
 
-/** A request body up to `maxBytes`; null (and the request dropped) when it is larger. */
+/** How much of an oversized body is read, as a multiple of the limit, before the request is dropped. */
+const DRAIN_LIMIT_FACTOR = 8;
+
+/**
+ * A request body up to `maxBytes`; null when it is larger. The rest of a larger body is read and
+ * dropped first, because closing while the client is still uploading resets its connection and it
+ * never sees the caller's 413. A body past `DRAIN_LIMIT_FACTOR` times the limit is cut off.
+ */
 export function readLimitedBody(req: IncomingMessage, maxBytes: number): Promise<Buffer | null> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    let chunks: Buffer[] = [];
     let size = 0;
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > maxBytes) {
-        resolve(null);
-        req.destroy();
+      if (size <= maxBytes) {
+        chunks.push(chunk);
         return;
       }
-      chunks.push(chunk);
+      chunks = [];
+      if (size > maxBytes * DRAIN_LIMIT_FACTOR) {
+        resolve(null);
+        req.destroy();
+      }
     });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
+    req.on('end', () => resolve(size > maxBytes ? null : Buffer.concat(chunks)));
+    // Also how a client that goes away shows up.
+    req.on('error', (error) => (size > maxBytes ? resolve(null) : reject(error)));
   });
 }

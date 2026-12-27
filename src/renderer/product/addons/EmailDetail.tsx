@@ -22,6 +22,7 @@ import { useAddonInstall, useAddonListing } from './useAddons';
 import { clockTime, listingErrorText, refreshEmail, rowMessage, useEmailOverview } from './useEmail';
 import { ChoiceRow } from '../../components/ui/choice-row';
 import { Checkbox } from '../../components/ui/checkbox';
+import { THIS_HOST } from '../thisHost';
 
 // Email's page (spec decisions 37 and 38): one row per account with the indexer's last word on
 // it, the settings every account shares, Turn off, and Remove and delete data. `enable` and
@@ -291,11 +292,11 @@ export const EmailDetail: React.FC<{
               onTurnOff={() => void turnOff()}
               onDialog={(kind) => setDialog(kind && { kind })}
               listing={listing}
-              title="Email on this Mac"
+              title={`Email on ${THIS_HOST}`}
               lead={
                 on
                   ? 'Turning it off stops the indexer and takes the mail tools from new chats. Accounts, passwords and the index stay.'
-                  : 'Off. Its accounts, passwords and index are still on this Mac.'
+                  : `Off. Its accounts, passwords and index are still on ${THIS_HOST}.`
               }
               locked={locked}
               canTurnOn={canGet}

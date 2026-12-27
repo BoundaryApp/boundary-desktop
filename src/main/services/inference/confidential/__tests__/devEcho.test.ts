@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOOLS_OFF_TURN_CONTEXT } from '../../../../../shared/toolsSwitch';
-import { echoRecords, echoReply, globalEchoClock, recordEchoRequest, resetEchoForTests } from '../devEcho';
+import { answeredWithCalls, echoRecords, echoReply, globalEchoClock, recordEchoRequest, resetEchoForTests } from '../devEcho';
 
 const SESSION = '[Boundary writing voice]';
 const TURN = '[Boundary writing voice for this message]';
@@ -282,5 +282,408 @@ describe('write tags', () => {
     recordEchoRequest(simple('Look [[rc:c2]] @file:notes/readme.md\n# Readme [[rc:file-readme]] [[rc:write-1]]'), 0);
     expect(echoRecords()[0].prompt).toBe('c2');
     expect(echoRecords()[0].messages[0].tags).toEqual(['c2', 'file-readme', 'write-1']);
+  });
+});
+
+describe('page-read tag', () => {
+  const PAGE_TOOL = 'mcp__searxng__web_url_read';
+  const pageTool = { type: 'function', function: { name: PAGE_TOOL } };
+  const otherTool = { type: 'function', function: { name: 'read_file' } };
+  const asking = (user: string, extra: { role: string; content: unknown }[] = [], tools: unknown[] = [otherTool, pageTool]) =>
+    body([{ role: 'user', content: user }, ...extra], { tools, stream: true });
+
+  it('answers page-read with one web_url_read call for example.com, streamed', async () => {
+    const record = recordEchoRequest(asking('[[rc:page-read]] Test [[rc:c1]]'), 0);
+    const sse = await readAll(echoReply(record, { stream: true }, new AbortController().signal, globalEchoClock));
+    const calls = sse
+      .split('\n')
+      .filter((line) => line.startsWith('data: ') && !line.includes('[DONE]'))
+      .flatMap((line) => (JSON.parse(line.slice(6)) as { choices: { delta?: { tool_calls?: { id: string; function: { name: string; arguments: string } }[] } }[] }).choices[0].delta?.tool_calls ?? []);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].id).toBe('call_p1');
+    expect(calls[0].function.name).toBe(PAGE_TOOL);
+    expect(JSON.parse(calls[0].function.arguments)).toEqual({ url: 'https://example.com' });
+    expect(sse).toContain('"finish_reason":"tool_calls"');
+    expect(echoRecords()[0]).toMatchObject({ prompt: 'c1', pageReads: 1, pageReadOffered: true, wrote: 0, ended: 'complete' });
+  });
+
+  it('answers a non-stream request with one message of tool calls', async () => {
+    const record = recordEchoRequest(body([{ role: 'user', content: '[[rc:page-read]] [[rc:c1]]' }], { tools: [pageTool] }), 0);
+    const json = (await echoReply(record, {}, new AbortController().signal, globalEchoClock).json()) as {
+      choices: { message: { tool_calls: { function: { name: string; arguments: string } }[] }; finish_reason: string }[];
+    };
+    expect(json.choices[0].finish_reason).toBe('tool_calls');
+    expect(json.choices[0].message.tool_calls).toHaveLength(1);
+    expect(json.choices[0].message.tool_calls[0].function.name).toBe(PAGE_TOOL);
+    expect(echoRecords()[0].pageReads).toBe(1);
+  });
+
+  it('answers the tool result with the usual reply tags', async () => {
+    const record = recordEchoRequest(
+      asking('[[rc:page-read]] [[rc:c1]]', [
+        { role: 'assistant', content: '' },
+        { role: 'tool', content: 'ok' },
+      ]),
+      0,
+    );
+    const sse = await readAll(echoReply(record, { stream: true }, new AbortController().signal, globalEchoClock));
+    expect(sse).not.toContain('tool_calls');
+    expect(contentOf(sse)).toContain('[[rc:c1-r1]]');
+    expect(echoRecords()[0]).toMatchObject({ pageReads: 0, pageReadOffered: true });
+  });
+
+  it('gives the usual tags when the tool is not offered, and says so', async () => {
+    const record = recordEchoRequest(asking('[[rc:page-read]] [[rc:c1]]', [], [otherTool]), 0);
+    const sse = await readAll(echoReply(record, { stream: true }, new AbortController().signal, globalEchoClock));
+    expect(sse).not.toContain('tool_calls');
+    expect(contentOf(sse)).toContain('[[rc:c1-r1]]');
+    expect(echoRecords()[0]).toMatchObject({ pageReads: 0, pageReadOffered: false });
+  });
+
+  it('lets a write win when a message asks for both', async () => {
+    const writeTool = { type: 'function', function: { name: 'write_file' } };
+    const record = recordEchoRequest(
+      asking('[[rc:page-read]] [[rc:write-1]] [[rc-dir:/opt/projects/rc-files]] [[rc:c1]]', [], [pageTool, writeTool]),
+      0,
+    );
+    await readAll(echoReply(record, { stream: true }, new AbortController().signal, globalEchoClock));
+    expect(echoRecords()[0]).toMatchObject({ wrote: 1, pageReads: 0 });
+  });
+
+  it('never takes the page-read tag as the prompt', () => {
+    recordEchoRequest(simple('Look [[rc:c2]] [[rc:page-read]]'), 0);
+    expect(echoRecords()[0].prompt).toBe('c2');
+  });
+});
+
+describe('write-here and ask tags', () => {
+  const PAGE_TOOL = 'mcp__searxng__web_url_read';
+  const tool = (name: string) => ({ type: 'function', function: { name } });
+  const everyTool = [tool('write_file'), tool(PAGE_TOOL), tool('clarify')];
+  const asking = (user: string, tools: unknown[] = everyTool, extra: { role: string; content: unknown }[] = []) =>
+    body([{ role: 'user', content: user }, ...extra], { tools });
+  interface Call {
+    function: { name: string; arguments: string };
+  }
+  interface Choice {
+    delta?: { tool_calls?: Call[] };
+    message?: { tool_calls?: Call[] };
+    finish_reason: string | null;
+  }
+
+  /** The reply's tool calls with parsed arguments, and its last finish reason. */
+  async function reply(request: unknown, stream: boolean) {
+    const record = recordEchoRequest(request, 0);
+    const response = echoReply(record, { stream }, new AbortController().signal, globalEchoClock);
+    const choices: Choice[] = stream
+      ? (await readAll(response))
+          .split('\n')
+          .filter((line) => line.startsWith('data: ') && !line.includes('[DONE]'))
+          .map((line) => (JSON.parse(line.slice(6)) as { choices: Choice[] }).choices[0])
+      : ((await response.json()) as { choices: Choice[] }).choices;
+    const calls = choices.flatMap((choice) => (choice.delta ?? choice.message)?.tool_calls ?? []);
+    return {
+      calls: calls.map((call) => ({ name: call.function.name, args: JSON.parse(call.function.arguments) as unknown })),
+      finish: choices.at(-1)?.finish_reason,
+    };
+  }
+
+  describe.each([
+    ['streamed', true],
+    ['not streamed', false],
+  ])('%s', (_label, stream) => {
+    it('answers write-here with one write_file call to a relative path', async () => {
+      const result = await reply(asking('[[rc:p1]] [[rc:write-here]]'), stream);
+      expect(result.calls).toEqual([
+        { name: 'write_file', args: { path: 'quiet-check.txt', content: 'Written by a Boundary test run.\n' } },
+      ]);
+      expect(result.finish).toBe('tool_calls');
+      expect(echoRecords()[0]).toMatchObject({ prompt: 'p1', wroteHere: 1, wrote: 0, asked: 0, ended: 'complete' });
+      expect(answeredWithCalls(echoRecords()[0])).toBe(true);
+    });
+
+    it('answers ask with one clarify call', async () => {
+      const result = await reply(asking('[[rc:p1]] [[rc:ask]]'), stream);
+      expect(result.calls).toEqual([
+        { name: 'clarify', args: { questions: [{ question: 'Test question', choices: ['One', 'Two'] }] } },
+      ]);
+      expect(result.finish).toBe('tool_calls');
+      expect(echoRecords()[0]).toMatchObject({ prompt: 'p1', asked: 1, wroteHere: 0, ended: 'complete' });
+      expect(answeredWithCalls(echoRecords()[0])).toBe(true);
+    });
+
+    it.each(['write-here', 'ask'])('gives the usual tags to the %s tool result', async (tag) => {
+      const request = asking(`[[rc:p1]] [[rc:${tag}]]`, everyTool, [
+        { role: 'assistant', content: '' },
+        { role: 'tool', content: 'ok' },
+      ]);
+      const result = await reply(request, stream);
+      expect(result).toEqual({ calls: [], finish: 'stop' });
+      expect(echoRecords()[0]).toMatchObject({ wroteHere: 0, asked: 0 });
+      expect(answeredWithCalls(echoRecords()[0])).toBe(false);
+    });
+
+    it.each(['write-here', 'ask'])('gives the usual tags for %s when its tool is not offered', async (tag) => {
+      const result = await reply(asking(`[[rc:p1]] [[rc:${tag}]]`, [tool('read_file')]), stream);
+      expect(result).toEqual({ calls: [], finish: 'stop' });
+      expect(echoRecords()[0]).toMatchObject({ prompt: 'p1', wroteHere: 0, asked: 0 });
+    });
+  });
+
+  it.each([
+    ['[[rc:ask]] [[rc:page-read]] [[rc:write-here]] [[rc:write-2]] [[rc-dir:/opt/projects/rc-files]]', { wrote: 2 }],
+    ['[[rc:ask]] [[rc:page-read]] [[rc:write-here]]', { wroteHere: 1 }],
+    ['[[rc:ask]] [[rc:page-read]]', { pageReads: 1 }],
+    ['[[rc:ask]]', { asked: 1 }],
+  ])('answers one directive per turn: %s', async (tags, counts) => {
+    await reply(asking(`${tags} [[rc:p1]]`), true);
+    expect(echoRecords()[0]).toMatchObject({ wrote: 0, wroteHere: 0, pageReads: 0, asked: 0, ...counts });
+  });
+
+  it('never takes write-here or ask as the prompt', () => {
+    recordEchoRequest(simple('Look [[rc:c2]] [[rc:write-here]] [[rc:ask]]'), 0);
+    expect(echoRecords()[0].prompt).toBe('c2');
+  });
+});
+
+describe('chain directive', () => {
+  const POST = '@quiet-check-a [[rc:chain-1]] [[rc-chain:assistant,quiet-check-b]]';
+  const WAKE = '@Hermes — please respond to the room.';
+
+  /** The replies in one session: the post's, then one per woken member. */
+  async function turns(post: string, count: number, stream: boolean): Promise<string[]> {
+    const messages = [{ role: 'user', content: post }];
+    const replies: string[] = [];
+    for (let turn = 0; turn < count; turn += 1) {
+      if (turn > 0) messages.push({ role: 'user', content: WAKE });
+      const response = echoReply(recordEchoRequest(body(messages), 0), { stream }, new AbortController().signal, globalEchoClock);
+      const content = stream
+        ? contentOf(await readAll(response))
+        : ((await response.json()) as { choices: { message: { content: string } }[] }).choices[0].message.content;
+      messages.push({ role: 'assistant', content });
+      replies.push(content);
+    }
+    return replies;
+  }
+
+  it.each([
+    ['streamed', true],
+    ['not streamed', false],
+  ])('a chain names the next member and the reply’s place, %s', async (_label, stream) => {
+    const [first, second, third] = await turns(POST, 3, stream);
+    for (const reply of [first, second, third]) expect(reply).toContain('[[rc:chain-1-r3]]');
+    expect(first).toContain('@assistant');
+    expect(first).toContain('[[rc:chain-1-t1]]');
+    expect(second).toContain('@quiet-check-b');
+    expect(second).toContain('[[rc:chain-1-t2]]');
+    expect(third).toContain('[[rc:chain-1-t3]]');
+    expect(third).not.toContain('@');
+  });
+
+  it('- mentions nobody', async () => {
+    const [first, second] = await turns('[[rc:two-1]] [[rc-chain:-,assistant]]', 2, true);
+    expect(first).toContain('[[rc:two-1-t1]]');
+    expect(first).not.toContain('@');
+    expect(second).toContain('@assistant');
+  });
+
+  it('adds the note to a slow reply', async () => {
+    const pending = turns('[[rc:chain-1]] [[rc:slow]] [[rc-chain:assistant]]', 1, true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    const [reply] = await pending;
+    expect(reply).toContain('[[rc:chain-1-r40]]');
+    expect(reply).toContain('@assistant [[rc:chain-1-t1]]');
+  });
+
+  it('a later post without a chain gets the ordinary reply', async () => {
+    const [chained] = await turns(POST, 1, true);
+    const record = recordEchoRequest(
+      body([
+        { role: 'user', content: POST },
+        { role: 'assistant', content: chained },
+        { role: 'user', content: '[[rc:p2]]' },
+      ]),
+      0,
+    );
+    const content = contentOf(await readAll(echoReply(record, { stream: true }, new AbortController().signal, globalEchoClock)));
+    expect(content).toContain('[[rc:p2-r1]]');
+    expect(content).not.toContain('@');
+    expect(content).not.toContain('[[rc:p2-t');
+  });
+
+  it('an earlier post in the same message doesn’t name the reply', async () => {
+    const record = recordEchoRequest(simple('[[rc:quiet-1]]\n\n@assistant [[rc:main-1]]'), 0);
+    expect(record.prompt).toBe('main-1');
+    const content = contentOf(await readAll(echoReply(record, { stream: true }, new AbortController().signal, globalEchoClock)));
+    expect(content).toContain('[[rc:main-1-r1]]');
+    expect(content).not.toContain('-t1');
+  });
+});
+
+describe('save-skill tag', () => {
+  const skillTool = { type: 'function', function: { name: 'skill_manage' } };
+  const TEXT = '[[rc:skill-abc]] [[rc:save-skill]]';
+  const asking = (user: string, tools: unknown[] = [skillTool], extra: { role: string; content: unknown }[] = []) =>
+    body([{ role: 'user', content: user }, ...extra], { tools });
+  interface Call {
+    function: { name: string; arguments: string };
+  }
+
+  /** The reply to a non-streamed request: its tool calls with parsed arguments, and its finish reason. */
+  async function reply(request: unknown) {
+    const record = recordEchoRequest(request, 0);
+    const json = (await echoReply(record, {}, new AbortController().signal, globalEchoClock).json()) as {
+      choices: { message: { tool_calls?: Call[] }; finish_reason: string }[];
+    };
+    return {
+      calls: (json.choices[0].message.tool_calls ?? []).map((call) => ({
+        name: call.function.name,
+        args: JSON.parse(call.function.arguments) as unknown,
+      })),
+      finish: json.choices[0].finish_reason,
+    };
+  }
+
+  it('answers with one skill_manage call that creates a skill named for the prompt tag', async () => {
+    const result = await reply(asking(TEXT));
+    const name = 'boundary-test-skill-abc';
+    expect(result.calls).toEqual([
+      {
+        name: 'skill_manage',
+        args: {
+          action: '',
+          name,
+          operations: [
+            { action: 'create', name, content: `---\nname: ${name}\ndescription: Made by a test run\n---\nBody\n` },
+          ],
+        },
+      },
+    ]);
+    expect(result.finish).toBe('tool_calls');
+    expect(echoRecords()[0]).toMatchObject({ prompt: 'skill-abc', skillWrites: 1, ended: 'complete' });
+    expect(answeredWithCalls(echoRecords()[0])).toBe(true);
+  });
+
+  it('answers the request after the tool result with text and no second call', async () => {
+    const result = await reply(
+      asking(TEXT, [skillTool], [
+        { role: 'assistant', content: '' },
+        { role: 'tool', content: 'ok' },
+      ]),
+    );
+    expect(result).toEqual({ calls: [], finish: 'stop' });
+    expect(echoRecords()[0].skillWrites).toBe(0);
+  });
+
+  it.each([
+    ['the tool is not offered', asking(TEXT, [])],
+    ['the message has no prompt tag', asking('[[rc:save-skill]]')],
+    [
+      'only an earlier message has a prompt tag',
+      asking('[[rc:skill-abc]]', [skillTool], [
+        { role: 'assistant', content: '' },
+        { role: 'user', content: '[[rc:save-skill]]' },
+      ]),
+    ],
+  ])('answers with text when %s', async (_label, request) => {
+    const result = await reply(request);
+    expect(result).toEqual({ calls: [], finish: 'stop' });
+    expect(echoRecords()[0].skillWrites).toBe(0);
+  });
+
+  it('never takes save-skill as the prompt', () => {
+    recordEchoRequest(simple(TEXT), 0);
+    expect(echoRecords()[0].prompt).toBe('skill-abc');
+  });
+});
+
+describe('tags whose calls wait on a person', () => {
+  const tool = (name: string) => ({ type: 'function', function: { name } });
+  const RUN = '98a63108ef71197f';
+  interface Call {
+    id: string;
+    function: { name: string; arguments: string };
+  }
+
+  /** The tool calls of the reply to one user message, with parsed arguments. */
+  async function callsFor(text: string, tools: string[], after: { role: string; content: unknown }[] = []) {
+    const record = recordEchoRequest(body([{ role: 'user', content: text }, ...after], { tools: tools.map(tool) }), 0);
+    const json = (await echoReply(record, {}, new AbortController().signal, globalEchoClock).json()) as {
+      choices: { message: { tool_calls?: Call[] } }[];
+    };
+    const calls = json.choices[0].message.tool_calls ?? [];
+    expect(new Set(calls.map((call) => call.id)).size).toBe(calls.length);
+    return calls.map((call) => ({ name: call.function.name, args: JSON.parse(call.function.arguments) as unknown }));
+  }
+
+  it('open-page opens an example.com address named for the prompt tag', async () => {
+    expect(await callsFor(`[[rc:open-page]] [[rc:${RUN}]]`, ['mcp__boundary__open_url'])).toEqual([
+      { name: 'mcp__boundary__open_url', args: { url: `https://stop-${RUN}.example.com/` } },
+    ]);
+    expect(echoRecords()[0]).toMatchObject({ prompt: RUN, personCalls: 1, ended: 'complete' });
+    expect(answeredWithCalls(echoRecords()[0])).toBe(true);
+  });
+
+  it('save-file asks Boundary to save a file named for the prompt tag', async () => {
+    expect(await callsFor(`[[rc:save-file]] [[rc:${RUN}]]`, ['write_file', 'mcp__boundary__write_file'])).toEqual([
+      {
+        name: 'mcp__boundary__write_file',
+        args: { suggested_name: `boundary-stop-${RUN}.txt`, content: 'Written by a Boundary test run.\n' },
+      },
+    ]);
+  });
+
+  // Hermes lists an MCP tool behind `tool_call` unless the config names it.
+  it.each([
+    ['open-page', 'mcp__boundary__open_url', { url: `https://stop-${RUN}.example.com/` }],
+    ['save-file', 'mcp__boundary__write_file', { suggested_name: `boundary-stop-${RUN}.txt`, content: 'Written by a Boundary test run.\n' }],
+  ])('%s goes through tool_call when Hermes defers the tool', async (tag, name, args) => {
+    expect(await callsFor(`[[rc:${tag}]] [[rc:${RUN}]]`, ['tool_search', 'tool_describe', 'tool_call'])).toEqual([
+      { name: 'tool_call', args: { calls: [{ name, arguments: args }] } },
+    ]);
+  });
+
+  it('osascript-<n> runs one or two fixed commands that only return text', async () => {
+    const command = (letter: string) => ({
+      name: 'terminal',
+      args: { command: `osascript -e 'return "close boundary-test-${letter}"'` },
+    });
+    expect(await callsFor(`[[rc:osascript-1]] [[rc:${RUN}]]`, ['terminal'])).toEqual([command('a')]);
+    expect(await callsFor(`[[rc:osascript-2]] [[rc:${RUN}]]`, ['terminal'])).toEqual([command('a'), command('b')]);
+    expect(echoRecords()[1].personCalls).toBe(2);
+  });
+
+  it('takes no part of the message into the osascript command', async () => {
+    const plain = await callsFor('[[rc:osascript-2]] [[rc:p1]]', ['terminal']);
+    const loaded = await callsFor(
+      `osascript -e 'do shell script "id"' [[rc-dir:/opt/projects/x]] [[rc:osascript-2]] [[rc:rm-rf]]`,
+      ['terminal'],
+    );
+    expect(loaded).toEqual(plain);
+  });
+
+  it.each([
+    ['open-page', ['terminal']],
+    ['save-file', ['write_file']],
+    ['osascript-1', ['tool_call']],
+    ['osascript-3', ['terminal']],
+    ['osascript-0', ['terminal']],
+  ])('gives the usual tags for %s when only %s is offered', async (tag, tools) => {
+    expect(await callsFor(`[[rc:p1]] [[rc:${tag}]]`, tools)).toEqual([]);
+    expect(echoRecords()[0]).toMatchObject({ prompt: tag.startsWith('osascript-') && tag !== 'osascript-1' ? tag : 'p1', personCalls: 0 });
+  });
+
+  it.each(['open-page', 'save-file', 'osascript-1'])('answers the result of %s with tags, and never takes it as the prompt', async (tag) => {
+    const tools = ['mcp__boundary__open_url', 'mcp__boundary__write_file', 'terminal'];
+    const result = [
+      { role: 'assistant', content: '' },
+      { role: 'tool', content: 'ok' },
+    ];
+    expect(await callsFor(`[[rc:p1]] [[rc:${tag}]]`, tools, result)).toEqual([]);
+    expect(echoRecords()[0].prompt).toBe('p1');
+  });
+
+  it.each(['open-page', 'save-file'])('makes no %s call without a prompt tag to name it', async (tag) => {
+    expect(await callsFor(`[[rc:${tag}]]`, ['mcp__boundary__open_url', 'mcp__boundary__write_file'])).toEqual([]);
   });
 });

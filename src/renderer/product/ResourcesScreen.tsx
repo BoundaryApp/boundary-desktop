@@ -315,11 +315,7 @@ export const ResourcesScreen: React.FC = () => {
     const apply = (next: ComposeInventorySnapshot) => {
       if (!cancelled) setInventory(next);
     };
-    void window.electronAPI.resources.getComposeInventory().then(apply).catch(() => {
-      if (!cancelled) {
-        setInventory({ engineRunning: false, projects: [] });
-      }
-    });
+    // Subscribing pushes the current inventory, then each change.
     const unsubscribe = window.electronAPI.resources.subscribeComposeInventory(apply);
     return () => {
       cancelled = true;

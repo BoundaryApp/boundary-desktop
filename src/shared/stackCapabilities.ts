@@ -40,6 +40,9 @@ export const STACK_CAPABILITY_MISSING_TEXT: Record<StackCapability, string> = {
   engineControl: `Your agent runs on another computer, so ${APP_NAME} doesn't start or size its container engine.`,
 };
 
+/** The one feature below that exists only where Boundary runs on macOS. */
+export const MAC_CALENDARS_FEATURE = 'calendars on this Mac';
+
 /**
  * The features each capability gives, as a user names them, for text that lists what a stack on
  * another computer can't do yet (an SSH host has none of the four). Capabilities users don't see
@@ -47,7 +50,7 @@ export const STACK_CAPABILITY_MISSING_TEXT: Record<StackCapability, string> = {
  */
 export const STACK_CAPABILITY_FEATURES: Record<StackCapability, readonly string[]> = {
   hostFolders: ['shared folders', 'coding folders'],
-  hostCallbacks: ['calendars on this Mac', 'the agent browser'],
+  hostCallbacks: [MAC_CALENDARS_FEATURE, 'the agent browser'],
   provision: [],
   engineControl: [],
 };

@@ -1,6 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { cleanup, fireEvent, render, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
 import { Window as HappyWindow } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CircleMessage, CircleSnapshot } from '../../../../../packages/circles/src/shared/types';
@@ -81,6 +81,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   cleanup();
+  vi.unstubAllGlobals();
   for (const child of childWindows.splice(0)) await child.happyDOM.close();
 });
 
@@ -120,6 +121,23 @@ describe('CircleThread in a child window', () => {
     fireEvent.pointerDown(doc.body);
     await flushMenu();
     expect(body.queryByRole('menu')).toBeNull();
+  });
+
+  it('copies a message through its own window’s clipboard, not the app window’s', async () => {
+    const doc = childDocument();
+    const appWrite = vi.fn(async () => undefined);
+    const childWrite = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText: appWrite } });
+    Object.defineProperty(doc.defaultView!.navigator, 'clipboard', { value: { writeText: childWrite }, configurable: true });
+    showInChild(
+      doc,
+      <CircleThread circle={circle()} channel={{ id: 'general', name: 'General' }} chat={chatOf([message('Hers')])} />
+    );
+    const copy = within(doc.body as HTMLElement).getByRole('button', { name: 'Copy' });
+    await act(async () => void fireEvent.click(copy));
+    expect(childWrite).toHaveBeenCalledExactlyOnceWith('Hers');
+    expect(appWrite).not.toHaveBeenCalled();
+    expect(copy.textContent).toBe('Copied');
   });
 
   it('opens the link sheet in its own window', () => {

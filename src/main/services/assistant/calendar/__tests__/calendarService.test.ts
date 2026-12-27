@@ -100,7 +100,7 @@ import {
 } from '../calendarService';
 import { serial } from '../calendarCommon';
 import { persistDebugLog } from '../../../../persistDebugLog';
-import { CALDAV_CHANGE_TOOLS, CALDAV_READ_TOOLS } from '../calendarModel';
+import { CALDAV_CHANGE_TOOLS, CALDAV_READ_TOOLS, MCP_READ_TOOLS_OVERLAY } from '../calendarModel';
 
 const PW = 'abcd-efgh-ijkl-mnop';
 const OK_PROBE =
@@ -191,6 +191,23 @@ describe('connectCalendar', () => {
     expect(sets[0].entry).toMatchObject({ trust: 'untrusted', headers: { 'X-Caldav-Url': 'https://caldav.icloud.com/' } });
     expect(JSON.stringify(sets[0].entry)).not.toContain(PW);
     expect(h.requestMcp).toHaveBeenCalledWith('reload.mcp', { confirm: true });
+  });
+
+  it('writes no read_tools on a stack without the overlay, where every calendar tool asks', async () => {
+    await connect({ assistant: 'read' });
+    expect(configSets()[0].entry).not.toHaveProperty('read_tools');
+  });
+
+  it('lists the read tools on a stack with the overlay, so reads stop asking (CR 0059 R1)', async () => {
+    const overlay = path.join(path.dirname(h.dataRoot), MCP_READ_TOOLS_OVERLAY);
+    fs.mkdirSync(path.dirname(overlay), { recursive: true });
+    fs.writeFileSync(overlay, '# overlay\n');
+    await connect({ assistant: 'change' });
+    expect(configSets()[0].entry).toMatchObject({
+      trust: 'untrusted',
+      read_tools: [...CALDAV_READ_TOOLS],
+      tools: { include: [...CALDAV_READ_TOOLS, ...CALDAV_CHANGE_TOOLS] },
+    });
   });
 
   it('drops offer_setup from the bridge listing before the reload that re-lists it (3.2)', async () => {
@@ -337,6 +354,16 @@ describe('scheduled jobs (CR 0036 R3)', () => {
     expect(result.account?.scheduledJobs).toEqual(['assistant']);
   });
 
+  it('drops a slug that names an Object.prototype member', async () => {
+    await connect({ assistant: 'read', researcher: 'read' });
+    const result = await setCalendarAccess({
+      slug: 'personal',
+      access: { assistant: 'read', researcher: 'read' },
+      scheduledJobs: ['constructor', 'toString', '__proto__', 'researcher'],
+    });
+    expect(result.account?.scheduledJobs).toEqual(['researcher']);
+  });
+
   it('is offered only when the stack\'s CalDAV add-on lets clients allow it in cron', async () => {
     await connect({ assistant: 'read' });
     expect((await listCalendars()).scheduledJobsAvailable).toBeUndefined();
@@ -344,6 +371,14 @@ describe('scheduled jobs (CR 0036 R3)', () => {
     expect((await listCalendars()).scheduledJobsAvailable).toBeUndefined();
     caldavManifest({ cron: false, cronClientAllow: true });
     expect((await listCalendars()).scheduledJobsAvailable).toBe(true);
+  });
+
+  it('tells the panel reads don\'t ask only on a stack with the read_tools overlay', async () => {
+    expect((await listCalendars()).readsWithoutAsking).toBeUndefined();
+    const overlay = path.join(path.dirname(h.dataRoot), MCP_READ_TOOLS_OVERLAY);
+    fs.mkdirSync(path.dirname(overlay), { recursive: true });
+    fs.writeFileSync(overlay, '# overlay\n');
+    expect((await listCalendars()).readsWithoutAsking).toBe(true);
   });
 });
 

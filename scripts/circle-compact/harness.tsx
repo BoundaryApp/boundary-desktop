@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import type { CircleMessage, CircleSnapshot } from '@boundary/circles/shared';
 import type { CircleChatView } from '../../src/renderer/product/circles/useCircleChat';
 import { CircleThread } from '../../src/renderer/product/circles/chat/CircleThread';
-import './harness.css';
+import '../lib/harness.css';
 import 'streamdown/styles.css';
 import '../../src/renderer/product/chat/workbench.css';
 import '../../src/renderer/product/circles/circles.css';

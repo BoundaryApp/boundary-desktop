@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step plans: rules on a plan's steps</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: shipped product, quiet, the app's own chrome.
+   IDEA: the agent writes the plan; the user sets what happens at each step's start and finish; the app holds the run to it.
+   COLOUR and TYPE: Boundary tokens (ADR 0014 contrast), IBM Plex Sans/Mono.
+   LAYOUT: tour strip on top, window below, rationale under it. */
+:root{color-scheme:dark;
+--bg:#0d0d0f;--rail:#111113;--panel:#161618;--hover:#1d1d22;--line:#2a2a30;--text:#f5f5f7;--muted:#c4c4cc;--faint:#9e9ea8;
+--accent:#8b87f8;--accent-dim:#26244a;--ok:#86c089;--ok-dim:#1a2a1b;--warn:#e0b36a;--warn-dim:#2a2214;--bad:#ee8a80;--bad-dim:#2e1a18;
+--shadow:0 12px 40px rgba(0,0,0,.5);
+--ui:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+:root[data-theme=light]{color-scheme:light;
+--bg:#f3f1ea;--rail:#fffcf6;--panel:#fffcf6;--hover:#ece8dc;--line:#e3dfd3;--text:#1c1b17;--muted:#5c594f;--faint:#7a766c;
+--accent:#4b47c9;--accent-dim:#e6e4f7;--ok:#3d6b40;--ok-dim:#e3efe2;--warn:#8a5a1a;--warn-dim:#f5ecdc;--bad:#a8382c;--bad-dim:#f7e4e1;
+--shadow:0 12px 40px rgba(28,27,23,.18)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:13px/1.45 var(--ui);-webkit-font-smoothing:antialiased}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:4px}
+.mono{font-family:var(--mono);font-size:11.5px}
+[hidden]{display:none!important}
+svg.i{width:13px;height:13px;flex:none;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+
+/* Tour strip */
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:14px max(2vw,16px) 10px}
+.bar h1{font-size:15px;font-weight:600;margin:0 8px 0 0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;padding:2px;background:var(--rail)}
+.seg button{padding:5px 10px;border-radius:5px;color:var(--muted);white-space:nowrap}
+.seg button.on{background:var(--hover);color:var(--text)}
+.lbl{color:var(--faint);font-size:12px;margin-right:4px}
+.tour{display:flex;align-items:center;gap:10px;padding:0 max(2vw,16px) 12px;flex-wrap:wrap}
+.steps{display:flex;gap:4px;flex-wrap:wrap}
+.steps button{width:28px;height:28px;border-radius:50%;border:1px solid var(--line);color:var(--muted);font-weight:500}
+.steps button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.cap{flex:1 1 320px;color:var(--muted);min-height:20px}
+.cap b{color:var(--text);font-weight:600}
+
+/* Window */
+.win{margin:0 max(2vw,16px);border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:var(--shadow);display:grid;grid-template-columns:184px minmax(0,1fr);height:min(820px,calc(100vh - 110px));min-height:620px}
+.rail{background:var(--rail);border-right:1px solid var(--line);padding:12px 8px;display:flex;flex-direction:column;gap:2px}
+.lights{display:flex;gap:6px;padding:0 6px 14px}.lights i{width:10px;height:10px;border-radius:50%;background:var(--line)}
+.rail .r{padding:6px 8px;border-radius:6px;color:var(--muted)}
+.rail .r.on{background:var(--hover);color:var(--text)}
+.rail .h{font-size:11px;color:var(--faint);padding:14px 8px 4px}
+.main{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.top{display:flex;align-items:center;gap:10px;padding:10px 20px;border-bottom:1px solid var(--line)}
+.top b{font-weight:500}.top .s{color:var(--faint);font-size:12px}
+.scroll{flex:1;overflow:auto;padding:24px 32px 40px}
+.col{max-width:720px;margin:0 auto}
+
+/* Transcript */
+.you{display:flex;justify-content:flex-end;margin-bottom:18px}
+.you div{background:var(--accent-dim);border-radius:12px 12px 4px 12px;padding:9px 13px;max-width:520px}
+.agent p{margin:0 0 12px;color:var(--text)}
+.agent .who{font-size:12px;color:var(--faint);margin-bottom:4px}
+
+/* Plan card */
+.plan{border:1px solid var(--line);border-radius:10px;background:var(--panel);margin-bottom:16px}
+.plan-h{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.plan-h .t{flex:1}
+.plan-h h3{margin:0;font-size:14px;font-weight:600}
+.plan-h .s{color:var(--faint);font-size:12px;margin-top:1px}
+.state{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:11px;font-size:11.5px;font-weight:500;background:var(--hover);color:var(--muted);white-space:nowrap}
+.state i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.state.run{color:var(--accent);background:var(--accent-dim)}
+.state.wait{color:var(--warn);background:var(--warn-dim)}
+.state.done{color:var(--ok);background:var(--ok-dim)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--text);white-space:nowrap;font-size:12.5px}
+.btn:hover{background:var(--hover)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.quiet{border-color:transparent;background:none;color:var(--muted)}
+.btn.quiet:hover{background:var(--hover);color:var(--text)}
+.plan-f{display:flex;align-items:center;gap:8px;padding:10px 14px;border-top:1px solid var(--line);color:var(--faint);font-size:12px}
+.plan-f .sp{flex:1}
+
+/* Step rows */
+.st{display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;padding:11px 14px;border-top:1px solid var(--line);position:relative}
+.st:first-child{border-top:0}
+.st:hover{background:color-mix(in srgb,var(--hover) 55%,transparent)}
+.mark{width:22px;height:22px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;color:var(--muted);font-size:11.5px;font-weight:500;margin-top:1px}
+.st.done .mark{background:var(--ok-dim);border-color:transparent;color:var(--ok)}
+.st.run .mark{border:2px solid var(--accent);color:var(--accent);animation:pulse 1.6s ease-in-out infinite}
+.st.wait .mark{background:var(--warn-dim);border-color:var(--warn);color:var(--warn)}
+.st.fail .mark{background:var(--bad-dim);border-color:var(--bad);color:var(--bad)}
+.st.removed .mark{border-style:dashed;color:var(--faint)}
+.st.removed .ttl{text-decoration:line-through;color:var(--faint)}
+.st.run{background:color-mix(in srgb,var(--accent-dim) 45%,transparent)}
+@keyframes pulse{50%{box-shadow:0 0 0 4px var(--accent-dim)}}
+@media (prefers-reduced-motion:reduce){.st.run .mark{animation:none}}
+.ttl{font-weight:500;font-size:13.5px}
+.det{color:var(--faint);font-size:12px;margin-top:1px}
+.st.done .det{color:var(--muted)}
+.live{font-family:var(--mono);font-size:11.5px;color:var(--accent);margin-top:3px}
+.rules{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;align-items:center}
+.rules.empty{position:absolute;right:14px;top:10px;margin:0;background:var(--panel);padding-left:6px}
+.st:hover .rules.empty{background:transparent}
+.rb{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:11px;font-size:11.5px;border:1px dashed var(--line);color:var(--faint);opacity:0;transition:opacity .1s}
+.st:hover .rb,.st:focus-within .rb,.rb.open{opacity:1}
+.rb:hover{color:var(--text);border-color:var(--faint)}
+.rb.set{opacity:1;border-style:solid;color:var(--text);background:var(--hover)}
+.rb.set .k{color:var(--faint)}
+.rb.set.ck{border-color:color-mix(in srgb,var(--warn) 60%,var(--line))}
+.rb.set.cr{border-color:color-mix(in srgb,var(--accent) 60%,var(--line))}
+.rb.open{outline:2px solid var(--accent);outline-offset:1px}
+.plan.locked .st.done .rb:not(.set),.plan.locked .st.removed .rb,.plan.locked .st.run .rb:not(.set),.plan.locked .st.fail .rb:not(.set){display:none}
+.plan.locked .st.done .rb.set,.plan.locked .st.removed .rb.set{cursor:default}
+
+/* Rule menus */
+.menu{position:absolute;z-index:5;left:50px;top:calc(100% - 6px);width:356px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:6px}
+.menu h4{margin:6px 8px 6px;font-size:11.5px;font-weight:500;color:var(--faint)}
+.opt{display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;padding:7px 8px;border-radius:6px;cursor:pointer;text-align:left;width:100%}
+.opt:hover{background:var(--hover)}
+.opt .rad{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--faint);margin-top:2px}
+.opt.on .rad{border:4px solid var(--accent)}
+.opt b{font-weight:500;font-size:12.5px;display:block}
+.opt .meta{color:var(--faint);font-size:11.5px}
+.crit{padding:4px 8px 8px 32px}
+.crit textarea,.fld textarea{width:100%;min-height:64px;resize:vertical;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 9px;color:var(--text);font-size:12.5px;line-height:1.4}
+.crit .row{display:flex;gap:6px;align-items:center;margin-top:7px;color:var(--muted);font-size:12px;flex-wrap:wrap}
+select{background:var(--bg);border:1px solid var(--line);border-radius:6px;height:26px;padding:0 6px;font-size:12px}
+.fld{padding:2px 8px 8px}
+.fld label{display:block;font-size:11.5px;color:var(--faint);margin:6px 0 4px}
+.fld select{width:100%}
+.menu-f{display:flex;justify-content:space-between;gap:8px;padding:6px 8px 4px;border-top:1px solid var(--line);margin-top:4px}
+
+/* Inline holds */
+.hold{margin-top:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:10px 12px}
+.hold.ck{border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
+.hold.fl{border-color:color-mix(in srgb,var(--bad) 55%,var(--line))}
+.hold.ok{border-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
+.hold.rv{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
+.hold .hh{font-size:12px;font-weight:500;display:flex;gap:6px;align-items:center}
+.hold.ck .hh{color:var(--warn)}.hold.fl .hh{color:var(--bad)}.hold.ok .hh{color:var(--ok)}.hold.rv .hh{color:var(--accent)}
+.hold p{margin:5px 0 0;color:var(--muted);font-size:12.5px}
+.hold ul{margin:6px 0 0;padding-left:18px;color:var(--muted);font-size:12.5px}
+.hold .q{margin-top:6px;padding:6px 9px;border-left:2px solid var(--line);color:var(--muted);font-size:12.5px}
+.hold .acts{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.hold input{width:100%;margin-top:8px;height:28px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:0 9px;font-size:12.5px}
+
+/* Composer */
+.dock{border-top:1px solid var(--line);padding:10px 32px 14px}
+.dock .col{display:flex;flex-direction:column;gap:8px}
+.runbar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.runbar .sp{flex:1}
+.runbar b{color:var(--text);font-weight:500}
+.comp{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:10px 12px;color:var(--faint);display:flex;justify-content:space-between;align-items:center}
+
+/* Rail, Tasks row */
+.win{position:relative}
+.rail button.r{text-align:left;display:flex;align-items:center;gap:6px;width:100%}
+.rail button.r:hover{background:var(--hover);color:var(--text)}
+.rail .tk{margin-top:10px}
+.cnt{margin-left:auto;font-size:11px;min-width:18px;height:18px;border-radius:9px;padding:0 5px;display:inline-grid;place-items:center;background:var(--hover);color:var(--faint)}
+.cnt.warn{background:var(--warn);color:#1c1b17;font-weight:600}
+
+/* Notification */
+#toast{display:contents}
+.toast{position:absolute;top:12px;right:14px;z-index:8;width:320px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:11px 13px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px}
+.toast .a{font-size:11.5px;color:var(--faint)}
+.toast b{font-weight:500}
+.toast p{margin:0;color:var(--muted);font-size:12.5px;grid-column:1}
+.toast .acts{grid-column:2;grid-row:1/4;display:flex;flex-direction:column;gap:4px;align-self:center}
+
+/* Pointer card in the chat */
+.ptr{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:11px 14px;margin-bottom:14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;align-items:center}
+.ptr.wait{border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
+.ptr .k{font-size:11.5px;color:var(--faint)}
+.ptr b{font-weight:600;font-size:13.5px}
+.ptr .now{color:var(--muted);font-size:12.5px;grid-column:1/-1}
+.ptr .acts{display:flex;gap:6px;align-items:center}
+.segs{display:flex;gap:3px;grid-column:1/-1}
+.segs i{flex:1;height:4px;border-radius:2px;background:var(--line)}
+.segs i.done{background:var(--ok)}.segs i.run{background:var(--accent)}.segs i.wait{background:var(--warn)}.segs i.fail{background:var(--bad)}.segs i.removed{background:transparent;border:1px dashed var(--line);height:4px}
+
+/* Tasks list */
+.seg.sm button{padding:3px 9px;font-size:12px}
+.tgrp{margin:0 0 22px}
+.tgrp h3{font-size:12px;font-weight:500;color:var(--faint);margin:0 0 6px;display:flex;gap:8px}
+.tbox{border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
+.trow{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:12px;align-items:center;padding:11px 14px;border-top:1px solid var(--line);width:100%;text-align:left}
+.trow:first-child{border-top:0}
+button.trow:hover{background:var(--hover)}
+.trow .gl{width:26px;height:26px;border-radius:7px;background:var(--hover);display:grid;place-items:center;color:var(--muted)}
+.trow .gl svg{width:14px;height:14px}
+.trow b{font-weight:500;font-size:13.5px}
+.trow .meta{color:var(--faint);font-size:12px}
+.trow .meta a{color:var(--muted)}
+
+/* Run page */
+.back{color:var(--muted);font-size:12.5px;display:inline-flex;gap:4px;align-items:center}
+.back:hover{color:var(--text)}
+.top .from{color:var(--faint);font-size:12px}
+.top .from button{color:var(--muted);text-decoration:underline;text-underline-offset:2px}
+.top .sp{flex:1}
+.where{color:var(--faint);font-size:12px;margin:0 2px 12px;display:flex;gap:6px;align-items:center}
+
+/* Rationale */
+.why{max-width:900px;margin:26px max(2vw,16px) 60px;color:var(--muted);line-height:1.55}
+.why h2{color:var(--text);font-size:15px;font-weight:600;margin:24px 0 6px}
+.why b{color:var(--text);font-weight:500}
+.why code{font-family:var(--mono);font-size:12px;color:var(--text)}
+.why table{border-collapse:collapse;margin:8px 0;font-size:12.5px}
+.why td,.why th{border-top:1px solid var(--line);padding:6px 14px 6px 0;text-align:left;vertical-align:top}
+.why th{color:var(--faint);font-weight:500}
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <h1>Step plans</h1>
+  <span><span class="lbl">Theme</span><span class="seg" id="segTheme"><button class="on" data-v="dark">Dark</button><button data-v="light">Light</button></span></span>
+</div>
+<div class="tour">
+  <div class="steps" id="steps"></div>
+  <div class="cap" id="cap"></div>
+</div>
+
+<div class="win">
+  <nav class="rail" id="rail"></nav>
+  <div id="toast"></div>
+  <main class="main">
+    <div class="top" id="top"></div>
+    <div class="scroll"><div class="col" id="chat"></div></div>
+    <div class="dock"><div class="col" id="dock"></div></div>
+  </main>
+</div>
+
+<section class="why">
+  <h2>What this tries</h2>
+  <p>The agent writes the plan and the user sets what happens at each step's start and finish. The app holds the run to those rules: it feeds the agent one step at a time, stops before a step set to <b>Check with me</b>, and won't mark a step done until its <b>Success criteria</b> pass. The agent never has to remember the rules, so a small local model is as reliable at keeping to them as a large one.</p>
+
+  <h2>Rules</h2>
+  <table>
+    <tr><th>Where</th><th>Choice</th><th>What the app does</th></tr>
+    <tr><td>On start</td><td>Go</td><td>Starts the step. The default.</td></tr>
+    <tr><td></td><td>Check with me</td><td>Holds the run before the step and says what the agent is about to do. <b>Go ahead</b>, <b>Skip this step</b> or <b>Stop plan</b>, with an optional note to the agent.</td></tr>
+    <tr><td></td><td>Tell me</td><td>Sends a notification when the step starts and carries on.</td></tr>
+    <tr><td>On finish</td><td>Move on</td><td>Marks the step done when the agent reports it. The default.</td></tr>
+    <tr><td></td><td>Show me the result</td><td>Holds the run after the step with the agent's summary until you continue.</td></tr>
+    <tr><td></td><td>Success criteria</td><td>A separate model call checks the agent's report and the step's tool results against your text. If it fails, the agent tries again up to the number you set, then the run holds for you.</td></tr>
+    <tr><td>⋯</td><td>Model, notes, skip</td><td>Runs the step on another model from the stack, adds a note to the step's prompt, or skips it.</td></tr>
+  </table>
+
+  <h2>Decisions in the mock</h2>
+  <p><b>A list, not a node graph.</b> Agent plans are nearly always a straight line, and a canvas spends width and attention drawing one. A plan that branches would show the branch as an indented group under its step.</p>
+  <p><b>Rules live on the row.</b> <b>On start</b> and <b>On finish</b> appear on hover as dashed buttons and stay as solid chips once set, so a glance down the plan shows where it will stop. Steps that haven't run keep their rules editable during the run.</p>
+  <p><b>Holds appear in the step, not in a dialog.</b> On the run page the plan card is where you're looking, and a hold that names its step needs no extra context. The bar over the message box repeats the state so a scrolled-away user still sees the run is waiting.</p>
+  <p><b>Plan changes are proposals.</b> When the agent wants to change the plan mid-run and the change touches a step with a rule, the run holds and asks. A change that touches no rules applies and is listed in the step. Removed steps stay in the list, struck through, so the numbers don't shift under rules you set.</p>
+
+  <h2>Where a run lives</h2>
+  <p><b>Draft in the chat, run on its own page.</b> Writing the plan and setting rules is part of the conversation, so the plan card starts in the chat. <b>Run plan</b> gives the run its own page and agent session, and the chat keeps a pointer card that updates live. The chat is free for other questions, and the run can't scroll out of sight.</p>
+  <p><b>Runs are listed under Tasks.</b> The Tasks row in the chat rail already holds work the agent does apart from a chat, shows counts, and groups by what you'd do about each item. A held run sits in <b>Needs you</b> beside blocked tasks, instead of in a second place for "work the agent is doing for me".</p>
+  <p><b>A hold reaches you anywhere.</b> It shows as a notification, a count on the Tasks row and, in the app, a Dock badge. A hold you never see leaves the run sitting there.</p>
+  <p><b>The run gets a summary of the chat, not the live chat.</b> Messages about the run go on its page. When it finishes, the agent posts the result back in the chat it came from.</p>
+  <p><b>Where it runs is stated.</b> The mock assumes Boundary drives the run, feeding the agent one step at a time, so quitting the app or sleeping the Mac pauses it, and the run page says so. If the agent stack later drives runs the way it runs kanban tasks, the run carries on with the app closed and the line changes; the rest of the UI stays. When the run and a chat share a local model, the run waits for the chat's reply and says so instead of looking stuck.</p>
+
+  <h2>Open questions</h2>
+  <p>Whether the stack can drive runs, and what it would need: ordered steps, holds and the step tools below. Which model checks success criteria, and whether you can see its reasoning. Whether a plan can be saved and run again, which would make this a light workflow tool. Whether standing rules ("always check with me before anything that sends mail") belong here or in boundary zones. What the agent protocol is: the mock assumes <code>propose_plan</code>, <code>start_step</code>, <code>finish_step</code> and <code>revise_plan</code> tools, which the agent stack would need to provide.</p>
+</section>
+
+<script>
+const IC = {
+  pause: '<svg class="i" viewBox="0 0 16 16"><path d="M6 4v8M10 4v8"/></svg>',
+  bell: '<svg class="i" viewBox="0 0 16 16"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1H3zM7 14h2"/></svg>',
+  eye: '<svg class="i" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>',
+  target: '<svg class="i" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/></svg>',
+  check: '<svg class="i" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg>',
+  x: '<svg class="i" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+  dots: '<svg class="i" viewBox="0 0 16 16"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2.4"/></svg>',
+  plus: '<svg class="i" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg>',
+  chip: '<svg class="i" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6 2v2M10 2v2M6 12v2M10 12v2M2 6h2M2 10h2M12 6h2M12 10h2"/></svg>',
+  plan: '<svg class="i" viewBox="0 0 16 16"><path d="M6 4h7M6 8h7M6 12h7"/><circle cx="3" cy="4" r=".8"/><circle cx="3" cy="8" r=".8"/><circle cx="3" cy="12" r=".8"/></svg>',
+  task: '<svg class="i" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M5.5 8l2 2 3-4"/></svg>',
+  left: '<svg class="i" viewBox="0 0 16 16"><path d="M10 3.5L5.5 8 10 12.5"/></svg>',
+  mac: '<svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 13.5h4"/></svg>',
+  edit: '<svg class="i" viewBox="0 0 16 16"><path d="M3 13h3l7-7-3-3-7 7z"/></svg>',
+};
+const START = {
+  go: { label: 'Go', meta: 'Start the step without stopping.' },
+  check: { label: 'Check with me', meta: 'Hold the run before this step and show what the agent will do.', ic: 'pause', cls: 'ck' },
+  tell: { label: 'Tell me', meta: 'Send a notification and carry on.', ic: 'bell' },
+};
+const FINISH = {
+  next: { label: 'Move on', meta: 'Mark the step done when the agent reports it.' },
+  show: { label: 'Show me the result', meta: 'Hold the run after this step until you continue.', ic: 'eye' },
+  criteria: { label: 'Success criteria', meta: 'Check the result against your text before the step counts as done.', ic: 'target', cls: 'cr' },
+};
+const MODELS = ['Stack default', 'Qwen 3.8 27B (this Mac)', 'DeepSeek V4.1 Flash (confidential)'];
+
+const BASE = [
+  { t: 'Read last month’s notes', d: 'Newsletter/notes, six files, read only' },
+  { t: 'Collect January events from the calendar', d: 'Family and Garden club calendars' },
+  { t: 'List new members since 1 December', d: 'From the contacts service' },
+  { t: 'Draft the newsletter', d: 'Newsletter/2027-01.md, about 600 words, same sections as December' },
+  { t: 'Check every link in the draft', d: 'Open each link and note any that fail' },
+  { t: 'Write a plain-text version', d: 'Newsletter/2027-01.txt' },
+  { t: 'Send a test to me', d: 'From the mail service to your own address' },
+  { t: 'Schedule the send', d: 'Garden club list, Tuesday 6 January at 9:00' },
+];
+const CRIT8 = 'Scheduled for Tue 6 Jan 9:00 to the Garden club list, and the test email from step 7 reached my inbox.';
+
+let S;
+function fresh() {
+  return {
+    phase: 'draft', open: null, view: 'chat', toast: false, later: false, modelWait: false,
+    steps: BASE.map((b, i) => ({ n: i + 1, ...b, start: 'go', finish: 'next', crit: '', tries: 2, model: 0, note: '', status: 'todo', sum: '', live: '' })),
+  };
+}
+
+const SCENES = [
+  { cap: '<b>The agent proposes a plan.</b> You asked it to plan the newsletter. It answers with a plan card instead of starting. Hover a step to see <b>On start</b> and <b>On finish</b>.',
+    set() {} },
+  { cap: '<b>Step 1: On start → Check with me.</b> The run will hold before the agent reads anything. The chip stays on the row once set.',
+    set() { S.steps[0].start = 'check'; S.open = { n: 1, m: 'start' }; } },
+  { cap: '<b>Step 8: On finish → Success criteria.</b> You type what done means. A separate check runs it before the step counts. Step 6 is also set to <b>Show me the result</b>.',
+    set() { rules(); S.steps[7].crit = CRIT8.slice(0, 92); S.open = { n: 8, m: 'finish' }; } },
+  { cap: '<b>Run moves the plan out of the chat.</b> The run gets its own page under <b>Tasks</b>, and the chat keeps a pointer card that updates live. The run is already held at step 1, so a notification appears and Tasks shows a count.',
+    set() { rules(); S.phase = 'wait'; S.steps[0].status = 'wait'; S.toast = true; } },
+  { cap: '<b>Tasks lists every run.</b> Plans and the agent’s other tasks are grouped by what you’d do about them. A held run sits in <b>Needs you</b>, which is what the rail count points at. Each row names the chat it came from.',
+    set() { rules(); S.phase = 'wait'; S.steps[0].status = 'wait'; S.view = 'tasks'; } },
+  { cap: '<b>The run’s page, held at step 1.</b> The same plan card, with its own message box and a link back to the chat. A line under the header says where the run happens and what pauses it.',
+    set() { rules(); S.phase = 'wait'; S.steps[0].status = 'wait'; S.view = 'run'; } },
+  { cap: '<b>Back in the chat, talking about something else.</b> The pointer card shows step 4. The run and this chat share the local model, so while the agent answers here the card says the run is waiting for the model.',
+    set() { rules(); S.phase = 'run'; done(3); S.steps[3].status = 'run'; S.steps[3].live = '2m 14s · writing Newsletter/2027-01.md · 412 words'; S.later = true; S.modelWait = true; } },
+  { cap: '<b>The agent wants to change the plan.</b> The mail service writes its own plain-text version, so step 6 isn’t needed. Step 6 has a rule, so the run holds and asks. Removed steps stay in the list.',
+    set() { rules(); S.phase = 'wait'; done(5); S.steps[5].status = 'rv'; S.view = 'run'; S.later = true; } },
+  { cap: '<b>Success criteria not met.</b> The check found the schedule right but no test email in your inbox yet. The agent tries again; after the tries you set, the run holds for you.',
+    set() { rules(); S.phase = 'run'; done(7); S.steps[5].status = 'removed'; S.steps[7].status = 'fail'; S.view = 'run'; S.later = true; } },
+  { cap: '<b>Done.</b> Step 8’s criteria passed on the second try. The run page keeps the record. In the chat, the pointer card turns to Done and the agent posts the result there; click <b>January newsletter</b> in the rail to see it.',
+    set() { rules(); S.phase = 'done'; done(8); S.steps[5].status = 'removed'; S.steps[7].sum = 'Scheduled for Tue 6 Jan 9:00 to 212 addresses. Criteria met on try 2.'; S.steps[7].passed = true; S.view = 'run'; S.later = true; } },
+];
+function rules() { S.steps[0].start = 'check'; S.steps[5].finish = 'show'; S.steps[7].finish = 'criteria'; S.steps[7].crit = CRIT8; }
+const SUMS = [
+  'Read 6 notes. Main threads: seed swap, the frost-cloth order, two new allotment plots.',
+  'Found 4 events: seed swap 10 Jan, pruning walk 17 Jan, AGM 24 Jan, a work day 31 Jan.',
+  '3 new members since 1 December.',
+  'Drafted 640 words in Newsletter/2027-01.md, five sections.',
+  'Checked 9 links. One redirected; fixed it to the final address.',
+  '', 'Test sent at 11:42.', '',
+];
+function done(k) { for (let i = 0; i < k; i++) { S.steps[i].status = 'done'; S.steps[i].sum = SUMS[i]; } }
+
+let scene = 0;
+function go(i) {
+  scene = i; S = fresh(); SCENES[i].set(); render();
+  scrollTo();
+}
+function scrollTo() {
+  const sc = document.querySelector('.scroll');
+  if (S.view === 'chat' && S.phase !== 'draft') { sc.scrollTop = sc.scrollHeight; return; }
+  const el = document.querySelector('.menu, .hold, .st.run');
+  sc.scrollTop = el ? sc.scrollTop + el.getBoundingClientRect().top - sc.getBoundingClientRect().top - sc.clientHeight / 3 : 0;
+}
+
+function chip(st, which) {
+  const v = st[which], T = which === 'start' ? START : FINISH, o = T[v];
+  const isOpen = S.open && S.open.n === st.n && S.open.m === which;
+  const word = which === 'start' ? 'On start' : 'On finish';
+  if (v === 'go' || v === 'next') return `<button class="rb${isOpen ? ' open' : ''}" data-open="${st.n}:${which}">${IC.plus}${word}</button>`;
+  return `<button class="rb set ${o.cls || ''}${isOpen ? ' open' : ''}" data-open="${st.n}:${which}">${IC[o.ic]}<span class="k">${word}:</span> ${o.label}</button>`;
+}
+function more(st) {
+  const isOpen = S.open && S.open.n === st.n && S.open.m === 'more';
+  const bits = [];
+  if (st.model) bits.push(`${IC.chip}${MODELS[st.model].replace(/ \(.*/, '')}`);
+  if (st.note) bits.push(`${IC.edit}Note`);
+  if (bits.length) return `<button class="rb set${isOpen ? ' open' : ''}" data-open="${st.n}:more">${bits.join(' · ')}</button>`;
+  return `<button class="rb${isOpen ? ' open' : ''}" data-open="${st.n}:more" aria-label="More step settings">${IC.dots}</button>`;
+}
+
+function menu(st) {
+  if (!S.open || S.open.n !== st.n) return '';
+  const m = S.open.m;
+  if (m === 'more') {
+    return `<div class="menu" role="dialog" aria-label="Step ${st.n} settings">
+      <div class="fld"><label for="mdl">Model for this step</label>
+        <select id="mdl" data-model="${st.n}">${MODELS.map((x, i) => `<option value="${i}"${i === st.model ? ' selected' : ''}>${x}</option>`).join('')}</select>
+        <label for="nt">Note for the agent</label>
+        <textarea id="nt" data-note="${st.n}" placeholder="Added to this step’s instructions">${st.note}</textarea></div>
+      <div class="menu-f"><button class="btn quiet" data-skip="${st.n}">Skip this step</button><button class="btn" data-close>Done</button></div></div>`;
+  }
+  const T = m === 'start' ? START : FINISH;
+  const opts = Object.entries(T).map(([k, o]) => `
+    <button class="opt${st[m] === k ? ' on' : ''}" data-pick="${st.n}:${m}:${k}"><span class="rad"></span><span><b>${o.label}</b><span class="meta">${o.meta}</span></span></button>
+    ${m === 'finish' && k === 'criteria' && st.finish === 'criteria' ? `<div class="crit">
+      <textarea data-crit="${st.n}" placeholder="What has to be true for this step to count as done">${st.crit}</textarea>
+      <div class="row">If not met: retry <select data-tries="${st.n}" aria-label="Retries">${[0, 1, 2, 3].map((x) => `<option${x === st.tries ? ' selected' : ''}>${x}</option>`).join('')}</select> times, then check with me</div></div>` : ''}`).join('');
+  return `<div class="menu" role="dialog" aria-label="Step ${st.n} ${m === 'start' ? 'on start' : 'on finish'}">
+    <h4>Step ${st.n} · ${m === 'start' ? 'On start' : 'On finish'}</h4>${opts}
+    <div class="menu-f"><span></span><button class="btn" data-close>Done</button></div></div>`;
+}
+
+function holdHTML(st) {
+  if (st.status === 'wait') return `<div class="hold ck"><div class="hh">${IC.pause}Check with you before this step</div>
+    <p>The agent will read six files in <span class="mono">Newsletter/notes</span>. It won’t change anything.</p>
+    <input placeholder="Note to the agent (optional)" aria-label="Note to the agent">
+    <div class="acts"><button class="btn pri" data-act="go">Go ahead</button><button class="btn" data-act="skip">Skip this step</button><button class="btn quiet" data-act="stop">Stop plan</button></div></div>`;
+  if (st.status === 'rv') return `<div class="hold rv"><div class="hh">${IC.edit}The agent wants to remove this step</div>
+    <div class="q">The mail service builds a plain-text version when it sends, so a separate file isn’t needed.</div>
+    <p>This step has a rule: <b>On finish: Show me the result</b>. Removing the step removes the rule.</p>
+    <div class="acts"><button class="btn pri" data-act="drop">Remove step and rule</button><button class="btn" data-act="keep">Keep the step</button></div></div>`;
+  if (st.status === 'removed') return '';
+  if (st.status === 'fail') return `<div class="hold fl"><div class="hh">${IC.x}Criteria not met · trying again (1 of ${st.tries})</div>
+    <div class="q">${st.crit}</div>
+    <ul><li>Scheduled for Tue 6 Jan 9:00 to the Garden club list (212 addresses). Met.</li><li>No message from the newsletter address in your inbox since 11:42. Not met.</li></ul>
+    <p>The agent is checking the test send’s status.</p>
+    <div class="acts"><button class="btn" data-act="accept">Count it as done</button><button class="btn quiet" data-act="hold">Hold for me now</button></div></div>`;
+  if (st.passed) return `<div class="hold ok"><div class="hh">${IC.check}Criteria met</div><div class="q">${st.crit}</div></div>`;
+  return '';
+}
+
+function stepHTML(st) {
+  const cls = st.status === 'todo' ? '' : st.status === 'rv' ? 'wait' : st.status;
+  const mk = st.status === 'done' ? IC.check : st.status === 'removed' ? '–' : st.status === 'fail' ? IC.x : st.n;
+  let det = st.d;
+  if (st.status === 'done' && st.sum) det = st.sum;
+  if (st.status === 'removed') det = 'Removed by a plan change at 11:39';
+  return `<div class="st ${cls}">
+    <div class="mark">${mk}</div>
+    <div class="body">
+      <div class="ttl">${st.t}</div><div class="det">${det}</div>
+      ${st.status === 'run' ? `<div class="live">${st.live}</div>` : ''}
+      <div class="rules${st.start === 'go' && st.finish === 'next' && !st.model && !st.note ? ' empty' : ''}">${chip(st, 'start')}${chip(st, 'finish')}${more(st)}</div>
+      ${holdHTML(st)}
+      ${menu(st)}
+    </div></div>`;
+}
+
+function info() {
+  const steps = S.steps, P = S.phase;
+  const doneN = steps.filter((s) => s.status === 'done').length, removed = steps.filter((s) => s.status === 'removed').length;
+  const cur = steps.find((s) => ['run', 'wait', 'rv', 'fail'].includes(s.status));
+  const ruled = steps.filter((s) => s.start !== 'go' || s.finish !== 'next' || s.model || s.note).length;
+  const state = P === 'draft' ? `<span class="state">Not started</span>`
+    : P === 'wait' ? `<span class="state wait"><i></i>Waiting on you · step ${cur.n}</span>`
+    : P === 'run' ? `<span class="state run"><i></i>Step ${cur.n} of ${steps.length}</span>`
+    : `<span class="state done"><i></i>Done · 14m</span>`;
+  const why = !cur ? '' : cur.status === 'wait' ? `Check with you before step ${cur.n}: ${cur.t}`
+    : cur.status === 'rv' ? `The agent wants to remove step ${cur.n}` : cur.status === 'fail' ? `Step ${cur.n}: criteria not met, trying again` : `Step ${cur.n}: ${cur.t}`;
+  return { steps, P, doneN, removed, cur, ruled, state, why };
+}
+
+function planCard(I, where) {
+  const { P, steps, doneN, removed, ruled, state } = I;
+  const sub = P === 'draft' ? `8 steps${ruled ? ` · ${ruled} with rules` : ''}`
+    : `${doneN} done${removed ? ` · ${removed} removed` : ''} · started 11:28`;
+  const foot = P === 'draft'
+    ? `<span class="sp">Run opens the plan on its own page under Tasks, so you can keep chatting here.</span><button class="btn quiet">Ask for changes</button><button class="btn pri" data-act="run">Run plan</button>`
+    : P === 'done' ? `<span class="sp">Ran on Stack default. 1 plan change, 1 retry.</span><button class="btn quiet">Run again</button>`
+    : `<span class="sp">Rules on steps that haven’t run can still change.</span>`;
+  return `<div class="plan${P === 'draft' ? '' : ' locked'}">
+    <div class="plan-h"><div class="t"><h3>January newsletter</h3><div class="s">${sub}</div></div>${state}</div>
+    <div class="list">${steps.map(stepHTML).join('')}</div>
+    <div class="plan-f">${foot}</div></div>`;
+}
+
+function pointer(I) {
+  const { P, steps, cur, ruled, why } = I;
+  const segs = `<div class="segs">${steps.map((s) => `<i class="${s.status === 'rv' ? 'wait' : s.status}"></i>`).join('')}</div>`;
+  const pill = P === 'run' && S.modelWait ? `<span class="state"><i></i>Waiting for the model</span>` : I.state;
+  const now = P === 'done' ? 'Finished 11:42. 7 steps done, 1 removed by a plan change.'
+    : P === 'run' && S.modelWait ? `${why}. Paused while this chat’s reply uses the local model; it carries on when the reply ends.`
+    : why;
+  return `<div class="ptr${P === 'wait' ? ' wait' : ''}">
+    <div><div class="k">Plan · 8 steps · ${ruled} with rules</div><b>January newsletter</b></div>
+    <div class="acts">${pill}<button class="btn" data-view="run">Open</button></div>
+    ${segs}<div class="now">${now}</div></div>`;
+}
+
+function chatView(I) {
+  const { P } = I;
+  let h = `<div class="you"><div>Can you plan out the January newsletter for the garden club? Same shape as December. Schedule it for Tuesday the 6th at 9.</div></div>
+    <div class="agent"><div class="who">Agent</div>
+      <p>Here’s how I’d do it. Set any step to check with you or give it success criteria, then press Run.</p>`;
+  if (P === 'draft') return h + planCard(I) + '</div>';
+  h += `${pointer(I)}<p>Started. It runs on its own page under Tasks, so we can keep talking here. I’ll post the result in this chat when it’s done.</p></div>`;
+  if (S.later) h += `<div class="you"><div>While that runs: what weight of frost cloth should the club order for the raised beds?</div></div>
+    <div class="agent"><div class="who">Agent</div><p>For raised beds most growers use 30 g/m². It holds more warmth than the 17 g/m² kind and lasts more seasons, and it still lets enough light through to leave on for a week of cold nights.</p></div>`;
+  if (P === 'done') h += `<div class="agent"><div class="who">Agent · from the January newsletter run</div><p>The January newsletter is scheduled for Tuesday 6 January at 9:00 to the Garden club list. The test reached you on the second check, and the draft is in <span class="mono">Newsletter/2027-01.md</span> if you want to change anything before then.</p></div>`;
+  return h;
+}
+
+function tasksView(I) {
+  const { P, why } = I;
+  const run = `<button class="trow" data-view="run"><span class="gl">${IC.plan}</span>
+    <span><b>January newsletter</b><div class="meta">Plan · ${P === 'done' ? 'finished 11:42' : why} · from the January newsletter chat</div></span>${I.state}</button>`;
+  const other = (t, m, st) => `<div class="trow"><span class="gl">${IC.task}</span><span><b>${t}</b><div class="meta">${m}</div></span>${st}</div>`;
+  const backup = other('Weekly backup check', 'Agent task · started 11:20 · scheduled', `<span class="state run"><i></i>Running</span>`);
+  const receipts = other('Sort receipts into Tax 2026', 'Agent task · finished 10:05 · from the Tax folder tidy chat', `<span class="state done"><i></i>Done</span>`);
+  const grp = (t, rows) => rows.length ? `<div class="tgrp"><h3>${t} <span>${rows.length}</span></h3><div class="tbox">${rows.join('')}</div></div>` : '';
+  return grp('Needs you', P === 'wait' ? [run] : [])
+    + grp('Running', P === 'run' ? [run, backup] : [backup])
+    + grp('Done recently', P === 'done' ? [run, receipts] : [receipts]);
+}
+
+function render() {
+  const I = info(), { P, cur } = I, V = S.view;
+  const running = (P === 'run' || P === 'wait' ? 1 : 0) + 1;
+  document.getElementById('rail').innerHTML = `<div class="lights"><i></i><i></i><i></i></div>
+    <div class="r on">Chat</div><div class="r">Services</div><div class="r">Resources</div><div class="r">Settings</div>
+    <button class="r tk${V !== 'chat' ? ' on' : ''}" data-view="tasks">Tasks${P === 'wait' ? '<span class="cnt warn" title="Needs you">1</span>' : `<span class="cnt" title="Running">${running}</span>`}</button>
+    <div class="h">Chats</div>
+    <button class="r${V === 'chat' ? ' on' : ''}" data-view="chat">January newsletter</button><div class="r">Garden plan</div><div class="r">Tax folder tidy</div>`;
+
+  document.getElementById('top').innerHTML = V === 'chat' ? `<b>January newsletter</b><span class="s">Newsletter project</span>`
+    : V === 'tasks' ? `<b>Tasks</b><span class="sp"></span><span class="seg sm"><button class="on">List</button><button>Board</button></span>`
+    : `<button class="back" data-view="tasks">${IC.left}Tasks</button><b>January newsletter</b><span class="from">Plan · from the <button data-view="chat">January newsletter</button> chat</span><span class="sp"></span>${P === 'done' ? '' : '<button class="btn quiet">Pause after this step</button><button class="btn quiet" data-act="stop">Stop plan</button>'}`;
+
+  document.getElementById('chat').innerHTML = V === 'chat' ? chatView(I)
+    : V === 'tasks' ? tasksView(I)
+    : `<div class="where">${IC.mac}Runs in Boundary on this Mac. Quitting Boundary or sleeping the Mac pauses it at the current step.</div>${planCard(I)}`;
+
+  const bar = V === 'run' && P === 'wait' ? `<div class="runbar"><span class="state wait"><i></i>Waiting on you</span><span>${I.why}</span><span class="sp"></span><button class="btn quiet" data-jump>Show</button></div>` : '';
+  document.getElementById('dock').hidden = V === 'tasks';
+  document.getElementById('dock').innerHTML = `${bar}<div class="comp"><span>${V === 'run' ? (P === 'done' ? 'Message this run' : 'Message this run; the agent reads it before the next step') : 'Message the agent'}</span><span class="mono">↵</span></div>`;
+
+  document.getElementById('toast').innerHTML = S.toast ? `<div class="toast" role="status">
+    <span class="a">Boundary · now</span><b>January newsletter needs you</b><p>${I.why}</p>
+    <div class="acts"><button class="btn" data-view="run">Open</button><button class="btn quiet" data-act="dismiss">Later</button></div></div>` : '';
+
+  document.getElementById('steps').innerHTML = SCENES.map((_, i) => `<button class="${i === scene ? 'on' : ''}" data-scene="${i}">${i + 1}</button>`).join('');
+  document.getElementById('cap').innerHTML = SCENES[scene].cap;
+}
+
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('button,[data-open]');
+  if (!t) { if (S.open && !ev.target.closest('.menu')) { S.open = null; render(); } return; }
+  const d = t.dataset;
+  if (d.scene !== undefined) return go(+d.scene);
+  if (d.open) {
+    const [n, m] = d.open.split(':');
+    const st = S.steps[n - 1];
+    if (S.phase !== 'draft' && st.status !== 'todo' && !(st.status === 'wait' && m !== 'start')) return;
+    S.open = S.open && S.open.n === +n && S.open.m === m ? null : { n: +n, m };
+  } else if (d.pick) {
+    const [n, m, k] = d.pick.split(':'); S.steps[n - 1][m] = k;
+  } else if (d.close !== undefined) S.open = null;
+  else if (d.skip) { S.steps[d.skip - 1].status = 'removed'; S.open = null; }
+  else if (d.view) { S.view = d.view; S.toast = false; S.open = null; render(); return scrollTo(); }
+  else if (d.act === 'dismiss') S.toast = false;
+  else if (d.act === 'run') return go(3);
+  else if (d.act === 'go') return go(6);
+  else if (d.act === 'drop') return go(8);
+  else if (d.act === 'accept') return go(9);
+  else if (d.jump !== undefined) { { const sc = document.querySelector('.scroll'), el = document.querySelector('.st.wait'); if (el) sc.scrollTo({ top: sc.scrollTop + el.getBoundingClientRect().top - sc.getBoundingClientRect().top - 40, behavior: 'smooth' }); } return; }
+  else if (t.closest('.menu')) return;
+  else return;
+  render();
+});
+document.addEventListener('input', (ev) => {
+  const d = ev.target.dataset;
+  if (d.crit) S.steps[d.crit - 1].crit = ev.target.value;
+  if (d.note) S.steps[d.note - 1].note = ev.target.value;
+});
+document.addEventListener('change', (ev) => {
+  const d = ev.target.dataset;
+  if (d.tries) { S.steps[d.tries - 1].tries = +ev.target.value; }
+  if (d.model) { S.steps[d.model - 1].model = +ev.target.value; render(); }
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && S.open) { S.open = null; render(); return; }
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
+  if (ev.key === 'ArrowRight' && scene < SCENES.length - 1) go(scene + 1);
+  if (ev.key === 'ArrowLeft' && scene > 0) go(scene - 1);
+});
+document.querySelectorAll('#segTheme button').forEach((b) => b.addEventListener('click', () => {
+  document.documentElement.dataset.theme = b.dataset.v;
+  document.querySelectorAll('#segTheme button').forEach((x) => x.classList.toggle('on', x === b));
+}));
+go(0);
+</script>
+</body>
+</html>

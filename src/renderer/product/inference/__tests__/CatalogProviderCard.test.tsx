@@ -303,7 +303,96 @@ describe('CatalogProviderCard', () => {
       await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
     });
 
+    it('tells main the request was sent after Start sends it', async () => {
+      const sent = vi.fn().mockResolvedValue(undefined);
+      start.mockResolvedValue({ success: true, threadId: 'thread-1', prompt: 'Sign me up.' });
+      stubWithFlags({ featureFlags: flags(true), providerSignup: { start, sent } });
+      render(<CatalogProviderCard entry={entry} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Have the agent sign me up' }));
+      fillProfile();
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      await waitFor(() => expect(sent).toHaveBeenCalledWith({ threadId: 'thread-1' }));
+    });
+
+    it('does not report sent when the send is refused', async () => {
+      const sent = vi.fn();
+      start.mockResolvedValue({ success: true, threadId: 'thread-1', prompt: 'Sign me up.' });
+      chatSend.requestChatSend.mockResolvedValue({ error: 'Another message is being sent.' });
+      stubWithFlags({ featureFlags: flags(true), providerSignup: { start, sent } });
+      render(<CatalogProviderCard entry={entry} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Have the agent sign me up' }));
+      fillProfile();
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      await screen.findByText(/The chat was created/);
+      expect(sent).not.toHaveBeenCalled();
+    });
+
+    it('shows the give-up line in the sheet only when another sign-up is open', async () => {
+      stubWithFlags({ featureFlags: flags(true), providerSignup: { start } });
+      const { rerender } = render(<CatalogProviderCard entry={entry} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Have the agent sign me up' }));
+      expect(screen.queryByText(/This gives up the open/)).toBeNull();
+      rerender(<CatalogProviderCard entry={entry} givesUp="Other Provider" />);
+      expect(screen.getByText('This gives up the open Other Provider sign-up.')).toBeTruthy();
+    });
+
     describe('run state', () => {
+      it('shows the unsent line and Send it resends, sends and reports sent in order', async () => {
+        const order: string[] = [];
+        const resend = vi.fn(async () => {
+          order.push('resend');
+          return { success: true, threadId: 'chat-1', prompt: 'Sign me up.' };
+        });
+        const sent = vi.fn(async () => {
+          order.push('sent');
+        });
+        chatSend.requestChatSend.mockImplementation(async () => {
+          order.push('send');
+          return { ok: true };
+        });
+        setRunningTurnsForTests([]);
+        stubWithFlags({ featureFlags: flags(true), providerSignup: { start, resend, sent } });
+        render(
+          <CatalogProviderCard
+            entry={entry}
+            run={{
+              catalogId: entry.id,
+              sessionId: 'chat-1',
+              startedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+              unsent: true,
+            }}
+          />
+        );
+        expect(screen.getByText("The sign-up request wasn't sent.")).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: 'Send it' }));
+        await waitFor(() => expect(sent).toHaveBeenCalledWith({ threadId: 'chat-1' }));
+        expect(resend).toHaveBeenCalledWith({ catalogId: entry.id });
+        expect(chatSend.requestChatSend).toHaveBeenCalledWith({ chatId: 'chat-1', text: 'Sign me up.' });
+        expect(order).toEqual(['resend', 'send', 'sent']);
+      });
+
+      it('shows a resend error in the sign-up callout and sends nothing', async () => {
+        const resend = vi.fn().mockResolvedValue({ success: false, error: 'The sign-up is gone.' });
+        const sent = vi.fn();
+        setRunningTurnsForTests([]);
+        stubWithFlags({ featureFlags: flags(true), providerSignup: { start, resend, sent } });
+        render(
+          <CatalogProviderCard
+            entry={entry}
+            run={{
+              catalogId: entry.id,
+              sessionId: 'chat-1',
+              startedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+              unsent: true,
+            }}
+          />
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Send it' }));
+        expect((await screen.findByText('The sign-up is gone.')).closest('[role="alert"]')).toBeTruthy();
+        expect(chatSend.requestChatSend).not.toHaveBeenCalled();
+        expect(sent).not.toHaveBeenCalled();
+      });
+
       const run = (patch: Partial<SignupRunRecord> = {}): SignupRunRecord => ({
         catalogId: entry.id,
         sessionId: 'chat-1',

@@ -25,7 +25,7 @@ vi.mock('../hermesProjectsOverlay', async (importOriginal) => ({
   ensureProjectMountPoints: vi.fn(),
 }));
 
-vi.mock('../../coding/codingMounts', () => ({ persistCodingStackEnv: vi.fn() }));
+vi.mock('../../coding/codingMounts', () => ({ persistFolderStackEnv: vi.fn() }));
 
 import { applyFirstRunHermesProjects, stageHostFolderHermesProjects } from '../hermesProjects';
 import {

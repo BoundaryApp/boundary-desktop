@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadOn } from '../../../../__tests__/loadOn';
 import { stubElectronAPI } from '../../../../__tests__/electronApiFake';
 import type { MediaAccessStatus } from '../../../../../shared/types/media';
-import { JoinCallSheet } from '../JoinCallSheet';
 
 vi.mock('../audioLevel', () => ({ watchLevel: vi.fn(() => vi.fn()) }));
 
@@ -21,6 +21,7 @@ let asked: string[];
 let requested: string[];
 let made: Track[];
 let opened: string[];
+let openFails: boolean;
 let status: Record<'camera' | 'microphone', MediaAccessStatus>;
 let devices: Array<Partial<MediaDeviceInfo>>;
 
@@ -29,6 +30,7 @@ beforeEach(() => {
   requested = [];
   made = [];
   opened = [];
+  openFails = false;
   status = { camera: 'granted', microphone: 'granted' };
   devices = [
     { kind: 'audioinput', deviceId: 'mic-1', label: 'Desk mic' },
@@ -58,6 +60,7 @@ beforeEach(() => {
       },
       openPrivacySettings: async (device: string) => {
         opened.push(device);
+        if (openFails) throw new Error('No application found to open URL');
       },
     },
   });
@@ -65,7 +68,8 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-const renderSheet = () => {
+const renderSheet = async (os: 'mac' | 'windows' = 'mac') => {
+  const { JoinCallSheet } = await loadOn(os, () => import('../JoinCallSheet'));
   const onJoin = vi.fn();
   render(<JoinCallSheet title="Call Maya" onJoin={onJoin} onCancel={vi.fn()} />);
   return onJoin;
@@ -75,7 +79,7 @@ const DENIED = (device: string) => `Boundary can't use the ${device}. Turn it on
 
 describe('JoinCallSheet', () => {
   it('asks for the microphone on open and not the camera', async () => {
-    renderSheet();
+    await renderSheet();
     await settled();
     expect(requested).toEqual(['microphone']);
     expect(asked).toEqual(['audio']);
@@ -84,7 +88,7 @@ describe('JoinCallSheet', () => {
   });
 
   it('turning the camera on asks for it and shows a preview', async () => {
-    renderSheet();
+    await renderSheet();
     await settled();
     fireEvent.click(screen.getByRole('switch', { name: 'Camera' }));
     await settled();
@@ -95,7 +99,7 @@ describe('JoinCallSheet', () => {
 
   it('a denied microphone shows the line, opens System Settings and joins without it', async () => {
     status.microphone = 'denied';
-    const onJoin = renderSheet();
+    const onJoin = await renderSheet();
     await settled();
     expect(screen.getByText(DENIED('microphone'))).toBeTruthy();
     expect(screen.queryByRole('meter')).toBeNull();
@@ -107,7 +111,7 @@ describe('JoinCallSheet', () => {
 
   it('a denied camera turns the switch back off', async () => {
     status.camera = 'denied';
-    renderSheet();
+    await renderSheet();
     await settled();
     fireEvent.click(screen.getByRole('switch', { name: 'Camera' }));
     await settled();
@@ -119,8 +123,36 @@ describe('JoinCallSheet', () => {
     expect(screen.getByRole('button', { name: 'Join' })).toBeTruthy();
   });
 
+  it('names Windows Settings on Windows', async () => {
+    status.microphone = 'denied';
+    await renderSheet('windows');
+    await settled();
+    expect(screen.getByText("Boundary can't use the microphone. Turn it on in Settings › Privacy & security.")).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Settings' }));
+    await settled();
+    expect(opened).toEqual(['microphone']);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    ['mac', 'System Settings'],
+    ['windows', 'Settings'],
+  ] as const)('says when settings could not be opened on %s, until a try works', async (os, app) => {
+    status.microphone = 'denied';
+    openFails = true;
+    await renderSheet(os);
+    await settled();
+    fireEvent.click(screen.getByRole('button', { name: `Open ${app}` }));
+    await settled();
+    expect(screen.getByRole('alert').textContent).toBe(`Couldn’t open ${app}.`);
+    openFails = false;
+    fireEvent.click(screen.getByRole('button', { name: `Open ${app}` }));
+    await settled();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('stops the preview before joining', async () => {
-    const onJoin = renderSheet();
+    const onJoin = await renderSheet();
     await settled();
     fireEvent.click(screen.getByRole('switch', { name: 'Camera' }));
     await settled();
@@ -131,7 +163,7 @@ describe('JoinCallSheet', () => {
   });
 
   it('Join passes the picked devices', async () => {
-    const onJoin = renderSheet();
+    const onJoin = await renderSheet();
     await settled();
     fireEvent.click(screen.getByRole('switch', { name: 'Camera' }));
     await settled();

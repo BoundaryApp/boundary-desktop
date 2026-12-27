@@ -1,3 +1,4 @@
+import { shell } from 'electron';
 import { handle, handleResult } from '../../ipc';
 import type {
   BoundaryBrowserUpdateResult,
@@ -27,6 +28,7 @@ import { listHostBridgeGrants, revokeAllHostBridgeGrants, revokeHostBridgeGrant 
 import { getHostToolsState } from './bridgeReadiness';
 import { setAgentAppSource } from './hostToolDeps';
 import { getHostAccessView, hostChangesAvailable, setHostAccessLevel, watchHostAccessFlags } from './hostAccess';
+import { FULL_DISK_ACCESS_URL } from './fullDiskAccess';
 import { storedIdFor } from '../assistant/hermes/hermesSessionIds';
 import { getHostChanges, getHostRestoreArea, startHostChangeExpiry } from './hostChangeServices';
 
@@ -96,8 +98,11 @@ export function registerHostBridgeHandlers(): void {
   watchHostAccessFlags();
   handle('host-bridge:host-access', async () => getHostAccessView());
   handle('host-bridge:host-access-set', async (_event, level: unknown) => {
-    if (level !== 'off' && level !== 'standard') throw new Error('Unknown access level.');
+    if (level !== 'off' && level !== 'standard' && level !== 'full') throw new Error('Unknown access level.');
     return setHostAccessLevel(level);
+  });
+  handle('host-bridge:open-full-disk-access', async () => {
+    if (process.platform === 'darwin') await shell.openExternal(FULL_DISK_ACCESS_URL);
   });
 
   // Change ledger and Undo for host_run and write_file (ADR 0077 phase 2).

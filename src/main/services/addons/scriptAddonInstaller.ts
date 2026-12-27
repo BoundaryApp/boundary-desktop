@@ -1,8 +1,10 @@
+import { throwOutcome } from './addonRunSteps';
 import type { AddonFit } from '../../../shared/addonFit';
-import type { AddonId, AddonInstallSnapshot, AddonStepId } from '../../../shared/types/addons';
-import { ADDON_LOCAL_REMOVE_MESSAGE, installStepIds, removalStepIds } from '../../../shared/types/addons';
-import { Cancelled, createAddonRunState, type AddonRunState } from './addonRunState';
+import { type AddonId, type AddonInstallSnapshot, type AddonStepId, ADDON_LOCAL_REMOVE_MESSAGE, removalStepIds } from '../../../shared/types/addons';
+import { Cancelled, StepFailed } from './addonRunState';
+import type { AddonRemovalFacts, AddonRemovalPlan, AddonReport, AddonRuns } from './addonRuns';
 import { outcomeText, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
+import { THIS_HOST } from '../../thisHost';
 
 /** `addon.sh`'s `setup` lines and `error.step`, as the progress view names them. */
 export const SCRIPT_STEP_OF: Record<string, AddonStepId> = {
@@ -15,7 +17,9 @@ export const SCRIPT_STEP_OF: Record<string, AddonStepId> = {
 };
 
 // What Bitwarden's and email's installers share: both turn an add-on on with `addon.sh enable`,
-// off with `addon.sh disable`, and report the steps in the progress view's snapshot shape.
+// off with `addon.sh disable`, and report the steps in the progress view's snapshot shape. Get and
+// Remove run as durable runs on `deps.runs`, which resumes them on the next launch, so the work
+// each run does is given when the ops are created rather than with the click.
 
 export interface ScriptAddonDeps<S> {
   service: S;
@@ -29,6 +33,8 @@ export interface ScriptAddonDeps<S> {
   isLocalStack(): boolean;
   exclusive<T>(work: () => Promise<T>): Promise<T>;
   log(message: string, data: Record<string, unknown>): void;
+  /** The durable host Get and Remove run on (addonRuns.ts). */
+  runs: AddonRuns;
 }
 
 /** The runs both installers expose besides `install` and `remove`. */
@@ -45,17 +51,23 @@ export interface ScriptAddonRuns {
 }
 
 export interface ScriptAddonOps extends ScriptAddonRuns {
-  state: AddonRunState;
   name: string;
-  /** Marks the step a line names running, and the running steps before it done. */
+  /** Reports the step a line names, so the progress view marks it running and the steps before it done. */
   onLine(line: AddonScriptLine): void;
   check(outcome: AddonScriptOutcome, fallback: AddonStepId, signal?: AbortSignal): void;
   /** `addon.sh disable <id>`, failing as `step`. */
   disable(step: AddonStepId): Promise<void>;
-  /** A Get run under the lock: the fit check, then `work`. A cancel ends it as cancelled. */
-  installRun(work: (signal: AbortSignal) => Promise<void>): Promise<void>;
-  /** A Remove run under the lock with `steps`; refused against a local stack. */
-  removeRun(plan: () => Promise<{ steps: AddonStepId[]; work: () => Promise<void> }>): Promise<void>;
+  /** Get as a durable run under the lock: the fit check, then `installWork`. A cancel ends it as cancelled. */
+  installRun(): Promise<void>;
+  /** Remove as a durable run under the lock, with the steps `removal.plan` names; refused against a local stack. */
+  removeRun(): Promise<void>;
+}
+
+/** A removal: its plan, journaled before any step runs, and each planned step's work. */
+export interface ScriptAddonRemoval {
+  plan(): Promise<AddonRemovalPlan>;
+  /** One planned step; returns the step's detail when it has one. Throws StepFailed to fail it. */
+  step(id: AddonStepId, facts: AddonRemovalFacts): Promise<string | void>;
 }
 
 export function createScriptAddonOps<S extends { enable(): Promise<AddonScriptOutcome>; refresh(): Promise<unknown> }>(options: {
@@ -71,18 +83,48 @@ export function createScriptAddonOps<S extends { enable(): Promise<AddonScriptOu
    * stores) stays on.
    */
   turnOffWork?(): Promise<AddonScriptOutcome | null>;
+  /** Get's work after the fit check. A run resumed at launch calls it too, with no click. */
+  installWork(signal: AbortSignal): Promise<void>;
+  removal: ScriptAddonRemoval;
 }): ScriptAddonOps {
   const { id, name, stepOf, deps } = options;
-  const state = createAddonRunState(id);
+  const overMessage = `${name} doesn’t fit on ${THIS_HOST}. Free engine memory or disk, then try again.`;
+  /** The running step's reporter, while a Get or Remove step runs. */
+  let reporter: AddonReport | null = null;
+  const reporting = async <T,>(report: AddonReport, work: () => Promise<T>): Promise<T> => {
+    reporter = report;
+    try {
+      return await work();
+    } finally {
+      reporter = null;
+    }
+  };
+
+  deps.runs.register(id, {
+    exclusive: (work) => deps.exclusive(work),
+    fit: async (signal) => {
+      const fit = await deps.checkFit();
+      if (signal.aborted) throw new Cancelled();
+      if (fit.verdict === 'over') throw new StepFailed('check', overMessage, []);
+    },
+    start: (signal, report) => reporting(report, () => options.installWork(signal)),
+    planRemoval: () => options.removal.plan(),
+    removalStep: (step, facts, report) => reporting(report, () => options.removal.step(step, facts)),
+    refresh: () => void deps.service.refresh(),
+  });
 
   const onLine = (line: AddonScriptLine) => {
     if (line.phase !== 'setup' && line.phase !== 'pull') return;
     const step = line.phase === 'pull' ? 'start' : stepOf[typeof line.step === 'string' ? line.step : ''];
-    if (step) state.advanceTo(step, step === 'setup' ? 'Updating the agents’ tools' : undefined);
+    if (step) reporter?.(step === 'setup' ? { step, detail: 'Updating the agents’ tools' } : { step });
   };
 
+  /**
+   * Throws the outcome as a failed step: the error's own step (through `stepOf`) when the progress
+   * view has it, else `fallback`. Throws Cancelled when `signal` aborted.
+   */
   const check = (outcome: AddonScriptOutcome, fallback: AddonStepId, signal?: AbortSignal): void =>
-    state.check(outcome, fallback, stepOf, signal);
+    throwOutcome(outcome, fallback, stepOf, (step) => Boolean(deps.runs.snapshot(id)?.steps.some((s) => s.id === step)), signal);
 
   const disable = async (step: AddonStepId): Promise<void> =>
     check(await deps.run('addon.sh', ['disable', id, '--json'], { timeoutMs: 600_000, onLine }), step);
@@ -94,62 +136,57 @@ export function createScriptAddonOps<S extends { enable(): Promise<AddonScriptOu
   };
 
   return {
-    state,
     name,
     onLine,
     check,
     disable,
-    installRun: (work) =>
-      deps.exclusive(async () => {
-        state.begin('install', installStepIds(id));
-        const run = state.startRun();
-        try {
-          await state.fitStep(deps.checkFit, run.signal, `${name} doesn’t fit on this Mac. Free engine memory or disk, then try again.`);
-          await work(run.signal);
-          state.finish();
-        } catch (error) {
-          // addon.sh's enable writes the flags back when it's stopped (rolledBack).
-          if (run.signal.aborted || error instanceof Cancelled) state.endCancelled();
-          else state.fail(error);
-        } finally {
-          state.endRun();
-          void deps.service.refresh();
-        }
-      }),
-    removeRun: (plan) =>
-      deps.exclusive(async () => {
-        if (deps.isLocalStack()) throw new Error(ADDON_LOCAL_REMOVE_MESSAGE);
-        const { steps, work } = await plan();
-        state.begin('remove', steps);
-        try {
-          await work();
-          state.finish();
-        } catch (error) {
-          state.fail(error);
-        } finally {
-          void deps.service.refresh();
-        }
-      }),
-    cancel: () => state.cancel(),
+    installRun: () => deps.runs.install(id),
+    removeRun: async () => {
+      if (deps.isLocalStack()) throw new Error(ADDON_LOCAL_REMOVE_MESSAGE);
+      await deps.runs.remove(id);
+    },
+    cancel: () => deps.runs.cancel(id),
+    // Each gives up a Get or Remove waiting for the stack first, so it can't resume afterwards and
+    // undo what the person just did.
     undo: () =>
       deps.exclusive(async () => {
+        await deps.runs.giveUpWaiting(id);
         const own = await options.turnOffWork?.();
         if (own) check(own, 'start');
         else await disable('start');
-        state.clear();
+        deps.runs.clear(id);
       }),
-    start: () => deps.exclusive(() => deps.service.enable().then((outcome) => expectDone(outcome, 'didn’t start'))),
+    start: () =>
+      deps.exclusive(async () => {
+        await deps.runs.giveUpWaiting(id);
+        expectDone(await deps.service.enable(), 'didn’t start');
+      }),
     turnOff: () =>
       deps.exclusive(async () => {
+        await deps.runs.giveUpWaiting(id);
         const outcome =
           (await options.turnOffWork?.()) ?? (await deps.run('addon.sh', ['disable', id, '--json'], { timeoutMs: 600_000 }));
         deps.log('disable', { outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });
         expectDone(outcome, 'didn’t turn off');
-        if (state.current()?.done) state.clear();
+        if (deps.runs.snapshot(id)?.done) deps.runs.clear(id);
         void deps.service.refresh();
       }),
-    snapshot: state.current,
-    onChange: state.onChange,
+    snapshot: () => deps.runs.snapshot(id),
+    onChange: (cb) => deps.runs.onChange(id, cb),
+  };
+}
+
+/** The installer methods every script add-on gives straight from its ops. */
+export function scriptAddonInstallerOf(ops: ScriptAddonOps): ScriptAddonRuns & { install(): Promise<void>; remove(): Promise<void> } {
+  return {
+    install: () => ops.installRun(),
+    cancel: ops.cancel,
+    undo: ops.undo,
+    start: ops.start,
+    turnOff: ops.turnOff,
+    remove: () => ops.removeRun(),
+    snapshot: ops.snapshot,
+    onChange: ops.onChange,
   };
 }
 
@@ -175,28 +212,31 @@ export function createEnableRemoveInstaller<S extends { enable(o?: { onLine?: (l
   turnOffWork?(): Promise<AddonScriptOutcome | null>;
 }): EnableRemoveInstaller {
   const { id, deps, isEnabled, afterEnable, afterDisable } = options;
-  const ops = createScriptAddonOps(options);
-  const { state, check, disable, onLine } = ops;
-  const { setStep, markDone } = state;
-
-  async function runRemoval(): Promise<void> {
-    setStep('stop', { status: 'running' });
-    if (await isEnabled()) await disable('stop');
-    setStep('stop', { status: 'done' });
-    setStep('delete-data', { status: 'running' });
-    check(await deps.run('addon.sh', ['remove', id, '--delete-data', '--json'], { timeoutMs: 600_000, onLine }), 'delete-data');
-    setStep('delete-data', { status: 'done' });
-    await afterDisable();
-  }
+  // The closures reach `ops`, which is assigned before any run can call them.
+  const ops: ScriptAddonOps = createScriptAddonOps({
+    ...options,
+    installWork: async (signal) => {
+      ops.check(await deps.service.enable({ onLine: ops.onLine }), 'start', signal);
+      await afterEnable();
+    },
+    removal: {
+      plan: async () => ({ steps: removalStepIds(id, {}), facts: {} }),
+      step: async (step) => {
+        if (step === 'stop') {
+          if (await isEnabled()) await ops.disable('stop');
+        } else if (step === 'delete-data') {
+          ops.check(
+            await deps.run('addon.sh', ['remove', id, '--delete-data', '--json'], { timeoutMs: 600_000, onLine: ops.onLine }),
+            'delete-data'
+          );
+          await afterDisable();
+        }
+      },
+    },
+  });
 
   return {
-    install: () =>
-      ops.installRun(async (signal) => {
-        setStep('start', { status: 'running' });
-        check(await deps.service.enable({ onLine }), 'start', signal);
-        await afterEnable();
-        markDone(['start', 'setup']);
-      }),
+    install: () => ops.installRun(),
     cancel: ops.cancel,
     undo: async () => {
       await ops.undo();
@@ -212,7 +252,7 @@ export function createEnableRemoveInstaller<S extends { enable(o?: { onLine?: (l
       await ops.turnOff();
       await afterDisable();
     },
-    remove: () => ops.removeRun(async () => ({ steps: removalStepIds(id, {}), work: runRemoval })),
+    remove: () => ops.removeRun(),
     snapshot: ops.snapshot,
     onChange: ops.onChange,
   };

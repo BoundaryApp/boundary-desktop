@@ -67,4 +67,105 @@ describe('HostBridgeApproval', () => {
     fireEvent.click(screen.getByRole('button', { name: /Allow/ }));
     expect(onRespond).not.toHaveBeenCalled();
   });
+
+  describe('consequence card', () => {
+    const lasting = (overrides: Partial<HostBridgeApprovalEvent> = {}) =>
+      event({
+        capability: 'host_lasting',
+        title: 'Delete 2 files on "home"',
+        detail: 'rm /Volumes/home/a.docx /Volumes/home/b',
+        alwaysDescription: 'Don\'t ask again for deletes on "home"',
+        consequence: {
+          loss: "Network shares have no Trash. These files can't be recovered after this.",
+          items: [
+            { label: '/Volumes/home/a.docx', size: 2_200_000 },
+            { label: '/Volumes/home/b', size: null },
+          ],
+          more: 3,
+        },
+        ...overrides,
+      });
+
+    it('shows title, loss, rows with sizes and more, and not the command', () => {
+      render(<HostBridgeApproval approval={lasting()} queueSize={1} onRespond={vi.fn()} />);
+      expect(screen.getByText('Delete 2 files on "home"')).toBeTruthy();
+      expect(screen.getByText("Network shares have no Trash. These files can't be recovered after this.")).toBeTruthy();
+      expect(screen.getByText('/Volumes/home/a.docx')).toBeTruthy();
+      expect(screen.getByText('2.1 MB')).toBeTruthy();
+      expect(screen.getByText('and 3 more')).toBeTruthy();
+      expect(screen.queryByText(/rm \/Volumes/)).toBeNull();
+      expect(screen.queryByText(/Hermes is asking/)).toBeNull();
+    });
+
+    it('Do it unticked responds allow; Not now responds deny', () => {
+      const onRespond = vi.fn();
+      render(<HostBridgeApproval approval={lasting()} queueSize={1} onRespond={onRespond} />);
+      fireEvent.click(screen.getByRole('button', { name: /Do it/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+      expect(onRespond.mock.calls).toEqual([['allow'], ['deny']]);
+    });
+
+    it("Do it with Don't ask again ticked responds always", () => {
+      const onRespond = vi.fn();
+      render(<HostBridgeApproval approval={lasting()} queueSize={1} onRespond={onRespond} />);
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Don\'t ask again for deletes on "home"' }));
+      fireEvent.click(screen.getByRole('button', { name: /Do it/ }));
+      expect(onRespond).toHaveBeenCalledWith('always');
+    });
+
+    it("ticking Don't ask again renames Do it to say what is saved, and unticking names it back", () => {
+      render(<HostBridgeApproval approval={lasting()} queueSize={1} onRespond={vi.fn()} />);
+      expect(screen.getByRole('button', { name: /^Do it/ }).textContent).toBe('Do it ↵');
+      fireEvent.click(screen.getByRole('checkbox'));
+      expect(screen.getByRole('button', { name: /^Do it/ }).textContent).toBe("Do it and don't ask again ↵");
+      fireEvent.click(screen.getByRole('checkbox'));
+      expect(screen.getByRole('button', { name: /^Do it/ }).textContent).toBe('Do it ↵');
+    });
+
+    it('a tick on one card does not carry to the next card', () => {
+      const onRespond = vi.fn();
+      const { rerender } = render(<HostBridgeApproval approval={lasting()} queueSize={2} onRespond={onRespond} />);
+      fireEvent.click(screen.getByRole('checkbox'));
+      rerender(<HostBridgeApproval approval={lasting({ id: 'apr-2' })} queueSize={1} onRespond={onRespond} />);
+      expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false);
+      expect(screen.getByRole('button', { name: /^Do it/ }).textContent).toBe('Do it ↵');
+      fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Enter' });
+      expect(onRespond).toHaveBeenCalledWith('allow');
+    });
+
+    it('Enter does what Do it does', () => {
+      const onRespond = vi.fn();
+      render(<HostBridgeApproval approval={lasting()} queueSize={1} onRespond={onRespond} />);
+      fireEvent.click(screen.getByRole('checkbox'));
+      fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Enter' });
+      expect(onRespond).toHaveBeenCalledWith('always');
+    });
+
+    it('has no checkbox without the always choice', () => {
+      render(
+        <HostBridgeApproval approval={lasting({ alwaysDescription: undefined, choices: ['allow', 'deny'] })} queueSize={1} onRespond={vi.fn()} />
+      );
+      expect(screen.queryByRole('checkbox')).toBeNull();
+    });
+
+    it('shows the command and labels the button Get the command for a hand-back card', () => {
+      const onRespond = vi.fn();
+      render(
+        <HostBridgeApproval
+          approval={lasting({
+            title: 'Run a command as another user',
+            alwaysDescription: undefined,
+            choices: ['allow', 'deny'],
+            consequence: { loss: 'x', items: [], more: 0, command: 'sudo rm x', handBack: true },
+          })}
+          queueSize={1}
+          onRespond={onRespond}
+        />
+      );
+      expect(screen.getByText('sudo rm x')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /Do it/ })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /Get the command/ }));
+      expect(onRespond).toHaveBeenCalledWith('allow');
+    });
+  });
 });

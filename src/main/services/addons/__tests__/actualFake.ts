@@ -210,7 +210,12 @@ export function createActualFakeStack(): ActualFakeStack {
           { phase: 'setup', step: 'reload', status: 'done' },
         ];
         if (storedLocal) fs.writeFileSync(path.join(store, 'secrets', 'server_password'), 'generated-password');
-        for (const line of lines) options.onLine?.(line);
+        // A real addon.sh prints its lines over seconds; let I/O run between them, so a reader
+        // isn't racing a whole script's lines in one tick.
+        for (const line of lines) {
+          options.onLine?.(line);
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
         return addonDone('actual', 'enable', {}, lines);
       }
       if (script === 'addon.sh' && cmd === 'disable') {

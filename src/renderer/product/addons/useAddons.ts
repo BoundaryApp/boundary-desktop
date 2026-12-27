@@ -1,13 +1,14 @@
-import type {
-  ActualConnectInput,
-  AddonId,
-  AddonInstallSnapshot,
-  AddonListing,
-  AddonStepId,
-  TwentyAccess,
+import {
+  type ActualConnectInput,
+  type AddonId,
+  type AddonInstallSnapshot,
+  type AddonListing,
+  type AddonStepId,
+  type TwentyAccess,
+  installStepIds,
+  removalStepIds,
 } from '../../../shared/types/addons';
-import { installStepIds, removalStepIds } from '../../../shared/types/addons';
-import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
+import { createIpcStore, followMain, useIpcStore } from '../../lib/ipcStore';
 import { errorText } from '../../../shared/utils/errorText';
 import { lineFromIpc, useWhenStackReady } from './addonPageActions';
 import type { IpcResult } from '../../../shared/ipc/result';
@@ -34,25 +35,21 @@ export async function reloadAddons(): Promise<void> {
 
 const install = createIpcStore<AddonInstallSnapshot | null>({
   initial: null,
-  start: (store) => {
-    let heard = false;
-    window.electronAPI.addons.onProgress((next) => {
-      heard = true;
-      const before = store.get();
-      store.set(next);
-      if (next.done !== before?.done || restartStatus(next) !== restartStatus(before)) {
-        void reloadAddons();
-      }
-    });
-    // Progress events don't replay, and none fires while the restart step waits.
-    void window.electronAPI.addons
-      .snapshot()
-      .then((current) => {
-        // A null reply must not blank an install this window already started.
-        if (!heard && (current || !store.get())) store.set(current);
-      })
-      .catch((): void => undefined);
-  },
+  start: (store) =>
+    followMain(store, {
+      // Progress events don't replay, and none fires while the restart step waits.
+      read: () => window.electronAPI.addons.snapshot(),
+      // A null reply must not blank an install this window already started.
+      accept: (first) => Boolean(first) || !store.get(),
+      onChange: (apply) =>
+        window.electronAPI.addons.onProgress((next) => {
+          const before = store.get();
+          apply(next);
+          if (next.done !== before?.done || restartStatus(next) !== restartStatus(before)) {
+            void reloadAddons();
+          }
+        }),
+    }),
 });
 
 const restartStatus = (s: AddonInstallSnapshot | null) =>

@@ -43,6 +43,31 @@
   font-weight: var(--weight-medium);
 }
 
+/* Stack, Connections and Sharing (inference stack spec decision 1). */
+.wb-inf-tabs {
+  margin: var(--space-6) 0 var(--space-5);
+}
+
+.wb-inf-note.wb-inf-tab-note {
+  margin: 0 0 var(--space-5);
+}
+
+/* A zone's connections: On this Mac, Confidential, Cloud (inference stack spec decision 10). */
+.wb-inf-group + .wb-inf-group {
+  margin-top: var(--space-8);
+}
+
+.wb-inf-group-head {
+  margin: 0 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--size-small);
+  font-weight: var(--weight-medium);
+}
+
+.wb-inf-group-head span {
+  font-weight: var(--weight-regular);
+}
+
 .wb-inf .wb-btn-ghost,
 .wb-inf .wb-btn-solid,
 .wb-inf .wb-btn-danger {
@@ -222,17 +247,55 @@
   color: var(--surface-0);
 }
 
-.wb-inf-status {
-  color: var(--text-faint);
-  font-size: var(--size-small);
+/* The route and the cost of a turn (inference stack spec decisions 2, 3 and 9). */
+.wb-inf-route {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+  max-width: 45%;
+}
+
+/* Every zone draws the same pill: outside isn't a warning (zones study decision 2). */
+.wb-inf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  max-width: 100%;
+  padding: var(--space-0-5) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--size-xs);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
-.wb-inf-status.is-ok {
-  color: var(--ok);
+.wb-inf-pill .wb-zone-ring {
+  flex: none;
 }
 
-.wb-inf-status.is-warn {
+.wb-inf-pill .wb-circle-avatar {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  font-size: var(--size-2xs);
+}
+
+.wb-inf-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-inf-cost {
+  color: var(--text-faint);
+  font-size: var(--size-xs);
+  text-align: right;
+}
+
+.wb-inf-cost.is-warn {
   color: var(--warn);
 }
 
@@ -397,10 +460,6 @@
   gap: var(--space-3);
 }
 
-.wb-inf-shared {
-  margin-top: 36px;
-}
-
 .wb-inf-person.is-focused {
   border-color: var(--brand);
 }
@@ -478,6 +537,11 @@
   border-top: 0;
 }
 
+/* No level badge: the text takes its column too. */
+.wb-conf-row.is-withdrawn .wb-inf-row-text {
+  grid-column: 1 / span 2;
+}
+
 .wb-conf-tradeoff {
   margin: var(--space-3) 0 0;
   padding: var(--space-2-5) var(--space-3);
@@ -552,6 +616,10 @@
   border-top: 1px solid var(--line);
 }
 
+.wb-conf-rank.has-switch li {
+  grid-template-columns: auto 1fr auto auto;
+}
+
 .wb-conf-rank li:first-child {
   border-top: 0;
 }
@@ -574,5 +642,198 @@
 
 .wb-conf-pool .wb-conf-note {
   margin: var(--space-2) 0 0;
+}
+
+/* Who serves it: the provider a new chat goes to. */
+.wb-conf-next {
+  color: var(--text-muted);
+  font-weight: var(--weight-regular);
+}
+
+/* Models: every model the user can add, once each, a pill per route (inference stack spec decision 6). */
+.wb-inf-models-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2-5);
+  margin-bottom: var(--space-3);
+}
+
+.wb-inf-models-tools [data-slot='input'] {
+  flex: 1 1 180px;
+}
+
+.wb-inf-model {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-right: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.wb-inf-model:first-child {
+  border-top: 0;
+}
+
+.wb-inf-model.is-selected {
+  background: var(--brand-dim);
+}
+
+.wb-inf-model-open {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  min-width: 0;
+  padding: var(--space-3) 0 var(--space-3) var(--space-4);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-inf-model-routes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5) var(--space-3);
+}
+
+.wb-inf-model-route {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+
+.wb-inf-instack {
+  flex: none;
+  color: var(--ok);
+  font-size: var(--size-small);
+}
+
+/* A model's panel: one choice per route (inference stack spec decision 7). */
+.wb-inf-side-meta {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--size-small);
+}
+
+.wb-inf-routes [data-slot='choice-row-description'],
+.wb-inf-route-one {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
+.wb-inf-route-one {
+  align-items: flex-start;
+  padding: var(--space-2-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  color: var(--text-muted);
+  font-size: var(--size-small);
+}
+
+.wb-inf-routes .is-warn,
+.wb-inf-route-one .is-warn {
+  color: var(--warn);
+}
+
+/* A stack row's other routes (spec decision 8): each a pill with its cost, chosen to swap in place. */
+.wb-inf-also {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-inf-also li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+}
+
+.wb-inf-also-route {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-1-5);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wb-inf-also-route:hover:not(:disabled) {
+  border-color: var(--text-muted);
+}
+
+.wb-inf-also-route:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.wb-inf-also-why {
+  color: var(--text-muted);
+  font-size: var(--size-small);
+}
+
+.wb-inf-also-why.is-warn {
+  color: var(--warn);
+}
+
+.wb-inf-best {
+  color: var(--ok);
+  font-size: var(--size-xs);
+  font-weight: var(--weight-medium);
+}
+
+/* Project and chat stacks (spec decision 14): the same pill beside the model's name. */
+.wb-chip--inference .wb-inf-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 var(--space-1-5);
+}
+
+.wb-inf-order .wb-inf-opt,
+.wb-inf-answering {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.wb-inf-order-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.wb-inf-order .wb-inf-pill,
+.wb-inf-answering .wb-inf-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 55%;
+}
+
+.wb-inf-foot-value {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.wb-inf-foot-value .wb-zone-ring {
+  flex: none;
+}
+
+.wb-inf-foot-value > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 }

@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
-import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { HermesChatRuntimeProvider } from '../chat/HermesChatRuntimeProvider';
 import { WorkbenchThread } from '../chat/WorkbenchThread';
 import { useChatListRefresh } from '../chat/chatListRefresh';
+import { conversationTitle } from '../chat/conversationKinds';
 import { keepIfEqual } from '../chat/useChatLists';
 import { defaultThreadId, useOpenChatIds } from '../chat/useOpenChatIds';
 import { agentChats, panelChatNow, setPanelChat, usePanelChat } from './agentPanelChat';
+import { THIS_HOST } from '../../host/wording';
 import { Button } from '../../components/ui/button';
 import { NativeSelect } from '../../components/ui/native-select';
 import { errorText } from '../../../shared/utils/errorText';
@@ -141,10 +143,11 @@ export const AgentChatPanel: React.FC<{
 
   const chats = useMemo(() => agentChats(lists.threads), [lists.threads]);
   const thread = lists.threads.find((t) => t.id === chatId) ?? null;
+  const title = thread ? conversationTitle(thread, lists.agents) : 'New chat';
   const agent = lists.agents.find((a) => a.builtIn) ?? null;
   const name = agent?.displayName ?? builtinAgentName(lists.agents);
   const projectName = (id: string | null | undefined) =>
-    lists.projects.find((p) => p.id === id)?.name ?? 'No project';
+    lists.projects.find((p) => p.id === id)?.name ?? 'Home';
   const projectId = thread?.projectId ?? null;
   const project = lists.projects.find((p) => p.id === projectId) ?? null;
 
@@ -178,11 +181,11 @@ export const AgentChatPanel: React.FC<{
           value={chatId ?? ''}
           onChange={(event) => setPanelChat(event.target.value || null)}
         >
-          {chatId && !chats.some((c) => c.id === chatId) ? <option value={chatId}>{thread?.title || 'New chat'}</option> : null}
+          {chatId && !chats.some((c) => c.id === chatId) ? <option value={chatId}>{title}</option> : null}
           {chats.length === 0 && !chatId ? <option value="">New chat</option> : null}
           {chats.map((c) => (
             <option key={c.id} value={c.id}>
-              {`${c.title || 'New chat'} · ${projectName(c.projectId)}`}
+              {`${conversationTitle(c, lists.agents)} · ${projectName(c.projectId)}`}
             </option>
           ))}
         </NativeSelect>
@@ -190,7 +193,7 @@ export const AgentChatPanel: React.FC<{
           New chat
         </Button>
       </div>
-      <p className="wb-agent-panel-privacy">Only you and {name} see this. It stays on this Mac.</p>
+      <p className="wb-agent-panel-privacy">Only you and {name} see this. It stays on {THIS_HOST}.</p>
       {error ? (
         <p className="wb-agent-panel-error" role="alert">
           {error}
@@ -199,6 +202,8 @@ export const AgentChatPanel: React.FC<{
       <div className="wb-agent-panel-thread">
         <HermesChatRuntimeProvider
           sessionId={sessionId}
+          // Named as Chat names it: views share a chat's runtime only when they agree on the agent.
+          agentSlug={thread?.agentSlug ?? BUILTIN_ASSISTANT_SLUG}
           toolsEnabled={toolsEnabled}
           onSessionResolved={onSessionResolved}
           sameChat={sameChat}
@@ -206,7 +211,7 @@ export const AgentChatPanel: React.FC<{
           <WorkbenchThread
             sessionId={sessionId}
             sameChat={sameChat}
-            threadTitle={thread?.title || 'New chat'}
+            threadTitle={title}
             agent={agent}
             kind="hermes"
             agents={lists.agents}

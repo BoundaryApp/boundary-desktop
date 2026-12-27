@@ -4,6 +4,7 @@ import { runAppSwitch } from '../../onboarding/appSwitch';
 import { takeInferenceStatus, useInferenceStatus } from '../../onboarding/inferenceStatus';
 import { useCirclesState } from '../circles';
 import { stackChange, storedStack } from './stack';
+import { useConfidentialState } from './useConfidentialState';
 
 /**
  * The app's stack for Inference: what the store holds, main's description of each entry, and
@@ -12,13 +13,15 @@ import { stackChange, storedStack } from './stack';
 export function useAppStack() {
   const { status } = useInferenceStatus();
   const circles = useCirclesState();
+  const { state: pool } = useConfidentialState();
   const [described, setDescribed] = useState<InferenceStack | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const list = storedStack(status);
 
-  // Main's view changes with the store, slot health and Circles, so ask again when any does.
+  // Main's view changes with the store, slot health, Circles and the confidential pool (an added
+  // provider or a new minimum level decides whether a pool rung is skipped), so ask again when any does.
   useEffect(() => {
     let live = true;
     void window.electronAPI.onboarding
@@ -30,7 +33,7 @@ export function useAppStack() {
     return () => {
       live = false;
     };
-  }, [status, circles]);
+  }, [status, circles, pool]);
 
   const save = useCallback(
     async (next: InferenceChainEntry[]) => {
@@ -60,7 +63,7 @@ export function useAppStack() {
           () =>
             slot === 'peer' || slot === 'confidential'
               ? window.electronAPI.onboarding.setAppSharedModel({ entry: first })
-              : window.electronAPI.onboarding.setAppDefault({ slot }),
+              : window.electronAPI.onboarding.setAppDefault({ slot, ...(first.modelId ? { modelId: first.modelId } : {}) }),
           'Unable to change the first model.'
         );
         if (outcome.cancelled) return;

@@ -1,7 +1,7 @@
 # 0028 · Bitwarden accounts from Boundary
 
 **Serves:** [add-ons spec](../addons-ux-study/spec.md), phase 8
-**Status:** R1 to R5 built, merged to stack main (a26f93c), unreleased · R6 withdrawn (see **R6 withdrawn**) · not yet run against a real Bitwarden account · see **Build** for differences from the replies
+**Status:** R1 to R5 released in v0.3.13 (a26f93c) · R6 withdrawn (see **R6 withdrawn**) · not yet run against a real Bitwarden account · see **Build** for differences from the replies
 
 ## Background
 

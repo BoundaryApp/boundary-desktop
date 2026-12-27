@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PoolServedTurn, ResolvedSessionInference } from '../../../shared/types/inference';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
 import { LevelBadge } from '../inference/LevelBadge';
 import { useWordsZones } from './useWordsZones';
 import {
   toolRoutes,
+  toolZoneCounts,
   zoneLineParts,
   zoneName,
   type ToolRoute,
@@ -12,6 +14,7 @@ import {
   type WordsZones,
 } from './composerZones';
 import { ZoneRing } from './ZoneRing';
+import { AboutZonesLink, ZonesHelpSheet } from './ZonesHelpSheet';
 
 /**
  * The tool names Hermes offers this chat, or null until they're read or when the read fails.
@@ -59,13 +62,53 @@ const RouteRow: React.FC<{
   </li>
 );
 
+/**
+ * One tool group in the popover: ring, name and destination on one line, opening to the reason and
+ * the tool names when the group holds more than one.
+ */
+const ToolRow: React.FC<{ route: ToolRoute }> = ({ route }) => (
+  <li>
+    <details className="wb-zone-tool">
+      <summary>
+        <ZoneRing zone={route.zone} onThisMac={route.onThisMac} size={12} />
+        <span className="wb-zone-tool-name">{route.name}</span>
+        <span className="wb-zone-tool-dest">{route.destination}</span>
+      </summary>
+      <div className="wb-zone-route-why">{route.reason}</div>
+      {route.tools.length > 1 ? <div className="wb-zone-route-why">{`Tools: ${route.tools.join(', ')}`}</div> : null}
+    </details>
+  </li>
+);
+
+/** The tools that stay inside, as one row that opens to their names. */
+const InsideToolsRow: React.FC<{ routes: readonly ToolRoute[] }> = ({ routes }) => {
+  const names = routes.flatMap((route) => route.tools);
+  const reasons = [...new Set(routes.map((route) => route.reason))].join(' ');
+  return (
+    <li>
+      <details className="wb-zone-tool">
+        <summary>
+          <ZoneRing zone="inside" size={12} />
+          <span className="wb-zone-tool-name">{names.length === 1 ? '1 tool' : `${names.length} tools`}</span>
+          <span className="wb-zone-tool-dest">Your stack</span>
+        </summary>
+        <div className="wb-zone-route-why">{reasons}</div>
+        <div className="wb-zone-route-why">{names.join(', ')}</div>
+      </details>
+    </li>
+  );
+};
+
 const UNREAD_TOOLS = {
   zone: 'outside' as const,
   onThisMac: false,
   destination: 'Unknown',
-  reason: 'Boundary couldn’t read this chat’s tools from your stack, so they count as outside.',
+  reason: `${APP_NAME} couldn’t read this chat’s tools from your stack, so they count as outside.`,
 };
 
+function toolCount(count: number): string {
+  return count === 1 ? '1 tool' : `${count} tools`;
+}
 export interface ComposerZoneLineViewProps {
   words: WordsZones;
   /** Null when the chat's tools couldn't be read. */
@@ -82,67 +125,97 @@ export interface ComposerZoneLineViewProps {
  */
 export const ComposerZoneLineView: React.FC<ComposerZoneLineViewProps> = ({ words, tools, toolsEnabled, onOpen }) => {
   const [open, setOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const parts = zoneLineParts(words.next, tools);
   const summary = parts.map((part) => (part.value ? `${part.name}: ${part.value}` : part.name)).join(' · ');
   const { next, fallback } = words;
+  const outward = tools?.filter((route) => route.zone !== 'inside') ?? [];
+  const inside = tools?.filter((route) => route.zone === 'inside') ?? [];
+  const counts = toolZoneCounts(tools ?? []);
   return (
-    <Popover
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) onOpen?.();
-      }}
-    >
-      <PopoverTrigger>
-        <button
-          type="button"
-          className="wb-zone-line"
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          aria-label={`Where the next message goes: ${summary}`}
+    <>
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (next) onOpen?.();
+        }}
+      >
+        <PopoverTrigger>
+          <button
+            type="button"
+            className="wb-zone-line"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            aria-label={`Where the next message goes: ${summary}`}
+          >
+            {parts.map((part) => (
+              <span key={part.key} className="wb-zone-part">
+                <ZoneRing zone={part.zone} onThisMac={part.onThisMac} decorative />
+                {part.value ? (
+                  <>
+                    <b>{part.name}:</b> {part.value}
+                  </>
+                ) : (
+                  <b>{part.name}</b>
+                )}
+              </span>
+            ))}
+            <span className="wb-zone-more">{open ? 'Hide' : 'Details'}</span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          className="wb-inf-menu wb-zone-pop"
+          role="dialog"
+          aria-label="Where the next message goes"
+          side="top"
+          align="start"
         >
-          {parts.map((part) => (
-            <span key={part.key} className="wb-zone-part">
-              <ZoneRing
-                zone={part.zone}
-                onThisMac={part.onThisMac}
-                size={part.key === 'inside' ? 12 : 16}
-                decorative
-              />
-              {part.value ? (
-                <>
-                  <b>{part.name}:</b> {part.value}
-                </>
-              ) : (
-                <b>{part.name}</b>
-              )}
-            </span>
-          ))}
-          <span className="wb-zone-more">{open ? 'Hide' : 'Details'}</span>
-        </button>
-      </PopoverTrigger>
-      <PopoverContent className="wb-inf-menu wb-zone-pop" role="dialog" aria-label="Where the next message goes" side="top" align="start">
-        <div className="wb-inf-kicker">Where the next message goes</div>
-        <ul className="wb-zone-routes">
-          <RouteRow name="Your words and the reply" route={{ ...next, destination: next.label }} />
-          {tools === null ? (
-            <RouteRow name="Tools" route={UNREAD_TOOLS} />
-          ) : (
-            tools.map((route) => <RouteRow key={route.key} name={route.name} route={route} />)
-          )}
-        </ul>
-        {fallback ? (
-          <p className="wb-zone-note">
-            {`If ${next.label} can’t answer, this chat falls back to ${fallback.label}: ${zoneName(fallback.zone).toLowerCase()}.`}
-          </p>
-        ) : null}
-        {!toolsEnabled && tools?.length ? (
-          <p className="wb-zone-note">
-            The Tools switch is off, so the agent is asked not to use them. Your stack still offers them.
-          </p>
-        ) : null}
-      </PopoverContent>
-    </Popover>
+          <div className="wb-inf-kicker">Where the next message goes</div>
+          <ul className="wb-zone-routes">
+            <RouteRow name="Your words and the reply" route={{ ...next, destination: next.label }} />
+            {tools === null ? <RouteRow name="Tools" route={UNREAD_TOOLS} /> : null}
+          </ul>
+          {outward.length ? (
+            <section className="wb-zone-tools" aria-label="Tools that send data out">
+              <div className="wb-zone-tools-head">{`Tools that send data out · ${toolCount(counts.outside + counts.edge)}`}</div>
+              <ul className="wb-zone-tool-list">
+                {outward.map((route) => (
+                  <ToolRow key={route.key} route={route} />
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          {inside.length ? (
+            <section className="wb-zone-tools" aria-label="Tools that stay inside">
+              <div className="wb-zone-tools-head">{`Tools that stay inside · ${toolCount(counts.inside)}`}</div>
+              <ul className="wb-zone-tool-list">
+                <InsideToolsRow routes={inside} />
+              </ul>
+            </section>
+          ) : null}
+          {fallback ? (
+            <p className="wb-zone-note">
+              {`If ${next.label} can’t answer, this chat falls back to ${fallback.label}: ${zoneName(fallback.zone).toLowerCase()}.`}
+            </p>
+          ) : null}
+          {!toolsEnabled && tools?.length ? (
+            <p className="wb-zone-note">
+              The Tools switch is off, so the agent is asked not to use them. Your stack still offers them.
+            </p>
+          ) : null}
+          <div className="wb-zone-pop-foot">
+            <AboutZonesLink
+              onClick={() => {
+                setOpen(false);
+                setHelpOpen(true);
+              }}
+            />
+          </div>
+        </PopoverContent>
+      </Popover>
+      <ZonesHelpSheet open={helpOpen} onClose={() => setHelpOpen(false)} />
+    </>
   );
 };
 

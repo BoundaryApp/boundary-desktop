@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inference: a stack of models</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: shipped product, quiet, the app's own chrome.
+   IDEA: the stack is a list of models; where a model comes from is a property of it.
+   COLOUR and TYPE: Boundary tokens (ADR 0014 contrast), IBM Plex Sans/Mono.
+   LAYOUT: tour strip on top, window below, rationale under it. */
+:root{color-scheme:dark;
+--bg:#0d0d0f;--rail:#111113;--panel:#161618;--hover:#1d1d22;--line:#2a2a30;--text:#f5f5f7;--muted:#c4c4cc;--faint:#9e9ea8;
+--accent:#8b87f8;--accent-dim:#26244a;--ok:#86c089;--ok-dim:#1a2a1b;--warn:#e0b36a;--warn-dim:#2a2214;--bad:#ee8a80;
+--circle:#8bb4f8;--circle-dim:#17233a;--shadow:0 12px 40px rgba(0,0,0,.5);
+--ui:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+:root[data-theme=light]{color-scheme:light;
+--bg:#f3f1ea;--rail:#fffcf6;--panel:#fffcf6;--hover:#ece8dc;--line:#e3dfd3;--text:#1c1b17;--muted:#5c594f;--faint:#7a766c;
+--accent:#4b47c9;--accent-dim:#e6e4f7;--ok:#3d6b40;--ok-dim:#e3efe2;--warn:#8a5a1a;--warn-dim:#f5ecdc;--bad:#a8382c;
+--circle:#2f5fa8;--circle-dim:#e1eaf7;--shadow:0 12px 40px rgba(28,27,23,.18)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--text);font:13px/1.45 var(--ui);-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:4px}
+.mono{font-family:var(--mono);font-size:11.5px}
+[hidden]{display:none!important}
+
+/* Tour strip */
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:14px max(2vw,16px) 10px}
+.bar h1{font-size:15px;font-weight:600;margin:0 8px 0 0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;padding:2px;background:var(--rail)}
+.seg button{padding:5px 10px;border-radius:5px;color:var(--muted);white-space:nowrap}
+.seg button.on{background:var(--hover);color:var(--text)}
+.lbl{color:var(--faint);font-size:12px;margin-right:4px}
+.tour{display:flex;align-items:center;gap:10px;padding:0 max(2vw,16px) 12px;flex-wrap:wrap}
+.steps{display:flex;gap:4px;flex-wrap:wrap}
+.steps button{width:28px;height:28px;border-radius:50%;border:1px solid var(--line);color:var(--muted);font-weight:500}
+.steps button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.cap{flex:1 1 320px;color:var(--muted);min-height:20px}
+.cap b{color:var(--text);font-weight:600}
+
+/* Window */
+.win{margin:0 max(2vw,16px);border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:var(--shadow);display:grid;grid-template-columns:184px minmax(0,1fr) auto;height:min(760px,calc(100vh - 120px));min-height:600px;position:relative}
+.rail{background:var(--rail);border-right:1px solid var(--line);padding:12px 8px;display:flex;flex-direction:column;gap:2px}
+.lights{display:flex;gap:6px;padding:0 6px 14px}.lights i{width:10px;height:10px;border-radius:50%;background:var(--line)}
+.rail .r{padding:6px 8px;border-radius:6px;color:var(--muted)}
+.rail .r.on{background:var(--hover);color:var(--text)}
+.main{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.scroll{flex:1;overflow:auto;padding:28px 32px 48px}
+.col{max-width:760px;margin:0 auto}
+h2.page{font-size:20px;font-weight:600;margin:0}
+.lede{color:var(--muted);margin:4px 0 0;font-size:13px}
+
+/* Tabs */
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:18px 0 18px}
+.tabs button{padding:8px 12px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px;display:flex;gap:6px;align-items:center}
+.tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
+.tabs .n{font-size:11px;color:var(--faint);background:var(--hover);border-radius:9px;padding:0 6px}
+
+/* Buttons */
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--text);white-space:nowrap;font-size:12.5px}
+.btn:hover{background:var(--hover)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.quiet{border-color:transparent;background:none;color:var(--muted)}
+.btn.quiet:hover{background:var(--hover);color:var(--text)}
+.btn[disabled]{opacity:.45;cursor:default}
+.ico{width:24px;height:24px;border-radius:5px;color:var(--faint);display:inline-grid;place-items:center}
+.ico:hover{background:var(--hover);color:var(--text)}
+.ico[disabled]{opacity:.3;cursor:default}
+
+/* Toolbar over the stack */
+.tool{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.tool .sum{flex:1;color:var(--muted)}
+.tool .sum b{color:var(--text);font-weight:500}
+
+/* Stack rows */
+.stack{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
+.row{display:grid;grid-template-columns:28px minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:12px 12px 12px 14px;border-top:1px solid var(--line);cursor:pointer;position:relative}
+.row:first-child{border-top:0}
+.row:hover{background:var(--hover)}
+.row.sel{background:var(--accent-dim)}
+.row .num{width:22px;height:22px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;color:var(--muted);font-size:11.5px;font-weight:500}
+.row .nm{font-size:14px;font-weight:500;display:flex;gap:8px;align-items:center}
+.row .meta{color:var(--faint);font-size:12px;margin-top:1px}
+.row .right{display:flex;flex-direction:column;align-items:flex-end;gap:3px}
+.row .cost{font-size:11.5px;color:var(--faint)}
+.row .acts{display:flex;gap:0;opacity:0;transition:opacity .1s}
+.row:hover .acts,.row.sel .acts{opacity:1}
+.row.ans{box-shadow:inset 3px 0 0 var(--ok)}
+.row.pass{opacity:.55}
+.row .step{font-size:12px;margin-top:2px}
+.row.ans .step{color:var(--ok)}
+.row.pass .step{color:var(--warn)}
+.sub{display:grid;grid-template-columns:28px 18px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 12px 8px 14px;border-top:1px dashed var(--line);background:var(--bg);font-size:12.5px;color:var(--muted)}
+.sub .tick{color:var(--faint);font-size:11px;text-align:center}
+.cut{display:flex;align-items:center;gap:10px;padding:6px 14px;border-top:1px solid var(--line);background:var(--bg);color:var(--faint);font-size:11.5px}
+.cut::before,.cut::after{content:"";flex:1;border-top:1px dashed var(--line)}
+.foot{color:var(--faint);font-size:12px;margin:10px 2px 0}
+.verdict{margin:10px 2px 0;color:var(--ok);font-size:12.5px}
+
+/* Source pills: where a model's requests go */
+.pill{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 8px;border-radius:11px;font-size:11.5px;font-weight:500;white-space:nowrap;border:1px solid transparent}
+.pill{color:var(--text);background:var(--hover);border-color:var(--line)}
+.ring{width:12px;height:12px;flex:none}
+.ring.inside{color:var(--ok)}.ring.edge{color:var(--accent)}.ring.outside{color:var(--muted)}
+.pill .av{width:14px;height:14px;border-radius:50%;background:var(--circle);color:var(--bg);font-size:8.5px;display:grid;place-items:center;font-weight:600}
+.lock{font-size:11px;color:var(--faint)}
+
+/* Library */
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;align-items:center}
+.chip{height:26px;padding:0 10px;border-radius:13px;border:1px solid var(--line);color:var(--muted);font-size:12px}
+.chip.on{background:var(--text);color:var(--bg);border-color:var(--text)}
+.search{flex:1 1 180px;height:28px;border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:0 10px;color:var(--text)}
+.lib{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
+.lrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 14px;border-top:1px solid var(--line);cursor:pointer}
+.lrow:first-child{border-top:0}
+.lrow:hover{background:var(--hover)}
+.lrow.sel{background:var(--accent-dim)}
+.lrow .nm{font-size:14px;font-weight:500}
+.lrow .meta{color:var(--faint);font-size:12px}
+.lrow .routes{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+.added{color:var(--ok);font-size:12px;display:flex;gap:4px;align-items:center}
+.empty{padding:22px;color:var(--faint);text-align:center}
+
+/* Connections and Sharing */
+.grp{margin:0 0 22px}
+.grp h3{font-size:12px;font-weight:500;color:var(--faint);margin:0 0 6px;display:flex;gap:8px;align-items:center}
+.grp h3 .why{font-weight:400}
+.crow{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:12px;align-items:center;padding:11px 14px;border-top:1px solid var(--line);cursor:pointer}
+.crow:first-child{border-top:0}
+.crow:hover{background:var(--hover)}
+.crow.sel{background:var(--accent-dim)}
+.logo{width:28px;height:28px;border-radius:7px;background:var(--hover);display:grid;place-items:center;font-weight:600;font-size:12px;color:var(--muted)}
+.crow b{font-weight:500}
+.crow .meta{color:var(--faint);font-size:12px}
+.st{font-size:11.5px;display:inline-flex;gap:5px;align-items:center;color:var(--faint)}
+.st i{width:7px;height:7px;border-radius:50%;background:var(--faint)}
+.st.ok{color:var(--ok)}.st.ok i{background:var(--ok)}
+.st.warn{color:var(--warn)}.st.warn i{background:var(--warn)}
+.note{color:var(--muted);font-size:12.5px;margin:-6px 0 16px}
+
+/* Inspector panel */
+.insp{width:340px;border-left:1px solid var(--line);background:var(--rail);display:flex;flex-direction:column;min-height:0}
+.insp-h{display:flex;align-items:flex-start;gap:8px;padding:16px 16px 12px;border-bottom:1px solid var(--line)}
+.insp-h .t{flex:1}
+.insp-h h3{margin:0;font-size:15px;font-weight:600}
+.insp-h .s{color:var(--faint);font-size:12px;margin-top:2px}
+.insp-b{flex:1;overflow:auto;padding:14px 16px 24px}
+.insp-b h4{font-size:11.5px;font-weight:500;color:var(--faint);margin:18px 0 6px}
+.insp-b h4:first-child{margin-top:0}
+.insp-b p{margin:0 0 10px;color:var(--muted);font-size:12.5px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;font-size:12.5px}
+.kv dt{color:var(--faint)}.kv dd{margin:0;text-align:right}
+.box{border:1px solid var(--line);border-radius:8px;background:var(--panel);overflow:hidden}
+.prov{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;align-items:center;padding:9px 10px;border-top:1px solid var(--line);font-size:12.5px}
+.prov:first-child{border-top:0}
+.prov .rk{color:var(--faint);font-size:11px}
+.prov .meta{color:var(--faint);font-size:11.5px}
+.prov.next{background:var(--accent-dim)}
+.prov .tag{font-size:11px;color:var(--accent);font-weight:500}
+.prov.off{opacity:.5}
+.opt{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;align-items:start;padding:10px;border-top:1px solid var(--line);cursor:pointer}
+.opt:first-child{border-top:0}
+.opt.on{background:var(--accent-dim)}
+.opt .rad{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--faint);margin-top:2px}
+.opt.on .rad{border:4px solid var(--accent)}
+.opt b{font-weight:500;font-size:12.5px}
+.opt .meta{color:var(--faint);font-size:11.5px}
+.opt .rc{font-size:10.5px;color:var(--ok);font-weight:500}
+.sw{width:30px;height:17px;border-radius:9px;background:var(--line);position:relative;flex:none;cursor:pointer}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#fff;transition:left .12s}
+.sw.on{background:var(--accent)}.sw.on::after{left:15px}
+.line{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:12.5px}
+.line:first-child{border-top:0}
+.line span{flex:1}
+.insp-f{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end}
+
+/* Builder layout (B) */
+.builder{display:grid;grid-template-columns:minmax(0,400px) minmax(0,1fr);flex:1;min-height:0}
+.builder .left{border-right:1px solid var(--line);overflow:auto;padding:24px 20px 40px}
+.builder .right{overflow:auto;padding:20px 22px 40px;background:var(--rail)}
+.builder .tabs{margin-top:0}
+.builder .row{grid-template-columns:24px minmax(0,1fr) auto}
+.builder .row .acts{display:none}
+.back{color:var(--muted);font-size:12.5px;margin-bottom:10px;display:inline-flex;gap:5px}
+
+/* Today sketch */
+.today .sec{font-size:15px;font-weight:500;margin:28px 0 10px}
+.today .card{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:12px 14px;margin-bottom:8px}
+.today .card b{font-weight:500}
+.today .card .meta{color:var(--faint);font-size:12px}
+.callout{position:relative}
+.callout .mk{position:absolute;right:-12px;top:-10px;width:22px;height:22px;border-radius:50%;background:var(--warn);color:#1c1b17;font-weight:600;font-size:12px;display:grid;place-items:center;box-shadow:0 0 0 3px var(--bg)}
+.issues{border:1px solid var(--warn);background:var(--warn-dim);border-radius:10px;padding:12px 14px;margin-bottom:18px}
+.issues ol{margin:6px 0 0;padding-left:20px;color:var(--muted)}
+.issues li{margin:3px 0}
+.issues b{color:var(--text);font-weight:500}
+
+/* Rationale */
+.why{max-width:900px;margin:26px max(2vw,16px) 60px;color:var(--muted);line-height:1.55}
+.why h2{color:var(--text);font-size:15px;font-weight:600;margin:24px 0 6px}
+.why b{color:var(--text);font-weight:500}
+.why table{border-collapse:collapse;margin:8px 0;font-size:12.5px}
+.why td,.why th{border-top:1px solid var(--line);padding:6px 14px 6px 0;text-align:left;vertical-align:top}
+.why th{color:var(--faint);font-weight:500}
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <h1>Inference: a stack of models</h1>
+  <span><span class="lbl">Layout</span><span class="seg" id="segLayout">
+    <button data-v="today">Today</button><button data-v="a" class="on">A · Tabs + panel</button><button data-v="b">B · Builder</button></span></span>
+  <span><span class="lbl">Confidential model</span><span class="seg" id="segPool">
+    <button data-v="routed" class="on">One row, routed</button><button data-v="nested">Nested group</button></span></span>
+  <span><span class="lbl">Theme</span><span class="seg" id="segTheme">
+    <button data-v="dark" class="on">Dark</button><button data-v="light">Light</button></span></span>
+</div>
+<div class="tour">
+  <div class="steps" id="steps"></div>
+  <div class="cap" id="cap"></div>
+</div>
+
+<div class="win" id="win">
+  <nav class="rail">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="r">Chat</div><div class="r">Circles</div><div class="r on">Inference</div><div class="r">Services</div><div class="r">Resources</div>
+  </nav>
+  <div class="main" id="main"></div>
+  <aside class="insp" id="insp" hidden></aside>
+</div>
+
+<div class="why">
+  <h2>What changes</h2>
+  <p><b>The stack holds models, not providers.</b> Each row leads with the model's name. Where its requests go is a pill beside it: the route's name and the zone ring the composer already uses (ADR 0081), closed with a dot on this Mac, dashed at the edge, open with an arrow outside. Outside isn't styled as a warning. The line under the pill is the expected cost of a turn, so price sits next to the choice it belongs to.</p>
+  <p><b>Providers become connections.</b> Signing in to OpenRouter, adding a Prem or NEAR AI key, or pointing at LM Studio adds models to the <b>Models</b> tab and does not touch the stack. Balances, keys and trust levels live on the <b>Connections</b> tab, out of the way until something needs fixing. A row whose connection fails shows the fix inline, as today.</p>
+  <p><b>A confidential pool is one model with several routes.</b> Today a pool reads as a stack inside the stack. Here it is a row like any other: "Qwen 3.8 27B, Confidential". The panel lists which of your confidential providers can serve it, ranked by expected cost, and marks the one the next turn goes to. Excluding a provider is a switch in that list. The <b>Nested group</b> option shows the alternative for comparison: the row expands to its providers inline, which is honest about the routing but brings the nested feeling back.</p>
+  <p><b>The same model can come from several places.</b> In the Models tab a model appears once, with a pill for each route it has. Adding it asks which route, and recommends the most private one you can use. This is the step that makes "model first, source second" hold together: Qwen 3.8 27B from Maya and Qwen 3.8 27B through NEAR AI are the same model with different privacy and cost.</p>
+  <p><b>Circles split in two.</b> What your Circles offer shows up as models in the Models tab, named by the member who shares them. What this Mac shares, and who you trust, sits on the <b>Sharing</b> tab.</p>
+
+  <h2>A or B</h2>
+  <table>
+    <tr><th></th><th>A · Tabs + panel</th><th>B · Builder</th></tr>
+    <tr><td>Stack</td><td>Its own tab, full width</td><td>Always visible on the left</td></tr>
+    <tr><td>Adding a model</td><td>Models tab, then the panel</td><td>Pick from the library on the right while the stack stays in view</td></tr>
+    <tr><td>Details</td><td>Inspector panel, closed by default (ADR 0069)</td><td>Replace the right column, with Back</td></tr>
+    <tr><td>Fits</td><td>Matches Settings and the chat inspector</td><td>Reads as "build your stack from these"; wants a wide window</td></tr>
+  </table>
+  <p>A is the closer fit to the rest of the app. B makes the relation between the stack and what feeds it more obvious, at the cost of a second pattern.</p>
+
+  <h2>Open questions</h2>
+  <p>Whether a project's and a chat's own stacks use the same row and pill (they should, so the chat chip can show the same pill). Whether "Try a request" belongs in the toolbar or in the panel when nothing is selected. Whether the expected cost per turn should use the default agent-turn profile everywhere or each chat's own history once it has one. Prices and providers here are illustrative, taken from the figures recorded in ADR 0047 where it has them.</p>
+</div>
+
+<script>
+// ---------- Data ----------
+const PROFILE = { input: 8000, output: 800 }; // default agent turn, illustrative
+const turnCost = (p) => p ? (p.in * PROFILE.input + p.out * PROFILE.output) / 1e6 : 0;
+const fmtTurn = (c) => c === 0 ? 'Free' : c < 0.001 ? '< $0.001 a turn' : `≈ $${c.toFixed(c < 0.01 ? 3 : 2)} a turn`;
+const fmtPrice = (p) => `$${p.in.toFixed(2)} / $${p.out.toFixed(2)} per 1M`;
+
+const CONNS = {
+  lmstudio: { name: 'LM Studio', group: 'local', logo: 'LM', status: ['ok', 'Running'], meta: 'localhost:1234 · on this Mac', detail: 'Models run on this Mac. Nothing leaves it.' },
+  openrouter: { name: 'OpenRouter', group: 'cloud', logo: 'OR', status: ['ok', 'Connected'], meta: 'Balance $12.40', detail: 'Sends prompts to whichever company serves the model. They can read them.' },
+  near: { name: 'NEAR AI Cloud', group: 'conf', logo: 'N', status: ['warn', 'Low balance'], meta: 'Level A · balance $3.20', level: 'A', detail: 'Prompts are encrypted to attested hardware. The operator can’t read them.' },
+  prem: { name: 'Prem', group: 'conf', logo: 'P', status: ['ok', 'Ready'], meta: 'Level B · balance $8.10', level: 'B', detail: 'Prompts are encrypted to attested hardware through Prem’s SDK.' },
+  tinfoil: { name: 'Tinfoil', group: 'conf', logo: 'T', status: ['', 'Not added'], meta: 'Level A · bring your own key', level: 'A', off: true, detail: 'Add a key to use the models it serves.' },
+  groq: { name: 'Groq', group: 'cloud', logo: 'G', status: ['', 'Not connected'], meta: 'Sign up from Boundary', off: true, detail: 'Fast hosted open models.' },
+};
+const PEOPLE = {
+  maya: { name: 'Maya', circle: 'Studio', online: true, trusted: true, private: true, limit: '200 turns a day' },
+  jonah: { name: 'Jonah', circle: 'Studio', online: false, trusted: false, private: false, limit: 'No limit set' },
+};
+// A model appears once; each route is one way to reach it.
+const MODELS = [
+  { id: 'qwen', name: 'Qwen 3.8 27B', ctx: '128K', tools: true, routes: [
+    { kind: 'conf', via: ['near', 'prem'], prices: { near: { in: 0.04, out: 1.35 }, prem: { in: 0.30, out: 2.40 } } },
+    { kind: 'circle', via: 'maya' },
+    { kind: 'cloud', via: 'openrouter', price: { in: 0.10, out: 0.80 } },
+  ]},
+  { id: 'gemma', name: 'Gemma 4 12B', ctx: '32K', tools: true, routes: [ { kind: 'local', via: 'lmstudio' } ]},
+  { id: 'mistral', name: 'Mistral Small 4', ctx: '64K', tools: true, routes: [ { kind: 'circle', via: 'maya' }, { kind: 'cloud', via: 'openrouter', price: { in: 0.10, out: 0.30 } } ]},
+  { id: 'deepseek', name: 'DeepSeek V4.1 Flash', ctx: '128K', tools: true, routes: [
+    { kind: 'conf', via: ['near', 'prem'], prices: { near: { in: 0.30, out: 1.20 }, prem: { in: 0.35, out: 1.40 } } },
+    { kind: 'cloud', via: 'openrouter', price: { in: 0.25, out: 1.10 } },
+  ]},
+  { id: 'glm', name: 'GLM 5.3', ctx: '200K', tools: true, routes: [ { kind: 'cloud', via: 'openrouter', price: { in: 0.60, out: 2.20 } } ]},
+  { id: 'llama', name: 'Llama 4 Scout', ctx: '128K', tools: false, routes: [ { kind: 'circle', via: 'jonah' }, { kind: 'cloud', via: 'openrouter', price: { in: 0.08, out: 0.30 } } ]},
+];
+const KIND = {
+  local: { who: 'Inside, on this Mac. Nothing leaves it', priv: true },
+  conf: { who: 'Encrypted to attested hardware. The zone follows the lowest level that may answer', priv: true },
+  circle: { who: 'Outside. The member who shares it could read prompts', priv: null },
+  cloud: { who: 'Outside. The provider can read prompts', priv: false },
+};
+const FLOOR = ['A', 'B']; // lowest level for chats: B or better (ADR 0047 decision 6)
+const ZONE_WORD = { inside: 'Inside', edge: 'At the edge', outside: 'Outside' };
+// ADR 0081 decision 3: a pool shows the lowest level it may use among added providers that meet the floor.
+function routeZone(route, excluded = []) {
+  if (route.kind === 'local') return { zone: 'inside', mac: true };
+  if (route.kind !== 'conf') return { zone: 'outside' };
+  const levels = route.via.filter((c) => !excluded.includes(c)).map((c) => CONNS[c].level).filter((l) => FLOOR.includes(l));
+  const low = levels.includes('B') ? 'B' : levels.includes('A') ? 'A' : 'B';
+  return { zone: low === 'A' ? 'inside' : 'edge' };
+}
+// The zones mark from ZoneRing.tsx: closed ring inside (dot on this Mac), dashed at the edge, open with an arrow outside.
+function ring(z) {
+  const shape = z.zone === 'outside'
+    ? '<path d="M16.25 4.64 A8.5 8.5 0 1 0 20.21 14.2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M13 11 L21 3 M16.5 3 H21 V7.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
+    : `<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.4"${z.zone === 'edge' ? ' stroke-dasharray="3.6 2.6"' : ''}/>`;
+  return `<svg class="ring ${z.zone}" viewBox="0 0 24 24" aria-hidden="true">${shape}${z.mac ? '<circle cx="12" cy="12" r="2.8" fill="currentColor"/>' : ''}</svg>`;
+}
+
+const model = (id) => MODELS.find((m) => m.id === id);
+const routeOf = (m, kind) => m.routes.find((r) => r.kind === kind);
+function confRanking(route, excluded = []) {
+  return route.via.map((c) => ({ conn: c, cost: turnCost(route.prices[c]), price: route.prices[c], off: excluded.includes(c) }))
+    .sort((a, b) => (a.off - b.off) || (a.cost - b.cost));
+}
+function routeCost(route, excluded) {
+  if (route.kind === 'conf') { const live = confRanking(route, excluded).filter((x) => !x.off); return live.length ? live[0].cost : null; }
+  if (route.kind === 'cloud') return turnCost(route.price);
+  return 0;
+}
+function routeLabel(route) {
+  if (route.kind === 'local') return 'On this Mac';
+  if (route.kind === 'circle') return PEOPLE[route.via].name;
+  if (route.kind === 'cloud') return CONNS[route.via].name;
+  return 'Confidential';
+}
+function routePrivate(route) {
+  if (route.kind === 'circle') return PEOPLE[route.via].private;
+  return KIND[route.kind].priv;
+}
+function routeCostText(route, excluded) {
+  if (route.kind === 'circle') return `${PEOPLE[route.via].name}’s limit: ${PEOPLE[route.via].limit}`;
+  const c = routeCost(route, excluded);
+  return c === null ? 'No provider can serve' : fmtTurn(c);
+}
+function pill(route, opts = {}) {
+  const z = routeZone(route, opts.excluded);
+  const lead = ring(z) + (route.kind === 'circle' ? `<span class="av">${PEOPLE[route.via].name[0]}</span>` : '');
+  let text = routeLabel(route);
+  if (route.kind === 'conf' && opts.count) text += ` · ${route.via.length} providers`;
+  if (opts.price) { const c = route.kind === 'circle' ? null : routeCost(route, opts.excluded); if (c !== null && c !== undefined) text += ` · ${c === 0 ? 'Free' : (c < 0.001 ? '<$0.001' : '$' + c.toFixed(3))}`; }
+  return `<span class="pill" title="${ZONE_WORD[z.zone]}${z.mac ? ', on this Mac' : ''}. ${KIND[route.kind].who}.">${lead}${text}</span>`;
+}
+
+// ---------- State ----------
+const S = {
+  layout: 'a', pool: 'routed', tab: 'stack',
+  stack: [ { m: 'qwen', kind: 'conf', excluded: [] }, { m: 'gemma', kind: 'local' }, { m: 'mistral', kind: 'circle' }, { m: 'deepseek', kind: 'cloud' } ],
+  sel: null,          // { type: 'row'|'model'|'conn'|'person', id }
+  addKind: null,      // the route chosen while adding
+  filter: 'all', q: '', run: false, bright: null,
+};
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---------- Stack ----------
+function rowsHtml(compact) {
+  const firstOpen = S.stack.findIndex((e) => !routePrivate(routeOf(model(e.m), e.kind)));
+  let html = '';
+  S.stack.forEach((e, i) => {
+    const m = model(e.m); const r = routeOf(m, e.kind);
+    if (i === firstOpen && firstOpen > 0) html += `<div class="cut">Private projects stop here</div>`;
+    const sel = S.sel && S.sel.type === 'row' && S.sel.id === i;
+    let cls = 'row' + (sel ? ' sel' : '');
+    let step = '';
+    if (S.run) {
+      const ans = S.run.answeredBy;
+      if (i < ans) { cls += ' pass'; step = `<div class="step">${S.run.why[i]}</div>`; }
+      else if (i === ans) { cls += ' ans'; step = `<div class="step">Answers now</div>`; }
+    }
+    const metaBits = [`${m.ctx} context`, m.tools ? 'Tools' : 'No tools'];
+    const privTxt = routePrivate(r) ? 'Private projects OK' : '';
+    html += `<div class="${cls}" data-row="${i}">
+      <span class="num">${i + 1}</span>
+      <div><div class="nm">${m.name}</div><div class="meta">${metaBits.join(' · ')}${privTxt && !compact ? ' · ' + privTxt : ''}</div>${step}</div>
+      <div class="right">${pill(r, { count: S.pool === 'routed', excluded: e.excluded })}<span class="cost">${routeCostText(r, e.excluded)}</span></div>
+      ${compact ? '' : `<span class="acts"><button class="ico" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button><button class="ico" data-down="${i}" ${i === S.stack.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button></span>`}
+    </div>`;
+    if (S.pool === 'nested' && r.kind === 'conf') {
+      confRanking(r, e.excluded).forEach((p, j) => {
+        html += `<div class="sub"><span></span><span class="tick">${i + 1}${'abc'[j]}</span><span>${CONNS[p.conn].name}${p.off ? ' · excluded' : ''}</span><span class="cost">${p.off ? '' : fmtTurn(p.cost)}</span></div>`;
+      });
+    }
+  });
+  return html;
+}
+function stackSummary() {
+  const priv = S.stack.filter((e) => routePrivate(routeOf(model(e.m), e.kind))).length;
+  return `Chats try <b>${S.stack.length} models</b> in order. Private projects use the first <b>${priv}</b>.`;
+}
+function stackTab() {
+  return `<div class="tool"><span class="sum">${stackSummary()}</span>
+      <button class="btn" data-act="try">Try a request</button>
+      <button class="btn pri" data-act="addmodel">Add model</button></div>
+    <div class="stack">${rowsHtml(false)}</div>
+    ${S.run ? `<p class="verdict" role="status">Answered by ${model(S.stack[S.run.answeredBy].m).name}. ${S.run.answeredBy ? S.run.answeredBy + ' skipped. ' : ''}Nothing was sent.</p>` : ''}
+    <p class="foot">Replies are limited to 32K of context, set by Gemma 4 12B, the smallest here. Projects and chats can keep their own stack from the chat inspector.</p>`;
+}
+
+// ---------- Models ----------
+const inStack = (id, kind) => S.stack.some((e) => e.m === id && (!kind || e.kind === kind));
+function libRows() {
+  const q = S.q.trim().toLowerCase();
+  const list = MODELS.filter((m) => (S.filter === 'all' || m.routes.some((r) => r.kind === S.filter)) && (!q || m.name.toLowerCase().includes(q)));
+  if (!list.length) return `<div class="empty">No model matches. Connect an account or join a Circle for more.</div>`;
+  return list.map((m) => {
+    const sel = S.sel && S.sel.type === 'model' && S.sel.id === m.id;
+    const added = inStack(m.id);
+    return `<div class="lrow${sel ? ' sel' : ''}" data-model="${m.id}">
+      <div><div class="nm">${m.name}</div><div class="meta">${m.ctx} context · ${m.tools ? 'Tools' : 'No tools'}</div>
+      <div class="routes">${m.routes.map((r) => pill(r, { price: true })).join('')}</div></div>
+      ${added ? `<span class="added">✓ In stack</span>` : `<button class="btn" data-addm="${m.id}">Add</button>`}
+    </div>`;
+  }).join('');
+}
+function modelsTab() {
+  const f = [['all', 'All'], ['local', 'On this Mac'], ['conf', 'Confidential'], ['circle', 'Circles'], ['cloud', 'Cloud']];
+  return `<p class="note">Every model you can add. Connecting an account or joining a Circle adds more here; it doesn’t change your stack.</p>
+    <div class="chips">${f.map(([v, l]) => `<button class="chip${S.filter === v ? ' on' : ''}" data-filter="${v}">${l}</button>`).join('')}
+    <input class="search" id="q" placeholder="Search models" value="${esc(S.q)}"></div>
+    <div class="lib">${libRows()}</div>`;
+}
+
+// ---------- Connections ----------
+function connRow(id) {
+  const c = CONNS[id]; const sel = S.sel && S.sel.type === 'conn' && S.sel.id === id;
+  const n = MODELS.filter((m) => m.routes.some((r) => r.via === id || (Array.isArray(r.via) && r.via.includes(id)))).length;
+  return `<div class="crow${sel ? ' sel' : ''}" data-conn="${id}"><span class="logo">${c.logo}</span>
+    <div><b>${c.name}</b><div class="meta">${c.off ? c.meta : `${c.meta} · adds ${n} model${n === 1 ? '' : 's'}`}</div></div>
+    ${c.off ? `<button class="btn">${c.group === 'cloud' ? 'Sign up' : 'Add key'}</button>` : `<span class="st ${c.status[0]}"><i></i>${c.status[1]}</span>`}</div>`;
+}
+function connsTab() {
+  const g = (k) => Object.keys(CONNS).filter((id) => CONNS[id].group === k).map(connRow).join('');
+  return `<p class="note">Accounts and servers that supply models. Your stack doesn’t change when you add or remove one.</p>
+    <div class="grp"><h3>On this Mac <span class="why">· inside</span></h3><div class="lib">${g('local')}</div></div>
+    <div class="grp"><h3>Confidential <span class="why">· inside at level A, at the edge at level B, outside at level C</span></h3><div class="lib">${g('conf')}</div></div>
+    <div class="grp"><h3>Cloud <span class="why">· outside: the provider can read prompts</span></h3><div class="lib">${g('cloud')}</div></div>`;
+}
+
+// ---------- Sharing ----------
+function sharingTab() {
+  const ppl = Object.keys(PEOPLE).map((id) => {
+    const p = PEOPLE[id]; const sel = S.sel && S.sel.type === 'person' && S.sel.id === id;
+    const ms = MODELS.filter((m) => m.routes.some((r) => r.kind === 'circle' && r.via === id)).map((m) => m.name).join(', ');
+    return `<div class="crow${sel ? ' sel' : ''}" data-person="${id}"><span class="logo" style="border-radius:50%;background:var(--circle-dim);color:var(--circle)">${p.name[0]}</span>
+      <div><b>${p.name}</b><div class="meta">${p.circle} · shares ${ms}</div></div>
+      <span class="st ${p.online ? 'ok' : ''}"><i></i>${p.online ? (p.trusted ? 'Online · trusted' : 'Online') : 'Offline'}</span></div>`;
+  }).join('');
+  return `<div class="grp"><h3>Shared from this Mac</h3><div class="lib">
+      <div class="crow" style="cursor:default"><span class="logo">LM</span><div><b>Gemma 4 12B</b><div class="meta">Shared in Studio · 3 replies at once · 41 turns today</div></div><span class="sw on" data-sw></span></div>
+    </div></div>
+    <div class="grp"><h3>From your Circles <span class="why">· their models appear under Models with the member’s name</span></h3><div class="lib">${ppl}</div></div>`;
+}
+
+// ---------- Inspector ----------
+function inspHead(title, sub, extra = '') {
+  return `<div class="insp-h"><div class="t"><h3>${title}</h3><div class="s">${sub}</div>${extra}</div><button class="ico" data-close aria-label="Close">✕</button></div>`;
+}
+function inspRow(i) {
+  const e = S.stack[i]; const m = model(e.m); const r = routeOf(m, e.kind); const k = KIND[r.kind];
+  const z = routeZone(r, e.excluded);
+  let body = `<h4>Where requests go</h4><div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">${pill(r, { count: true, excluded: e.excluded })}<span class="meta" style="color:var(--muted)">${ZONE_WORD[z.zone]}${z.mac ? ', on this Mac' : ''}</span></div><p>${k.who}.${routePrivate(r) ? ' Private projects can use it.' : ' Private projects stop before it.'}</p>`;
+  if (r.kind === 'conf') {
+    const rank = confRanking(r, e.excluded);
+    const first = rank.find((p) => !p.off);
+    body += `<h4>Who serves it</h4><div class="box">${rank.map((p, j) => `<div class="prov${p === first ? ' next' : ''}${p.off ? ' off' : ''}">
+        <span class="rk">${j + 1}</span>
+        <div>${CONNS[p.conn].name}${p === first ? ' <span class="tag">· next turn</span>' : ''}<div class="meta">Level ${CONNS[p.conn].level} · ${fmtPrice(p.price)}${p.off ? '' : ' · ' + fmtTurn(p.cost)}</div></div>
+        <span class="sw${p.off ? '' : ' on'}" data-excl="${i}:${p.conn}" title="Use ${CONNS[p.conn].name}"></span></div>`).join('')}</div>
+      <p style="margin-top:8px">Boundary picks the provider with the lowest expected cost for each turn, counting cached input. You pay each provider from your own account. With Prem off, only level A can answer, so the row counts as inside.</p>
+      <h4>Rules every confidential model follows</h4>
+      <dl class="kv"><dt>Lowest level</dt><dd>B or better</dd><dt>Lowest precision</dt><dd>fp8</dd><dt>Private projects</dt><dd>Allowed</dd></dl>
+      <p style="margin-top:8px"><button class="btn quiet" data-tab-go="conns" style="padding:0">Change in Connections →</button></p>`;
+  } else if (r.kind === 'circle') {
+    const p = PEOPLE[r.via];
+    body += `<h4>From</h4><dl class="kv"><dt>Person</dt><dd>${p.name}</dd><dt>Circle</dt><dd>${p.circle}</dd><dt>Status</dt><dd>${p.online ? 'Online' : 'Offline'}</dd><dt>Their limit</dt><dd>${p.limit}</dd><dt>Private projects</dt><dd>${p.private ? 'Allowed' : 'Not allowed'}</dd></dl>`;
+  } else {
+    const c = CONNS[r.via];
+    body += `<h4>Through</h4><dl class="kv"><dt>Connection</dt><dd>${c.name}</dd><dt>Status</dt><dd>${c.status[1]}</dd>${r.price ? `<dt>Price</dt><dd>${fmtPrice(r.price)}</dd><dt>A typical turn</dt><dd>${fmtTurn(turnCost(r.price))}</dd>` : '<dt>Price</dt><dd>Free</dd>'}</dl>`;
+  }
+  const others = m.routes.filter((x) => x.kind !== e.kind);
+  if (others.length) body += `<h4>Also available</h4><div style="display:flex;gap:5px;flex-wrap:wrap">${others.map((x) => `<button data-swap="${i}:${x.kind}">${pill(x, { price: true })}</button>`).join('')}</div><p style="margin-top:6px">Click one to switch this row to it.</p>`;
+  return inspHead(m.name, `${i + 1} of ${S.stack.length} in your stack · ${m.ctx} context`) + `<div class="insp-b">${body}</div>
+    <div class="insp-f"><button class="btn" data-remove="${i}" ${S.stack.length < 2 ? 'disabled' : ''}>Remove from stack</button></div>`;
+}
+function bestRoute(m) {
+  // Recommend the most private route that can serve now.
+  const order = ['local', 'conf', 'circle', 'cloud'];
+  return [...m.routes].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))[0].kind;
+}
+function inspModel(id) {
+  const m = model(id);
+  if (!S.addKind || !routeOf(m, S.addKind)) S.addKind = bestRoute(m);
+  const rec = bestRoute(m);
+  const opts = m.routes.map((r) => `<div class="opt${S.addKind === r.kind ? ' on' : ''}" data-pick="${r.kind}"><span class="rad"></span>
+    <div><b>${routeLabel(r)}${r.kind === 'conf' ? ` <span class="meta">· ${r.via.map((c) => CONNS[c].name).join(', ')}</span>` : ''}</b>
+    <div class="meta">${KIND[r.kind].who} · ${routeCostText(r)}</div>${r.kind === rec && m.routes.length > 1 ? '<div class="rc">Most private you can use</div>' : ''}</div>
+    ${pill(r)}</div>`).join('');
+  const dup = inStack(id, S.addKind);
+  return inspHead(m.name, `${m.ctx} context · ${m.tools ? 'Tools' : 'No tools'}`) + `<div class="insp-b">
+    <h4>${m.routes.length > 1 ? 'Add it through' : 'Available through'}</h4><div class="box">${opts}</div>
+    <p style="margin-top:10px">It goes to the end of your stack. Move it up with the arrows on its row.</p></div>
+    <div class="insp-f"><button class="btn pri" data-addgo="${id}" ${dup ? 'disabled' : ''}>${dup ? 'Already in your stack' : 'Add to stack'}</button></div>`;
+}
+function inspConn(id) {
+  const c = CONNS[id];
+  const ms = MODELS.filter((m) => m.routes.some((r) => r.via === id || (Array.isArray(r.via) && r.via.includes(id))));
+  const used = S.stack.filter((e) => { const r = routeOf(model(e.m), e.kind); return r.via === id || (Array.isArray(r.via) && r.via.includes(id)); });
+  let body = `<p>${c.detail}</p>`;
+  if (c.off) body += `<h4>Key</h4><input class="search" style="width:100%" placeholder="Paste an API key"><p style="margin-top:8px">Boundary keeps the key on this Mac and checks it before saving.</p>`;
+  else body += `<dl class="kv"><dt>Status</dt><dd>${c.status[1]}</dd>${c.level ? `<dt>Trust level</dt><dd>${c.level}</dd>` : ''}<dt>${c.group === 'local' ? 'Address' : 'Account'}</dt><dd>${c.meta.split(' · ').pop()}</dd></dl>`;
+  body += `<h4>Models it adds</h4><div class="box">${ms.map((m) => `<div class="prov"><span></span><div>${m.name}<div class="meta">${m.ctx} context</div></div><span class="meta">${inStack(m.id) ? 'In stack' : ''}</span></div>`).join('')}</div>`;
+  if (!c.off) body += `<p style="margin-top:8px">${used.length ? `Used by ${used.length} model${used.length > 1 ? 's' : ''} in your stack. Removing it skips them until you connect again.` : 'Nothing in your stack uses it.'}</p>`;
+  if (c.group === 'conf') body += `<h4>Rules for every confidential model</h4>
+    <div class="line"><span>Lowest level</span><b>B or better</b></div><div class="line"><span>Lowest precision</span><b>fp8</b></div><div class="line"><span>Skip providers that don’t state precision</span><span class="sw"></span></div>`;
+  return inspHead(c.name, c.group === 'local' ? 'On this Mac' : c.group === 'conf' ? 'Confidential provider' : 'Cloud provider') + `<div class="insp-b">${body}</div>
+    <div class="insp-f">${c.off ? '<button class="btn pri">Add</button>' : `<button class="btn">${c.group === 'local' ? 'Change server' : 'Top up'}</button><button class="btn">Remove</button>`}</div>`;
+}
+function inspPerson(id) {
+  const p = PEOPLE[id];
+  const ms = MODELS.filter((m) => m.routes.some((r) => r.kind === 'circle' && r.via === id));
+  return inspHead(p.name, `${p.circle} · ${p.online ? 'Online' : 'Offline'}`) + `<div class="insp-b">
+    <h4>What you accept from ${p.name}</h4>
+    <div class="line"><span>Trust ${p.name}’s models</span><span class="sw${p.trusted ? ' on' : ''}"></span></div>
+    <div class="line"><span>Use for private projects</span><span class="sw${p.private ? ' on' : ''}"></span></div>
+    <h4>Models</h4><div class="box">${ms.map((m) => `<div class="prov"><span></span><div>${m.name}<div class="meta">${m.ctx} context</div></div><span class="meta">${inStack(m.id, 'circle') ? 'In stack' : ''}</span></div>`).join('')}</div>
+    <h4>Your usage</h4><dl class="kv"><dt>Today</dt><dd>12 turns</dd><dt>Their limit</dt><dd>${p.limit}</dd></dl></div>`;
+}
+function inspHtml() {
+  if (!S.sel) return '';
+  if (S.sel.type === 'row') return inspRow(S.sel.id);
+  if (S.sel.type === 'model') return inspModel(S.sel.id);
+  if (S.sel.type === 'conn') return inspConn(S.sel.id);
+  return inspPerson(S.sel.id);
+}
+
+// ---------- Today ----------
+function todayView() {
+  const card = (t, m, mk) => `<div class="card${mk ? ' callout' : ''}">${mk ? `<span class="mk">${mk}</span>` : ''}<b>${t}</b><div class="meta">${m}</div></div>`;
+  return `<div class="scroll today"><div class="col" style="max-width:680px">
+    <h2 class="page">Inference</h2><p class="lede">What answers your chats, what this Mac shares, and what your Circles offer.</p>
+    <div class="issues" style="margin-top:16px"><b>What reads as confusing</b><ol>
+      <li><b>Four kinds of thing in one column:</b> the stack, model sources, what this Mac shares, and what Circles offer.</li>
+      <li><b>Rows are named by where, not what:</b> "OpenRouter · deepseek-v4.1-flash" next to "Maya · mistral-small-4". The model is the second thing you read.</li>
+      <li><b>The pool reads as a stack inside the stack,</b> with its own providers, order and settings.</li>
+      <li><b>Price and privacy live away from the row,</b> under Model sources and the pool settings.</li>
+      <li><b>Adding a model scrolls you down</b> to Model sources, then back up.</li></ol></div>
+    <div class="sec">Chat stack</div>
+    ${card('1 · Confidential pool · Qwen 3.8 27B', 'Served by your confidential providers · Ready', 3)}
+    ${card('2 · Local · gemma-4-12b', 'On this Mac · Ready', 2)}
+    ${card('3 · Maya · mistral-small-4', 'Shared in Studio. Can serve private projects. · Ready', '')}
+    ${card('4 · OpenRouter · deepseek-v4.1-flash', 'Cloud · Ready', 4)}
+    <div class="sec">Model sources</div>
+    ${card('Local', 'LM Studio · localhost:1234 · Connected', 5)}
+    ${card('OpenRouter', 'Connected · key saved', '')}
+    ${card('Confidential providers', 'Prem · Ready  ·  NEAR AI Cloud · Low balance  ·  Pool settings', '')}
+    ${card('Groq', 'Not connected · Sign up', '')}
+    <div class="sec">Shared from this Mac</div>${card('Gemma 4 12B', 'Shared in Studio', 1)}
+    <div class="sec">From your Circles</div>${card('Maya · mistral-small-4', 'Offered in Studio · Online · Add to stack', '')}${card('Jonah · llama-4-scout', 'Offered in Studio · Offline', '')}
+  </div></div>`;
+}
+
+// ---------- Render ----------
+function tabsHtml() {
+  const t = [['stack', 'Stack', S.stack.length], ['models', 'Models', MODELS.length], ['conns', 'Connections', Object.values(CONNS).filter((c) => !c.off).length], ['sharing', 'Sharing', '']];
+  const list = S.layout === 'b' ? t.filter(([v]) => v !== 'stack') : t;
+  return `<div class="tabs" role="tablist">${list.map(([v, l, n]) => `<button role="tab" class="${S.tab === v ? 'on' : ''}" data-tab="${v}">${l}${n !== '' ? ` <span class="n">${n}</span>` : ''}</button>`).join('')}</div>`;
+}
+function tabBody() {
+  return S.tab === 'stack' ? stackTab() : S.tab === 'models' ? modelsTab() : S.tab === 'conns' ? connsTab() : sharingTab();
+}
+function render() {
+  const main = $('#main'), insp = $('#insp');
+  document.querySelectorAll('#segLayout button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.layout));
+  document.querySelectorAll('#segPool button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.pool));
+  if (S.layout === 'today') { main.innerHTML = todayView(); insp.hidden = true; return; }
+  if (S.layout === 'a') {
+    main.innerHTML = `<div class="scroll"><div class="col"><h2 class="page">Inference</h2>
+      <p class="lede">The models that answer your chats, tried in order.</p>${tabsHtml()}${tabBody()}</div></div>`;
+    const h = inspHtml(); insp.hidden = !h; insp.innerHTML = h;
+  } else {
+    if (S.tab === 'stack') S.tab = 'models';
+    const detail = S.sel ? inspHtml() : '';
+    main.innerHTML = `<div class="builder">
+      <div class="left"><h2 class="page">Inference</h2><p class="lede">Your stack, tried in order.</p>
+        <div class="tool" style="margin-top:16px"><span class="sum">${stackSummary()}</span><button class="btn" data-act="try">Try</button></div>
+        <div class="stack">${rowsHtml(true)}</div>
+        ${S.run ? `<p class="verdict">Answered by ${model(S.stack[S.run.answeredBy].m).name}. Nothing was sent.</p>` : ''}
+        <p class="foot">Click a row for its details. Pick a model on the right to add it.</p></div>
+      <div class="right">${detail ? `<button class="back" data-close>← Back to ${S.tab === 'models' ? 'Models' : S.tab === 'conns' ? 'Connections' : 'Sharing'}</button><div class="box" style="background:var(--rail)">${detail}</div>` : tabsHtml() + tabBody()}</div></div>`;
+    insp.hidden = true;
+  }
+  const q = $('#q'); if (q && S.focusQ) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+}
+
+// ---------- Events ----------
+function tryRequest() {
+  // Illustrative: NEAR is low on balance but still serves, so the first row answers.
+  S.run = { answeredBy: 0, why: [] };
+  const first = S.stack[0]; const r = routeOf(model(first.m), first.kind);
+  if (r.kind === 'circle' && !PEOPLE[r.via].online) S.run = { answeredBy: 1, why: [`${PEOPLE[r.via].name} is offline. Skipped.`] };
+}
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest('button,[data-row],[data-model],[data-conn],[data-person],[data-pick],.sw');
+  if (!t || !t.closest('#win')) return;
+  const d = t.dataset;
+  if (d.up !== undefined || d.down !== undefined) {
+    ev.stopPropagation();
+    const i = +(d.up ?? d.down), j = d.up !== undefined ? i - 1 : i + 1;
+    [S.stack[i], S.stack[j]] = [S.stack[j], S.stack[i]]; S.run = null;
+    if (S.sel && S.sel.type === 'row') S.sel.id = S.sel.id === i ? j : S.sel.id === j ? i : S.sel.id;
+  } else if (d.tab) { S.tab = d.tab; S.sel = null; }
+  else if (d.tabGo) { S.tab = d.tabGo; S.sel = { type: 'conn', id: 'near' }; }
+  else if (d.close !== undefined) S.sel = null;
+  else if (d.act === 'try') tryRequest();
+  else if (d.act === 'addmodel') { S.tab = 'models'; S.sel = null; }
+  else if (d.addm) { S.sel = { type: 'model', id: d.addm }; S.addKind = null; }
+  else if (d.pick) S.addKind = d.pick;
+  else if (d.addgo) { S.stack.push({ m: d.addgo, kind: S.addKind, excluded: [] }); S.run = null; S.sel = S.layout === 'a' ? { type: 'row', id: S.stack.length - 1 } : null; if (S.layout === 'a') S.tab = 'stack'; }
+  else if (d.remove) { S.stack.splice(+d.remove, 1); S.sel = null; S.run = null; }
+  else if (d.swap) { const [i, k] = d.swap.split(':'); S.stack[+i] = { m: S.stack[+i].m, kind: k, excluded: [] }; S.run = null; }
+  else if (d.excl) { const [i, c] = d.excl.split(':'); const e = S.stack[+i]; e.excluded = e.excluded.includes(c) ? e.excluded.filter((x) => x !== c) : [...e.excluded, c]; }
+  else if (d.filter) S.filter = d.filter;
+  else if (d.row !== undefined) S.sel = { type: 'row', id: +d.row };
+  else if (d.model) { S.sel = { type: 'model', id: d.model }; S.addKind = null; }
+  else if (d.conn) S.sel = { type: 'conn', id: d.conn };
+  else if (d.person) S.sel = { type: 'person', id: d.person };
+  else if (t.classList.contains('sw')) { t.classList.toggle('on'); return; }
+  else return;
+  S.focusQ = false; render();
+});
+document.addEventListener('input', (ev) => { if (ev.target.id === 'q') { S.q = ev.target.value; S.focusQ = true; render(); } });
+function seg(id, fn) { document.querySelectorAll(`#${id} button`).forEach((b) => b.addEventListener('click', () => { fn(b.dataset.v); document.querySelectorAll(`#${id} button`).forEach((x) => x.classList.toggle('on', x === b)); render(); })); }
+seg('segLayout', (v) => { S.layout = v; S.sel = null; S.tab = v === 'b' ? 'models' : 'stack'; });
+seg('segPool', (v) => { S.pool = v; });
+seg('segTheme', (v) => { document.documentElement.dataset.theme = v; });
+
+// ---------- Tour ----------
+const fresh = () => ({ stack: [ { m: 'qwen', kind: 'conf', excluded: [] }, { m: 'gemma', kind: 'local' }, { m: 'mistral', kind: 'circle' }, { m: 'deepseek', kind: 'cloud' } ], run: null, filter: 'all', q: '', addKind: null, pool: 'routed' });
+const TOUR = [
+  ['<b>Today.</b> One column holds four kinds of thing, rows are named by provider first, and the pool reads as a stack inside the stack.', { layout: 'today' }],
+  ['<b>A · Stack tab.</b> Rows lead with the model. The pill says where requests go and who can read them; the line under it is the cost of a typical turn.', { layout: 'a', tab: 'stack', sel: null }],
+  ['<b>The confidential model is one row.</b> Its panel lists who can serve it, ranked by expected cost, and marks where the next turn goes. Switch a provider off to exclude it.', { layout: 'a', tab: 'stack', sel: { type: 'row', id: 0 } }],
+  ['<b>A row from a cloud provider.</b> "Also available" offers the same model through a more private route; click a pill to switch.', { layout: 'a', tab: 'stack', sel: { type: 'row', id: 3 } }],
+  ['<b>Models tab.</b> Every model you can add, once each, with a pill for every route. Each pill carries the zone ring from the composer. Filter by where it runs.', { layout: 'a', tab: 'models', sel: null }],
+  ['<b>Adding a model asks how to reach it</b> and recommends the most private route you can use. Pick one and add it.', { layout: 'a', tab: 'models', sel: { type: 'model', id: 'llama' } }],
+  ['<b>Connections tab.</b> Providers are accounts that supply models, grouped by who can read prompts. Balances, keys and confidential rules live here.', { layout: 'a', tab: 'conns', sel: { type: 'conn', id: 'near' } }],
+  ['<b>Sharing tab.</b> What this Mac shares and who you trust. Their models already sit in Models under the member’s name.', { layout: 'a', tab: 'sharing', sel: { type: 'person', id: 'maya' } }],
+  ['<b>Try a request</b> marks the row that would answer, without sending anything.', { layout: 'a', tab: 'stack', sel: null, run: true }],
+  ['<b>B · Builder.</b> The stack stays on the left; the right column is where models come from. Click a model to add it, or a row to see its details.', { layout: 'b', tab: 'models', sel: null }],
+  ['<b>For comparison: the nested group.</b> The confidential row expands to its providers inline. Honest about routing, but the nested feeling comes back.', { layout: 'a', tab: 'stack', sel: null, pool: 'nested' }],
+];
+let step = 1;
+function go(i) {
+  step = i; const [cap, st] = TOUR[i];
+  Object.assign(S, fresh(), st);
+  if (st.run) tryRequest();
+  $('#cap').innerHTML = cap;
+  document.querySelectorAll('#steps button').forEach((b, j) => b.classList.toggle('on', j === i));
+  render();
+}
+$('#steps').innerHTML = TOUR.map((_, i) => `<button>${i}</button>`).join('');
+document.querySelectorAll('#steps button').forEach((b, i) => b.addEventListener('click', () => go(i)));
+document.addEventListener('keydown', (e) => { if (e.target.tagName === 'INPUT') return; if (e.key === 'ArrowRight' && step < TOUR.length - 1) go(step + 1); if (e.key === 'ArrowLeft' && step > 0) go(step - 1); });
+go(1);
+</script>
+</body>
+</html>

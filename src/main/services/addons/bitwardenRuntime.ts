@@ -1,5 +1,6 @@
 import { BOUNDARY_ASSISTANT_BASE_COMPOSE_FILE } from '../../../shared/assistantStackConstants';
 import { persistDebugLog } from '../../persistDebugLog';
+import { composeIncludePaths } from '../assistant/engineOverlay';
 import { getContainerRuntime } from '../containerRuntime/resolveContainerRuntime';
 import { onBeforeStackUp, onHermesReplaced } from '../assistant/hermesLifecycle';
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
@@ -8,6 +9,7 @@ import { getStackFiles, stackFilesAt } from '../stackHost/activeStack';
 import { BITWARDEN_ENTRY } from './addonCatalog';
 import { checkAddonFit } from './addonFitCheck';
 import { runExclusive } from './addonLock';
+import { getAddonRuns } from './addonRuns';
 import { bitwardenOffered, createBitwardenService, readBitwardenEnabled, type BitwardenService } from './bitwardenAddon';
 import { ensureBitwardenFolders } from './bitwardenFolders';
 import { removeStaleSignerVolume } from './signerVolume';
@@ -60,7 +62,12 @@ async function prepareSignerVolume(): Promise<void> {
   if (isLocalAssistantStackMode()) return;
   await removeStaleSignerVolume({
     runtimeKind: async () => (await getContainerRuntime()).kind,
-    composeText: async () => (await getStackFiles().readText('stack', BOUNDARY_ASSISTANT_BASE_COMPOSE_FILE)) ?? '',
+    composeTexts: async () => {
+      const files = getStackFiles();
+      const base = (await files.readText('stack', BOUNDARY_ASSISTANT_BASE_COMPOSE_FILE)) ?? '';
+      const included = await Promise.all(composeIncludePaths(base).map((relPath) => files.readText('stack', relPath)));
+      return [base, ...included.filter((text): text is string => text !== null)];
+    },
     cli: (args) => cliOnStack(args, { timeoutMs: SIGNER_VOLUME_TIMEOUT_MS }),
     log,
   });
@@ -128,6 +135,7 @@ export function createDefaultBitwardenInstallerDeps(): BitwardenInstallerDeps {
     checkFit: async () => (await checkAddonFit(BITWARDEN_ENTRY)).fit,
     isLocalStack: isLocalAssistantStackMode,
     exclusive: runExclusive,
+    runs: getAddonRuns(),
     log,
   };
 }

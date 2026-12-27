@@ -9,6 +9,8 @@ import type {
 import { persistDebugLog } from '../../../persistDebugLog';
 import { readStackEnv } from '../stackEnv';
 import type { StackEndpoints, StackFiles } from '../../stackHost/types';
+import { isOneOf } from '../../../../shared/utils/isOneOf';
+import { APP_NAME } from '../../../../shared/buildIdentity';
 
 /**
  * The stack's AI text detector add-on (CR 0030, stack v0.3.14 `docs/detector.md`), for the
@@ -45,8 +47,8 @@ const ERROR_CODES: readonly DetectorErrorCode[] = [
 ];
 
 const UNAVAILABLE = 'The detector add-on isn’t answering. Is the stack running?';
-const REFUSED_TOKEN = 'The detector add-on refused Boundary’s token.';
-const UNREADABLE = 'The detector add-on sent an answer Boundary couldn’t read.';
+const REFUSED_TOKEN = `The detector add-on refused ${APP_NAME}’s token.`;
+const UNREADABLE = `The detector add-on sent an answer ${APP_NAME} couldn’t read.`;
 
 interface Endpoint {
   baseUrl: string;
@@ -83,7 +85,7 @@ async function readDataLeaves(files: StackFiles): Promise<string | null> {
 }
 
 const isProvider = (value: unknown): value is DetectorProvider =>
-  typeof value === 'string' && (PROVIDERS as readonly string[]).includes(value);
+  isOneOf(PROVIDERS, value);
 
 const isUnit = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
@@ -153,7 +155,7 @@ function parseScore(body: unknown, textLength: number): DetectorScore | null {
 
 function parseError(body: unknown): { code: DetectorErrorCode; message: string; retryAfter?: number } | null {
   const error = (body as { error?: Record<string, unknown> } | null)?.error;
-  if (!error || !(ERROR_CODES as readonly unknown[]).includes(error.code)) return null;
+  if (!error || !isOneOf(ERROR_CODES, error.code)) return null;
   const message = typeof error.message === 'string' && error.message ? error.message : String(error.code);
   const retryAfter = typeof error.retryAfter === 'number' && error.retryAfter > 0 ? error.retryAfter : undefined;
   return { code: error.code as DetectorErrorCode, message, ...(retryAfter ? { retryAfter } : {}) };

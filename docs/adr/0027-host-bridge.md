@@ -72,12 +72,14 @@ What we know, from research and from local tests on 2026-10-07 (Docker Desktop 4
    - Why this route first: Chrome supports it, it needs no extension, the spike shows Hermes's own driver passes the static detectors on it, and the agent only ever holds the logins the user chose to put in that profile.
 
 5. **The relay filters CDP; it does not just forward it.**
-   - The first release blocks the methods that read or export credentials wholesale:
+   - It blocks the methods that read or export credentials wholesale:
      - `Network.getAllCookies`, `Network.getCookies`, `Network.setCookie(s)`;
      - `Storage.getCookies`, `Storage.setCookies`;
      - `DOMStorage.*`, `IndexedDB.*`, `CacheStorage.*`;
      - `Fetch.*` interception and `IO.read`.
      - It also refuses `Target.exposeDevToolsProtocol` (gives page script a CDP binding) and `Target.attachToBrowserTarget`.
+     - Every session must be flat, so each call reaches the relay on its own and passes these checks. `Target.attachToTarget`, and `Target.setAutoAttach` that turns auto-attach on, pass only with `flatten: true` (CDP's default is false), and `Target.sendMessageToTarget`, which drives a non-flat session with a call wrapped in a string, is refused. The stack's browser gateway applies the same rule from 0.3.24.
+     - It refuses the methods that make Chrome open a file by path: `DOM.setFileInputFiles`, `Page.handleFileChooser`, `Input.dispatchDragEvent`, `PWA.*` and `Extensions.*`. Chrome runs on the user's computer, so the agent could otherwise attach any file Chrome can read to a page and read it back with page script. The agent therefore can't upload files through this browser. Drags made of `Input.dispatchMouseEvent` calls still work. The stack's browser contract refuses the same methods.
      - It answers `Browser.close` itself and disconnects only that client, so a driver's "close" never quits the user's agent browser.
      - One exception to the `Fetch.*` block: Hermes answers page dialogs (alert, confirm) through a "dialog bridge". A page script requests `http://hermes-dialog-bridge.invalid/`, and Hermes intercepts that request. So `Fetch.enable` passes when every pattern is that fake host and auth interception is off, along with the calls that answer paused requests. Nothing else can be intercepted.
    - It logs every other method it sees, per client connection, to the debug log.

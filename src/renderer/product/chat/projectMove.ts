@@ -1,3 +1,4 @@
+import { appFirstModel } from '../../../shared/appFirstEntry';
 import { formatInferenceChipTitle } from '../../../shared/inferenceDisplay';
 import { abbreviateHome } from '../../../shared/utils/format';
 import { isStoredSlotId } from '../../../shared/inferenceSlots';
@@ -9,6 +10,7 @@ import type {
 import type { SessionInferenceOverride } from '../../../shared/types/inference';
 import type { InferenceChainSlot } from '../../../shared/types/inferenceChain';
 import type { InferenceProvidersStatus } from '../../../shared/types/onboarding';
+import { namedCloudProvider } from '../cloudInferenceCopy';
 
 // ADR 0024: conversations live in a project, and Move is the one way to change it.
 
@@ -62,7 +64,8 @@ export function effectiveInference(
   if (shared) return { slot: shared.slot === 'confidential' ? 'confidential' : 'peer', modelId: shared.modelId ?? '', source: 'app' };
   const appDefault = status?.appDefault ?? null;
   if (!appDefault) return null;
-  return { slot: appDefault, modelId: status?.slots[appDefault]?.modelId ?? '', source: 'app' };
+  const modelId = appFirstModel(status?.appDefaultModel, status?.slots[appDefault]?.modelId) ?? '';
+  return { slot: appDefault, modelId, source: 'app' };
 }
 
 /** Every stored slot but Local, and confidential pools, run in the cloud; Local runs on this Mac. */
@@ -77,6 +80,12 @@ function inferenceLabel(inference: EffectiveInference | null, poolTitle?: (model
   return inference.modelId
     ? formatInferenceChipTitle(inference.slot, inference.modelId)
     : formatInferenceChipTitle(inference.slot, '').replace(/ · $/, '');
+}
+
+/** Who receives the chat's history once its inference runs in the cloud. */
+function cloudReceiver(slot: InferenceChainSlot): string {
+  if (slot === 'confidential') return 'a confidential provider you added';
+  return namedCloudProvider(slot) ?? 'that provider';
 }
 
 export type MoveEffect =
@@ -129,9 +138,7 @@ export function moveEffects(input: {
   if (inferenceAfter && isCloud(inferenceAfter) && !isCloud(inferenceBefore)) {
     effects.push({
       kind: 'cloud',
-      text: `Inference moves to the cloud: ${after}. The next reply sends this chat’s history, and any files ${agentName} reads, to ${
-        inferenceAfter.slot === 'confidential' ? 'a confidential provider you added' : 'OpenRouter'
-      }.`,
+      text: `Inference moves to the cloud: ${after}. The next reply sends this chat’s history, and any files ${agentName} reads, to ${cloudReceiver(inferenceAfter.slot)}.`,
     });
   } else if (before !== after) {
     effects.push({ kind: 'inference', text: `Inference changes from ${before} to ${after}.` });
@@ -148,7 +155,7 @@ export function projectMarkText(
   agentName: string
 ): string {
   const name = (id: string | null, fallback?: string) =>
-    id ? (projects.find((p) => p.id === id)?.name ?? fallback ?? 'a removed project') : 'No project';
+    id ? (projects.find((p) => p.id === id)?.name ?? fallback ?? 'a removed project') : 'Home';
   const to = mark.toProjectId ? projects.find((p) => p.id === mark.toProjectId) : null;
   const path = to ? abbreviateHome(to.hostPath) : mark.toPath ? abbreviateHome(mark.toPath) : null;
   if (mark.kind === 'folder') {

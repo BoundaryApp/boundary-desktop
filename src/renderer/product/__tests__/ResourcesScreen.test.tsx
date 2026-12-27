@@ -10,7 +10,6 @@ import { setStackCapabilitiesForTests } from '../stackCapabilities';
 stubElectronAPI({
   resources: {
     getSnapshot: vi.fn(),
-    getComposeInventory: vi.fn(async () => ({ engineRunning: false, projects: [] })),
     subscribeComposeInventory: vi.fn(() => () => {}),
   },
 });
@@ -157,5 +156,44 @@ describe('ResourcesScreen polling', () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
     expect(window.electronAPI.resources.getSnapshot).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ResourcesScreen compose inventory', () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it('subscribes once on open, shows the pushed inventory, and unsubscribes on close', async () => {
+    vi.useFakeTimers();
+    vi.mocked(window.electronAPI.resources.getSnapshot).mockResolvedValue(fixture());
+    let pushInventory: (snapshot: ComposeInventorySnapshot) => void = () => {};
+    const unsubscribe = vi.fn();
+    const subscribe = vi.mocked(window.electronAPI.resources.subscribeComposeInventory);
+    subscribe.mockReset();
+    subscribe.mockImplementation((callback) => {
+      pushInventory = callback;
+      return unsubscribe;
+    });
+
+    const { unmount } = render(<ResourcesScreen />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    // The subscription is the screen's only inventory read: main pushes on subscribe.
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(Object.keys(window.electronAPI.resources)).not.toContain('getComposeInventory');
+
+    act(() => {
+      pushInventory({
+        engineRunning: true,
+        projects: [{ id: 'demo', name: 'demo-project', status: 'running', path: '/tmp/demo', services: [] }],
+      });
+    });
+    expect(screen.getByLabelText('Compose on this machine').textContent).toContain('demo-project');
+
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 });

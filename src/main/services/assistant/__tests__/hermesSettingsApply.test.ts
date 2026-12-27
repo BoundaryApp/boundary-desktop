@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import { planHermesProfileWrites } from '../hermesConfigApply';
 import { copyAgentMcpEnv, desiredHermesConfig } from '../hermesSettingsApply';
+import { parseHermesEnv } from '../stackEnv';
 
 vi.mock('../../../persistDebugLog', () => ({ persistDebugLog: vi.fn() }));
 
@@ -42,6 +43,20 @@ describe('agents after the list-store migration', () => {
     expect(env).not.toContain('TODOS_KEY=');
     expect(env).toContain('OTHER=x');
   });
+
+  it('copies a value as Hermes reads it, and writes it so Hermes reads it back unchanged', async () => {
+    const files = createFakeStackFiles({
+      'data:hermes/config.yaml': JSON.stringify(defaultConfig),
+      'data:hermes/.env': '\uFEFF# set by hermes\nTODOS_MAIN_KEY="k \\"q\\" \\\\ #1" # note\n',
+      'data:hermes/profiles/ana/config.yaml': JSON.stringify(agentConfig),
+      'data:hermes/profiles/ana/.env': 'OTHER=x\n',
+    });
+    expect(await copyAgentMcpEnv(files, ['ana'])).toEqual({ changed: true });
+    const env = files.files.get('data:hermes/profiles/ana/.env') ?? '';
+    expect(parseHermesEnv(env)).toEqual({ OTHER: 'x', TODOS_MAIN_KEY: 'k "q" \\ #1' });
+    // A second run finds nothing to change.
+    expect(await copyAgentMcpEnv(files, ['ana'])).toEqual({ changed: false });
+  });
 });
 
 // CR 0055: Hermes stages a skill write until the owner approves it on the card.
@@ -67,5 +82,50 @@ describe('the skill write gate', () => {
     const want = desired.find((p) => p.profile === 'ana')!;
     const writes = planHermesProfileWrites(want, { skills: { write_approval: true } });
     expect(writes.set.map(([k]) => k)).not.toContain('skills.write_approval');
+  });
+});
+
+// CR 0059 R1: calendars connected before Boundary wrote read_tools get it at the next apply.
+describe('read_tools on calendar entries a profile already has', () => {
+  const mac = { url: 'http://host.docker.internal:47001/calendar', trust: 'untrusted' };
+  const work = { url: 'http://caldav-mcp:8080/mcp', trust: 'untrusted' };
+  const defaultConfig = { mcp_servers: { 'calendar-mac': mac, 'calendar-work': work } };
+  const anaConfig = { mcp_servers: { 'calendar-work': work } };
+  const desired = (mcpReadTools: boolean) =>
+    desiredHermesConfig({
+      profiles: ['', 'ana', 'bo', 'browser'],
+      agents: ['ana', 'bo'],
+      limits: null,
+      defaultConfig,
+      agentConfigs: { ana: anaConfig, bo: {} },
+      bridge: null,
+      mcpReadTools,
+    });
+  const readToolKeys = (profiles: ReturnType<typeof desired>, profile: string) =>
+    (profiles.find((p) => p.profile === profile)!.entries ?? [])
+      .map(([key]) => key)
+      .filter((key) => key.endsWith('.read_tools'));
+
+  it('adds the list under each calendar entry each profile has, and nowhere else', () => {
+    const profiles = desired(true);
+    expect(readToolKeys(profiles, '')).toEqual([
+      'mcp_servers.calendar-mac.read_tools',
+      'mcp_servers.calendar-work.read_tools',
+    ]);
+    expect(readToolKeys(profiles, 'ana')).toEqual(['mcp_servers.calendar-work.read_tools']);
+    expect(readToolKeys(profiles, 'bo')).toEqual([]);
+    expect(readToolKeys(profiles, 'browser')).toEqual([]);
+  });
+
+  it('writes nothing on a stack without the overlay', () => {
+    const profiles = desired(false);
+    for (const profile of ['', 'ana', 'bo', 'browser']) expect(readToolKeys(profiles, profile)).toEqual([]);
+  });
+
+  it('writes nothing once the profile has the list', () => {
+    const want = desired(true).find((p) => p.profile === 'ana')!;
+    const [[key, list]] = want.entries!.filter(([k]) => k.endsWith('.read_tools'));
+    const stored = { mcp_servers: { 'calendar-work': { ...work, read_tools: list } } };
+    expect(planHermesProfileWrites(want, stored).entries.map(([k]) => k)).not.toContain(key);
   });
 });

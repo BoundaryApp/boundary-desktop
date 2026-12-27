@@ -20,8 +20,11 @@ export const SIGNER_VOLUME_NAME = `${BOUNDARY_ASSISTANT_PROJECT_NAME}_${VOLUME}`
 
 export interface SignerVolumeDeps {
   runtimeKind(): Promise<RuntimeKind>;
-  /** The stack's `docker-compose.yml`. */
-  composeText(): Promise<string>;
+  /**
+   * The stack's `docker-compose.yml`, then each file its `include:` list names: from v0.3.24 the
+   * bitwarden_signin volume is in `addons/bitwarden/compose.yml`.
+   */
+  composeTexts(): Promise<string[]>;
   /** The container CLI; rejects on a non-zero exit. */
   cli(args: string[]): Promise<string>;
   /** Metadata only. */
@@ -52,7 +55,7 @@ export async function removeStaleSignerVolume(deps: SignerVolumeDeps): Promise<S
 
 async function check(deps: SignerVolumeDeps): Promise<SignerVolumeResult> {
   if ((await deps.runtimeKind()) !== 'podman') return 'not_podman';
-  const wanted = podmanVolumeOverrides(await deps.composeText()).get(VOLUME);
+  const wanted = podmanVolumeOverrides(await deps.composeTexts()).get(VOLUME);
   if (!wanted) return 'no_override';
   let optionsJson: string;
   try {

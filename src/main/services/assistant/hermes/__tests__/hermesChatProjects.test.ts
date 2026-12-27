@@ -18,6 +18,7 @@ import {
   resetHermesAgentsStoreForTests,
   setSessionProjectIds,
   setStandingDmSessionId,
+  setAgentThreadId,
   listSessionProjectMarks,
 } from '../hermesAgentStore';
 import {
@@ -187,6 +188,15 @@ describe('chats belong to projects (ADR 0024)', () => {
       expect(listSessionProjectMarks('dm-ana')[0].kind).toBe('folder');
     });
 
+    it("never moves an agent's project thread, which works in its project (quiet start decision 9)", () => {
+      setAgentThreadId('ana', 'p-site', 'ana-site');
+      setSessionProjectIds({ 'ana-site': 'p-site', other: 'p-site' });
+      const result = moveConversationsToProject({ sessionIds: ['ana-site', 'other'], projectId: 'p-job' });
+      expect(result.moved.map((m) => m.sessionId)).toEqual(['other']);
+      expect(conversationProjectId('ana-site')).toBe('p-site');
+      expect(listSessionProjectMarks('ana-site')).toEqual([]);
+    });
+
     it('refuses while a turn runs, and moves nothing', () => {
       setSessionProjectIds({ busy: 'p-job' });
       setSessionProjectIds({ idle: 'p-job' });
@@ -252,6 +262,16 @@ describe('chats belong to projects (ADR 0024)', () => {
       moveConversationsToProject({ sessionIds: ['s3'], projectId: 'p-site' });
       await applyConversationFolder('s3');
       expect(setSessionCwd).toHaveBeenLastCalledWith('s3', '/opt/projects/site');
+    });
+
+    it("runs an agent's project thread in the project's folder, and its Home thread in its own", async () => {
+      setStandingDmSessionId('ana', 'ana-home');
+      setAgentThreadId('ana', 'p-site', 'ana-site');
+      setSessionProjectIds({ 'ana-home': 'p-job', 'ana-site': 'p-site' });
+      await applyConversationFolder('ana-site');
+      await applyConversationFolder('ana-home');
+      expect(setSessionCwd).toHaveBeenCalledWith('ana-site', '/opt/projects/site');
+      expect(setSessionCwd).toHaveBeenCalledWith('ana-home', '/opt/projects/job');
     });
 
     it('finds the project under an id the renderer still holds', async () => {

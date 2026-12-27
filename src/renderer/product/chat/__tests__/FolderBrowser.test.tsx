@@ -8,6 +8,7 @@ import type {
 } from '../../../../shared/types/hermesProjectTypes';
 import { FolderBrowser, FOLDER_ROWS_SHOWN } from '../FolderBrowser';
 import { changedLabel } from '../ProjectFileRow';
+import { FILE_MANAGER } from '../../thisHost';
 
 const listFolder = vi.fn();
 const openFile = vi.fn();
@@ -112,7 +113,7 @@ describe('FolderBrowser (ADR 0078 §4)', () => {
       relPath: 'interviews/interview-002.md',
       reveal: false,
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Show interview-002.md in Finder' }));
+    fireEvent.click(screen.getByRole('button', { name: `Show interview-002.md in ${FILE_MANAGER}` }));
     expect(openFile).toHaveBeenLastCalledWith(
       expect.objectContaining({ relPath: 'interviews/interview-002.md', reveal: true })
     );

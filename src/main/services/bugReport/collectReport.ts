@@ -1,5 +1,7 @@
 import type { ReportContext, ReportEnvironment, ReportError, ReportRedaction } from '../../../shared/bugReport';
 import { redactReportText, type ReportIdentity } from './redactReport';
+import { recordOf } from '../../../shared/utils/isRecord';
+import { filledText } from '../../../shared/utils/coerce';
 
 /** Recent errors go back this far (spec: Report contents). */
 const REPORT_ERROR_WINDOW_MS = 10 * 60_000;
@@ -25,9 +27,6 @@ export function normaliseFrame(frame: string): string {
   });
 }
 
-const str = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.trim() ? value : undefined;
-
 /**
  * The fields a report may carry from one debug-log line, or null when the line isn't an error.
  * Only time, area, message, error name and stack frames are read; everything else in `data`
@@ -40,14 +39,14 @@ export function errorFromLogLine(line: string): ReportError | null {
   } catch {
     return null;
   }
-  const time = str(record.ts);
-  const area = str(record.area);
-  const message = str(record.message);
+  const time = filledText(record.ts);
+  const area = filledText(record.area);
+  const message = filledText(record.message);
   if (!time || !area || !message || area === 'session') return null;
-  const data = (record.data && typeof record.data === 'object' ? record.data : {}) as Record<string, unknown>;
-  const name = str(data.name) ?? str(data.errorName);
-  const stack = str(data.stack);
-  const errorMessage = str(data.message);
+  const data = recordOf(record.data);
+  const name = filledText(data.name) ?? filledText(data.errorName);
+  const stack = filledText(data.stack);
+  const errorMessage = filledText(data.message);
   if (!name && !stack && !ERROR_WORDS.test(message)) return null;
   const frames = (stack ?? '')
     .split('\n')

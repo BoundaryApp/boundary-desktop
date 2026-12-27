@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { CircleChannel } from '@boundary/circles/shared';
+import { MAX_CHANNEL_NAME, type CircleChannel } from '@boundary/circles/shared';
 import { Field } from '../../../components/ui/field';
 import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
 import { CircleFormSheet } from './CircleFormSheet';
@@ -94,7 +94,7 @@ export const ChannelSheets: React.FC<{
         <Input
           id="circle-channel-name-input"
           value={name}
-          maxLength={80}
+          maxLength={MAX_CHANNEL_NAME}
           autoFocus
           placeholder="Channel name"
           onChange={(event) => setName(event.target.value)}

@@ -12,6 +12,7 @@ import {
 } from '../../../shared/bitwardenSlug';
 import { isAddonScriptFailure, type BitwardenConnectInput, type BitwardenServer, type BitwardenUnlock } from '../../../shared/types/addons';
 import { hostOf } from '../../../shared/utils/endpointUrl';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { UNLOCK_LABEL, connectErrorText } from './useBitwarden';
 import { ChoiceGroup } from '../../components/ui/choice-group';
 import { ChoiceRow } from '../../components/ui/choice-row';
@@ -115,7 +116,7 @@ const ConnectForm: React.FC<{
     await sheet.run(async () => {
       const reply = await window.electronAPI.addons.bitwarden.connect(input);
       if (!reply.success) {
-        setFailure({ body: reply.error ?? 'Boundary’s add-on service didn’t answer.' });
+        setFailure({ body: reply.error ?? `${APP_NAME}’s add-on service didn’t answer.` });
         return;
       }
       if (isAddonScriptFailure(reply.result)) {
@@ -158,7 +159,7 @@ const ConnectForm: React.FC<{
         </p>
       ) : null}
       <p className="wb-sheet-lede">
-        Boundary sends the API key to the agent stack, which signs in and keeps it there. Boundary keeps none of what you type
+        {APP_NAME} sends the API key to the agent stack, which signs in and keeps it there. {APP_NAME} keeps none of what you type
         here.
       </p>
 

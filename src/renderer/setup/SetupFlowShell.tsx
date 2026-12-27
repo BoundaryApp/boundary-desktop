@@ -6,6 +6,7 @@ import { DebugLogCopy } from '../components/settings/DebugLogCopy';
 import { Callout } from '../components/ui/alert';
 import { Button } from '../components/ui/button';
 import { APP_NAME } from '../../shared/buildIdentity';
+import { THIS_HOST } from '../product/thisHost';
 
 export const SetupFlowShell: React.FC = () => {
   const {
@@ -24,7 +25,7 @@ export const SetupFlowShell: React.FC = () => {
     return (
       <SetupShell
         step="capability"
-        title="Couldn’t check this Mac"
+        title={`Couldn’t check ${THIS_HOST}`}
         description={`${APP_NAME} could not finish checking memory, disk, and the container runtime.`}
         actions={
           <Button type="button" onClick={() => void loadCapability()}>

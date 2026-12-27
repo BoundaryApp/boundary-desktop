@@ -9,7 +9,7 @@ import {
   approvalKicker,
   approvalWhy,
 } from './approvalCopy';
-import { calendarApprovalCopy, calendarSlugFromServer } from './calendarApprovalCopy';
+import { calendarAlwaysDescription, calendarApprovalCopy, calendarSlugFromServer } from './calendarApprovalCopy';
 import { InterruptCard, InterruptConfirm } from '../../components/ui/interrupt-card';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui/menu';
 
@@ -64,12 +64,14 @@ export const ApprovalInterrupt: React.FC<ApprovalInterruptProps> = ({
   const runRef = useRef<HTMLButtonElement | null>(null);
 
   const accountName = useCalendarAccountName(approval.mcp?.server);
-  // Calendar writes get their own layout and only the two choices the gateway offers them.
+  // Calendar calls get their own layout. A write offers only once and deny; a read, which Hermes
+  // v1.0.0 asks about too, keeps Allow this session and Always allow so the asks can stop.
   const calendar = useMemo(() => calendarApprovalCopy(approval.mcp, accountName), [approval.mcp, accountName]);
   const canOnce = approval.choices.includes('once');
   const canDeny = approval.choices.includes('deny');
-  const canSession = !calendar && approval.choices.includes('session');
-  const canAlways = !calendar && approval.choices.includes('always');
+  const moreChoices = !calendar || calendar.read;
+  const canSession = moreChoices && approval.choices.includes('session');
+  const canAlways = moreChoices && approval.choices.includes('always');
   const hasMore = canSession || canAlways;
   const command = approval.command?.trim() || '';
   const kicker = approvalKicker(approval);
@@ -118,14 +120,14 @@ export const ApprovalInterrupt: React.FC<ApprovalInterruptProps> = ({
           confirmAlways ? (
             <InterruptConfirm
               titleId="wb-approve-always"
-              title="Always allow this command?"
+              title={calendar ? `Always allow: ${calendar.kicker}?` : 'Always allow this command?'}
               busy={busy}
               onCancel={() => setConfirmAlways(false)}
               onConfirm={() => respond('always')}
               confirmLabel="Always allow"
             >
-              <p>{approvalAlwaysDescription()}</p>
-              {command ? <pre className="cmd mono">{command}</pre> : null}
+              <p>{calendar ? calendarAlwaysDescription() : approvalAlwaysDescription()}</p>
+              {command && !calendar ? <pre className="cmd mono">{command}</pre> : null}
             </InterruptConfirm>
           ) : null
         }

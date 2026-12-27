@@ -1,6 +1,6 @@
 import type { HermesRunningTurn } from '../../../shared/types/hermesChat';
 import { identitySameChat, type SameChat } from './chatIdentity';
-import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
+import { createIpcStore, followMain, useIpcStore } from '../../lib/ipcStore';
 
 // Turns running on Hermes, from main (hermesRunningTurns). One subscription for the whole
 // renderer; every list, row and thread reads it, so a turn left running when its chat
@@ -14,17 +14,16 @@ const owned = new Set<string>();
 
 const store = createIpcStore<HermesRunningTurn[]>({
   initial: EMPTY,
-  start: () => {
-    window.electronAPI.hermesChat.onRunningTurns(set);
-    void window.electronAPI.hermesChat
-      .listRunningTurns()
-      .then(set)
-      .catch((): void => undefined);
-  },
+  start: (self) =>
+    followMain(self, {
+      read: async () => orEmpty(await window.electronAPI.hermesChat.listRunningTurns()),
+      onChange: (apply) => window.electronAPI.hermesChat.onRunningTurns((next) => apply(orEmpty(next))),
+    }),
 });
 
-function set(next: HermesRunningTurn[]): void {
-  store.set(next.length > 0 ? next : EMPTY);
+/** One shared array while nothing runs, so readers don't re-render for a new empty one. */
+function orEmpty(next: HermesRunningTurn[]): HermesRunningTurn[] {
+  return next.length > 0 ? next : EMPTY;
 }
 
 export function useRunningTurns(): HermesRunningTurn[] {
@@ -55,5 +54,5 @@ export function isOwnedRunningTurn(requestId: string): boolean {
 
 /** @internal Vitest only. */
 export function setRunningTurnsForTests(next: HermesRunningTurn[]): void {
-  store.setForTests(next.length > 0 ? next : EMPTY);
+  store.setForTests(orEmpty(next));
 }

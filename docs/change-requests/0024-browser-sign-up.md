@@ -1,7 +1,7 @@
 # 0024 · Browser sign-up: create a login with a generated password, capture a key from a page, a sign-up skill
 
 **Serves:** agent-driven account sign-up. No Boundary spec yet; the first flow is creating an account with an inference provider (for example Prem's dashboard) and then an API key in it.
-**Status:** R1–R3 built (unreleased, planned for 0.3.12) · R2 delivers to the viewer through `vault.take`, not `secret.deliver`
+**Status:** R1–R3 released in v0.3.12 · R2 delivers to the viewer through `vault.take`, not `secret.deliver`
 
 ## Background
 

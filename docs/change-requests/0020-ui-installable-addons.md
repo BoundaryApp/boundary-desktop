@@ -1,7 +1,7 @@
 # 0020 · Add-ons Boundary can install from its UI
 
 **Serves:** [add-ons UX study](../addons-ux-study/README.md)
-**Status:** R1 manifests shipped for gptr, actual and bitwarden (v0.3.12); Twenty's is on stack main for 0.3.13, n8n's shipped in 0.3.13 · `addon.sh` reply items 1–8 accepted; `--json`, `hooks.init`, `connect`/`disconnect`, reload without a recreate, `remove --delete-data` and fit-check figures are on stack main for 0.3.13 (unreleased) · R2, R5 (healthchecks), R8 shipped in 0.3.10 · R4 verified live on Hermes v0.22.7 · R11 shipped in 0.3.11 · R5 capabilities, R7 later · R9 declined · R10 shipped in 0.3.13 (n8n and LightRAG manifests); Boundary uses it
+**Status:** R1 manifests shipped for gptr, actual and bitwarden (v0.3.12); Twenty's and n8n's shipped in 0.3.13 · `addon.sh` reply items 1–8 accepted; `--json`, `hooks.init`, `connect`/`disconnect`, reload without a recreate, `remove --delete-data` and fit-check figures shipped in 0.3.13 · R2, R5 (healthchecks), R8 shipped in 0.3.10 · R4 verified live on Hermes v0.22.7 · R11 shipped in 0.3.11 · R5 capabilities, R7 later · R9 declined · R10 shipped in 0.3.13 (n8n and LightRAG manifests); Boundary uses it
 
 ## Background
 

@@ -53,7 +53,8 @@ export function shortcutLabel(accelerator: string): string {
 
 /**
  * **Shortcut from any app** (ADR 0058 §11): none until the user records one. Main refuses ⌘J,
- * a key with no modifier, and one another app holds, and the reason shows here.
+ * a key without ⌘, ⌃ or ⌥, and one it can't register. The reason shows here, and the shortcut set
+ * before stays.
  */
 export const PanelShortcutField: React.FC<{ shortcut: string | null }> = ({ shortcut }) => {
   const [saved, setSaved] = useState(shortcut);
@@ -64,11 +65,13 @@ export const PanelShortcutField: React.FC<{ shortcut: string | null }> = ({ shor
   const save = async (accelerator: string | null) => {
     setError(null);
     const result = await window.electronAPI.desktopAgent.setShortcut(accelerator);
-    // Main keeps no shortcut when the new one is refused.
-    const stored = result.success ? accelerator : null;
-    setSaved(stored);
-    noteDesktopAgentShortcut(stored);
-    if (!result.success) setError(result.error ?? 'That shortcut can’t be used.');
+    // Main keeps the shortcut set before when the new one is refused.
+    if (!result.success) {
+      setError(result.error ?? 'That shortcut can’t be used.');
+      return;
+    }
+    setSaved(accelerator);
+    noteDesktopAgentShortcut(accelerator);
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { Input } from '../../components/ui/input';
+import { THIS_HOST } from '../thisHost';
 
 interface EmptyProjectSheetProps {
   open: boolean;
@@ -50,8 +51,8 @@ export const EmptyProjectSheet: React.FC<EmptyProjectSheetProps> = ({
       }
     >
       <p className="wb-sheet-lede">
-        {APP_NAME} keeps its files in its own data folder. You can attach folders from this Mac
-        later in the Project tab.
+        {APP_NAME} keeps its files in its own data folder. You can add folders from {THIS_HOST} later,
+        under Folders in the sidebar.
       </p>
       <label className="wb-field">
         <span>Name</span>

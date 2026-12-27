@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react';
 import type { AssistantStackLifecycleSnapshot } from '../../shared/types/assistantStack';
-import { createLifecycleSnapshot } from '../../shared/assistantStackLifecycle';
 import { ServiceProgressCards } from './ServiceProgressCards';
 import { StartupDetails, ToolRing } from './startup/StartupScreen';
 import { startupTools, toolState, type StartupToolState } from './startup/startupModel';
@@ -41,10 +40,7 @@ export const AssistantStackQuitOverlay: React.FC<AssistantStackQuitOverlayProps>
     return null;
   }
 
-  const services =
-    lifecycle.services?.length > 0
-      ? lifecycle.services
-      : createLifecycleSnapshot('stopping').services;
+  const { services } = lifecycle;
   const tools = startupTools(services);
   const states = tools.map((tool) => STOP_TILE[toolState(tool, services)]);
   const mean =

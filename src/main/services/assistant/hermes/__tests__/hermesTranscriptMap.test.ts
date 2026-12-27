@@ -1,8 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('../hermesDashboardAuth', () => ({ mintDashboardWsTicket: vi.fn() }));
-
-import { mapTranscriptMessages } from '../hermesGatewaySession';
+import { describe, expect, it } from 'vitest';
+import { mapTranscriptMessages } from '../hermesTranscriptMap';
 
 describe('mapTranscriptMessages', () => {
   it('puts what a turn sent outside on its last reply, as kinds, counts and hosts', () => {

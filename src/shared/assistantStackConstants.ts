@@ -46,8 +46,8 @@ const SOVEREIGN_AGENT_STACK_REPO = 'kaxline/sovereign-agent-stack';
  * so a moved tag can't change what installs get. Read the stack's CHANGELOG.md before
  * bumping; a minor version can add services, required keys, host requirements or mounts.
  */
-export const SOVEREIGN_AGENT_STACK_VERSION = 'v0.3.21';
-export const SOVEREIGN_AGENT_STACK_REF = '3690a8a845230cbd64d184af0a9842663f7fec8e';
+export const SOVEREIGN_AGENT_STACK_VERSION = 'v0.3.25';
+export const SOVEREIGN_AGENT_STACK_REF = 'ff3c98a0e67e3929d814884a578ee11f4e1d0a5c';
 
 /**
  * SHA-256 of the GitHub zip for SOVEREIGN_AGENT_STACK_REF; a download that doesn't match is
@@ -55,7 +55,7 @@ export const SOVEREIGN_AGENT_STACK_REF = '3690a8a845230cbd64d184af0a9842663f7fec
  *   curl -sL https://github.com/kaxline/sovereign-agent-stack/archive/<ref>.zip | shasum -a 256
  */
 export const SOVEREIGN_AGENT_STACK_ARCHIVE_SHA256 =
-  '08498472e28d83ab121d4585048736261544043d663949548cf3577e0dceb79a';
+  '08b1331b6e1271dd790a96e796228f4c3c263ec020b48819055ed6734d1b4cf2';
 
 /**
  * SHA-256 of the release tarball for SOVEREIGN_AGENT_STACK_VERSION
@@ -63,7 +63,7 @@ export const SOVEREIGN_AGENT_STACK_ARCHIVE_SHA256 =
  * over SSH installs from. Bump it with the version, from the release's `.sha256` asset.
  */
 export const SOVEREIGN_AGENT_STACK_RELEASE_SHA256 =
-  '674cb946f07da5e33d5e8b0a765427bf818b9ecc4d9dbc2828dccad0a68ee363';
+  'f790217d4687f529883b80dc9a763e9e74f4c8d42cfad37ef31e7a5861379960';
 
 /**
  * Second-copy settings from the stack's docs/extending.md, passed in the compose
@@ -273,7 +273,7 @@ export const BOUNDARY_CONTAINERS = [
     id: 'boundary-postgres-db',
     composeService: 'postgres-db',
     title: 'Shared database',
-    // n8n's postgres is postgres:16, so match the shared database's major version only.
+    // Twenty's twenty-db runs postgres:16, so match the shared database's major version only.
     pullHints: ['postgres:18'],
     localImageHints: ['postgres:18'],
     startMilestone: 'apiBootstrapDone',
@@ -330,6 +330,11 @@ export const ASSISTANT_STACK_UP_TIMEOUT_MS = 600_000;
 /** `up --build` on a first install or pin change also pulls and builds every image. */
 export const ASSISTANT_STACK_BUILD_UP_TIMEOUT_MS = 1_800_000;
 export const ASSISTANT_STACK_HEALTH_TIMEOUT_MS = 300_000;
+/**
+ * How long a new hermes container may take to serve: the window its healthcheck gives it, a 180 s
+ * start period (the stack's docker-compose.yml) and then 36 tries 5 s apart (docker-compose.boundary.yml).
+ */
+export const ASSISTANT_STACK_HERMES_BOOT_TIMEOUT_MS = 360_000;
 export const ASSISTANT_STACK_HEALTH_INTERVAL_MS = 2_000;
 /** How long dev:local-stack waits for a `make up` that is still starting (bootstraps are slow). */
 export const LIVE_LOCAL_STACK_START_TIMEOUT_MS = 900_000;

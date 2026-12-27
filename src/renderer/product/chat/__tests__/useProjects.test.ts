@@ -7,6 +7,9 @@ const listProjects = vi.fn();
 const selectProject = vi.fn();
 const createHost = vi.fn();
 const setProjectFolder = vi.fn();
+const createRunning = vi.fn();
+const createGiveUp = vi.fn();
+const createDismiss = vi.fn();
 let sendProgress: (event: ProjectCreateProgressEvent) => void = () => undefined;
 
 stubElectronAPI({
@@ -18,6 +21,9 @@ stubElectronAPI({
       hostPath: '/Users/ada/Code/site',
     })),
     createHost: (...args: unknown[]): unknown => createHost(...args),
+    createRunning: (...args: unknown[]): unknown => createRunning(...args),
+    createGiveUp: (...args: unknown[]): unknown => createGiveUp(...args),
+    createDismiss: (...args: unknown[]): unknown => createDismiss(...args),
     onCreateProgress: (callback: (event: ProjectCreateProgressEvent) => void): (() => void) => {
       sendProgress = callback;
       return () => undefined;
@@ -55,7 +61,7 @@ function renderProjects() {
         ids: { activeThreadId, sameChat: (a, b) => Boolean(a && a === b) },
         lists,
         activeAgent: null,
-        showCenter: vi.fn(),
+        onCreated: vi.fn(),
       }),
     { initialProps: { activeThreadId: 't-site' as string | null } }
   );
@@ -66,6 +72,7 @@ describe('useProjects', () => {
     vi.clearAllMocks();
     listProjects.mockResolvedValue({ success: true, activeId: 'p1', projects: [] });
     selectProject.mockResolvedValue({ success: true });
+    createRunning.mockResolvedValue({ success: true, running: null });
   });
 
   it('follows the open chat without selecting in main, and catches main up for an empty composer', async () => {
@@ -93,6 +100,22 @@ describe('creating a project from a folder', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     listProjects.mockResolvedValue({ success: true, activeId: null, projects: [] });
+    createRunning.mockResolvedValue({ success: true, running: null });
+    createDismiss.mockResolvedValue({ success: true });
+    createGiveUp.mockResolvedValue({ success: true });
+  });
+
+  it('gives up a create that is not a resumed one when it waits for the stack', async () => {
+    createHost.mockImplementation(() => new Promise(() => undefined));
+    const { result } = await openSheet();
+    act(() => result.current.newProject.create({ name: 'site', coding: false }));
+    const { runId } = createHost.mock.calls[0][0] as { runId: string };
+    act(() =>
+      sendProgress({ runId, steps: [{ id: 'mount', status: 'waiting' }], waiting: 'stack' })
+    );
+    expect(result.current.newProject.waiting).toBe(true);
+    act(() => result.current.newProject.giveUp());
+    expect(createGiveUp).toHaveBeenCalledWith({ runId });
   });
 
   async function openSheet() {
@@ -170,6 +193,36 @@ describe('creating a project from a folder', () => {
     expect(result.current.newProject.folder).not.toBeNull();
   });
 
+  it('closes the sheet when the create was given up', async () => {
+    createHost.mockResolvedValueOnce({
+      success: false,
+      error: 'Gave up on creating the project.',
+      gaveUp: true,
+    });
+    const { result } = await openSheet();
+
+    await act(async () => result.current.newProject.create({ name: 'site', coding: false }));
+    expect(result.current.newProject.folder).toBeNull();
+    expect(result.current.newProject.steps).toBeNull();
+    expect(result.current.newProject.error).toBeNull();
+  });
+
+  it('does not reopen the sheet when the chat screen remounts after a create', async () => {
+    createHost.mockResolvedValueOnce(created);
+    const first = await openSheet();
+    await act(async () => first.result.current.newProject.create({ name: 'site', coding: false }));
+    expect(first.result.current.newProject.folder).toBeNull();
+    first.unmount();
+
+    // Main forgot the create once its caller had the outcome.
+    const second = renderProjects();
+    await waitFor(() => expect(createRunning).toHaveBeenCalledTimes(2));
+    await act(async () => undefined);
+    expect(second.result.current.newProject.folder).toBeNull();
+    expect(second.result.current.newProject.steps).toBeNull();
+    expect(createDismiss).not.toHaveBeenCalled();
+  });
+
   it('opens the project but keeps the sheet when the coding check fails', async () => {
     createHost.mockResolvedValueOnce({ ...created, codingError: 'The coding agent can’t open it.' });
     const { result } = await openSheet();
@@ -183,5 +236,114 @@ describe('creating a project from a folder', () => {
     expect(result.current.newProject.folder).toBeNull();
     expect(result.current.newProject.codingError).toBeNull();
     expect(result.current.newProject.steps).toBeNull();
+  });
+});
+
+describe('a create that resumed after a relaunch', () => {
+  const running = {
+    runId: 'run-1',
+    name: 'Site',
+    hostPath: '/Users/ada/Code/site',
+    coding: true,
+    event: {
+      runId: 'run-1',
+      steps: [
+        { id: 'queue' as const, status: 'waiting' as const },
+        { id: 'mount' as const, status: 'pending' as const },
+      ],
+      waiting: 'stack' as const,
+    },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    listProjects.mockResolvedValue({ success: true, activeId: null, projects: [] });
+    createRunning.mockResolvedValue({ success: true, running });
+    createDismiss.mockResolvedValue({ success: true });
+    createGiveUp.mockResolvedValue({ success: true });
+  });
+
+  async function adopted() {
+    const hook = renderProjects();
+    await waitFor(() => expect(hook.result.current.newProject.folder?.hostPath).toBe(running.hostPath));
+    return hook;
+  }
+
+  it('reopens the sheet on the run, waiting for the stack, and gives up through main', async () => {
+    const { result } = await adopted();
+    expect(result.current.newProject.resumed).toEqual({ name: 'Site', coding: true });
+    expect(result.current.newProject.waiting).toBe(true);
+    expect(result.current.newProject.busy).toBe(true);
+    expect(result.current.newProject.steps?.[0]).toEqual({ id: 'queue', status: 'waiting' });
+
+    // Closing a running create does nothing.
+    act(() => result.current.newProject.cancel());
+    expect(result.current.newProject.folder).not.toBeNull();
+
+    act(() => result.current.newProject.giveUp());
+    expect(createGiveUp).toHaveBeenCalledWith({ runId: 'run-1' });
+  });
+
+  it('opens the project and closes the sheet when the run ends', async () => {
+    listProjects.mockResolvedValue({ success: true, activeId: 'p-site', projects: [{ id: 'p-site' }] });
+    const { result } = await adopted();
+    act(() =>
+      sendProgress({
+        runId: 'run-1',
+        steps: [{ id: 'open', status: 'done' }],
+        ended: { success: true, projectId: 'p-site' },
+      })
+    );
+    await waitFor(() => expect(result.current.newProject.folder).toBeNull());
+    expect(result.current.activeProjectId).toBe('p-site');
+    expect(createDismiss).toHaveBeenCalledWith({ runId: 'run-1' });
+  });
+
+  it('shows a failure with the folder kept for Try again, which sends a new create', async () => {
+    createHost.mockResolvedValueOnce({ success: false, error: 'again' });
+    const { result } = await adopted();
+    act(() =>
+      sendProgress({
+        runId: 'run-1',
+        steps: [{ id: 'mount', status: 'error' }],
+        ended: { success: false, error: 'Docker refused the folder.' },
+      })
+    );
+    await waitFor(() => expect(result.current.newProject.error).toBe('Docker refused the folder.'));
+    expect(result.current.newProject.busy).toBe(false);
+    expect(result.current.newProject.folder?.hostPath).toBe(running.hostPath);
+
+    await act(async () => result.current.newProject.create({ name: 'Site', coding: true }));
+    expect(createHost).toHaveBeenCalledWith(
+      expect.objectContaining({ hostPath: running.hostPath, name: 'Site', coding: true })
+    );
+    expect(createDismiss).toHaveBeenCalledWith({ runId: 'run-1' });
+  });
+
+  it('closes the sheet when the run was given up', async () => {
+    const { result } = await adopted();
+    act(() =>
+      sendProgress({
+        runId: 'run-1',
+        steps: [{ id: 'queue', status: 'pending' }],
+        ended: { success: false, error: 'Gave up on creating the project.', gaveUp: true },
+      })
+    );
+    await waitFor(() => expect(result.current.newProject.folder).toBeNull());
+    expect(result.current.newProject.steps).toBeNull();
+    expect(result.current.newProject.error).toBeNull();
+    expect(result.current.newProject.resumed).toBeNull();
+    expect(createDismiss).toHaveBeenCalledWith({ runId: 'run-1' });
+  });
+
+  it('dismisses an ended run when its sheet is closed', async () => {
+    const { result } = await adopted();
+    act(() =>
+      sendProgress({ runId: 'run-1', steps: [{ id: 'mount', status: 'error' }], ended: { success: false, error: 'No.' } })
+    );
+    await waitFor(() => expect(result.current.newProject.error).toBe('No.'));
+    act(() => result.current.newProject.cancel());
+    expect(createDismiss).toHaveBeenCalledWith({ runId: 'run-1' });
+    expect(result.current.newProject.folder).toBeNull();
   });
 });

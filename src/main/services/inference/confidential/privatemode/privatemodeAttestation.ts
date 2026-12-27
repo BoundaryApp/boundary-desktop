@@ -6,19 +6,24 @@
  * (`updateSecret`), and hands the secret back (`exportSecret`). Chats are then sealed to that
  * secret (oae.ts), so they open only inside the deployment the coordinator vouches for.
  *
- * The manifest isn't signed, so Boundary's catalog pins it: the SHA-256 of the exact bytes fetched
- * must be one the catalog lists (`manifestSha256`), or the check fails as `manifest-unpinned`
- * before the client runs. Those same bytes are what the client attests against. The client takes
- * no abort signal: an abort returns at once and the client is closed when its work settles.
+ * The manifest isn't signed, so Boundary's catalog pins it. When the SHA-256 of the exact bytes
+ * fetched is one the catalog lists (`manifestSha256`), the check reports level A. Otherwise, when
+ * the hash of the manifest's hardware settings (`hardwareSha256Of`) is one the catalog lists
+ * (`hardwareSha256`), the check reports level B: a release Boundary hasn't reviewed, on hardware
+ * settings it has. Otherwise it fails as `manifest-unpinned` before the client runs. Those same
+ * bytes are what the client attests against. The client takes no abort signal: an abort returns at
+ * once and the client is closed when its work settles.
  */
 import { createHash } from 'node:crypto';
 import type { AdapterFailure } from '../adapter';
+import type { TrustLevel } from '../../../../../shared/types/confidential';
 import { discard, parseJson, readBoundedBytes, settleOrAbort } from '../adapterKit';
 import { isRecord } from '../../../../../shared/utils/isRecord';
 import { errorText } from '../../../../../shared/utils/errorText';
 
 export const API_BASE_URL = 'https://api.privatemode.ai';
-const MANIFEST_URL = 'https://cdn.confidential.cloud/privatemode/v2/manifest.json';
+/** The manifest Privatemode's deployment runs now. */
+export const MANIFEST_URL = 'https://cdn.confidential.cloud/privatemode/v2/manifest.json';
 const MANIFEST_LIMIT = 1024 * 1024;
 const SECRET_BYTES = 32;
 
@@ -52,8 +57,63 @@ export interface PrivatemodeSecret {
  * manifest's digest can be logged and compared with Privatemode's release.
  */
 export type PrivatemodeAttestation =
-  | { ok: true; secret: PrivatemodeSecret; version: string; manifestSha256: string }
+  | { ok: true; secret: PrivatemodeSecret; version: string; manifestSha256: string; level: Extract<TrustLevel, 'A' | 'B'> }
   | { ok: false; failure: AdapterFailure; manifestSha256?: string };
+
+/** `ReferenceValues` fields that measure the code, so change with every release. */
+const MEASUREMENT_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  snp: ['TrustedMeasurement'],
+  tdx: ['MrTd', 'Rtmrs'],
+};
+
+/** JSON with object keys sorted at every depth, no whitespace and array order kept. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (isRecord(value)) {
+    const keys = Object.keys(value).sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * True when two keys of one object, at any depth, differ only in case. Privatemode's client is
+ * Go, whose JSON decoder matches field names without regard to case, so it could read a different
+ * key than the one hashed here.
+ */
+function hasCaseTwins(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasCaseTwins);
+  if (!isRecord(value)) return false;
+  const keys = Object.keys(value);
+  if (new Set(keys.map((key) => key.toLowerCase())).size !== keys.length) return true;
+  return keys.some((key) => hasCaseTwins(value[key]));
+}
+
+/**
+ * The manifest's hardware settings: its `ReferenceValues` with the measurement fields removed
+ * (`snp[].TrustedMeasurement`, `tdx[].MrTd`, `tdx[].Rtmrs`). Every other key is kept, including
+ * ones Boundary doesn't know. Null when `ReferenceValues` isn't an object, one of its platform values
+ * isn't a list of objects, or the manifest has two keys that differ only in case.
+ */
+export function hardwareSettingsOf(manifest: unknown): Record<string, unknown> | null {
+  if (!isRecord(manifest) || !isRecord(manifest.ReferenceValues) || hasCaseTwins(manifest)) return null;
+  const hardware: Record<string, unknown> = {};
+  for (const [platform, entries] of Object.entries(manifest.ReferenceValues)) {
+    if (!Array.isArray(entries) || !entries.every(isRecord)) return null;
+    const removed = MEASUREMENT_FIELDS[platform] ?? [];
+    hardware[platform] = entries.map((entry: Record<string, unknown>) => Object.fromEntries(Object.entries(entry).filter(([key]) => !removed.includes(key))));
+  }
+  return hardware;
+}
+
+/**
+ * The lowercase hex SHA-256 of `hardwareSettingsOf` as canonical JSON, so a new hardware field
+ * changes the hash. Null when the settings can't be read.
+ */
+export function hardwareSha256Of(manifest: unknown): string | null {
+  const hardware = hardwareSettingsOf(manifest);
+  return hardware && createHash('sha256').update(canonicalJson(hardware)).digest('hex');
+}
 
 /**
  * A client error as a failure. The client reports only Go error text, so the fixed parts of it
@@ -64,7 +124,7 @@ export type PrivatemodeAttestation =
  */
 export function classifyClientError(message: string, manifestMismatch: string): AdapterFailure {
   if (manifestMismatch !== '' && message.includes(manifestMismatch)) return { kind: 'attestation-failed', detail: 'manifest-mismatch' };
-  // `Unauthorized (status code: 401)` or `unexpected status code[:] 401`; the 1.64.0 and 1.66.0 clients have
+  // `Unauthorized (status code: 401)` or `unexpected status code[:] 401`; the 1.64.0, 1.66.0 and 1.69.0 clients have
   // the `status code: %d` and `unexpected status code %d` formats, not one confirmed full text.
   if (/status code:? 401\b/.test(message)) return { kind: 'bad-key' };
   const status = /unexpected status code:? (\d{3})/.exec(message);
@@ -97,14 +157,17 @@ function messageOf(err: unknown): string {
  * Fetches the manifest and runs the client's attestation and secret exchange. Network failures,
  * a CDN or API that fails or rate-limits, an abort and a module that won't load are
  * `unreachable`; everything else that stops the check is `attestation-failed`, except a refused
- * key (`bad-key`) or an empty account (`no-balance`). A manifest whose SHA-256 isn't in
- * `manifestPins` is `attestation-failed` / `manifest-unpinned`, and the client never sees it or
- * the key.
+ * key (`bad-key`) or an empty account (`no-balance`). A manifest whose SHA-256 is in
+ * `manifestPins` passes at level A; one whose hardware hash is in `hardwarePins` passes at level B.
+ * Any other is `attestation-failed` / `manifest-unpinned` (or `manifest` when its reference values
+ * can't be read), and the client never sees it or the key.
  */
 export async function attestPrivatemode(opts: {
   apiKey: string;
   /** Lowercase hex SHA-256 digests of the manifests the catalog accepts. Empty accepts none. */
   manifestPins: readonly string[];
+  /** Lowercase hex digests (`hardwareSha256Of`) of the hardware settings the catalog accepts at level B. */
+  hardwarePins: readonly string[];
   fetch: typeof fetch;
   wasm: () => Promise<PrivatemodeWasm>;
   signal: AbortSignal;
@@ -133,11 +196,18 @@ export async function attestPrivatemode(opts: {
   if (signal.aborted) return unreachable('aborted');
   if (manifest === null) return failed({ kind: 'attestation-failed', detail: 'manifest' });
   const manifestSha256 = createHash('sha256').update(manifest).digest('hex');
-  if (!opts.manifestPins.includes(manifestSha256)) {
-    return { ok: false, failure: { kind: 'attestation-failed', detail: 'manifest-unpinned' }, manifestSha256 };
-  }
-  if (!isRecord(parseJson(new TextDecoder().decode(manifest)))) {
-    return { ok: false, failure: { kind: 'attestation-failed', detail: 'manifest' }, manifestSha256 };
+  const parsed = parseJson(new TextDecoder().decode(manifest));
+  let level: 'A' | 'B' = 'A';
+  if (opts.manifestPins.includes(manifestSha256)) {
+    if (!isRecord(parsed)) return { ok: false, failure: { kind: 'attestation-failed', detail: 'manifest' }, manifestSha256 };
+  } else {
+    // A hardware hash exists only for a manifest object with readable reference values.
+    const hardwareSha256 = hardwareSha256Of(parsed);
+    if (hardwareSha256 === null) return { ok: false, failure: { kind: 'attestation-failed', detail: 'manifest' }, manifestSha256 };
+    if (!opts.hardwarePins.includes(hardwareSha256)) {
+      return { ok: false, failure: { kind: 'attestation-failed', detail: 'manifest-unpinned' }, manifestSha256 };
+    }
+    level = 'B';
   }
 
   let client: PrivatemodeWasmClient;
@@ -173,5 +243,5 @@ export async function attestPrivatemode(opts: {
   const secret = parseSecret(settled.value.json);
   if (secret === null) return { ok: false, failure: { kind: 'attestation-failed', detail: 'secret' }, manifestSha256 };
   if (!(secret.expiresAt > opts.now)) return { ok: false, failure: { kind: 'attestation-failed', detail: 'secret-expired' }, manifestSha256 };
-  return { ok: true, secret, version: wasm.version, manifestSha256 };
+  return { ok: true, secret, version: wasm.version, manifestSha256, level };
 }

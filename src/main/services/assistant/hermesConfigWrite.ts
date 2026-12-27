@@ -11,10 +11,10 @@ import {
   parseHermesConfigApplyOutput,
   planHermesProfileWrites,
   readHermesProfileConfig,
-  readHermesProfileEnv,
   type DesiredHermesProfile,
   type HermesProfileWrites,
 } from './hermesConfigApply';
+import { readHermesProfileEnv } from './hermes/hermesProfilePaths';
 import { persistDebugLog } from '../../persistDebugLog';
 import { emitProgress } from './stackLifecycle';
 import { addsMcpServer, changesCronFence, noteCronFenceOwed } from './hermesCronFence';

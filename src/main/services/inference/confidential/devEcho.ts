@@ -4,11 +4,36 @@
  * model and can stop a slowly streamed reply part-way. Nothing but tags, roles and flags is
  * recorded; message text never is.
  *
- * Two kinds of tag are never the prompt: `file-<name>`, which a test fixture file carries so a
- * run can see the file reached the model, and `write-<n>`, which asks for `n` `write_file` calls
- * into the folder the message names with `[[rc-dir:/opt/projects/<folder>]]`. The writes come
- * first, once per user turn, when the request offers `write_file`; the reply to their results is
- * the usual tags.
+ * Some tags are never the prompt. `slow` streams the reply slowly, and a test fixture file
+ * carries `file-<name>` so a run can see the file reached the model. The rest ask for tool calls:
+ *
+ * - `write-<n>`: `n` `write_file` calls into the folder the message names with
+ *   `[[rc-dir:/opt/projects/<folder>]]`.
+ * - `write-here`: one `write_file` call with the relative path `quiet-check.txt`, which Hermes
+ *   resolves against the session's folder.
+ * - `page-read`: one `mcp__searxng__web_url_read` call for `https://example.com`. The record says
+ *   whether the tool was offered, so a run can tell a missing search gate from a skipped read.
+ * - `ask`: one `clarify` call with a fixed question and two choices.
+ * - `save-skill`: one `skill_manage` call that creates the skill `boundary-test-<prompt tag>`, named
+ *   for the same message's prompt tag. A message without one gets the usual tags.
+ *
+ * Three more ask for calls that wait on a person, so a run can press Stop while they do:
+ *
+ * - `open-page`: one `mcp__boundary__open_url` call for `https://stop-<prompt tag>.example.com/`.
+ * - `save-file`: one `mcp__boundary__write_file` call that suggests `boundary-stop-<prompt tag>.txt`.
+ * - `osascript-1`, `osascript-2`: one or two `terminal` calls in one batch, each an `osascript`
+ *   command that only returns text. The commands are fixed here and take nothing from the message.
+ *
+ * Hermes lists most MCP tools behind its `tool_call` tool, so the first two go through that when
+ * the tool itself isn't offered.
+ *
+ * A turn gets the calls of one directive, the first in that order whose tool the request offers,
+ * once per user turn: the reply to their results is the usual tags.
+ *
+ * `[[rc-chain:<name>,<name>]]` in a channel post makes the replies to it wake other members. The
+ * first reply @-mentions the first name, the second reply the second, and `-` mentions nobody.
+ * Each of those replies also carries `[[rc:<prompt>-t<place>]]`. A woken member's own prompt has
+ * no tag, so the place is 1 plus the user messages after the post.
  */
 
 import { TOOLS_OFF_TURN_CONTEXT } from '../../../../shared/toolsSwitch';
@@ -32,6 +57,23 @@ export interface EchoRecord {
   ended: 'running' | 'complete' | 'cancelled';
   /** How many `write_file` calls this request's reply made; 0 for a reply of tags. */
   wrote: number;
+  /** How many `mcp__searxng__web_url_read` calls this request's reply made; 0 for a reply of tags. */
+  pageReads: number;
+  /** The request offered `mcp__searxng__web_url_read`. */
+  pageReadOffered: boolean;
+  /** How many relative-path `write_file` calls (`write-here`) this request's reply made. */
+  wroteHere: number;
+  /** How many `clarify` calls this request's reply made. */
+  asked: number;
+  /** How many `skill_manage` calls (`save-skill`) this request's reply made. */
+  skillWrites: number;
+  /** How many calls that wait on a person (`open-page`, `save-file`, `osascript-<n>`) this request's reply made. */
+  personCalls: number;
+}
+
+/** Whether the reply was tool calls, so it streamed no tags. */
+export function answeredWithCalls(record: EchoRecord): boolean {
+  return record.wrote > 0 || record.wroteHere > 0 || record.pageReads > 0 || record.asked > 0 || record.skillWrites > 0 || record.personCalls > 0;
 }
 
 export interface EchoClock {
@@ -45,7 +87,8 @@ export const globalEchoClock: EchoClock = {
   clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
 
-const RING_SIZE = 50;
+/** How many requests the stand-in keeps; a read over more than these can't see them all. */
+export const ECHO_RING_SIZE = 50;
 const FAST_TAGS = 3;
 const SLOW_TAGS = 40;
 const SLOW_INTERVAL_MS = 500;
@@ -55,12 +98,52 @@ const SESSION_VOICE_HEADER = '[Boundary writing voice]';
 /** The reply-tag prefix when the request had no tagged user message. */
 const NO_PROMPT = 'none';
 /** Tags that direct the stand-in or mark a fixture file, never the prompt. */
-const NOT_PROMPT = /^(slow|file-.*|write-\d+)$/;
+const NOT_PROMPT = /^(slow|page-read|write-here|ask|save-skill|file-.*|write-\d+)$/;
+
+/** Whether the tag directs the stand-in or marks a fixture file, so it is never a request's prompt. */
+export const isDirectiveTag = (tag: string): boolean => NOT_PROMPT.test(tag) || isPersonTag(tag);
+/** Tags whose calls wait on a person. */
+const PERSON_TAG = /^(open-page|save-file|osascript-[12])$/;
+
+/** Whether the tag asks for calls that wait on a person, so the turn stays open until one answers. */
+export const isPersonTag = (tag: string): boolean => PERSON_TAG.test(tag);
 const WRITE_TAG = /^write-(\d{1,2})$/;
 const MAX_WRITES = 20;
 /** The folder `write-<n>` writes into: a project folder in the stack's container, by name. */
 const DIR_PATTERN = /\[\[rc-dir:(\/opt\/projects\/[A-Za-z0-9._-]+)\]\]/;
+/** Names are written without an @, so the post itself wakes nobody extra. */
+const CHAIN_PATTERN = /\[\[rc-chain:([a-z0-9-]+(?:,[a-z0-9-]+)*)\]\]/;
+const CHAIN_NOBODY = '-';
 const WRITE_TOOL = 'write_file';
+const PAGE_READ_TAG = 'page-read';
+const PAGE_READ_TOOL = 'mcp__searxng__web_url_read';
+const PAGE_READ_URL = 'https://example.com';
+const WRITE_HERE_TAG = 'write-here';
+const WRITE_HERE_PATH = 'quiet-check.txt';
+const WRITTEN_CONTENT = 'Written by a Boundary test run.\n';
+const ASK_TAG = 'ask';
+const ASK_TOOL = 'clarify';
+const ASK_QUESTIONS = [{ question: 'Test question', choices: ['One', 'Two'] }];
+const SKILL_TAG = 'save-skill';
+const SKILL_TOOL = 'skill_manage';
+const SKILL_NAME_PREFIX = 'boundary-test-';
+
+const OPEN_PAGE_TAG = 'open-page';
+const OPEN_PAGE_TOOL = 'mcp__boundary__open_url';
+const SAVE_FILE_TAG = 'save-file';
+const SAVE_FILE_TOOL = 'mcp__boundary__write_file';
+/** Hermes's wrapper for a tool it lists by name only. */
+const DEFERRED_CALL_TOOL = 'tool_call';
+const COMMAND_TOOL = 'terminal';
+/** Whole commands, never built from a message. Hermes always asks a person about AppleScript with `close` in it. */
+const OSASCRIPT_COMMANDS = [
+  `osascript -e 'return "close boundary-test-a"'`,
+  `osascript -e 'return "close boundary-test-b"'`,
+] as const;
+const OSASCRIPT_TAGS: Record<string, readonly string[]> = {
+  'osascript-1': OSASCRIPT_COMMANDS.slice(0, 1),
+  'osascript-2': OSASCRIPT_COMMANDS,
+};
 
 let ring: EchoRecord[] = [];
 let nextSeq = 1;
@@ -99,13 +182,25 @@ function parseMessages(body: unknown): ParsedMessage[] {
   });
 }
 
+const promptTags = (message: ParsedMessage): string[] => message.tags.filter((tag) => !isDirectiveTag(tag));
+
+/** Where the last user message with a prompt tag is, or -1. */
+const promptIndex = (messages: ParsedMessage[]): number =>
+  messages.findLastIndex((message) => message.role === 'user' && promptTags(message).length > 0);
+
 function promptOf(messages: ParsedMessage[]): string | null {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index].role !== 'user') continue;
-    const tags = messages[index].tags.filter((tag) => !NOT_PROMPT.test(tag));
-    if (tags.length > 0) return tags[tags.length - 1];
-  }
-  return null;
+  const index = promptIndex(messages);
+  return index < 0 ? null : (promptTags(messages[index]).at(-1) ?? null);
+}
+
+/** What a reply to a post with an `rc-chain` adds: the next member's @-mention, if any, and the place tag. */
+function chainNote(messages: ParsedMessage[], prompt: string | null): string | null {
+  const index = promptIndex(messages);
+  const names = CHAIN_PATTERN.exec(messages[index]?.text ?? '')?.[1].split(',');
+  if (!names) return null;
+  const place = 1 + messages.slice(index + 1).filter((message) => message.role === 'user').length;
+  const next = names[place - 1] ?? CHAIN_NOBODY;
+  return `${next === CHAIN_NOBODY ? '' : `@${next} `}[[rc:${prompt}-t${place}]]`;
 }
 
 function toolNamesOf(tools: unknown[]): string {
@@ -119,23 +214,132 @@ function toolNamesOf(tools: unknown[]): string {
     .join(',');
 }
 
-/**
- * The writes the request asks for: `write-<n>` and `rc-dir` in the last user message, with no
- * tool result after it yet, and `write_file` offered. Null when it asks for none.
- */
-function writesOf(messages: ParsedMessage[], toolNames: string): { count: number; dir: string } | null {
-  const lastUser = messages.map((message) => message.role).lastIndexOf('user');
-  if (lastUser < 0 || !toolNames.split(',').includes(WRITE_TOOL)) return null;
-  if (messages.slice(lastUser + 1).some((message) => message.role === 'tool')) return null;
-  const { tags, dir } = messages[lastUser];
-  const count = tags.map((tag) => WRITE_TAG.exec(tag)).find(Boolean)?.[1];
-  if (!count || !dir) return null;
-  const n = Number(count);
-  return n >= 1 && n <= MAX_WRITES ? { count: n, dir } : null;
+interface ToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
 }
 
-/** The writes each recorded request asked for, by seq; only the reply reads them. */
-const pendingWrites = new Map<number, { count: number; dir: string }>();
+/** The reply a directive asked for: its calls, and the record field that counts them. */
+interface Directed {
+  count: 'wrote' | 'wroteHere' | 'pageReads' | 'asked' | 'skillWrites' | 'personCalls';
+  calls: ToolCall[];
+}
+
+const toolCall = (id: string, name: string, args: unknown): ToolCall => ({
+  id,
+  type: 'function',
+  function: { name, arguments: JSON.stringify(args) },
+});
+
+/** The last user message, when `tool` is offered and no tool result follows the message yet. */
+function turnAsking(messages: ParsedMessage[], toolNames: string, tool: string): ParsedMessage | null {
+  const lastUser = messages.map((message) => message.role).lastIndexOf('user');
+  if (lastUser < 0 || !toolNames.split(',').includes(tool)) return null;
+  if (messages.slice(lastUser + 1).some((message) => message.role === 'tool')) return null;
+  return messages[lastUser];
+}
+
+/** `w01.txt`, `w02.txt`… so a listing sorts them in the order they were written. */
+const writtenName = (n: number): string => `w${String(n).padStart(2, '0')}.txt`;
+
+/** The `write_file` calls `write-<n>` and `rc-dir` ask for, each with a short fixed line and no tag. */
+function writesOf(messages: ParsedMessage[], toolNames: string): Directed | null {
+  const turn = turnAsking(messages, toolNames, WRITE_TOOL);
+  const count = Number(turn?.tags.map((tag) => WRITE_TAG.exec(tag)).find(Boolean)?.[1] ?? 0);
+  const dir = turn?.dir;
+  if (!dir || count < 1 || count > MAX_WRITES) return null;
+  const calls = Array.from({ length: count }, (_, index) =>
+    toolCall(`call_w${index + 1}`, WRITE_TOOL, { path: `${dir}/${writtenName(index + 1)}`, content: WRITTEN_CONTENT }),
+  );
+  return { count: 'wrote', calls };
+}
+
+/**
+ * A batch of one create, in the shape Hermes's `skill_manage` takes (skillWriteReview.stack.test.ts).
+ * Without a prompt tag there is no name, so no call.
+ */
+function skillCreate(prompt: string | undefined): unknown {
+  if (!prompt) return null;
+  const name = `${SKILL_NAME_PREFIX}${prompt}`;
+  const content = `---\nname: ${name}\ndescription: Made by a test run\n---\nBody\n`;
+  return { action: '', name, operations: [{ action: 'create', name, content }] };
+}
+
+interface SingleCall {
+  tag: string;
+  tool: string;
+  id: string;
+  /** The call's arguments from the message's prompt tag; null makes no call. */
+  args(prompt: string | undefined): unknown;
+  count: Directed['count'];
+}
+
+/** The one call of a directive that is a bare tag. */
+function singleCallOf(messages: ParsedMessage[], toolNames: string, directive: SingleCall): Directed | null {
+  const turn = turnAsking(messages, toolNames, directive.tool);
+  if (!turn?.tags.includes(directive.tag)) return null;
+  const args = directive.args(promptTags(turn).at(-1));
+  return args === null ? null : { count: directive.count, calls: [toolCall(directive.id, directive.tool, args)] };
+}
+
+/** In order of precedence, after `write-<n>`. */
+const SINGLE_CALLS: SingleCall[] = [
+  { tag: WRITE_HERE_TAG, tool: WRITE_TOOL, id: 'call_h1', args: () => ({ path: WRITE_HERE_PATH, content: WRITTEN_CONTENT }), count: 'wroteHere' },
+  { tag: PAGE_READ_TAG, tool: PAGE_READ_TOOL, id: 'call_p1', args: () => ({ url: PAGE_READ_URL }), count: 'pageReads' },
+  { tag: ASK_TAG, tool: ASK_TOOL, id: 'call_a1', args: () => ({ questions: ASK_QUESTIONS }), count: 'asked' },
+  { tag: SKILL_TAG, tool: SKILL_TOOL, id: 'call_s1', args: skillCreate, count: 'skillWrites' },
+];
+
+/** A Boundary tool's one call, through Hermes's `tool_call` when the tool is listed by name only. */
+function boundaryCallOf(
+  messages: ParsedMessage[],
+  toolNames: string,
+  tag: string,
+  tool: string,
+  argsFor: (prompt: string) => unknown,
+): Directed | null {
+  const direct = turnAsking(messages, toolNames, tool);
+  const turn = direct ?? turnAsking(messages, toolNames, DEFERRED_CALL_TOOL);
+  const prompt = turn ? promptTags(turn).at(-1) : undefined;
+  if (!turn?.tags.includes(tag) || !prompt) return null;
+  const args = argsFor(prompt);
+  const call = direct
+    ? toolCall('call_b1', tool, args)
+    : toolCall('call_b1', DEFERRED_CALL_TOOL, { calls: [{ name: tool, arguments: args }] });
+  return { count: 'personCalls', calls: [call] };
+}
+
+/** The fixed commands of `osascript-1` or `osascript-2`, in one batch. */
+function osascriptsOf(messages: ParsedMessage[], toolNames: string): Directed | null {
+  const tag = turnAsking(messages, toolNames, COMMAND_TOOL)?.tags.find((name) => Object.hasOwn(OSASCRIPT_TAGS, name));
+  if (!tag) return null;
+  const calls = OSASCRIPT_TAGS[tag].map((command, index) => toolCall(`call_c${index + 1}`, COMMAND_TOOL, { command }));
+  return { count: 'personCalls', calls };
+}
+
+function directedOf(messages: ParsedMessage[], toolNames: string): Directed | null {
+  const writes = writesOf(messages, toolNames);
+  if (writes) return writes;
+  for (const directive of SINGLE_CALLS) {
+    const call = singleCallOf(messages, toolNames, directive);
+    if (call) return call;
+  }
+  return (
+    boundaryCallOf(messages, toolNames, OPEN_PAGE_TAG, OPEN_PAGE_TOOL, (prompt) => ({ url: `https://stop-${prompt}.example.com/` })) ??
+    boundaryCallOf(messages, toolNames, SAVE_FILE_TAG, SAVE_FILE_TOOL, (prompt) => ({
+      suggested_name: `boundary-stop-${prompt}.txt`,
+      content: WRITTEN_CONTENT,
+    })) ??
+    osascriptsOf(messages, toolNames)
+  );
+}
+
+/** The tool calls each recorded request asked for, by seq; only the reply reads them. */
+const pendingCalls = new Map<number, Directed>();
+
+/** What each recorded request's chain adds to its reply, by seq; only the reply reads them. */
+const pendingNotes = new Map<number, string>();
 
 /** Records one request in the ring and returns the stored record, which a reply keeps updating. */
 export function recordEchoRequest(body: unknown, now: number): EchoRecord {
@@ -158,14 +362,25 @@ export function recordEchoRequest(body: unknown, now: number): EchoRecord {
     streamed: 0,
     ended: 'running',
     wrote: 0,
+    pageReads: 0,
+    pageReadOffered: toolNamesOf(tools).split(',').includes(PAGE_READ_TOOL),
+    wroteHere: 0,
+    asked: 0,
+    skillWrites: 0,
+    personCalls: 0,
   };
-  const writes = writesOf(messages, record.toolNames);
-  if (writes) pendingWrites.set(record.seq, writes);
+  const directed = directedOf(messages, record.toolNames);
+  if (directed) pendingCalls.set(record.seq, directed);
+  const note = chainNote(messages, record.prompt);
+  if (note) pendingNotes.set(record.seq, note);
   nextSeq += 1;
   ring.push(record);
-  if (ring.length > RING_SIZE) {
-    for (const old of ring.slice(0, -RING_SIZE)) pendingWrites.delete(old.seq);
-    ring = ring.slice(-RING_SIZE);
+  if (ring.length > ECHO_RING_SIZE) {
+    for (const old of ring.slice(0, -ECHO_RING_SIZE)) {
+      pendingCalls.delete(old.seq);
+      pendingNotes.delete(old.seq);
+    }
+    ring = ring.slice(-ECHO_RING_SIZE);
   }
   return record;
 }
@@ -178,7 +393,8 @@ export function echoRecords(): readonly EchoRecord[] {
 export function resetEchoForTests(): void {
   ring = [];
   nextSeq = 1;
-  pendingWrites.clear();
+  pendingCalls.clear();
+  pendingNotes.clear();
 }
 
 /** Names the tags the request carried, without brackets so the line is not itself a tag. */
@@ -201,25 +417,13 @@ const USAGE = { prompt_tokens: 1_000, completion_tokens: 20, prompt_tokens_detai
 const sseChunk = (model: string, choice: Record<string, unknown>, extra: Record<string, unknown> = {}): string =>
   `data: ${JSON.stringify({ id: 'dev-echo', object: 'chat.completion.chunk', model, choices: [{ index: 0, ...choice }], ...extra })}\n\n`;
 
-/** `w01.txt`, `w02.txt`… so a listing sorts them in the order they were written. */
-const writtenName = (n: number): string => `w${String(n).padStart(2, '0')}.txt`;
-
-/** The `write_file` calls for `writes`, each with a short fixed line and no tag. */
-function writeCalls(writes: { count: number; dir: string }) {
-  return Array.from({ length: writes.count }, (_, index) => ({
-    id: `call_w${index + 1}`,
-    type: 'function' as const,
-    function: {
-      name: WRITE_TOOL,
-      arguments: JSON.stringify({ path: `${writes.dir}/${writtenName(index + 1)}`, content: 'Written by a Boundary test run.\n' }),
-    },
-  }));
-}
-
-/** A reply of `write_file` calls, streamed or not; it ends at once with finish reason `tool_calls`. */
-function writeReply(record: EchoRecord, writes: { count: number; dir: string }, stream: boolean, model: string): Response {
-  const calls = writeCalls(writes);
-  record.wrote = calls.length;
+/** A reply of tool calls, streamed or not; it ends at once with finish reason `tool_calls`. */
+function toolCallsReply(
+  record: EchoRecord,
+  calls: ToolCall[],
+  stream: boolean,
+  model: string,
+): Response {
   record.ended = 'complete';
   if (!stream) {
     return Response.json({
@@ -242,14 +446,19 @@ export function echoReply(
   signal: AbortSignal,
   clock: EchoClock,
 ): Response {
-  const writes = pendingWrites.get(record.seq);
-  pendingWrites.delete(record.seq);
-  if (writes) return writeReply(record, writes, Boolean(request.stream), request.model ?? 'dev');
+  const directed = pendingCalls.get(record.seq);
+  pendingCalls.delete(record.seq);
+  const note = pendingNotes.get(record.seq);
+  pendingNotes.delete(record.seq);
+  if (directed) {
+    record[directed.count] = directed.calls.length;
+    return toolCallsReply(record, directed.calls, Boolean(request.stream), request.model ?? 'dev');
+  }
   const prompt = record.prompt ?? NO_PROMPT;
   const slow = isSlow(record);
   const total = slow ? SLOW_TAGS : FAST_TAGS;
   const tag = (n: number): string => `[[rc:${prompt}-r${n}]]`;
-  const summary = summaryLine(record);
+  const summary = note ? `${note}\n${summaryLine(record)}` : summaryLine(record);
   const model = request.model ?? 'dev';
 
   if (!request.stream) {

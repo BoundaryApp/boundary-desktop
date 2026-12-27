@@ -1,10 +1,12 @@
-import type { AddonCatalogEntry } from '../../../shared/types/addons';
+import { isAddonId, type AddonCatalogEntry, type AddonId } from '../../../shared/types/addons';
 import type { StackFiles } from '../stackHost/types';
 import { actualAvailable } from './actualAddon';
 import { bitwardenOffered } from './bitwardenAddon';
 import { builtinAddonAvailable } from './builtinAddons';
+import { emailAliasAvailable } from './emailAliasAddon';
 import { emailAvailable } from './emailAddon';
 import { vikunjaAvailable } from './vikunjaAddon';
+import { THIS_HOST } from '../../thisHost';
 
 export const TWENTY_ENTRY: AddonCatalogEntry = {
   id: 'twenty',
@@ -105,7 +107,7 @@ export const EMAIL_ENTRY: AddonCatalogEntry = {
 export const VIKUNJA_ENTRY: AddonCatalogEntry = {
   id: 'vikunja',
   name: 'Todo lists',
-  summary: 'Todo lists you and your agents both edit, with a web app on this Mac.',
+  summary: `Todo lists you and your agents both edit, with a web app on ${THIS_HOST}.`,
   version: '2.8.0',
   profile: 'todo',
   flags: ['VIKUNJA_MCP_ENABLED'],
@@ -167,36 +169,64 @@ export const LIGHTRAG_ENTRY: AddonCatalogEntry = {
 };
 
 /**
+ * Email aliases (addons/email-alias/addon.json, stack v0.3.24): one small Python server,
+ * `alias-mcp`, under the `email-alias` profile, holding no credentials. It's built from the stack's
+ * tree on `python:3.11-slim`. Compose sets no memory reservation or limit, so the figures are
+ * estimates.
+ */
+export const EMAIL_ALIAS_ENTRY: AddonCatalogEntry = {
+  id: 'email-alias',
+  name: 'Email aliases',
+  summary: 'A separate email address for a site the Assistant signs you up to, when you ask for one.',
+  version: '1.0.0',
+  profile: 'email-alias',
+  flags: ['EMAIL_ALIAS_ENABLED'],
+  services: ['alias-mcp'],
+  reserveMiB: 64,
+  limitMiB: 256,
+  downloadBytes: 100_000_000,
+  port: null,
+  restartsHermes: false,
+  account: null,
+};
+
+/**
  * Add-ons the stack's files can run. Twenty needs `scripts/crm.sh` (stack 0.3.10 and
  * later); Actual needs `scripts/addon.sh` and a manifest with the init and connect hooks (0.3.13); Bitwarden
  * needs `scripts/vault.sh` and a manifest with accounts as instances (CR 0028, after 0.3.12); Email needs `scripts/addon.sh` and a manifest
  * with accounts as instances and a mailboxes command (0.3.13); Todo lists needs `scripts/addon.sh`
  * and a manifest with the `prepare` hook (0.3.15). n8n and LightRAG need `scripts/addon.sh` and
- * their manifests' `builtin` blocks (0.3.13).
+ * their manifests' `builtin` blocks (0.3.13). Email aliases needs `scripts/alias.sh` and its manifest (0.3.24).
  */
 export async function availableAddons(files: StackFiles): Promise<AddonCatalogEntry[]> {
-  const [twenty, actual, bitwarden, email, vikunja, n8n, lightrag] = await Promise.all([
-    files.exists('stack', 'scripts/crm.sh').catch(() => false),
-    actualAvailable(files),
-    bitwardenOffered(files),
-    emailAvailable(files),
-    vikunjaAvailable(files),
-    builtinAddonAvailable(files, 'n8n'),
-    builtinAddonAvailable(files, 'lightrag'),
-  ]);
-  const entries: AddonCatalogEntry[] = [];
-  if (twenty) entries.push({ ...TWENTY_ENTRY });
-  if (actual) entries.push({ ...ACTUAL_ENTRY });
-  if (bitwarden) entries.push({ ...BITWARDEN_ENTRY });
-  if (email) entries.push({ ...EMAIL_ENTRY });
-  if (vikunja) entries.push({ ...VIKUNJA_ENTRY });
-  if (n8n) entries.push({ ...N8N_ENTRY });
-  if (lightrag) entries.push({ ...LIGHTRAG_ENTRY });
-  return entries;
+  const offered: Record<AddonId, Promise<boolean>> = {
+    twenty: files.exists('stack', 'scripts/crm.sh').catch(() => false),
+    actual: actualAvailable(files),
+    bitwarden: bitwardenOffered(files),
+    email: emailAvailable(files),
+    vikunja: vikunjaAvailable(files),
+    n8n: builtinAddonAvailable(files, 'n8n'),
+    lightrag: builtinAddonAvailable(files, 'lightrag'),
+    'email-alias': emailAliasAvailable(files),
+  };
+  const ids = Object.keys(ADDON_ENTRIES) as AddonId[];
+  const runs = await Promise.all(ids.map((id) => offered[id]));
+  return ids.filter((_, i) => runs[i]).map((id) => ({ ...ADDON_ENTRIES[id] }));
 }
+
+/** Every add-on this build knows, by id, in the order the store lists them. */
+export const ADDON_ENTRIES: Record<AddonId, AddonCatalogEntry> = {
+  twenty: TWENTY_ENTRY,
+  actual: ACTUAL_ENTRY,
+  bitwarden: BITWARDEN_ENTRY,
+  email: EMAIL_ENTRY,
+  vikunja: VIKUNJA_ENTRY,
+  n8n: N8N_ENTRY,
+  lightrag: LIGHTRAG_ENTRY,
+  'email-alias': EMAIL_ALIAS_ENTRY,
+};
 
 /** Add-on `id`'s catalog entry, whether or not this stack can run it; null for one the catalog doesn't list. */
 export function catalogEntryOf(id: string): AddonCatalogEntry | null {
-  const entries = [TWENTY_ENTRY, ACTUAL_ENTRY, BITWARDEN_ENTRY, EMAIL_ENTRY, VIKUNJA_ENTRY, N8N_ENTRY, LIGHTRAG_ENTRY];
-  return entries.find((entry) => entry.id === id) ?? null;
+  return isAddonId(id) ? ADDON_ENTRIES[id] : null;
 }

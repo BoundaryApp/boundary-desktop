@@ -3,8 +3,25 @@ import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTyp
 import { inferenceSlotLabel } from '../../../shared/inferenceDisplay';
 import { projectGlyph, projectGlyphColor } from './glyphs';
 
+/** Home's house, in the scope header, the switcher and the scope chip. */
+export const HomeIcon: React.FC<{ size?: number }> = ({ size }) => (
+  <svg
+    className="wb-home-icon"
+    viewBox="0 0 16 16"
+    width={size}
+    height={size}
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.4"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M2.5 7.2 8 2.8l5.5 4.4V13.5h-11z" />
+  </svg>
+);
+
 interface ProjectGlyphProps {
-  /** null draws the No project glyph. */
+  /** null draws Home's house (ADR 0084 §2). */
   project: Pick<HermesProjectRecord, 'id' | 'name' | 'inference'> | null;
   /** The 14px glyph that sits in a line of text (breadcrumbs, list rows). */
   inline?: boolean;
@@ -33,7 +50,7 @@ export const ProjectGlyph: React.FC<ProjectGlyphProps> = ({
   if (!project) {
     return (
       <span className={className} style={dimensions} aria-hidden="true">
-        —
+        <HomeIcon />
       </span>
     );
   }

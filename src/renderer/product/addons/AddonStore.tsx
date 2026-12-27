@@ -12,10 +12,12 @@ import { cn } from '../../lib/utils';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import type { AddonId, AddonListing, TwentyAccess } from '../../../shared/types/addons';
 import { openSettings } from '../settingsNavigation';
-import { ACTUAL_ACCESS_HELP, bytesGB, hereFacts, isTwoWay, memGB, SETUP_WAYS, TWENTY_INSTALL_ACCESS_HELP } from './addonCopy';
+import { bytesGB, hereFacts, memGB, SETUP_WAYS } from './addonCopy';
+import { ADDON_CAPABILITIES, isTwoWay } from './addonCapabilities';
 import { AccessRadios, ChangeWayLink, SetupChoice, STILL_SHEET, type SetupWay } from './addonFormParts';
 import { AddonDetail, openAddon } from './AddonDetail';
 import { AddonInstallProgress } from './AddonInstallProgress';
+import { EmailAliasConnectSheet } from './EmailAliasConnectSheet';
 import { EmailConnectSheet } from './EmailConnectSheet';
 import { VikunjaConnectSheet } from './VikunjaConnectSheet';
 import { TwentyConnectSheet } from './TwentyConnectSheet';
@@ -23,7 +25,6 @@ import { EngineMemoryBar } from './EngineMemoryBar';
 import { PendingRestartBar } from './PendingRestartBar';
 import {
   discoverShelves,
-  isBuiltinAddon,
   isInstalled,
   STORE_CATEGORIES,
   type StoreCategory,
@@ -32,6 +33,7 @@ import {
 import {
   startAddonInstall,
   startStoppedAddon,
+  reloadAddons,
 } from './useAddons';
 import { ActualConnectSheet } from './ActualConnectSheet';
 import { Ring, StoreTile } from './StoreTile';
@@ -46,6 +48,7 @@ import {
   type BuiltIn,
   type StoreFilters,
 } from './storeSearch';
+import { THIS_HOST } from '../thisHost';
 
 export type StorePage =
   | { view: 'discover' }
@@ -252,14 +255,12 @@ const GetSheet: React.FC<{
   onClose(): void;
   onStarted(): void;
 }> = ({ listing, turnOn, step, still, onPick, onChangeWay, onClose, onStarted }) => {
-  // A budget is financial data, so Actual starts at Look things up (decision 21).
-  const [access, setAccess] = useState<TwentyAccess>(listing?.entry.id === 'actual' ? 'read' : 'write');
+  const asks = listing ? ADDON_CAPABILITIES[listing.entry.id].access : null;
+  const [access, setAccess] = useState<TwentyAccess>(asks?.initial ?? 'write');
   if (!listing) return null;
   const { entry, fit, facts } = listing;
   const twoWay = !turnOn && isTwoWay(entry.id, listing);
   const frame = twoWay ? (still ? STILL_SHEET : { className: 'wb-sheet-wide' }) : {};
-  // Todo lists has no access to ask: its agents' access follows the tokens `init` mints.
-  const asksAccess = entry.id !== 'vikunja';
 
   if (step === 'choose' && isTwoWay(entry.id, listing)) {
     const ways = SETUP_WAYS[entry.id];
@@ -288,11 +289,10 @@ const GetSheet: React.FC<{
     );
   }
 
-  const help = entry.id === 'actual' ? ACTUAL_ACCESS_HELP : TWENTY_INSTALL_ACCESS_HELP;
   const left = fit.freeMiB - entry.reserveMiB;
   const download = `${bytesGB(entry.downloadBytes)} GB download`;
   const install = () => {
-    if (turnOn || !asksAccess) startAddonInstall(entry.id);
+    if (turnOn || !asks) startAddonInstall(entry.id);
     else startAddonInstall(entry.id, access);
     onStarted();
   };
@@ -307,7 +307,7 @@ const GetSheet: React.FC<{
         twoWay ? (
           <ChangeWayLink onClick={onChangeWay} />
         ) : turnOn ? (
-          'Its data from before is still on this Mac'
+          `Its data from before is still on ${THIS_HOST}`
         ) : (
           download
         )
@@ -333,8 +333,8 @@ const GetSheet: React.FC<{
               : `Fits, with ${memGB(left)} GB left.`}
           </p>
         </div>
-        {turnOn || !asksAccess ? null : (
-          <AccessRadios name="store-get-access" value={access} help={help} onChange={setAccess} />
+        {turnOn || !asks ? null : (
+          <AccessRadios name="store-get-access" value={access} help={asks.help} onChange={setAccess} />
         )}
         <p className="text-xs leading-relaxed text-fg-muted">
           {entry.restartsHermes
@@ -396,7 +396,7 @@ const Discover: React.FC<PageProps> = ({ items, handlers, onOpen, go }) => {
       <header>
         <h1 className="text-heading font-medium text-fg">Discover</h1>
         <p className="mt-1.5 max-w-[64ch] text-xs text-fg-faint">
-          Each add-on runs in this Mac’s container engine and gives your agents new tools. Data stays here unless an
+          Each add-on runs in {THIS_HOST}’s container engine and gives your agents new tools. Data stays here unless an
           add-on says otherwise.
         </p>
       </header>
@@ -469,7 +469,7 @@ const Installed: React.FC<PageProps> = ({ items, handlers, onOpen, go }) => {
       <header>
         <h1 className="text-heading font-medium text-fg">Installed</h1>
         <p className="mt-1.5 text-xs text-fg-faint">
-          What’s on this Mac now. Add-ons you turn off keep their data until you remove them.
+          What’s on {THIS_HOST} now. Add-ons you turn off keep their data until you remove them.
         </p>
       </header>
       {list.length ? (
@@ -555,8 +555,8 @@ const CategoryPage: React.FC<{ category: StoreCategory; items: StoreItem[]; hand
 // ---------- Search ----------
 
 const FILTER_LABELS: [keyof StoreFilters, string][] = [
-  ['fits', 'Fits this Mac'],
-  ['local', 'Stays on this Mac'],
+  ['fits', `Fits ${THIS_HOST}`],
+  ['local', `Stays on ${THIS_HOST}`],
   ['hideInstalled', 'Hide installed'],
 ];
 
@@ -726,6 +726,7 @@ export const AddonStore: React.FC<{ page: StorePage; go(next: StorePage): void; 
   const workspaces = useTwentyWorkspaces();
   // Email's Get installs nothing until an account has mailboxes, so it opens the connect sheet (decision 33).
   const [emailSheet, setEmailSheet] = useState(false);
+  const [aliasSheet, setAliasSheet] = useState(false);
   // The line from the last Open that failed. It belongs to the page it was shown on.
   const [error, setError] = useState<string | null>(null);
   const pageKey = JSON.stringify(page);
@@ -752,15 +753,14 @@ export const AddonStore: React.FC<{ page: StorePage; go(next: StorePage): void; 
       const s = item.state;
       const id = item.key;
       const listing = listingOf(id);
-      // Bitwarden does nothing without an account, so Get happens on its page, beside the sheet.
-      // Todo lists, n8n and LightRAG have no access choice for the Get sheet to ask, so their pages have Get too.
-      // On a stack with list stores, Todo lists' Get asks which way first, as Twenty's does.
-      if (s.kind === 'get' && id === 'vikunja' && isTwoWay(id, listing)) setSheet({ id, turnOn: false, step: 'choose', still: false });
-      else if (s.kind === 'get' && (id === 'bitwarden' || id === 'vikunja' || isBuiltinAddon(id))) open(item);
-      else if (s.kind === 'get' && id === 'email') setEmailSheet(true);
-      else if (s.kind === 'get') setSheet({ id, turnOn: false, step: isTwoWay(id) ? 'choose' : 'here', still: false });
-      // Email's Turn on is `enable` with the stored accounts, and Todo lists' and n8n's have no access to ask, so their pages run it.
-      else if (s.kind === 'off-data' && (id === 'email' || id === 'vikunja' || isBuiltinAddon(id))) open(item);
+      const can = ADDON_CAPABILITIES[id];
+      // An add-on that can also connect to one run elsewhere asks which way first.
+      if (s.kind === 'get' && isTwoWay(id, listing)) setSheet({ id, turnOn: false, step: 'choose', still: false });
+      else if (s.kind === 'get' && can.get === 'page') open(item);
+      else if (s.kind === 'get' && can.get === 'email-sheet') setEmailSheet(true);
+      else if (s.kind === 'get' && can.get === 'alias-sheet') setAliasSheet(true);
+      else if (s.kind === 'get') setSheet({ id, turnOn: false, step: 'here', still: false });
+      else if (s.kind === 'off-data' && can.turnOn === 'page') open(item);
       else if (s.kind === 'off-data') setSheet({ id, turnOn: true, step: 'here', still: false });
       else if (s.kind === 'restart') nav({ view: 'install', id });
       else if (s.kind === 'start' && listing) void startStoppedAddon(id, listing.entry.name);
@@ -789,7 +789,7 @@ export const AddonStore: React.FC<{ page: StorePage; go(next: StorePage): void; 
             ← Services
           </button>
           <h2 className="mt-2 text-title font-medium text-fg">Add-ons</h2>
-          <p className="mt-0.5 text-2xs text-fg-faint">Services your agents can use, run on this Mac</p>
+          <p className="mt-0.5 text-2xs text-fg-faint">Services your agents can use, run on {THIS_HOST}</p>
         </div>
         <nav aria-label="Add-on pages" className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
           <NavButton current={page.view === 'discover'} icon={Compass} label="Discover" onClick={() => nav({ view: 'discover' })} />
@@ -900,6 +900,17 @@ export const AddonStore: React.FC<{ page: StorePage; go(next: StorePage): void; 
         existing={(workspaces ?? []).map((w) => w.slug)}
         onClose={() => setSheet(null)}
         onChangeWay={() => setSheet((s) => s && { ...s, step: 'choose', still: true })}
+      />
+      <EmailAliasConnectSheet
+        open={aliasSheet}
+        first
+        onClose={() => setAliasSheet(false)}
+        onSaved={() => void reloadAddons()}
+        onConnected={() => {
+          setAliasSheet(false);
+          void reloadAddons();
+          nav({ view: 'detail', id: 'email-alias' });
+        }}
       />
       {emailSheet ? (
         <EmailConnectSheet

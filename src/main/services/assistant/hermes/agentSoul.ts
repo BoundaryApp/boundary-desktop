@@ -5,6 +5,7 @@ import { APP_NAME } from '../../../../shared/buildIdentity';
 import { profileRel } from './hermesProfilePaths';
 import { LEGACY_SOUL_TAILS } from './legacySoulTails';
 import { errorText } from '../../../../shared/utils/errorText';
+import { persistDebugLog } from '../../../persistDebugLog';
 
 const SOUL_EXCERPT_MAX = 280;
 
@@ -131,9 +132,11 @@ export async function migrateAgentSouls(
     try {
       await files.writeText('data', soulFileRel(slug), stripped);
       console.log(`[agentSoul] removed app sections ${slug}`);
+      persistDebugLog('agent-soul', 'app sections removed', { slug });
       changed.push(slug);
     } catch (err) {
       console.warn(`[agentSoul] app sections not removed ${slug}`, errorText(err));
+      persistDebugLog('agent-soul', 'app sections not removed', { slug, error: errorText(err) });
     }
   }
   return changed;

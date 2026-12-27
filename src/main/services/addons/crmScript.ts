@@ -130,6 +130,8 @@ function connectFailure(message: string, errorCode: string | null, checks: strin
       return fail('no-answer');
     case 'server_unreachable':
       return message.startsWith('no answer from ') ? fail('no-answer') : fail('failed', { ...keyIn(message), ...statusIn(message) });
+    case 'certificate_untrusted':
+      return fail('certificate');
     case 'exists':
       return fail('exists');
     case 'no_catalog':

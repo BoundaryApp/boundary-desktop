@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  clearDesktopAgentOn,
   desktopAgentDefault,
   desktopAgentState,
   isDesktopAgentOn,
@@ -17,6 +18,9 @@ function memoryStore(initial?: boolean): DesktopAgentStore & { value: unknown } 
     get: () => store.value as never,
     set: (_key: string, value: unknown) => {
       store.value = value;
+    },
+    delete: () => {
+      store.value = undefined;
     },
   };
   return store;
@@ -92,6 +96,35 @@ describe('setDesktopAgentOn', () => {
     onDesktopAgentChange(heard);
     setDesktopAgentOn(store, 'linux', release, true);
     expect(store.value).toBeUndefined();
+    expect(heard).not.toHaveBeenCalled();
+  });
+});
+
+describe('clearDesktopAgentOn', () => {
+  it('unsets the choice and tells listeners the default when the position changes', () => {
+    const store = memoryStore(true);
+    const heard = vi.fn();
+    onDesktopAgentChange(heard);
+    clearDesktopAgentOn(store, 'darwin', release);
+    expect(store.value).toBeUndefined();
+    expect(heard.mock.calls).toEqual([[false]]);
+  });
+
+  it('tells no one when the default is where the switch already was', () => {
+    const store = memoryStore(true);
+    const heard = vi.fn();
+    onDesktopAgentChange(heard);
+    clearDesktopAgentOn(store, 'darwin', testBuild);
+    expect(store.value).toBeUndefined();
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it('does nothing off macOS', () => {
+    const store = memoryStore(true);
+    const heard = vi.fn();
+    onDesktopAgentChange(heard);
+    clearDesktopAgentOn(store, 'linux', release);
+    expect(store.value).toBe(true);
     expect(heard).not.toHaveBeenCalled();
   });
 });

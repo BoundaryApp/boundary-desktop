@@ -3,7 +3,6 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../__tests__/electronApiFake';
 import { AgentBrowserPanel } from '../AgentBrowserPanel';
-import { CalendarsPanel } from '../CalendarsPanel';
 import { ComputerAccessPanel } from '../ComputerAccessPanel';
 import { WebSearchModeSection } from '../WebSearchModeSection';
 import { calendarsApi, openSignIn, reportProgress, stubCalendars } from './calendarsHarness';
@@ -49,6 +48,7 @@ describe('Settings panels name the built-in agent from its record', () => {
     });
     render(<ComputerAccessPanel />);
     expect(await screen.findByText('Nothing is always allowed. Marlow asks each time.')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: /^Marlow’s access/ })).toBeTruthy();
   });
 
   it('Web search', async () => {

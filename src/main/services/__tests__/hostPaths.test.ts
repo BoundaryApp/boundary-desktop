@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { canonicalPath, isPathUnder, samePath } from '../hostPaths';
+import { canonicalPath, isPathUnder, relativeInside, samePath } from '../hostPaths';
 
 describe('isPathUnder', () => {
   it('accepts the root itself and paths inside it', () => {
@@ -19,6 +19,23 @@ describe('isPathUnder', () => {
 
   it('treats everything as under /', () => {
     expect(isPathUnder('/a', '/')).toBe(true);
+  });
+});
+
+describe('relativeInside', () => {
+  it('gives the relative path inside the root, and an empty string for the root itself', () => {
+    expect(relativeInside('/a/b', '/a/b/c/d')).toBe(path.join('c', 'd'));
+    expect(relativeInside('/a/b/', '/a/b')).toBe('');
+  });
+
+  it('keeps a child whose name starts with two dots', () => {
+    expect(relativeInside('/a/b', '/a/b/..foo')).toBe('..foo');
+  });
+
+  it('is null for siblings, parents and paths that leave the root', () => {
+    expect(relativeInside('/a/b', '/a/bc')).toBeNull();
+    expect(relativeInside('/a/b', '/a')).toBeNull();
+    expect(relativeInside('/a/b', '/a/b/../c')).toBeNull();
   });
 });
 

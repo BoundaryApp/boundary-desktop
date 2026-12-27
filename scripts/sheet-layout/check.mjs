@@ -1,6 +1,6 @@
 /**
  * Renders sheets and panels in headless Chromium, in both themes: the Settings sheet's Updates
- * panel in several update states, the Circle form sheets, the Circle and project inspectors, and the
+ * panel in several update states, the Circle form sheets, the Circle inspector, the project's left panel, and the
  * choice controls (Checkbox, Radio, Switch, ChoiceRow, ChoiceGroup), toggles (Segmented, Chip,
  * ChipGroup), Tabs, and Menu and Listbox. Fails on
  * spacing the design system rules out:
@@ -10,7 +10,8 @@
  * - a checkbox or radio that isn't 16×16 (--choice-size), or a switch that isn't 32×18
  *   (--switch-width, --switch-height), in any view
  * - a segmented control that isn't 34px tall, or 28px with data-size="sm", or a chip that isn't 28px, in any view
- * - a menu item or listbox option shorter than 28px (--control-height-sm), in any view
+ * - a menu item or listbox option shorter than 28px (--control-height-sm), or one that takes
+ *   uppercase or letter spacing from the element it sits in, in any view
  * - a tab that isn't 34px tall, outside a header bar (TabsList variant="bar"), in any view
  * - a text field, select or select trigger that isn't 34px or 28px tall
  * - an invalid control (aria-invalid) whose border isn't --danger, focused or not
@@ -26,14 +27,11 @@
  *
  * Run with `bun run check:sheet-layout`; screenshots land in a temp folder it prints.
  */
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serveHarness } from '../lib/serveHarness.mjs';
+import { runHarness } from '../lib/harnessRun.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const outDir = mkdtempSync(path.join(tmpdir(), 'sheet-layout-'));
 const PAGES = [
   ...['up-to-date', 'available', 'waiting', 'blocked'].map((state) => `view=updates&state=${state}`),
   'view=access',
@@ -60,8 +58,6 @@ const PAGES = [
 const WIDTHS = [1400, 900];
 const INSPECTOR_VIEWS = ['view=circle-tab', 'view=circle-person', 'view=project', 'view=project-empty'];
 const widths = (query) => (INSPECTOR_VIEWS.includes(query) ? [1400] : WIDTHS);
-
-const { url, browser, close } = await serveHarness({ root, outDir: path.join(outDir, 'site') });
 
 /** Runs in the page; returns one line per problem. */
 const measure = () => {
@@ -123,7 +119,7 @@ const measure = () => {
     }
     return false;
   };
-  for (const frame of document.querySelectorAll('.wb-sheet, .wb-insp-pane, .wb-settings-sheet-body, .wb-settings-row')) {
+  for (const frame of document.querySelectorAll('.wb-sheet, .wb-insp-pane, .wb-pp, .wb-settings-sheet-body, .wb-settings-row')) {
     const edge = box(frame).right;
     for (const el of frame.querySelectorAll('*')) {
       if (box(el).right > edge + 0.5 && !scrolls(el, frame)) {
@@ -178,6 +174,10 @@ const measure = () => {
     const height = box(row).height;
     if (height === 0) continue;
     if (height < 27.5) problems.push(`menu row "${row.textContent.trim().slice(0, 30)}" is ${height.toFixed(1)}px`);
+    const text = getComputedStyle(row);
+    if (text.textTransform !== 'none' || text.letterSpacing !== 'normal') {
+      problems.push(`menu row "${row.textContent.trim().slice(0, 30)}" has text-transform ${text.textTransform}, letter-spacing ${text.letterSpacing}`);
+    }
   }
   // A tab is 34px, except in a header bar, where it takes the bar's height.
   for (const tab of document.querySelectorAll("[data-slot='tabs-list']:not([data-variant='bar']) > [data-slot='tabs-trigger']")) {
@@ -221,26 +221,16 @@ const measure = () => {
   return problems;
 };
 
-let failed = false;
-try {
-  for (const theme of ['dark', 'light']) {
-    for (const [query, width] of PAGES.flatMap((query) => widths(query).map((width) => [query, width]))) {
-      const state = `${query.replace(/view=|state=/g, '').replace('&', '-')}-${width}`;
-      const page = await browser.newPage({ viewport: { width, height: 1800 } });
-      page.on('pageerror', (error) => console.log(`  ${state} ${theme}: page error: ${error.message}`));
-      await page.goto(`${url}?${query}&theme=${theme}`);
-      await page.waitForSelector('.wb-settings-section, .wb-sheet, .wb-insp-pane');
-      const problems = await page.evaluate(measure);
-      const shot = path.join(outDir, `${state}-${theme}.png`);
-      await page.locator('.wb-settings-sheet, .wb-sheet, .wb-right').first().screenshot({ path: shot });
-      await page.close();
-      console.log(`${state} ${theme}: ${problems.length ? 'FAIL' : 'ok'}`);
-      for (const line of problems) console.log(`  ${line}`);
-      if (problems.length) failed = true;
-    }
+await runHarness({ root, name: 'sheet-layout' }, async ({ url, theme, outDir, newPage, report }) => {
+  for (const [query, width] of PAGES.flatMap((query) => widths(query).map((width) => [query, width]))) {
+    const state = `${query.replace(/view=|state=/g, '').replace('&', '-')}-${width}`;
+    const page = await newPage({ viewport: { width, height: 1800 } }, `${state} ${theme}`);
+    await page.goto(`${url}?${query}&theme=${theme}`);
+    await page.waitForSelector('.wb-settings-section, .wb-sheet, .wb-insp-pane, .wb-pp');
+    const problems = await page.evaluate(measure);
+    const shot = path.join(outDir, `${state}-${theme}.png`);
+    await page.locator('.wb-settings-sheet, .wb-sheet, .wb-right, .wb-left').first().screenshot({ path: shot });
+    await page.close();
+    report(`${state} ${theme}`, problems);
   }
-} finally {
-  await close();
-}
-console.log(`Screenshots: ${outDir}`);
-process.exitCode = failed ? 1 : 0;
+});

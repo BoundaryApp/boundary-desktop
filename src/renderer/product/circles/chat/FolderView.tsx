@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import type { CircleSnapshot, SharedFolderChange, SharedFolderFile, SharedFolderListing  } from '@boundary/circles/shared';
+import { conflictOriginal, type CircleSnapshot, type SharedFolderChange, type SharedFolderFile, type SharedFolderListing } from '@boundary/circles/shared';
 import { abbreviateHome, formatBytes, joinNames } from '../../../../shared/utils/format';
 import { Avatar } from '../CircleControls';
 import {
@@ -17,6 +17,8 @@ import {
 import { useFolderReload } from './useSharedFolders';
 import { Button } from '../../../components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../../components/ui/tabs';
+import { FILE_MANAGER, THIS_HOST, THIS_HOST_TITLE } from '../../thisHost';
+import { machineWord } from '../../../../shared/hostRunLabel';
 
 const api = () => window.electronAPI.circles;
 
@@ -105,7 +107,7 @@ const Strip: React.FC<{
           <span className="wb-folder-strip-copy">
             <span>
               {state.copies.length === 1 ? '1 conflict' : `${state.copies.length} conflicts`} in{' '}
-              <b>{joinNames([...new Set(state.copies.map(originalOf))])}</b>
+              <b>{joinNames([...new Set(state.copies.map(conflictOriginal))])}</b>
             </span>
             <small>Two edits were made from the same version. Both are in the folder until you pick one.</small>
           </span>
@@ -132,7 +134,7 @@ const Strip: React.FC<{
           <span className="wb-folder-strip-copy">
             <span>You can read {folder.name}</span>
             <small>
-              {personName(circle, folder.by, 'You')} manages it, and only managers change it. Files on this Mac are
+              {personName(circle, folder.by, 'You')} manages it, and only managers change it. Files on {THIS_HOST} are
               read-only; anything you change stays here.
             </small>
           </span>
@@ -152,11 +154,6 @@ const Strip: React.FC<{
     </div>
   );
 };
-
-/** The file a conflict copy's name was made from, for the strip ("brief (conflict, Sam).md" → "brief.md"). */
-function originalOf(copy: string): string {
-  return copy.replace(/ \(conflict, [^)]*\)/, '');
-}
 
 /** A folder's file list and its Activity, reloaded whenever main says the folder changed. */
 function useFolderData(folder: SharedFolderListing): { files: SharedFolderFile[] | null; activity: SharedFolderChange[] | null } {
@@ -221,7 +218,7 @@ const Activity: React.FC<{
                   </span>
                 )}
                 <small>
-                  {change.by === me ? 'This Mac · ' : ''}
+                  {change.by === me ? `${THIS_HOST_TITLE} · ` : ''}
                   {whenLine(change.at, now)}
                   {change.confirmed ? null : (
                     <>
@@ -252,7 +249,7 @@ const FilesTable: React.FC<{
   return (
     <>
       {files === null ? null : files.length === 0 ? (
-        <p className="wb-folder-empty">No files yet. Anything saved in the folder on this Mac shows here and goes to {circle.name}.</p>
+        <p className="wb-folder-empty">No files yet. Anything saved in the folder on {THIS_HOST} shows here and goes to {circle.name}.</p>
       ) : (
         <table className="wb-folder-files">
           <thead>
@@ -284,8 +281,8 @@ const FilesTable: React.FC<{
         </table>
       )}
       {unshared.length ? (
-        <section id="wb-folder-unshared" aria-label="Only on this Mac">
-          <h3 className="wb-folder-sect">Only on this Mac · not shared</h3>
+        <section id="wb-folder-unshared" aria-label={`Only on ${THIS_HOST}`}>
+          <h3 className="wb-folder-sect">Only on {THIS_HOST} · not shared</h3>
           <ul className="wb-folder-unshared">
             {unshared.map((file) => (
               <li key={file.path}>
@@ -297,7 +294,7 @@ const FilesTable: React.FC<{
           <p className="wb-folder-note">
             {reader
               ? 'Readers’ changes are kept here and never sent.'
-              : 'Git folders, node_modules, .env files, symbolic links and files over 100 MB stay on the Mac they were written on.'}
+              : `Git folders, node_modules, .env files, symbolic links and files over 100 MB stay on the ${machineWord(THIS_HOST)} they were written on.`}
           </p>
         </section>
       ) : null}
@@ -337,7 +334,7 @@ const NotAdded: React.FC<{ folder: SharedFolderListing; circle: CircleSnapshot; 
         ) : null}
       </dl>
       <Button variant="primary" block type="button" onClick={onAdd}>
-        Add to this Mac…
+        Add to {THIS_HOST}…
       </Button>
       <p className="wb-folder-note">Nothing downloads until you add it. Your copy is a normal folder that your agents can work in.</p>
     </div>
@@ -391,7 +388,7 @@ export const FolderView: React.FC<{
         <span className="wb-grow" aria-hidden="true" />
         {local ? (
           <Button variant="secondary" block type="button" onClick={() => void reveal()}>
-            Show in Finder
+            Show in {FILE_MANAGER}
           </Button>
         ) : null}
         {headerEnd}

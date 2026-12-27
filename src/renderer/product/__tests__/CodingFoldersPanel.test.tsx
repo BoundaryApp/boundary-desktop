@@ -1,6 +1,8 @@
+import '../../__tests__/asMac';
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadOn } from '../../__tests__/loadOn';
 import { stubElectronAPI } from '../../__tests__/electronApiFake';
 import type { CodingGrantRow } from '../../../shared/types/codingFolders';
 import { BUILTIN_AGENT_FALLBACK } from '../../../shared/hermesAgentIdentity';
@@ -72,17 +74,20 @@ const grants = [
   grant({ resource: '/Volumes/Work/client-api', state: 'not-visible' }),
 ];
 
-describe('CodingFoldersPanel', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    resetCodingFoldersStoreForTests();
-    const result = { success: true, managed: true, grants };
-    listCodingFolders.mockResolvedValue(result);
-    verifyCodingFolders.mockResolvedValue(result);
-    removeCodingFolder.mockResolvedValue({ success: true, managed: true, grants: [] });
-    codingAgentBusy.mockResolvedValue({ busy: false, sessions: [] });
-  });
+// For every test in the file: a test that renders the panel without these answers gets undefined
+// from verify, and one that turns hostFolders off would leave it off for the next.
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetCodingFoldersStoreForTests();
+  setStackCapabilitiesForTests({});
+  const result = { success: true, managed: true, grants };
+  listCodingFolders.mockResolvedValue(result);
+  verifyCodingFolders.mockResolvedValue(result);
+  removeCodingFolder.mockResolvedValue({ success: true, managed: true, grants: [] });
+  codingAgentBusy.mockResolvedValue({ busy: false, sessions: [] });
+});
 
+describe('CodingFoldersPanel', () => {
   it('lists every folder with where it came from, project folder first', async () => {
     render(<CodingFoldersPanel />);
     expect(await screen.findByText('/Volumes/Work/client-api')).toBeTruthy();
@@ -138,6 +143,13 @@ describe('CodingFoldersPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review folder…' }));
     expect(await screen.findByText('Move contact-api to the Trash?')).toBeTruthy();
     expect(inspectFolderForDelete).toHaveBeenCalledWith({ hostPath: '/Users/ada/Code/contact-api' });
+  });
+
+  it('names a computer and the Recycle Bin on Windows', async () => {
+    const other = await loadOn('windows', () => import('../CodingFoldersPanel'));
+    render(<other.CodingFoldersPanel />);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Remove…' }))[0]);
+    expect(screen.getByRole('radio', { name: /Delete the folder from this computer….*Recycle Bin/ })).toBeTruthy();
   });
 
   it('shows why Turn off failed, and Dismiss clears it', async () => {

@@ -61,6 +61,6 @@ Before committing to WSL2, a spike measures bind-mount speed and permissions for
 
 ## Other macOS-only features
 
-- Calendars use a Swift EventKit helper. They stay macOS-only until another source is chosen.
+- Calendars use a Swift EventKit helper. They stay macOS-only until another source is chosen. On Windows and Linux, Settings offers only CalDAV providers, and main never starts the helper or lists its tools to agents.
 - `safeStorage` uses DPAPI on Windows. On Linux it uses libsecret or KWallet and falls back to an unencrypted mode when neither is running; Boundary should check `safeStorage.getSelectedStorageBackend()` and warn.
 - Updates need MSIX on Windows and AppImage or the distribution's package manager on Linux ([updates plan](updates-plan.md)).

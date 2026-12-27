@@ -17,7 +17,9 @@ import {
   type CircleMessage,
   type CircleMessageRef,
   type CircleSnapshot,
+  MAX_MESSAGE_TEXT_BYTES,
   messageRowSelector,
+  messageTextBytes,
   refKey,
   sameRef,
 } from '@boundary/circles/shared';
@@ -28,7 +30,6 @@ import { Avatar } from '../CircleControls';
 import type { CircleChatView, MentionPick } from '../useCircleChat';
 import { CopyAction, DayDivider, EditIcon } from '../../chat/MessageActions';
 import { MentionMenu } from '../../chat/MentionMenu';
-import { RunButton } from '../../chat/RunButton';
 import { takeMessageFocus, useMessageFocusVersion } from '../circlesNavigation';
 import { CirclesMark } from './CirclesMark';
 import { mentionTokens, rehypeMentions, unmatchedNames } from './mentionMarks';
@@ -36,7 +37,7 @@ import { peopleLine } from './peopleLine';
 import { MoreEmojiSheet, ReactButton, ReactionPills } from './Reactions';
 import { ReplyQuote, ReplyStrip } from './ReplyQuote';
 import { useCircleMentions } from './useCircleMentions';
-import { Bubble, DeleteIcon, DeleteSheet, EditBox, HIGHLIGHT_MS, NO_IMAGES, ReplyIcon, ThreadLog, isGrouped, timeLabel, whenRow, useComposerDraft, useReadWhileFocused, composerKey, rememberedStore, useRemembered, useTextRuntime } from './threadParts';
+import { Bubble, ComposerTools, DeleteIcon, DeleteSheet, EditBox, NO_IMAGES, ReplyIcon, ThreadLog, isGrouped, timeLabel, whenRow, useComposerDraft, useHighlight, useReadWhileFocused, composerKey, rememberedStore, useRemembered, useTextRuntime } from './threadParts';
 import { useReplyTargets } from './useReplyTargets';
 import { CIRCLE_LINK_SAFETY } from './LinkConfirmSheet';
 import { Button } from '../../../components/ui/button';
@@ -46,6 +47,7 @@ import { NativeSelect } from '../../../components/ui/native-select';
 import { Textarea } from '../../../components/ui/textarea';
 import { useListNavigation } from '../../../components/ui/use-list-navigation';
 import { errorText } from '../../../../shared/utils/errorText';
+import { THIS_HOST_TITLE } from '../../thisHost';
 
 
 const UNCONFIRMED_TIP = 'Waiting for admins to confirm. Its place in the chat can still change.';
@@ -184,6 +186,7 @@ const MessageEditBox: React.FC<{ message: CircleMessage }> = ({ message }) => {
       initial={message.text}
       onCancel={() => setEditing(null)}
       onSave={(text) => onEdit(message, text, storedPicks(circle, message), message.mentions?.channel ?? false)}
+      problem={(text) => (messageTextBytes(text) > MAX_MESSAGE_TEXT_BYTES ? 'That’s longer than a message can be.' : null)}
     />
   );
 };
@@ -455,7 +458,9 @@ const Composer: React.FC<{
   );
   const people = circle.members.length;
   const locked = !circle.writable || circle.needsUpdate;
-  const canSend = Boolean(text.trim()) && !sending && !locked;
+  // The text's own limit; the whole message (mentions, reply) can still be refused after Send.
+  const left = MAX_MESSAGE_TEXT_BYTES - messageTextBytes(text);
+  const canSend = Boolean(text.trim()) && !sending && !locked && left >= 0;
   const mentions = useCircleMentions({
     circle,
     draftKey,
@@ -513,7 +518,7 @@ const Composer: React.FC<{
             circle.needsUpdate
               ? 'This Circle needs a newer version of the app'
               : !circle.writable
-                ? 'This Mac is still joining this Circle'
+                ? `${THIS_HOST_TITLE} is still joining this Circle`
                 : `Message ${circle.name} · ${people} ${people === 1 ? 'person' : 'people'}`
           }
           onChange={(event) => {
@@ -526,13 +531,17 @@ const Composer: React.FC<{
             composerKey(event, replying ? cancelReply : null, () => void send());
           }}
         />
-        <div className="wb-circle-tools">
-          <span className="wb-chip wb-circle-audience">
-            <CirclesMark size={12} />
-            {compact ? circle.name : `${circle.name} · ${channel.name}`}
-          </span>
-          <RunButton running={false} held={false} canSend={canSend} onSend={() => void send()} onStop={() => undefined} />
-        </div>
+        <ComposerTools
+          audience={
+            <span className="wb-chip wb-circle-audience">
+              <CirclesMark size={12} />
+              {compact ? circle.name : `${circle.name} · ${channel.name}`}
+            </span>
+          }
+          left={left}
+          canSend={canSend}
+          onSend={() => void send()}
+        />
       </div>
       <p className="wb-circle-hint">Everyone in {circle.name} gets a copy</p>
     </div>
@@ -588,6 +597,9 @@ export interface CircleThreadProps {
  * A Circle channel: header, messages and composer, from props alone (Circle chats spec, the
  * public seam). It renders through assistant-ui like the Workbench thread and shares its message
  * and day divider styles, with none of the Hermes run state.
+ *
+ * Key it by Circle and channel: its state (an edit, an open dialog, a failed send) is one
+ * channel's. Drafts, replies and mention picks are kept outside it and survive a switch.
  */
 export const CircleThread: React.FC<CircleThreadProps> = ({
   circle,
@@ -615,10 +627,9 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
   const reactSeq = useRef(0);
   const composer = useRef<ComposerHandle>(null);
   const targetOf = useReplyTargets(circle.key, channel.id, chat.messages);
-  // Going to a reply's original: the one being looked for, then the one highlighted. `n` makes a
-  // second click on the same quote scroll and highlight again.
+  // Going to a reply's original: the one being looked for, then the one highlighted.
   const [seeking, setSeeking] = useState<CircleMessageRef | null>(null);
-  const [highlight, setHighlight] = useState<{ key: string; n: number } | null>(null);
+  const { highlighted, highlight } = useHighlight(doc);
   const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(() => new Set());
   // While looking: how many messages were loaded when the last older page was asked for, and
   // whether that page is still loading. A page that adds nothing ends the search.
@@ -629,15 +640,6 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
   const newest = chat.messages.at(-1);
   // A new reaction to the user's messages marks the channel read again (`seen`).
   useReadWhileFocused(newest, chat.markRead, chat.seen);
-  useEffect(() => {
-    setEditing(null);
-    setPicking(null);
-    reactSeq.current++;
-    setReactError(null);
-    setSeeking(null);
-    setHighlight(null);
-    setUnavailable(new Set());
-  }, [circle.key, channel.id]);
 
   const { messages, more, loadOlder } = chat;
   // An update may bring an original that couldn't be reached, so each one lets its quote try again
@@ -650,7 +652,7 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
     const key = refKey(seeking);
     if (messages.some((item) => refKey(item) === key)) {
       setSeeking(null);
-      setHighlight((was) => ({ key, n: (was?.n ?? 0) + 1 }));
+      highlight(key);
       return;
     }
     if (older.current.loading) return;
@@ -665,19 +667,9 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
       older.current.loading = false;
       setOlderLoads((n) => n + 1);
     });
-  }, [seeking, messages, more, loadOlder, olderLoads]);
+  }, [seeking, messages, more, loadOlder, olderLoads, highlight]);
 
-  // Scroll to the original once its row is rendered, and drop the highlight after two seconds.
-  useEffect(() => {
-    if (!highlight) return;
-    const stop = whenRow(doc, messageRowSelector(highlight.key), (row) => row.scrollIntoView({ block: 'center' }));
-    const timer = setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
-    return () => {
-      stop();
-      clearTimeout(timer);
-    };
-  }, [highlight, doc]);
-  // Picks belong to one round of select mode in one channel.
+  // Picks belong to one round of select mode.
   useEffect(() => {
     setPicked(new Set());
     setConfirmingRemove(false);
@@ -686,7 +678,7 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
       setEditing(null);
       setPicking(null);
     }
-  }, [selecting, circle.key, channel.id]);
+  }, [selecting]);
   // Escape leaves select mode, unless the dialog is open: it closes on Escape itself.
   useEffect(() => {
     if (!selecting || confirmingRemove) return;
@@ -703,18 +695,11 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
   const focusVersion = useMessageFocusVersion();
   // Taken from the store once, then kept here until the row is scrolled to: a live message can
   // re-run the effect before the row exists.
-  const pendingFocus = useRef<{ key: string; channel: string; ref: CircleMessageRef } | null>(null);
+  const pendingFocus = useRef<CircleMessageRef | null>(null);
   useEffect(() => {
-    if (pendingFocus.current && (pendingFocus.current.key !== circle.key || pendingFocus.current.channel !== channel.id)) {
-      pendingFocus.current = null;
-    }
-    // After a channel change the hook still holds the old channel's messages for one render.
-    if (chat.loading || chat.messages.some((item) => item.channel !== channel.id)) return;
-    if (!pendingFocus.current) {
-      const taken = takeMessageFocus(circle.key, channel.id);
-      if (taken) pendingFocus.current = { key: circle.key, channel: channel.id, ref: taken };
-    }
-    const ref = pendingFocus.current?.ref;
+    if (chat.loading) return;
+    pendingFocus.current ??= takeMessageFocus(circle.key, channel.id);
+    const ref = pendingFocus.current;
     if (!ref) return;
     if (!chat.messages.some((item) => sameRef(item, ref))) {
       pendingFocus.current = null;
@@ -744,7 +729,7 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
         setDeleting(message);
       },
       onReact: (message, emoji, on) => {
-        // Only the newest click, in the channel it was made in, may set or clear the error.
+        // Only the newest click may set or clear the error.
         const mine = ++reactSeq.current;
         setReactError(null);
         const settle = (error: string | null): void => {
@@ -773,10 +758,10 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
         older.current = { from: null, loading: older.current.loading };
         setSeeking(ref);
       },
-      highlighted: highlight?.key ?? null,
+      highlighted,
       unavailable,
     }),
-    [circle, editing, chat, onPerson, channelMentions, selecting, picked, targetOf, highlight, unavailable]
+    [circle, editing, chat, onPerson, channelMentions, selecting, picked, targetOf, highlighted, unavailable]
   );
   // A picked message someone else removed meanwhile drops out of the count.
   const pickedMessages = chat.messages.filter((message) => !message.deleted && picked.has(refKey(message)));

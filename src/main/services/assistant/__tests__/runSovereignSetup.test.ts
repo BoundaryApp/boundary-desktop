@@ -94,12 +94,17 @@ describe('checkPython3ForSetup', () => {
   it('flags a missing python3, including the macOS stub that exits non-zero', async () => {
     expect(await checkPython3ForSetup({}, fakeSpawn('ENOENT'))).toBe('missing');
     expect(await checkPython3ForSetup({}, fakeSpawn(1))).toBe('missing');
-    expect(python3SetupError('missing')).toMatch(/xcode-select --install/);
+    expect(python3SetupError('missing', 'darwin')).toMatch(/xcode-select --install/);
   });
 
   it('names a Windows install route instead of the Command Line Tools on Windows', () => {
     expect(python3SetupError('missing', 'win32')).toMatch(/python\.org/);
     expect(python3SetupError('missing', 'win32')).not.toMatch(/xcode-select/);
+  });
+
+  it('names the package manager on Linux', () => {
+    expect(python3SetupError('missing', 'linux')).toMatch(/setup needs Python 3\.9 or newer.*package manager/);
+    expect(python3SetupError('missing', 'linux')).not.toMatch(/Mac|xcode-select/);
   });
 
   it('flags a python3 older than 3.9', async () => {

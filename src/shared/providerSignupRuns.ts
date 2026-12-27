@@ -1,4 +1,5 @@
 import type { CatalogProviderId } from './providerCatalog';
+import { APP_NAME } from './buildIdentity';
 
 export const SIGNUP_STEPS = [
   'sign_up_page',
@@ -18,7 +19,7 @@ export const SIGNUP_STEP_LABELS: Record<SignupStep, string> = {
   signed_in: 'Signed in',
   key_page: 'Key page',
   key_created: 'Key created',
-  key_handed_over: 'Key handed to Boundary',
+  key_handed_over: `Key handed to ${APP_NAME}`,
 };
 
 export const SIGNUP_REPORT_STATUSES = ['working', 'waiting', 'stopped'] as const;
@@ -43,13 +44,16 @@ export interface SignupRunRecord {
   startedAt: string;
   lastReport?: SignupReport;
   connectedAt?: string;
+  /** The recipe never reached the chat: Boundary was closed before it was sent. */
+  unsent?: true;
 }
 
 export type SignupRunView =
   | { state: 'running'; step?: SignupStep }
   | { state: 'waiting' | 'stopped'; step: SignupStep; reason: string; next: string }
   | { state: 'stopped'; noReport: true; step?: SignupStep }
-  | { state: 'connected' };
+  | { state: 'connected' }
+  | { state: 'unsent' };
 
 /** A run older than this is dropped from storage and from the card. */
 export const SIGNUP_RUN_MAX_AGE_MS = 24 * 3_600_000;
@@ -71,6 +75,7 @@ export function signupRunView(
   if (runningSessionIds.includes(run.sessionId)) {
     return report ? { state: 'running', step: report.step } : { state: 'running' };
   }
+  if (run.unsent) return { state: 'unsent' };
   if (!report) {
     return now - Date.parse(run.startedAt) < SIGNUP_START_GRACE_MS
       ? { state: 'running' }
@@ -84,3 +89,6 @@ export function signupRunView(
     next: report.next ?? '',
   };
 }
+
+/** Reports a sign-up run journals; later ones update the card only in memory. */
+export const SIGNUP_REPORTS_JOURNALED_MAX = 100;

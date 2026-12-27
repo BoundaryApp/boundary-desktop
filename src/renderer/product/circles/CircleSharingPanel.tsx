@@ -11,6 +11,7 @@ import { SharingUsage } from './CircleUsage';
 import { useAction, useCirclesState } from './useCircles';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { Checkbox } from '../../components/ui/checkbox';
+import { THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
 
 /**
  * Sharing the local model server with Circles (ADR 0034 §1, §4), on the Circles screen. Models,
@@ -142,15 +143,15 @@ export const CircleSharingPanel: React.FC<{ circles: CirclesState }> = ({ circle
     });
 
   const awayDetail = !sharing.away
-    ? `Off: members can't use your models while this Mac sleeps. Turn on to keep it awake while ${APP_NAME} is open.`
+    ? `Off: members can't use your models while ${THIS_HOST} sleeps. Turn on to keep it awake while ${APP_NAME} is open.`
     : sharing.paused
-      ? `On, but this Mac can sleep while sharing is paused. Only works while ${APP_NAME} is open.`
-      : `This Mac stays awake so members can use your models while you're away. Only while ${APP_NAME} is open.`;
+      ? `On, but ${THIS_HOST} can sleep while sharing is paused. Only works while ${APP_NAME} is open.`
+      : `${THIS_HOST_TITLE} stays awake so members can use your models while you're away. Only while ${APP_NAME} is open.`;
 
   return (
-    <section aria-label="Shared from this Mac" role="group" className="flex flex-col gap-3">
+    <section aria-label={`Shared from ${THIS_HOST}`} role="group" className="flex flex-col gap-3">
       <h2 className="flex items-center gap-1.5 text-title font-medium text-fg">
-        Shared from this Mac
+        Shared from {THIS_HOST}
         <InfoTip label="sharing with Circles">
           Members can put your models in their chats. Their prompts reach your model server, and your
           model&apos;s replies drive their agent. {APP_NAME} keeps only who asked, which model, token counts and timings.

@@ -1,4 +1,5 @@
 import Store from 'electron-store';
+import { appFirstModel } from '../../../shared/appFirstEntry';
 import { LOCAL_LLM_CAPABILITIES } from '../../../shared/llmConnectionDefaults';
 import type {
   InferenceProvidersStatus,
@@ -17,7 +18,12 @@ import type {
 } from '../../../shared/types/onboarding';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
 import type { ChainSlots } from '../inference/appInferenceChoice';
-import { encryptToBase64, isOsEncryptionAvailable, tryDecryptFromBase64 } from '../secrets/osEncryption';
+import {
+  decryptFromBase64,
+  encryptToBase64,
+  isOsEncryptionAvailable,
+  tryDecryptFromBase64,
+} from '../secrets/osEncryption';
 import { secretPreview } from '../secrets/secretPreview';
 import { dummyApiKeyForLocalLlm } from './LocalLlmDiscovery';
 import { notifyConnectionSaved } from './onboardingExtensions';
@@ -50,6 +56,11 @@ interface OpenAiOnboardingStoreShape {
   schemaVersion?: number;
   slots?: InferenceSlots;
   appDefault?: InferenceSlotId | null;
+  /**
+   * The model the app's first entry names on the `appDefault` slot. Absent means the slot's own
+   * model. Set and cleared with `appDefault`.
+   */
+  appDefaultModel?: string;
   /** A shared model as the app default; `appDefault` is null while it is set (ADR 0036). */
   appSharedModel?: InferenceChainEntry;
   /** Slot entries tried after the app default (ADR 0033). Peer entries arrive with Circles. */
@@ -173,6 +184,7 @@ export function classifyInferenceSlot(input: {
 }
 
 function readSlots(): InferenceSlots {
+  migrateOnce();
   return { ...(store.get('slots') ?? {}) };
 }
 
@@ -182,6 +194,7 @@ function slotConnection(slots: InferenceSlots, slot: InferenceSlotId): StoredCon
 }
 
 function writeSlots(slots: InferenceSlots): void {
+  migrateOnce();
   store.set('slots', slots);
 }
 
@@ -198,31 +211,50 @@ function removeSlot(slot: InferenceSlotId): void {
   ephemeralHealth.delete(slot);
 }
 
-/** Raw reads and writes of the app inference choice. appInferenceChoice owns the rules for it. */
+/**
+ * Reads and writes of the app inference choice, each on the migrated document. appInferenceChoice
+ * owns the rules for it.
+ */
 export const appChoiceStorage = {
   // An id that left the catalog reads as no default (ADR 0074 §9).
   appDefault: (): InferenceSlotId | null => {
+    migrateOnce();
     const slot = store.get('appDefault');
     return isStoredSlotId(slot) ? slot : null;
   },
-  setAppDefault: (slot: InferenceSlotId | null): void => store.set('appDefault', slot),
-  shared: (): InferenceChainEntry | null => store.get('appSharedModel') ?? null,
+  appDefaultModel: (): string | null => {
+    migrateOnce();
+    return store.get('appDefaultModel')?.trim() || null;
+  },
+  /** Every change of the default slot sets or clears its model, so a model never moves to another slot. */
+  setAppDefault: (slot: InferenceSlotId | null, modelId?: string | null): void => {
+    migrateOnce();
+    store.set('appDefault', slot);
+    const model = slot ? modelId?.trim() : '';
+    if (model) store.set('appDefaultModel', model);
+    else deleteStoreKey('appDefaultModel');
+  },
+  shared: (): InferenceChainEntry | null => {
+    migrateOnce();
+    return store.get('appSharedModel') ?? null;
+  },
   setShared: (entry: InferenceChainEntry | null): void => {
+    migrateOnce();
     if (entry) store.set('appSharedModel', entry);
     else deleteStoreKey('appSharedModel');
   },
-  fallbacks: (): InferenceChainEntry[] => store.get('appFallbacks') ?? [],
-  setFallbacks: (entries: InferenceChainEntry[]): void => store.set('appFallbacks', entries),
+  fallbacks: (): InferenceChainEntry[] => {
+    migrateOnce();
+    return store.get('appFallbacks') ?? [];
+  },
+  setFallbacks: (entries: InferenceChainEntry[]): void => {
+    migrateOnce();
+    store.set('appFallbacks', entries);
+  },
 };
-
-function storedAppDefault(): InferenceSlotId | null {
-  ensureV2Document();
-  return appChoiceStorage.appDefault();
-}
 
 /** The slots as the chain rules see them, read once. */
 export function storedChainSlots(): ChainSlots {
-  ensureV2Document();
   const slots = readSlots();
   return {
     modelId: (slot) => slotConnection(slots, slot)?.modelId?.trim() || undefined,
@@ -235,7 +267,6 @@ export function storedChainSlots(): ChainSlots {
  * Saving to the slot would replace that key, whether or not it still decrypts.
  */
 export function slotHasStoredKey(slot: InferenceSlotId): boolean {
-  ensureV2Document();
   const connection = slotConnection(readSlots(), slot);
   return Boolean(connection?.endpointUrl && connection.encryptedApiKey);
 }
@@ -260,9 +291,20 @@ function replaceStoredCiphertext(from: string, to: string): void {
   }
 }
 
-async function decryptApiKey(encrypted: string | undefined): Promise<string | null> {
+/**
+ * The stored key in plain text, or null when it is missing, encryption is unavailable or it
+ * doesn't decrypt. A caller that has already checked encryption passes the result, so the
+ * check isn't repeated for every key.
+ */
+async function decryptApiKey(
+  encrypted: string | undefined,
+  encryptionAvailable?: boolean
+): Promise<string | null> {
   if (!encrypted) return null;
-  return tryDecryptFromBase64(encrypted, (reEncrypted) => replaceStoredCiphertext(encrypted, reEncrypted));
+  const onReEncrypted = (reEncrypted: string) => replaceStoredCiphertext(encrypted, reEncrypted);
+  if (encryptionAvailable === undefined) return tryDecryptFromBase64(encrypted, onReEncrypted);
+  if (!encryptionAvailable) return null;
+  return decryptFromBase64(encrypted, onReEncrypted).catch((): null => null);
 }
 
 function v1ConnectionFromRoot(): StoredConnection | null {
@@ -292,8 +334,19 @@ function clearV1RootKeys(): void {
   deleteStoreKey('authScheme');
 }
 
-export function ensureV2Document(): void {
+/** Set once this process has seen a v2 document, so later reads skip the check. */
+let migrated = false;
+
+/**
+ * Bring a v1 document (one connection at the root) to v2 (slots keyed by id). The migration is
+ * lazy: readSlots, writeSlots and every appChoiceStorage accessor call it, so no caller sees or
+ * writes over v1 data. It writes the store only when the document is still v1.
+ */
+function migrateOnce(): void {
+  if (migrated) return;
+  // Raw store calls only from here on: the accessors call this function.
   if (store.get('schemaVersion') === INFERENCE_SCHEMA_VERSION) {
+    migrated = true;
     return;
   }
 
@@ -301,44 +354,53 @@ export function ensureV2Document(): void {
   const v1 = v1ConnectionFromRoot();
   if (v1 && (!existingSlots || Object.keys(existingSlots).length === 0)) {
     const slot = classifyInferenceSlot(v1);
-    writeSlots({ [slot]: v1 });
-    appChoiceStorage.setAppDefault(slot);
+    store.set('slots', { [slot]: v1 });
+    store.set('appDefault', slot);
   } else if (!existingSlots) {
-    writeSlots({});
+    store.set('slots', {});
     if (store.get('appDefault') === undefined) {
-      appChoiceStorage.setAppDefault(null);
+      store.set('appDefault', null);
     }
   } else if (store.get('appDefault') === undefined) {
-    appChoiceStorage.setAppDefault(null);
+    store.set('appDefault', null);
   }
 
   store.set('schemaVersion', INFERENCE_SCHEMA_VERSION);
   clearV1RootKeys();
+  migrated = true;
 }
 
-async function slotHasMaterial(connection: StoredConnection | undefined): Promise<boolean> {
-  if (!connection?.endpointUrl || !connection.encryptedApiKey) return false;
-  return Boolean(await decryptApiKey(connection.encryptedApiKey));
+/**
+ * Whether a slot can serve: an endpoint, a model and its key already decrypted. A key only
+ * decrypts while OS encryption is available, so a non-null key covers that check too.
+ */
+function slotConfiguredWithKey(
+  connection: StoredConnection | undefined,
+  apiKey: string | null
+): boolean {
+  return Boolean(connection?.endpointUrl && apiKey && connection.modelId?.trim());
 }
 
-async function slotIsConfigured(connection: StoredConnection | undefined): Promise<boolean> {
-  return Boolean(
-    (await slotHasMaterial(connection)) &&
-      connection?.modelId?.trim() &&
-      (await isOsEncryptionAvailable())
-  );
+async function slotIsConfigured(
+  connection: StoredConnection | undefined,
+  encryptionAvailable?: boolean
+): Promise<boolean> {
+  if (!connection?.endpointUrl) return false;
+  const apiKey = await decryptApiKey(connection.encryptedApiKey, encryptionAvailable);
+  return slotConfiguredWithKey(connection, apiKey);
 }
 
 async function buildSlotStatus(
   connection: StoredConnection | undefined,
-  slot: InferenceSlotId
+  slot: InferenceSlotId,
+  encryptionAvailable: boolean
 ): Promise<LlmSlotStatus | undefined> {
   if (!connection?.endpointUrl && !connection?.encryptedApiKey) {
     return undefined;
   }
-  const apiKey = await decryptApiKey(connection.encryptedApiKey);
+  const apiKey = await decryptApiKey(connection.encryptedApiKey, encryptionAvailable);
   return {
-    configured: await slotIsConfigured(connection),
+    configured: slotConfiguredWithKey(connection, apiKey),
     endpointUrl: connection.endpointUrl || undefined,
     modelId: connection.modelId?.trim() || undefined,
     provider: connection.provider || undefined,
@@ -352,28 +414,33 @@ async function buildSlotStatus(
 }
 
 export async function getOpenAiOnboardingStatus(): Promise<InferenceProvidersStatus> {
-  ensureV2Document();
   const slots = readSlots();
   const appDefault = appChoiceStorage.appDefault();
   const encryptionAvailable = await isOsEncryptionAvailable();
-  const defaultConnection = appDefault ? slots[appDefault] : undefined;
   const appSharedModel = appChoiceStorage.shared();
+  const appDefaultModel = appChoiceStorage.appDefaultModel();
+  const slotIds = storedSlotIds();
+  const slotStatuses = await Promise.all(
+    slotIds.map((slot) => buildSlotStatus(slots[slot], slot, encryptionAvailable))
+  );
   const status: InferenceProvidersStatus = {
-    // A shared model counts even while it can't serve: a send says why, and Settings offers others.
-    configured: Boolean(appSharedModel) || (await slotIsConfigured(defaultConnection)),
+    configured: false,
     encryptionAvailable,
     appDefault,
+    ...(appDefault && appDefaultModel ? { appDefaultModel } : {}),
     ...(appSharedModel ? { appSharedModel } : {}),
     appFallbacks: appChoiceStorage.fallbacks(),
     slots: {},
   };
-
-  for (const slot of storedSlotIds()) {
-    const slotStatus = await buildSlotStatus(slots[slot], slot);
+  slotIds.forEach((slot, index) => {
+    const slotStatus = slotStatuses[index];
     if (slotStatus) {
       status.slots[slot] = slotStatus;
     }
-  }
+  });
+  // A shared model counts even while it can't serve: a send says why, and Settings offers others.
+  status.configured =
+    Boolean(appSharedModel) || Boolean(appDefault && status.slots[appDefault]?.configured);
 
   const pending = store.get('pendingProviderSetup');
   if (pending && !status.configured) {
@@ -383,7 +450,7 @@ export async function getOpenAiOnboardingStatus(): Promise<InferenceProvidersSta
   const saved = store.get('savedOpenRouterConnection');
   if (saved) {
     status.savedOpenRouterKey = {
-      preview: secretPreview(await decryptApiKey(saved.encryptedApiKey)).preview,
+      preview: secretPreview(await decryptApiKey(saved.encryptedApiKey, encryptionAvailable)).preview,
       modelId: saved.modelId?.trim() || undefined,
     };
   }
@@ -391,14 +458,12 @@ export async function getOpenAiOnboardingStatus(): Promise<InferenceProvidersSta
 }
 
 export async function getSlotApiKey(slot: InferenceSlotId | null): Promise<string | null> {
-  ensureV2Document();
   if (!slot) return null;
   return decryptApiKey(slotConnection(readSlots(), slot)?.encryptedApiKey);
 }
 
 /** Every stored model key, including OpenRouter's while disconnected. For masking only. */
 export async function storedApiKeys(): Promise<string[]> {
-  ensureV2Document();
   const connections = [...Object.values(readSlots()), store.get('savedOpenRouterConnection')];
   // One unreadable key leaves the others in.
   const keys = await Promise.all(
@@ -422,8 +487,9 @@ async function materialFromStored(
   connection: StoredConnection | undefined
 ): Promise<(Omit<LlmConnection, 'modelId'> & { modelId?: string }) | null> {
   if (!connection) return null;
+  // The key only decrypts while OS encryption is available, so it needs no second check.
   const apiKey = await decryptApiKey(connection.encryptedApiKey);
-  if (!connection.endpointUrl || !apiKey || !(await isOsEncryptionAvailable())) {
+  if (!connection.endpointUrl || !apiKey) {
     return null;
   }
   return {
@@ -441,7 +507,6 @@ async function materialFromStored(
 export function getSlotConnectionMaterial(
   slot: InferenceSlotId
 ): Promise<(Omit<LlmConnection, 'modelId'> & { modelId?: string }) | null> {
-  ensureV2Document();
   return materialFromStored(slotConnection(readSlots(), slot));
 }
 
@@ -473,7 +538,7 @@ export async function storedMaterialFor(input: {
 export async function getStoredLlmConnectionMaterial(): Promise<(Omit<LlmConnection, 'modelId'> & {
   modelId?: string;
 }) | null> {
-  const slot = storedAppDefault();
+  const slot = appChoiceStorage.appDefault();
   if (!slot) return null;
   return getSlotConnectionMaterial(slot);
 }
@@ -494,13 +559,14 @@ export async function getSlotLlmConnection(slot: InferenceSlotId): Promise<LlmCo
 }
 
 export async function getLlmConnection(): Promise<LlmConnection | null> {
-  const slot = storedAppDefault();
+  const slot = appChoiceStorage.appDefault();
   if (!slot) return null;
-  return getSlotLlmConnection(slot);
+  const connection = await getSlotLlmConnection(slot);
+  return connection && { ...connection, modelId: appFirstModel(appChoiceStorage.appDefaultModel(), connection.modelId) };
 }
 
 function assignAppDefaultIfEmpty(slot: InferenceSlotId): void {
-  if (!storedAppDefault() && !appChoiceStorage.shared()) {
+  if (!appChoiceStorage.appDefault() && !appChoiceStorage.shared()) {
     appChoiceStorage.setAppDefault(slot);
   }
 }
@@ -520,7 +586,6 @@ function persistSlotConnection(
   },
   options: { makeDefault?: boolean } = {}
 ): void {
-  ensureV2Document();
   const saved = slot === 'openrouter' ? store.get('savedOpenRouterConnection') : undefined;
   const existing = readSlots()[slot] ?? saved;
   const connection: StoredConnection = {
@@ -618,8 +683,7 @@ export async function saveLlmConnection(input: SaveLlmConnectionInput): Promise<
 }
 
 export async function updateLlmModel(modelId: string, slot?: InferenceSlotId): Promise<UpdateLlmModelResult> {
-  ensureV2Document();
-  const target = slot ?? storedAppDefault();
+  const target = slot ?? appChoiceStorage.appDefault();
   if (!target) {
     return {
       success: false,
@@ -648,13 +712,11 @@ export function getPendingProviderSetup(): PendingProviderSetup | undefined {
 }
 
 export function setPendingProviderSetup(pending: PendingProviderSetup): Promise<InferenceProvidersStatus> {
-  ensureV2Document();
   store.set('pendingProviderSetup', pending);
   return getOpenAiOnboardingStatus();
 }
 
 export function clearPendingProviderSetup(): Promise<InferenceProvidersStatus> {
-  ensureV2Document();
   deleteStoreKey('pendingProviderSetup');
   return getOpenAiOnboardingStatus();
 }
@@ -685,8 +747,9 @@ export async function saveLocalLlmEndpoint(input: {
 
 async function nextDefaultAfterClear(cleared: InferenceSlotId): Promise<InferenceSlotId | null> {
   const slots = readSlots();
+  const encryptionAvailable = await isOsEncryptionAvailable();
   for (const slot of storedSlotIds()) {
-    if (slot !== cleared && (await slotIsConfigured(slots[slot]))) {
+    if (slot !== cleared && (await slotIsConfigured(slots[slot], encryptionAvailable))) {
       return slot;
     }
   }
@@ -694,9 +757,8 @@ async function nextDefaultAfterClear(cleared: InferenceSlotId): Promise<Inferenc
 }
 
 export async function clearLlmSlot(slot: InferenceSlotId): Promise<ClearOpenAiConfigResult> {
-  ensureV2Document();
   return withStatus({}, async () => {
-    const wasDefault = storedAppDefault() === slot;
+    const wasDefault = appChoiceStorage.appDefault() === slot;
     const connection = readSlots()[slot];
     removeSlot(slot);
     // OpenRouter's key cost the user a sign-in, so disconnecting keeps it for a later reconnect.
@@ -711,7 +773,6 @@ export async function clearLlmSlot(slot: InferenceSlotId): Promise<ClearOpenAiCo
 
 /** Put a disconnected OpenRouter connection back, key and model included, with no sign-in. */
 export async function reconnectSavedOpenRouterKey(): Promise<SaveLlmConnectionResult> {
-  ensureV2Document();
   const saved = store.get('savedOpenRouterConnection');
   if (!saved || !(await decryptApiKey(saved.encryptedApiKey))) {
     return {
@@ -729,13 +790,11 @@ export async function reconnectSavedOpenRouterKey(): Promise<SaveLlmConnectionRe
 }
 
 export async function forgetSavedOpenRouterKey(): Promise<ClearOpenAiConfigResult> {
-  ensureV2Document();
   deleteStoreKey('savedOpenRouterConnection');
   return { success: true, status: await getOpenAiOnboardingStatus() };
 }
 
 export async function clearOpenAiConfig(): Promise<ClearOpenAiConfigResult> {
-  ensureV2Document();
   return withStatus({}, async () => {
     writeSlots({});
     appChoiceStorage.setAppDefault(null);
@@ -755,13 +814,13 @@ export function getSlotHealth(slot: InferenceSlotId): LlmSlotHealth | undefined 
 }
 
 export function markSlotLastSeen(slot: InferenceSlotId, at: string = new Date().toISOString()): void {
-  ensureV2Document();
   const connection = readSlots()[slot];
   if (!connection) return;
   writeSlot(slot, { ...connection, lastSeenAt: at });
 }
 
 export function writeV1DocumentForTesting(input: StoredConnection): void {
+  migrated = false;
   store.set('schemaVersion', undefined as never);
   store.set('slots', undefined as never);
   store.set('appDefault', undefined as never);

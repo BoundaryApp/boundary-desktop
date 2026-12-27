@@ -18,7 +18,7 @@ import {
   sourceOptions,
   type AllChatsFilter,
 } from './allChatsFilter';
-import { ProjectGlyph } from './ProjectGlyph';
+import { ScopeTag } from './ScopeTag';
 import { isFiled } from './projectMove';
 import { ConversationMark } from './ConversationMark';
 import { findRunningTurn, useRunningTurns } from './runningTurns';
@@ -39,9 +39,11 @@ interface AllChatsPaneProps {
   channels: ChannelRecord[];
   /** The kind chip to start on; "All Hermes chats…" opens on `hermes`. */
   initialKind?: AllChatsFilter['kind'];
-  /** Projects for the Project column and filter (ADR 0024 §8). */
+  /** Projects for the scope column and filter (ADR 0024 §8 as amended by 0084 §8). */
   projects?: HermesProjectRecord[];
-  /** The project filter to start on (a project id or `none`); null is any. */
+  /** Where a conversation is listed (`conversationScope`). */
+  scopeOf: (thread: HermesChatThreadSummary) => string | null | undefined;
+  /** The scope filter to start on (a project id or `none` for Home); null is any. */
   initialProject?: string | null;
   sameChat: (a: string | null | undefined, b: string | null | undefined) => boolean;
   onOpen: (threadId: string) => void;
@@ -50,17 +52,6 @@ interface AllChatsPaneProps {
 }
 
 const NO_PROJECTS: HermesProjectRecord[] = [];
-
-function ProjectTag({ project }: { project: HermesProjectRecord | null }) {
-  return (
-    <span className={`wb-all-project${project ? '' : ' is-none'}`}>
-      <ProjectGlyph project={project} inline />
-      <span className="wb-all-project-name" title={project?.name ?? 'No project'}>
-        {project?.name ?? 'No project'}
-      </span>
-    </span>
-  );
-}
 
 function ListIcon() {
   return (
@@ -74,9 +65,9 @@ function ListIcon() {
 }
 
 /**
- * All chats (was Recent): every conversation of every kind, newest first, with kind, agent
- * and source filters and title search. A place to jump from, never where the app lands
- * (ADR 0023, keeping 0007's rule).
+ * All chats (was Recent): every conversation of every kind in every scope, newest first, with
+ * kind, agent, scope and source filters and title search. A place to jump from, never where the
+ * app lands (ADR 0023, keeping 0007's rule); search's Go to opens it (ADR 0084 §8).
  */
 export const AllChatsPane: React.FC<AllChatsPaneProps> = ({
   threads,
@@ -84,6 +75,7 @@ export const AllChatsPane: React.FC<AllChatsPaneProps> = ({
   channels,
   initialKind = 'all',
   projects = NO_PROJECTS,
+  scopeOf,
   initialProject = null,
   sameChat,
   onOpen,
@@ -96,8 +88,11 @@ export const AllChatsPane: React.FC<AllChatsPaneProps> = ({
   });
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const showProjects = projects.length > 0;
-  const projectOf = (thread: HermesChatThreadSummary) =>
-    projects.find((p) => p.id === thread.projectId) ?? null;
+  const scopeTag = (thread: HermesChatThreadSummary) => {
+    const scope = scopeOf(thread);
+    // An agent's thread listed without a scope has no tag.
+    return scope === undefined ? null : <ScopeTag project={projects.find((p) => p.id === scope) ?? null} />;
+  };
   const toggleSelected = (id: string) =>
     setSelected((prev) => {
       const next = new Set(prev);
@@ -123,8 +118,8 @@ export const AllChatsPane: React.FC<AllChatsPaneProps> = ({
 
   const shown = useMemo(
     () =>
-      filterAllChats(threads, filter, { agents, channels }).sort(newestFirst),
-    [threads, filter, agents, channels]
+      filterAllChats(threads, filter, { agents, channels, scopeOf }).sort(newestFirst),
+    [threads, filter, agents, channels, scopeOf]
   );
   const groups = useMemo(() => groupThreadsByRecency(shown), [shown]);
   const findThread = (id: string) => threads.find((t) => sameChat(t.id, id)) ?? null;
@@ -194,22 +189,22 @@ export const AllChatsPane: React.FC<AllChatsPaneProps> = ({
             {showProjects ? (
               <NativeSelect
                 size="sm" className="max-w-[180px]"
-                aria-label="Project"
+                aria-label="Scope"
                 title={
                   filter.project === NO_PROJECT_FILTER
-                    ? 'No project'
-                    : (projects.find((p) => p.id === filter.project)?.name ?? 'Any project')
+                    ? 'Home'
+                    : (projects.find((p) => p.id === filter.project)?.name ?? 'Any scope')
                 }
                 value={filter.project ?? ''}
                 onChange={(e) => set({ project: e.target.value || null })}
               >
-                <option value="">Any project</option>
+                <option value="">Any scope</option>
+                <option value={NO_PROJECT_FILTER}>Home</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
                 ))}
-                <option value={NO_PROJECT_FILTER}>No project</option>
               </NativeSelect>
             ) : null}
             {sources.length > 1 || filter.source ? (
@@ -298,21 +293,7 @@ export const AllChatsPane: React.FC<AllChatsPaneProps> = ({
                             : `${conversationAgent(thread, agents)?.displayName ?? hermesName} is working`
                         }
                       />
-                      {showProjects ? (
-                        isFiled(thread) ? (
-                          <ProjectTag project={projectOf(thread)} />
-                        ) : (
-                          // A DM is never filed; say where its agent works (ADR 0024 §7).
-                          <span className="wb-all-project is-none">
-                            <span
-                              className="wb-all-project-name"
-                              title={projectOf(thread) ? `Works in ${projectOf(thread)!.name}` : undefined}
-                            >
-                              {projectOf(thread) ? `Works in ${projectOf(thread)!.name}` : 'No folder'}
-                            </span>
-                          </span>
-                        )
-                      ) : null}
+                      {showProjects ? <span className="wb-all-scope">{scopeTag(thread)}</span> : null}
                       <span className="wb-all-when">{formatRowTime(Date.parse(thread.updatedAt ?? ''))}</span>
                     </button>
                     </div>

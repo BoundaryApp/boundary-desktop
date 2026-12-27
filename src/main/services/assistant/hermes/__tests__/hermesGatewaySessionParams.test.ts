@@ -48,3 +48,25 @@ describe('session context', () => {
     expect(await resumeParams({ omitMessages: true })).not.toHaveProperty('context');
   });
 });
+
+async function deleteParams(opts?: Parameters<HermesGatewaySession['deleteSession']>[1]) {
+  const sent: Record<string, unknown>[] = [];
+  const session = new HermesGatewaySession();
+  vi.spyOn(session, 'ensureConnected').mockResolvedValue({
+    request: async (_method: string, params: Record<string, unknown>) => {
+      sent.push(params);
+      return { deleted: 's' };
+    },
+  } as unknown as JsonRpcGatewayClient);
+  await session.deleteSession('s', opts);
+  return sent[0];
+}
+
+describe('deleteSession profile', () => {
+  it('is sent trimmed, and left out when empty', async () => {
+    expect(await deleteParams({ profile: ' scout ' })).toStrictEqual({ session_id: 's', profile: 'scout' });
+    for (const opts of [undefined, { profile: null }, { profile: ' ' }]) {
+      expect(await deleteParams(opts)).toStrictEqual({ session_id: 's' });
+    }
+  });
+});

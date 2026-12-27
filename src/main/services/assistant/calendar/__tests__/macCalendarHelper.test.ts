@@ -8,8 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ app: { isPackaged: false, getAppPath: () => '/nonexistent' } }));
 vi.mock('../../../../persistDebugLog', () => ({ persistDebugLog: vi.fn() }));
 
-import { MacCalendarHelper } from '../macCalendarHelper';
+import { stubPlatform } from '../../../__tests__/stubPlatform';
+import { getMacCalendarHelper, MacCalendarHelper } from '../macCalendarHelper';
 import { MacHelperError } from '../macCalendarProtocol';
+import { persistDebugLog } from '../../../../persistDebugLog';
 import { serveFakeCalendarHelper } from './fixtures/fake-calendar-helper.mjs';
 
 const fakeScript = path.join(
@@ -318,5 +320,22 @@ describe('MacCalendarHelper', () => {
     expect(text).not.toContain('SecretParamValue');
     expect(text).not.toContain('Secret Title');
     helper.stop();
+  });
+});
+
+describe('off macOS', () => {
+  it('never starts the helper, even on restart', async () => {
+    stubPlatform('win32');
+    const spawnHelper = vi.fn();
+    const helper = new MacCalendarHelper({ binaryPath: 'unused', spawn: spawnHelper, supported: false, log: vi.fn() });
+    await expect(helper.request('status')).rejects.toMatchObject({ code: 'missing' });
+    helper.restart();
+    expect(helper.state()).toBe('missing');
+    expect(spawnHelper).not.toHaveBeenCalled();
+
+    await expect(getMacCalendarHelper().request('status')).rejects.toMatchObject({ code: 'missing' });
+    // An attempt to spawn the absent binary would still be in flight here, with a child to report.
+    expect(getMacCalendarHelper().state()).toBe('missing');
+    expect(vi.mocked(persistDebugLog)).not.toHaveBeenCalledWith('calendars', 'calendar helper started', expect.anything());
   });
 });

@@ -83,13 +83,17 @@ export {
   usedServiceKinds,
   useService,
 } from './servicesView';
-// Test runs drive shared folders through these.
+// `readOnlySharedFolderRoots` keeps readers' copies off Hermes's write roots; test runs drive
+// shared folders through the rest.
 export {
   addSharedFolder,
   checkFolderToShare,
   defaultSharedFolderRoot,
   listSharedFolders,
+  readOnlySharedFolderRoots,
   removeSharedFolder,
+  pauseSharedFolder,
+  resumeSharedFolder,
   resolveSharedFolderConflict,
   setSharedFolderRole,
   shareFolder,
@@ -97,4 +101,4 @@ export {
   sharedFolderHistory,
   sharedFoldersOnMac,
 } from './sharedFoldersService';
-export { conflictPath } from './folderOps';
+export { conflictPath } from '../shared';

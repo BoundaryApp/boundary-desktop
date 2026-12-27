@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { RunningWorkItem, UpdateSnapshot } from '../../shared/types/updates';
+import { LAST_CALL_SECONDS, type RunningWorkItem, type UpdateSnapshot } from '../../shared/types/updates';
 import { Sheet } from '../components/ui/sheet';
 import { WorkingDot } from './chat/WorkingDot';
 import { APP_NAME } from '../../shared/buildIdentity';
+import { errorText } from '../../shared/utils/errorText';
 import { Button } from '../components/ui/button';
 import { describeUpdate, remainingTasks, type UpdateActionId, type UpdateStage } from './updateModel';
 import { cardOpenedStore, updatesStore, useCardOpened, useUpdates } from './updatesStore';
@@ -53,16 +54,37 @@ function WorkIcon({ kind }: { kind: RunningWorkItem['kind'] }) {
   );
 }
 
+/** Electron's "Error invoking remote method …" prefix comes off; the handler's message stays. */
+function failureText(what: string, error: unknown): string {
+  const raw = errorText(error, '');
+  const detail = raw.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '').trim();
+  return detail ? `Couldn’t ${what}. ${detail}` : `Couldn’t ${what}.`;
+}
+
+/** Runs a bridge call and hands its failure, as a line for people, to `onError`. */
+function attempt(call: Promise<unknown> | undefined, what: string, onError: (message: string) => void): void {
+  void call?.catch((error: unknown) => onError(failureText(what, error)));
+}
+
+const ignore = (): void => undefined;
+
 /** **Restart to update**: restarts at once unless work is running, then asks in a sheet. */
-export function useRestartToInstall(): { restart: () => void; sheet: React.ReactNode } {
+export function useRestartToInstall(onError: (message: string) => void = ignore): {
+  restart: () => void;
+  sheet: React.ReactNode;
+} {
   const [running, setRunning] = useState<RunningWorkItem[] | null>(null);
   const api = window.electronAPI?.updates;
 
   const restart = useCallback(() => {
-    void api?.restart({ force: false }).then((result) => {
-      if (result.status === 'work-running') setRunning(result.items);
-    });
-  }, [api]);
+    attempt(
+      api?.restart({ force: false }).then((result) => {
+        if (result.status === 'work-running') setRunning(result.items);
+      }),
+      'restart',
+      onError
+    );
+  }, [api, onError]);
 
   const sheet = running ? (
     <Sheet
@@ -82,7 +104,7 @@ export function useRestartToInstall(): { restart: () => void; sheet: React.React
             type="button"
             onClick={() => {
               setRunning(null);
-              void api?.restart({ force: true });
+              attempt(api?.restart({ force: true }), 'restart', onError);
             }}
           >
             Restart now
@@ -92,7 +114,7 @@ export function useRestartToInstall(): { restart: () => void; sheet: React.React
             block
             type="button"
             onClick={() => {
-              void api?.restartWhenFinished(running);
+              attempt(api?.restartWhenFinished(running), 'set the restart', onError);
               setRunning(null);
             }}
           >
@@ -127,31 +149,35 @@ export function useRestartToInstall(): { restart: () => void; sheet: React.React
 
 /**
  * Runs an action from the update description against the bridge. **See what changed** belongs
- * to the card, which handles it before this.
+ * to the card, which handles it before this. A call that fails hands its line to `onError`.
  */
-export function runUpdateAction(id: UpdateActionId, restartToUpdate: () => void): void {
+export function runUpdateAction(
+  id: UpdateActionId,
+  restartToUpdate: () => void,
+  onError: (message: string) => void
+): void {
   const api = window.electronAPI?.updates;
   switch (id) {
     case 'move-to-applications':
-      void api?.moveToApplications();
+      attempt(api?.moveToApplications(), `move ${APP_NAME} to Applications`, onError);
       return;
     case 'restart-now':
-      void api?.restart({ force: true });
+      attempt(api?.restart({ force: true }), 'restart', onError);
       return;
     case 'cancel-waiting':
-      void api?.cancelWaiting();
+      attempt(api?.cancelWaiting(), 'cancel the restart', onError);
       return;
     case 'restart-to-update':
       restartToUpdate();
       return;
     case 'download':
-      void api?.download();
+      attempt(api?.download(), 'start the download', onError);
       return;
     case 'skip':
-      void api?.skipVersion();
+      attempt(api?.skipVersion(), 'skip this version', onError);
       return;
     case 'check':
-      void api?.check();
+      attempt(api?.check(), 'check for updates', onError);
       return;
     case 'see-what-changed':
       return;
@@ -199,7 +225,7 @@ export const UpdateRailButton: React.FC<{ className?: string }> = ({ className =
   const remaining = remainingTasks(state);
   const done = state.restartIn === null
     ? 1 - remaining / Math.max(1, state.waiting.length)
-    : 1 - state.restartIn / 30;
+    : 1 - state.restartIn / LAST_CALL_SECONDS;
   // The rail's waiting label is shorter than the card's title, which counts the tasks.
   const label =
     stage === 'waiting'
@@ -314,7 +340,8 @@ const CARD_DISMISS: Partial<Record<UpdateStage, { label: string; link: boolean }
 export const UpdateCard: React.FC<{ onOpenUpdates: () => void }> = ({ onOpenUpdates }) => {
   const state = useUpdates();
   const cardOpened = useCardOpened();
-  const { restart, sheet } = useRestartToInstall();
+  const [error, setError] = useState<string | null>(null);
+  const { restart, sheet } = useRestartToInstall(setError);
   const api = window.electronAPI?.updates;
   const ref = useRef<HTMLElement>(null);
 
@@ -356,11 +383,12 @@ export const UpdateCard: React.FC<{ onOpenUpdates: () => void }> = ({ onOpenUpda
   const dismiss = CARD_DISMISS[stage];
   const skip = description.actions.find((action) => action.id === 'skip');
   const run = (id: UpdateActionId) => {
+    setError(null);
     if (id === 'see-what-changed') {
       collapse();
       onOpenUpdates();
     } else {
-      runUpdateAction(id, restart);
+      runUpdateAction(id, restart, setError);
     }
   };
 
@@ -390,9 +418,14 @@ export const UpdateCard: React.FC<{ onOpenUpdates: () => void }> = ({ onOpenUpda
         <p>{description.body}</p>
       )}
       {description.note ? <p>{description.note}</p> : null}
+      {error ? (
+        <p className="wb-update-error" role="alert">
+          {error}
+        </p>
+      ) : null}
       {state.restartIn !== null && stage === 'last-call' ? (
         <div className="wb-update-bar" aria-hidden="true">
-          <i className="is-drain" style={{ width: `${(state.restartIn / 30) * 100}%` }} />
+          <i className="is-drain" style={{ width: `${(state.restartIn / LAST_CALL_SECONDS) * 100}%` }} />
         </div>
       ) : null}
       {stage === 'downloading' ? <DownloadBar percent={state.downloadPercent} /> : null}

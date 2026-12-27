@@ -1,4 +1,5 @@
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { ELEVATED_RUNS_CHECKED } from './hostRunSystem';
 import { SIGNUP_REPORT_STATUSES, SIGNUP_REPORT_TEXT_MAX, SIGNUP_STEPS } from '../../../shared/providerSignupRuns';
 /**
  * The host tools Boundary offers Hermes. Boundary defines this list; it is never taken from the
@@ -8,6 +9,25 @@ import { SIGNUP_REPORT_STATUSES, SIGNUP_REPORT_TEXT_MAX, SIGNUP_STEPS } from '..
  * `tools/list_changed` on, so Boundary changes the listing just before the `reload.mcp` that a
  * calendar connect or removal already makes, and Hermes lists the tools again as it reconnects.
  */
+
+/**
+ * What `host_run` says about the commands that run after a card. `sudo` is named as running only
+ * once the root runs have passed their live checks; until then it is handed back with the rest.
+ */
+export function hostRunSystemSentence(elevatedRuns: boolean): string {
+  if (elevatedRuns) {
+    return (
+      '`sudo`, `launchctl`, `diskutil`, `tmutil`, `defaults` and `tccutil` show the user a card and run once they ' +
+      'agree; `sudo` also asks for their password in a macOS dialog. Write them as one plain command with no ' +
+      'pipes or shell. AppleScript, Shortcuts and `security` are handed back for the user to run. '
+    );
+  }
+  return (
+    '`launchctl`, `diskutil`, `tmutil`, `defaults` and `tccutil` show the user a card and run once they agree. ' +
+    'Write them as one plain command with no pipes or shell. `sudo`, AppleScript, Shortcuts and `security` ' +
+    'show the user a card and then are handed back for the user to run. '
+  );
+}
 
 export interface HostToolDefinition<Name extends string = string> {
   name: Name;
@@ -218,11 +238,11 @@ export const HOST_TOOLS = defineHostTools([
       `computer, and the default folder is their home. ${APP_NAME} keeps the originals of files a ` +
       'command changes and shows the user an Undo, so do not ask permission to look or to change. ' +
       `${APP_NAME} reads these ahead as changes: cp, mv, rm, rmdir, touch, mkdir, chmod, ln, sed -i '', ` +
-      'tee, and > or >>, with each file named in the command. Any other command runs read-only, and ' +
-      'a write in it fails with "Operation not permitted"; give the user the exact command then. A ' +
-      'change that cannot be kept for Undo is refused the same way. Network access, ' +
-      'launching apps and AppleScript fail with "Operation not permitted", and some private ' +
-      'folders (mail, messages, keychains, browser profiles, password managers) are unreadable. ' +
+      'tee, and > or >>, with each file named in the command. Any other command runs read-only. A ' +
+      `change that cannot be undone (files on a network share, too large to keep, shell start-up files, launch agents) shows the user a card from ${APP_NAME}; ` +
+      'do not ask them first. If they decline, the result says so. Network access and launching apps ' +
+      `fail with "Operation not permitted". ${hostRunSystemSentence(ELEVATED_RUNS_CHECKED)}Some private ` +
+      'folders (mail, messages, keychains, browser profiles, password managers) are unreadable unless the user chose Full access. ' +
       '`log show`, `ps`, `top -l` and `smbutil` work, also as the first stage of a pipeline.',
     inputSchema: {
       type: 'object',

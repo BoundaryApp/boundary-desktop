@@ -39,14 +39,22 @@ function topEntry(stack: Set<EscapeEntry>): EscapeEntry | undefined {
  * Esc closes the open sheet or dialog. Only the innermost one that uses this hook acts on a
  * given Escape: a sheet opened inside another closes alone. `disabled` (closed) takes it off
  * the stack; `paused` (saving) keeps its place but ignores Escape, so the sheet under it
- * stays open too. Returns the depth to provide to nested content through
- * `EscapeDepthContext`.
+ * stays open too. `accepts`, when given, decides per Escape whether this one is for it; a
+ * refused Escape is left alone (not prevented), so the field it came from keeps its own
+ * behaviour. Returns the depth to provide to nested content through `EscapeDepthContext`.
  */
-export function useEscapeToClose(onClose: () => void, disabled = false, paused = false): number {
+export function useEscapeToClose(
+  onClose: () => void,
+  disabled = false,
+  paused = false,
+  accepts?: (event: KeyboardEvent) => boolean
+): number {
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   const pausedRef = useRef(paused)
   pausedRef.current = paused
+  const acceptsRef = useRef(accepts)
+  acceptsRef.current = accepts
   const depth = useContext(EscapeDepthContext) + 1
   const win = useOwnerWindow()
   useEffect(() => {
@@ -57,6 +65,7 @@ export function useEscapeToClose(onClose: () => void, disabled = false, paused =
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return
       if (topEntry(stack) !== entry || pausedRef.current) return
+      if (acceptsRef.current && !acceptsRef.current(event)) return
       event.preventDefault()
       closeRef.current()
     }

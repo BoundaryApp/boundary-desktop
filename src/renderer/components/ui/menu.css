@@ -18,7 +18,12 @@
   background: var(--surface-1);
   box-shadow: var(--shadow-popover);
   color: var(--text);
+  /* A menu renders in place, so it resets the text styles it could take from where its trigger
+     sits, such as a section label's uppercase. */
   font-size: var(--size-ui);
+  font-weight: var(--weight-regular);
+  letter-spacing: normal;
+  text-transform: none;
   outline: none;
 }
 

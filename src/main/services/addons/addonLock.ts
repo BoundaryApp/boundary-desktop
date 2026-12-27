@@ -15,3 +15,8 @@ export async function runExclusive<T>(work: () => Promise<T>): Promise<T> {
     busy = false;
   }
 }
+
+/** @internal Vitest only: frees the lock that a test's unsettled run left held. */
+export function resetAddonLockForTests(): void {
+  busy = false;
+}

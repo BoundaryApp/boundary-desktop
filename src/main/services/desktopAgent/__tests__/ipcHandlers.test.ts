@@ -1,3 +1,4 @@
+import { globalShortcut } from 'electron';
 import Store from 'electron-store';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeChildWindow, fakeDisplay } from '../../../__tests__/fakeWindow';
@@ -94,5 +95,65 @@ describe('desktop agent IPC (ADR 0058)', () => {
     expect(await h.handlers['desktop-agent:drop']({}, { x: 'a' })).toBeNull();
     expect(await h.handlers['desktop-agent:drag']({}, null)).toBeUndefined();
     expect(config.get('desktopAgentSpot')).toBeUndefined();
+  });
+
+  describe('a refused shortcut leaves the working one stored and held (ADR 0058 §11)', () => {
+    const { register, unregister } = vi.mocked(globalShortcut);
+    /** What Electron holds, going by the calls that reached it. */
+    let held: Set<string>;
+
+    beforeEach(async () => {
+      held = new Set();
+      register.mockImplementation((accelerator) => {
+        // A second registration in one process is the refusal macOS was seen to give.
+        if (accelerator === 'Alt+Space' || held.has(accelerator)) return false;
+        held.add(accelerator);
+        return true;
+      });
+      unregister.mockImplementation((accelerator) => void held.delete(accelerator));
+      await registerWithButton();
+      expect(await set('Control+Alt+B')).toEqual({ success: true });
+      return () => {
+        register.mockReset().mockReturnValue(true);
+        unregister.mockReset();
+      };
+    });
+
+    const set = (accelerator: string | null) => h.handlers['desktop-agent:set-shortcut']({}, accelerator);
+    const expectOnly = async (accelerator: string) => {
+      expect([...held]).toEqual([accelerator]);
+      expect(await h.handlers['desktop-agent:get']({})).toMatchObject({ shortcut: accelerator });
+    };
+
+    it.each([
+      ['Command+J', 'Other apps use ⌘J. Choose another shortcut.'],
+      ['Shift+A', 'Use a key with ⌘, ⌃ or ⌥.'],
+    ])('when Boundary refuses %s', async (accelerator, error) => {
+      expect(await set(accelerator)).toEqual({ success: false, error });
+      await expectOnly('Control+Alt+B');
+    });
+
+    it('when macOS refuses to register the new one', async () => {
+      expect(await set('Alt+Space')).toMatchObject({ success: false });
+      await expectOnly('Control+Alt+B');
+    });
+
+    it('when Electron throws on the new one', async () => {
+      register.mockImplementationOnce(() => {
+        throw new TypeError('conversion failure');
+      });
+      expect(await set('Control+Dead')).toMatchObject({ success: false });
+      await expectOnly('Control+Alt+B');
+    });
+
+    it('and recording the one already held succeeds', async () => {
+      expect(await set('Control+Alt+B')).toEqual({ success: true });
+      await expectOnly('Control+Alt+B');
+    });
+
+    it('while one that is accepted replaces it', async () => {
+      expect(await set('Control+Alt+K')).toEqual({ success: true });
+      await expectOnly('Control+Alt+K');
+    });
   });
 });

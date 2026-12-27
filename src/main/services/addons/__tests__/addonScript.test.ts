@@ -48,6 +48,9 @@ case "$FAKE" in
   rate-limited)
     printf '{"phase":"error","error":"rate_limited","step":"check","message":"Bitwarden is rate limiting","logTail":[],"retryAfter":42}\n'
     exit 4 ;;
+  already-saved)
+    printf '{"phase":"error","error":"already_saved","step":null,"message":"home already has this login","logTail":[],"handle":"bwbroker:home/1"}\\n'
+    exit 4 ;;
   status)
     printf '{"slug": "home", "mode": "cloud", "scope": "folder:Agent", "unlock": "manual", "state": "locked", "error": null, "retry_after": null}\n'
     printf 'not json\n'
@@ -180,6 +183,11 @@ describe('runAddonScript with vault.sh', () => {
   it('keeps rate_limited’s retryAfter from addon.sh’s error line (CR 0028 R1)', async () => {
     const outcome = await run('rate-limited', { script: 'addon.sh', args: ['connect', 'bitwarden', '--instance', 'home', '--json'] });
     expect(outcome).toMatchObject({ kind: 'error', error: 'rate_limited', retryAfter: 42 });
+  });
+
+  it('keeps the item already_saved names on its error line (CR 0049 R3)', async () => {
+    const outcome = await run('already-saved', { script: 'vault.sh', args: ['save-login', '--json'] });
+    expect(outcome).toMatchObject({ kind: 'error', error: 'already_saved', handle: 'bwbroker:home/1' });
   });
 });
 

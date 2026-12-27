@@ -4,7 +4,7 @@ import { squirrelEvent } from './squirrelGate';
 import { startLagProbe } from './perf/lagProbe';
 import { APP_ID, APP_NAME, INSTANCE_NAME } from '../shared/buildIdentity';
 import { persistDebugLog, serializeError, getDebugLogPath } from './persistDebugLog';
-import { app, BrowserWindow, powerMonitor } from 'electron';
+import { app, BrowserWindow, net, powerMonitor } from 'electron';
 import path from 'node:path';
 import { registerAppearanceHandlers } from './appearance';
 import { registerAppBadgeHandlers, setLinuxDesktopName } from './appBadge';
@@ -26,7 +26,13 @@ import { registerSetupHandlers } from './services/setup/ipcHandlers';
 import { registerStackLocationHandlers } from './services/assistant/stackLocationIpc';
 import { registerAssistantStackHandlers } from './services/assistant/ipcHandlers';
 import { registerAddonHandlers } from './services/addons/ipcHandlers';
+import { registerRunHandlers } from './services/runs/ipcHandlers';
+import { registerRunHost } from './services/runs/runHosts';
+import { getProjectCreateRuns } from './services/assistant/hermes/hermesProjects';
+import { getStackInstallRuns } from './services/stackHost/stackInstallRuns';
+import { getEngineCreateRuns } from './services/containerRuntime/engineCreateRuns';
 import { registerResourceHandlers } from './services/resources/ipcHandlers';
+import { getSignupRunHost } from './services/providerSignup/signupRunHost';
 import { registerSignupHandlers } from './services/providerSignup/signupIpc';
 import { registerHermesChatHandlers } from './services/assistant/hermes/hermesChatIpc';
 import { registerKanbanHandlers } from './services/assistant/hermes/hermesKanbanIpc';
@@ -45,7 +51,11 @@ import {
 } from './services/assistant/calendar/calendarService';
 import { getMacCalendarAccount } from './services/assistant/calendar/calendarStore';
 import { registerHostBridgeHandlers } from './services/hostBridge/ipcHandlers';
+import { registerIntegrationKeyHandlers } from './services/integrationKeys/ipcHandlers';
 import { ensureHostBridgeStarted } from './services/hostBridge/hostBridgeService';
+import type { CatalogSource } from './services/inference/confidential/catalogSource';
+import { createCatalogSource } from './services/inference/confidential/createCatalogSource';
+import { startConfidential } from './services/inference/confidential/startConfidential';
 import { ConfidentialService } from './services/inference/confidential/confidentialService';
 import { ConfidentialStore } from './services/inference/confidential/confidentialStore';
 import { createConfidentialService } from './services/inference/confidential/createConfidentialService';
@@ -197,7 +207,32 @@ function boot(): void {
   registerAssistantStackHandlers();
   registerStackLocationHandlers();
   registerResourceHandlers();
-  registerAddonHandlers();
+  // A second instance opens no run host: the first one owns the shared journal. Quit suspends the
+  // hosts in the order they register here, the add-on host first.
+  registerAddonHandlers({ openRuns: isPrimaryInstance });
+  if (isPrimaryInstance) {
+    // Quit: the connection drop it causes mustn't end an SSH install's run.
+    const installRuns = getStackInstallRuns();
+    installRuns.open();
+    registerRunHost(installRuns);
+    // Opens its engine on the first runtime resolve, which supplies the Podman paths its run needs.
+    // Quit ends a `podman machine init` in flight; the next launch reconciles the half-made machine.
+    const engineCreateRuns = getEngineCreateRuns();
+    engineCreateRuns.enable();
+    registerRunHost(engineCreateRuns);
+    // Quit: a Connect waiting on its take gets its answer before the gateway goes away.
+    const signupRuns = getSignupRunHost();
+    signupRuns.open();
+    registerRunHost(signupRuns);
+    // Before the window and the stack start: its launch drop must be queued ahead of the stack start's hold.
+    // Quit: a create cut off by the stack stop records no failure and keeps its record, and one
+    // sent after it is refused.
+    const projectCreateRuns = getProjectCreateRuns();
+    projectCreateRuns.open();
+    registerRunHost(projectCreateRuns);
+  }
+  // After every host has registered.
+  registerRunHandlers();
   registerHermesChatHandlers();
   registerSignupHandlers();
   registerKanbanHandlers();
@@ -212,9 +247,11 @@ function boot(): void {
   registerCalendarHandlers();
   startCalendarHealthChecks();
   registerHostBridgeHandlers();
+  registerIntegrationKeyHandlers();
   const poolEnabled = confidentialPoolEnabled(process.env, app.isPackaged, () => isFeatureFlagOn('BOUNDARY_CONFIDENTIAL_POOL'));
-  const confidentialService = createConfidentialServiceForApp(poolEnabled);
-  registerConfidentialHandlers(confidentialService);
+  const catalogSource = poolEnabled ? createCatalogSourceForApp() : null;
+  const confidentialService = createConfidentialServiceForApp(poolEnabled, catalogSource);
+  registerConfidentialHandlers(confidentialService, catalogSource);
   if (poolEnabled) {
     setAppConfidentialService(confidentialService);
     setInferenceChainConfidential(confidentialService);
@@ -263,9 +300,7 @@ function boot(): void {
     });
     createAppMenu();
     // Not awaited: a slow provider must not hold up startup.
-    void confidentialService.refreshLive().catch((error: unknown) => {
-      persistDebugLog('confidential', 'refresh failed', { errorName: errorName(error) });
-    });
+    void startConfidential(confidentialService, catalogSource, (message, data) => persistDebugLog('confidential', message, data));
     await startUpdates();
     // Older builds kept these secrets in plaintext in boundary-config. Nothing reads them now.
     for (const key of ['apiKey', 'secretToken', 'databaseUrl'] as const) {
@@ -299,7 +334,7 @@ function boot(): void {
       // turned off) gets them too.
       if (getMacCalendarAccount()) void syncMacCalendarTokensAtLaunch();
 
-      void ensureAssistantStackOnLaunch().catch((error) => {
+      const stackLaunched = ensureAssistantStackOnLaunch().catch((error: unknown) => {
         persistDebugLog('startup', 'assistant stack launch ensure failed', serializeError(error));
       });
       // A stack host whose connection dropped tries again at once on waking and unlocking,
@@ -312,8 +347,10 @@ function boot(): void {
       // Circles start at launch only for someone who belongs to one (ADR 0032).
       startCirclesIfMember();
       // Listeners for services used from a Circle, so their workspaces answer, if only to say the
-      // provider is offline (ADR 0048 §11).
-      void startUsedServices().catch((error: unknown) => {
+      // provider is offline (ADR 0048 §11). They start once the stack launch settles: their first
+      // step reads the stack's add-on instances, which fails while the stack is provisioning or
+      // composing. After a failed launch they start anyway, keeping every entry.
+      void stackLaunched.then(startUsedServices).catch((error: unknown) => {
         persistDebugLog('circles', 'used services did not start', { error: errorName(error) });
       });
     } catch (error) {
@@ -347,10 +384,27 @@ function boot(): void {
   });
 }
 
-function createConfidentialServiceForApp(enabled: boolean): ConfidentialService {
+function resourcesDir(): string {
+  return app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources');
+}
+
+function createCatalogSourceForApp(): CatalogSource | null {
+  return createCatalogSource({
+    resourcesDir: resourcesDir(),
+    dir: path.join(app.getPath('userData'), 'confidential-catalog'),
+    isPackaged: app.isPackaged,
+    env: process.env,
+    // Electron's own fetch, so system proxy settings apply.
+    fetchImpl: (input, init) => net.fetch(input instanceof URL ? input.href : input, init),
+    log: (message, data) => persistDebugLog('confidential', message, data ?? {}),
+  });
+}
+
+function createConfidentialServiceForApp(enabled: boolean, catalogSource: CatalogSource | null): ConfidentialService {
   return createConfidentialService({
     enabled,
-    resourcesDir: app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources'),
+    resourcesDir: resourcesDir(),
+    ...(catalogSource ? { catalogSource } : {}),
     makeStore: () => new ConfidentialStore(),
     makeSpendLog: () => new SpendLog(),
     onChange: (state) => broadcast('confidential:state', state),

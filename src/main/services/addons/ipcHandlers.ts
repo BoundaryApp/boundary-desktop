@@ -15,14 +15,16 @@ import type { StackFiles } from '../stackHost/types';
 import { tryResolveAssistantRoot } from '../assistant/resolveAssistantRoot';
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
 import { runningWork } from '../runningWork';
-import { availableAddons } from './addonCatalog';
+import { availableAddons, TWENTY_ENTRY } from './addonCatalog';
 import { installedAddonsAt } from './addonComposeState';
 import { checkAddonFit } from './addonFitCheck';
-import { getAddonInstaller } from './addonInstaller';
+import { getAddonInstaller } from './addonRouter';
 import { runExclusive } from './addonLock';
 import { applyPendingChanges, onPendingChanges, pendingChanges } from './pendingRestart';
-import { copyOwnerPassword, twentyLoginLink, twentyPort } from './twentySignIn';
+import { copyOwnerPassword, twentyLoginLink } from './twentySignIn';
+import { readAddonPort } from './addonPort';
 import { electronSecretClipboard } from './secretClipboard';
+import { copyLightragWebuiPassword } from './lightragSignIn';
 import { getTwentyService } from './twentyService';
 import { ADDON_SLUG } from '../../../shared/utils/slug';
 import { actualConnectInput, actualServerInput } from './actualAddon';
@@ -45,12 +47,19 @@ import {
 import { getVikunjaInstanceDeps, getVikunjaService, registerVikunjaStackHooks } from './vikunjaRuntime';
 import { connectVikunjaInstance, disconnectVikunjaInstance, vikunjaConnectInput, vikunjaOpenTarget } from './vikunjaInstances';
 import { vikunjaStoreView } from '../../../shared/vikunjaStores';
+import { readAliasAccounts } from './emailAliasAddon';
+import { aliasConnectInput, changeAlias, connectAliasAccount, disconnectAliasAccount, listAliases } from './emailAliases';
+import { getAliasDeps } from './emailAliasRuntime';
 import { readAddonEntryName } from './addonShare';
 import { n8nDataLeft } from './builtinAddons';
 import { cliOnStack, runPlainOnStack } from './stackScripts';
 import { BOUNDARY_ASSISTANT_PROJECT_NAME } from '../../../shared/assistantStackConstants';
 import type { IpcResult } from '../../../shared/ipc/result';
 import { errorText } from '../../../shared/utils/errorText';
+import { getAddonRuns } from './addonRuns';
+import { registerRunHost } from '../runs/runHosts';
+import { THIS_HOST } from '../../thisHost';
+import { recordOf } from '../../../shared/utils/isRecord';
 
 /**
  * Logs each listing with metadata only (root, mode, ids, timing), so a missing Add-ons section
@@ -92,7 +101,7 @@ export async function readListings(root: string, localStack: boolean): Promise<A
   return Promise.all(
     (await availableAddons(files)).map(async (entry) => {
       // The installer's check uses the same function, so Try again sees the same fit.
-      const { fit, facts, leftover, stopped } = await checkAddonFit(entry);
+      const { fit, facts, leftover, stopped } = await checkAddonFit(entry, { installed });
       const dataLeft =
         entry.id === 'vikunja'
           ? {
@@ -100,10 +109,12 @@ export async function readListings(root: string, localStack: boolean): Promise<A
               remoteOnly: await vikunjaRemoteOnly(files),
               listStores: await vikunjaInstancesSupported(files),
             }
-          : // A local stack's volume belongs to its own project; there is no Remove there anyway.
-            entry.id === 'n8n' && !localStack && !installed.includes('n8n')
-            ? { dataLeft: await n8nDataLeft(inspectVolume, BOUNDARY_ASSISTANT_PROJECT_NAME) }
-            : {};
+          : entry.id === 'email-alias' && !installed.includes('email-alias')
+            ? { dataLeft: (await readAliasAccounts(files)).length > 0 }
+            : // A local stack's volume belongs to its own project; there is no Remove there anyway.
+              entry.id === 'n8n' && !localStack && !installed.includes('n8n')
+              ? { dataLeft: await n8nDataLeft(inspectVolume, BOUNDARY_ASSISTANT_PROJECT_NAME) }
+              : {};
       return { entry, installed: installed.includes(entry.id), canRemoveData, leftover, stopped, ...dataLeft, fit, facts };
     })
   );
@@ -130,7 +141,7 @@ async function openTwenty(): Promise<IpcResult<{ warning?: string }>> {
   const { url, signedIn, warning, reason } = await twentyLoginLink({
     // stdout is only the link and stderr names the owner, so neither is logged.
     runCrm: (args, { timeoutMs }) => runPlainOnStack('crm.sh', args, { timeoutMs }),
-    port: await twentyPort(files),
+    port: await readAddonPort(files, TWENTY_ENTRY.port!),
     endpoints: getStackEndpoints(),
     files,
   });
@@ -165,7 +176,7 @@ function knownSlug(slug: unknown): string {
 
 /** A hosted owner's sign-in from the renderer: two non-empty strings. */
 function ownerLogin(owner: unknown): { email: string; password: string } {
-  const o = (owner ?? {}) as Record<string, unknown>;
+  const o = recordOf(owner);
   if (typeof o.email !== 'string' || !o.email.trim() || typeof o.password !== 'string' || !o.password) {
     throw new Error('Enter the owner’s email and password.');
   }
@@ -179,7 +190,7 @@ function knownAccess(access: unknown): TwentyAccess {
 
 /** Checks the renderer's connect input field by field; crm.sh checks the URL itself. */
 function connectInput(input: unknown): TwentyConnectInput {
-  const i = (input ?? {}) as Record<string, unknown>;
+  const i = recordOf(input);
   const ok =
     typeof i.slug === 'string' &&
     ADDON_SLUG.test(i.slug) &&
@@ -189,7 +200,7 @@ function connectInput(input: unknown): TwentyConnectInput {
     (i.access === 'read' || i.access === 'write') &&
     typeof i.replace === 'boolean';
   if (!ok) throw new Error('The workspace details are incomplete.');
-  if (i.slug === 'main') throw new Error('crm-main is this Mac’s Twenty. Pick another name.');
+  if (i.slug === 'main') throw new Error(`crm-main is ${THIS_HOST}’s Twenty. Pick another name.`);
   const { slug, url, keyRw, keyRo, access, replace } = i as unknown as TwentyConnectInput;
   return { slug, url, keyRw, keyRo, access, replace };
 }
@@ -226,15 +237,21 @@ function vikunjaSlug(slug: unknown): string {
 }
 
 const NO_VIKUNJA_LOGIN = 'This stack has no saved Todo lists login. Turn Todo lists on first.';
-const NO_SERVER_PASSWORD = 'This stack has no stored password for this Mac’s Actual server.';
+const NO_LIGHTRAG_PASSWORD = 'This stack has no LightRAG WebUI password. Update the agent stack, then try again.';
+const NO_SERVER_PASSWORD = `This stack has no stored password for ${THIS_HOST}’s Actual server.`;
 const ACTUAL_OPEN_FAILED = 'Couldn’t open Actual.';
 
-export function registerAddonHandlers(): void {
+/** `openRuns: false` for a second instance, which must not open the shared run journal. */
+export function registerAddonHandlers(options: { openRuns?: boolean } = {}): void {
   registerBitwardenStackHooks();
   registerStackTokenSources();
   registerVikunjaStackHooks();
   const installer = getAddonInstaller();
+  // After the installers registered their runners: the first sweep resumes runs a quit or crash cut off.
+  const runs = getAddonRuns();
+  if (options.openRuns !== false) runs.open();
   installer.onChange((snapshot) => broadcast('addons:progress', snapshot));
+  registerRunHost(runs);
 
   onPendingChanges((list) => broadcast('addons:pending-changed', list));
 
@@ -333,7 +350,7 @@ export function registerAddonHandlers(): void {
   });
   handleResult('addons:vikunja-disconnect', async (_event, slug) => {
     const name = vikunjaSlug(slug);
-    if (name === 'main') throw new Error('main is this Mac’s server. Turn it off instead.');
+    if (name === 'main') throw new Error(`main is ${THIS_HOST}’s server. Turn it off instead.`);
     await disconnectVikunjaInstance(getVikunjaInstanceDeps(), name);
     return { success: true };
   });
@@ -341,6 +358,28 @@ export function registerAddonHandlers(): void {
   handleResult('addons:vikunja-copy-password', async () => {
     const copied = await copyVikunjaPassword({ files: getStackFiles(), clipboard: electronSecretClipboard() });
     if (!copied) throw new Error(NO_VIKUNJA_LOGIN);
+    return { success: true };
+  });
+  handle('addons:alias-accounts', () => readAliasAccounts(getStackFiles()));
+  handleResult('addons:alias-connect', async (_event, input) => ({
+    success: true,
+    result: await connectAliasAccount(getAliasDeps(), aliasConnectInput(input)),
+  }));
+  handleResult('addons:alias-disconnect', async (_event, slug) => {
+    await disconnectAliasAccount(getAliasDeps(), slug);
+    return { success: true };
+  });
+  handleResult('addons:alias-list', async (_event, slug) => ({
+    success: true,
+    aliases: await listAliases(getAliasDeps(), slug),
+  }));
+  handleResult('addons:alias-change', async (_event, slug, id, action) => {
+    await changeAlias(getAliasDeps(), slug, id, action);
+    return { success: true };
+  });
+  handleResult('addons:lightrag-copy-password', async () => {
+    const copied = await copyLightragWebuiPassword({ files: getStackFiles(), clipboard: electronSecretClipboard() });
+    if (!copied) throw new Error(NO_LIGHTRAG_PASSWORD);
     return { success: true };
   });
   handleResult('addons:actual-copy-password', async () => {

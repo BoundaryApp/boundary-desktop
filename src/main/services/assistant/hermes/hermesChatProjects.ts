@@ -11,7 +11,6 @@ import type {
 import {
   appendSessionProjectMark,
   getSessionProjectId,
-  getStandingDmMap,
   getWebuiRefiledAt,
   listSessionProjectMarks,
   removeSessionProjectMark,
@@ -20,7 +19,7 @@ import {
   upsertStoredChannel,
 } from './hermesAgentStore';
 import { channelForSession } from './hermesChannels';
-import { chatIdsFor, distinctIds, storedIdFor } from './hermesSessionIds';
+import { agentThreadOf, chatIdsFor, distinctIds, storedIdFor } from './hermesSessionIds';
 import { getHermesGatewaySession } from './hermesGatewaySession';
 import { getStoredHermesProject, listStoredHermesProjects } from './hermesProjectStore';
 import { listRunningTurns } from './hermesRunningTurns';
@@ -138,9 +137,17 @@ export function fileChannels(channels: ChannelRecord[]): ChannelRecord[] {
   }));
 }
 
+/** An agent's Home thread: moving it changes the folder it works in (ADR 0024 §7). */
 function isStandingDm(sessionId: string): boolean {
-  const ids = new Set(chatIdsFor(sessionId));
-  return Object.values(getStandingDmMap()).some((id) => Boolean(id && ids.has(id)));
+  return chatIdsFor(sessionId).some((id) => agentThreadOf(id)?.scope === null);
+}
+
+/** An agent's thread in a project: it always works in that project (quiet start decision 9). */
+function isProjectThread(sessionId: string): boolean {
+  return chatIdsFor(sessionId).some((id) => {
+    const scope = agentThreadOf(id)?.scope;
+    return scope !== undefined && scope !== null;
+  });
 }
 
 function isRunning(sessionId: string): boolean {
@@ -155,7 +162,8 @@ function markKey(sessionId: string): string {
 
 /**
  * Move conversations to a project (or No project). Refused while a turn runs in any of them:
- * the working folder would change under a running tool call. A DM's move is a folder change.
+ * the working folder would change under a running tool call. A Home thread's move is a folder change;
+ * an agent's project thread is never moved.
  */
 export function moveConversationsToProject(
   payload: HermesMoveToProjectPayload
@@ -176,6 +184,7 @@ export function moveConversationsToProject(
 
   const moved: HermesProjectMove[] = [];
   for (const sessionId of sessionIds) {
+    if (isProjectThread(sessionId)) continue;
     const fromProjectId = conversationProjectId(sessionId);
     if (fromProjectId === (target?.id ?? null)) continue;
     const from = fromProjectId ? getStoredHermesProject(fromProjectId) : null;

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordDebugLog } from '../../../__tests__/recordDebugLog';
 import type { InferenceChainEntry } from '../../../../shared/types/inferenceChain';
 
 interface ApplyOptions {
@@ -111,10 +112,25 @@ describe('switching the app default', () => {
 
   it('refuses a second switch while one runs', async () => {
     const { result, call } = await toOpenRouter();
+    const lines = recordDebugLog();
+    call.options.onStage?.('restarting');
     const second = await switchAppInference({ slot: 'local' }, () => setAppDefault('local'));
     expect(second).toMatchObject({ success: false, error: 'The app default is still changing.' });
     call.finish({ success: true });
     await result;
+    // Slots and stages only: what a later reader needs to tell which change held this one up.
+    expect(lines).toEqual([
+      {
+        area: 'assistant-stack',
+        message: 'App default switch refused: one is running',
+        data: { to: 'local', runningTo: 'openrouter', stage: 'restarting', runningMs: expect.any(Number) },
+      },
+      {
+        area: 'assistant-stack',
+        message: 'App default switch ended',
+        data: { from: 'local', to: 'openrouter', ms: expect.any(Number) },
+      },
+    ]);
   });
 
   it('passes on a failed apply and keeps the saved default for the next message', async () => {

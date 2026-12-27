@@ -17,7 +17,6 @@ vi.mock('../../persistDebugLog', async (importOriginal) => ({
 type Internals = {
   docker: unknown;
   isConnected: boolean;
-  startEventStream: () => Promise<void>;
 };
 
 async function connectedService(client: Record<string, unknown>) {
@@ -152,7 +151,8 @@ describe('dockerService event stream', () => {
   it('schedules one reconnect when a stream emits error and then end', async () => {
     const { streams, getEvents } = fakeEvents();
     const service = await connectedService({ getEvents });
-    await (service as unknown as Internals).startEventStream();
+    service.startWatching();
+    await vi.advanceTimersByTimeAsync(0);
 
     streams[0].emit('error', new Error('socket hang up'));
     streams[0].emit('end');
@@ -165,7 +165,8 @@ describe('dockerService event stream', () => {
   it('does not reconnect after destroy', async () => {
     const { streams, getEvents } = fakeEvents();
     const service = await connectedService({ getEvents });
-    await (service as unknown as Internals).startEventStream();
+    service.startWatching();
+    await vi.advanceTimersByTimeAsync(0);
 
     streams[0].emit('end');
     service.destroy();
@@ -268,5 +269,115 @@ describe('dockerService compose file checks', () => {
     expect([...checkedDirs]).toEqual([dir]);
     expect(access).toHaveBeenCalledTimes(4);
     access.mockRestore();
+  });
+});
+
+describe('dockerService watch lifetime', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function fakeStreams() {
+    const streams: Array<EventEmitter & { destroy: ReturnType<typeof vi.fn> }> = [];
+    const getEvents = vi.fn(async () => {
+      const stream = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+      streams.push(stream);
+      return stream;
+    });
+    return { streams, getEvents };
+  }
+
+  it('runs no stream or poll until watching starts, and stops both on stopWatching', async () => {
+    const { streams, getEvents } = fakeStreams();
+    const listContainers = vi.fn(async () => []);
+    const service = await connectedService({ getEvents, listContainers });
+
+    await service.getComposeConfigs();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getEvents).not.toHaveBeenCalled();
+    expect(listContainers).toHaveBeenCalledTimes(1);
+
+    service.startWatching();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(getEvents).toHaveBeenCalledTimes(1);
+    expect(listContainers).toHaveBeenCalledTimes(2);
+
+    service.stopWatching();
+    expect(streams[0].destroy).toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(listContainers).toHaveBeenCalledTimes(2);
+    // The client stays connected for the next read.
+    expect(await service.ensureReady()).toBe(true);
+    service.destroy();
+  });
+
+  it('reports a failed ping after an engine change as disconnected, once, with no unhandled rejection', async () => {
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => rejections.push(reason);
+    process.on('unhandledRejection', onRejection);
+    try {
+      const { getEvents } = fakeStreams();
+      const service = await connectedService({ getEvents, listContainers: vi.fn(async () => []) });
+      const disconnected = vi.fn();
+      service.on('disconnected', disconnected);
+      service.startWatching();
+
+      // No 'error' listener: before, the emitter threw and the poll's refresh rejected.
+      const next = { ping: vi.fn(async () => Promise.reject(new Error('connect ECONNREFUSED'))) };
+      shared.client = next;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(next.ping).toHaveBeenCalledTimes(1);
+      expect(disconnected).toHaveBeenCalledTimes(1);
+
+      // The poll keeps trying while watched, without reporting the same loss again.
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(next.ping).toHaveBeenCalledTimes(2);
+      expect(disconnected).toHaveBeenCalledTimes(1);
+      await expect(service.ensureReady()).resolves.toBe(false);
+
+      // Let Node report any rejection left unhandled.
+      vi.useRealTimers();
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(rejections).toEqual([]);
+      service.destroy();
+    } finally {
+      process.off('unhandledRejection', onRejection);
+    }
+  });
+
+  it('reconnects through the poll once the engine answers again', async () => {
+    const { getEvents } = fakeStreams();
+    const service = await connectedService({ getEvents, listContainers: vi.fn(async () => []) });
+    service.startWatching();
+    shared.client = { ping: vi.fn(async () => Promise.reject(new Error('down'))) };
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await service.ensureReady()).toBe(false);
+
+    const back = { ping: vi.fn(async () => 'OK'), getEvents, listContainers: vi.fn(async () => []) };
+    shared.client = back;
+    const updates = vi.fn();
+    service.on('compose-configs-updated', updates);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(back.ping).toHaveBeenCalledTimes(1);
+    expect(updates).toHaveBeenCalledTimes(1);
+    expect(getEvents).toHaveBeenCalledTimes(2);
+    service.destroy();
+  });
+
+  it('pings a new engine once on the first running check', async () => {
+    vi.resetModules();
+    const ping = vi.fn(async () => 'OK');
+    shared.client = { ping };
+    const { dockerService } = await import('../dockerService');
+
+    expect(await dockerService.isDockerRunning()).toBe(true);
+    expect(ping).toHaveBeenCalledTimes(1);
+    // Connected: a later check pings to see that the engine still answers.
+    expect(await dockerService.isDockerRunning()).toBe(true);
+    expect(ping).toHaveBeenCalledTimes(2);
+    dockerService.destroy();
   });
 });

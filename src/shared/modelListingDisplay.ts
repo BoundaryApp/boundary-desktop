@@ -3,6 +3,7 @@ import type {
   ListedModelAaBenchmarks,
   ListedModelPricing,
 } from './types/onboarding';
+import type { ModelPrice } from './types/confidential';
 import { formatTokenCount } from './utils/format';
 
 const TOKENS_PER_MILLION = 1_000_000;
@@ -21,6 +22,17 @@ export function getModelPromptPricePerToken(
   model: Pick<ListedModel, 'pricing'>
 ): number | undefined {
   return parsePerTokenPrice(model.pricing?.promptPerToken);
+}
+
+/**
+ * A listed model's price per million tokens, or null unless both input and output prices are
+ * listed. Listings carry no cached-input price, so cached input is priced as input.
+ */
+export function listedModelPrice(pricing: ListedModelPricing | undefined): ModelPrice | null {
+  const input = parsePerTokenPrice(pricing?.promptPerToken);
+  const output = parsePerTokenPrice(pricing?.completionPerToken);
+  if (input === undefined || output === undefined) return null;
+  return { inputPerM: input * TOKENS_PER_MILLION, outputPerM: output * TOKENS_PER_MILLION, cachedInputPerM: null };
 }
 
 /** Format a USD-per-token price as a compact $/M string (e.g. `$0.75`, `$3`). */

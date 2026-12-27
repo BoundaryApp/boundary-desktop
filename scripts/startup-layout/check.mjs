@@ -12,14 +12,11 @@
  *
  * Run with `bun run check:startup-layout`; screenshots land in a temp folder it prints.
  */
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serveHarness } from '../lib/serveHarness.mjs';
+import { runHarness } from '../lib/harnessRun.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const outDir = mkdtempSync(path.join(tmpdir(), 'startup-layout-'));
 /** The default window, a common laptop window, the windows either side of the heights where
  *  startup.css shrinks the ring (780px, and 860px while What's new shows), a narrow one and
  *  two short ones. */
@@ -35,8 +32,6 @@ const SIZES = [
 ];
 /** Matches STORY_DELAY_MS in StartupScreen.tsx: a launch shows the story slot after this. */
 const STORY_DELAY_MS = 6_000;
-
-const { url, browser, close } = await serveHarness({ root, outDir: path.join(outDir, 'site'), releaseNotesDir: path.join(root, 'notes') });
 
 /** Runs in the page; returns one line per problem. */
 const measure = () => {
@@ -90,13 +85,12 @@ const measure = () => {
   return problems;
 };
 
-let failed = false;
-try {
-  for (const theme of ['dark', 'light']) {
+await runHarness(
+  { root, name: 'startup-layout', pageOptions: { reducedMotion: 'reduce' }, serve: { releaseNotesDir: path.join(root, 'notes') } },
+  async ({ url, theme, outDir, newPage, report }) => {
     for (const [width, height] of SIZES) {
       for (const notes of [true, false]) {
-        const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' });
-        page.on('pageerror', (error) => console.log(`  ${width}×${height} ${theme}: page error: ${error.message}`));
+        const page = await newPage({ viewport: { width, height } }, `${width}×${height} ${theme}`);
         await page.clock.install();
         await page.goto(`${url}?theme=${theme}${notes ? '' : '&notes=0'}`);
         await page.waitForSelector('.su-root');
@@ -113,16 +107,10 @@ try {
           const state = `${width}x${height}-${notes ? `notes-${index + 1}` : 'tools'}-${theme}`;
           const problems = await page.evaluate(measure);
           await page.screenshot({ path: path.join(outDir, `${state}.png`) });
-          console.log(`${state}: ${problems.length ? 'FAIL' : 'ok'}`);
-          for (const line of problems) console.log(`  ${line}`);
-          if (problems.length) failed = true;
+          report(state, problems);
         }
         await page.close();
       }
     }
   }
-} finally {
-  await close();
-}
-console.log(`Screenshots: ${outDir}`);
-process.exitCode = failed ? 1 : 0;
+);

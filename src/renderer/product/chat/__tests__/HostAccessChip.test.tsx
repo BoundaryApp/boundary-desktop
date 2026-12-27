@@ -14,7 +14,8 @@ vi.mock('../../thisHost', () => host);
 import { HostAccessChip } from '../HostAccessChip';
 
 function view(overrides: Partial<HostAccessView> = {}): HostAccessView {
-  return { available: true, level: 'standard', unavailableReason: null, hidden: [], ...overrides };
+  const level = overrides.level ?? 'standard';
+  return { available: true, level, effective: level, fullDiskAccess: null, unavailableReason: null, hidden: [], ...overrides };
 }
 
 let hostBridge: Record<string, ReturnType<typeof vi.fn>>;
@@ -71,6 +72,7 @@ describe('HostAccessChip', () => {
     expect(within(menu).getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual([
       'OffIn every chat',
       'Standard',
+      'Full access',
     ]);
     expect(within(menu).getByRole('menuitemradio', { name: /Standard/ }).getAttribute('aria-checked')).toBe('true');
     expect(within(menu).queryByText(/for this chat/i)).toBeNull();
@@ -79,6 +81,44 @@ describe('HostAccessChip', () => {
     });
     expect(hostBridge.setHostAccess).toHaveBeenCalledWith('off');
     expect(screen.queryByRole('button', { name: /This Mac/ })).toBeNull();
+  });
+
+  it('shows the level in effect while Full waits for Full Disk Access', async () => {
+    hostBridge.getHostAccess.mockImplementation(async () => view({ level: 'full', effective: 'standard', fullDiskAccess: 'missing' }));
+    const chip = await mounted();
+    openMenu(chip);
+    await flushMenu();
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getByRole('menuitemradio', { name: /Full access/ }).getAttribute('aria-checked')).toBe('true');
+    expect(within(menu).getByText(/Full access starts once Boundary has Full Disk Access\./)).toBeTruthy();
+  });
+
+  it('keeps reading Standard after choosing Full access without Full Disk Access, and says why', async () => {
+    hostBridge.setHostAccess.mockImplementation(async () => view({ level: 'full', effective: 'standard', fullDiskAccess: 'missing' }));
+    const chip = await mounted();
+    openMenu(chip);
+    await flushMenu();
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitemradio', { name: /Full access/ }));
+    });
+    expect(hostBridge.setHostAccess).toHaveBeenCalledWith('full');
+    const after = screen.getByRole('button', { name: 'This Mac · Standard' });
+    if (!screen.queryByRole('menu')) {
+      openMenu(after);
+      await flushMenu();
+    }
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getByRole('menuitemradio', { name: /Full access/ }).getAttribute('aria-checked')).toBe('true');
+    expect(within(menu).getByText(/Full access starts once Boundary has Full Disk Access\./)).toBeTruthy();
+  });
+
+  it('reads Full access once the grant is in place', async () => {
+    hostBridge.getHostAccess.mockImplementation(async () => view({ level: 'full', effective: 'full', fullDiskAccess: 'granted' }));
+    render(<HostAccessChip />);
+    const chip = await screen.findByRole('button', { name: 'This Mac · Full access' });
+    openMenu(chip);
+    await flushMenu();
+    expect(within(screen.getByRole('menu')).queryByText(/Full access starts once/)).toBeNull();
   });
 
   it('opens Settings → Computer access', async () => {

@@ -11,20 +11,13 @@ describe('useWritingCheck', () => {
     document.body.innerHTML = '';
   });
 
-  it('keeps a check with the chat it came from', () => {
-    const { result, rerender } = renderHook(({ chat }) => useWritingCheck(chat), {
-      initialProps: { chat: 'a' },
-    });
+  it('keeps the last check until another replaces it (quiet start decision 12)', () => {
+    const { result } = renderHook(() => useWritingCheck());
+    expect(result.current.check).toBeNull();
     act(() => result.current.request(reply));
     expect(result.current.check).toMatchObject({ seq: 1, messageId: 'm1' });
-    rerender({ chat: 'b' });
-    expect(result.current.check).toBeNull();
-    rerender({ chat: 'a' });
-    expect(result.current.check?.seq).toBe(1);
     act(() => result.current.request({ ...reply, messageId: 'm2' }));
     expect(result.current.check).toMatchObject({ seq: 2, messageId: 'm2' });
-    act(() => result.current.close());
-    expect(result.current.check).toBeNull();
   });
 
   it('scrolls to the checked reply and marks it for a moment', () => {
@@ -33,7 +26,7 @@ describe('useWritingCheck', () => {
     const row = document.querySelector<HTMLElement>('.wb-msg') as HTMLElement;
     const scrollIntoView = vi.fn();
     row.scrollIntoView = scrollIntoView;
-    const { result } = renderHook(() => useWritingCheck('a'));
+    const { result } = renderHook(() => useWritingCheck());
 
     act(() => result.current.showReply('m:1'));
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' });

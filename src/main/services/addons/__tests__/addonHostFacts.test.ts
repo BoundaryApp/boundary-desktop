@@ -29,6 +29,7 @@ function deps(overrides: Partial<AddonHostFactsDeps> = {}): AddonHostFactsDeps {
     hostBytes: () => 16384 * MiB,
     diskFreeBytes: async () => 50_000_000_000,
     portInUse: async () => false,
+    addonPort: async (port) => port.default,
     runtimeKind: () => 'podman',
     ...overrides,
   };
@@ -43,6 +44,7 @@ describe('readAddonHostFacts', () => {
       hostMiB: 16384,
       diskFreeBytes: 50_000_000_000,
       portInUse: false,
+      port: 3000,
       engineResizable: true,
       reservedMiB: 0,
     });
@@ -61,11 +63,28 @@ describe('readAddonHostFacts', () => {
     expect(facts.engineMiB).toBe(0);
   });
 
-  it('probes the entry default port and reports it in use', async () => {
+  it('probes the port the stack .env sets and reports it in use', async () => {
     const portInUse = vi.fn(async () => true);
-    const facts = await readAddonHostFacts(entry, deps({ portInUse }));
+    const addonPort = vi.fn(async () => 3456);
+    const facts = await readAddonHostFacts(entry, deps({ portInUse, addonPort }));
+    expect(addonPort).toHaveBeenCalledWith({ envKey: 'TWENTY_PORT', default: 3000 });
+    expect(portInUse).toHaveBeenCalledWith(3456);
+    expect(facts).toMatchObject({ portInUse: true, port: 3456 });
+  });
+
+  it('probes the catalog default when the stack .env cannot be read', async () => {
+    const portInUse = vi.fn(async () => false);
+    const facts = await readAddonHostFacts(
+      entry,
+      deps({
+        portInUse,
+        addonPort: async () => {
+          throw new Error('no stack');
+        },
+      })
+    );
     expect(portInUse).toHaveBeenCalledWith(3000);
-    expect(facts.portInUse).toBe(true);
+    expect(facts.port).toBe(3000);
   });
 
   it('skips the port probe when the entry has no port', async () => {
@@ -73,6 +92,7 @@ describe('readAddonHostFacts', () => {
     const facts = await readAddonHostFacts({ ...entry, port: null }, deps({ portInUse }));
     expect(portInUse).not.toHaveBeenCalled();
     expect(facts.portInUse).toBe(false);
+    expect(facts).not.toHaveProperty('port');
   });
 
   it("counts every stack container's memory and probes the port on a clean stack", async () => {

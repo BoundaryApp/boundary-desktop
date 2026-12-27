@@ -23,6 +23,8 @@ import { buildHermesWebSocketUrl } from './vendor';
 import { isStableOpen, reconnectBackoffDelayMs } from './vendor/reconnect-backoff';
 import { boardNotices, eventNotice, type KanbanNotice } from './hermesKanbanNotify';
 import { errorText } from '../../../../shared/utils/errorText';
+import { isOneOf } from '../../../../shared/utils/isOneOf';
+import { filledText, finiteNumber } from '../../../../shared/utils/coerce';
 
 // The Hermes kanban board, read through the dashboard's kanban plugin
 // (docs/kanban-activity-ux-study/backend-notes.md). Workers run as separate `hermes chat`
@@ -156,35 +158,25 @@ class KanbanHttpError extends Error {
   }
 }
 
-function str(v: unknown): string | null {
-  return typeof v === 'string' && v.trim() ? v : null;
-}
-
-function num(v: unknown): number | null {
-  return typeof v === 'number' && Number.isFinite(v) ? v : null;
-}
-
 function toTaskSummary(raw: Json): KanbanTaskSummary | null {
-  const id = str(raw.id);
+  const id = filledText(raw.id);
   if (!id) return null;
-  const status = STATUSES.includes(raw.status as KanbanTaskStatus)
-    ? (raw.status as KanbanTaskStatus)
-    : 'todo';
+  const status = isOneOf(STATUSES, raw.status) ? raw.status : 'todo';
   return {
     id,
-    title: str(raw.title) ?? id,
+    title: filledText(raw.title) ?? id,
     status,
-    assignee: str(raw.assignee),
-    workspaceKind: str(raw.workspace_kind),
-    workspacePath: str(raw.workspace_path),
-    createdBySession: str(raw.session_id),
-    createdAt: num(raw.created_at),
-    startedAt: num(raw.started_at),
-    completedAt: num(raw.completed_at),
-    lastHeartbeatAt: num(raw.last_heartbeat_at),
-    claimExpires: num(raw.claim_expires),
-    blockKind: str(raw.block_kind),
-    failures: num(raw.consecutive_failures) ?? 0,
+    assignee: filledText(raw.assignee),
+    workspaceKind: filledText(raw.workspace_kind),
+    workspacePath: filledText(raw.workspace_path),
+    createdBySession: filledText(raw.session_id),
+    createdAt: finiteNumber(raw.created_at),
+    startedAt: finiteNumber(raw.started_at),
+    completedAt: finiteNumber(raw.completed_at),
+    lastHeartbeatAt: finiteNumber(raw.last_heartbeat_at),
+    claimExpires: finiteNumber(raw.claim_expires),
+    blockKind: filledText(raw.block_kind),
+    failures: finiteNumber(raw.consecutive_failures) ?? 0,
   };
 }
 
@@ -207,7 +199,7 @@ export function tasksFromBoard(board: Json, nowS: number): KanbanTaskSummary[] {
 function eventNote(payload: unknown): string | null {
   if (!payload || typeof payload !== 'object') return null;
   const p = payload as Json;
-  return str(p.note) ?? str(p.reason) ?? str(p.summary) ?? str(p.error);
+  return filledText(p.note) ?? filledText(p.reason) ?? filledText(p.summary) ?? filledText(p.error);
 }
 
 export function toTaskDetail(raw: Json): KanbanTaskDetail | null {
@@ -216,45 +208,45 @@ export function toTaskDetail(raw: Json): KanbanTaskDetail | null {
   if (!task || !taskRaw) return null;
   const events: KanbanTaskEvent[] = (Array.isArray(raw.events) ? (raw.events as Json[]) : []).map(
     (e) => ({
-      id: num(e.id) ?? 0,
-      kind: str(e.kind) ?? 'event',
+      id: finiteNumber(e.id) ?? 0,
+      kind: filledText(e.kind) ?? 'event',
       note: eventNote(e.payload),
       trigger:
-        e.payload && typeof e.payload === 'object' ? str((e.payload as Json).trigger_outcome) : null,
+        e.payload && typeof e.payload === 'object' ? filledText((e.payload as Json).trigger_outcome) : null,
       retryable:
         e.payload && typeof e.payload === 'object' && typeof (e.payload as Json).retryable === 'boolean'
           ? ((e.payload as Json).retryable as boolean)
           : null,
       operatorStop:
         Boolean(e.payload) && typeof e.payload === 'object' && (e.payload as Json).operator_stop === true,
-      createdAt: num(e.created_at) ?? 0,
+      createdAt: finiteNumber(e.created_at) ?? 0,
     })
   );
   const comments: KanbanTaskComment[] = (
     Array.isArray(raw.comments) ? (raw.comments as Json[]) : []
   ).map((c) => ({
-    id: num(c.id) ?? 0,
-    author: str(c.author) ?? 'unknown',
+    id: finiteNumber(c.id) ?? 0,
+    author: filledText(c.author) ?? 'unknown',
     body: typeof c.body === 'string' ? c.body : '',
-    createdAt: num(c.created_at) ?? 0,
+    createdAt: finiteNumber(c.created_at) ?? 0,
   }));
   const runs: KanbanTaskRun[] = (Array.isArray(raw.runs) ? (raw.runs as Json[]) : []).map((r) => {
     const meta = r.metadata && typeof r.metadata === 'object' ? (r.metadata as Json) : null;
     const operatorStop = meta?.operator_stop === true;
     return {
-      id: num(r.id) ?? 0,
-      outcome: str(r.outcome),
-      endedAt: num(r.ended_at),
-      error: str(r.error),
+      id: finiteNumber(r.id) ?? 0,
+      outcome: filledText(r.outcome),
+      endedAt: finiteNumber(r.ended_at),
+      error: filledText(r.error),
       operatorStop,
-      stopReason: operatorStop ? str(meta?.reason) : null,
+      stopReason: operatorStop ? filledText(meta?.reason) : null,
     };
   });
   return {
     task,
-    body: str(taskRaw.body),
-    result: str(taskRaw.result),
-    latestSummary: str(taskRaw.latest_summary),
+    body: filledText(taskRaw.body),
+    result: filledText(taskRaw.result),
+    latestSummary: filledText(taskRaw.latest_summary),
     events,
     comments,
     runs,
@@ -289,7 +281,7 @@ async function api(
     if (!res.ok) {
       let detail: string | null = null;
       try {
-        detail = str(((await res.json()) as Json).detail);
+        detail = filledText(((await res.json()) as Json).detail);
       } catch {
         /* no JSON body */
       }
@@ -307,8 +299,8 @@ function publish(next: KanbanSnapshot): void {
 
 async function readBoard(): Promise<void> {
   const board = await api('/board');
-  const nowS = num(board.now) ?? Math.floor(deps.now() / 1000);
-  const latest = num(board.latest_event_id);
+  const nowS = finiteNumber(board.now) ?? Math.floor(deps.now() / 1000);
+  const latest = finiteNumber(board.latest_event_id);
   if (latest !== null && latest > cursor) cursor = latest;
   const tasks = tasksFromBoard(board, nowS);
   const notices = boardNotices(previousTasks, tasks, nowS, quietTaskIds());
@@ -342,9 +334,9 @@ export function overlongUncappedRuns(active: Json, nowS: number): OverlongRun[] 
   const workers = Array.isArray(active.workers) ? (active.workers as Json[]) : [];
   const overlong: OverlongRun[] = [];
   for (const w of workers) {
-    const runId = num(w.run_id);
-    const taskId = str(w.task_id);
-    const startedAt = num(w.started_at);
+    const runId = finiteNumber(w.run_id);
+    const taskId = filledText(w.task_id);
+    const startedAt = finiteNumber(w.started_at);
     if (runId === null || !validTaskId(taskId) || startedAt === null) continue;
     if (w.max_runtime_seconds !== null && w.max_runtime_seconds !== undefined) continue;
     const elapsedS = nowS - startedAt;
@@ -458,7 +450,7 @@ async function openEvents(): Promise<void> {
     if (typeof ev.data !== 'string') return;
     try {
       const msg = JSON.parse(ev.data) as Json;
-      const next = num(msg.cursor);
+      const next = finiteNumber(msg.cursor);
       if (next !== null && next > cursor) cursor = next;
       if (Array.isArray(msg.events)) {
         for (const event of msg.events as Json[]) {
@@ -516,7 +508,7 @@ export function getKanbanSnapshot(): KanbanSnapshot {
  */
 export async function currentBoardSlug(): Promise<string | null> {
   try {
-    return str((await api('/boards')).current);
+    return filledText((await api('/boards')).current);
   } catch {
     return null;
   }

@@ -4,7 +4,7 @@ import type {
 } from '../../../../shared/types/hermesChat';
 import { resolveHermesStackEndpoints } from './hermesEndpoints';
 import { toIsoTimestamp, toUnixSeconds } from '../../../../shared/messageTime';
-import { newestFirst } from '../../../../shared/utils/sort';
+import { laterDate, newestFirst } from '../../../../shared/utils/sort';
 
 const WEBUI_FETCH_TIMEOUT_MS = 3_000;
 
@@ -22,8 +22,9 @@ function mapWebuiCompactRow(row: unknown): HermesChatThreadSummary | null {
     id,
     title,
     source: 'webui',
+    // `updated_at` also moves on a rename or a settings change; WebUI sorts by `last_message_at`.
     updatedAt: toIsoTimestamp(
-      r.updated_at ?? r.updatedAt ?? r.last_active ?? r.created_at ?? r.started_at
+      (r.last_message_at || r.updated_at) ?? r.updatedAt ?? r.last_active ?? r.created_at ?? r.started_at
     ),
     createdAt: toIsoTimestamp(r.created_at ?? r.started_at),
     ...(cwd ? { cwd } : {}),
@@ -149,22 +150,25 @@ export async function getWebuiSessionHistory(
 
 /**
  * Union gateway + WebUI threads by id. Gateway wins on conflicts, except that a gateway row
- * with no cwd keeps WebUI's workspace, so the chat can still be filed by it.
- * Sorted by updatedAt descending (missing dates last).
+ * with no cwd keeps WebUI's workspace, so the chat can still be filed by it, and the later
+ * updatedAt is kept, since a chat can be used in either.
+ * Sorted by updatedAt descending (missing dates last); equal dates keep the gateway's order.
  */
 export function mergeHermesThreadLists(
   gateway: readonly HermesChatThreadSummary[],
   webui: readonly HermesChatThreadSummary[]
 ): HermesChatThreadSummary[] {
+  const webuiById = new Map(webui.map((t) => [t.id, t]));
   const byId = new Map<string, HermesChatThreadSummary>();
-  for (const t of webui) {
-    if (!t.id) continue;
-    byId.set(t.id, { ...t, source: t.source ?? 'webui' });
-  }
   for (const t of gateway) {
     if (!t.id) continue;
-    const cwd = t.cwd ?? byId.get(t.id)?.cwd;
-    byId.set(t.id, cwd ? { ...t, cwd } : t);
+    const other = webuiById.get(t.id);
+    const cwd = t.cwd ?? other?.cwd;
+    byId.set(t.id, { ...t, updatedAt: laterDate(t.updatedAt, other?.updatedAt), ...(cwd ? { cwd } : {}) });
+  }
+  for (const t of webui) {
+    if (!t.id || byId.has(t.id)) continue;
+    byId.set(t.id, { ...t, source: t.source ?? 'webui' });
   }
   return Array.from(byId.values()).sort(newestFirst);
 }

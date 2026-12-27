@@ -10,19 +10,25 @@ import { pickPaths } from '../openDialog';
 import { pickSavePathIn } from '../saveDialog';
 import { persistDebugLog } from '../../persistDebugLog';
 import { loggedDialog } from './dialogLog';
-import { getSignupRuns } from '../providerSignup/signupRuns';
+import { getSignupRunHost } from '../providerSignup/signupRunHost';
 import { requestHostBridgeApproval, watchHostBridgeStop } from './approvals';
 import { randomUUID } from 'node:crypto';
 import { getHostCallAttribution, getHostChanges, getHostRestoreArea, hostRunDenyPaths } from './hostChangeServices';
 import { appendAudit, trimForAudit } from './auditLog';
 import { currentHostRunRefusal, hostChangesAvailable } from './hostAccess';
 import { runHostCommand } from './hostRunner';
+import { execFile } from 'node:child_process';
+import { classifySystemRun } from './hostRunSystem';
+import { runSystemCommand } from './hostRunSystemRunner';
+import { APP_ID } from '../../../shared/buildIdentity';
 import { predictWrites } from './hostRunPredict';
 import { realPredictFs } from './hostRunPredictFs';
+import { volumeOf } from './volumes';
 import { planLinuxWrites, realLandlockFs } from './hostRunLandlock';
 import { HOST_RUN_DENY_EXEC, HOST_RUN_DENY_EXEC_LINUX, HOST_RUN_DENY_MACH } from './hostRunPaths';
 import { addHostBridgeGrant, hasHostBridgeGrant } from './hostBridgeStore';
-import { notificationFailureMessage, type AgentAppSource, type HostToolDeps } from './hostTools';
+import { ELEVATED_RUNS_CHECKED, notificationFailureMessage, type AgentAppSource, type HostToolDeps } from './hostTools';
+import { isRecord } from '../../../shared/utils/isRecord';
 
 /** What the host tools reach on this machine: grants, approvals, Electron's dialogs, files, the audit log. */
 
@@ -70,10 +76,25 @@ function hostRunScratchRoot(): string {
   return runtime && path.isAbsolute(runtime) ? path.join(runtime, name) : path.join(os.homedir(), '.cache', name);
 }
 
+/** `plutil -convert json` of a plist, or null on any failure. No shell: the path is one argument. */
+function readPlistJson(file: string): Promise<Record<string, unknown> | null> {
+  return new Promise((resolve) => {
+    execFile('/usr/bin/plutil', ['-convert', 'json', '-o', '-', file], { maxBuffer: 1024 * 1024, timeout: 5000 }, (err, stdout) => {
+      if (err) return resolve(null);
+      try {
+        const parsed: unknown = JSON.parse(stdout);
+        resolve(isRecord(parsed) ? parsed : null);
+      } catch {
+        resolve(null);
+      }
+    });
+  });
+}
+
 export const hostToolDeps: HostToolDeps = {
   hasGrant: (capability, resource) => hasHostBridgeGrant(capability, resource),
   addGrant: (capability, resource, expiresAt) => addHostBridgeGrant(capability, resource, expiresAt ?? null),
-  requestApproval: (request) => requestHostBridgeApproval(request),
+  requestApproval: (request, timeoutMs) => requestHostBridgeApproval(request, timeoutMs),
   watchTurnStop: () => watchHostBridgeStop(),
   showNotification: (title, body) =>
     new Promise((resolve, reject) => {
@@ -133,7 +154,7 @@ export const hostToolDeps: HostToolDeps = {
   writeFile: (filePath, content) => fs.promises.writeFile(filePath, content, 'utf8'),
   now: () => Date.now(),
   calendarConnected: () => hasCalendarAccounts(),
-  recordSignupReport: (runId, report) => getSignupRuns().report(runId, report),
+  recordSignupReport: (runId, report) => getSignupRunHost().report(runId, report),
   agentApp: {
     check: () => agentAppSource.check(),
     status: () => agentAppSource.status(),
@@ -149,26 +170,78 @@ export const hostToolDeps: HostToolDeps = {
         return false;
       }
     },
-    predict: (command, cwd) =>
-      predictWrites(command, { cwd, home: os.homedir(), denyPaths: hostRunDenyPaths(), fs: realPredictFs }),
-    run: (request) =>
+    realCwd: async (cwd) => {
+      try {
+        return await fs.promises.realpath(cwd);
+      } catch {
+        return null;
+      }
+    },
+    denyPaths: () => hostRunDenyPaths(),
+    predict: (command, cwd, denyPaths) => predictWrites(command, { cwd, home: os.homedir(), denyPaths, fs: realPredictFs }),
+    run: (request, denyPaths) =>
       runHostCommand(request, {
         home: os.homedir(),
         user: os.userInfo().username,
         scratchRoot: hostRunScratchRoot(),
         limits:
           process.platform === 'linux'
-            ? { denyPaths: hostRunDenyPaths(), denyExec: HOST_RUN_DENY_EXEC_LINUX, denyMach: [] }
-            : { denyPaths: hostRunDenyPaths(), denyExec: HOST_RUN_DENY_EXEC, denyMach: HOST_RUN_DENY_MACH },
+            ? { denyPaths, denyExec: HOST_RUN_DENY_EXEC_LINUX, denyMach: [] }
+            : { denyPaths, denyExec: HOST_RUN_DENY_EXEC, denyMach: HOST_RUN_DENY_MACH },
       }),
+    classifySystem: (command, cwd) =>
+      classifySystemRun(command, {
+        platform: process.platform,
+        ownBundleId: APP_ID,
+        fs: {
+          realpath: (p) => fs.promises.realpath(path.resolve(cwd, p)),
+          stat: async (p) => {
+            const st = await fs.promises.stat(path.resolve(cwd, p));
+            return { uid: st.uid, mode: st.mode, isFile: st.isFile() };
+          },
+          exists: async (p) => {
+            try {
+              await fs.promises.access(path.resolve(cwd, p));
+              return true;
+            } catch {
+              return false;
+            }
+          },
+        },
+        readPlist: (p) => readPlistJson(path.resolve(cwd, p)),
+      }),
+    runSystem: (request) =>
+      runSystemCommand(
+        { ...request, signal: request.signal ?? new AbortController().signal },
+        {
+          home: os.homedir(),
+          user: os.userInfo().username,
+          scratchRoot: hostRunScratchRoot(),
+          limits: { denyPaths: hostRunDenyPaths(), denyExec: HOST_RUN_DENY_EXEC, denyMach: HOST_RUN_DENY_MACH },
+        }
+      ),
+    elevatedRuns: ELEVATED_RUNS_CHECKED,
     ...(process.platform === 'linux'
       ? {
-          unlimitableWrite: async (writes) => {
-            const plan = await planLinuxWrites(writes, realLandlockFs, hostRunDenyPaths());
+          unlimitableWrite: async (writes, denyPaths) => {
+            const plan = await planLinuxWrites(writes, realLandlockFs, denyPaths);
             return plan.ok === false ? plan.path : null;
           },
         }
       : {}),
+    platform: process.platform,
+    consequenceDeps: () => ({
+      home: os.homedir(),
+      size: async (p) => {
+        try {
+          const st = await fs.promises.lstat(p);
+          return st.isDirectory() ? null : st.size;
+        } catch {
+          return null;
+        }
+      },
+      volumeOf: (p) => volumeOf(p),
+    }),
   },
   changes: {
     available: hostChangesAvailable,

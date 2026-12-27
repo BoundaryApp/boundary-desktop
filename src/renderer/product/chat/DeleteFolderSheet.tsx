@@ -9,6 +9,7 @@ import { APP_NAME } from '../../../shared/buildIdentity';
 import { Callout } from '../../components/ui/alert';
 import { Button } from '../../components/ui/button';
 import { TypedNameField } from './TypedNameField';
+import { FILE_MANAGER, TRASH } from '../thisHost';
 
 /**
  * Review before Boundary moves a coding folder to the Trash (ADR 0028 §11, mock flow 5).
@@ -103,13 +104,13 @@ export const DeleteFolderSheet: React.FC<DeleteFolderSheetProps> = ({
           <span>Review</span>
         </>
       }
-      title={`Move ${name} to the Trash?`}
+      title={`Move ${name} to the ${TRASH}?`}
       error={trash.error}
       actions={
         <SheetConfirmActions
           busy={deleting}
           onCancel={onClose}
-          confirmLabel={deleting ? 'Moving to the Trash…' : 'Move to Trash'}
+          confirmLabel={deleting ? `Moving to the ${TRASH}…` : `Move to ${TRASH}`}
           confirmDisabled={!canDelete}
           tone="danger"
           onConfirm={() => void moveToTrash()}
@@ -128,7 +129,7 @@ export const DeleteFolderSheet: React.FC<DeleteFolderSheetProps> = ({
               <li className="is-bad">
                 <span aria-hidden="true">!</span>
                 <span>
-                  <b>This isn’t a git repo.</b> Nothing records its history, so the Trash is the
+                  <b>This isn’t a git repo.</b> Nothing records its history, so the {TRASH} is the
                   only copy.
                 </span>
               </li>
@@ -138,8 +139,8 @@ export const DeleteFolderSheet: React.FC<DeleteFolderSheetProps> = ({
                 count={facts.unpushed ?? 0}
                 detail={
                   facts.hasRemote
-                    ? 'They aren’t on any remote, so the Trash is the only copy.'
-                    : 'This repo has no remote, so the Trash is the only copy.'
+                    ? `They aren’t on any remote, so the ${TRASH} is the only copy.`
+                    : `This repo has no remote, so the ${TRASH} is the only copy.`
                 }
               />
             ) : null}
@@ -197,8 +198,9 @@ export const DeleteFolderSheet: React.FC<DeleteFolderSheetProps> = ({
             </Callout>
           ) : null}
           <p className="wb-sheet-help">
-            {APP_NAME} removes coding access first, then moves the folder to the Trash. You can put
-            it back from the Trash in Finder until you empty it. {APP_NAME} never empties the Trash.
+            {APP_NAME} removes coding access first, then moves the folder to the {TRASH}. You can put
+            it back from the {TRASH} in {FILE_MANAGER} until you empty it. {APP_NAME} never empties the
+            {TRASH}.
           </p>
           {facts.requiresTypedName ? (
             <TypedNameField

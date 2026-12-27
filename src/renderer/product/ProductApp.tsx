@@ -6,6 +6,7 @@ import { AssistantStackQuitOverlay } from './AssistantStackQuitOverlay';
 import { WhatsNewLayer } from './whatsNew/WhatsNewLayer';
 import { ProductReadyShell } from './ProductReadyShell';
 import { DESTINATIONS, type ProductDestination } from './destinations';
+import { followAppWindowShown } from './appWindowShown';
 import { useAssistantStackLifecycle, useAssistantStackStatus } from './assistantStack';
 import { probeLog } from '../debug/lagProbe';
 import { BugReportLayer } from './bugReport/BugReportLayer';
@@ -15,6 +16,7 @@ import {
   type StackLocationLayerRequest,
 } from './stackLocationLayerEvents';
 import { useBugReportRequests } from './bugReport/bugReportEvents';
+import { markLeftPanelNewInstall } from './chat/leftPanelPref';
 
 const SCREEN_NAMES: Record<string, string> = {
   setup: 'Setup',
@@ -40,6 +42,8 @@ export const ProductApp: React.FC = () => {
   const assistantStackStatus = useAssistantStackStatus();
   const lifecycle = useAssistantStackLifecycle();
   const [view, setView] = useState<ProductDestination>('chat');
+  // Started without reading it, so the app doesn't render again when the window hides or shows.
+  useEffect(followAppWindowShown, []);
   // What's new opens at a release or a guide, depending on what asked for it.
   const [whatsNewRequest, setWhatsNewRequest] = useState<{ seq: number; version?: string; guide?: string }>({ seq: 0 });
   const openWhatsNew = useCallback((where: { version?: string; guide?: string }) => {
@@ -58,6 +62,13 @@ export const ProductApp: React.FC = () => {
   useBugReportRequests(() => setReporting(true));
   const [locationLayer, setLocationLayer] = useState<StackLocationLayerRequest | null>(null);
   useStackLocationLayerRequests(setLocationLayer);
+
+  // A new install opens the chat as one column (ADR 0084 §1): setup marks it while the stack has
+  // never been set up. An existing install has set it up, so its left panel stays pinned.
+  const newInstall = assistantStackStatus ? !assistantStackStatus.setupComplete : false;
+  useEffect(() => {
+    if (newInstall) markLeftPanelNewInstall();
+  }, [newInstall]);
 
   const quitting = lifecycle.phase === 'stopping' || lifecycle.phase === 'stopped';
   const showStarting =

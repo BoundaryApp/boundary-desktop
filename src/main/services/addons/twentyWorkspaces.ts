@@ -1,5 +1,6 @@
 import type { TwentyAccess, TwentyWorkspace } from '../../../shared/types/addons';
 import { ADDON_SLUG } from '../../../shared/utils/slug';
+import { textOr } from '../../../shared/utils/coerce';
 import type { StackFiles } from '../stackHost/types';
 import { parseEnv, upsertEnvLines } from '../assistant/stackEnv';
 import { listInstanceSlugs, readInstanceJson } from './addonInstanceStore';
@@ -32,8 +33,6 @@ interface InstanceValues {
   bind?: unknown;
 }
 
-const text = (v: unknown): string => (typeof v === 'string' ? v : '');
-
 const slugs = (files: StackFiles) => listInstanceSlugs(files, TWENTY_STORE);
 const readValues = async (files: StackFiles, slug: string): Promise<InstanceValues | null> =>
   readInstanceJson(files, TWENTY_STORE, slug);
@@ -49,19 +48,19 @@ async function hasSecret(files: StackFiles, slug: string, name: 'key_ro' | 'key_
 
 function isLocal(values: InstanceValues): boolean {
   if (values.local === true) return true;
-  return text(values.url).replace(/\/+$/, '').replace(/\/mcp$/, '') === LOCAL_URL;
+  return textOr(values.url, '').replace(/\/+$/, '').replace(/\/mcp$/, '') === LOCAL_URL;
 }
 
 async function readWorkspace(files: StackFiles, slug: string): Promise<TwentyWorkspace | null> {
   const values = await readValues(files, slug);
   if (!values) return null;
   // The manifest's access setting defaults to read.
-  const rawAccess = text(values.access) || 'read';
+  const rawAccess = textOr(values.access, '') || 'read';
   return {
     slug,
     local: isLocal(values),
-    url: text(values.url),
-    workspaceUrl: text(values.workspace_url),
+    url: textOr(values.url, ''),
+    workspaceUrl: textOr(values.workspace_url, ''),
     access: rawAccess === 'write' ? 'write' : 'read',
     skippedReason: rawAccess === 'read' || rawAccess === 'write' ? null : 'access must be read or write',
     hasReadKey: await hasSecret(files, slug, 'key_ro'),
@@ -83,9 +82,23 @@ export async function localWorkspaceId(
   slug = 'main'
 ): Promise<{ id: string; workspaceUrl: string } | null> {
   const values = await readValues(files, slug);
-  const id = values ? text(values.workspace_id) : '';
+  const id = values ? textOr(values.workspace_id, '') : '';
   if (!id) return null;
-  return { id, workspaceUrl: text(values?.workspace_url) };
+  return { id, workspaceUrl: textOr(values?.workspace_url, '') };
+}
+
+/**
+ * A hosted workspace's stored `url`, `workspace_id` and `workspace_url` (empty when unset), or
+ * null when `slug` isn't stored, is this Mac's own, is used from a Circle (`endpoint`) or has no
+ * `url`.
+ */
+export async function hostedWorkspaceIdentity(
+  files: StackFiles,
+  slug: string
+): Promise<{ url: string; workspaceId: string; workspaceUrl: string } | null> {
+  const values = ADDON_SLUG.test(slug) ? await readValues(files, slug) : null;
+  if (!values || isLocal(values) || typeof values.endpoint === 'string' || !textOr(values.url, '')) return null;
+  return { url: textOr(values.url, ''), workspaceId: textOr(values.workspace_id, ''), workspaceUrl: textOr(values.workspace_url, '') };
 }
 
 /** Replaces a store file in one step. A new file gets mode 600; an existing one keeps its mode. */
@@ -149,10 +162,10 @@ export async function syncTwentyMcpFlag(files: StackFiles): Promise<void> {
 export async function keptOnReconnect(files: StackFiles, slug: string, url: string): Promise<TwentyKeptValues> {
   const values = ADDON_SLUG.test(slug) ? await readValues(files, slug) : null;
   if (!values || typeof values.endpoint === 'string') return {};
-  if (normalizeTwentyUrl(text(values.url)) !== normalizeTwentyUrl(url)) return {};
+  if (normalizeTwentyUrl(textOr(values.url, '')) !== normalizeTwentyUrl(url)) return {};
   const kept: TwentyKeptValues = {};
-  if (text(values.workspace_url)) kept.workspace_url = text(values.workspace_url);
-  if (text(values.workspace_id)) kept.workspace_id = text(values.workspace_id);
+  if (textOr(values.workspace_url, '')) kept.workspace_url = textOr(values.workspace_url, '');
+  if (textOr(values.workspace_id, '')) kept.workspace_id = textOr(values.workspace_id, '');
   for (const name of ['trust', 'share', 'bind'] as const) {
     if (values[name] !== undefined && values[name] !== null) kept[name] = values[name];
   }

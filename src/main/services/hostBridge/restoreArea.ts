@@ -10,6 +10,7 @@
 import { execFile } from 'node:child_process';
 import { constants as fsConstants, promises as fsp, type Stats } from 'node:fs';
 import path from 'node:path';
+import { writeFileAtomic } from '../../fsAtomic';
 import type { PredictedWrite, WriteOp } from './hostRunPredict';
 import { volumeOf as defaultVolumeOf } from './volumes';
 
@@ -221,9 +222,7 @@ export class RestoreArea {
         item.parentReal = await realPathOrNull(path.dirname(plan.write.path));
         kept.push(item);
       }
-      const manifest = path.join(dir, MANIFEST);
-      await fsp.writeFile(`${manifest}.tmp`, JSON.stringify(kept));
-      await fsp.rename(`${manifest}.tmp`, manifest);
+      await writeFileAtomic(path.join(dir, MANIFEST), JSON.stringify(kept));
       return { ok: true, kept, copiedBytes: copied };
     } catch (err) {
       await removeTree(dir).catch((): void => undefined);
@@ -344,6 +343,7 @@ export class RestoreArea {
       await fsp.copyFile(item.stored, temp, fsConstants.COPYFILE_EXCL);
       if (item.mode !== null) await fsp.chmod(temp, item.mode);
       await fsp.utimes(temp, storedStat.atime, storedStat.mtime);
+      // eslint-disable-next-line no-restricted-syntax -- A restored item: copied from the restore area with its mode and times, not written from data.
       await fsp.rename(temp, item.path);
     } catch (err) {
       await fsp.rm(temp, { force: true }).catch((): void => undefined);

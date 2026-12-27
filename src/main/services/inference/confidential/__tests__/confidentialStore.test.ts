@@ -30,7 +30,7 @@ vi.mock('../../../secrets/osEncryption', () => ({
   },
 }));
 
-import { ConfidentialStore, type StoredConfidential } from '../confidentialStore';
+import { ConfidentialStore, keychainUnavailableText, type StoredConfidential } from '../confidentialStore';
 
 function memoryStore(initial: Partial<StoredConfidential> = {}) {
   const data: StoredConfidential = {
@@ -94,13 +94,20 @@ describe('ConfidentialStore', () => {
     expect(await store.apiKey('prem')).toBeNull();
   });
 
+  it('names the keychain for the system it runs on', () => {
+    expect(keychainUnavailableText('darwin')).toBe(
+      'Your Mac’s keychain isn’t available, so Boundary can’t store the key.'
+    );
+    expect(keychainUnavailableText('win32')).toBe(
+      'Your system keychain isn’t available, so Boundary can’t store the key.'
+    );
+  });
+
   it('refuses to add without OS encryption and stores nothing', async () => {
     keychain.available = false;
     const raw = memoryStore();
     const store = new ConfidentialStore(raw);
-    await expect(store.addProvider('prem', 'key-1')).rejects.toThrow(
-      'Your Mac’s keychain isn’t available, so Boundary can’t store the key.'
-    );
+    await expect(store.addProvider('prem', 'key-1')).rejects.toThrow(keychainUnavailableText());
     expect(store.addedProviders()).toEqual([]);
     expect(raw.data.keys).toEqual({});
   });
@@ -123,6 +130,28 @@ describe('ConfidentialStore', () => {
     const next: PoolSettings = { ...DEFAULT_POOL_SETTINGS, preferThresholdPercent: 50, privateFloor: 'B' };
     store.setSettings(next);
     expect(store.settings()).toEqual(next);
+  });
+
+  it('reads a settings file without exclusions as none', () => {
+    const store = new ConfidentialStore(memoryStore({ settings: { ...DEFAULT_POOL_SETTINGS } }));
+    expect(store.settings()).not.toHaveProperty('excludedProviders');
+  });
+
+  it('keeps well-formed exclusions per model and drops the rest', () => {
+    const store = new ConfidentialStore(memoryStore());
+    store.setSettings({
+      ...DEFAULT_POOL_SETTINGS,
+      excludedProviders: {
+        qwen: ['near', 'near', 7, '', ' prem', 'prem'],
+        glmflash: 'near',
+        empty: [],
+        ['x'.repeat(201)]: ['near'],
+        dsflash: ['chutes'],
+      },
+    } as unknown as PoolSettings);
+    expect(store.settings().excludedProviders).toEqual({ qwen: ['near', 'prem'], dsflash: ['chutes'] });
+    store.setSettings({ ...DEFAULT_POOL_SETTINGS, excludedProviders: ['near'] } as unknown as PoolSettings);
+    expect(store.settings()).not.toHaveProperty('excludedProviders');
   });
 
   it('keeps the tool test result per provider and drops it on remove', async () => {

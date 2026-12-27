@@ -81,6 +81,30 @@ function withoutExperiments(): Allowance[] {
     { type: 'exports', file: 'src/main/host/windows.ts', symbol: 'getMainWindow', reason },
     { type: 'exports', file: 'src/main/host/windows.ts', symbol: 'showMainWindow', reason },
     { type: 'exports', file: 'src/main/host/windows.ts', symbol: 'heldNotification', reason },
+    { type: 'files', file: 'src/main/host/chatPrompts.ts', reason },
+    { type: 'files', file: 'src/main/host/restart.ts', reason },
+    { type: 'files', file: 'src/main/host/wording.ts', reason },
+    { type: 'exports', file: 'src/main/host/storage.ts', symbol: 'createConfigStore', reason },
+    { type: 'exports', file: 'src/main/host/windows.ts', symbol: 'clearDesktopAgentOn', reason },
+    { type: 'exports', file: 'src/main/host/windows.ts', symbol: 'desktopAgentState', reason },
+    { type: 'exports', file: 'src/main/host/windows.ts', symbol: 'setDesktopAgentOn', reason },
+    { type: 'exports', file: 'src/main/host/windows.ts', symbol: 'thisBuild', reason },
+    { type: 'exports', file: 'src/main/host/windows.ts', symbol: 'applyPanelShortcut', reason },
+    { type: 'exports', file: 'src/main/host/windows.ts', symbol: 'buttonWindow', reason },
+    { type: 'exports', file: 'src/main/host/windows.ts', symbol: 'panelWindow', reason },
+    { type: 'exports', file: 'src/main/host/windows.ts', symbol: 'placeDesktopAgentWindows', reason },
+    { type: 'exports', file: 'src/main/host/windows.ts', symbol: 'setButtonHidden', reason },
+    { type: 'exports', file: 'src/main/services/desktopAgent/desktopAgentWindows.ts', symbol: 'panelWindow', reason },
+    { type: 'exports', file: 'src/main/services/inference/confidential/devEcho.ts', symbol: 'ECHO_RING_SIZE', reason },
+    { type: 'exports', file: 'src/main/services/inference/confidential/devEcho.ts', symbol: 'isDirectiveTag', reason },
+    { type: 'exports', file: 'src/main/services/inference/confidential/devEcho.ts', symbol: 'isPersonTag', reason },
+    { type: 'exports', file: 'src/main/services/runs/runJournal.ts', symbol: 'setJournalObserver', reason },
+    { type: 'exports', file: 'src/renderer/host/wording.ts', symbol: 'FILE_MANAGER', reason },
+    { type: 'exports', file: 'src/renderer/host/wording.ts', symbol: 'THIS_HOST_TITLE', reason },
+    { type: 'exports', file: 'src/renderer/host/wording.ts', symbol: 'YOUR_HOST', reason },
+    { type: 'exports', file: 'src/renderer/product/chat/__tests__/workbenchChatScreenHarness.tsx', symbol: 'createChannel', reason },
+    { type: 'exports', file: 'src/renderer/product/chat/whosHerePref.ts', symbol: 'setWhosHereOpen', reason },
+    { type: 'exports', file: 'src/shared/utils/nonPublicRanges.ts', symbol: 'IPV4_MAPPED_V6', reason },
     { type: 'types', file: 'src/renderer/host/experiments.ts', symbol: 'BuiltinAgentMarkProps', reason },
     { type: 'types', file: 'src/renderer/host/experiments.ts', symbol: 'BuiltinAgentPortraitProps', reason },
     { type: 'types', file: 'src/renderer/host/experiments.ts', symbol: 'HomeRowProps', reason },
@@ -107,7 +131,7 @@ export default {
         // src/renderer/experiments.ts and scripts/ui-screenshot/harness.tsx, which knip does not follow.
         ...(hasExperiments ? [`${experiments}/*/{main,preload,renderer,screenshot}.ts`] : []),
       ],
-      project: ['src/**/*.{ts,tsx,css}', 'scripts/**/*.{js,mjs}', '*.ts'],
+      project: ['src/**/*.{ts,tsx,css}', 'scripts/**/*.{js,mjs,ts}', '*.ts'],
       // Forge's build entries (main, preload, host bridge, renderer index.html) come from the
       // vite.*.config.ts files forge.config.ts names, which knip's Vite plugin reads.
       vitest: {
@@ -120,33 +144,23 @@ export default {
           'src/renderer/vitest.renderer-unit.config.ts',
         ],
       },
-      // Not the drizzle plugin: it would load the experiment's drizzle config, which creates folders.
-      drizzle: false,
       // Dependencies may only shrink too: knip reports an entry here that no longer matches.
       ignoreDependencies: [
         // Imported by a store test; installed by electron-store.
         'conf',
         // Type import in forge.config.ts; installed by @electron-forge/cli.
         '@electron-forge/shared-types',
-        // Run as a CLI against an experiment's drizzle config, which knip does not load (above).
-        'drizzle-kit',
         // Loaded by file path (dist/wasm.js and privatemode.wasm), since its exports map offers neither.
         'privatemode-ai',
         // Used only by experiments; unused in a tree without them.
         ...(hasExperiments
           ? []
-          : ['better-sqlite3', 'drizzle-orm', 'zod', '@types/better-sqlite3', 'phaser', 'socket.io-client']),
+          : ['drizzle-orm', 'zod', 'phaser', 'socket.io-client']),
       ],
     },
     // The Circles package (ADR 0071 point 11); its package.json `exports` are its entries.
     'packages/circles': {
       project: ['src/**/*.ts'],
-    },
-    // The test runs package: its `exports` are entries, and so are the web-host example's
-    // scripts and page, which Bun runs directly.
-    'packages/test-runs': {
-      entry: ['examples/web-host/{relay,conductor,page}.ts'],
-      project: ['src/**/*.ts', 'examples/**/*.ts'],
     },
   },
   ignoreWorkspaces: vendoredWorkspaces,
@@ -158,8 +172,9 @@ export default {
   ignoreExportsUsedInFile: { interface: true, type: true },
   // The Swift toolchain, used by test:calendar-helper; it ships with Xcode, not npm. ffmpeg
   // encodes the demo in screenshot:ui; the Screenshot workflow installs it with Homebrew.
-  // mkfifo is the POSIX tool htmlPreviewFiles.test.ts uses to make a FIFO.
-  ignoreBinaries: ['swift', 'ffmpeg', 'mkfifo', 'ssh-keygen'],
+  // mkfifo is the POSIX tool htmlPreviewFiles.test.ts uses to make a FIFO. openssl makes
+  // the self-signed certificate in certificateUntrusted.stack.test.ts.
+  ignoreBinaries: ['swift', 'ffmpeg', 'mkfifo', 'openssl', 'ssh-keygen'],
   treatConfigHintsAsErrors: true,
   preprocessor: './scripts/knip-allowances.mjs',
   preprocessorOptions: { allow: [...allow, ...allowExperiments] },

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
+import { WRITING_VOICE_NAME_MAX } from '../../../shared/writingVoiceLimits';
 import { Badge } from '../../components/ui/badge';
 import type { WritingVoiceStep, WritingVoiceView, WritingVoiceViewResult } from '../../../shared/types/writingVoices';
 import { DeleteWritingVoiceSheet } from './DeleteWritingVoiceSheet';
@@ -7,6 +8,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
 import { CLIENT_CONTEXT_MAX_CHARS } from '../../../shared/assistantStackConstants';
+import { FILE_MANAGER } from '../thisHost';
 
 const STEPS: Array<{ step: WritingVoiceStep; label: string }> = [
   { step: 'waiting', label: 'Waiting for another calibration' },
@@ -118,7 +120,7 @@ export const WritingVoiceCard: React.FC<{
                 className="min-w-0 flex-1"
                 aria-label="Voice name"
                 value={renaming}
-                maxLength={60}
+                maxLength={WRITING_VOICE_NAME_MAX}
                 onChange={(e) => setRenaming(e.target.value)}
               />
               <Button variant="secondary" size="sm" type="button" disabled={busy} onClick={saveName}>
@@ -266,7 +268,7 @@ export const WritingVoiceCard: React.FC<{
           Rename
         </Button>
         <Button variant="secondary" size="sm" type="button" onClick={() => void api.reveal(voice.id)}>
-          Show in Finder
+          Show in {FILE_MANAGER}
         </Button>
         <Button variant="danger" size="sm" type="button" disabled={calibrating} onClick={() => setDeleting(true)}>
           Delete…

@@ -1,8 +1,9 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { writeFileAtomic } from '../fsAtomic';
+import { writeFileAtomic, writeFileAtomicSync } from '../fsAtomic';
 
 describe('writeFileAtomic', () => {
   let dir: string;
@@ -67,5 +68,78 @@ describe('writeFileAtomic', () => {
     await Promise.all(values.map((value) => writeFileAtomic(file, value)));
     expect(values).toContain(await fs.readFile(file, 'utf8'));
     expect(await fs.readdir(dir)).toEqual(['a.json']);
+  });
+});
+
+describe('writeFileAtomicSync', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'fs-atomic-sync-'));
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fsSync.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('writes a new file and replaces an existing one, leaving no temp file', () => {
+    const file = path.join(dir, 'a.json');
+    writeFileAtomicSync(file, 'one');
+    writeFileAtomicSync(file, new TextEncoder().encode('two'));
+    expect(fsSync.readFileSync(file, 'utf8')).toBe('two');
+    expect(fsSync.readdirSync(dir)).toEqual(['a.json']);
+  });
+
+  it('writes through a hidden temp name that differs each time', () => {
+    const rename = vi.spyOn(fsSync, 'renameSync');
+    const file = path.join(dir, 'a.json');
+    writeFileAtomicSync(file, 'one');
+    writeFileAtomicSync(file, 'two');
+    const temps = rename.mock.calls.map(([from]) => path.relative(dir, String(from)));
+    expect(temps).toEqual([
+      expect.stringMatching(/^\.a\.json\.[0-9a-f]{12}\.tmp$/),
+      expect.stringMatching(/^\.a\.json\.[0-9a-f]{12}\.tmp$/),
+    ]);
+    expect(temps[0]).not.toBe(temps[1]);
+  });
+
+  it('removes the temp file and keeps the old contents when the rename fails', () => {
+    const file = path.join(dir, 'a.json');
+    fsSync.writeFileSync(file, 'old');
+    vi.spyOn(fsSync, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    });
+    expect(() => writeFileAtomicSync(file, 'new')).toThrow('busy');
+    expect(fsSync.readFileSync(file, 'utf8')).toBe('old');
+    expect(fsSync.readdirSync(dir)).toEqual(['a.json']);
+  });
+
+  it('fails without writing when the folder is missing', () => {
+    expect(() => writeFileAtomicSync(path.join(dir, 'missing', 'a.json'), 'x')).toThrow(/ENOENT/);
+    expect(fsSync.readdirSync(dir)).toEqual([]);
+  });
+
+  it('sets mode regardless of umask', () => {
+    const file = path.join(dir, 'secret');
+    const umask = process.umask(0o077);
+    try {
+      writeFileAtomicSync(file, 'x', { mode: 0o640 });
+    } finally {
+      process.umask(umask);
+    }
+    expect(fsSync.statSync(file).mode & 0o7777).toBe(0o640);
+  });
+
+  it('with keepMode, keeps an existing file mode and uses mode for a new file', () => {
+    const kept = path.join(dir, 'kept');
+    fsSync.writeFileSync(kept, 'old');
+    fsSync.chmodSync(kept, 0o604);
+    writeFileAtomicSync(kept, 'new', { mode: 0o600, keepMode: true });
+    expect(fsSync.statSync(kept).mode & 0o7777).toBe(0o604);
+
+    const fresh = path.join(dir, 'fresh');
+    writeFileAtomicSync(fresh, 'new', { mode: 0o600, keepMode: true });
+    expect(fsSync.statSync(fresh).mode & 0o7777).toBe(0o600);
   });
 });

@@ -64,6 +64,17 @@ describe('useHostToolsState', () => {
     await waitFor(() => expect(result.current).toBe('off'));
   });
 
+  // A rejection left unhandled fails the Vitest run.
+  it('follows main after a failed first read', async () => {
+    const bridge = installBridge('waiting');
+    stubElectronAPI({ hostBridge: { getToolsState: vi.fn().mockRejectedValue(new Error('IPC closed')) } });
+    const { result } = renderHook(() => useHostToolsState());
+    await act(async () => undefined);
+    expect(result.current).toBeNull();
+    act(() => bridge.emit('connected'));
+    expect(result.current).toBe('connected');
+  });
+
   it('stays null until main answers', () => {
     const { result } = renderHook(() => useHostToolsState());
     expect(result.current).toBeNull();

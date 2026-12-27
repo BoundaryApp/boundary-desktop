@@ -5,6 +5,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { formatModKey } from '../../../shared/appCommands';
 import { projectContainerPaths } from '../../../shared/hermesToolPaths';
 import {
   ActionBarPrimitive,
@@ -35,6 +36,7 @@ import { useServerPath } from './HermesChatRuntimeProvider';
 import { CONTINUE_RUN_CONFIG } from './hermesChatModelAdapter';
 import { isReplyInterrupted } from './runInterrupts';
 import { useStackCapability } from '../stackCapabilities';
+import { isMacPlatform } from '../useAppShortcuts';
 
 // Hover row and day dividers for transcript messages (message-actions spec, Phase 1).
 // The row is always mounted and revealed with CSS on hover or focus-within, so Tab
@@ -42,7 +44,7 @@ import { useStackCapability } from '../stackCapabilities';
 
 function CopyIcon() {
   return (
-    <svg className="wb-act-icon is-copy" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg className="wb-act-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
       <path
         d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"
@@ -56,7 +58,7 @@ function CopyIcon() {
 
 function CheckIcon() {
   return (
-    <svg className="wb-act-icon is-check" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg className="wb-act-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
         d="M3 8.5l3 3 7-7"
         stroke="currentColor"
@@ -67,6 +69,12 @@ function CheckIcon() {
     </svg>
   );
 }
+
+const FailedIcon = () => (
+  <Icon>
+    <path d="M4 4l8 8M12 4l-8 8" />
+  </Icon>
+);
 
 export function Icon({ children }: { children: React.ReactNode }) {
   return (
@@ -188,6 +196,49 @@ const BranchAction: React.FC = () => {
   );
 };
 
+const COPY_FEEDBACK_MS = 1400;
+
+/** Copies text, and holds how the last copy went for a moment. */
+function useCopyFeedback() {
+  const copyText = useCopyText();
+  // An object, so copying again restarts the timer.
+  const [last, setLast] = useState<{ outcome: 'copied' | 'failed' } | null>(null);
+
+  useEffect(() => {
+    if (!last) return undefined;
+    const timer = setTimeout(() => setLast(null), COPY_FEEDBACK_MS);
+    return () => clearTimeout(timer);
+  }, [last]);
+
+  const copy = (text: string) => {
+    void copyText(text).then((done) => setLast({ outcome: done ? 'copied' : 'failed' }));
+  };
+  return { copy, outcome: last?.outcome ?? null };
+}
+
+/** An icon button that shows Copied or Couldn’t copy in place of its icon after a copy. */
+const CopyFeedbackButton: React.FC<
+  React.ComponentProps<typeof Button> & { outcome: 'copied' | 'failed' | null }
+> = ({ outcome, children, ...props }) => (
+  <Button
+    type="button"
+    variant="quiet"
+    size="icon-xs"
+    className="wb-copy-act"
+    data-copied={outcome === 'copied' ? 'true' : outcome === 'failed' ? 'failed' : undefined}
+    {...props}
+  >
+    {outcome ? (
+      <>
+        {outcome === 'copied' ? <CheckIcon /> : <FailedIcon />}
+        <span>{outcome === 'copied' ? 'Copied' : 'Couldn’t copy'}</span>
+      </>
+    ) : (
+      children
+    )}
+  </Button>
+);
+
 const MoreIcon = () => (
   <svg className="wb-act-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
     <circle cx="3.5" cy="8" r="1.2" />
@@ -215,14 +266,7 @@ const MoreAction: React.FC = () => {
   const aui = useAui();
   const isUser = useAuiState((s) => s.message.role === 'user');
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const copyText = useCopyText();
-
-  useEffect(() => {
-    if (!copied) return undefined;
-    const timer = setTimeout(() => setCopied(false), 1400);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const { copy, outcome } = useCopyFeedback();
 
   if (!extras || (isUser && !extras.onShare)) return null;
   const replyText = () => textOf(aui.message.getState());
@@ -231,30 +275,14 @@ const MoreAction: React.FC = () => {
     <span className={`wb-more${open ? ' is-open' : ''}`}>
       <Menu open={open} onOpenChange={setOpen}>
         <MenuTrigger>
-          <Button
-            type="button"
-            variant="quiet"
-            size="icon-xs"
-            className="wb-copy-act"
-            aria-label="More"
-            data-copied={copied ? 'true' : undefined}
-          >
-            {copied ? <CheckIcon /> : <MoreIcon />}
-            <span className="wb-act-label">Copied</span>
-          </Button>
+          <CopyFeedbackButton outcome={outcome} aria-label="More">
+            <MoreIcon />
+          </CopyFeedbackButton>
         </MenuTrigger>
         <MenuContent side="top" align="start">
           {isUser ? null : (
             <>
-              <MenuItem
-                onSelect={() => {
-                  void copyText(markdownToPlainText(replyText())).then((done) => {
-                    if (done) setCopied(true);
-                  });
-                }}
-              >
-                Copy as plain text
-              </MenuItem>
+              <MenuItem onSelect={() => copy(markdownToPlainText(replyText()))}>Copy as plain text</MenuItem>
               <MenuItem
                 description="or select text to quote part of it"
                 onSelect={() => extras.onQuote(replyText())}
@@ -442,7 +470,7 @@ export const SelectionQuote: React.FC<{
 export interface ProjectFiles {
   project: HermesProjectRecord | null;
   onNotice: (text: string) => void;
-  /** Sends a project file to the inspector's Check tab; absent hides Check. */
+  /** Sends a project file to the writing check in the right panel; absent hides Check. */
   onCheckFile?: (projectId: string, relativePath: string) => void;
   /** Opens a project file's preview in the Project tab (ADR 0078 §7); absent leaves names as text. */
   onOpenFile?: (relativePath: string) => void;
@@ -725,7 +753,7 @@ const CheckWritingIcon = () => (
   </Icon>
 );
 
-/** Reply row: sends this reply's text to the inspector's Check tab (writing check spec, phase 2). */
+/** Reply row: sends this reply's text to the writing check in the right panel (writing check spec, phase 2). */
 const CheckAction: React.FC = () => {
   const extras = useContext(ReplyExtrasContext);
   const aui = useAui();
@@ -754,15 +782,30 @@ const CheckAction: React.FC = () => {
   );
 };
 
-export const CopyAction: React.FC = () => (
-  <ActionBarPrimitive.Copy copiedDuration={1400} asChild>
-    <Button type="button" variant="quiet" size="icon-xs" className="wb-copy-act" aria-label="Copy" title="Copy">
+/**
+ * Copy on every message row. Not assistant-ui's own Copy, which writes through the page's
+ * clipboard (see `useCopyText`). Off while a reply streams and on a message with no text.
+ */
+export const CopyAction: React.FC = () => {
+  const aui = useAui();
+  const { copy, outcome } = useCopyFeedback();
+  const copyable = useAuiState(
+    ({ message }) =>
+      (message.role !== 'assistant' || message.status?.type !== 'running') &&
+      message.content.some((part) => partText(part).length > 0)
+  );
+  return (
+    <CopyFeedbackButton
+      outcome={outcome}
+      aria-label="Copy"
+      title="Copy"
+      disabled={!copyable}
+      onClick={() => copy(aui.message.getCopyText())}
+    >
       <CopyIcon />
-      <CheckIcon />
-      <span className="wb-act-label">Copied</span>
-    </Button>
-  </ActionBarPrimitive.Copy>
-);
+    </CopyFeedbackButton>
+  );
+};
 
 /**
  * Prompt row, aligned to the bubble's right edge: versions, time, then verbs.
@@ -813,7 +856,7 @@ export const UserEditComposer: React.FC = () => {
             Cancel <kbd>Esc</kbd>
           </ComposerPrimitive.Cancel>
           <ComposerPrimitive.Send className="wb-btn-solid">
-            Send <kbd>⌘↵</kbd>
+            Send <kbd>{formatModKey('↵', isMacPlatform())}</kbd>
           </ComposerPrimitive.Send>
         </div>
       </div>

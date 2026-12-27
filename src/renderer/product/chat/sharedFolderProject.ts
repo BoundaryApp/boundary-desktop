@@ -3,6 +3,7 @@ import type { SharedFolderOnMac } from '@boundary/circles/shared';
 import { joinNames } from '../../../shared/utils/format';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { folderKey } from './codingFolderView';
+import { THIS_HOST } from '../thisHost';
 
 /**
  * Shared folders as This Mac's projects see them (shared folders spec, Flows: On This Mac): which
@@ -54,7 +55,7 @@ export function sharedRowView(
     const who = managerLine(folder.managers);
     return {
       tag,
-      line: `${who} ${folder.managers.length > 1 ? 'manage' : 'manages'} it. ${agentName} can read it; changes made here stay on this Mac.`,
+      line: `${who} ${folder.managers.length > 1 ? 'manage' : 'manages'} it. ${agentName} can read it; changes made here stay on ${THIS_HOST}.`,
     };
   }
   const reach =

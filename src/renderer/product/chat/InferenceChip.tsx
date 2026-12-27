@@ -1,28 +1,30 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
-  formatInferenceChipTitle,
   formatInferenceProvenance,
   inferenceMarkLabel,
   isVisibleChatProvider,
   servingFallback,
   servingPoolTurn,
 } from '../../../shared/inferenceDisplay';
+import { DEFAULT_POOL_SETTINGS } from '../../../shared/types/confidential';
 import type {
   PoolServedTurn,
   ResolvedSessionInference,
   SessionInferenceMark,
 } from '../../../shared/types/inference';
-import { isConfidentialEntry, type InferenceChainEntry } from '../../../shared/types/inferenceChain';
+import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
 import { useInferenceStatus } from '../../onboarding/inferenceStatus';
-import { CLOUD_INFERENCE_SHORT } from '../cloudInferenceCopy';
 import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
 import { useCirclesState } from '../circles';
-import { describeChainEntry, entryKey, poolModelName, type ChainContext } from '../inference/entries';
+import { entryKey, poolModelName, staleReason, type ChainContext } from '../inference/entries';
+import { describeStackRow } from '../inference/stackRow';
+import { entrySkip, RoutePillView } from '../inference/StackList';
+import { useListedModels } from '../inference/useListedModels';
 import { CONFIDENTIAL_COPY } from '../inference/confidentialCopy';
 import { LevelBadge } from '../inference/LevelBadge';
 import { LevelStackSheet } from '../inference/LevelStackSheet';
 import { privateCutIndex, resolvedStack } from '../inference/stack';
-import { poolContext, poolTitle, useConfidentialState, usePoolPrivacy } from '../inference/useConfidentialState';
+import { poolContext, useConfidentialState, usePoolPrivacy } from '../inference/useConfidentialState';
 import { StackOrder } from './StackOrder';
 
 const STACK_SOURCE: Record<ResolvedSessionInference['provenance'], string> = {
@@ -39,6 +41,8 @@ export interface InferenceChipProps {
   projectInferenceKey?: string | null;
   /** What main resolves for this chat (`useSessionInference`). */
   resolved: ResolvedSessionInference | null;
+  /** Main hasn't answered for this chat yet, so the chip names no model. */
+  pending?: boolean;
   marks: SessionInferenceMark[];
   /** Turns a confidential pool answered, to name the provider serving the chat. */
   poolTurns: PoolServedTurn[];
@@ -52,6 +56,7 @@ export const InferenceChip: React.FC<InferenceChipProps> = ({
   applying = false,
   projectInferenceKey = null,
   resolved,
+  pending = false,
   marks,
   poolTurns,
   refresh,
@@ -82,13 +87,31 @@ export const InferenceChip: React.FC<InferenceChipProps> = ({
     await refresh();
   };
 
-  const primaryTitle = !resolved?.configured
-    ? 'No provider'
-    : resolved.slot === 'peer'
-      ? resolved.providerDisplayName
-      : resolved.slot === 'confidential'
-        ? poolTitle(confidential, resolved.modelId)
-        : formatInferenceChipTitle(resolved.slot, resolved.modelId);
+  const listed = useListedModels(stack, status?.slots ?? {});
+  // Pools sit at the floor main plans this chat at, as the composer zone line places them.
+  const settings = confidential?.enabled === true ? confidential.settings : DEFAULT_POOL_SETTINGS;
+  const poolFloor = privacyLocked ? (projectFloor ?? settings.privateFloor) : undefined;
+  const ctx: ChainContext = {
+    slots: status?.slots ?? {},
+    circles,
+    pools: poolContext(confidential, undefined, poolPrivacy, poolFloor),
+    listed,
+  };
+  const servedPool = servingPoolTurn(resolved, poolTurns);
+  // Each entry as a stack row reads (spec decision 14). A pool that answered this chat takes its
+  // zone from that provider, as the zone line does.
+  const described = stack.map((entry) =>
+    describeStackRow(
+      entry,
+      ctx,
+      null,
+      entry.slot === 'confidential' && servedPool && servedPool.modelId === (entry.modelId?.trim() ?? '')
+        ? { name: servedPool.providerName, level: servedPool.level }
+        : null
+    )
+  );
+  const primaryRow = described[0] ?? null;
+  const primaryTitle = primaryRow?.name ?? 'No provider';
   // Local's health is probed for this chat; a cloud slot's comes with the status main pushes.
   const primaryHealth =
     resolved?.slot === 'local'
@@ -100,12 +123,25 @@ export const InferenceChip: React.FC<InferenceChipProps> = ({
   // A restart or a refused send says more about the next turn than the last one's fallback does.
   const fallback = applying || privacyRefused ? null : servingFallback(resolved, marks);
   // A pool names the provider serving this chat and its level (spec decision 9).
-  const poolTurn = applying || privacyRefused || fallback ? null : servingPoolTurn(resolved, poolTurns);
+  const poolTurn = applying || privacyRefused || fallback ? null : servedPool;
+  // The fallback that answered, as its row reads, when the stack still lists it.
+  const fallbackIndex = fallback
+    ? stack.findIndex(
+        (entry) =>
+          entry.slot === fallback.provider &&
+          (entry.slot === 'peer'
+            ? entry.modelId?.trim()
+            : entry.modelId?.trim() || ctx.slots[entry.slot]?.modelId) === fallback.modelId
+      )
+    : -1;
+  const shownRow = fallback ? (described[fallbackIndex] ?? null) : primaryRow;
   const title = fallback
-    ? inferenceMarkLabel(fallback)
+    ? (shownRow?.name ?? inferenceMarkLabel(fallback))
     : poolTurn
       ? CONFIDENTIAL_COPY.servedBy(poolModelName(poolContext(confidential)?.models, poolTurn.modelId), poolTurn.providerName)
       : primaryTitle;
+  // The chip's accessible name says the route too, since the pill's ring and avatar are drawn.
+  const chipName = shownRow && !poolTurn ? `${title} · ${shownRow.pill.label}` : title;
   const provenance = privacyRefused
     ? 'not private, can’t send'
     : fallback
@@ -126,20 +162,11 @@ export const InferenceChip: React.FC<InferenceChipProps> = ({
 
   // Each entry as the menu lists it. A private project's request stops at the first entry that
   // isn't private (ADR 0033 §4); the rest stay listed so the user sees why they aren't used.
-  const ctx: ChainContext = { slots: status?.slots ?? {}, circles, pools: poolContext(confidential, undefined, poolPrivacy) };
   const cut = privacyLocked ? privateCutIndex(stack, ctx) : -1;
   const rows = stack.map((entry, index) => {
-    const view = describeChainEntry(entry, ctx, index === 0 ? 'first' : 'fallback');
-    const label = index === 0 ? primaryTitle : view.label;
-    const kind =
-      entry.slot === 'peer'
-        ? 'shared in your Circle'
-        : entry.slot === 'local'
-          ? 'on this machine'
-          : entry.slot === 'confidential'
-            ? 'confidential'
-            : CLOUD_INFERENCE_SHORT;
-    const detail =
+    const row = described[index]!;
+    const skip = entrySkip(entry, ctx, staleReason(entry, ctx));
+    const problem =
       index === 0 && privacyRefused
         ? 'not private, can’t send'
         : cut >= 0 && index >= cut
@@ -147,13 +174,11 @@ export const InferenceChip: React.FC<InferenceChipProps> = ({
           : index === 0
             ? unreachable
               ? 'unreachable'
-              : kind
-            : isConfidentialEntry(entry) && view.skipped
-              ? 'no provider serves it now, skipped'
-              : entry.slot !== 'peer' && view.skipped
-                ? 'not connected, skipped'
-                : kind;
-    return { key: entryKey(entry), label, detail };
+              : null
+            : skip
+              ? `${skip.text}, skipped`
+              : null;
+    return { key: entryKey(entry), name: row.name, pill: row.pill, detail: problem ?? row.cost ?? row.meta };
   });
   const pinnedProject = Boolean(projectInferenceKey && projectInferenceKey.split(':')[1] !== 'inherit');
 
@@ -174,6 +199,18 @@ export const InferenceChip: React.FC<InferenceChipProps> = ({
     return result.success ? null : (result.error ?? 'Unable to save the stack.');
   };
 
+  // Neither the last chat's model nor "No provider" is true yet. The name leaves out the
+  // "Inference · " that starts an answered chip's, so a reader waiting for one keeps waiting.
+  if (pending) {
+    return (
+      <div className="wb-inf-picker">
+        <button type="button" className="wb-chip wb-chip--inference" aria-label="Inference, loading" aria-busy disabled>
+          <span>Model…</span>
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="wb-inf-picker">
       <Popover
@@ -190,22 +227,27 @@ export const InferenceChip: React.FC<InferenceChipProps> = ({
             className={`wb-chip wb-chip--inference${open ? ' is-on' : ''}${fallback ? ' is-fallback' : ''}`}
             aria-haspopup="dialog"
             aria-expanded={open}
-            aria-label={`Inference · ${title} · ${provenance}`}
+            aria-label={`Inference · ${chipName} · ${provenance}`}
             disabled={!writable}
-            title={`${title} · ${provenance}`}
+            title={`${chipName} · ${provenance}`}
           >
             {poolTurn ? <LevelBadge level={poolTurn.level} /> : null}
             <b>{title}</b>
-            {note ? <span>{note}</span> : null}
+            {/* A pool that answered names its provider beside the model instead of the pill. */}
+            {shownRow && !poolTurn ? <RoutePillView pill={shownRow.pill} /> : null}
+            {note ? <span className="wb-chip-note">{note}</span> : null}
           </button>
         </PopoverTrigger>
         <PopoverContent className="wb-inf-menu" role="dialog" aria-label="This chat" side="top" align="start">
           {fallback ? (
             <>
               <div className="wb-inf-kicker">Answering now</div>
-              <div className="wb-inf-opt">
-                {title}
-                <small>{`fallback for ${primaryTitle} · the next send tries it first`}</small>
+              <div className="wb-inf-opt wb-inf-answering">
+                <span className="wb-inf-order-text">
+                  {title}
+                  <small>{`fallback for ${primaryTitle} · the next send tries it first`}</small>
+                </span>
+                {shownRow ? <RoutePillView pill={shownRow.pill} /> : null}
               </div>
             </>
           ) : null}

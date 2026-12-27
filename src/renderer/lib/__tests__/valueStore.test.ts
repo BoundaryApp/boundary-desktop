@@ -59,6 +59,21 @@ describe('createStoredValue', () => {
     expect(store.get()).toBe('later');
   });
 
+  it('reads storage again on request, tells subscribers and writes nothing', () => {
+    const store = createStoredValue('test:word', 'none', isWord);
+    const { result } = renderHook(() => store.use());
+    act(() => store.set('changed'));
+
+    window.localStorage.setItem('test:word', JSON.stringify('before'));
+    act(() => store.reread());
+    expect(result.current).toBe('before');
+
+    window.localStorage.removeItem('test:word');
+    act(() => store.reread());
+    expect(result.current).toBe('none');
+    expect(window.localStorage.getItem('test:word')).toBeNull();
+  });
+
   it('reads and writes unquoted strings with the raw codec', () => {
     window.localStorage.setItem('test:word', 'kept');
     const store = createStoredValue('test:word', 'none', isWord, RAW_STRING_CODEC);

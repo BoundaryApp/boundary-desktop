@@ -13,6 +13,7 @@ import {
 } from '../../../shared/assistantStackLifecycle';
 import type { ComposeProgressEvent } from '../../../shared/startupDownload';
 import type { AssistantStackServiceProgress } from '../../../shared/types/assistantStack';
+import { isRecord } from '../../../shared/utils/isRecord';
 
 /** Above this fill a card has moved past Queued, so a missing image keeps its phase and text. */
 const PAST_QUEUED = 0.1;
@@ -400,11 +401,7 @@ export function parseComposeProgressLine(line: string): ComposeProgressEvent | n
       return null;
     }
     // Unwrap occasional `{ "resource": { id, status, text } }` shapes.
-    if (
-      parsed.resource &&
-      typeof parsed.resource === 'object' &&
-      !Array.isArray(parsed.resource)
-    ) {
+    if (isRecord(parsed.resource)) {
       return { ...parsed, ...(parsed.resource as ComposeProgressEvent) };
     }
     return parsed;

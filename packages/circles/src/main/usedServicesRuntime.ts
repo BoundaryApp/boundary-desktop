@@ -28,7 +28,7 @@ export function getUsedServices(): UsedServices {
     save: saveUsedServices,
     // Read at call time: quit can create this before the app configures Circles.
     registry: (kind) => circlesSharing().usedServiceRegistry(kind),
-    kinds: async () => (await circlesSharing().usedServiceKinds?.()) ?? ['twenty'],
+    kinds: () => circlesSharing().usedServiceKinds(),
     trusted: (provider) => getProviderSettings()[provider]?.trusted === true,
     listen: (entry, port) => {
       const peer = { circleId: entry.circle, providerId: entry.provider };
@@ -43,7 +43,7 @@ export function getUsedServices(): UsedServices {
         ...(entry.forward ? { forward: parseServiceForward(entry.forward) ?? undefined } : {}),
         describe: () => ({
           provider: sharedProviderNames(peer)?.person ?? 'The person sharing it',
-          service: circlesSharing().services.addonName?.(serviceKindOf(entry.service)?.kind ?? 'twenty') ?? 'Twenty',
+          service: circlesSharing().services.addonName(serviceKindOf(entry.service)?.kind ?? 'twenty') ?? 'Twenty',
         }),
         call: (request, signal) => fetchSharedService(peer, request, signal),
         log: (message, data) => circlesHost().persistDebugLog('circles', message, data),

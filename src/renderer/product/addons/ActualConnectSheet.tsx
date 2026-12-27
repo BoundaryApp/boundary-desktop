@@ -13,6 +13,7 @@ import {
   type ActualServerBudget,
   type ActualSignInMethod,
 } from '../../../shared/types/addons';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { AccessRadios, ChangeWayLink, STILL_SHEET } from './addonFormParts';
 import { connectErrorText, refreshActual } from './useActual';
 import { startActualRemoteInstall } from './useAddons';
@@ -20,6 +21,7 @@ import { ChoiceGroup } from '../../components/ui/choice-group';
 import { ChoiceRow } from '../../components/ui/choice-row';
 import { Radio } from '../../components/ui/radio';
 import { ACTUAL_ACCESS_HELP, ADDON_SLUG_RULE } from './addonCopy';
+import { THIS_HOST } from '../thisHost';
 
 // Connect a budget (spec decision 20). The sheet asks for a server address and its password,
 // lists the budgets that password opens, and connects the one picked with the name agents use.
@@ -46,13 +48,13 @@ function signInLine(check: SignInCheck, useToken: boolean): string {
     case 'checking':
       return 'Checking how this server signs in… ';
     case 'password':
-      return useToken ? 'This server signs in with a password. ' : 'This server signs in with a password, so Boundary needs it. ';
+      return useToken ? 'This server signs in with a password. ' : `This server signs in with a password, so ${APP_NAME} needs it. `;
     case 'openid':
-      return useToken ? 'This server signs in through OpenID, so Boundary needs a session token. ' : 'This server signs in through OpenID. ';
+      return useToken ? `This server signs in through OpenID, so ${APP_NAME} needs a session token. ` : 'This server signs in through OpenID. ';
     case 'header':
-      return useToken ? 'This server signs in through a proxy, so Boundary needs a session token. ' : 'This server signs in through a proxy. ';
+      return useToken ? `This server signs in through a proxy, so ${APP_NAME} needs a session token. ` : 'This server signs in through a proxy. ';
     case 'unknown':
-      return 'Boundary couldn’t check how this server signs in. ';
+      return `${APP_NAME} couldn’t check how this server signs in. `;
   }
 }
 
@@ -166,7 +168,7 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
     await sheet.run(async () => {
       const reply = await window.electronAPI.addons.actual.serverBudgets({ server: serverValue, ...credential });
       if (!reply.success) {
-        setFailure({ title: 'Couldn’t list the budgets', body: reply.error ?? 'Boundary’s add-on service didn’t answer.' });
+        setFailure({ title: 'Couldn’t list the budgets', body: reply.error ?? `${APP_NAME}’s add-on service didn’t answer.` });
         return;
       }
       if (isAddonScriptFailure(reply.result)) {
@@ -214,7 +216,7 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
     await sheet.run(async () => {
       const reply = await window.electronAPI.addons.actual.connect(input);
       if (!reply.success) {
-        setFailure({ title: 'The connection didn’t finish', body: reply.error ?? 'Boundary’s add-on service didn’t answer.' });
+        setFailure({ title: 'The connection didn’t finish', body: reply.error ?? `${APP_NAME}’s add-on service didn’t answer.` });
         return;
       }
       if (isAddonScriptFailure(reply.result)) {
@@ -237,7 +239,7 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
       onClose={onClose}
       busy={busy !== null}
       titleId="actual-connect-title"
-      title={preset.signInAgain ? `Sign in again to budget-${preset.slug}` : local ? 'Connect a budget on this Mac' : 'Connect a budget'}
+      title={preset.signInAgain ? `Sign in again to budget-${preset.slug}` : local ? `Connect a budget on ${THIS_HOST}` : 'Connect a budget'}
       {...(onChangeWay
         ? { ...STILL_SHEET, kicker: <ChangeWayLink disabled={busy !== null} onClick={onChangeWay} /> }
         : { className: 'wb-sheet-wide' })}
@@ -263,10 +265,10 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
     >
       <p className="wb-sheet-lede">
         {local
-          ? 'The stack signs in to this Mac’s server with the password it generated.'
+          ? `The stack signs in to ${THIS_HOST}’s server with the password it generated.`
           : useToken
-            ? 'Boundary sends the session token to the agent stack, which keeps it to sign in. Boundary doesn’t keep it.'
-            : 'Boundary sends the password to the agent stack, which signs in once and keeps only the session it gets back. Boundary keeps neither.'}
+            ? `${APP_NAME} sends the session token to the agent stack, which keeps it to sign in. ${APP_NAME} doesn’t keep it.`
+            : `${APP_NAME} sends the password to the agent stack, which signs in once and keeps only the session it gets back. ${APP_NAME} keeps neither.`}
       </p>
       {local ? null : (
         <>

@@ -8,6 +8,7 @@ import type { HyperbeeEntry } from 'hyperbee';
 import {
   GENERAL_CHANNEL_ID,
   GENERAL_CHANNEL_NAME,
+  MAX_CHANNEL_NAME,
   MENTIONS_FORMAT,
   mentionsMe,
   type CircleChatUpdate,
@@ -24,8 +25,6 @@ import { reactionsFor, unreadReactionCandidates, type ReactionIndex } from './ci
 
 /** Channels are Circle records of this app, valued `{ name }` (ADR 0042 §1). */
 export const CHAT_APP = 'chat';
-/** The longest channel name `addCircleChannel` accepts and `chatChannels` shows. */
-export const MAX_CHANNEL_NAME = 80;
 /** How far back an unread count looks when the read message is gone. */
 const MAX_UNREAD_SCAN = 1_000;
 /** Every chat key; a scan diffs this range. */

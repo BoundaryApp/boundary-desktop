@@ -92,7 +92,7 @@ describe('useWritingCheck with files', () => {
       success: true,
       file: { relativePath: 'letters/acme.md', text: LETTER, modifiedAt: MODIFIED },
     });
-    const { result } = renderHook(() => useWritingCheck('t1'));
+    const { result } = renderHook(() => useWritingCheck());
     await act(async () => result.current.checkFile('p1', 'letters/acme.md'));
     expect(readFileForCheck).toHaveBeenCalledWith({ projectId: 'p1', relativePath: 'letters/acme.md' });
     expect(result.current.check).toMatchObject({
@@ -105,14 +105,14 @@ describe('useWritingCheck with files', () => {
 
   it('shows a refusal in the pane instead of a result', async () => {
     readFileForCheck.mockResolvedValue({ success: false, error: 'That file is outside the project folder.' });
-    const { result } = renderHook(() => useWritingCheck('t1'));
+    const { result } = renderHook(() => useWritingCheck());
     await act(async () => result.current.checkFile('p1', '../x.md'));
     expect(result.current.check).toMatchObject({ error: 'That file is outside the project folder.', markdown: '' });
   });
 
   it('opens the picker and leaves the pane alone on cancel', async () => {
     pickFileForCheck.mockResolvedValue({ success: false, canceled: true });
-    const { result } = renderHook(() => useWritingCheck('t1'));
+    const { result } = renderHook(() => useWritingCheck());
     await act(async () => result.current.pickFile('p1'));
     expect(pickFileForCheck).toHaveBeenCalledWith({ projectId: 'p1' });
     expect(result.current.check).toBeNull();
@@ -132,7 +132,7 @@ describe('The pane for a file', () => {
   it('names the file and when it changed, and checks it again on request', async () => {
     const onRecheckFile = vi.fn();
     render(
-      <WritingCheckPane check={fileCheck()} onClose={vi.fn()} onShowReply={vi.fn()} onRecheckFile={onRecheckFile} />
+      <WritingCheckPane check={fileCheck()} onShowReply={vi.fn()} onRecheckFile={onRecheckFile} />
     );
     expect(screen.getByText('letters/acme.md')).toBeTruthy();
     expect(screen.getByText(/^modified /)).toBeTruthy();
@@ -145,7 +145,7 @@ describe('The pane for a file', () => {
     render(
       <WritingCheckPane
         check={fileCheck({ markdown: '', error: 'That file is over 1 MB, too large to check.' })}
-        onClose={vi.fn()}
+       
         onShowReply={vi.fn()}
         onRecheckFile={vi.fn()}
       />

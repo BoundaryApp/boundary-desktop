@@ -30,10 +30,10 @@ import {
   parseHermesConfigApplyOutput,
   planHermesProfileWrites,
   readHermesProfileConfig,
-  readHermesProfileEnv,
 } from '../hermesConfigApply';
 import { desiredHermesConfig } from '../hermesSettingsApply';
 import { readEnvFile } from '../stackEnv';
+import { readHermesProfileEnv } from '../hermes/hermesProfilePaths';
 import { execInHermes, probeStack, skipNote, type StackTarget } from './stackHarness';
 import { isRecord } from '../../../../shared/utils/isRecord';
 import { localRunScript } from '../../stackHost/localScript';

@@ -17,9 +17,14 @@ const store = createIpcStore<AppSwitchEvent>({
     window.electronAPI.onboarding.onAppSwitch((event) => {
       if (!(cancelling && event.appSwitch?.phase === 'switching')) self.set(event);
     });
-    void window.electronAPI.onboarding.getAppSwitch().then((event) => {
-      if (!self.get().appSwitch) self.set(event);
-    });
+    // Not `followMain`: the read must also give way to a switch this window began itself
+    // (`beginAppSwitch`), which no event announces.
+    void window.electronAPI.onboarding
+      .getAppSwitch()
+      .then((event) => {
+        if (!self.get().appSwitch) self.set(event);
+      })
+      .catch((): void => undefined);
   },
 });
 

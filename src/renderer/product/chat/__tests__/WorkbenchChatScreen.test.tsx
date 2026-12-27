@@ -1,3 +1,4 @@
+import '../../../__tests__/asMac';
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
@@ -32,6 +33,7 @@ import {
   tearDownScreen,
   updateAgent,
 } from './workbenchChatScreenHarness';
+import { goToPage } from './goToPage';
 
 vi.mock('../HermesChatRuntimeProvider', () => import('./workbenchChatScreenMocks'));
 vi.mock('../WorkbenchThread', () => import('./workbenchChatScreenMocks'));
@@ -40,11 +42,11 @@ describe('WorkbenchChatScreen chrome', () => {
   beforeEach(setUpScreen);
   afterEach(tearDownScreen);
 
-  it('uses a current-project picker with All chats, Hermes, Channels and Direct messages', async () => {
+  it("uses a current-project picker with All chats and Chats, with agents and channels in Who's here", async () => {
     await renderScreen();
 
     await waitFor(() => {
-      expect(screen.getByText('Hermes')).toBeTruthy();
+      expect(screen.getByText('Chats')).toBeTruthy();
     });
 
     // 0003: no top-level New project / New chat — project create lives in the picker;
@@ -52,26 +54,35 @@ describe('WorkbenchChatScreen chrome', () => {
     expect(screen.queryByRole('button', { name: 'New project' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull();
     expect(screen.queryByText('Projects')).toBeNull();
-    // ADR 0024: the picker navigates to a project; it never re-points the open chat.
-    expect(screen.getByRole('button', { name: 'Go to project' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'All chats' })).toBeTruthy();
+    // ADR 0084 §2: the scope header, a house button then the project's switcher.
+    const head = document.querySelector('.wb-scope-head') as HTMLElement;
+    expect(within(head).getByRole('button', { name: 'Home' })).toBeTruthy();
+    expect(
+      within(head).getByRole('button', { name: 'Job Search' }).getAttribute('aria-haspopup')
+    ).toBe('listbox');
+    // ADR 0084 §8: All chats, Mentions and Tasks are search's Go to, not rows.
+    expect(screen.getByRole('button', { name: 'Search and go to' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'All chats' })).toBeNull();
     expect(screen.getByRole('button', { name: 'All chats in Job Search…' })).toBeTruthy();
-    expect(screen.getByText('Channels')).toBeTruthy();
-    expect(screen.getByText('Direct messages')).toBeTruthy();
-    expect(screen.queryByText('Chats')).toBeNull();
-    expect(screen.getByRole('button', { name: 'New Hermes chat' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Message an agent' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'New channel' })).toBeTruthy();
-    // The built-in agent has chats, not a DM row (ADR 0023).
-    expect(screen.getByText(/^No agents yet\./)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Create one' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'All agents…' })).toBeTruthy();
-    expect(screen.getByText(/^No channels (in .+\.|yet\.)$/)).toBeTruthy();
+    // Quiet start phase 6: the left panel lists the main agent's chats; agents and channels are
+    // in Who's here, which the inspector opens on.
+    const left = document.querySelector('.wb-left') as HTMLElement;
+    expect(within(left).getByText('Chats')).toBeTruthy();
+    expect(within(left).queryByText('Channels')).toBeNull();
+    expect(within(left).queryByText('Direct messages')).toBeNull();
+    // In a project the main agent's chats are the project's Chats (ADR 0084 §2).
+    expect(screen.getByRole('button', { name: 'New chat in Job Search' })).toBeTruthy();
+    const dock = screen.getByRole('region', { name: 'Channels' });
+    expect(within(dock).getByRole('button', { name: 'New channel' })).toBeTruthy();
+    expect(within(dock).getByText(/^None in Job Search yet\./)).toBeTruthy();
+    const agents = screen.getByRole('group', { name: 'Agents' });
+    expect(within(agents).getByText('Main agent · in every project')).toBeTruthy();
+    expect(within(agents).getByRole('button', { name: 'All agents…' })).toBeTruthy();
 
     // Default land is the newest Hermes chat, not the All chats list (ADR 0023).
     expect(screen.getByText('thread:Plan the launch')).toBeTruthy();
     expect(screen.queryByRole('list', { name: 'All chats' })).toBeNull();
-    // Hermes chats from elsewhere sit in the Hermes section with their source.
+    // Hermes chats from elsewhere sit in Chats with their source.
     const webuiRow = screen.getByRole('button', { name: /Resume summary/ });
     expect(within(webuiRow).getByText('WebUI')).toBeTruthy();
 
@@ -250,7 +261,7 @@ describe('WorkbenchChatScreen chrome', () => {
 
     it('uses the usual landing for a room with no project', async () => {
       const { lede } = await deleteOpenRoom(null);
-      expect(lede).toContain('No project');
+      expect(lede).toContain('Home');
       expect(await screen.findByText('thread:Elsewhere chat')).toBeTruthy();
     });
 
@@ -361,13 +372,12 @@ describe('WorkbenchChatScreen chrome', () => {
 
     await renderScreen();
 
-    await waitFor(() => {
-      expect(screen.getAllByText('#launch-prep').length).toBeGreaterThan(0);
-    });
-    expect(screen.getByText('thread:#launch-prep channel')).toBeTruthy();
+    expect(await screen.findByText('thread:#launch-prep channel')).toBeTruthy();
+    const dock = screen.getByRole('region', { name: 'Channels' });
+    expect(within(dock).getByRole('button', { name: 'launch-prep' }).className).toContain('is-on');
     expect(screen.queryByText(/thread:Assistant/)).toBeNull();
     expect(screen.queryByRole('list', { name: 'All chats' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Room' })).toBeTruthy();
+    fireEvent.click(within(dock).getByRole('button', { name: 'Details for #launch-prep' }));
     expect(screen.getByText('Default agent')).toBeTruthy();
     expect(screen.queryByText(/Members of this room\. They read posts later/)).toBeNull();
   });
@@ -391,10 +401,7 @@ describe('WorkbenchChatScreen chrome', () => {
 
     await renderScreen();
 
-    await waitFor(() => {
-      expect(screen.getAllByText('#general').length).toBeGreaterThan(0);
-    });
-    expect(screen.getByText('thread:#general channel')).toBeTruthy();
+    expect(await screen.findByText('thread:#general channel')).toBeTruthy();
     expect(screen.queryByText(/thread:Assistant/)).toBeNull();
   });
 
@@ -422,13 +429,13 @@ describe('WorkbenchChatScreen chrome', () => {
       )
     );
     await renderScreen();
-    fireEvent.click(screen.getByRole('button', { name: 'Mentions' }));
-    expect(screen.getByRole('button', { name: 'Mentions' }).getAttribute('aria-current')).toBe('page');
+    goToPage('Mentions');
+    expect(screen.getByRole('list', { name: 'Mentions' })).toBeTruthy();
     await act(async () => {
       answer({ success: true, threads: [] });
     });
     await ipcCalls.settle();
-    expect(screen.getByRole('button', { name: 'Mentions' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('list', { name: 'Mentions' })).toBeTruthy();
   });
 
   it('opens All chats as a destination listing Hermes chats from elsewhere', async () => {
@@ -438,7 +445,7 @@ describe('WorkbenchChatScreen chrome', () => {
       expect(screen.getByText('Hermes')).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'All chats' }));
+    goToPage('All chats');
 
     await waitFor(() => {
       expect(screen.getByRole('list', { name: 'All chats' })).toBeTruthy();
@@ -511,8 +518,9 @@ describe('WorkbenchChatScreen chrome', () => {
       });
     });
     await ipcCalls.settle();
+    // A new agent is in no project (quiet start decision 8), so it opens its Home thread.
     await waitFor(() =>
-      expect(openAgentDm).toHaveBeenCalledWith({ agentSlug: 'ben', projectId: 'p1' })
+      expect(openAgentDm).toHaveBeenCalledWith({ agentSlug: 'ben', projectId: null })
     );
     expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull();
   });
@@ -589,17 +597,16 @@ describe('WorkbenchChatScreen chrome', () => {
     expect(within(sheet).getByDisplayValue('Helps.')).toBeTruthy();
   });
 
-  it('shows Folders on the right rail and keeps extras out of the picker', async () => {
+  it('shows Folders in the left panel and keeps extras out of the picker', async () => {
     await renderScreen();
 
     await waitFor(() => {
-      expect(screen.getByText('Hub')).toBeTruthy();
+      expect(screen.getByText('Can edit')).toBeTruthy();
     });
     expect(screen.getByText('Folders')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Add…' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'notes-vault' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add…' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add a folder' }));
     expect(screen.getByRole('dialog', { name: 'Choose a folder on this Mac' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Choose folder…' }));
     // Not a git repo, so reference is preselected (ADR 0028).
@@ -632,7 +639,7 @@ describe('WorkbenchChatScreen chrome', () => {
     });
     await renderScreen();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add…' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a folder' }));
     fireEvent.click(screen.getByRole('button', { name: 'Choose folder…' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Give coding access' }));
@@ -694,9 +701,10 @@ describe('WorkbenchChatScreen chrome', () => {
     expect(screen.queryByText('Ready')).toBeNull();
     expect(screen.queryByText(/make context-root-add/)).toBeNull();
     expect(screen.queryByText('/Users/ada/Notes/this-project/foo.md')).toBeNull();
-    expect(screen.getAllByRole('button', { name: 'Open' }).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'notes-vault actions' })).toBeTruthy();
     // An extra folder is a source of this project, never a project of its own in the picker.
-    expect(screen.queryByRole('button', { name: 'notes-vault' })).toBeNull();
+    const head = document.querySelector('.wb-scope-head') as HTMLElement;
+    expect(within(head).queryByRole('button', { name: 'notes-vault' })).toBeNull();
   });
 
   it('deletes a failed chat and lands on the newest one left', async () => {
@@ -800,7 +808,7 @@ describe('WorkbenchChatScreen chrome', () => {
     expect(readChatDraft(['t-new'])).toBeNull();
   });
 
-  it('creates an empty project from the empty rail', async () => {
+  it('creates an empty project from the switcher and opens its empty composer', async () => {
     listProjects.mockResolvedValue({ success: true, activeId: null, projects: [] });
     const created = {
       id: 'p-empty',
@@ -820,7 +828,9 @@ describe('WorkbenchChatScreen chrome', () => {
     });
     await renderScreen();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Create empty project' }));
+    const head = document.querySelector('.wb-scope-head') as HTMLElement;
+    fireEvent.click(within(head).getByRole('button', { name: 'Home' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start one with no folder' }));
     fireEvent.change(screen.getByPlaceholderText('Trip planning'), {
       target: { value: 'Trip planning' },
     });
@@ -830,5 +840,7 @@ describe('WorkbenchChatScreen chrome', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'Create empty project' })).toBeNull()
     );
+    expect(within(head).getByRole('button', { name: 'Trip planning' })).toBeTruthy();
+    expect(screen.getByText('thread:New chat')).toBeTruthy();
   });
 });

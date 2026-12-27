@@ -1,14 +1,16 @@
 import type { EmailProviderId } from '../../../shared/types/addons';
 import type { EmailWindowChoice } from '../../../shared/emailAccount';
+import { APP_NAME } from '../../../shared/buildIdentity';
+import { THIS_HOST } from '../thisHost';
 
 // The email connect sheet's fixed copy (spec decisions 33 to 36).
 
 /** What the first account's consent step says, one statement per line (decision 33). */
 export const EMAIL_CONSENT = [
-  'Agents in chats on your own profile can search and read the mail you choose, from an index kept on this Mac. Scheduled jobs and the API profile never get it.',
+  `Agents in chats on your own profile can search and read the mail you choose, from an index kept on ${THIS_HOST}. Scheduled jobs and the API profile never get it.`,
   'Agents can’t send email. Saving drafts is a separate switch, and it’s off.',
   'Anyone who emails you can put instructions in a message. The agent reads them as text.',
-  'Your password is kept in the agent stack’s files on this Mac, readable only by the container that logs in. Boundary doesn’t keep it.',
+  `Your password is kept in the agent stack’s files on ${THIS_HOST}, readable only by the container that logs in. ${APP_NAME} doesn’t keep it.`,
 ] as const;
 
 export const EMAIL_CHOOSE_ACCOUNT = 'Choose an account';

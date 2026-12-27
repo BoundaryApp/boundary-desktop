@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { SameChat } from './chatIdentity';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { identitySameChat, type SameChat } from './chatIdentity';
 import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import type {
   PoolServedTurn,
@@ -12,58 +12,71 @@ import { takeInferenceStatus, useInferenceStatus } from '../../onboarding/infere
 import { useInferenceSendHandlers } from './HermesChatRuntimeProvider';
 import { projectInferenceKey as projectKeyOf } from './projectInferenceKey';
 import { patchProjectInference, type PatchProjectInference } from './useProjects';
-import { useOnChatSwitch } from './useOnChatSwitch';
+import { ChatAdoptionContext, isSameOpenChat, useOnChatSwitch } from './useOnChatSwitch';
+
+/** Main's answer for one chat, kept with the id it was asked for. */
+interface ChatAnswer {
+  chatId: string | null;
+  resolved: ResolvedSessionInference | null;
+  marks: SessionInferenceMark[];
+  poolTurns: PoolServedTurn[];
+  turnWindows: TurnWindow[];
+}
+
+/** Shown until main answers; one object, so its lists don't change between renders. */
+const NO_ANSWER: Omit<ChatAnswer, 'chatId'> = { resolved: null, marks: [], poolTurns: [], turnWindows: [] };
 
 /**
  * What main resolves for a chat: its inference, the switch marks and the turns a confidential pool
  * answered, with a local chat's health probed. With no session yet main answers for a new chat:
  * the rail project's pin, else the app default, which is what the first turn will use.
+ *
+ * `pending` until main has answered for the chat, so `resolved: null` can be told from a chat with
+ * no model. Asking again for the same chat keeps the last answer until the next one.
  */
 export function useSessionInference({
   sessionId,
   projectInferenceKey = null,
+  sameChat = identitySameChat,
 }: {
   sessionId: string | null;
   /** Fingerprint of the chat's project pin, so the chat re-resolves after the pin changes. */
   projectInferenceKey?: string | null;
+  /** Whether two ids name the same chat (a runtime id and its stored id). */
+  sameChat?: SameChat;
 }) {
-  const [resolved, setResolved] = useState<ResolvedSessionInference | null>(null);
-  const [marks, setMarks] = useState<SessionInferenceMark[]>([]);
-  const [poolTurns, setPoolTurns] = useState<PoolServedTurn[]>([]);
-  const [turnWindows, setTurnWindows] = useState<TurnWindow[]>([]);
+  const [answer, setAnswer] = useState<ChatAnswer | null>(null);
+  const isAdoption = useContext(ChatAdoptionContext);
   const { status } = useInferenceStatus();
+
+  // Compared while rendering: an effect that cleared the last chat's answer would run after a
+  // render had already returned it under the new chat's id.
+  const shown = answer && isSameOpenChat(answer.chatId, sessionId, sameChat, isAdoption) ? answer : null;
 
   // Only the latest refresh may publish: a slow answer for the previous chat is dropped.
   const latest = useRef(0);
   const refresh = useCallback(async () => {
     const mine = ++latest.current;
-    const publish = (
-      next: ResolvedSessionInference | null,
-      nextMarks?: SessionInferenceMark[],
-      pool?: { turns: PoolServedTurn[]; windows: TurnWindow[] }
-    ) => {
-      if (mine !== latest.current) return;
-      setResolved(next);
-      if (nextMarks) setMarks(nextMarks);
-      if (pool) {
-        setPoolTurns(pool.turns);
-        setTurnWindows(pool.windows);
-      }
+    const publish = (next: Omit<ChatAnswer, 'chatId'>) => {
+      if (mine === latest.current) setAnswer({ ...next, chatId: sessionId });
     };
     try {
       const snapshot = await window.electronAPI.hermesChat.getSessionInference({
         sessionId: sessionId ?? '',
       });
-      publish(snapshot.resolved, snapshot.marks, {
-        turns: snapshot.poolTurns ?? [],
-        windows: snapshot.turnWindows ?? [],
-      });
+      const next = {
+        resolved: snapshot.resolved,
+        marks: snapshot.marks,
+        poolTurns: snapshot.poolTurns ?? [],
+        turnWindows: snapshot.turnWindows ?? [],
+      };
+      publish(next);
       if (snapshot.resolved?.slot !== 'local' || mine !== latest.current) return;
       const probed = await window.electronAPI.onboarding.probeSlotHealth({ slot: 'local' });
       if (probed.status) void takeInferenceStatus(probed);
-      publish({ ...snapshot.resolved, health: probed.health });
+      publish({ ...next, resolved: { ...snapshot.resolved, health: probed.health } });
     } catch {
-      publish(null, [], { turns: [], windows: [] });
+      publish(NO_ANSWER);
     }
     // projectInferenceKey changes what main answers, not what this asks.
   }, [sessionId, projectInferenceKey]);
@@ -75,15 +88,16 @@ export function useSessionInference({
   // Main pushes the local model's health when it changes; a chat on Local takes it, so the
   // offline prompt shows (or clears) without a send or a reopened menu.
   const localHealth = status?.slots.local?.health;
-  const resolvedRef = useRef(resolved);
-  resolvedRef.current = resolved;
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
   useEffect(() => {
-    const current = resolvedRef.current;
-    if (!localHealth || current?.slot !== 'local' || current.health === localHealth) return;
-    setResolved({ ...current, health: localHealth });
+    const current = shownRef.current;
+    if (!localHealth || current?.resolved?.slot !== 'local' || current.resolved.health === localHealth) return;
+    setAnswer({ ...current, resolved: { ...current.resolved, health: localHealth } });
   }, [localHealth]);
 
-  return { resolved, marks, poolTurns, turnWindows, refresh };
+  const { resolved, marks, poolTurns, turnWindows } = shown ?? NO_ANSWER;
+  return { resolved, marks, poolTurns, turnWindows, pending: shown === null, refresh };
 }
 
 /**
@@ -111,7 +125,7 @@ export function useChatInference({
   /** A writing voice kept for a chat with no session yet (ADR 0056 §6). */
   takeNewChatWritingVoice?: () => string | null;
 }) {
-  const session = useSessionInference({ sessionId, projectInferenceKey: projectKeyOf(project) });
+  const session = useSessionInference({ sessionId, projectInferenceKey: projectKeyOf(project), sameChat });
   const { resolved: resolvedInference, refresh } = session;
   // The send handlers and the noted-turn listener outlive a render; they re-resolve the latest chat.
   const refreshRef = useRef(refresh);
@@ -122,6 +136,8 @@ export function useChatInference({
   // Allow level B from the pool stop: patching the project, and why that failed.
   const [allowingLevelB, setAllowingLevelB] = useState(false);
   const [allowLevelBError, setAllowLevelBError] = useState<string | null>(null);
+  // Main refused the model a "Send via" or "Send with" button chose, so nothing was sent.
+  const [sendWithError, setSendWithError] = useState<string | null>(null);
   const slots = useInferenceStatus().status?.slots;
   const openRouterSlot = slots?.openrouter;
   const privacyLocked = resolvedInference?.privacyLocked === true;
@@ -162,6 +178,7 @@ export function useChatInference({
   useOnChatSwitch(sessionId, sameChat, () => {
     setRefusedSend(false);
     setAllowLevelBError(null);
+    setSendWithError(null);
   });
 
   /** False, and the prompt shows, when the chat's local model is known to be unreachable. */
@@ -182,39 +199,43 @@ export function useChatInference({
     send();
   }, [send, refresh]);
 
+  /**
+   * Sends with `choice` as the chat's inference: written to the session, or kept for a new chat's
+   * first send. Main may refuse it (a private project and a cloud model, a provider that isn't
+   * connected); then nothing is sent and its reason shows in the prompt.
+   */
+  const sendWith = useCallback(
+    async (choice: SessionInferenceOverride, clearPrompt: () => void) => {
+      setSendWithError(null);
+      if (sessionId) {
+        const result = await window.electronAPI.hermesChat
+          .setSessionInference({ sessionId, ...choice })
+          .catch((): null => null);
+        void refresh();
+        if (!result?.success) {
+          setSendWithError(result?.error ?? 'Unable to switch this chat’s model.');
+          return;
+        }
+      } else {
+        // The chat re-resolves when the send gives it its session.
+        newChatInferenceRef.current = choice;
+      }
+      clearPrompt();
+      send();
+    },
+    [send, sessionId, refresh]
+  );
+
   const sendViaOpenRouter = useCallback(async () => {
     const modelId = openRouterSlot?.modelId;
     if (!openRouterSlot?.configured || !modelId) return;
-    if (sessionId) {
-      await window.electronAPI.hermesChat.setSessionInference({
-        sessionId,
-        provider: 'openrouter',
-        modelId,
-      });
-      void refresh();
-    } else {
-      // The chat re-resolves when the send gives it its session.
-      newChatInferenceRef.current = { provider: 'openrouter', modelId };
-    }
-    setOfflinePrompt(false);
-    send();
-  }, [send, openRouterSlot, sessionId, refresh]);
+    await sendWith({ provider: 'openrouter', modelId }, () => setOfflinePrompt(false));
+  }, [sendWith, openRouterSlot]);
 
   const sendViaLocal = useCallback(async () => {
     if (!localModelId) return;
-    if (sessionId) {
-      await window.electronAPI.hermesChat.setSessionInference({
-        sessionId,
-        provider: 'local',
-        modelId: localModelId,
-      });
-      void refresh();
-    } else {
-      newChatInferenceRef.current = { provider: 'local', modelId: localModelId };
-    }
-    setRefusedSend(false);
-    send();
-  }, [send, localModelId, sessionId, refresh]);
+    await sendWith({ provider: 'local', modelId: localModelId }, () => setRefusedSend(false));
+  }, [sendWith, localModelId]);
 
   /** Stores Allow level B on the chat's project, as its inspector's Don't allow undoes, then resends. */
   const allowLevelB = useCallback(async () => {
@@ -249,6 +270,8 @@ export function useChatInference({
 
   return {
     resolved: resolvedInference,
+    /** Main hasn't answered for this chat yet, so `resolved: null` doesn't mean it has no model. */
+    pending: session.pending,
     inferenceMarks: session.marks,
     poolTurns: session.poolTurns,
     turnWindows: session.turnWindows,
@@ -262,6 +285,8 @@ export function useChatInference({
     allowLevelB: project ? allowLevelB : undefined,
     allowingLevelB,
     allowLevelBError,
+    /** Why main refused the model a send-via button chose; nothing was sent. */
+    sendWithError,
     /** The chat's model, for a reply shared to a Circle. */
     modelId: resolvedInference?.modelId ?? null,
     localModelId,

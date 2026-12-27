@@ -12,7 +12,6 @@ import {
   hasHermesWrites,
   hermesEnvRefNames,
   hermesWritesNeedRestart,
-  parseHermesEnv,
   parseHermesConfigApplyOutput,
   planHermesProfileWrites,
   readHermesProfileConfig,
@@ -87,7 +86,7 @@ describe('planHermesProfileWrites', () => {
     expect(bridgeKeys(BRIDGE_ENTRY.replace(toolCatalogFingerprint(), 'tools-000000000000'))).toEqual([
       'mcp_servers.boundary.headers.X-Boundary-Tool-Catalog',
     ]);
-    expect(bridgeKeys('model:\n  default: x\n')).toHaveLength(7);
+    expect(bridgeKeys('model:\n  default: x\n')).toHaveLength(6);
   });
 
   it('writes every set to an unreadable config, but no max_tokens and no clear', () => {
@@ -162,31 +161,6 @@ describe('secret references', () => {
     expect(hermesEnvRefNames(want, { model: { api_key: 'Bearer ${TOKEN}' } })).toEqual([]);
     expect(hermesEnvRefNames(want, null)).toEqual([]);
   });
-
-  it('reads .env as Hermes does, including the quoting save_env_value writes', () => {
-    const env = parseHermesEnv(
-      [
-        '\uFEFF# comment',
-        'HERMES_MODEL_API_KEY=local-llm',
-        'export SPACED = "a b # c"',
-        'ESCAPED="say \\"hi\\" \\\\ done"',
-        "SINGLE='x # y'",
-        'TRAILING=value # note',
-        'HASH=foo#bar',
-        'QUOTED_NOTE="q" # note',
-        'not a line',
-      ].join('\n')
-    );
-    expect(env).toEqual({
-      HERMES_MODEL_API_KEY: 'local-llm',
-      SPACED: 'a b # c',
-      ESCAPED: 'say "hi" \\ done',
-      SINGLE: 'x # y',
-      TRAILING: 'value',
-      HASH: 'foo#bar',
-      QUOTED_NOTE: 'q',
-    });
-  });
 });
 
 describe('removing entries', () => {
@@ -222,6 +196,11 @@ describe('hermesWritesNeedRestart', () => {
     const lists = (key: string) => [{ profile: '', set: [] as Array<[string, string]>, entries: [[key, ['x']]] as Array<[string, unknown]>, remove: [] as string[] }];
     expect(hermesWritesNeedRestart(lists('skills.auto_load'))).toBe(false);
     expect(hermesWritesNeedRestart(lists('skills.external_dirs'))).toBe(false);
+    // Read when a new session's tools are listed (tools/schemas.py _tool_defs_cache_key).
+    expect(hermesWritesNeedRestart(lists('tools.tool_search.always_include'))).toBe(false);
+    // The read_tools overlay reads the list on each gated call (CR 0059 R1); the entry itself doesn't.
+    expect(hermesWritesNeedRestart(lists('mcp_servers.calendar-mac.read_tools'))).toBe(false);
+    expect(hermesWritesNeedRestart(lists('mcp_servers.calendar-mac.tools.include'))).toBe(true);
   });
 });
 

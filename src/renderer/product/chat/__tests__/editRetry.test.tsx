@@ -90,6 +90,23 @@ describe('Edit and Retry', () => {
     expect(screen.getByText('reply four')).toBeTruthy();
   });
 
+  it.each([
+    ['macOS', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', '⌘↵', { metaKey: true }],
+    ['Windows', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Ctrl+↵', { ctrlKey: true }],
+  ])('names the key that sends an edit on %s, and that key sends it', async (_os, userAgent, keys, modifier) => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(userAgent);
+    await renderChat();
+    await act(async () => fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]));
+    const editor = screen.getByLabelText('Edit message') as HTMLTextAreaElement;
+    const form = editor.closest('.wb-editor') as HTMLElement;
+    expect(within(form).getByRole('button', { name: /Send/ }).textContent).toBe(`Send ${keys}`);
+
+    await act(async () => setValue(editor, 'second, sharper'));
+    await act(async () => fireEvent.keyDown(editor, { key: 'Enter', ...modifier }));
+    await ipcCalls.settle();
+    expect(lastPayload()?.messages.at(-1)).toEqual({ role: 'user', content: 'second, sharper' });
+  });
+
   it('sends a normal message without a rewind', async () => {
     await renderChat();
     const input = screen.getByPlaceholderText('Message Hermes…') as HTMLTextAreaElement;

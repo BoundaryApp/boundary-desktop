@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type {
   DiscoveredLocalLlm,
+  DiscoveredLocalLlmModel,
   InferenceSlotId,
   ListedModel,
   LlmSlotHealth,
@@ -23,11 +24,14 @@ import { Callout, LoadingBlock } from '../../components/ui/alert';
 import { CatalogProviderCard } from './CatalogProviderCard';
 import { useSignupRuns } from './useSignupRuns';
 import { ConfidentialProviders } from './ConfidentialProviders';
-import { PROVIDER_CATALOG, catalogSlotId } from '../../../shared/providerCatalog';
+import { useConfidentialState } from './useConfidentialState';
+import { PROVIDER_CATALOG, catalogEntry, catalogSlotId } from '../../../shared/providerCatalog';
+import { localLlmLoadingNotice } from '../../../shared/localLlm';
 import { RepliesAtOnceRow } from './RepliesAtOnce';
 import { Button } from '../../components/ui/button';
 import { useStackCapability } from '../stackCapabilities';
 import type { StackOwnModel } from '../../../shared/types/stackLocation';
+import { THIS_HOST } from '../thisHost';
 
 /** A change to the app default saved while a reply runs (the result's `deferred`). */
 const DEFERRED_NOTE = 'A reply is still running, so the assistant switches on your next message.';
@@ -107,9 +111,33 @@ function RemoteStackModelNote({
   );
 }
 
+/** A group of connections on the Connections tab, named for the zone its routes sit in (ADR 0081). */
+function ConnectionGroup({ id, name, zone, children }: { id: string; name: string; zone: string; children: React.ReactNode }) {
+  return (
+    <section className="wb-inf-group" aria-labelledby={`inference-group-${id}`}>
+      <h2 id={`inference-group-${id}`} className="wb-inf-group-head">
+        {name} <span>· {zone}</span>
+      </h2>
+      <div className="wb-inference-cards">{children}</div>
+    </section>
+  );
+}
+
+/** Display name of a live sign-up for a provider other than `id`, if one is open. */
+function openSignupElsewhere(
+  runs: ReturnType<typeof useSignupRuns>,
+  id: string
+): string | undefined {
+  for (const run of Object.values(runs)) {
+    if (run && run.catalogId !== id && !run.connectedAt) return catalogEntry(run.catalogId)?.displayName;
+  }
+  return undefined;
+}
+
 /**
- * Where models come from: a runtime on this Mac and OpenRouter, each connected, tested, given its
- * model and disconnected here (settings spec phase 3). Order and fallbacks are the stack's.
+ * Where models come from, grouped by zone (inference stack spec decision 10): a runtime on this
+ * Mac, the confidential providers, and OpenRouter with the catalog slots, each connected, tested,
+ * given its model and disconnected here. Order and fallbacks are the stack's.
  */
 export const ModelConnections: React.FC<{
   /** Passed to the Confidential providers card: a new value opens its add sheet. */
@@ -121,10 +149,14 @@ export const ModelConnections: React.FC<{
   const [selectedLocalModel, setSelectedLocalModel] = useState('');
   const [selectedOpenRouterModel, setSelectedOpenRouterModel] = useState('');
   const [working, setBusy] = useState(false);
+  // The model an adoption is checking. The check loads a model that isn't loaded, which takes a while.
+  const [adopting, setAdopting] = useState<DiscoveredLocalLlmModel | null>(null);
   const { appSwitch } = useAppSwitch();
   // A switch runs in main and outlives this screen, so it holds the buttons from its own state.
   const busy = working || appSwitch !== null;
   const circles = useCirclesState();
+  // The Confidential group shows only while the confidential providers card does.
+  const { state: confidential } = useConfidentialState();
   // `connecting` is true while main waits for the browser to return from OpenRouter sign-in.
   const {
     connecting: openRouterSigningIn,
@@ -239,11 +271,12 @@ export const ModelConnections: React.FC<{
     }
   };
 
-  const handleAdoptLocal = async (endpoint: DiscoveredLocalLlm, modelId: string) => {
+  const handleAdoptLocal = async (endpoint: DiscoveredLocalLlm, model: DiscoveredLocalLlmModel) => {
     setBusy(true);
+    setAdopting(model);
     setError(null);
     try {
-      const result = await adoptLocalLlm(endpoint, modelId);
+      const result = await adoptLocalLlm(endpoint, model.id);
       if (!result.success) {
         setError(result.error ?? 'Unable to use this local endpoint.');
         return;
@@ -256,6 +289,7 @@ export const ModelConnections: React.FC<{
           : 'Local runtime connected. The assistant restarts if this is the app default.'
       );
     } finally {
+      setAdopting(null);
       setBusy(false);
     }
   };
@@ -384,7 +418,7 @@ export const ModelConnections: React.FC<{
       } else {
         setOpenRouterModels([]);
         setSelectedOpenRouterModel('');
-        setNotice('OpenRouter disconnected. Its key stays saved on this Mac until you remove it.');
+        setNotice(`OpenRouter disconnected. Its key stays saved on ${THIS_HOST} until you remove it.`);
       }
       setTestBySlot((current) => ({ ...current, [slot]: undefined }));
     } finally {
@@ -420,7 +454,7 @@ export const ModelConnections: React.FC<{
         setError(result.error ?? 'Unable to remove the saved key.');
         return;
       }
-      setNotice('Saved OpenRouter key removed from this Mac. It stays active at OpenRouter.');
+      setNotice(`Saved OpenRouter key removed from ${THIS_HOST}. It stays active at OpenRouter.`);
     } finally {
       setBusy(false);
     }
@@ -436,7 +470,7 @@ export const ModelConnections: React.FC<{
   const openRouterMeta = openRouterPill(openrouter, Boolean(savedOpenRouterKey));
 
   return (
-    <section className="wb-inf-connections" aria-label="Model sources">
+    <section className="wb-inf-connections" aria-label="Connections">
           {local && localHealth === 'unreachable' && (
             <Callout variant="warn" layout="row" size="sm" className="wb-inference-callout" role={undefined}>
               <p>
@@ -472,7 +506,8 @@ export const ModelConnections: React.FC<{
           {loading ? (
             <LoadingBlock />
           ) : (
-              <div className="wb-inference-cards">
+              <>
+              <ConnectionGroup id="local" name={`On ${THIS_HOST}`} zone="inside">
                 <article className="wb-inference-card">
                   <div className="hed">
                     <span className={`wb-inference-dot ${dotClass(local, 'local')}`} />
@@ -512,7 +547,7 @@ export const ModelConnections: React.FC<{
                               disabled={busy}
                               title={model.id}
                               className="max-w-full"
-                              onClick={() => void handleAdoptLocal(endpoint, model.id)}
+                              onClick={() => void handleAdoptLocal(endpoint, model)}
                             >
                               <span className="truncate">
                                 Use {model.id}
@@ -522,6 +557,11 @@ export const ModelConnections: React.FC<{
                           ))}
                         </div>
                       ))}
+                      {adopting && !adopting.loaded && (
+                        <p role="status" className="mt-2">
+                          {localLlmLoadingNotice(adopting.id)}
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <>
@@ -609,9 +649,19 @@ export const ModelConnections: React.FC<{
                     </>
                   )}
                 </article>
+              </ConnectionGroup>
 
-                <ConfidentialProviders addRequest={addProviderRequest} />
+              {confidential && confidential.enabled !== false ? (
+                <ConnectionGroup
+                  id="confidential"
+                  name="Confidential"
+                  zone="inside at level A, at the edge at level B, outside at level C"
+                >
+                  <ConfidentialProviders addRequest={addProviderRequest} />
+                </ConnectionGroup>
+              ) : null}
 
+              <ConnectionGroup id="cloud" name="Cloud" zone="outside: the provider can read prompts">
                 <article className="wb-inference-card">
                   <div className="hed">
                     <span className={`wb-inference-dot ${dotClass(openrouter, 'openrouter')}`} />
@@ -632,7 +682,7 @@ export const ModelConnections: React.FC<{
                         <p>
                           Disconnected. Your key
                           {savedOpenRouterKey.preview ? ` (${savedOpenRouterKey.preview})` : ''} is saved
-                          on this Mac and unused until you reconnect.
+                          on {THIS_HOST} and unused until you reconnect.
                         </p>
                       ) : null}
                       <p className="wb-inference-cloud">{cloudInferenceNotice('OpenRouter')}</p>
@@ -784,11 +834,13 @@ export const ModelConnections: React.FC<{
                     key={entry.id}
                     entry={entry}
                     run={signupRuns[entry.id]}
+                    givesUp={openSignupElsewhere(signupRuns, entry.id)}
                     status={status?.slots?.[catalogSlotId(entry.id)]}
                     isDefault={status?.appDefault === catalogSlotId(entry.id)}
                   />
                 ))}
-              </div>
+              </ConnectionGroup>
+              </>
           )}
                 {status?.appDefault === 'infrastructure' && infrastructure && (
                   <p className="wb-inference-note">

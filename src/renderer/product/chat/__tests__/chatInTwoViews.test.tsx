@@ -9,7 +9,7 @@ import {
   type FakeBridge,
   type FakeHermesChat,
 } from '../../../__tests__/fakeBridge';
-import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 
 /**
  * One agent chat open in two views at once, as Chat and the floating agent window will have it
@@ -47,9 +47,9 @@ const hob: AgentProfile = {
 let bridge: FakeBridge;
 let chat: FakeHermesChat;
 
-const View: React.FC<{ name: string }> = ({ name }) => (
+const View: React.FC<{ name: string; agentSlug?: string }> = ({ name, agentSlug }) => (
   <section aria-label={name}>
-    <HermesChatRuntimeProvider sessionId={SESSION}>
+    <HermesChatRuntimeProvider sessionId={SESSION} agentSlug={agentSlug}>
       <WorkbenchThread
         sessionId={SESSION}
         threadTitle="Marlow"
@@ -265,11 +265,12 @@ describe('one agent chat in two views', () => {
 
 // The desktop panel's Agent tab is one of the two views (ADR 0058 §7).
 describe('one agent chat in Chat and the desktop panel', () => {
-  const thread = { id: SESSION, title: 'Haiku', updatedAt: '2026-11-12T09:00:00.000Z', kind: 'hermes' as const, agentSlug: 'hermes', projectId: null as string | null };
+  const thread = { id: SESSION, title: 'Haiku', updatedAt: '2026-11-12T09:00:00.000Z', kind: 'hermes' as const, agentSlug: BUILTIN_ASSISTANT_SLUG, projectId: null as string | null };
 
   const Both: React.FC<{ panel: boolean }> = ({ panel }) => (
     <ChatRuntimeHost>
-      <View name="Chat" />
+      {/* As Chat does: it always names the agent, the built-in one included. */}
+      <View name="Chat" agentSlug={BUILTIN_ASSISTANT_SLUG} />
       {panel ? (
         <section aria-label="Panel">
           <AgentChatPanel onExpand={noop} />
@@ -295,7 +296,7 @@ describe('one agent chat in Chat and the desktop panel', () => {
           list: async () => ({ success: true, agents: [hob], standingDmByAgent: {} }),
           onChanged: bridge.listen('hermes-agents:changed'),
         },
-        projects: { list: async () => ({ success: true, projects: [], activeId: null }) },
+        projects: { createRunning: vi.fn().mockResolvedValue({ success: true, running: null }), list: async () => ({ success: true, projects: [], activeId: null }) },
       })
     );
     resetChatDraftsForTests();
@@ -330,6 +331,24 @@ describe('one agent chat in Chat and the desktop panel', () => {
     await settle();
     expect(within(view('Panel')).getByText('and from Chat')).toBeTruthy();
     expect(replyText('Panel')).toContain('Noted.');
+  });
+
+  // A bug found in the app: the panel had its own copy of the chat, which showed neither the
+  // running reply nor Stop.
+  it('shows a reply started in Chat running in the panel, with Stop', async () => {
+    await showBoth(true);
+    await send('Chat', 'write a haiku');
+    await chat.stream('Autumn ');
+    await settle();
+
+    expect(replyText('Panel')).toContain('Autumn');
+    expect(within(view('Panel')).getByRole('button', { name: /stop/i })).toBeTruthy();
+
+    await chat.stream('moonlight');
+    await chat.finish();
+    await settle();
+    expect(replyText('Panel')).toContain('Autumn moonlight');
+    expect(within(view('Panel')).queryByRole('button', { name: /stop/i })).toBeNull();
   });
 
   it('keeps the panel’s draft for Chat once the panel closes, as ⤢ does', async () => {

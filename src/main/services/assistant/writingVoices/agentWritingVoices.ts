@@ -5,6 +5,7 @@ import type { AgentWritingVoices, WritingVoiceUser } from '../../../../shared/ty
 import type { IpcOutcome } from '../../../../shared/ipc/result';
 import { CLIENT_CONTEXT_MAX_CHARS } from '../../../../shared/assistantStackConstants';
 import { persistDebugLog } from '../../../persistDebugLog';
+import { notifyAgentsChanged } from '../hermes/agentsChanged';
 import type { TurnVoiceLog } from '../hermes/hermesTurnLog';
 import {
   appendSessionWritingVoiceMark,
@@ -30,11 +31,6 @@ const draftsLine = (id: string) =>
   `use the write-in-voice skill with the voice in /opt/voice/${id}/.`;
 
 type Deps = { contentRoot?: string };
-
-/** Tell every window the agents changed, so open pickers and the inspector reload. */
-function notifyAgentsChanged(): void {
-  void import('../../windows').then(({ broadcast }) => broadcast('hermes-agents:changed'));
-}
 
 /** A voice an agent can use: Boundary knows it and its STYLE.md checks out. */
 async function readyVoice(id: string, deps: Deps): Promise<boolean> {

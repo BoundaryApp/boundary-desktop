@@ -6,6 +6,7 @@ import createTestnet from 'hyperdht/testnet.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CirclesSnapshot } from '../../shared/types';
 import { CircleNetwork } from '../circleNetwork';
+import type { CirclePeers } from '../circlePeers';
 import { encodeSignal, type CircleSignal } from '../circleSignals';
 import type { SignalLink } from '../signalChannel';
 
@@ -85,7 +86,7 @@ async function person(name: string): Promise<Person> {
 
 /** The link `from` holds to `to`, for sending what `sendSignal` would refuse to. */
 function linkTo(from: Person, to: Person): SignalLink {
-  const peers = (from.net as unknown as { peers: Map<string, { signals: SignalLink | null }> }).peers;
+  const peers = (from.net as unknown as { peers: CirclePeers }).peers;
   return peers.get(to.device)!.signals!;
 }
 

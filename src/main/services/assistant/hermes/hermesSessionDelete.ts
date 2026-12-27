@@ -1,4 +1,5 @@
 import { getHermesGatewaySession } from './hermesGatewaySession';
+import { chatProfile, dropUnlistedChat } from './hermesChatSessions';
 import { broadcastSessionsChanged } from './hermesSessionsChanged';
 import { deleteSessionCrossings } from './hermesAgentStore';
 import { JsonRpcGatewayError } from './vendor/json-rpc-channel';
@@ -13,14 +14,19 @@ const SESSION_NOT_FOUND = 4007;
  * left the chat (boundary zones decision 10) goes with it.
  */
 export async function deleteHermesSession(sessionId: string): Promise<{ deleted: boolean; error?: string }> {
+  let storedId = sessionId;
   try {
-    await getHermesGatewaySession().deleteSession(sessionId);
+    const gateway = getHermesGatewaySession();
+    // Read first: the gateway forgets the runtime id's stored id once the session is deleted.
+    storedId = gateway.storedSessionId(sessionId);
+    await gateway.deleteSession(sessionId, { profile: chatProfile(sessionId) });
   } catch (error) {
     if (!(error instanceof JsonRpcGatewayError && error.code === SESSION_NOT_FOUND)) {
       return { deleted: false, error: errorText(error) };
     }
   }
   deleteSessionCrossings(sessionId);
+  dropUnlistedChat(storedId);
   broadcastSessionsChanged();
   return { deleted: true };
 }

@@ -26,6 +26,7 @@ import {
   type ServiceKeysAck,
   type ServiceKeysPayload,
   serviceCredential,
+  shortKey,
   type ServiceCredential,
   type ServiceOfferRecord,
   type ShareLevel,
@@ -284,7 +285,11 @@ async function sharingFor(
   return { upstreams, grants: entries };
 }
 
-const reasonOf = (error: unknown): string => (error as { reason?: string } | null)?.reason ?? 'unknown';
+/** What a log line says about a failure: its kind, and the `reason` the app's own key errors carry. Never its message. */
+function failure(error: unknown): { error: string; reason?: string } {
+  const reason = (error as { reason?: unknown } | null | undefined)?.reason;
+  return { error: errorName(error), ...(typeof reason === 'string' ? { reason } : {}) };
+}
 
 export function createSharedServices(deps: SharedServicesDeps) {
   const serial = createSerialQueue();
@@ -347,7 +352,7 @@ export function createSharedServices(deps: SharedServicesDeps) {
         state.revoke = state.revoke.filter((key) => !(key.service === service && ids.includes(key.id)));
       } catch (error) {
         failed.add(service);
-        deps.log(what, { service, keys: ids.length, reason: reasonOf(error) });
+        deps.log(what, { service, keys: ids.length, ...failure(error) });
       }
     }
     if (failed.size < new Set(keys.map((key) => key.service)).size) await deps.save(state);
@@ -359,7 +364,7 @@ export function createSharedServices(deps: SharedServicesDeps) {
     if (!deps.released) return;
     for (const service of new Set(services)) {
       if (state.grants.some((grant) => grant.service === service) || state.revoke.some((key) => key.service === service)) continue;
-      await deps.released(service).catch((error: unknown) => deps.log('shared service release failed', { service, reason: reasonOf(error) }));
+      await deps.released(service).catch((error: unknown) => deps.log('shared service release failed', { service, ...failure(error) }));
     }
   }
 
@@ -369,7 +374,7 @@ export function createSharedServices(deps: SharedServicesDeps) {
     try {
       await revokeQueued(state, keys, 'shared service revoke deferred');
     } catch (error) {
-      deps.log('shared service revoke deferred', { keys: keys.length, reason: reasonOf(error) });
+      deps.log('shared service revoke deferred', { keys: keys.length, ...failure(error) });
     }
   }
 
@@ -461,7 +466,7 @@ export function createSharedServices(deps: SharedServicesDeps) {
         await push(state);
         await revokeOrKeep(state, writeKeys);
         state.grants.filter((grant) => sameGrant(grant, circle, service)).forEach(sendKeys);
-        deps.log('shared service narrowed', { service, circle: circle.slice(0, 8), grants: narrowed.length });
+        deps.log('shared service narrowed', { service, circle: shortKey(circle), grants: narrowed.length });
         await changed(state, [service]);
       }),
 
@@ -476,7 +481,7 @@ export function createSharedServices(deps: SharedServicesDeps) {
           // An offer readied the instance even if nobody was granted it.
           await changed(state, [service]);
         }
-        deps.log('shared service withdrawn', { service, circle: circle.slice(0, 8), grants: dropped });
+        deps.log('shared service withdrawn', { service, circle: shortKey(circle), grants: dropped });
       }),
 
     /**
@@ -531,7 +536,7 @@ export function createSharedServices(deps: SharedServicesDeps) {
         if (existing) await revokeOrKeep(state, queued(existing));
         sendKeys(grant);
         withdrawals.forEach(sendWithdrawn);
-        deps.log('shared service granted', { service: input.service, circle: input.circle.slice(0, 8), level: input.level, credential });
+        deps.log('shared service granted', { service: input.service, circle: shortKey(input.circle), level: input.level, credential });
         await changed(state, [input.service]);
       }),
 
@@ -539,7 +544,7 @@ export function createSharedServices(deps: SharedServicesDeps) {
     revoke: (circle: string, service: string, identity: string): Promise<void> =>
       serial(async () => {
         const dropped = await dropGrants(await load(), (grant) => sameGrant(grant, circle, service, identity));
-        deps.log('shared service revoked', { service, circle: circle.slice(0, 8), grants: dropped });
+        deps.log('shared service revoked', { service, circle: shortKey(circle), grants: dropped });
       }),
 
     /** The levels each member holds, without keys, for the provider's panel. */
@@ -607,7 +612,7 @@ export function createSharedServices(deps: SharedServicesDeps) {
         const existing = state.grants.find((grant) => sameGrant(grant, input.circle, input.service, input.identity));
         if (!existing) throw new Error('Give them access before you turn this on.');
         if (isHandedOut(existing) === input.offline) return;
-        const at = { circle: input.circle.slice(0, 8), service: input.service };
+        const at = { circle: shortKey(input.circle), service: input.service };
         if (input.offline) {
           if (isInstance(existing)) throw new Error('Only members with their own key can hold it while you’re offline.');
           const handout = await deps.handout?.(input.service);
@@ -665,14 +670,14 @@ export function createSharedServices(deps: SharedServicesDeps) {
           if (kept.length === state.withdrawn.length) return;
           state.withdrawn = kept;
           await deps.save(state);
-          deps.log('shared service withdrawal answered', { circle: circle.slice(0, 8), service: ack.service });
+          deps.log('shared service withdrawal answered', { circle: shortKey(circle), service: ack.service });
           return;
         }
         const grant = state.grants.find((candidate) => sameGrant(candidate, circle, ack.service, identity));
         if (!grant || !isHandedOut(grant) || grant.offline.acked || grant.read.id !== ack.read) return;
         state.grants = state.grants.map((other) => (other === grant ? { ...grant, offline: { ...grant.offline, acked: true } } : other));
         await deps.save(state);
-        deps.log('shared service hand-out answered', { circle: circle.slice(0, 8), service: ack.service });
+        deps.log('shared service hand-out answered', { circle: shortKey(circle), service: ack.service });
       }),
 
     /**

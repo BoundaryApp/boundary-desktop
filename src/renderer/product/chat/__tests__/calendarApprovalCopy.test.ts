@@ -37,6 +37,33 @@ describe('calendarApprovalCopy', () => {
     }
   });
 
+  it('describes each read tool with Allow and Don’t allow', () => {
+    const reads = [
+      ['caldav_list_calendars', {}, 'See which calendars there are'],
+      ['caldav_get_events', { start: '2026-10-23', end: '2026-10-25' }, 'Read events'],
+      ['caldav_get_today_events', { calendar_name: 'Work' }, 'Read today’s events'],
+      ['caldav_get_week_events', {}, 'Read this week’s events'],
+      ['caldav_get_event_by_uid', { uid: 'u1' }, 'Read an event'],
+      ['caldav_search_events', { query: 'dentist' }, 'Search events'],
+      ['caldav_get_freebusy', { start: '2026-10-23T09:00:00', end: '2026-10-23T17:00:00' }, 'Check when you’re free'],
+      ['caldav_list_attendees', { uid: 'u1' }, 'See who’s invited'],
+    ] as const;
+    for (const [tool, args, kicker] of reads) {
+      const copy = calendarApprovalCopy({ server: 'calendar-mac', tool, arguments: { ...args } });
+      expect(copy).toMatchObject({ kicker, title: null, once: 'Allow', deny: 'Don’t allow', read: true });
+      expect(copy?.rows.find((r) => r.label === 'Calendar')?.value).toBe('calendar_name' in args ? 'This Mac › Work' : 'This Mac');
+    }
+    const search = calendarApprovalCopy({ server: 'calendar-mac', tool: 'caldav_search_events', arguments: { query: 'dentist' } });
+    expect(search?.rows.find((r) => r.label === 'Search for')?.value).toBe('dentist');
+    const range = calendarApprovalCopy({
+      server: 'calendar-personal',
+      tool: 'caldav_get_events',
+      arguments: { start: '2026-10-23', end: '2026-10-25' },
+    });
+    expect(range?.rows.find((r) => r.label === 'Between')?.value).toBe(formatEventTime('2026-10-23', '2026-10-25'));
+    expect(calendarApprovalCopy(create)?.read).toBe(false);
+  });
+
   it('falls back to the generic card for anything it doesn’t recognise', () => {
     expect(calendarApprovalCopy(undefined)).toBeNull();
     expect(calendarApprovalCopy({ ...create, server: 'github' })).toBeNull();

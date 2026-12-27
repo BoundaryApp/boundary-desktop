@@ -16,13 +16,13 @@ describe('ProjectGlyph', () => {
     expect(el.style.background).not.toBe('');
   });
 
-  it('draws one No project glyph, inline or not', () => {
+  it("draws one Home glyph, Home's house, inline or not", () => {
     const { container, rerender } = render(<ProjectGlyph project={null} />);
     expect(glyph(container).className).toBe('wb-glyph is-none');
-    expect(glyph(container).textContent).toBe('—');
+    expect(glyph(container).querySelector('svg.wb-home-icon')).toBeTruthy();
     rerender(<ProjectGlyph project={null} inline size={12} />);
     expect(glyph(container).className).toBe('wb-glyph wb-glyph-inline is-none');
-    expect(glyph(container).textContent).toBe('—');
+    expect(glyph(container).querySelector('svg.wb-home-icon')).toBeTruthy();
     expect(glyph(container).style.width).toBe('12px');
   });
 

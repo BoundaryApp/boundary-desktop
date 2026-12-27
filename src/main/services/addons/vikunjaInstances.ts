@@ -5,10 +5,12 @@ import type {
   VikunjaConnectResult,
 } from '../../../shared/types/addons';
 import { isRecord } from '../../../shared/utils/isRecord';
+import { THIS_HOST } from '../../thisHost';
 import { vikunjaSlugProblem, vikunjaUrlProblem, vikunjaWebAddress } from '../../../shared/vikunjaStores';
 import type { StackFiles } from '../stackHost/types';
-import { outcomeText, type AddonScriptOutcome, type PlainOutcome } from './addonScript';
+import { storedBeforeFailure, outcomeText, type AddonScriptOutcome, type PlainOutcome } from './addonScript';
 import { readVikunjaEnabled, readVikunjaInstances } from './vikunjaAddon';
+import { isOneOf } from '../../../shared/utils/isOneOf';
 
 // Todo lists' list stores (CR 0051 R1, stack main 13f4732): a Vikunja reached by URL, connected
 // with `addon.sh connect vikunja --instance <slug>`. The stack checks both tokens against
@@ -25,6 +27,7 @@ export const VIKUNJA_CONNECT_COPY: Partial<Record<VikunjaConnectError, string>> 
   login_refused: 'Vikunja refused a token. Check it was copied whole and hasn’t been deleted.',
   no_mcp: 'That server has no MCP endpoint. Todo lists needs Vikunja 2.7 or later.',
   server_unreachable: 'No answer from that address. Check the URL and that the server is up.',
+  certificate_untrusted: 'The agent stack couldn’t verify that server’s HTTPS certificate. Check the address and the certificate.',
   timeout: 'That server didn’t answer within 20 seconds.',
   ro_can_write: 'The read-only token can make changes. Create one with read permissions only.',
   rw_cant_write: 'The read-write token can’t make changes. Give it write permissions for projects and tasks.',
@@ -41,6 +44,7 @@ const STACK_ERRORS: readonly VikunjaConnectError[] = [
   'login_refused',
   'no_mcp',
   'server_unreachable',
+  'certificate_untrusted',
   'timeout',
   'ro_can_write',
   'rw_cant_write',
@@ -51,7 +55,7 @@ const STACK_ERRORS: readonly VikunjaConnectError[] = [
 export function vikunjaConnectInput(raw: unknown): VikunjaConnectInput {
   if (!isRecord(raw)) throw new Error('Nothing to connect.');
   const slug = typeof raw.slug === 'string' ? raw.slug : '';
-  const slugProblem = vikunjaSlugProblem(slug);
+  const slugProblem = vikunjaSlugProblem(slug, THIS_HOST);
   if (slugProblem) throw new Error(slugProblem);
   const url = typeof raw.url === 'string' ? raw.url.trim() : '';
   const urlProblem = vikunjaUrlProblem(url);
@@ -85,7 +89,7 @@ export interface VikunjaInstanceDeps {
   log(message: string, data: Record<string, unknown>): void;
 }
 
-const isStackError = (code: string): code is VikunjaConnectError => (STACK_ERRORS as readonly string[]).includes(code);
+const isStackError = (code: string): code is VikunjaConnectError => isOneOf(STACK_ERRORS, code);
 
 /** `saved`: the instance is stored though the connect failed (see VikunjaConnectResult). */
 function connectFailure(outcome: AddonScriptOutcome, saved: boolean): VikunjaConnectResult {
@@ -139,7 +143,7 @@ export function connectVikunjaInstance(deps: VikunjaInstanceDeps, input: Vikunja
     if (outcome.kind !== 'done') {
       // A failure after step register (the reload) leaves the instance stored. With the add-on
       // off nothing would use it, so a failed first Get takes it out again.
-      let saved = outcome.kind === 'error' && outcome.step !== null && outcome.step !== 'check';
+      let saved = storedBeforeFailure(outcome);
       if (saved && !wasOn) saved = !(await undo('connect'));
       return connectFailure(outcome, saved);
     }

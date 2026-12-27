@@ -1,4 +1,5 @@
 import {
+  excludedFor,
   meetsLevel,
   meetsPrecision,
   type CatalogOffer,
@@ -65,6 +66,12 @@ export function liveProblem(live: ProviderLiveState, now: number): LiveProblem |
   return null;
 }
 
+/** The level a provider runs at now: the lower of its catalog level and its live level cap. */
+export function effectiveLevel(catalogLevel: TrustLevel, live: ProviderLiveState | null | undefined): TrustLevel {
+  const cap = live?.levelCap ?? null;
+  return cap === null || meetsLevel(cap, catalogLevel) ? catalogLevel : cap;
+}
+
 function exclusion(
   input: RankPoolInput,
   floor: TrustLevel,
@@ -75,6 +82,7 @@ function exclusion(
 ): PoolExclusion | null {
   const { settings, request, now } = input;
   if (!input.addedProviders.includes(providerId)) return 'not-added';
+  if (excludedFor(settings, input.modelId).includes(providerId)) return 'excluded';
   if (!meetsLevel(level, floor)) return 'below-level';
   if (offer.precision !== null && !meetsPrecision(offer.precision, settings.lowestPrecision)) return 'precision';
   if (offer.precision === null && !settings.allowUnstatedPrecision) return 'precision-unstated';
@@ -95,7 +103,7 @@ export function rankPool(input: RankPoolInput): PoolRanking {
     const offer = provider.offers[input.modelId];
     if (!offer) continue;
     const price = effectivePrice(offer, input.providers[provider.id]?.livePrices[input.modelId], input.now);
-    const reason = exclusion(input, floor, provider.id, provider.level, offer, price);
+    const reason = exclusion(input, floor, provider.id, effectiveLevel(provider.level, input.providers[provider.id]), offer, price);
     const cost = price ? turnCost(price, input.profile) : Number.NaN;
     // A cost that isn't finite would make the sort inconsistent, so it counts as no price.
     if (reason || !price || !Number.isFinite(cost)) excluded.push({ providerId: provider.id, reason: reason ?? 'no-price' });

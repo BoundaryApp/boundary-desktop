@@ -42,16 +42,15 @@ export interface CirclesSharing {
     ownerSignIn(service: string): OwnerSignIn;
     /**
      * Whether the app makes keys per member for a service (ADR 0072 §3, ADR 0076): its own
-     * server's instances, and others once it holds the owner's sign-in. Left out, the app makes
-     * member keys for this Mac's Twenty and wherever `ownerSignIn` is `saved` or `refused`.
+     * server's instances, and others once it holds the owner's sign-in.
      */
-    mintsMemberKeys?(service: string): boolean;
+    mintsMemberKeys(service: string): boolean;
     /** Each shareable add-on's agent entry name with `{slug}`, such as `{ actual: 'budget-{slug}' }`. */
-    entryNames?(): Promise<Record<string, string>>;
+    entryNames(): Promise<Record<string, string>>;
     /** What the page calls add-on `kind`, such as `Twenty` or `Todo lists`; null for one it doesn't know. */
-    addonName?(kind: string): string | null;
+    addonName(kind: string): string | null;
     /** What an add-on's owner signs in with, `email` or `username`; null when the app doesn't say. */
-    ownerField?(kind: string): 'email' | 'username' | null;
+    ownerField(kind: string): 'email' | 'username' | null;
     /** Checks a hosted workspace owner's sign-in and keeps it. Throws with a sentence when Twenty refuses it. */
     setOwnerLogin(service: string, login: { email: string; password: string }): Promise<void>;
     /** The workspace is shared in no Circle and holds no keys: forget what was kept to share it. */
@@ -59,8 +58,8 @@ export interface CirclesSharing {
   };
   /** Used services (ADR 0048 §5): add-on `kind`'s instances they register as; Twenty's when left out. */
   usedServiceRegistry(kind?: string): ReturnType<UsedServicesDeps['registry']>;
-  /** The add-ons whose endpoint instances used services may own, for the orphan sweep. Twenty alone when left out. */
-  usedServiceKinds?(): Promise<string[]>;
+  /** The add-ons whose endpoint instances used services may own, for the orphan sweep. */
+  usedServiceKinds(): Promise<string[]>;
   exclusive: UsedServicesDeps['exclusive'];
   hasHostCallbacks(): boolean;
   /** Throws when the stack's containers can't reach this machine. */

@@ -4,6 +4,7 @@ import {
   activeMachineFromError,
   findMachineHelperPids,
   resetApplehvFallbackGate,
+  type MachineCreator,
 } from '../containerRuntime/PodmanMachineService';
 import { ContainerRuntimeUnavailableError } from '../containerRuntime/types';
 
@@ -53,7 +54,7 @@ function inspectJson(fields: Record<string, unknown> = {}, socket = '/tmp/p.sock
 
 function service(
   execFile: (bin: string, args: string[], options: { timeout: number }) => Promise<{ stdout: string; stderr: string }>,
-  deps: { env?: NodeJS.ProcessEnv; machineImagePath?: string; memoryMiB?: number } = {}
+  deps: { env?: NodeJS.ProcessEnv; machineImagePath?: string; memoryMiB?: number; creator?: MachineCreator } = {}
 ) {
   return new PodmanMachineService({
     execFile: execFile as never,
@@ -460,5 +461,88 @@ describe('PodmanMachineService memory', () => {
     await service(execFile, { memoryMiB: 8192 }).ensureRunning();
     const set = calls.find((c) => c[1] === 'set' && c.includes('--memory'))!;
     expect(set[set.indexOf('--memory') + 1]).toBe('8192');
+  });
+});
+
+describe('PodmanMachineService with a machine creator', () => {
+  afterEach(() => {
+    resetApplehvFallbackGate();
+  });
+
+  it('settles a cut-off creation before reading the machine list', async () => {
+    const order: string[] = [];
+    const { execFile } = fakePodman({
+      list: (args) => {
+        order.push(args[1]!);
+        return 'boundary\ttrue\n';
+      },
+      inspect: inspectJson(),
+      info: '/tmp/p.sock\n',
+    });
+    const creator: MachineCreator = {
+      settle: vi.fn(async () => {
+        order.push('settle');
+      }),
+      create: vi.fn(),
+    };
+    await service(execFile, { creator }).ensureRunning();
+    expect(order).toEqual(['settle', 'list']);
+    expect(creator.create).not.toHaveBeenCalled();
+  });
+
+  it('hands a missing machine to the creator instead of running init itself', async () => {
+    const { execFile, ran } = fakePodman({ list: '', inspect: inspectJson(), info: '/tmp/p.sock\n' });
+    const creator: MachineCreator = { settle: vi.fn(async () => undefined), create: vi.fn(async () => ({ started: true })) };
+    const result = await service(execFile, { creator }).ensureRunning();
+    expect(creator.create).toHaveBeenCalledTimes(1);
+    expect(ran('init')).toBe(false);
+    expect(ran('start')).toBe(false);
+    expect(result.status).toBe('running');
+  });
+
+  it('starts the machine when the creator made it without starting it', async () => {
+    const { execFile, ran } = fakePodman({
+      list: ['', 'boundary\ttrue\n'],
+      start: '',
+      inspect: `[${inspectJson()}]`,
+      info: '/tmp/p.sock\n',
+    });
+    const creator: MachineCreator = { settle: vi.fn(async () => undefined), create: vi.fn(async () => ({ started: false })) };
+    await service(execFile, { creator }).ensureRunning();
+    expect(ran('start')).toBe(true);
+  });
+
+  it('a settle that rejects fails the resolve before anything else runs', async () => {
+    const { execFile, calls } = fakePodman({});
+    const creator: MachineCreator = {
+      settle: vi.fn(async () => {
+        throw new ContainerRuntimeUnavailableError('Unable to query Podman machine status');
+      }),
+      create: vi.fn(),
+    };
+    await expect(service(execFile, { creator }).ensureRunning()).rejects.toThrow('Unable to query Podman machine status');
+    expect(calls).toEqual([]);
+  });
+
+  it('createMachine says it is starting over after a cut-off creation', async () => {
+    const { execFile } = fakePodman({ init: 'ok' });
+    const lines: string[] = [];
+    await service(execFile).createMachine((m) => lines.push(m), { restarted: true });
+    expect(lines[0]).toBe('Starting over: the last launch closed before the engine was made…');
+  });
+
+  it('removeMachine runs machine rm -f', async () => {
+    const { execFile, calls } = fakePodman({ rm: '' });
+    await service(execFile).removeMachine();
+    expect(calls).toContainEqual(['machine', 'rm', '-f', 'boundary']);
+  });
+
+  it('isListed throws when the machine list can’t be read', async () => {
+    const { execFile } = fakePodman({
+      list: () => {
+        throw new Error('podman broken');
+      },
+    });
+    await expect(service(execFile).isListed()).rejects.toThrow('Unable to query Podman machine status');
   });
 });

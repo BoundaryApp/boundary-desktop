@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import fs from 'node:fs';
 import path from 'node:path';
+import { isRecord } from '../../../shared/utils/isRecord';
 
 type JsonObject = Record<string, unknown>;
 
@@ -15,15 +16,11 @@ export const BOUNDARY_PROFILE_PREFS: JsonObject = {
   autofill: { profile_enabled: false, credit_card_enabled: false },
 };
 
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /** `existing` with `wanted`'s values set, keeping every other key Chrome wrote. */
 export function mergePrefs(existing: JsonObject, wanted: JsonObject): JsonObject {
   const merged: JsonObject = { ...existing };
   for (const [key, value] of Object.entries(wanted)) {
-    merged[key] = isObject(value) && isObject(existing[key]) ? mergePrefs(existing[key], value) : value;
+    merged[key] = isRecord(value) && isRecord(existing[key]) ? mergePrefs(existing[key], value) : value;
   }
   return merged;
 }
@@ -39,14 +36,14 @@ export function applyProfilePrefs(profileDir: string): 'written' | 'unchanged' |
   let existing: JsonObject = {};
   let raw: string | null = null;
   try {
-    raw = readFileSync(file, 'utf8');
+    raw = fs.readFileSync(file, 'utf8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return 'unreadable';
   }
   if (raw !== null) {
     try {
       const parsed: unknown = JSON.parse(raw);
-      if (!isObject(parsed)) return 'unreadable';
+      if (!isRecord(parsed)) return 'unreadable';
       existing = parsed;
     } catch {
       return 'unreadable';
@@ -55,9 +52,17 @@ export function applyProfilePrefs(profileDir: string): 'written' | 'unchanged' |
   const merged = mergePrefs(existing, BOUNDARY_PROFILE_PREFS);
   const next = JSON.stringify(merged);
   if (raw !== null && next === JSON.stringify(existing)) return 'unchanged';
-  mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true });
+  // Not writeFileAtomicSync: this runs in the host bridge process, which imports nothing from
+  // src/main outside its own folder (ADR 0071).
   const tmp = `${file}.boundary-tmp`;
-  writeFileSync(tmp, next);
-  renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, next);
+    // eslint-disable-next-line no-restricted-syntax -- The host bridge process can't import src/main/fsAtomic.ts.
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
   return 'written';
 }

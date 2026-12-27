@@ -1,20 +1,22 @@
 import { randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import Store from 'electron-store';
-import type {
-  CircleDayUsage,
-  CircleNotifyGlobal,
-  CircleNotifyPrefs,
-  CircleProviderSettings,
-  CircleReadPosition,
-  CircleSharing,
-  CircleSnapshot,
+import {
+  shortKey,
+  type CircleDayUsage,
+  type CircleNotifyGlobal,
+  type CircleNotifyPrefs,
+  type CircleProviderSettings,
+  type CircleReadPosition,
+  type CircleSharing,
+  type CircleSnapshot,
 } from '../shared';
 import type { CircleSecrets } from './networkMessages';
 import type { ServiceGrantsState, StoredServiceGrantsState } from './sharedServices';
 import type { HandedOutKeys, UsedService } from './usedServices';
 import type { FolderSecrets } from './sharedFolders';
 import { circlesHost } from './circlesHost';
+import { THIS_HOST } from './thisHost';
 
 interface StoredInviteCode {
   /** Encrypted. */
@@ -84,7 +86,7 @@ export async function loadCircleSeeds(): Promise<CircleSeeds> {
     const json = await circlesHost().tryDecryptFromBase64(stored, (next) => store.set('seeds', next));
     if (!json) {
       // Never replace an identity that exists but won't open: it is the user's membership everywhere.
-      throw new Error('Your Circles identity is on this Mac but the keychain won’t open it.');
+      throw new Error(`Your Circles identity is on ${THIS_HOST} but the keychain won’t open it.`);
     }
     return JSON.parse(json) as CircleSeeds;
   }
@@ -209,7 +211,7 @@ export async function loadServiceGrants(): Promise<StoredServiceGrantsState> {
   const stored = store.get('serviceGrants');
   if (!stored) return { grants: [], revoke: [] };
   const json = await circlesHost().tryDecryptFromBase64(stored, (next) => store.set('serviceGrants', next));
-  if (!json) throw new Error('The keys for what you share are on this Mac but the keychain won’t open them.');
+  if (!json) throw new Error(`The keys for what you share are on ${THIS_HOST} but the keychain won’t open them.`);
   const state = JSON.parse(json) as Partial<StoredServiceGrantsState>;
   return { grants: state.grants ?? [], revoke: state.revoke ?? [], ...(state.withdrawn ? { withdrawn: state.withdrawn } : {}) };
 }
@@ -228,7 +230,7 @@ export async function loadUsedServices(): Promise<UsedService[]> {
   const stored = store.get('usedServices');
   if (!stored) return [];
   const json = await circlesHost().tryDecryptFromBase64(stored, (next) => store.set('usedServices', next));
-  if (!json) throw new Error('The services you use from your Circles are on this Mac but the keychain won’t open them.');
+  if (!json) throw new Error(`The services you use from your Circles are on ${THIS_HOST} but the keychain won’t open them.`);
   const list = JSON.parse(json) as unknown;
   return Array.isArray(list) ? (list as UsedService[]) : [];
 }
@@ -244,7 +246,7 @@ export async function loadHandedOutKeys(): Promise<HandedOutKeys[]> {
   const stored = store.get('handedOutKeys');
   if (!stored) return [];
   const json = await circlesHost().tryDecryptFromBase64(stored, (next) => store.set('handedOutKeys', next));
-  if (!json) throw new Error('The keys people handed you are on this Mac but the keychain won’t open them.');
+  if (!json) throw new Error(`The keys people handed you are on ${THIS_HOST} but the keychain won’t open them.`);
   const list = JSON.parse(json) as unknown;
   return Array.isArray(list) ? (list as HandedOutKeys[]) : [];
 }
@@ -307,7 +309,7 @@ export async function listCircleSecrets(): Promise<CircleSecrets[]> {
   for (const [key, encrypted] of Object.entries(all)) {
     const json = await circlesHost().tryDecryptFromBase64(encrypted, (next) => store.set(`circles.${key}`, next));
     if (json) secrets.push({ ...(JSON.parse(json) as CircleSecrets), ...(leaving.has(key) ? { leaving: true } : {}) });
-    else circlesHost().persistDebugLog('circles', 'a Circle’s secrets did not decrypt', { circle: key.slice(0, 12) });
+    else circlesHost().persistDebugLog('circles', 'a Circle’s secrets did not decrypt', { circle: shortKey(key) });
   }
   return secrets;
 }
@@ -342,23 +344,43 @@ export function markCircleLeaving(key: string): void {
 }
 
 export function forgetCircle(key: string): void {
-  const circles = { ...store.get('circles') };
-  delete circles[key];
-  store.set('circles', circles);
+  dropKey('circles', key);
   setLeaving(key, false);
   forgetLocalCircleData(key);
 }
 
+/**
+ * Fields keyed by Circle that only this device uses, cleared when the user leaves a Circle or it
+ * is forgotten. Add a new one here.
+ */
+const PER_CIRCLE_FIELDS = ['inviteCodes', 'readPositions', 'notifyPrefs'] as const;
+
 function forgetLocalCircleData(key: string): void {
-  const inviteCodes = { ...store.get('inviteCodes') };
-  delete inviteCodes[key];
-  store.set('inviteCodes', inviteCodes);
-  const readPositions = { ...store.get('readPositions') };
-  delete readPositions[key];
-  store.set('readPositions', readPositions);
-  const notifyPrefs = { ...store.get('notifyPrefs') };
-  delete notifyPrefs[key];
-  store.set('notifyPrefs', notifyPrefs);
+  for (const field of PER_CIRCLE_FIELDS) dropKey(field, key);
+  shareOnlyWith((circle) => circle !== key);
+}
+
+/**
+ * Stop sharing with Circles this device no longer keeps, or that the user is leaving. Earlier
+ * builds left a Circle listed after the user left it, so rejoining would have shared again. A
+ * Circle whose secrets won't decrypt is still kept, so it stays listed.
+ */
+export function stopSharingWithGoneCircles(): void {
+  const { kept, leaving } = storedCircleKeys();
+  shareOnlyWith((circle) => kept.includes(circle) && !leaving.includes(circle));
+}
+
+/** Narrow the Circles this user shares with. What they share, and its limits, stay as set. */
+function shareOnlyWith(keep: (circle: string) => boolean): void {
+  const sharing = getCircleSharing();
+  const circles = sharing.circles.filter(keep);
+  if (circles.length < sharing.circles.length) setCircleSharing({ ...sharing, circles });
+}
+
+/** Remove one key from a field that holds a record. The field is written even when it had no such key. */
+function dropKey(field: 'circles' | 'folders' | (typeof PER_CIRCLE_FIELDS)[number], key: string): void {
+  const { [key]: _dropped, ...kept } = store.get(field) ?? {};
+  store.set(field, kept);
 }
 
 /** This device's read positions in a Circle, by channel. */
@@ -400,6 +422,11 @@ export interface LocalSharedFolder {
   /** The Circle's name when this Mac added the folder, for after it leaves. */
   circleName?: string;
   /**
+   * Whether this person's role lets them write, as last seen, so the app knows before Circles
+   * start. Absent until the folder's view first gives the role.
+   */
+  writable?: boolean;
+  /**
    * When this Mac left the folder's Circle (ADR 0049 §12). The folder no longer syncs; the record
    * stays so its project can say so.
    */
@@ -422,7 +449,5 @@ export async function saveSharedFolder(folder: LocalSharedFolder): Promise<void>
 }
 
 export function forgetSharedFolder(key: string): void {
-  const folders = { ...(store.get('folders') ?? {}) };
-  delete folders[key];
-  store.set('folders', folders);
+  dropKey('folders', key);
 }

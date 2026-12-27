@@ -21,6 +21,7 @@ import {
   completeHermesPath,
   createEmptyHermesProject,
   createHostFolderHermesProject,
+  getProjectCreateRuns,
   listHermesProjects,
   patchHermesProject,
   pickHermesProjectFolder,
@@ -52,6 +53,22 @@ export function registerProjectHandlers(): void {
   handleResult('hermes-projects:create-host', async (_event, payload: HermesProjectCreateHostPayload) =>
     createHostFolderHermesProject(payload)
   );
+
+  handleResult('hermes-projects:create-running', async () => ({
+    success: true,
+    running: getProjectCreateRuns().running(),
+  }));
+
+  handleResult('hermes-projects:create-give-up', async (_event, payload: { runId: string }) =>
+    (await getProjectCreateRuns().giveUp(payload.runId))
+      ? { success: true }
+      : { success: false, error: 'The project can’t be given up now.' }
+  );
+
+  handleResult('hermes-projects:create-dismiss', async (_event, payload: { runId: string }) => {
+    getProjectCreateRuns().dismiss(payload.runId);
+    return { success: true };
+  });
 
   handleResult('hermes-projects:create-empty', async (_event, payload: HermesProjectCreateEmptyPayload) =>
     createEmptyHermesProject(payload)

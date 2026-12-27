@@ -6,12 +6,14 @@ import { Pill } from '../../components/ui/badge';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { cn } from '../../lib/utils';
 import { ADDON_LOCAL_REMOVE_MESSAGE, type AddonCatalogEntry, type AddonId, type AddonListing } from '../../../shared/types/addons';
-import { ADDON_FACTS, bytesGB, memGB, wholeGB, type PillTone } from './addonCopy';
+import { ADDON_FACTS, bytesGB, listingPort, memGB, wholeGB, type PillTone } from './addonCopy';
 import { EngineMemoryBar } from './EngineMemoryBar';
+import { canMakeRoom } from './addonCapabilities';
 import { Panel } from './AddonPanel';
 import { reloadAddons, startAddonInstall, startAddonRemoval } from './useAddons';
 import { DeleteImagesOption, TypeDeleteField } from './addonFormParts';
 import { StoppedAddonCallout } from './AddonStoppedAlert';
+import { HOST_SYSTEM, THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
 
 // Pieces every add-on's detail page shares: the breadcrumb, the fit check and what it runs.
 
@@ -78,20 +80,20 @@ const FitChecks: React.FC<{ listing: AddonListing }> = ({ listing }) => {
   const target = fit.suggestedEngineMiB;
   const diskText =
     fit.disk === 'over'
-      ? `${download} GB to download, and only ${diskFree} GB is free on this Mac’s disk. Free up space, then check again.`
+      ? `${download} GB to download, and only ${diskFree} GB is free on ${THIS_HOST}’s disk. Free up space, then check again.`
       : fit.disk === 'tight'
-        ? `${download} GB to download. Only ${diskFree} GB is free on this Mac’s disk, and data grows from there.`
-        : `${download} GB to download, ${diskFree} GB free on this Mac’s disk.`;
-  const port = entry.port?.default;
+        ? `${download} GB to download. Only ${diskFree} GB is free on ${THIS_HOST}’s disk, and data grows from there.`
+        : `${download} GB to download, ${diskFree} GB free on ${THIS_HOST}’s disk.`;
+  const port = listingPort(listing);
   const portText = !port
     ? 'Publishes no ports.'
     : fit.port === 'over'
-      ? `Something on this Mac already uses port ${port}. Stop it, then check again.`
-      : `Opens on this Mac only, at localhost:${port}. Nothing is reachable from your network.`;
+      ? `Something on ${THIS_HOST} already uses port ${port}. Stop it, then check again.`
+      : `Opens on ${THIS_HOST} only, at localhost:${port}. Nothing is reachable from your network.`;
 
   return (
     <Panel
-      title="Will it fit on this Mac?"
+      title={`Will it fit on ${THIS_HOST}?`}
       lead={
         fit.verdict === 'over'
           ? 'Not yet. Fix the checks marked below, then install.'
@@ -109,8 +111,8 @@ const FitChecks: React.FC<{ listing: AddonListing }> = ({ listing }) => {
           />
           {fit.memory === 'over' ? (
             <p className="text-xs leading-relaxed text-fg">
-              {target
-                ? `Installing gives the container engine ${wholeGB(target)} GB first. Your assistant pauses for about two minutes while the engine restarts. This Mac has ${wholeGB(facts.hostMiB)} GB, so ${wholeGB(facts.hostMiB - target)} GB stays for macOS and your apps.`
+              {target && canMakeRoom(listing)
+                ? `Installing gives the container engine ${wholeGB(target)} GB first. Your assistant pauses for about two minutes while the engine restarts. ${THIS_HOST_TITLE} has ${wholeGB(facts.hostMiB)} GB, so ${wholeGB(facts.hostMiB - target)} GB stays for ${HOST_SYSTEM} and your apps.`
                 : 'Turn off another add-on to free memory for this one.'}
             </p>
           ) : null}

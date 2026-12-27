@@ -5,7 +5,7 @@ Observe-only host Compose listing lives on the product **Resources** destination
 ## Product
 
 - Screen: `src/renderer/product/ResourcesScreen.tsx` — list under the 0011 stacked bars.
-- IPC: `resources:get-compose-inventory` and `resources:subscribe-compose-inventory` (read-only).
+- IPC: `resources:subscribe-compose-inventory` (read-only). Subscribing pushes the current inventory, then each change; main watches the engine only while a window is subscribed.
 - Living spec: [`resources-ux-study/04-compose-inventory.html`](resources-ux-study/04-compose-inventory.html).
 
 Fields: project name, status, services, ports. No start, stop, or restart. Services still starts Boundary’s stack.

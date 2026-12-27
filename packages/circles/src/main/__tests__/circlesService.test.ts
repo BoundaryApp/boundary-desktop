@@ -55,7 +55,7 @@ const notices = vi.hoisted(() => [] as Array<{ title: string; body: string }>);
 const noticeClicks = vi.hoisted(() => [] as Array<((win: unknown) => void) | undefined>);
 const sentEvents = vi.hoisted(() => [] as unknown[][]);
 const diagnostics = vi.hoisted(() => [] as unknown[]);
-vi.mock('../circlesDiagnostics', () => ({ diag: (...line: unknown[]): void => void diagnostics.push(line), short: (key: string | null) => key?.slice(0, 8) ?? null }));
+vi.mock('../circlesDiagnostics', () => ({ diag: (...line: unknown[]): void => void diagnostics.push(line) }));
 
 /** Used services as the real used-services module keeps them, with the stack's registry faked. */
 const usedStore = vi.hoisted(() => ({
@@ -80,6 +80,12 @@ const stored = {
   serviceGrants: { grants: [], revoke: [] } as { grants: unknown[]; revoke: string[] },
   reads: {} as Record<string, Record<string, unknown>>,
 };
+/** Like the store: a Circle that goes, or that the user is leaving, is no longer shared with. */
+const shareOnlyWith = (keep: (key: string) => boolean): void => {
+  const settings = stored.sharing as CircleSharing;
+  stored.sharing = { ...settings, circles: settings.circles.filter(keep) };
+};
+const isLeaving = (secrets: unknown): boolean => (secrets as { leaving?: boolean }).leaving === true;
 vi.mock('../circlesStore', () => ({
   getCirclesDisplayName: () => stored.name,
   setCirclesDisplayName: (name: string): void => void (stored.name = name),
@@ -89,7 +95,7 @@ vi.mock('../circlesStore', () => ({
   listCircleSecrets: async () => [...stored.circles.values()],
   storedCircleKeys: () => ({
     kept: [...stored.circles.keys()],
-    leaving: [...stored.circles].filter(([, secrets]) => (secrets as { leaving?: boolean }).leaving).map(([key]) => key),
+    leaving: [...stored.circles].filter(([, secrets]) => isLeaving(secrets)).map(([key]) => key),
   }),
   saveCircleSecrets: async (secrets: { key: string }) => {
     if (stored.saveSecretsFails) throw new Error('no keychain');
@@ -97,15 +103,19 @@ vi.mock('../circlesStore', () => ({
   },
   forgetCircle: (key: string) => {
     stored.circles.delete(key);
+    shareOnlyWith((other) => other !== key);
     for (const [id, code] of stored.inviteCodes) if (code.key === key) stored.inviteCodes.delete(id);
   },
   markCircleLeaving: (key: string) => {
     const secrets = stored.circles.get(key) as object | undefined;
     if (secrets) stored.circles.set(key, { ...secrets, leaving: true });
+    shareOnlyWith((other) => other !== key);
     for (const [id, code] of stored.inviteCodes) if (code.key === key) stored.inviteCodes.delete(id);
   },
   getProviderSettings: () => stored.providers,
   getCircleSharing: () => stored.sharing,
+  stopSharingWithGoneCircles: (): void =>
+    shareOnlyWith((key) => stored.circles.has(key) && !isLeaving(stored.circles.get(key))),
   getInviteLabels: () => stored.inviteLabels,
   setInviteLabels: (labels: Record<string, string>): void => void (stored.inviteLabels = labels),
   getInviteCodeIds: () => [...stored.inviteCodes.keys()],
@@ -766,6 +776,7 @@ describe('circlesService', () => {
     it('holds a Circle’s offer until it can write, then publishes it', async () => {
       stored.name = 'Bo';
       stored.sharing = { models: [{ id: 'm', tools: true }], circles: ['c'.repeat(64)], paused: false, away: false };
+      stored.circles.set('c'.repeat(64), { namespace: 'n1', key: 'c'.repeat(64), encryptionKey: 'e1' });
       const service = await load();
       await service.ensureCirclesStarted();
       await flush();
@@ -1043,8 +1054,9 @@ describe('circlesService', () => {
     const model = { id: 'qwen3-8b', contextLength: 32768, tools: true };
     const circle = (key: string, offers: CircleOfferView[] = []) => ({ key, name: key.slice(0, 1), myRole: 'member', writable: true, members: [] as CircleMemberView[], invites: [] as CircleInviteView[], offers });
 
-    async function sharingService(circles: unknown[]) {
+    async function sharingService(circles: Array<{ key: string; [field: string]: unknown }>) {
       stored.name = 'Ada';
+      for (const { key } of circles) stored.circles.set(key, { namespace: 'n', key, encryptionKey: 'e' });
       const service = await load();
       fork.mockImplementationOnce(() => {
         lastChild = new FakeChild();
@@ -1154,6 +1166,64 @@ describe('circlesService', () => {
       expect(blocker.running.size).toBe(1);
       await service.stopCircles();
       expect(blocker.running.size).toBe(0);
+    });
+
+    describe('a Circle this user is no longer in', () => {
+      const limits = { everyone: { requestsPerDay: 5 }, members: {} };
+      const shared: CircleSharing = { models: [model], circles: [A, B], paused: false, away: true, limits };
+      const snapshot = (...circles: unknown[]): unknown => lastChild!.emit('message', { type: 'circles-snapshot', snapshot: { identity: ME, circles } });
+
+      async function sharedWithBoth() {
+        stored.sharing = shared;
+        const { service, requests } = await sharingService([circle(A), circle(B)]);
+        await flush();
+        const published = () => requests().flatMap((request) => (request.op === 'publish-offer' ? [request.key] : []));
+        expect(published()).toEqual([A, B]);
+        return { service, published };
+      }
+
+      it.each([
+        ['left', (service: Awaited<ReturnType<typeof load>>) => service.leaveCircle(A)],
+        ['deleted', (service: Awaited<ReturnType<typeof load>>) => service.deleteCircle(A)],
+        ['was removed from', async (): Promise<void> => void lastChild!.emit('message', { type: 'circle-removed', key: A })],
+      ])('offers nothing after rejoining a Circle the user %s, until they share again', async (_how, go) => {
+        const { service, published } = await sharedWithBoth();
+        await go(service);
+        snapshot(circle(B));
+        expect(service.getCirclesState().sharing).toEqual({ ...shared, circles: [B] });
+        expect(broadcasts.at(-1)).toMatchObject({ sharing: { circles: [B] } });
+
+        const before = published().length;
+        lastChild!.emit('message', { type: 'circle-paired', secrets: { namespace: 'n2', key: A, encryptionKey: 'e' } });
+        snapshot(circle(B), { ...circle(A), writable: false });
+        snapshot(circle(B), circle(A));
+        await flush();
+        expect(published().slice(before)).not.toContain(A);
+
+        await service.setCircleSharingSettings({ ...shared, circles: [A, B] });
+        expect(published().slice(before)).toContain(A);
+        await service.stopCircles();
+      });
+
+      it('forgets at start a Circle an earlier build left listed, before it can be rejoined', async () => {
+        stored.sharing = shared;
+        const { service, requests } = await sharingService([circle(B)]);
+        await flush();
+        expect(service.getCirclesState().sharing).toEqual({ ...shared, circles: [B] });
+        snapshot(circle(B), { ...circle(A), writable: false });
+        snapshot(circle(B), circle(A));
+        await flush();
+        expect(requests().flatMap((request) => (request.op === 'publish-offer' ? [request.key] : []))).not.toContain(A);
+        await service.stopCircles();
+      });
+
+      it('keeps sharing with a Circle the network refuses to leave', async () => {
+        const { service } = await sharedWithBoth();
+        lastChild!.reply = () => ({ ok: false, error: 'You are the last admin.' });
+        expect((await service.leaveCircle(A)).success).toBe(false);
+        expect(service.getCirclesState().sharing).toEqual(shared);
+        await service.stopCircles();
+      });
     });
 
     it('refuses duplicate or blank model ids and drops malformed Circle keys', async () => {
@@ -1414,7 +1484,7 @@ describe('circlesService', () => {
           success: false,
           error: 'This Circle already has a channel with that name.',
         });
-        expect(await service.renameCircleChannel(KEY, 'garden-a1b2c3', 'Garden')).toMatchObject({ success: true });
+        expect(await service.renameCircleChannel(KEY, 'garden-a1b2c3', 'Garden')).toMatchObject({ success: true }); // gitleaks:allow
         expect(recordRequests()).toHaveLength(1);
       });
 
@@ -1422,7 +1492,7 @@ describe('circlesService', () => {
         const service = await running(reply);
         await service.renameCircleChannel(KEY, 'general', 'Lobby');
         expect(await service.removeCircleChannel(KEY, 'general')).toMatchObject({ success: false, error: 'General can’t be removed.' });
-        await service.removeCircleChannel(KEY, 'garden-a1b2c3');
+        await service.removeCircleChannel(KEY, 'garden-a1b2c3'); // gitleaks:allow
         expect(recordRequests()).toEqual([
           { op: 'record-set', key: KEY, app: 'chat', scope: 'circle', record: 'general', value: { name: 'Lobby' } },
           { op: 'record-del', key: KEY, app: 'chat', scope: 'circle', record: 'garden-a1b2c3' },

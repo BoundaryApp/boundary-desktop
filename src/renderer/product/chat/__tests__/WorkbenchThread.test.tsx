@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { poolBridge } from '../../../__tests__/confidentialFixtures';
 import { resetIpcStoresForTests } from '../../../lib/ipcStore';
+import type { LoginSaveNote } from '../../../../shared/types/loginSaves';
 import type { HermesChatBreakdownResult } from '../../../../shared/types/hermesChat';
 import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import type { PoolServedTurn, TurnWindow } from '../../../../shared/types/inference';
@@ -90,7 +91,7 @@ import { WorkbenchThread } from '../WorkbenchThread';
 import { patchProjectInference } from '../useProjects';
 import { HostedChatRuntime } from './threadHarness';
 import { takeInferenceStatus } from '../../../onboarding/inferenceStatus';
-import { poolMoveMarks, poolReplyTurns } from '../PoolReplyLine';
+import { poolLevelMarks, poolMoveMarks, poolReplyTurns } from '../PoolReplyLine';
 import { CONFIDENTIAL_COPY } from '../../inference/confidentialCopy';
 
 const adapter = {
@@ -201,6 +202,31 @@ describe('WorkbenchThread composer', () => {
   });
 });
 
+describe('WorkbenchThread empty chat (ADR 0084 §1)', () => {
+  afterEach(() => cleanup());
+
+  it('centres the composer under the greeting, with the starters below it', () => {
+    const { container } = render(<Harness />);
+    const root = container.querySelector('.wb-thread-centred');
+    expect(root).toBeTruthy();
+
+    const empty = container.querySelector('.wb-log-empty')!;
+    expect(empty.textContent).toBe('What can I help with?');
+    expect(empty.querySelector('.wb-starters')).toBeNull();
+
+    const composer = container.querySelector('.wb-composer')!;
+    const after = container.querySelector('.wb-empty-after')!;
+    expect(composer.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('list', { name: 'Starter prompts' }).closest('.wb-empty-after')).toBe(after);
+  });
+
+  it('keeps the composer at the bottom once the chat has messages', () => {
+    const { container } = render(<Harness initialMessages={[{ role: 'user', content: 'Hello' }]} />);
+    expect(container.querySelector('.wb-thread-centred')).toBeNull();
+    expect(container.querySelector('.wb-empty-after')).toBeNull();
+  });
+});
+
 describe('WorkbenchThread failed send (decision D3)', () => {
   afterEach(() => cleanup());
 
@@ -280,6 +306,27 @@ describe('WorkbenchThread in a private project', () => {
     expect(run).toHaveBeenCalled();
   });
 
+  it('when main refuses the local model, keeps the send held and says why (BD-0635)', async () => {
+    main.current = refused;
+    const setSessionInference = vi
+      .fn()
+      .mockResolvedValue({ success: false, error: 'That provider is not connected.' });
+    stubElectronAPI({ hermesChat: { setSessionInference } });
+    await status(true);
+    const run = vi.fn(async function* () {
+      yield { content: [{ type: 'text' as const, text: 'ok' }] };
+    });
+    await act(async () => void render(<Harness chatAdapter={{ run }} />));
+    const input = screen.getByPlaceholderText(/This project is private/) as HTMLTextAreaElement;
+    await act(async () => {
+      setNativeValue(input, 'secret plans', 12);
+      fireEvent.input(input);
+    });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send with Local · qwen3:14b' })));
+    expect(run).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toMatch(/That provider is not connected\./);
+  });
+
   it('says what to connect when there is no local model', async () => {
     main.current = refused;
     await status(false);
@@ -323,8 +370,8 @@ describe('WorkbenchThread when a private project’s pool has no provider at its
     floor: 'A',
     lowestPrecision: 'fp8',
     providers: [
-      { providerId: 'prem', name: 'Prem', level: 'B', precision: null, reason: 'below-level' },
-      { providerId: 'chutes', name: 'Chutes', level: 'C', precision: 'fp4', reason: 'precision' },
+      { providerId: 'prem', name: 'Prem', level: 'B', precision: null, reason: 'below-level', levelCapReason: null },
+      { providerId: 'chutes', name: 'Chutes', level: 'C', precision: 'fp4', reason: 'precision', levelCapReason: null },
     ],
   };
   const refused = {
@@ -368,6 +415,21 @@ describe('WorkbenchThread when a private project’s pool has no provider at its
       expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false);
     }
     expect(alert.textContent).not.toMatch(/this chat’s model isn’t/);
+  });
+
+  it('says why a provider running an update Boundary hasn’t reviewed is at level B for now', async () => {
+    const capped: PoolStop = {
+      ...stop,
+      providers: [{ providerId: 'privatemode', name: 'Privatemode', level: 'B', precision: null, reason: 'below-level', levelCapReason: 'unreviewed-release' }],
+    };
+    main.current = { ...refused, poolStop: capped };
+    await status(true);
+    await act(async () => void render(<Harness project={project} />));
+    const items = [...screen.getByRole('alert').querySelectorAll('li')].map((item) => item.textContent);
+    expect(items).toEqual([
+      'Privatemode B: Level B is below your minimum, A. Privatemode is running an update Boundary hasn’t reviewed, so it’s level B for now.',
+    ]);
+    expect(screen.getByRole('button', { name: 'Allow level B for this project' })).toBeTruthy();
   });
 
   it('Allow level B stores it on the project and sends the held message', async () => {
@@ -529,6 +591,46 @@ describe('WorkbenchThread offline prompt', () => {
     await type('second');
     await act(async () => fireEvent.keyDown(input, { key: 'Enter' }));
     expect(screen.queryByText(/Local model unreachable/)).toBeNull();
+  });
+
+  it('when main refuses OpenRouter, sends nothing and says why (BD-0635)', async () => {
+    // Still Local and unreachable after the refusal: the prompt stays.
+    main.afterRefresh = localUnreachable;
+    const setSessionInference = vi
+      .fn()
+      .mockResolvedValue({ success: false, error: 'That provider is not connected.' });
+    stubElectronAPI({ hermesChat: { setSessionInference } });
+    await takeInferenceStatus({
+      status: {
+        configured: true,
+        encryptionAvailable: true,
+        appDefault: 'local',
+        slots: {
+          local: { configured: true, modelId: 'qwen3:14b' },
+          openrouter: { configured: true, modelId: 'anthropic/claude-sonnet-4' },
+        },
+      },
+    });
+    const run = vi.fn(async function* () {
+      yield { content: [{ type: 'text' as const, text: 'ok' }] };
+    });
+    await act(async () => void render(<Harness chatAdapter={{ run }} />));
+    const input = screen.getByPlaceholderText('Message Hermes…') as HTMLTextAreaElement;
+    await act(async () => {
+      setNativeValue(input, 'first', 5);
+      fireEvent.input(input);
+    });
+    await act(async () => fireEvent.keyDown(input, { key: 'Enter' }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send via OpenRouter' })));
+
+    expect(setSessionInference).toHaveBeenCalledWith({
+      sessionId: 's1',
+      provider: 'openrouter',
+      modelId: 'anthropic/claude-sonnet-4',
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(screen.getByText(/Local model unreachable/)).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('That provider is not connected.');
   });
 
   it('in a chat with no session yet, Send via OpenRouter sends with the override', async () => {
@@ -827,6 +929,51 @@ describe('WorkbenchThread replies a confidential pool answered (spec decision 9)
     expect([...owners.keys()]).toEqual(['a8']);
   });
 
+  it('marks a provider’s change of level between its turns, once, above the first reply at the new level', async () => {
+    main.poolTurns = [
+      turn(1, 'privatemode', 'Privatemode', 'A', 'new-session'),
+      { ...turn(61, 'privatemode', 'Privatemode', 'B', null), levelCapReason: 'unreviewed-release' },
+      { ...turn(121, 'privatemode', 'Privatemode', 'B', null), levelCapReason: 'unreviewed-release' },
+      turn(181, 'near', 'NEAR AI', 'B', 'below-level'),
+      turn(241, 'privatemode', 'Privatemode', 'A', 'new-session'),
+    ];
+    main.turnWindows = [span(0.5, 8), span(60.5, 70), span(120.5, 130), span(180.5, 190), span(240.5, 250)];
+    const { container } = render(
+      <Harness
+        initialMessages={[
+          stored('user', 'q1', 0),
+          stored('assistant', 'a1', 5),
+          stored('user', 'q2', 60),
+          stored('assistant', 'a2', 65),
+          stored('assistant', 'a2 more', 66),
+          stored('user', 'q3', 120),
+          stored('assistant', 'a3', 125),
+          stored('user', 'q4', 180),
+          stored('assistant', 'a4', 185),
+          stored('user', 'q5', 240),
+          stored('assistant', 'a5', 245),
+        ]}
+      />
+    );
+    await screen.findByText('a5');
+    const replies = Array.from(container.querySelectorAll('.wb-msg.is-assistant'));
+    const dropped = 'Privatemode dropped to level B: it’s running an update Boundary hasn’t reviewed yet.';
+    // Only between two turns of the same provider: the move to NEAR AI and back has its own marks.
+    expect(screen.getAllByText(/level [AB]/).map((el) => el.textContent)).toEqual([dropped]);
+    expect(replies[1].contains(screen.getByText(dropped))).toBe(true);
+    expect(screen.getByText('NEAR AI took over: running an update Boundary hasn’t reviewed')).toBeTruthy();
+  });
+
+  it('marks a return to the catalog level', () => {
+    const owners = new Map<string, PoolServedTurn>([
+      ['a5', { ...turn(1, 'privatemode', 'Privatemode', 'B', null), levelCapReason: 'unreviewed-release' }],
+      ['a65', turn(61, 'privatemode', 'Privatemode', 'A', null)],
+    ]);
+    const marks = poolLevelMarks(owners, replyTimes(5, 65), (now, previous) => CONFIDENTIAL_COPY.levelChanged(now.providerName, now, previous));
+    expect([...marks.before.entries()].map(([id, list]) => [id, list.map((mark) => mark.text)])).toEqual([['a65', ['Privatemode is back to level A.']]]);
+    expect(marks.before.get('a65')?.[0]).toMatchObject({ className: 'wb-switch-mark wb-model-mark', id: `pool-level:${owners.get('a65')!.at}:privatemode` });
+  });
+
   it('says why another provider took over, and nothing for a chat’s first provider', () => {
     const reasons: [PoolServedTurn['moved'], string | null][] = [
       ['rate-limited', 'P took over: rate limited'],
@@ -910,6 +1057,49 @@ describe('WorkbenchThread credential prompt', () => {
     });
     expect(screen.queryByText('New login · app.example.com')).toBeNull();
     expect(screen.queryByPlaceholderText('Answer the prompt above to continue…')).toBeNull();
+  });
+
+  it('sends the Bitwarden choice with the chat it was made in, then shows the save’s note until a chat switch', async () => {
+    const api = window.electronAPI.hermesChat;
+    const dismissLoginSave = vi.fn(async (): Promise<void> => undefined);
+    let changed: (notes: LoginSaveNote[]) => void = () => undefined;
+    stubElectronAPI({
+      hermesChat: {
+        getLoginSaveOptions: vi.fn(async () => ({
+          accounts: [{ slug: 'personal', locked: false }],
+          on: true,
+          account: 'personal',
+          savedTo: null as string | null,
+        })),
+        dismissLoginSave,
+        onLoginSavesChanged: (listener: typeof changed) => {
+          changed = listener;
+          return (): void => undefined;
+        },
+      },
+    });
+    vi.mocked(api.listPendingCredentialRequests).mockResolvedValueOnce([createLogin]);
+    const { rerender } = render(<Harness />);
+    await screen.findByRole('checkbox', { name: /Also save to Bitwarden/ });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Generate password/ }));
+    });
+    expect(api.respondCredentialRequest).toHaveBeenCalledWith({
+      rpcRequestId: 'rpc-11',
+      createLogin: { generate: true },
+      bitwarden: { account: 'personal', chat: 's1' },
+    });
+
+    const note = { id: 'n1', site: 'app.example.com', account: 'personal', state: 'saved' as const, held: null as null };
+    await act(async () => changed([{ ...note, chats: ['other'] }]));
+    expect(screen.queryByText(/Saved the login for/)).toBeNull();
+    await act(async () => changed([{ ...note, chats: ['runtime-1', 's1'] }]));
+    expect(screen.getByText('Saved the login for app.example.com to Bitwarden (personal).')).toBeTruthy();
+    expect(dismissLoginSave).not.toHaveBeenCalled();
+    await act(async () => rerender(<Harness sessionId="s2" />));
+    expect(dismissLoginSave).toHaveBeenCalledWith('n1');
+    expect(screen.queryByText(/Saved the login for/)).toBeNull();
+    stubElectronAPI({ hermesChat: { getLoginSaveOptions: vi.fn(async () => null) } });
   });
 
   it('declines a new login with an empty answer', async () => {

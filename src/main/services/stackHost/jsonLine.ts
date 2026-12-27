@@ -2,8 +2,6 @@
 
 import { isRecord } from '../../../shared/utils/isRecord';
 
-export const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
-
 export const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 

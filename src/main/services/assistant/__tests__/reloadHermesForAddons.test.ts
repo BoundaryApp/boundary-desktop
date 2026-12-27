@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BOUNDARY_ASSISTANT_PROJECT_NAME } from '../../../../shared/assistantStackConstants';
+import { ASSISTANT_STACK_HERMES_BOOT_TIMEOUT_MS, BOUNDARY_ASSISTANT_PROJECT_NAME } from '../../../../shared/assistantStackConstants';
 
 const fakes = await vi.hoisted(async () => (await import('./stackServiceMocks')).createComposeFakes());
 const { local, checkout, installed } = vi.hoisted(() => ({
@@ -22,6 +22,13 @@ vi.mock('../resolveAssistantRoot', async () =>
 vi.mock('../assistantPaths', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../assistantPaths')>()),
   ...(await import('./stackServiceMocks')).composePathMocks(),
+}));
+
+// The projects overlay sits in the userdata folder every test file shares, and other files
+// write it while this one runs; the compose file list here is checked without it.
+vi.mock('../hermes/hermesProjectsOverlay', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../hermes/hermesProjectsOverlay')>()),
+  hermesProjectsOverlayExists: () => false,
 }));
 
 vi.mock('../localStackMode', async (importOriginal) => ({
@@ -80,6 +87,23 @@ describe('reloadHermesForAddons', () => {
     }
   });
 
+  // `up hermes` alone returns once the container starts, so the health wait covers the boot, which
+  // took about 280 s on a busy Mac.
+  it('waits for a Hermes that takes minutes to answer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const startedAt = Date.now();
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: Date.now() >= startedAt + 280_000 })) as unknown as typeof fetch);
+      const pending = reloadHermesForAddons();
+      // The compose context reads real files first; the clock moves once `up` runs.
+      while (!composeCalls().some((call) => call.command[0] === 'up')) await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(290_000);
+      expect(await pending).toEqual({ success: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('passes no profiles and no add-on flags in local stack mode, which reads the checkout’s .env', async () => {
     local.on = true;
     expect(await reloadHermesForAddons()).toEqual({ success: true });
@@ -131,7 +155,7 @@ describe('reloadHermesForAddons telling add-ons', () => {
       const pending = reloadHermesForAddons();
       // The add-on flags come from the stack's files first, whose reads fake timers don't hold.
       await vi.waitFor(() => expect(replaced.mock.calls).toEqual([['addon-reload']]));
-      await vi.advanceTimersByTimeAsync(130_000);
+      await vi.advanceTimersByTimeAsync(ASSISTANT_STACK_HERMES_BOOT_TIMEOUT_MS + 10_000);
       expect((await pending).success).toBe(false);
       expect(replaced.mock.calls).toEqual([['addon-reload']]);
     } finally {

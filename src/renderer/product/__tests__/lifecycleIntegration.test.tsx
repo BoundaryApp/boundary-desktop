@@ -98,8 +98,6 @@ import { createLifecycleSnapshot } from '../../../shared/assistantStackLifecycle
 import {
   __test,
   applyLlmConnectionToHermes,
-  setAssistantStackLifecycleCallback,
-  setAssistantStackReadyCallback,
 } from '../../../main/services/assistant/AssistantStackService';
 import { registerAssistantStackHandlers } from '../../../main/services/assistant/ipcHandlers';
 import { markAssistantStackSetupComplete } from '../../../main/services/assistant/AssistantStackStore';
@@ -180,10 +178,8 @@ describe('app lifecycle against main’s lifecycle code', () => {
     projectFiles.finish?.();
     await settle();
     cleanup();
-    setAssistantStackLifecycleCallback(null);
-    setAssistantStackReadyCallback(null);
-    __test.resetLifecycle();
-    __test.resetReadyForTests();
+    // Also drops the broadcast that installBridge registered.
+    __test.resetModuleStateForTests();
     holder.bridge = null;
     vi.unstubAllGlobals();
     vi.useRealTimers();

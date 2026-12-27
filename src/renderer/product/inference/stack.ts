@@ -9,8 +9,9 @@ import type {
   InferenceStack,
   InferenceStackEntry,
 } from '../../../shared/types/inferenceChain';
+import { appFirstEntry } from '../../../shared/appFirstEntry';
 import { isVisibleChatProvider } from '../../../shared/inferenceDisplay';
-import type { InferenceProvidersStatus, LlmSlotStatus } from '../../../shared/types/onboarding';
+import type { InferenceProvidersStatus, InferenceSlotId, LlmSlotStatus } from '../../../shared/types/onboarding';
 import type { ResolvedSessionInference } from '../../../shared/types/inference';
 import { entryIsPrivate, entryKey, staleReason, type ChainContext } from './entries';
 
@@ -20,12 +21,15 @@ import { entryIsPrivate, entryKey, staleReason, type ChainContext } from './entr
  */
 export function storedStack(status: InferenceProvidersStatus | null): InferenceChainEntry[] {
   if (!status) return [];
-  const first =
-    status.appSharedModel ?? (status.appDefault && status.appDefault !== 'infrastructure' ? { slot: status.appDefault } : null);
+  const first = appFirstEntry({
+    appDefault: status.appDefault === 'infrastructure' ? null : status.appDefault,
+    appDefaultModel: status.appDefaultModel,
+    shared: status.appSharedModel,
+  });
   if (!first) return [];
   const seen = new Set<string>();
   return [first, ...(status.appFallbacks ?? [])].filter((entry) => {
-    const key = entryKey(entry);
+    const key = resolvedEntryKey(entry, status.slots);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -55,13 +59,30 @@ export function removeEntry(list: InferenceChainEntry[], index: number): Inferen
   return list.filter((_, at) => at !== index);
 }
 
+/** The list with the entry at `index` swapped for `entry`, in the same place (inference stack spec decision 8). */
+export function replaceEntry(list: InferenceChainEntry[], index: number, entry: InferenceChainEntry): InferenceChainEntry[] {
+  return list.map((at, position) => (position === index ? entry : at));
+}
+
+/**
+ * An entry's key with a slot entry's blank model filled in from the account's own model, so
+ * `{ slot }` and `{ slot, modelId }` naming that same model are one entry, as main plans them.
+ */
+export function resolvedEntryKey(
+  entry: InferenceChainEntry,
+  slots: Partial<Record<InferenceSlotId, LlmSlotStatus>>
+): string {
+  if (entry.slot === 'peer' || entry.slot === 'confidential' || entry.modelId?.trim()) return entryKey(entry);
+  return entryKey({ ...entry, modelId: slots[entry.slot]?.modelId ?? '' });
+}
+
 const sameEntry = (a: InferenceChainEntry | undefined, b: InferenceChainEntry | undefined) =>
   Boolean(a && b && entryKey(a) === entryKey(b));
 
 /**
  * What saving `next` takes: the fallbacks always, and a new first entry when it changed. A new
  * first entry is an app switch, which may restart the assistant; fallbacks apply on the next send.
- * A slot becomes first by its slot alone, so it uses that slot's model.
+ * A slot entry becomes first with the model it names, or with none to use the slot's own model.
  */
 export function stackChange(
   before: InferenceChainEntry[],
@@ -72,7 +93,7 @@ export function stackChange(
     head && !sameEntry(head, before[0])
       ? head.slot === 'peer' || head.slot === 'confidential'
         ? head
-        : { slot: head.slot }
+        : { slot: head.slot, ...(head.modelId?.trim() ? { modelId: head.modelId.trim() } : {}) }
       : null;
   return { first, fallbacks: rest };
 }
@@ -87,11 +108,11 @@ export function entryState(stack: InferenceStack | null, entry: InferenceChainEn
  * from a stale reason (main's, or `staleReason`'s) or a slot's health to a sentence.
  */
 export function skipReason(
-  state: InferenceStackEntry | null,
+  stale: InferenceChainStaleReason | null,
   slot: LlmSlotStatus | undefined,
   name: string
 ): string | null {
-  const stale: Record<InferenceChainStaleReason, string> = {
+  const sentences: Record<InferenceChainStaleReason, string> = {
     'slot-not-configured': 'Not connected',
     'left-circle': 'You left that Circle',
     'offer-withdrawn': `${name} isn’t sharing now`,
@@ -100,7 +121,7 @@ export function skipReason(
     'provider-offline': `${name} is offline`,
     'pool-no-provider': 'No added provider serves this model now',
   };
-  if (state?.stale) return stale[state.stale];
+  if (stale) return sentences[stale];
   if (slot?.health === 'unauthorized') return 'Needs signing in again';
   if (slot?.health === 'unreachable') return 'Not answering';
   return null;

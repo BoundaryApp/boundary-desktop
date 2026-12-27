@@ -8,6 +8,7 @@ import { getStoredAssistantPorts } from '../assistant/AssistantStackStore';
 import { resolveAssistantUserContentRoot } from '../assistant/assistantPaths';
 import { resolveActiveAssistantRoot } from '../assistant/resolveAssistantRoot';
 import { callbackOffText, type CallbackState } from '../../../shared/stackCapabilities';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { probeCallbacks } from './callbackProbe';
 import { publishCallbackState } from './callbackState';
 import { localStackEndpoints, localStackFiles } from './localStackHost';
@@ -89,7 +90,7 @@ const callbacksEnabled = () => isFeatureFlagOn('BOUNDARY_STACK_CALLBACKS');
 const locationKey = (location: SshStackHostLocation) => JSON.stringify(location);
 
 const gapMessage = (label: string) =>
-  `Boundary lost its connection to the agent stack on ${label} and is reconnecting.`;
+  `${APP_NAME} lost its connection to the agent stack on ${label} and is reconnecting.`;
 
 function setLinkState(link: Link, state: StackLinkState): void {
   link.state = state;
@@ -327,7 +328,7 @@ export async function selectStackHost(
         // The start-up screen keeps this until Try again, so it doesn't promise to clear itself.
         return {
           kind: 'error',
-          message: `Boundary lost its connection to the agent stack on ${sshLocationLabel(location)} and couldn't reconnect yet. Try again once that computer is reachable.`,
+          message: `${APP_NAME} lost its connection to the agent stack on ${sshLocationLabel(location)} and couldn't reconnect yet. Try again once that computer is reachable.`,
         };
       }
       return selectStackHost(deps);
@@ -394,7 +395,7 @@ export function connectedSshStackHost(): SshStackHost | null {
     const state = connected.state;
     throw new StackHostNotConnected(state.state === 'stopped' ? state.message : gapMessage(sshLocationLabel(read.location)));
   }
-  throw new StackHostNotConnected('The agent stack is on another computer, and Boundary isn\'t connected to it yet.');
+  throw new StackHostNotConnected(`The agent stack is on another computer, and ${APP_NAME} isn't connected to it yet.`);
 }
 
 /**

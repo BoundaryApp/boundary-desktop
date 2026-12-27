@@ -4,6 +4,7 @@ import type { HermesProjectFileReadResult } from '../../../shared/types/hermesPr
 import { Button } from '../../components/ui/button';
 import { useOwnerDocument, useOwnerWindow } from '../../components/ui/ownerDocument';
 import { formatBytes } from '../../../shared/utils/format';
+import { FILE_MANAGER } from '../thisHost';
 
 /** A file in one of the project's folders, as the preview opens it. */
 export interface PreviewTarget {
@@ -18,6 +19,7 @@ export interface PreviewTarget {
 
 export interface FilePreviewProps {
   target: PreviewTarget;
+  /** Escape: back to Who's here, as the panel's **‹ Who's here** does. */
   onBack: () => void;
   /** Puts the file in the composer; absent hides **Add to chat**. */
   onAddToChat?: (relPath: string) => void;
@@ -28,21 +30,13 @@ const ESCAPE_OWNERS = '[role="menu"], [role="listbox"], [role="dialog"], [role="
 
 type Loaded = { state: 'loading' } | { state: 'error'; error: string } | ({ state: 'ready' } & HermesProjectFileReadResult);
 
-function BackIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-      <path d="M10 3.5L5.5 8l4.5 4.5" />
-    </svg>
-  );
-}
-
-/** A project file inside the Project tab, over the file list (ADR 0078 §6). */
+/** A project file as the right panel's details (ADR 0078 §6, quiet start decision 11). */
 export function FilePreview({ target, onBack, onAddToChat }: FilePreviewProps) {
   const { projectId, sourceId, relPath, sourceLabel, changed } = target;
   const name = relPath.split('/').pop() ?? relPath;
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
   const [notice, setNotice] = useState<{ text: string; warn: boolean } | null>(null);
-  const backRef = useRef<HTMLButtonElement>(null);
+  const sectionRef = useRef<HTMLElement>(null);
   const ownerDocument = useOwnerDocument();
   const ownerWindow = useOwnerWindow();
   const overlayRoot = ownerDocument.body;
@@ -64,11 +58,12 @@ export function FilePreview({ target, onBack, onAddToChat }: FilePreviewProps) {
     };
   }, [projectId, sourceId, relPath, name]);
 
+  // Focus moves into the panel so Escape goes back from there.
   useEffect(() => {
-    backRef.current?.focus();
+    sectionRef.current?.focus();
   }, [projectId, sourceId, relPath]);
 
-  // Escape returns to the files. Capture runs before the overlay inspector's own Escape, which
+  // Escape returns to Who's here. Capture runs before the overlay inspector's own Escape, which
   // skips an event that is already handled. Only when focus is in the inspector or nowhere, so
   // Escape in the composer keeps its meaning there.
   const onBackRef = useRef(onBack);
@@ -97,19 +92,8 @@ export function FilePreview({ target, onBack, onAddToChat }: FilePreviewProps) {
   const preview = loaded.state === 'ready' ? loaded.preview : null;
 
   return (
-    <section className="wb-preview" aria-label={`Preview ${name}`}>
+    <section ref={sectionRef} tabIndex={-1} className="wb-preview" aria-label={`Preview ${name}`}>
       <header className="wb-preview-head">
-        <Button
-          ref={backRef}
-          type="button"
-          variant="quiet"
-          size="icon-sm"
-          aria-label="Back to files"
-          title="Back to files"
-          onClick={onBack}
-        >
-          <BackIcon />
-        </Button>
         <span className="wb-preview-title">
           <b title={name}>{name}</b>
           <span className="mono" title={`${sourceLabel}/${relPath}`}>
@@ -165,7 +149,7 @@ export function FilePreview({ target, onBack, onAddToChat }: FilePreviewProps) {
           Open
         </Button>
         <Button type="button" variant="secondary" size="sm" onClick={() => openFile(true)}>
-          Show in Finder
+          Show in {FILE_MANAGER}
         </Button>
       </div>
     </section>

@@ -1,5 +1,6 @@
 import React from 'react';
 import type { SignupConnectOutcome } from '../../../shared/types/hermesChat';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { Button } from '../../components/ui/button';
 import { slotHealthLabel } from '../inference/slotHealthLabel';
 
@@ -22,7 +23,7 @@ export const SignupConnectNotice: React.FC<{
     text = `${outcome.displayName} is connected.`;
     canMakeDefault = !outcome.isDefault;
   } else if (outcome.health === 'unknown') {
-    text = `${outcome.displayName} is connected. Boundary hasn't checked its key yet. Check it on the Inference screen.`;
+    text = `${outcome.displayName} is connected. ${APP_NAME} hasn't checked its key yet. Check it on the Inference screen.`;
   } else {
     text = `${outcome.displayName} is connected, but its key didn't work yet (${slotHealthLabel(outcome.health)}). It isn't the default. Check it on the Inference screen.`;
   }

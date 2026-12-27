@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import fsp, { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
@@ -91,6 +91,41 @@ describe('HostChanges', () => {
     expect(entry.undoneAt).toBeNull();
     expect(changed).toHaveBeenCalledTimes(1);
     expect(ledger().entries().map((e) => e.id)).toEqual([entry.id]);
+  });
+
+  it.runIf(process.platform !== 'win32')('gives the ledger file the default mode, new or replaced', async () => {
+    const f = path.join(work, 'a.txt');
+    await writeFile(f, 'one');
+    const c = ledger();
+    const umask = process.umask(0o022);
+    try {
+      await call(c, [{ path: f, op: 'modify' }], () => writeFile(f, 'two'));
+      expect((await stat(ledgerFile)).mode & 0o7777).toBe(0o644);
+      await chmod(ledgerFile, 0o600);
+      await call(c, [{ path: f, op: 'modify' }], () => writeFile(f, 'three'));
+      expect((await stat(ledgerFile)).mode & 0o7777).toBe(0o644);
+    } finally {
+      process.umask(umask);
+    }
+  });
+
+  it('keeps the old ledger file and leaves no temp file when a write fails', async () => {
+    const f = path.join(work, 'a.txt');
+    await writeFile(f, 'one');
+    const c = ledger();
+    await call(c, [{ path: f, op: 'modify' }], () => writeFile(f, 'two'));
+    const before = await readFile(ledgerFile, 'utf8');
+    const failRename = async () => {
+      // From here on: keeping the originals renames a file of its own first.
+      vi.spyOn(fsp, 'rename').mockRejectedValue(new Error('busy'));
+    };
+    try {
+      await expect(call(c, [{ path: f, op: 'modify' }], failRename)).rejects.toThrow('busy');
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(await readFile(ledgerFile, 'utf8')).toBe(before);
+    expect(await readdir(path.dirname(ledgerFile))).toEqual(['changes.json']);
   });
 
   it('restores the state before the first of two calls that edit the same file', async () => {
@@ -410,6 +445,31 @@ describe('HostChanges', () => {
       await call(c, [{ path: x, op: 'delete' }], () => rm(x));
       expect((await c.undoTurn('s1', 't1', [x])).conflicts).toEqual([moved(x)]);
       expect(await exists(x)).toBe(false);
+    });
+
+    it('puts back a change kept at Full after the level drops to Standard', async () => {
+      // At Full the Standard list is open, so a change under it is kept; Undo later checks that
+      // change against what was protected when it was kept, not the narrower level of today.
+      const x = path.join(proj, 'a', 'x');
+      await writeFile(x, 'original');
+      const standardOnly = await realpath(path.join(proj, 'a'));
+      let level: 'standard' | 'full' = 'full';
+      const seen: (string | undefined)[] = [];
+      const c = new HostChanges({
+        file: ledgerFile,
+        restore,
+        now: () => clock,
+        levelNow: () => level,
+        protectedPath: (p, _tree, keptAt) => {
+          seen.push(keptAt);
+          return keptAt !== 'full' && p.startsWith(`${standardOnly}/`);
+        },
+      });
+      await call(c, [{ path: x, op: 'delete' }], () => rm(x));
+      level = 'standard';
+      expect((await c.undoTurn('s1', 't1')).conflicts).toEqual([]);
+      expect(await readFile(x, 'utf8')).toBe('original');
+      expect(seen).toEqual(['full']);
     });
 
     it('puts a file back after an earlier item of the entry put its folder back', async () => {

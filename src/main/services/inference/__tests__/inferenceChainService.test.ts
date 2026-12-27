@@ -7,6 +7,8 @@ import type { InferenceChainEntry } from '../../../../shared/types/inferenceChai
 
 let appShared: InferenceChainEntry | null = null;
 let appFallbacks: InferenceChainEntry[] = [];
+let appDefaultSlot = 'local';
+let appDefaultModel: string | null = null;
 const connections: Record<
   string,
   { endpointUrl: string; modelId: string; apiKey?: string; authScheme?: 'bearer' } | null
@@ -15,18 +17,21 @@ const slotReads: string[] = [];
 vi.mock('../../onboarding/OpenAiOnboardingStore', () => ({
   getSlotLlmConnection: async (slot: string) => {
     slotReads.push(slot);
+    if (lookup.slotDelayMs) await new Promise((resolve) => setTimeout(resolve, lookup.slotDelayMs));
     return connections[slot] ?? null;
   },
 }));
 vi.mock('../appInferenceChoice', () => ({
-  getAppDefaultSlot: () => 'local',
+  getAppDefaultSlot: () => appDefaultSlot,
+  getAppDefaultModel: () => appDefaultModel,
   getAppFallbacks: () => appFallbacks,
   getAppSharedModel: () => appShared,
 }));
-const lookup = vi.hoisted(() => ({ delayMs: 0 }));
+const lookup = vi.hoisted(() => ({ delayMs: 0, slotDelayMs: 0, models: [] as string[] }));
 vi.mock('../../assistant/hermesProfileLimits', () => ({
-  lookupModelContextLength: async () => {
-    if (lookup.delayMs) vi.setSystemTime(Date.now() + lookup.delayMs);
+  lookupModelContextLength: async ({ modelId }: { modelId: string }) => {
+    lookup.models.push(modelId);
+    if (lookup.delayMs) await new Promise((resolve) => setTimeout(resolve, lookup.delayMs));
     return 65_536;
   },
 }));
@@ -70,6 +75,8 @@ beforeEach(() => {
   connections.openrouter = { endpointUrl: 'https://openrouter.ai/api/v1', modelId: 'anthropic/claude', apiKey: 'sk' };
   appShared = null;
   appFallbacks = [];
+  appDefaultSlot = 'local';
+  appDefaultModel = null;
   slotReads.length = 0;
   circles.running = true;
   circles.offline = new Set();
@@ -78,6 +85,8 @@ beforeEach(() => {
   circles.trusted = new Set([PEER.providerId]);
   circles.private = new Set();
   lookup.delayMs = 0;
+  lookup.slotDelayMs = 0;
+  lookup.models.length = 0;
   diag.mockClear();
 });
 
@@ -127,6 +136,25 @@ describe('a chain that starts with a shared model (ADR 0036)', () => {
     if (plan.kind !== 'routed') return;
     expect(plan.offline).toBeUndefined();
     expect(Object.keys(plan.chain.upstreams)).toEqual(['openrouter:']);
+  });
+
+  it('keeps Hermes sized for a shared model that is away, so falling back restarts nothing', async () => {
+    const before = await planInferenceChain(first, [{ slot: 'openrouter' }]);
+    expect(before).toMatchObject({ kind: 'routed', slowestUrl: 'http://circle-peer' });
+    const away: Array<() => void> = [
+      () => circles.offers.clear(),
+      () => circles.trusted.clear(),
+      () => circles.offline.add(PEER.providerId),
+    ];
+    for (const leave of away) {
+      circles.offers = new Map([[`${PEER.circleId}/${PEER.providerId}`, { 'qwen3-8b': {} }]]);
+      circles.trusted = new Set([PEER.providerId]);
+      circles.offline = new Set();
+      leave();
+      const plan = await planInferenceChain(first, [{ slot: 'openrouter' }]);
+      expect(plan).toMatchObject({ kind: 'routed', slowestUrl: 'http://circle-peer' });
+      expect(plan.kind === 'routed' && Object.keys(plan.chain.upstreams)).toEqual(['openrouter:']);
+    }
   });
 
   it('has no offline stop while a provider can answer instead, and skips the offline one', async () => {
@@ -278,6 +306,29 @@ describe('the app stack for Inference', () => {
   });
 });
 
+describe('an app first entry that names a model of its account', () => {
+  beforeEach(() => {
+    appDefaultSlot = 'openrouter';
+    appDefaultModel = 'qwen/qwen3-8b';
+  });
+
+  it('keys the first entry by that model', async () => {
+    appFallbacks = [{ slot: 'openrouter' }];
+    const stack = await describeAppStack();
+    expect(stack.entries.map((state) => state.key)).toEqual(['openrouter:qwen/qwen3-8b', 'openrouter:']);
+  });
+
+  it('routes to that model, even one no listing knows', async () => {
+    appDefaultModel = 'gone/model-x';
+    appFallbacks = [shared()];
+    const plan = await planAppInferenceChain();
+    expect(plan.kind).toBe('routed');
+    if (plan.kind !== 'routed') return;
+    expect(plan.chain.modelId).toBe('gone/model-x');
+    expect(plan.chain.upstreams['openrouter:gone/model-x']?.modelId).toBe('gone/model-x');
+  });
+});
+
 describe('a confidential pool in the chain', () => {
   const pool: InferenceChainEntry = { slot: 'confidential', modelId: 'qwen' };
   /** What the confidential service says now, and the floors it was asked about. */
@@ -383,8 +434,8 @@ describe('a confidential pool in the chain', () => {
       floor: 'A',
       lowestPrecision: 'fp8',
       providers: [
-        { providerId: 'prem', name: 'Prem', level: 'B', precision: null, reason: 'below-level' },
-        { providerId: 'near', name: 'NEAR AI Cloud', level: 'B', precision: 'fp8', reason: 'below-level' },
+        { providerId: 'prem', name: 'Prem', level: 'B', precision: null, reason: 'below-level', levelCapReason: null },
+        { providerId: 'near', name: 'NEAR AI Cloud', level: 'B', precision: 'fp8', reason: 'below-level', levelCapReason: null },
       ],
     };
     const privateStop = vi.fn(async (): Promise<PoolStop | null> => stop);
@@ -416,6 +467,24 @@ describe('a confidential pool in the chain', () => {
     expect(await sharedModelCantServe(pool)).toBe('No added provider serves qwen now.');
   });
 
+  it('names the model, and the providers a failed tool test holds back, when a pool can’t serve', async () => {
+    pools.status = { serves: false, servesPrivate: false, contextLength: null };
+    const poolBlocker = vi.fn(async () => ({ modelName: 'Qwen 3.8 27B', toolsFailed: [] as string[] }));
+    setInferenceChainConfidential({
+      poolSettings: () => ({ ...DEFAULT_POOL_SETTINGS, privateFloor: 'A' }),
+      poolStatus: async () => pools.status,
+      poolBlocker,
+    });
+    expect(await sharedModelCantServe(pool)).toBe('No added provider serves Qwen 3.8 27B now.');
+    poolBlocker.mockResolvedValue({ modelName: 'Qwen 3.8 27B', toolsFailed: ['Privatemode'] });
+    expect(await sharedModelCantServe(pool)).toBe(
+      'No added provider serves Qwen 3.8 27B now. Privatemode failed its tool test, so it can’t run agent chats. Test it again on Connections.'
+    );
+    // A blocker that fails still leaves the model's id in the sentence.
+    poolBlocker.mockRejectedValue(new Error('down'));
+    expect(await sharedModelCantServe(pool)).toBe('No added provider serves qwen now.');
+  });
+
   it('plans the app chain from a pool first', async () => {
     appShared = pool;
     const plan = await planAppInferenceChain();
@@ -424,8 +493,8 @@ describe('a confidential pool in the chain', () => {
 });
 
 describe('a slow stack description', () => {
-  it('logs each context lookup’s slot and time, and nothing for a quick one', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
+  it('looks contexts up together, logs each one’s slot and time, and logs nothing for a quick one', async () => {
+    vi.useFakeTimers();
     try {
       await describeAppStack();
       expect(diag.mock.calls.some(([event]) => event === 'chain.describe-slow')).toBe(false);
@@ -433,10 +502,12 @@ describe('a slow stack description', () => {
       appFallbacks = [{ slot: 'openrouter' }];
       connections.local = { endpointUrl: 'http://192.168.1.20:1234/v1', modelId: 'qwen3-8b' };
       lookup.delayMs = 5_000;
-      await describeAppStack();
+      const described = describeAppStack();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await described;
       const slow = diag.mock.calls.find(([event]) => event === 'chain.describe-slow');
       expect(slow?.[1]).toEqual({
-        ms: 10_000,
+        ms: 5_000,
         entries: 2,
         lookups: [
           { slot: 'local', ms: 5_000, found: true },
@@ -447,5 +518,30 @@ describe('a slow stack description', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('reads the slots’ connections together', async () => {
+    vi.useFakeTimers();
+    try {
+      appFallbacks = [{ slot: 'openrouter' }];
+      lookup.slotDelayMs = 2_000;
+      const described = describeAppStack();
+      await vi.advanceTimersByTimeAsync(2_000);
+      await described;
+      expect(diag).toHaveBeenCalledWith('chain.describe-slow', expect.objectContaining({ ms: 2_000 }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads each slot once and looks each slot and model up once', async () => {
+    connections.local = { endpointUrl: 'http://localhost:1234/v1', modelId: 'qwen3-8b' };
+    await planInferenceChain({ slot: 'local', modelId: 'qwen3-8b' }, [
+      { slot: 'openrouter' },
+      { slot: 'local' },
+      { slot: 'openrouter', modelId: 'other/model' },
+    ]);
+    expect(slotReads).toEqual(['local', 'openrouter']);
+    expect(lookup.models).toEqual(['qwen3-8b', 'anthropic/claude', 'other/model']);
   });
 });

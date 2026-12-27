@@ -32,7 +32,7 @@ describe('removalStepIds', () => {
   });
 
   it('stops and deletes data for the script add-ons, images or not', () => {
-    for (const id of ['email', 'vikunja', 'n8n', 'lightrag'] as const) {
+    for (const id of ['email', 'vikunja', 'n8n', 'lightrag', 'email-alias'] as const) {
       expect(removalStepIds(id, { installed: true, deleteImages: true })).toEqual(['stop', 'delete-data']);
     }
   });

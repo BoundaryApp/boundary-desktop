@@ -23,6 +23,7 @@ const NAMES = [
   'ShareToCircleSheet',
   'YourUsage',
   'circleChannel',
+  'circleDraftCount',
   'circleRowUnread',
   'directPeer',
   'directSlot',
@@ -33,6 +34,7 @@ const NAMES = [
   'personEntries',
   'personName',
   'rememberChannel',
+  'rereadCirclesOpen',
   'useCallCheck',
   'useCircleCall',
   'useCircleChannels',
@@ -43,8 +45,8 @@ const NAMES = [
   'useCirclesState',
   'useCirclesUnread',
   'useDirectChat',
-  'useDirectConversations',
   'useDirectUnread',
+  'useOpenSlot',
   'useSharingAttention',
 ];
 

@@ -1,20 +1,22 @@
-import type {
-  VaultActionResult,
-  VaultAddLoginPayload,
-  VaultIdentifierType,
-  VaultListResult,
-  VaultLockPayload,
-  VaultLogin,
-  VaultRemovePayload,
-  VaultReplacePasswordPayload,
-  VaultSourcesResult,
-  VaultSourceStatus,
-  VaultUnlockPayload,
+import {
+  type VaultActionResult,
+  type VaultAddLoginPayload,
+  type VaultIdentifierType,
+  type VaultListResult,
+  type VaultLockPayload,
+  type VaultLogin,
+  type VaultRemovePayload,
+  type VaultReplacePasswordPayload,
+  type VaultSourcesResult,
+  type VaultSourceStatus,
+  type VaultUnlockPayload,
+  VAULT_IDENTIFIER_TYPES,
 } from '../../../../shared/types/hermesVault';
-import { VAULT_IDENTIFIER_TYPES } from '../../../../shared/types/hermesVault';
 import { resolveProfileForAgent } from './hermesAgents';
 import { getHermesGatewaySession, type HermesVaultMethod } from './hermesGatewaySession';
 import { gatewayErrorText } from './gatewayErrorText';
+import { isOneOf } from '../../../../shared/utils/isOneOf';
+import { filledText } from '../../../../shared/utils/coerce';
 
 /**
  * Passwords & Logins over the Hermes vault RPCs. Each agent's vault lives in its own
@@ -81,14 +83,10 @@ export function normalizeLoginOrigin(value: unknown): string {
 }
 
 function identifierType(value: unknown): VaultIdentifierType {
-  if ((VAULT_IDENTIFIER_TYPES as readonly unknown[]).includes(value)) {
-    return value as VaultIdentifierType;
+  if (isOneOf(VAULT_IDENTIFIER_TYPES, value)) {
+    return value;
   }
   throw new VaultInputError('Choose email, username or phone');
-}
-
-function str(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() ? value : null;
 }
 
 /** Logins only; payment and address items aren't managed on this screen yet. */
@@ -98,20 +96,18 @@ function toVaultLogins(raw: unknown): VaultLogin[] {
   const out: VaultLogin[] = [];
   for (const item of items as Array<Record<string, unknown>>) {
     if (!item || item.kind !== 'login') continue;
-    const id = str(item.id);
-    const origin = str(item.origin);
+    const id = filledText(item.id);
+    const origin = filledText(item.origin);
     if (!id || !origin) continue;
     const idType = item.identifier_type;
     out.push({
       id,
-      label: str(item.label) ?? origin,
+      label: filledText(item.label) ?? origin,
       origin,
-      identifier: str(item.identifier) ?? '',
-      identifierType: (VAULT_IDENTIFIER_TYPES as readonly unknown[]).includes(idType)
-        ? (idType as VaultIdentifierType)
-        : null,
-      createdAt: str(item.created_at),
-      backend: str(item.backend) ?? 'local',
+      identifier: filledText(item.identifier) ?? '',
+      identifierType: isOneOf(VAULT_IDENTIFIER_TYPES, idType) ? idType : null,
+      createdAt: filledText(item.created_at),
+      backend: filledText(item.backend) ?? 'local',
     });
   }
   return out;
@@ -121,10 +117,10 @@ function toVaultSources(raw: unknown): VaultSourceStatus[] {
   const sources = (raw as { sources?: unknown } | null)?.sources;
   if (!Array.isArray(sources)) return [];
   return (sources as Array<Record<string, unknown>>)
-    .filter((s) => s && str(s.name))
+    .filter((s) => s && filledText(s.name))
     .map((s) => ({
       name: String(s.name),
-      displayName: str(s.display_name) ?? String(s.name),
+      displayName: filledText(s.display_name) ?? String(s.name),
       enabled: Boolean(s.enabled),
       needsUnlock: Boolean(s.needs_unlock),
       unlocked: Boolean(s.unlocked),
@@ -173,7 +169,7 @@ async function addLogin(
       password: login.password,
     },
   })) as { id?: unknown } | null;
-  const id = str(result?.id);
+  const id = filledText(result?.id);
   if (!id) throw new Error('Hermes didn’t return the saved login');
   return id;
 }

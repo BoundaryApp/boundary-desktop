@@ -21,6 +21,7 @@ import { createSerialQueue } from '../../../shared/utils/serialQueue';
 import { persistDebugLog } from '../../persistDebugLog';
 import type { StackCommands, StackFiles } from '../stackHost/types';
 import { errorName } from '../../../shared/utils/errorText';
+import { isRecord, recordOf } from '../../../shared/utils/isRecord';
 
 export const CRON_FENCE_SCRIPT = 'scripts/cron-fence.sh';
 
@@ -63,17 +64,15 @@ export function addsMcpServer(current: Record<string, unknown> | null, keys: rea
   if (names.length === 0) return false;
   if (current === null) return true;
   const servers = current.mcp_servers;
-  const existing = servers && typeof servers === 'object' && !Array.isArray(servers) ? (servers as Record<string, unknown>) : {};
+  const existing = recordOf(servers);
   return names.some((name) => existing[name] === undefined);
 }
 
 function cronFenceOf(current: Record<string, unknown> | null, name: string): unknown {
   const servers = current?.mcp_servers;
-  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return undefined;
-  const entry = (servers as Record<string, unknown>)[name];
-  return entry && typeof entry === 'object' && !Array.isArray(entry)
-    ? (entry as Record<string, unknown>).cron_fence
-    : undefined;
+  if (!isRecord(servers)) return undefined;
+  const entry = servers[name];
+  return isRecord(entry) ? entry.cron_fence : undefined;
 }
 
 /**

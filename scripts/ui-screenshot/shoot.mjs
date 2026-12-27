@@ -18,11 +18,12 @@
  * boundary-dark-local.png). Don't publish those.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serveHarness } from '../lib/serveHarness.mjs';
+import { LAST_LINE, NOW, VIEWPORT } from '../lib/harnessConstants.mjs';
+import { runHarness } from '../lib/harnessRun.mjs';
 
 const PUBLIC_REPOSITORY = 'BoundaryApp/boundary-desktop';
 /** True only in a GitHub Actions run in the public repository. */
@@ -33,20 +34,10 @@ const args = process.argv.slice(2);
 const withDemo = !args.includes('--no-demo');
 const folder = args.find((arg) => !arg.startsWith('--'));
 const root = path.dirname(fileURLToPath(import.meta.url));
-const outDir = folder ? path.resolve(folder) : mkdtempSync(path.join(tmpdir(), 'ui-screenshot-'));
-mkdirSync(outDir, { recursive: true });
-const siteDir = mkdtempSync(path.join(tmpdir(), 'ui-screenshot-site-'));
 if (!publishing) {
   console.log(`Not the Screenshot workflow in ${PUBLIC_REPOSITORY}: file names end in ${SUFFIX} and are not for publishing.`);
 }
 
-/** A common laptop window. */
-const VIEWPORT = { width: 1440, height: 900 };
-/** Must match NOW in harness.tsx. */
-const NOW = new Date('2026-11-09T10:30:00Z');
-/** The last line of the made-up conversation: once it shows, the reply is all there. */
-const LAST_LINE = 'Want me to post it in #volunteers?';
-const THEMES = ['dark', 'light'];
 
 const FPS = 30;
 /** Characters typed per frame: 60 a second, quick enough that the typing doesn't drag. */
@@ -58,21 +49,9 @@ const HOLD_END = 90;
 /** A demo still going after this many frames has lost its reply. */
 const MAX_FRAMES = 30 * FPS;
 
-const { url, browser, close } = await serveHarness({
-  root,
-  outDir: siteDir,
-  // Unminified, so a page error names the function that threw.
-  build: { minify: false, chunkSizeWarningLimit: 100_000 },
-});
-
-let failed = false;
-
-async function openPage(theme, deviceScaleFactor) {
-  const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor, colorScheme: theme, reducedMotion: 'reduce', locale: 'en-US', timezoneId: 'UTC' });
-  page.on('pageerror', (error) => {
-    console.log(`${theme}: page error: ${error.stack ?? error.message}`);
-    failed = true;
-  });
+/** A new page that also prints the page's console errors. */
+async function openPage({ newPage, theme }, deviceScaleFactor) {
+  const page = await newPage({ deviceScaleFactor, colorScheme: theme });
   page.on('console', (message) => {
     if (message.type() === 'error') console.log(`${theme}: console error: ${message.text()}`);
   });
@@ -80,19 +59,20 @@ async function openPage(theme, deviceScaleFactor) {
 }
 
 /** Saves what did render, to see what's missing, and rethrows. */
-async function keepFailed(page, name, error) {
+async function keepFailed(outDir, page, name, error) {
   await page.screenshot({ path: path.join(outDir, `${name}${SUFFIX}-failed.png`) });
   throw error;
 }
 
-async function screenshot(theme) {
-  const page = await openPage(theme, 2);
+async function screenshot(run) {
+  const { url, theme, outDir } = run;
+  const page = await openPage(run, 2);
   await page.clock.setFixedTime(NOW);
   await page.goto(`${url}?theme=${theme}`);
   try {
     await page.getByText(LAST_LINE).waitFor({ timeout: 20_000 });
   } catch (error) {
-    await keepFailed(page, `boundary-${theme}`, error);
+    await keepFailed(outDir, page, `boundary-${theme}`, error);
   }
   await page.evaluate(() => document.fonts.ready);
   // Let the paced reveal and any entry transitions finish.
@@ -108,18 +88,19 @@ async function screenshot(theme) {
  * The page's timers run only when the script moves the clock, so each frame is the page
  * exactly 1/FPS s after the last, however long the machine takes to draw it.
  */
-async function demo(theme) {
+async function demo(run) {
+  const { url, theme, outDir } = run;
   // 1920 px wide frames, so the video needs no scaling.
-  const page = await openPage(theme, 1920 / VIEWPORT.width);
+  const page = await openPage(run, 1920 / VIEWPORT.width);
   await page.clock.install({ time: NOW });
   // An installed clock still ticks in real time; paused, it moves only on runFor.
-  await page.clock.pauseAt(new Date(NOW.getTime() + 1));
+  await page.clock.pauseAt(NOW + 1);
   await page.goto(`${url}?theme=${theme}&scene=demo`);
   // The placeholder carries the built-in agent's name, which harness.tsx takes from the app.
   const composer = page.getByPlaceholder(/^Ask .+ anything$/);
   // Loading waits on the page's timers too.
   for (let waited = 0; !(await composer.isVisible()); waited += 100) {
-    if (waited > 20_000) await keepFailed(page, `boundary-demo-${theme}`, new Error('The composer never showed.'));
+    if (waited > 20_000) await keepFailed(outDir, page, `boundary-demo-${theme}`, new Error('The composer never showed.'));
     await page.clock.runFor(100);
   }
   await page.evaluate(() => document.fonts.ready);
@@ -148,7 +129,7 @@ async function demo(theme) {
   await capture(HOLD_SENT);
   await page.keyboard.press('Enter');
   while (!(await page.getByText(LAST_LINE).isVisible())) {
-    if (frame > MAX_FRAMES) await keepFailed(page, `boundary-demo-${theme}`, new Error('The reply never finished.'));
+    if (frame > MAX_FRAMES) await keepFailed(outDir, page, `boundary-demo-${theme}`, new Error('The reply never finished.'));
     await capture();
   }
   await capture(HOLD_END);
@@ -167,11 +148,17 @@ async function demo(theme) {
   console.log(`${theme}: ${gif}`);
 }
 
-try {
-  for (const theme of THEMES) await screenshot(theme);
-  if (withDemo) for (const theme of THEMES) await demo(theme);
-} finally {
-  await close();
-  rmSync(siteDir, { recursive: true, force: true });
-}
-process.exitCode = failed ? 1 : 0;
+await runHarness(
+  {
+    root,
+    name: 'ui-screenshot',
+    out: folder,
+    pageOptions: { viewport: VIEWPORT, reducedMotion: 'reduce', locale: 'en-US', timezoneId: 'UTC' },
+    // Unminified, so a page error names the function that threw.
+    serve: { build: { minify: false, chunkSizeWarningLimit: 100_000 } },
+  },
+  async (run) => {
+    await screenshot(run);
+    if (withDemo) await demo(run);
+  }
+);

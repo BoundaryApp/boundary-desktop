@@ -44,7 +44,7 @@ describe.skipIf(!hasScript)(
 
     it('accepts every key Boundary sends through it', async () => {
       const env = envAt();
-      const keys = ['LLM_BINDING', 'LLM_BINDING_API_KEY', 'N8N_IMAGE', 'HERMES_AGENT_IMAGE_TAG', 'HERMES_TERMINAL_BACKEND', 'CODING_ROOTS_APP_MANAGED', 'CONTEXT_EXTRA_ROOTS'];
+      const keys = ['LLM_BINDING', 'LLM_BINDING_API_KEY', 'N8N_IMAGE', 'HERMES_AGENT_IMAGE_TAG', 'HERMES_TERMINAL_BACKEND', 'HERMES_EXTRA_WRITE_ROOTS', 'CODING_ROOTS_APP_MANAGED', 'CONTEXT_EXTRA_ROOTS'];
       for (const key of keys) expect(isClientWritableEnvKey(key)).toBe(true);
       await env.set(Object.fromEntries(keys.map((key) => [key, 'v'])));
       const text = fs.readFileSync(path.join(tmp, '.env'), 'utf8');

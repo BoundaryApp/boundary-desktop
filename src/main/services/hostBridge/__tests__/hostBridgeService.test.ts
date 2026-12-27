@@ -1,12 +1,13 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoredCalendarAccount } from '../../assistant/calendar/calendarStore';
+import { stubPlatform } from '../../__tests__/stubPlatform';
 
 /** A fake utilityProcess child that answers `start` with `ready` and exits on `stop`. */
 class FakeChild extends EventEmitter {
   postMessage = vi.fn((message: { type: string }) => {
-    if (message.type === 'start') setImmediate(() => this.emit('message', { type: 'ready', mcpPort: 1, browserPort: nextBrowserPort }));
+    if (message.type === 'start') setImmediate(() => this.emit('message', { type: 'ready', mcpPort: nextMcpPort, browserPort: nextBrowserPort }));
     if (message.type === 'stop') setImmediate(() => this.emit('exit', 0));
   });
   kill = vi.fn(() => this.emit('exit', 0));
@@ -15,6 +16,8 @@ class FakeChild extends EventEmitter {
 let lastChild: FakeChild | null = null;
 /** The browser port the next fake bridge reports. */
 let nextBrowserPort = 2;
+/** The MCP port the next fake bridge reports. */
+let nextMcpPort = 1;
 const fork = vi.fn(() => (lastChild = new FakeChild()));
 const sent: Array<[string, unknown]> = [];
 
@@ -117,6 +120,12 @@ const waitFor = async (pred: () => boolean) => {
   if (!pred()) throw new Error(`Still waiting after 100 turns of the event loop for ${pred.toString()}`);
 };
 
+// The first import transforms the service's whole module graph, which on a busy machine takes longer
+// than a test may. Later imports reuse the transforms and only evaluate the modules again.
+beforeAll(async () => {
+  await loadService();
+}, 60_000);
+
 beforeEach(() => {
   vi.resetModules();
   fork.mockClear();
@@ -130,6 +139,7 @@ beforeEach(() => {
   debugLog.mockClear();
   helperRequest.mockClear();
   nextBrowserPort = 2;
+  nextMcpPort = 1;
   credentialFolder = null;
 });
 
@@ -453,6 +463,7 @@ describe('calendar route', () => {
   });
 
   it('answers calendar listings and calls from the Mac account as it is now', async () => {
+    stubPlatform('darwin');
     const service = await loadService();
     await service.ensureHostBridgeStarted();
     calendarAccounts = [macAccount({ hermes: 'read' })];
@@ -478,7 +489,18 @@ describe('calendar route', () => {
     await service.stopHostBridge();
   });
 
+  it('lists no calendar tools off macOS, whatever account is stored', async () => {
+    stubPlatform('win32');
+    const service = await loadService();
+    await service.ensureHostBridgeStarted();
+    calendarAccounts = [macAccount({ hermes: 'read' })];
+    lastChild?.emit('message', { type: 'calendar-tool-list', id: 1, agent: 'hermes' });
+    expect(postedOf('calendar-tool-list-result')).toEqual([{ type: 'calendar-tool-list-result', id: 1, tools: [] }]);
+    await service.stopHostBridge();
+  });
+
   it('answers an empty tool list at once when the account can’t be read', async () => {
+    stubPlatform('darwin');
     const service = await loadService();
     await service.ensureHostBridgeStarted();
     calendarStoreFails = true;
@@ -639,5 +661,66 @@ describe('credential client files (ADR 0065)', () => {
     expect(logged).not.toContain(token);
     expect(logged).not.toContain(url);
     expect(logged).not.toContain(secrets);
+  });
+});
+
+describe('integration keys (ADR 0082)', () => {
+  const postedOf = (type: string) =>
+    lastChild?.postMessage.mock.calls.map(([message]) => message as { type: string }).filter((m) => m.type === type) ?? [];
+  const binding = { name: 'A_KEY', host: 'api.example.com', placement: { kind: 'bearer' as const }, placeholder: 'bdk_a', key: 'k' };
+
+  it('sends bindings to a running bridge and to the next one it starts', async () => {
+    const service = await loadService();
+    service.setIntegrationKeyBindings([binding]);
+    await service.ensureHostBridgeStarted();
+    expect(postedOf('integration-keys')).toContainEqual({ type: 'integration-keys', bindings: [binding] });
+    service.setIntegrationKeyBindings([]);
+    expect(postedOf('integration-keys').at(-1)).toEqual({ type: 'integration-keys', bindings: [] });
+    await service.stopHostBridge();
+  });
+
+  it('writes keys-request lines to the audit log with metadata only', async () => {
+    const service = await loadService();
+    await service.ensureHostBridgeStarted();
+    const auditFile = `${appDir}/host-bridge/audit.jsonl`;
+    fs.rmSync(auditFile, { force: true });
+    lastChild?.emit('message', {
+      type: 'keys-request',
+      line: { name: 'A_KEY', host: 'api.example.com', method: 'GET', status: 200, bytesIn: 0, bytesOut: 12 },
+    });
+    lastChild?.emit('message', {
+      type: 'keys-request',
+      line: { name: 'A_KEY', host: '', method: 'GET', status: 401, bytesIn: 0, bytesOut: 0, refused: 'placeholder' },
+    });
+    const entries = fs.readFileSync(auditFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(entries).toEqual([
+      expect.objectContaining({ tool: 'integration_key', decision: 'allowed', args: { name: 'A_KEY', host: 'api.example.com', method: 'GET', bytesIn: 0, bytesOut: 12 }, outcome: '200' }),
+      expect.objectContaining({ tool: 'integration_key', decision: 'denied', args: { name: 'A_KEY', host: '', method: 'GET', bytesIn: 0, bytesOut: 0, refused: 'placeholder' }, outcome: '401' }),
+    ]);
+    await service.stopHostBridge();
+  });
+});
+
+describe('integration keys on bridge start (ADR 0082 §4)', () => {
+  const postedOf = (type: string) =>
+    lastChild?.postMessage.mock.calls.map(([message]) => message as { type: string }).filter((m) => m.type === type) ?? [];
+  const keysEnv = () => fs.readFileSync(`${appDir}/assistant-stack/integration-keys/keys.env`, 'utf8');
+
+  it('rewrites keys.env and pushes bindings on bridge ready', async () => {
+    const service = await loadService();
+    nextMcpPort = 4100;
+    await service.ensureHostBridgeStarted();
+    await waitFor(() => fs.existsSync(`${appDir}/assistant-stack/integration-keys/keys.env`) && keysEnv().includes(':4100/keys'));
+    await waitFor(() => postedOf('integration-keys').length >= 2);
+    await service.stopHostBridge();
+
+    // The next launch's bridge lands on another port.
+    vi.resetModules();
+    const next = await loadService();
+    nextMcpPort = 4200;
+    await next.ensureHostBridgeStarted();
+    await waitFor(() => keysEnv().includes('BOUNDARY_KEYS_URL=http://host.docker.internal:4200/keys'));
+    await waitFor(() => postedOf('integration-keys').length >= 2);
+    await next.stopHostBridge();
   });
 });

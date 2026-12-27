@@ -25,6 +25,10 @@ import type { StackFiles } from '../stackHost/types';
 import type { StackScripts } from './addonInstances';
 import { readStackFile, runScriptJson } from './addonScript';
 import { isRecord } from '../../../shared/utils/isRecord';
+import { APP_NAME } from '../../../shared/buildIdentity';
+import { persistDebugLog } from '../../persistDebugLog';
+import { redactSecrets } from '../secrets/redact';
+import { THIS_HOST } from '../../thisHost';
 
 /**
  * Why a call failed: the stack's error codes, `usage` for a refused call (exit 1), `no_stack`
@@ -35,6 +39,7 @@ export type CrmKeyFailure =
   | 'login_refused'
   | 'no_permission'
   | 'unreachable'
+  | 'certificate'
   | 'no_role'
   | 'ambiguous_workspace'
   | 'not_found'
@@ -44,16 +49,19 @@ export type CrmKeyFailure =
   | 'unexpected';
 
 const MESSAGES: Record<CrmKeyFailure, string> = {
-  local_off: 'Twenty isn’t running on this Mac. Turn it on and try again.',
+  local_off: `Twenty isn’t running on ${THIS_HOST}. Turn it on and try again.`,
   login_refused: 'Twenty refused the owner’s sign-in.',
   no_permission: 'That account can’t manage roles or API keys in this workspace.',
   unreachable: 'Twenty isn’t answering.',
+  certificate:
+    'The agent stack couldn’t verify the HTTPS certificate at Twenty’s address, so it didn’t sign in. Twenty may be answering normally.',
   no_role: 'Twenty is missing the roles setup makes and wouldn’t create them.',
-  ambiguous_workspace: 'That owner can enter more than one workspace on this server, so the stack can’t tell which one to use.',
+  ambiguous_workspace:
+    `That owner can enter more than one workspace on this server, so the agent stack can’t tell which one to use. Connect the workspace again so ${APP_NAME} can store which one it is, then try again.`,
   not_found: 'Twenty has no key with that id.',
   failed: 'Twenty refused the request.',
   usage: 'The agent stack refused the key command.',
-  no_stack: 'The agent stack isn’t on this Mac.',
+  no_stack: `The agent stack isn’t on ${THIS_HOST}.`,
   unexpected: 'The agent stack answered with something this version of the app can’t read.',
 };
 
@@ -68,10 +76,14 @@ const STACK_CODES = new Set<string>([
   'failed',
 ]);
 
-/** Stack v0.3.21's names for the codes above, and the refusals that mean a bad call. */
+/**
+ * Stack v0.3.21's names for the codes above, v0.3.25's `certificate_untrusted`, and the refusals
+ * that mean a bad call.
+ */
 const RENAMED: Readonly<Record<string, CrmKeyFailure>> = {
   no_access: 'no_permission',
   server_unreachable: 'unreachable',
+  certificate_untrusted: 'certificate',
   command_failed: 'failed',
   bad_input: 'usage',
   bad_slug: 'usage',
@@ -180,14 +192,49 @@ async function runKey(stack: StackScripts, target: KeyTarget, args: string[]): P
     timeoutMs: KEY_TIMEOUT_MS,
   });
   if (outcome.code === 0) return outcome.objects;
-  const error = outcome.objects.find((line) => typeof line.error === 'string')?.error;
+  const failure = failureOf(outcome.code, outcome.objects);
+  logKeyFailure(target, args[0], outcome.code, outcome.objects, failure, owner);
+  throw new CrmKeyError(failure);
+}
+
+function failureOf(code: number, lines: Record<string, unknown>[]): CrmKeyFailure {
+  const error = lines.find((l) => typeof l.error === 'string')?.error;
   if (typeof error === 'string') {
-    if (STACK_CODES.has(error)) throw new CrmKeyError(error as CrmKeyFailure);
+    if (STACK_CODES.has(error)) return error as CrmKeyFailure;
     const renamed = RENAMED[error];
-    if (renamed) throw new CrmKeyError(renamed);
+    if (renamed) return renamed;
   }
-  if (outcome.code === 1) throw new CrmKeyError('usage');
-  throw new CrmKeyError(outcome.code === 4 ? 'failed' : 'unexpected');
+  if (code === 1) return 'usage';
+  return code === 4 ? 'failed' : 'unexpected';
+}
+
+/** A JWT-shaped token: Twenty's API keys and access tokens. */
+const TOKEN_SHAPE = /eyJ[\w-]*(?:\.[\w-]*)*/g;
+
+/**
+ * Logs a failed key call with the stack's error code, step and message, which the sheet's fixed
+ * text leaves out. The message has the owner's login and any token removed; the log tail, which
+ * names the owner, isn't logged.
+ */
+function logKeyFailure(
+  target: KeyTarget,
+  action: string,
+  exit: number,
+  lines: Record<string, unknown>[],
+  reason: CrmKeyFailure,
+  owner: OwnerLogin | null
+): void {
+  const line = lines.find((l) => typeof l.error === 'string');
+  const text = typeof line?.message === 'string' ? line.message : '';
+  persistDebugLog('addons', 'crm key failed', {
+    action,
+    slug: target.slug ?? 'main',
+    exit,
+    error: typeof line?.error === 'string' ? line.error : null,
+    step: typeof line?.step === 'string' ? line.step : null,
+    reason,
+    message: redactSecrets(text, owner ? [owner.password, owner.email] : []).replace(TOKEN_SHAPE, '«token»').slice(0, 400),
+  });
 }
 
 /** The done line of a v0.3.21 create, or the `{"id","token"}` line an older tree printed. */

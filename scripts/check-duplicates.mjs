@@ -24,12 +24,12 @@ const allow = [
     reason: 'Project actions end by activating on the gateway and listing projects, varying in the connecting flag and when the id is written; two check the host folder the same way.',
   },
   {
-    files: ['src/renderer/product/chat/AllChatsPane.tsx', 'src/renderer/product/chat/ChatRail.tsx'],
-    reason: 'One list icon drawn at 20px with a 1.4 stroke and at 16px with a 1.5 stroke.',
-  },
-  {
     files: ['src/renderer/product/chat/EmptyProjectSheet.tsx', 'src/renderer/product/chat/NewProjectSheet.tsx'],
     reason: 'Both new-project sheets repeat the Create and Cancel actions and the name field.',
+  },
+  {
+    files: ['packages/circles/src/shared/utils.ts', 'src/shared/utils/isRecord.ts'],
+    reason: 'The Circles package imports nothing from the app (ADR 0071 point 11); a few-line helper is copied.',
   },
   {
     files: ['packages/circles/src/shared/utils.ts', 'src/shared/utils/localDay.ts'],

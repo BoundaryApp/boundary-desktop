@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { horizonLabel, horizonPlacement } from '../dmHorizon';
+import { horizonLabel, horizonPlacement, rowIdsKey } from '../dmHorizon';
 
-const rows = [10, 11, 12, 13].map((rowId) => ({ metadata: { custom: { rowId } } }));
+const rows = rowIdsKey([10, 11, 12, 13].map((rowId) => ({ metadata: { custom: { rowId } } })));
 const cut = (over: Partial<{ budget: number | null; tokens: number | null; firstRowId: number | null; summarised: boolean }>) => ({
   budget: 8000,
   tokens: 6000,
@@ -17,6 +17,7 @@ describe('horizonPlacement (chat types Phase 7b)', () => {
 
   it('draws nothing without a budget, a row id, or that row loaded', () => {
     expect(horizonPlacement(null, rows)).toBeNull();
+    expect(horizonPlacement(cut({ firstRowId: 10 }), rowIdsKey([]))).toBeNull();
     expect(horizonPlacement(cut({ budget: null }), rows)).toBeNull();
     expect(horizonPlacement(cut({ firstRowId: null }), rows)).toBeNull();
     expect(horizonPlacement(cut({ firstRowId: 99 }), rows)).toBeNull();
@@ -28,7 +29,7 @@ describe('horizonPlacement (chat types Phase 7b)', () => {
   });
 
   it('skips live messages that have no row id yet', () => {
-    const live = [{ metadata: { custom: {} } }, ...rows];
+    const live = rowIdsKey([{ metadata: { custom: {} } }, ...[10, 11, 12, 13].map((rowId) => ({ metadata: { custom: { rowId } } }))]);
     expect(horizonPlacement(cut({ firstRowId: 10 }), live)).toBeNull();
     expect(horizonPlacement(cut({ firstRowId: 11 }), live)?.index).toBe(2);
   });

@@ -3,7 +3,6 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import type { WritingVoiceView } from '../../../../shared/types/writingVoices';
-import type { ProjectSourcesRailProps } from '../ProjectSourcesRail';
 import { RightInspector } from '../RightInspector';
 import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 
@@ -45,30 +44,25 @@ const designer: AgentProfile = {
   createdAt: '2026-01-01T00:00:00.000Z',
 };
 
-const projectTab: Omit<ProjectSourcesRailProps, 'role'> = {
-  project: null,
-  inspect: null,
-  connecting: false,
-  rpcAvailable: true,
-  onChangeFolder: (): void => undefined,
-  onChooseFolder: (): void => undefined,
-  onRevealHub: (): void => undefined,
-  onRevealSource: (): void => undefined,
-  onRefreshIndex: (): void => undefined,
-  onAddFolder: (): void => undefined,
-  onRemoveSource: (): void => undefined,
-};
 
-function renderAgent(agent: AgentProfile, onEditSoul?: (agent: AgentProfile) => void) {
+function renderAgent(
+  agent: AgentProfile,
+  onEditSoul?: (agent: AgentProfile) => void,
+  extra: { scopes?: string[]; onMessage?: () => void; onRemove?: () => void; scopeName?: string } = {}
+) {
   return render(
     <RightInspector
-      centerMode="conversation"
-      kind="dm"
-      activeChannel={null}
-      activeAgent={agent}
+      whosHere={<p>Who is here</p>}
+      details={{
+        kind: 'agent',
+        agent,
+        scopes: extra.scopes ?? ['Home'],
+        onMessage: extra.onMessage ?? (() => undefined),
+        onRemove: extra.onRemove,
+        scopeName: extra.scopeName ?? 'Home',
+      }}
+      onBack={() => undefined}
       agents={[agent]}
-      threadId="t-dm"
-      projectTab={projectTab}
       onAddToChannel={() => undefined}
       onEditSoul={onEditSoul}
     />
@@ -80,30 +74,47 @@ describe('RightInspector', () => {
     vi.restoreAllMocks();
   });
 
-  it('gives a chat with the built-in agent Agent, What left and Project tabs, opening on Project (ADR 0078 §1)', () => {
+  it("shows Who's here with no tab strip, and details in its place with ‹ Who's here (ADR 0084 §4)", () => {
     getAgentSoul.mockResolvedValue({ success: true, excerpt: '', canOpen: false });
-    const builtin = { ...designer, slug: 'assistant', builtIn: true };
-    render(
+    const onBack = vi.fn();
+    const props = {
+      whosHere: <p>Who is here</p>,
+      onBack,
+      agents: [designer],
+      onAddToChannel: (): void => undefined,
+    };
+    const { rerender } = render(<RightInspector {...props} details={null} />);
+    expect(screen.getByRole('heading', { name: "Who's here" })).toBeTruthy();
+    expect(screen.getByText('Who is here')).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'Inspector' })).toBeNull();
+
+    rerender(
       <RightInspector
-        centerMode="conversation"
-        kind="hermes"
-        activeChannel={null}
-        activeAgent={builtin}
-        agents={[builtin]}
-        threadId="t-hermes"
-        projectTab={projectTab}
-        onAddToChannel={() => undefined}
+        {...props}
+        details={{ kind: 'agent', agent: designer, scopes: ['Home'], onMessage: () => undefined, scopeName: 'Home' }}
       />
     );
+    expect(screen.queryByText('Who is here')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: "‹ Who's here" }));
+    expect(onBack).toHaveBeenCalled();
+  });
 
-    const tabs = screen.getAllByRole('navigation', { name: 'Inspector' })[0];
-    expect(Array.from(tabs.querySelectorAll('.wb-insp-tab')).map((b) => b.textContent)).toEqual([
-      'Agent',
-      'What left',
-      'Project',
-    ]);
-    expect(screen.getByRole('button', { name: 'Project' }).className).toContain('is-on');
-    expect(screen.queryByRole('button', { name: 'Make channel' })).toBeNull();
+  it('agent details list the scopes the agent is in, with Message and Remove from this project', () => {
+    getAgentSoul.mockResolvedValue({ success: true, excerpt: '', canOpen: false });
+    const onMessage = vi.fn();
+    const onRemove = vi.fn();
+    renderAgent(designer, undefined, { scopes: ['Home', 'site'], onMessage, onRemove, scopeName: 'site' });
+    const scopes = screen.getByLabelText('UI/UX Designer is in');
+    expect(Array.from(scopes.children).map((c) => c.textContent)).toEqual(['Home', 'site']);
+    expect(screen.queryByText(/Private memory/)).toBeNull();
+    // Memory is shared across the agent's scopes (quiet start decision 20).
+    expect(screen.getByText(/memory is shared across these/).textContent).toBe(
+      'UI/UX Designer’s memory is shared across these, so something said in one can come up in another.'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Message' }));
+    expect(onMessage).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from site' }));
+    expect(onRemove).toHaveBeenCalled();
   });
 
   it('shows the role once, without a Soul excerpt that repeats it', async () => {
@@ -115,7 +126,6 @@ describe('RightInspector', () => {
 
     renderAgent(designer);
 
-    expect(screen.getByRole('button', { name: 'Agent' })).toBeTruthy();
     expect(screen.getAllByText('Own UX and visual design.')).toHaveLength(1);
     expect(screen.queryByText('Soul')).toBeNull();
     await waitFor(() => {

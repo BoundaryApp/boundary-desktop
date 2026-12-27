@@ -9,7 +9,7 @@ const SHOWN = 3;
 
 /**
  * A channel's members in its header (ADR 0069 §3): up to three marks and the count. Opens the
- * inspector's Room tab, where members are added and removed.
+ * channel details, where members are added and removed.
  */
 export const ChannelMembersButton: React.FC<{
   channel: Pick<ChannelRecord, 'memberSlugs'>;

@@ -25,12 +25,20 @@ import {
   movePendingChannelMessagesInEveryStore,
   renameLegacyBuiltin,
 } from '../migrations/hermesAgentsStores';
+import { runStartupMigrations } from '../migrations';
 import { type Migration, type MigrationRecord, runMigrations } from '../migrations/runner';
+import { compareVersions } from '../services/updates/updateFeed';
 
 vi.mock('../persistDebugLog', () => ({
   persistDebugLog: vi.fn(),
   serializeError: (error: unknown) => ({ message: String(error) }),
 }));
+
+// The real one, behind a mock so a test can see the app's own list.
+vi.mock('../migrations/runner', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../migrations/runner')>();
+  return { ...real, runMigrations: vi.fn(real.runMigrations) };
+});
 
 let tmp: string;
 const prevRoot = process.env.BOUNDARY_ASSISTANT_ROOT;
@@ -92,6 +100,74 @@ describe('runMigrations', () => {
     expect(record.ids).toEqual(['after']);
     expect(warn).toHaveBeenCalledWith('[migrations] broken failed', expect.any(Error));
     warn.mockRestore();
+  });
+});
+
+/** Where the code behind each of the app's migrations lives, under src/main. */
+const MIGRATION_CODE: Record<string, string> = {
+  'assistant-stack-complete-ports': 'services/assistant/AssistantStackStore.ts',
+  'api-server-listen-port': 'migrations/assistantStack.ts',
+  'hermes-agents-claim-pre-split-store': 'migrations/hermesAgentsStores.ts',
+  'hermes-agents-pending-channel-messages': 'migrations/hermesAgentsStores.ts',
+  'hermes-agents-rename-builtin': 'migrations/hermesAgentsStores.ts',
+  'hermes-agents-drop-builtin-standing-dm': 'migrations/hermesAgentsStores.ts',
+  'setup-history': 'services/setup/SetupProgressStore.ts',
+  'circles-drop-wiped-references': 'migrations/circleReferences.ts',
+  'host-bridge-rotate-browser-token-out-of-config': 'services/hostBridge/hostBridgeStore.ts',
+  'folder-projects-own-path': 'services/assistant/hermes/hermesFolderProjectMigration.ts',
+};
+
+/**
+ * The migrations to delete at `version`, each with the file its code is in. The `removeAfter`
+ * release still ships them, so an install that skipped the ones before it runs them there. They
+ * are due at the first version after it, prereleases included; `0.1.0-rc.1` comes before `0.1.0`.
+ */
+function dueForRemoval(migrations: readonly Migration[], version: string): string[] {
+  return migrations
+    .filter(({ id, removeAfter }) => {
+      const order = compareVersions(version, removeAfter);
+      if (order === null) throw new Error(`${id}: can’t compare ${version} with ${removeAfter}`);
+      return order > 0;
+    })
+    .map(({ id }) => `${id} (src/main/${MIGRATION_CODE[id]})`);
+}
+
+describe('removeAfter', () => {
+  function appMigrations(): readonly Migration[] {
+    let list: readonly Migration[] = [];
+    vi.mocked(runMigrations).mockImplementationOnce((migrations) => void (list = migrations));
+    runStartupMigrations();
+    return list;
+  }
+
+  it('has passed for none of the app’s migrations at the version in package.json', () => {
+    const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8')) as { version: string };
+    expect(
+      dueForRemoval(appMigrations(), version),
+      `${version} is past removeAfter: delete these from src/main/migrations/index.ts, with the code only they use`
+    ).toEqual([]);
+  });
+
+  it('has a code file on record for each of the app’s migrations', () => {
+    expect(Object.keys(MIGRATION_CODE).sort()).toEqual(appMigrations().map(({ id }) => id).sort());
+    for (const file of Object.values(MIGRATION_CODE)) expect(fs.existsSync(path.join('src/main', file)), file).toBe(true);
+  });
+
+  const old: Migration = { id: 'circles-drop-wiped-references', removeAfter: '0.1.0', run: () => undefined };
+  const later: Migration = { ...old, id: 'setup-history', removeAfter: '0.2.0' };
+
+  it.each(['0.0.9', '0.1.0-rc.1', '0.1.0-beta.12', '0.1.0'])('is not past at %s', (version) => {
+    expect(dueForRemoval([old, later], version)).toEqual([]);
+  });
+
+  it.each(['0.1.1-rc.1', '0.1.1', '0.2.0-beta.1'])('is past at %s, naming the migration and its file', (version) => {
+    expect(dueForRemoval([old, later], version)).toEqual([
+      'circles-drop-wiped-references (src/main/migrations/circleReferences.ts)',
+    ]);
+  });
+
+  it('refuses a version it can’t read', () => {
+    expect(() => dueForRemoval([old], 'next')).toThrow('can’t compare next with 0.1.0');
   });
 });
 

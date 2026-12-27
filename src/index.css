@@ -98,6 +98,12 @@
 }
 
 @layer base {
+  /* Popovers and menus render in place, so one opened from a title bar is drawn inside a window
+     drag area, where Electron sends clicks to moving the window unless the element is no-drag. */
+  [data-radix-popper-content-wrapper] {
+    -webkit-app-region: no-drag;
+  }
+
   *,
   ::before,
   ::after {

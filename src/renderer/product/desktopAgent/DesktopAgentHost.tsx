@@ -4,13 +4,16 @@ import { DESKTOP_BUTTON_WINDOW, DESKTOP_PANEL_WINDOW } from '../../../shared/typ
 import { OwnerDocumentProvider } from '../../components/ui/ownerDocument';
 import { adoptStyles, openChildWindow } from './childDocument';
 import { useAppCommand, useShortcutKeys } from '../useAppShortcuts';
-import { setDesktopPanelOpen, toggleDesktopPanel, useDesktopPanelOpen } from './desktopPanel';
+import { noteDesktopAgentDocument, setDesktopPanelOpen, toggleDesktopPanel, useDesktopPanelOpen } from './desktopPanel';
+
+const WINDOW_NAMES = { button: DESKTOP_BUTTON_WINDOW, panel: DESKTOP_PANEL_WINDOW } as const;
 
 /**
- * Opens `name` while `wanted`, takes the page's styles into it, and closes it when no longer
+ * Opens `which` window while `wanted`, takes the page's styles into it, and closes it when no longer
  * wanted or on unmount. `onGone` hears the window go by itself (closed by the OS or main).
  */
-function useChildWindow(name: string, wanted: boolean, onGone: () => void): Document | null {
+function useChildWindow(which: keyof typeof WINDOW_NAMES, wanted: boolean, onGone: () => void): Document | null {
+  const name = WINDOW_NAMES[which];
   const [doc, setDoc] = useState<Document | null>(null);
   // Read when the window goes, so a new callback each render doesn't reopen the window.
   const onGoneRef = useRef(onGone);
@@ -24,9 +27,11 @@ function useChildWindow(name: string, wanted: boolean, onGone: () => void): Docu
     const target = child.document;
     target.title = name;
     const stopStyles = adoptStyles(target);
+    const forget = noteDesktopAgentDocument(which, target);
     let closing = false;
     const gone = (): void => {
       if (closing) return;
+      forget();
       setDoc(null);
       onGoneRef.current();
       setRound((was) => was + 1);
@@ -37,10 +42,11 @@ function useChildWindow(name: string, wanted: boolean, onGone: () => void): Docu
       closing = true;
       child.removeEventListener('pagehide', gone);
       stopStyles();
+      forget();
       setDoc(null);
       child.close();
     };
-  }, [name, wanted, round]);
+  }, [which, name, wanted, round]);
   return doc;
 }
 
@@ -62,8 +68,8 @@ function PanelKeys(): null {
  */
 export const DesktopAgentHost: React.FC<{ button: React.ReactNode; panel: React.ReactNode }> = ({ button, panel }) => {
   const panelOpen = useDesktopPanelOpen();
-  const buttonDoc = useChildWindow(DESKTOP_BUTTON_WINDOW, true, noop);
-  const panelDoc = useChildWindow(DESKTOP_PANEL_WINDOW, panelOpen, closePanel);
+  const buttonDoc = useChildWindow('button', true, noop);
+  const panelDoc = useChildWindow('panel', panelOpen, closePanel);
 
   // Turning the switch off unmounts this; the panel starts closed when it comes back.
   useEffect(() => closePanel, []);

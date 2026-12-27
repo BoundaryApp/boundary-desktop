@@ -1,0 +1,33 @@
+{
+  "slides": [
+    {
+      "title": "A quieter chat screen",
+      "body": "The chat list is now a left panel you can hide. Hidden, it shows over the chat when you hover the chat's left edge, click the sidebar button or press ⌘\\ (View → Toggle Sidebar), and its pin keeps it open beside the chat. A new install starts with it hidden; yours stays open until you hide it. The panel's top row names where you are: Home for chats with no project, or the project's name. Click it to switch, and each place reopens the conversation you last had open there. ⌘K (Go → Search and Go To…) opens one search over chat, channel and file names and agents, and leads to All chats, Mentions and Tasks.",
+      "image": "left-panel"
+    },
+    {
+      "title": "Projects on the left, people on the right",
+      "body": "In a project, the left panel holds its Chats, its Files and its Folders, with the project's models at the bottom, so the Project tab is gone. ⌘P still finds a file by name. The right panel opens on Who's here: every agent, then the place's channels, with side chats under the channel or agent they came from. A question for you, a task that needs you or an unread reply that mentions you puts a dot on its row. What left this chat moved from the inspector to a ring in the chat's top bar, which reads Nothing left until something crosses the boundary.",
+      "image": "whos-here"
+    },
+    {
+      "title": "Agents join projects one at a time",
+      "body": "A project now has members. The main agent is in every project, and a new project starts with only the main agent. Agents you already had stay in the projects you already had. In a project, Who's here has Add an agent…, which says what each agent would be able to reach: the project's folders with their access, and its channels. Remove takes an agent out of that project only. An agent outside a project isn't offered in its channels' @ menu and isn't woken there. At Home, each agent lists the projects it's in.",
+      "image": "add-agent"
+    },
+    {
+      "title": "Inference by model",
+      "body": "Inference has Stack, Models and Connections tabs, and Sharing when you're in a Circle. Stack rows lead with the model's name, with a pill naming its route, such as On this Mac, a Circle member or OpenRouter, and an estimated cost of a turn. Models lists every model your connected accounts offer, once, with each route's cost, so one account can put several models in a stack. It selects the route that keeps your words closest to you. A stack row's panel offers the same model through other routes under Also available. When Send via OpenRouter or Send with a local model can't use the model you chose, nothing is sent and the prompt says why.",
+      "image": "inference-models"
+    },
+    {
+      "title": "API keys, logins and email aliases",
+      "body": "When a skill asks for an API key, the Secret needed card asks which site the key is used for. The agent gets a stand-in, and Boundary adds the key only to requests to that site, so integrations that use a key stop while Boundary is closed. Settings → Computer access lists your Integration keys, where you can remove one. When an agent creates a login for a site, the card you approve has Also save to Bitwarden if you have a Bitwarden account connected. Add-ons has Email aliases, which connects a SimpleLogin or addy.io account with an API key. Ask the Assistant to sign you up for a site with an email alias, and it makes the alias without asking you first."
+    },
+    {
+      "title": "Agent stack 0.3.25 and smaller changes",
+      "body": "This update moves the agent stack from 0.3.21 to 0.3.25 and runs its upgrade steps, so the first start takes longer; any step that needs you is listed under Needs you in Settings → Updates. A Bitwarden account you unlock by hand is locked again afterwards. Coding runs on OpenCode 2, and Boundary backs up its data before the move. LightRAG's web page signs in with an account now, and its card on Services has Copy password. In a project made from a folder, the agent's file tools can write there. Getting or removing an add-on, installing the stack on another computer and creating a project from a folder carry on at the next launch if Boundary quits partway. Agents can no longer upload files from your computer through Boundary's browser. If you leave a Circle and rejoin, your models aren't shared with it until you turn sharing on again."
+    }
+  ],
+  "guides": []
+}

@@ -4,6 +4,7 @@ import { isLocalAssistantStackMode } from '../assistant/localStackMode';
 import { EMAIL_ENTRY } from './addonCatalog';
 import { checkAddonFit } from './addonFitCheck';
 import { runExclusive } from './addonLock';
+import { getAddonRuns } from './addonRuns';
 import { createEmailService, type EmailService } from './emailAddon';
 import type { EmailInstallerDeps } from './emailInstaller';
 import { runOnStack, runPlainOnStack, stackPaths } from './stackScripts';
@@ -51,6 +52,7 @@ export function createDefaultEmailInstallerDeps(): EmailInstallerDeps {
     checkFit: async () => (await checkAddonFit(EMAIL_ENTRY)).fit,
     isLocalStack: isLocalAssistantStackMode,
     exclusive: runExclusive,
+    runs: getAddonRuns(),
     log,
   };
 }

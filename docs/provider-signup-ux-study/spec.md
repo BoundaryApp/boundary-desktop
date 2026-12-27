@@ -200,9 +200,11 @@ The Inference screen's Model sources gets the catalog's providers with **Have th
 up** and, for people who have a key already, **Paste a key**, which uses the same slot path.
 **Have the agent sign me up** first shows a sheet naming the provider, what the agent will do
 (create an account, create a key), the known stops, and whether the email add-on can help. The
-run starts from **Start**. The provider's card shows the run's state: running, stopped at a
-step (with the reason and what the person should do), connected. Entries with no passing run
-show as untried; they still offer both actions.
+run starts from **Start**. One sign-up runs at a time: starting another gives up the open one,
+and the sheet says so. The provider's card shows the run's state: running, stopped at a step
+(with the reason and what the person should do), connected, or a request that Boundary closed
+before sending, with **Send it**. Entries with no passing run show as untried; they still offer
+both actions.
 
 ## Decided
 

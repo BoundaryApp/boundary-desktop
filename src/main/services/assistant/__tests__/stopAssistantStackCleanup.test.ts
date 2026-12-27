@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   __test,
   announceAssistantStackStopping,
   stopAssistantStack,
 } from '../AssistantStackService';
+import { onAssistantStackLifecycle } from '../stackLifecycle';
+import type { AssistantStackLifecycleSnapshot } from '../../../../shared/types/assistantStack';
 import { createLifecycleSnapshot } from '../../../../shared/assistantStackLifecycle';
 import { dockerRuntime } from './stackServiceMocks';
 
@@ -119,6 +121,26 @@ describe('stopAssistantStack cleanup', () => {
     const args = runComposeStreaming.mock.calls[0][1] as string[];
     expect(args).toContain('stop');
     expect(args.join(' ')).toContain('--profile crm');
+  });
+
+  it('reports a failed stop at the error stage, keeping the cards as they were', async () => {
+    const snapshots: AssistantStackLifecycleSnapshot[] = [];
+    onTestFinished(onAssistantStackLifecycle((snapshot) => snapshots.push(snapshot)));
+    runComposeStreaming.mockRejectedValue(new Error('Compose timed out'));
+
+    expect(await stopAssistantStack()).toEqual({ success: false, error: 'Compose timed out' });
+
+    const [before, failed] = snapshots.slice(-2);
+    expect(before.phase).toBe('stopping');
+    expect(failed).toEqual({
+      phase: 'error',
+      stage: 'error',
+      stageStartedAt: expect.any(Number),
+      updatedAt: expect.any(Number),
+      message: 'Compose timed out',
+      error: 'Compose timed out',
+      services: before.services,
+    });
   });
 
   it('skips compose stop in local-stack mode', async () => {

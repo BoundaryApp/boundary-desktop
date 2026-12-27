@@ -17,7 +17,6 @@ import { openCircle, openDirect, resetCirclesOpenForTests } from '../circles/cir
 import type { ChatRailProps } from '../chat/ChatRail';
 
 vi.mock('../circles/calls/audioLevel', () => ({ watchLevel: vi.fn((): (() => void) => () => undefined) }));
-vi.mock('../chat/ProjectPicker', () => ({ ProjectPicker: (): null => null }));
 vi.mock('../chat/HermesChatRuntimeProvider', () => ({
   HermesChatRuntimeProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
@@ -30,18 +29,9 @@ vi.mock('../chat/WorkbenchChatScreen', async () => {
   const props: ChatRailProps = {
     projects: [],
     activeProjectId: null,
-    connecting: false,
-    onSelectProject: none,
-    onClearProject: none,
-    onNewProject: none,
-    onCreateEmptyProject: none,
     centerMode: 'conversation',
     onOpenTask: none,
-    onOpenTasks: none,
-    mentionsUnseen: 0,
-    onOpenMentions: none,
     onOpenAllChats: none,
-    onOpenProjectPage: none,
     agents: [],
     activeThreadId: null,
     sameChat: () => false,
@@ -49,15 +39,6 @@ vi.mock('../chat/WorkbenchChatScreen', async () => {
     hermesChats: [],
     onOpenThread: none,
     onNewHermesChat: none,
-    channels: [],
-    onOpenChannel: none,
-    onNewChannel: none,
-    personalities: [],
-    standingDmByAgent: {},
-    onOpenDm: none,
-    onMessageAgent: none,
-    onNewAgent: none,
-    onOpenRoster: none,
     error: null,
   };
   return { WorkbenchChatScreen: () => <ChatRail {...props} /> };

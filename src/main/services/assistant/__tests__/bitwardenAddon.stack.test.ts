@@ -5,7 +5,8 @@
  * `vault.sh` in a scratch copy of the stack's scripts, with a stub broker: a `docker` on PATH
  * that answers the broker's `ps`, restart and `broker.cli accounts`, as the stack's own
  * `scripts/test-bitwarden-connect.sh` does. It connects a manual account, reads `status --json`,
- * checks a refused key writes nothing, and disconnects. Then it pins the lines the add-on fakes
+ * checks a refused key writes nothing, saves a login with `save-login` (CR 0049 R3; the stub answers
+ * for the export in `hermes` and for `broker.save_login`), and disconnects. Then it pins the lines the add-on fakes
  * copy (addonShOutput.ts): remove refused while the add-on is on, and the disable and remove done
  * lines. It writes only to a temp folder.
  *
@@ -42,7 +43,9 @@ const DOCKER_STUB = `#!/bin/sh
 printf '%s\\n' "$*" >> "$STUB/log"
 case " $* " in
   *" ps "*bitwarden-broker*) echo cid-broker; exit 0 ;;
-  *" ps --status running --services "*) echo bitwarden-broker; exit 0 ;;
+  *" ps --status running --services "*) printf 'bitwarden-broker\\nhermes\\n'; exit 0 ;;
+  *" hermes /opt/hermes/.venv/bin/python - "*) cat > /dev/null; exit "$(cat "$STUB/export-exit")" ;;
+  *" broker.save_login "*) cat > /dev/null; cat "$STUB/save-answer"; exit "$(cat "$STUB/save-exit")" ;;
   *" --force-recreate bitwarden-broker"*) exit 0 ;;
   *" broker.cli accounts "*) cat "$STUB/accounts" 2>/dev/null; exit 0 ;;
   *" exec -T bitwarden-broker sh -c "*)
@@ -74,6 +77,9 @@ describe.skipIf(!hasTree || !hasPython)(`Bitwarden accounts against a stub broke
     // All of scripts/lib, not a list of files: the two scripts source more of it with each
     // stack version (v0.3.16's addon.sh added stack-lock.sh).
     fs.cpSync(path.join(stackRoot, 'scripts', 'lib'), path.join(root, 'scripts', 'lib'), { recursive: true });
+    // save-login reads this program on the host and pipes it into hermes (v0.3.25).
+    const exporter = path.join('compose', 'hermes', 'vault_export_login.py');
+    if (fs.existsSync(path.join(stackRoot, exporter))) fs.cpSync(path.join(stackRoot, exporter), path.join(root, exporter));
     fs.cpSync(path.join(stackRoot, 'addons'), path.join(root, 'addons'), { recursive: true });
     fs.copyFileSync(path.join(stackRoot, 'docker-compose.yml'), path.join(root, 'docker-compose.yml'));
     fs.writeFileSync(path.join(root, '.env'), 'COMPOSE_PROJECT_NAME=bwboundary\nBITWARDEN_ENABLED=1\n');
@@ -146,6 +152,50 @@ describe.skipIf(!hasTree || !hasPython)(`Bitwarden accounts against a stub broke
     expect(overview.accounts).toEqual([
       expect.objectContaining({ slug: 'home', mode: 'cloud', scope: 'folder:Agent', unlock: 'manual', state: 'locked', error: null, canDisconnect: true }),
     ]);
+  });
+
+  const login = {
+    account: 'home',
+    handle: 'vault_0123456789ab',
+    profile: 'default',
+    origin: 'https://new.example.com',
+    identifier: 'sam@example.com',
+    replace: false,
+  };
+  /** What the export in `hermes` and `broker.save_login` end with (their exit codes at v0.3.25). */
+  const answers = (exportExit: number, saveExit = 0, answer: Record<string, unknown> = {}) => {
+    fs.writeFileSync(path.join(stub, 'export-exit'), String(exportExit));
+    fs.writeFileSync(path.join(stub, 'save-exit'), String(saveExit));
+    fs.writeFileSync(path.join(stub, 'save-answer'), `${JSON.stringify(answer)}\n`);
+  };
+
+  it('saves a login with the lines and error names Boundary reads', { timeout: 120_000 }, async (ctx) => {
+    if ((await service.saveAccounts()).length === 0) ctx.skip('the stack tree has no vault.sh save-login, CR 0049 R3');
+    const item = 'bwbroker:home/item-1';
+    answers(0, 0, { handle: item, created: true });
+    expect(await service.saveLogin(login)).toEqual({ ok: true, handle: item, created: true });
+    answers(0, 0, { handle: item, created: false });
+    expect(await service.saveLogin({ ...login, replace: true })).toEqual({ ok: true, handle: item, created: false });
+    answers(0, 4, { error: 'already_saved', handle: item });
+    expect(await service.saveLogin(login)).toEqual({ ok: false, error: 'already_saved', handle: item });
+
+    const failure = async (...args: Parameters<typeof answers>) => {
+      answers(...args);
+      const result = await service.saveLogin(login);
+      return result.ok === false ? result.error : 'saved';
+    };
+    expect(await failure(3, 5)).toBe('unknown_handle');
+    expect(await failure(0, 2)).toBe('account_locked');
+    expect(await failure(0, 6)).toBe('login_changed');
+    expect(await failure(0, 1)).toBe('unavailable');
+    expect(await service.saveLogin({ ...login, handle: 'bwbroker:home/1' })).toMatchObject({ ok: false, error: 'bad_input' });
+    expect(await service.saveLogin({ ...login, account: 'gone' })).toMatchObject({ ok: false, error: 'not_found' });
+
+    // The broker is told what the person approved, so it can refuse a login that changed since.
+    const saves = fs.readFileSync(path.join(stub, 'log'), 'utf8').split('\n').filter((line) => line.includes('broker.save_login'));
+    expect(saves[0]).toContain('--expect-origin https://new.example.com --expect-identifier sam@example.com');
+    expect(saves[0]).not.toContain('--replace');
+    expect(saves[1]).toContain('--replace');
   });
 
   it('disconnects it and passes on the reminder to revoke the key', { timeout: 120_000 }, async () => {

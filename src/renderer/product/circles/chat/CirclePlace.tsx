@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { generalChannel, type CircleChannel, type CircleSnapshot, type CirclesState, type SharedFolderListing } from '@boundary/circles/shared';
+import { type CircleChannel, type CircleSnapshot, type CirclesState, type SharedFolderListing } from '@boundary/circles/shared';
 import { CircleConfirmSheet, leaveConfirm, type CircleConfirm } from '../CircleConfirmSheet';
-import { directPeer, directSlot, openCircleAction, openDirect, takeCircleAction, useCircleActionVersion } from '../circlesNavigation';
+import { openCircleAction, openDirect, takeCircleAction, useCircleActionVersion } from '../circlesNavigation';
 import { InviteSheet, useInviteHints } from '../InviteSheet';
 import { useCallCheck } from '../useCallCheck';
 import { getCallService } from '../calls/callService';
@@ -12,7 +12,8 @@ import { useCircleChat } from '../useCircleChat';
 import { useCircleNotifyPrefs } from '../CircleNotifySection';
 import { useCircleViewing } from '../useCircleViewing';
 import { useScrollToTopOn } from '../useScrollToTopOn';
-import { useDirectChat, useDirectConversations } from '../useDirectChat';
+import { useDirectChat } from '../useDirectChat';
+import { useOpenSlot } from '../useOpenSlot';
 import { CircleAreaHeader } from '../CircleAreaHeader';
 import { Avatar } from '../CircleControls';
 import { AtMark } from './AtMark';
@@ -21,7 +22,7 @@ import { ChannelSheets, type ChannelSheet } from './ChannelSheets';
 import { CircleThread } from './CircleThread';
 import { CirclesMark } from './CirclesMark';
 import { CircleTab } from './CircleTab';
-import { OnlineDot } from './onlineDot';
+import { OnlineDot, presenceWord } from './onlineDot';
 import { DirectThread } from './DirectThread';
 import { AddSharedFolderSheet } from './AddSharedFolderSheet';
 import { FileHistory, ResolveConflictSheet } from './FolderHistory';
@@ -33,6 +34,7 @@ import { useSharedFolders } from './useSharedFolders';
 import { Button } from '../../../components/ui/button';
 import './circleChat.css';
 import './sharedFolders.css';
+import { THIS_HOST } from '../../thisHost';
 
 function PanelIcon() {
   return (
@@ -89,22 +91,19 @@ export const CirclePlace: React.FC<CirclePlaceProps> = ({
   areaSlot,
   onOpenProject,
 }) => {
-  const channels = read?.length ? read : [generalChannel()];
-  const channel = channels.find((item) => item.id === channelId) ?? channels[0];
+  const {
+    channels,
+    channel,
+    conversations,
+    peer,
+    member: askedMember,
+    name: peerName,
+    ended: peerEnded,
+    pending: directPending,
+    viewing: slotViewing,
+  } = useOpenSlot(circle, read, channelId);
   const chat = useCircleChat(circle.key, channel.id);
-  // A direct conversation is remembered in the channel's place (ADR 0054 §5).
-  const listed = useDirectConversations(circle.key);
-  const conversations = listed ?? [];
-  const asked = directPeer(channelId);
-  const askedMember = asked ? circle.members.find((item) => item.identity === asked && !item.isMe) : undefined;
-  const askedConversation = asked ? conversations.find((item) => item.peer === asked) : undefined;
-  // Someone who left still has a conversation to read; anyone else unknown falls back to the channel.
-  const peer = askedMember || askedConversation ? asked : null;
-  const peerName = askedConversation?.name || askedMember?.name || '';
-  const peerEnded = askedConversation?.ended ?? !askedMember;
   const direct = useDirectChat(circle.key, peer ?? '');
-  // Someone who left is known only from the list; until it is read, show neither them nor a channel.
-  const directPending = Boolean(asked) && !askedMember && listed === null;
   // On until read: the stored default is on.
   const channelMentions = useCircleNotifyPrefs(circle).state?.prefs.channelMentions ?? true;
   // Closed until asked for, as in the study; choosing a person opens it.
@@ -138,7 +137,7 @@ export const CirclePlace: React.FC<CirclePlaceProps> = ({
   const folder = folderKey ? (shared.folders?.find((item) => item.key === folderKey) ?? null) : null;
   // A folder in the centre means the channel is not on screen, so main may notify for it.
   // An open DM is reported in the channel's place, so main stays silent for it (ADR 0054 §10).
-  useCircleViewing(circle.key, folder || directPending ? null : peer ? directSlot(peer) : channel.id);
+  useCircleViewing(circle.key, folder ? null : slotViewing);
   useEffect(() => {
     setFolderKey(null);
     setAdded(null);
@@ -244,7 +243,7 @@ export const CirclePlace: React.FC<CirclePlaceProps> = ({
                 type="button"
                 className={`wb-row has-mark wb-direct-row${on ? ' is-on' : ''}`}
                 aria-current={on ? 'page' : undefined}
-                aria-label={`${item.name}, direct message, ${item.ended ? 'left' : item.waiting ? `${item.waiting} waiting` : item.online ? 'online' : 'away'}${unread ? `, ${unread} unread` : ''}`}
+                aria-label={`${item.name}, direct message, ${item.ended ? 'left' : item.waiting ? `${item.waiting} waiting` : presenceWord(item.online).toLowerCase()}${unread ? `, ${unread} unread` : ''}`}
                 data-guide-anchor="circle-direct"
                 // Whose conversation this row is, for test runs' reads of its count.
                 data-peer={item.peer}
@@ -375,6 +374,7 @@ export const CirclePlace: React.FC<CirclePlaceProps> = ({
           />
         ) : (
         <CircleThread
+          key={`${circle.key}/${channel.id}`}
           circle={circle}
           channel={channel}
           chat={chat}
@@ -400,7 +400,7 @@ export const CirclePlace: React.FC<CirclePlaceProps> = ({
         )}
         {added ? (
           <div className="wb-toast" role="status">
-            <span>{added.name} is on this Mac. Files download while members who have them are online.</span>
+            <span>{added.name} is on {THIS_HOST}. Files download while members who have them are online.</span>
             {added.projectId && onOpenProject ? (
               <button type="button" onClick={() => onOpenProject(added.projectId as string)}>
                 Open project

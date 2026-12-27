@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 import {
   resetHermesProjectsStoreForTests,
@@ -10,13 +10,19 @@ import {
 import { codingPathAliases } from '../codingGrantRules';
 import { addCodingGrantRecord, resetCodingGrantStoreForTests } from '../codingGrantStore';
 import { localStackFiles } from '../../../stackHost/localStackHost';
-import { projectEnvViaFiles } from '../../projectEnv';
+import { EnvKeyRefusedError, projectEnvViaFiles, type ProjectEnv } from '../../projectEnv';
 import {
-  codingStackEnv,
+  folderStackEnv,
   currentStackDataMasks,
   ensureStackDataMaskSource,
-  persistCodingStackEnv,
+  persistFolderStackEnv,
 } from '../codingMounts';
+
+const readOnlyRoots = vi.hoisted(() => vi.fn<() => Promise<string[]>>());
+vi.mock('@boundary/circles/main', () => ({ readOnlySharedFolderRoots: readOnlyRoots }));
+beforeEach(() => {
+  readOnlyRoots.mockReset().mockResolvedValue([]);
+});
 
 function project(partial: Partial<HermesProjectRecord>): HermesProjectRecord {
   return {
@@ -66,13 +72,13 @@ describe('codingPathAliases', () => {
   });
 });
 
-describe('codingStackEnv', () => {
+describe('folderStackEnv', () => {
   beforeEach(() => {
     resetCodingGrantStoreForTests();
     resetHermesProjectsStoreForTests();
   });
 
-  it('sets the roots, both "app will ask" flags and the aliases', () => {
+  it('sets the roots, both "app will ask" flags, the aliases and the write roots', async () => {
     upsertStoredHermesProject(project({ codingEnabled: true }));
     addCodingGrantRecord({
       hostPath: '/Users/ada/Code/api',
@@ -80,16 +86,35 @@ describe('codingStackEnv', () => {
       origin: 'add',
       createdByBoundary: false,
     });
-    expect(codingStackEnv()).toEqual({
+    expect(await folderStackEnv()).toEqual({
       CODING_EXTRA_ROOTS: ':/Users/ada/Code/api:/Users/ada/Projects/portfolio',
       CODING_ROOTS_APP_MANAGED: '1',
       CONTEXT_ROOTS_APP_MANAGED: '1',
       CODING_PATH_ALIASES: '/opt/projects/portfolio=/Users/ada/Projects/portfolio',
+      HERMES_EXTRA_WRITE_ROOTS: '',
     });
+  });
+
+  it('lists a folder project as a write root and not as a coding root', async () => {
+    upsertStoredHermesProject(project({ hostPath: '/Users/ada/Notes', containerPath: '/Users/ada/Notes' }));
+    expect(await folderStackEnv()).toMatchObject({
+      CODING_EXTRA_ROOTS: '',
+      HERMES_EXTRA_WRITE_ROOTS: ':/Users/ada/Notes',
+    });
+  });
+
+  it('gives the same write roots with coding on, which doesn’t recreate hermes', async () => {
+    const notes = project({ hostPath: '/Users/ada/Notes', containerPath: '/Users/ada/Notes' });
+    upsertStoredHermesProject(notes);
+    const off = (await folderStackEnv()).HERMES_EXTRA_WRITE_ROOTS;
+    upsertStoredHermesProject({ ...notes, codingEnabled: true });
+    const on = await folderStackEnv();
+    expect(on.CODING_EXTRA_ROOTS).toBe(':/Users/ada/Notes');
+    expect(on.HERMES_EXTRA_WRITE_ROOTS).toBe(off);
   });
 });
 
-describe('persistCodingStackEnv', () => {
+describe('persistFolderStackEnv', () => {
   let envRoot: string;
   beforeEach(() => {
     resetCodingGrantStoreForTests();
@@ -101,7 +126,7 @@ describe('persistCodingStackEnv', () => {
   it('writes the variables to .env, quoting values with spaces, and keeps other lines', async () => {
     fs.writeFileSync(path.join(envRoot, '.env'), 'OPENCODE_SERVER_PASSWORD=pw\n');
     upsertStoredHermesProject(project({ hostPath: '/Users/ada/My Site' }));
-    await persistCodingStackEnv(
+    await persistFolderStackEnv(
       projectEnvViaFiles(localStackFiles({ stackRoot: envRoot, userContentRoot: () => envRoot })),
       ['/Users/ada/Code/api']
     );
@@ -111,6 +136,35 @@ describe('persistCodingStackEnv', () => {
     expect(env).toContain('CODING_ROOTS_APP_MANAGED=1');
     expect(env).toContain('CONTEXT_ROOTS_APP_MANAGED=1');
     expect(env).toContain("CODING_PATH_ALIASES='/opt/projects/portfolio=/Users/ada/My Site'");
+    expect(env).toMatch(/^HERMES_EXTRA_WRITE_ROOTS=$/m);
+  });
+
+  it('double-quotes a path with an apostrophe, which would end a single-quoted value', async () => {
+    const folder = `/Users/ada/Ada's $5 "Notes"`;
+    upsertStoredHermesProject(project({ hostPath: folder, containerPath: folder }));
+    await persistFolderStackEnv(
+      projectEnvViaFiles(localStackFiles({ stackRoot: envRoot, userContentRoot: () => envRoot }))
+    );
+    expect(fs.readFileSync(path.join(envRoot, '.env'), 'utf8')).toContain(
+      String.raw`HERMES_EXTRA_WRITE_ROOTS=":/Users/ada/Ada's \$5 \"Notes\""`
+    );
+  });
+
+  it('saves the coding variables on a stack that refuses the write roots', async () => {
+    upsertStoredHermesProject(project({ hostPath: '/Users/ada/Notes', containerPath: '/Users/ada/Notes' }));
+    const written: Record<string, string> = {};
+    const refuse = (error: Error): ProjectEnv => ({
+      set: async (values) => {
+        if ('HERMES_EXTRA_WRITE_ROOTS' in values) throw error;
+        Object.assign(written, values);
+        return true;
+      },
+      unset: async () => false,
+    });
+    await persistFolderStackEnv(refuse(new EnvKeyRefusedError('not_allowed')), ['/Users/ada/Code/api']);
+    expect(written).toMatchObject({ CODING_EXTRA_ROOTS: ':/Users/ada/Code/api', CODING_ROOTS_APP_MANAGED: '1' });
+    // Any other failure, such as a busy lock, still fails the caller.
+    await expect(persistFolderStackEnv(refuse(new Error('busy')))).rejects.toThrow('busy');
   });
 });
 

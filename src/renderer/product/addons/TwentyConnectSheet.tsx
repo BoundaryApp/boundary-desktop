@@ -9,6 +9,8 @@ import { ADDON_SLUG_RULE, TWENTY_CONNECT_ACCESS_HELP } from './addonCopy';
 import { AccessRadios, connectSheetFrame } from './addonFormParts';
 import { reloadTwenty } from './useTwenty';
 import { ADDON_SLUG } from '../../../shared/utils/slug';
+import { APP_NAME } from '../../../shared/buildIdentity';
+import { THIS_HOST } from '../thisHost';
 
 // The form for connecting a hosted Twenty workspace (docs/addons-ux-study/phase4.html, the
 // connect dialog). Main passes the keys to `crm.sh add`, which checks each one with Twenty
@@ -29,6 +31,11 @@ function failureText(result: Failed, url: string): { title: string; body: string
         title: `No answer from ${url}`,
         body: 'Check the address. It should be the address you open Twenty at, without a path.',
       };
+    case 'certificate':
+      return {
+        title: `Couldn’t verify the certificate at ${url}`,
+        body: 'The agent stack couldn’t verify that server’s HTTPS certificate, so it sent no keys. Check the address and the certificate.',
+      };
     case 'rejected':
       return {
         title: `Twenty rejected the ${key} key`,
@@ -42,7 +49,7 @@ function failureText(result: Failed, url: string): { title: string; body: string
         body: `Both keys worked, but agents reach records through get_tool_catalog, learn_tools and execute_tool, and ${url} doesn’t list all three. This version of Twenty may need a newer agent stack.`,
       };
     case 'invalid':
-      return { title: 'Boundary couldn’t use these details', body: result.message };
+      return { title: `${APP_NAME} couldn’t use these details`, body: result.message };
     case 'failed':
       return {
         title: key ? `Twenty couldn’t check the ${key} key` : 'The check didn’t finish',
@@ -63,7 +70,7 @@ function checkRows(url: string, keys: Array<'RW' | 'RO'>, outcome: 'running' | '
   if (outcome.reason === 'no-catalog') {
     return [...names.map((r): Row => ({ ...r, look: 'done' })), { text: 'Checking the tools Twenty lists', look: 'fail' }];
   }
-  const at = outcome.reason === 'no-answer' ? 0 : outcome.key ? 1 + keys.indexOf(outcome.key) : -1;
+  const at = outcome.reason === 'no-answer' || outcome.reason === 'certificate' ? 0 : outcome.key ? 1 + keys.indexOf(outcome.key) : -1;
   if (at < 0) return [];
   return names.slice(0, at + 1).map((r, i) => ({ ...r, look: i === at ? 'fail' : 'done' }));
 }
@@ -110,7 +117,7 @@ const ConnectForm: React.FC<{ existing: string[]; replacing?: ReplacingWorkspace
     await sheet.run(async () => {
       const reply = await window.electronAPI.addons.twenty.connect(input);
       if (!reply.success) {
-        setFailure({ title: 'The check didn’t finish', body: reply.error ?? 'Couldn’t reach Boundary’s add-on service.', rows: [] });
+        setFailure({ title: 'The check didn’t finish', body: reply.error ?? `Couldn’t reach ${APP_NAME}’s add-on service.`, rows: [] });
         return;
       }
       if (!reply.result.ok) {
@@ -145,7 +152,7 @@ const ConnectForm: React.FC<{ existing: string[]; replacing?: ReplacingWorkspace
     >
       <p className="wb-sheet-lede">
         {replacing
-          ? 'Boundary can’t show the keys this workspace has, so enter each key you want it to keep. To add a read-only key, create one in Twenty under Settings, then the API section, with a role that can only read records. Address and name stay as they are.'
+          ? `${APP_NAME} can’t show the keys this workspace has, so enter each key you want it to keep. To add a read-only key, create one in Twenty under Settings, then the API section, with a role that can only read records. Address and name stay as they are.`
           : 'In Twenty, open Settings, then the API section, and create a key. Give it a role that can read and write records. A second key with a read-only role is optional; unattended runs need it.'}
       </p>
       <Field label="Twenty address" htmlFor="twenty-connect-url" hint="The instance address. The key picks the workspace.">
@@ -168,7 +175,7 @@ const ConnectForm: React.FC<{ existing: string[]; replacing?: ReplacingWorkspace
         htmlFor="twenty-connect-slug"
         hint={
           isMain ? (
-            'crm-main is this Mac’s Twenty. Pick another name.'
+            `crm-main is ${THIS_HOST}’s Twenty. Pick another name.`
           ) : slug && !slugOk ? (
             <span className="text-danger">{ADDON_SLUG_RULE}</span>
           ) : exists ? (
@@ -256,7 +263,7 @@ const ConnectForm: React.FC<{ existing: string[]; replacing?: ReplacingWorkspace
         }}
       />
       <p className="mb-3 text-xs text-fg-faint">
-        Boundary passes the keys to the agent stack, which checks each one with Twenty before saving. Boundary
+        {APP_NAME} passes the keys to the agent stack, which checks each one with Twenty before saving. {APP_NAME}{' '}
         doesn’t keep a copy.
       </p>
       {rows.length ? (

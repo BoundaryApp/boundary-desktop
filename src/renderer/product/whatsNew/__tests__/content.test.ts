@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ContentSources } from '../content';
-import { buildContent, loadReleases } from '../content';
+import { type ContentSources, buildContent, loadReleases } from '../content';
 
 const sources: ContentSources = {
   releases: [

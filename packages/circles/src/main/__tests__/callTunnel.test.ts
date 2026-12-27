@@ -1,6 +1,6 @@
 import dgram from 'node:dgram';
 import { EventEmitter } from 'node:events';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CallTunnels,
   MAX_TUNNELS_PER_PEER,
@@ -82,6 +82,7 @@ async function introduce(p: Awaited<ReturnType<typeof pair>>) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const socket of sockets.splice(0)) socket.close();
   for (const tunnel of tunnels.splice(0)) tunnel.closeAll();
 });
@@ -213,5 +214,49 @@ describe('call tunnel', () => {
     await introduce(p);
     expect(p.macA.close('device-b', 7)).toMatchObject({ packetsOut: 1, packetsIn: 1 });
     expect(p.macA.count()).toBe(0);
+  });
+
+  describe('sampler', () => {
+    function sampled() {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+      const samples: Array<{ event: string; data: Record<string, unknown> }> = [];
+      const mac = new CallTunnels((event, data) => samples.push({ event, data }));
+      tunnels.push(mac);
+      mac.attach('device-b', link(1200)[0]);
+      return { mac, samples };
+    }
+
+    it('samples every five seconds while a tunnel is open and stops at the first tick that finds none', async () => {
+      const { mac, samples } = sampled();
+      expect(vi.getTimerCount()).toBe(0);
+      await mac.open('device-b', 1);
+      await mac.open('device-b', 2);
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(4_999);
+      expect(samples).toEqual([]);
+      vi.advanceTimersByTime(5_001);
+      expect(samples.map(({ event }) => event)).toEqual(['call.tunnel-sample', 'call.tunnel-sample']);
+      expect(samples[1].data).toMatchObject({ lagMs: 0, peers: [{ tunnels: 2, mtu: 1200 }] });
+
+      mac.close('device-b', 1);
+      mac.close('device-b', 2);
+      expect(vi.getTimerCount()).toBe(1);
+      vi.advanceTimersByTime(5_000);
+      expect(samples).toHaveLength(2);
+      expect(vi.getTimerCount()).toBe(0);
+
+      await mac.open('device-b', 3);
+      vi.advanceTimersByTime(5_000);
+      expect(samples).toHaveLength(3);
+    });
+
+    it('stops when every tunnel is closed at once', async () => {
+      const { mac, samples } = sampled();
+      await mac.open('device-b', 1);
+      mac.closeAll();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(10_000);
+      expect(samples).toEqual([]);
+    });
   });
 });

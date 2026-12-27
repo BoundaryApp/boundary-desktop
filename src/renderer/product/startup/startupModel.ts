@@ -1,7 +1,5 @@
-import { PROGRESS, createLifecycleSnapshot } from '../../../shared/assistantStackLifecycle';
-import type { BoundaryAssistantContainerName } from '../../../shared/assistantStackLifecycle';
+import { PROGRESS, type BoundaryAssistantContainerName } from '../../../shared/assistantStackLifecycle';
 import type {
-  AssistantStackLifecycleSnapshot,
   AssistantStackLifecycleStage,
   AssistantStackServiceProgress,
 } from '../../../shared/types/assistantStack';
@@ -16,6 +14,8 @@ import {
   timedProgress,
   type StartTiming,
 } from '../../../shared/startupTiming';
+import { THIS_HOST, YOUR_HOST } from '../thisHost';
+import { isOneOf } from '../../../shared/utils/isOneOf';
 
 /**
  * What the start-up screen shows (ADR 0029): the stack's containers grouped
@@ -51,7 +51,7 @@ export const STARTUP_TOOLS: readonly StartupTool[] = [
     label: 'Assistant',
     title: 'Your assistant',
     benefit:
-      'Chats with you, plans the work and uses the tools around it. Commands it runs happen in a separate container, not directly on your Mac.',
+      `Chats with you, plans the work and uses the tools around it. Commands it runs happen in a separate container, not directly on ${YOUR_HOST}.`,
     containers: ['boundary-hermes', 'boundary-hermes-webui', 'boundary-hermes-worker'],
   },
   {
@@ -59,7 +59,7 @@ export const STARTUP_TOOLS: readonly StartupTool[] = [
     label: 'Search',
     title: 'Private web search',
     benefit:
-      'Asks many search engines at once from this Mac, with no account or ad profile attached to what you look up.',
+      `Asks many search engines at once from ${THIS_HOST}, with no account or ad profile attached to what you look up.`,
     containers: ['boundary-searxng'],
   },
   {
@@ -122,7 +122,7 @@ export function toolState(
   tool: StartupTool,
   services: AssistantStackServiceProgress[]
 ): StartupToolState {
-  const mine = services.filter((s) => (tool.containers as string[]).includes(s.containerName));
+  const mine = services.filter((s) => isOneOf(tool.containers, s.containerName));
   if (mine.length === 0) return 'pending';
   if (mine.some((s) => s.state === 'error')) return 'error';
   if (mine.every((s) => s.state === 'done')) return 'done';
@@ -144,7 +144,7 @@ export function toolFill(
   timing: StartTiming,
   now: number
 ): number {
-  const mine = services.filter((s) => (tool.containers as string[]).includes(s.containerName));
+  const mine = services.filter((s) => isOneOf(tool.containers, s.containerName));
   if (mine.length > 0 && mine.every((s) => s.state === 'done')) return 1;
   const expected = Math.max(...tool.containers.map((name) => expectedServiceOffset(timing, name)));
   const reported =
@@ -157,7 +157,7 @@ export type StartupVariant = 'first-run' | 'launch';
 
 const STAGE_COPY: Partial<Record<AssistantStackLifecycleStage, string>> = {
   provision: 'Downloading your tools',
-  hostSetup: 'Setting things up on this Mac',
+  hostSetup: `Setting things up on ${THIS_HOST}`,
   hermesInit: 'Preparing your assistant',
   compose: 'Starting your tools',
   health: 'Making sure everything works',
@@ -181,15 +181,6 @@ export function slowStageHint(stage: AssistantStackLifecycleStage | undefined): 
   return stage === 'provision' || stage === 'compose'
     ? 'Still going. Downloads take longer on slower connections.'
     : 'Still going. This step can take a minute.';
-}
-
-/** The lifecycle's service cards, or the queued placeholders before main has sent any. */
-export function startupServices(
-  lifecycle: AssistantStackLifecycleSnapshot
-): AssistantStackServiceProgress[] {
-  return lifecycle.services?.length > 0
-    ? lifecycle.services
-    : createLifecycleSnapshot('starting').services;
 }
 
 /**

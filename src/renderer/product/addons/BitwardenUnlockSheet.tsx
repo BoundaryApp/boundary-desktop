@@ -5,24 +5,28 @@ import { Field } from '../../components/ui/field';
 import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
 import { isAddonScriptFailure } from '../../../shared/types/addons';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { unlockErrorText } from './useBitwarden';
 
 // Unlock (spec decision 29): a masked field whose value main writes to `vault.sh unlock`'s stdin.
 // One try per press, as the stack makes one attempt; a wrong password leaves the account locked.
 // Closing the sheet unmounts the form, which drops the password.
 
-const UnlockForm: React.FC<{ slug: string; onClose(): void }> = ({ slug, onClose }) => {
+const UnlockForm: React.FC<{ slug: string; onClose(): void; onUnlocked?(): void }> = ({ slug, onClose, onUnlocked }) => {
   const [password, setPassword] = useState('');
   const { busy, error, setError, run } = useSheetAction();
 
   const unlock = () =>
     run(async () => {
       const reply = await window.electronAPI.addons.bitwarden.unlock(slug, password);
-      if (!reply.success) setError(reply.error ?? 'Boundary’s add-on service didn’t answer.');
+      if (!reply.success) setError(reply.error ?? `${APP_NAME}’s add-on service didn’t answer.`);
       else if (isAddonScriptFailure(reply.result)) {
         setError(unlockErrorText(reply.result.error));
         setPassword('');
-      } else onClose();
+      } else {
+        onUnlocked?.();
+        onClose();
+      }
     });
 
   return (
@@ -43,7 +47,7 @@ const UnlockForm: React.FC<{ slug: string; onClose(): void }> = ({ slug, onClose
       }
     >
       <p className="wb-sheet-lede">
-        Boundary passes the master password to the agent stack once and keeps nothing. The account stays unlocked until the
+        {APP_NAME} passes the master password to the agent stack once and keeps nothing. The account stays unlocked until the
         assistant restarts or you lock it.
       </p>
       <Field label="Master password" htmlFor="bitwarden-unlock-password">
@@ -69,5 +73,8 @@ const UnlockForm: React.FC<{ slug: string; onClose(): void }> = ({ slug, onClose
 };
 
 /** Mounts the form only while an account is chosen. */
-export const BitwardenUnlockSheet: React.FC<{ slug: string | null; onClose(): void }> = ({ slug, onClose }) =>
-  slug ? <UnlockForm key={slug} slug={slug} onClose={onClose} /> : null;
+export const BitwardenUnlockSheet: React.FC<{ slug: string | null; onClose(): void; onUnlocked?(): void }> = ({
+  slug,
+  onClose,
+  onUnlocked,
+}) => (slug ? <UnlockForm key={slug} slug={slug} onClose={onClose} onUnlocked={onUnlocked} /> : null);

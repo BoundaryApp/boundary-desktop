@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyProfilePrefs, BOUNDARY_PROFILE_PREFS, mergePrefs } from '../chromeProfilePrefs';
 
 let dir: string;
@@ -15,7 +15,10 @@ const write = (text: string) => {
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), 'chrome-prefs-'));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
 
 describe('mergePrefs', () => {
   it('sets nested values and keeps sibling keys', () => {
@@ -50,5 +53,29 @@ describe('applyProfilePrefs', () => {
     write(text);
     expect(applyProfilePrefs(dir)).toBe('unreadable');
     expect(readFileSync(prefsFile(), 'utf8')).toBe(text);
+  });
+
+  it.runIf(process.platform !== 'win32')('gives the file the default mode, new or replaced', () => {
+    const umask = process.umask(0o022);
+    try {
+      applyProfilePrefs(dir);
+      expect(statSync(prefsFile()).mode & 0o7777).toBe(0o644);
+      write('{}');
+      chmodSync(prefsFile(), 0o600);
+      expect(applyProfilePrefs(dir)).toBe('written');
+      expect(statSync(prefsFile()).mode & 0o7777).toBe(0o644);
+    } finally {
+      process.umask(umask);
+    }
+  });
+
+  it("keeps Chrome's file and leaves no temp file when the write fails", () => {
+    write('{"other":1}');
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw new Error('busy');
+    });
+    expect(() => applyProfilePrefs(dir)).toThrow('busy');
+    expect(readFileSync(prefsFile(), 'utf8')).toBe('{"other":1}');
+    expect(readdirSync(path.join(dir, 'Default'))).toEqual(['Preferences']);
   });
 });

@@ -1,6 +1,8 @@
 import type { BrowserRelayConfig } from './browserRelay';
 import type { ToolCallResult } from './mcpProtocol';
 import type { HostToolDefinition } from './toolCatalog';
+import type { KeysRequestLine } from './keysProxy';
+import type { IntegrationKeyBinding } from '../../../shared/types/integrationKeys';
 
 /** Which conditional tools `tools/list` includes (`listedHostTools`). */
 export interface HostToolListing {
@@ -37,6 +39,8 @@ export type MainToBridge =
   | { type: 'calendar-tool-list-result'; id: number; tools: HostToolDefinition[] }
   /** The credential client's accepted tokens after a rotation or the end of its grace. Replaces the list. */
   | { type: 'credential-tokens'; tokens: string[] }
+  /** Integration keys for the `/keys/` route (ADR 0082). Replaces the whole list. */
+  | { type: 'integration-keys'; bindings: IntegrationKeyBinding[] }
   | { type: 'browser-config'; browser: BrowserRelayConfig }
   | { type: 'tool-listing'; listing: HostToolListing }
   | { type: 'browser-open'; id: number }
@@ -56,5 +60,7 @@ export type BridgeToMain =
   | { type: 'browser-status-result'; id: number; running: boolean; clients: number }
   /** How many Hermes clients (live MCP sessions that have listed the tools) are connected now. */
   | { type: 'hermes-clients'; count: number }
+  /** One forwarded or refused `/keys/` request, for the audit log. Metadata only. */
+  | { type: 'keys-request'; line: KeysRequestLine }
   | { type: 'stopped' }
   | { type: 'log'; message: string; data?: Record<string, unknown> };

@@ -1,7 +1,9 @@
 # 0057 · Scrub keys saved through the secret prompt from tool output
 
 **Serves:** asking the user for an integration's key through a skill (the `secret` server request; see the [stack contract](../stack-contract.md)).
-**Status:** draft, not sent
+**Status:** R1 released in v0.3.22 ([#63](https://github.com/kaxline/sovereign-agent-stack/issues/63)). Boundary no longer relies on it: [ADR 0082](../adr/0082-integration-keys-through-the-host-bridge.md)
+
+The leak measured below is the local terminal backend's. On Boundary's stack the agent's commands run in `hermes-worker` over ssh, which refuses forwarded environment (`AcceptEnv none`), and the stack's bootstrap removes `terminal.env_passthrough`, so the worker never receives a skill's variables and there is nothing in its tool output to scrub. ADR 0082 keeps the key in Boundary instead and gives the agent a placeholder that only Boundary's bridge swaps for the key. The stack built R1 before ADR 0082 was written; it still covers a stack that runs a local terminal backend.
 
 ## Background
 
@@ -30,6 +32,10 @@ The model can then repeat the key in its reply, in memory or in a file it writes
 **Boundary fallback:** none. The card's note ("The model only learns whether it was saved") stays as it is, and Boundary's users are told that code the agent runs can print a skill's key.
 
 **Priority:** Wanted.
+
+> **Stack reply (accepted and built as the Hermes overlay `patch-skill-key-redaction.py`, landed as `72982fc`, released in v0.3.22, [#63](https://github.com/kaxline/sovereign-agent-stack/issues/63); checked on Hermes v0.23.6):** the overlay publishes the profile `.env` values of every variable the profile's skills declare (`required_environment_variables`, `setup.collect_secrets`, legacy `prerequisites.env_vars`) to Hermes's exact-value redaction. It runs at the start of each scrub and rescans when `.env` or a skills folder changes, so a key saved through the `secret` request is registered before the next tool result, and a key already in `.env` on the first scrub after a restart. A scrubbed key shows as `«redacted:secret-source»`. Registering only when the skill loaded missed a restart, where the variable is in the terminal's environment before the skill loads again; the rescan covers that. Hermes's `_worth_registering` rules still apply: values under 8 characters, and a plain word or hostname under a secret-looking name, aren't scrubbed. One gap: a skill added inside an existing category folder, whose key was already in `.env`, is picked up only when `.env` next changes or the gateway restarts; a key typed into the prompt always changes `.env`.
+>
+> Acceptance: `scripts/test-skill-key-redaction.py --image` drives `prompt.submit` through the dashboard dispatcher with a fake model in three processes on one Hermes home: the `secret` answer with a 24-character key with no prefix, then two restarts reading the key from `.env`, once without loading the skill and once after. No tool result holds the key; without the overlay all three do. A key the code changes before printing it (`rev`, base64) still gets through, as "Not asked" says.
 
 ## Not asked
 

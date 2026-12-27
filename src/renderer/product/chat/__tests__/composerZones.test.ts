@@ -1,3 +1,4 @@
+import '../../../__tests__/asMac';
 import { describe, expect, it } from 'vitest';
 import type { InferenceChainEntry } from '../../../../shared/types/inferenceChain';
 import type { PoolServedTurn } from '../../../../shared/types/inference';
@@ -146,18 +147,28 @@ describe('zoneLineParts', () => {
     expect(zoneLineParts(words(), [])).toHaveLength(1);
   });
 
-  it('shows the words, each outside tool and the inside tools grouped', () => {
-    const parts = zoneLineParts(words(), toolRoutes(['read_file', 'mcp__searxng__searxng_web_search']));
-    expect(parts.map((part) => `${part.name}: ${part.value}`)).toEqual([
-      'Words: inside, on this Mac',
-      'Web search: outside',
-      'Other tools: inside',
+  it('sums the tools up in one part, counting tools rather than groups, with the lowest zone’s ring', () => {
+    const parts = zoneLineParts(
+      words(),
+      toolRoutes(['read_file', 'memory', 'mcp__searxng__searxng_web_search', 'web_search', 'terminal'])
+    );
+    expect(parts.map((part) => [part.name, part.zone, part.value])).toEqual([
+      ['Words', 'inside', 'inside, on this Mac'],
+      ['Tools', 'outside', '3 outside, 2 inside'],
     ]);
   });
 
-  it('doesn’t collapse when the words leave, even with no outside tools', () => {
+  it('names only the zones that have tools', () => {
+    expect(zoneLineParts(words(), toolRoutes(['terminal'])).at(-1)?.value).toBe('1 outside');
+  });
+
+  it('doesn’t collapse when the words leave, even with every tool inside', () => {
     const cloud = wordsZones([CLOUD], ctx(), null)!.next;
-    expect(zoneLineParts(cloud, toolRoutes(['memory'])).map((part) => part.name)).toEqual(['Words', 'Other tools']);
+    expect(zoneLineParts(cloud, toolRoutes(['memory'])).map((part) => [part.name, part.zone, part.value])).toEqual([
+      ['Words', 'outside', expect.stringMatching(/^outside, /)],
+      ['Tools', 'inside', '1 inside'],
+    ]);
+    expect(zoneLineParts(cloud, []).map((part) => part.name)).toEqual(['Words']);
   });
 
   it('never collapses on a tool list it couldn’t read', () => {

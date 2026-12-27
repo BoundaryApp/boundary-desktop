@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { StackFiles } from '../stackHost/types';
-import { parseEnv } from './stackEnv';
+import { parseHermesEnv } from './stackEnv';
 import { HERMES_HOME_REL, HERMES_PROFILES_REL, hermesProfileEnvRel } from './hermes/hermesProfilePaths';
 
 export const WEB_SEARCH_MODE_ENV = 'HERMES_WEB_SEARCH_MODE';
@@ -28,7 +28,7 @@ export async function findWebSearchModeOverrides(files: StackFiles): Promise<str
     } catch {
       continue;
     }
-    if (contents !== null && Object.hasOwn(parseEnv(contents), WEB_SEARCH_MODE_ENV)) found.push(path.posix.relative(HERMES_HOME_REL, rel));
+    if (contents !== null && Object.hasOwn(parseHermesEnv(contents), WEB_SEARCH_MODE_ENV)) found.push(path.posix.relative(HERMES_HOME_REL, rel));
   }
   return found.sort();
 }

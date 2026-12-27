@@ -7,15 +7,15 @@ import { StepListRow, type StepLook } from '../../components/ui/step-list';
 import { useCopyText } from '../../components/ui/ownerDocument';
 import { cn } from '../../lib/utils';
 import { useSheetAction } from '../../components/ui/use-sheet-action';
-import type {
-  AddonCatalogEntry,
-  AddonId,
-  AddonInstallSnapshot,
-  AddonListing,
-  AddonStep,
-  AddonStepId,
+import {
+  type AddonCatalogEntry,
+  type AddonId,
+  type AddonInstallSnapshot,
+  type AddonListing,
+  type AddonStep,
+  type AddonStepId,
+  canCancelAddonRun,
 } from '../../../shared/types/addons';
-import { canCancelAddonRun } from '../../../shared/types/addons';
 import {
   ADDON_FACTS,
   bytesGB,
@@ -27,7 +27,7 @@ import {
 } from './addonCopy';
 import { openAddon } from './AddonDetail';
 import { lineFromIpc } from './addonPageActions';
-import { isBuiltinAddon } from './storeItems';
+import { canOpen } from './addonCapabilities';
 import { agentName, hostedOf, useTwentyWorkspaces } from './useTwenty';
 import { budgetName, useActualOverview } from './useActual';
 import {
@@ -39,6 +39,7 @@ import {
   useAddonInstall,
   useAddonListing,
 } from './useAddons';
+import { THIS_HOST } from '../thisHost';
 
 function stepLook(step: AddonStep): StepLook {
   switch (step.status) {
@@ -76,17 +77,17 @@ function stepRight(step: AddonStep, queued: boolean): string {
 }
 
 const StepRow: React.FC<{
-  entry: AddonCatalogEntry;
+  listing: AddonListing;
   step: AddonStep;
   queued: boolean;
   kind: AddonInstallSnapshot['kind'];
-}> = ({ entry, step, queued, kind }) => {
+}> = ({ listing, step, queued, kind }) => {
   const bytes = step.status === 'running' && step.bytes && step.bytes.total > 0 ? step.bytes : null;
   return (
     <StepListRow
       look={stepLook(step)}
-      name={stepName(entry, step.id)}
-      detail={stepDetail(entry, step, kind)}
+      name={stepName(listing.entry, step.id)}
+      detail={stepDetail(listing, step, kind)}
       right={stepRight(step, queued)}
     >
       {bytes ? (
@@ -96,7 +97,7 @@ const StepRow: React.FC<{
   );
 };
 
-/** A failure's log tail, then Try again and Copy details, with any extra buttons after them. */
+/** A failure's log tail, then Try again (unless the failure says it can't redo the run) and Copy details, with any extra buttons after them. */
 const FailureActions: React.FC<{
   error: NonNullable<AddonInstallSnapshot['error']>;
   busy?: boolean;
@@ -114,9 +115,11 @@ const FailureActions: React.FC<{
         </pre>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" size="sm" disabled={busy} onClick={onTryAgain}>
-          Try again
-        </Button>
+        {error.retry === false ? null : (
+          <Button type="button" size="sm" disabled={busy} onClick={onTryAgain}>
+            Try again
+          </Button>
+        )}
         <Button
           type="button"
           size="sm"
@@ -161,7 +164,7 @@ const Failure: React.FC<{ entry: AddonCatalogEntry; install: AddonInstallSnapsho
     <Callout variant="destructive" className="mt-4 flex flex-col gap-2 text-fg">
       <p className="font-semibold text-danger">{error.message}</p>
       {error.step === 'check' || error.step === 'download' ? (
-        <p>Nothing else on this Mac changed, and your assistant is still running.</p>
+        <p>Nothing else on {THIS_HOST} changed, and your assistant is still running.</p>
       ) : (
         <p>
           {`${entry.name}’s containers keep running until you choose `}
@@ -264,10 +267,11 @@ const RemovalDone: React.FC<{ entry: AddonCatalogEntry; install: AddonInstallSna
 }) => {
   const hosted = hostedOf(useTwentyWorkspaces());
   const remote = (useActualOverview()?.budgets ?? []).filter((b) => !b.local);
-  const kept = entry.id === 'actual' ? remote.map(budgetName) : hosted.map(agentName);
+  // Only Twenty and Actual keep agents on servers elsewhere after the removal.
+  const kept = entry.id === 'actual' ? remote.map(budgetName) : entry.id === 'twenty' ? hosted.map(agentName) : [];
   return (
     <Callout variant="ok" className="mt-4 flex flex-col gap-1.5">
-      <p className="font-semibold">{`${ADDON_FACTS[entry.id].shortName} is removed from this Mac`}</p>
+      <p className="font-semibold">{`${ADDON_FACTS[entry.id].shortName} is removed from ${THIS_HOST}`}</p>
       <p>
         {freedText(entry, install)}
         {kept.length ? ` Your agents still use ${kept.join(', ')}.` : ''}
@@ -291,14 +295,14 @@ const Cancelled: React.FC<{ listing: AddonListing; install: AddonInstallSnapshot
   let body: string;
   if (install.kind === 'remove') {
     body = install.steps.some((s) => s.id === 'stop' && s.status === 'done')
-      ? `Nothing was deleted. ${short} is off, and its data is still on this Mac.`
+      ? `Nothing was deleted. ${short} is off, and its data is still on ${THIS_HOST}.`
       : 'Nothing was deleted or changed.';
   } else {
     body = ran(install, 'start')
-      ? `${entry.name}’s containers are removed. Its data folder and the images it downloaded stay on this Mac.`
+      ? `${entry.name}’s containers are removed. Its data folder and the images it downloaded stay on ${THIS_HOST}.`
       : ran(install, 'download')
-        ? 'Nothing was started. Images that finished downloading stay on this Mac for the next try.'
-        : 'Nothing on this Mac changed.';
+        ? `Nothing was started. Images that finished downloading stay on ${THIS_HOST} for the next try.`
+        : `Nothing on ${THIS_HOST} changed.`;
   }
   return (
     <Callout className="mt-4 flex flex-col gap-1.5">
@@ -375,7 +379,7 @@ const Done: React.FC<{ listing: AddonListing; onManage(): void }> = ({ listing, 
         </p>
       ) : null}
       <div className="mt-1.5 flex flex-wrap gap-2">
-        {entry.port || isBuiltinAddon(entry.id) ? (
+        {canOpen(entry.id) ? (
           <Button type="button" size="sm" onClick={() => void openAddon(listing).then(setOpenError)}>
             {`Open ${facts.shortName}`}
           </Button>
@@ -462,7 +466,7 @@ export const AddonInstallProgress: React.FC<{ id: AddonId; onDone(): void }> = (
       />
       <ol aria-label={removal ? 'Removal steps' : 'Install steps'} className="mt-4 flex flex-col">
         {install.steps.map((step) => (
-          <StepRow key={step.id} entry={entry} step={step} queued={queued} kind={install.kind} />
+          <StepRow key={step.id} listing={listing} step={step} queued={queued} kind={install.kind} />
         ))}
       </ol>
       {failed ? (

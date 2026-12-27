@@ -1,16 +1,16 @@
-import type {
-  ActualAccess,
-  ActualBudget,
-  ActualBudgetState,
-  ActualBudgetsResult,
-  ActualConnectInput,
-  ActualConnectResult,
-  ActualOverview,
-  AddonScriptResult,
-  ActualServerBudget,
-  ActualServerInput,
+import {
+  type ActualAccess,
+  type ActualBudget,
+  type ActualBudgetState,
+  type ActualBudgetsResult,
+  type ActualConnectInput,
+  type ActualConnectResult,
+  type ActualOverview,
+  type AddonScriptResult,
+  type ActualServerBudget,
+  type ActualServerInput,
+  isAddonScriptFailure,
 } from '../../../shared/types/addons';
-import { isAddonScriptFailure } from '../../../shared/types/addons';
 import { ADDON_SLUG } from '../../../shared/utils/slug';
 import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
@@ -26,8 +26,10 @@ import {
   type AddonScriptOutcome,
   type PlainOutcome,
 } from './addonScript';
-import { isRecord } from '../../../shared/utils/isRecord';
+import { isRecord, recordOf } from '../../../shared/utils/isRecord';
+import { textOr } from '../../../shared/utils/coerce';
 import { SHARE_WRITE_BIND } from './addonInstances';
+import { isOneOf } from '../../../shared/utils/isOneOf';
 
 // Actual Budget's connected budgets (spec decisions 18–25, CR 0026). The stack keeps everything:
 // `addon.sh connect actual` stores the session token, `instances/<slug>.json` holds the
@@ -38,8 +40,6 @@ import { SHARE_WRITE_BIND } from './addonInstances';
 // Make changes stores `SHARE_WRITE_BIND`, the same map `budget.sh access S write` writes: the
 // owner's profile and `browser` get the write server, `api-server` stays read-only (decision 21).
 // Look things up sends no `bind`, which the stack reads as `ro` on every profile.
-const ACTUAL_DEFAULT_PORT = 5006;
-
 const STATES: readonly ActualBudgetState[] = [
   'ok',
   'token_expired',
@@ -102,18 +102,15 @@ export interface ActualFlags {
   local: boolean;
   /** `ACTUAL_HOST_PORTS_ENABLED`: the loopback listeners for sharing (stack v0.3.20). */
   hostPorts: boolean;
-  port: number;
 }
 
 /** Actual's settings in the stack's `.env`, which `addon.sh` writes in both stack modes. */
 export async function readActualFlags(files: StackFiles): Promise<ActualFlags> {
   const env = await readStackEnv(files, 'stack', '.env');
-  const port = Number(env.ACTUAL_PORT);
   return {
     enabled: flagOn(env.ACTUAL_MCP_ENABLED),
     local: flagOn(env.ACTUAL_LOCAL_ENABLED),
     hostPorts: flagOn(env.ACTUAL_HOST_PORTS_ENABLED),
-    port: Number.isInteger(port) && port > 0 && port < 65536 ? port : ACTUAL_DEFAULT_PORT,
   };
 }
 
@@ -139,8 +136,8 @@ export async function readActualRows(files: StackFiles): Promise<Omit<ActualBudg
     let row: Record<string, unknown>;
     try {
       const parsed = JSON.parse((await files.readText('userContent', `${ACTUAL_STORE}/instances/${name}`)) ?? '') as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
-      row = parsed as Record<string, unknown>;
+      if (!isRecord(parsed)) continue;
+      row = parsed;
     } catch {
       continue;
     }
@@ -184,28 +181,25 @@ async function localServerSetUp(files: StackFiles): Promise<boolean> {
 
 /* Checks on what the renderer sends, before anything reaches a script. */
 
-const optionalText = (value: unknown): string | undefined =>
-  typeof value === 'string' && value !== '' ? value : undefined;
-
 /**
  * The server and credential from the renderer. `local` needs no credential (the stack uses the
  * password it stored); any other server is an http(s) address with a password or a token.
  */
 export function actualServerInput(input: unknown): ActualServerInput {
-  const i = (input ?? {}) as Record<string, unknown>;
+  const i = recordOf(input);
   const server = typeof i.server === 'string' ? i.server.trim() : '';
   if (server !== 'local' && !/^https?:\/\/\S+$/.test(server)) {
     throw new Error('The server address must start with http:// or https://.');
   }
-  const password = optionalText(i.password);
-  const sessionToken = optionalText(i.sessionToken);
+  const password = textOr(i.password, '');
+  const sessionToken = textOr(i.sessionToken, '');
   if (server !== 'local' && !password && !sessionToken) throw new Error('Enter the server’s password or a session token.');
   return { server, ...(password ? { password } : {}), ...(sessionToken ? { sessionToken } : {}) };
 }
 
 /** Checks the connect input field by field; `budget.sh` checks the slug and credential again. */
 export function actualConnectInput(input: unknown): ActualConnectInput {
-  const i = (input ?? {}) as Record<string, unknown>;
+  const i = recordOf(input);
   const server = actualServerInput(input);
   if (typeof i.slug !== 'string' || !ADDON_SLUG.test(i.slug)) throw new Error('Use lowercase letters, numbers and dashes for the name.');
   const slug = i.slug;
@@ -213,7 +207,7 @@ export function actualConnectInput(input: unknown): ActualConnectInput {
   if (i.access !== 'read' && i.access !== 'write') throw new Error('Access must be read or write.');
   const access: ActualAccess = i.access;
   if (typeof i.replace !== 'boolean') throw new Error('Say whether to replace an existing budget.');
-  const encryptionPassword = optionalText(i.encryptionPassword);
+  const encryptionPassword = textOr(i.encryptionPassword, '');
   return {
     ...server,
     slug,
@@ -373,7 +367,7 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
         states.clear();
         for (const line of doneRows(outcome.done, 'instances', outcome.lines)) {
           if (typeof line.slug !== 'string') continue;
-          const state = STATES.includes(line.state as ActualBudgetState) ? (line.state as ActualBudgetState) : 'unknown';
+          const state = isOneOf(STATES, line.state) ? line.state : 'unknown';
           states.set(line.slug, state);
         }
         statusError = null;

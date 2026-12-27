@@ -10,8 +10,9 @@ import { useBuiltinAgentName } from './useBuiltinAgentName';
 import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
 
 /**
- * Settings → Computer access: Stop agent, Rotate tokens (ADR 0027 §3), and the host-bridge
- * grants Hermes holds with revoking them (ADR 0027 §7).
+ * Settings → Computer access, the agent's own section: Stop agent, Rotate tokens (ADR 0027 §3), and
+ * the host-bridge grants Hermes holds with revoking them (ADR 0027 §7). The tab or sheet supplies the
+ * "Computer access" heading, since host access sections come first on Macs that have them.
  */
 
 type AgentState = { stopped: boolean; error?: string; hermesError?: string };
@@ -19,6 +20,28 @@ type Rotation = { status: 'running' } | { status: 'done' } | { status: 'failed';
 
 function basename(filePath: string): string {
   return filePath.split(/[\\/]/).filter(Boolean).pop() ?? filePath;
+}
+
+/** Don't ask again choices for `host_run` (ADR 0077 §4): `<kind>:<mount point>`. */
+const LASTING_KINDS: Record<string, string> = {
+  'network-delete': 'Delete files on',
+  'network-change': 'Change files on',
+  'too-large': 'Make changes too large to keep on',
+};
+
+function describeLastingGrant(resource: string): { label: string; detail: string | null } {
+  if (resource.startsWith('defaults:')) {
+    const domain = resource.slice('defaults:'.length);
+    return domain.startsWith('currentHost:')
+      ? { label: `Settings in ${domain.slice('currentHost:'.length)} (this Mac only)`, detail: null }
+      : { label: `Settings in ${domain}`, detail: null };
+  }
+  const at = resource.indexOf(':');
+  const kind = LASTING_KINDS[resource.slice(0, at)];
+  const mount = resource.slice(at + 1);
+  if (at < 0 || !kind) return { label: 'host_lasting', detail: resource };
+  const where = mount === '/' ? 'this computer' : `"${basename(mount)}"`;
+  return { label: `${kind} ${where} without asking`, detail: mount };
 }
 
 export function describeGrant(grant: HostBridgeGrant): { label: string; detail: string | null } {
@@ -33,6 +56,8 @@ export function describeGrant(grant: HostBridgeGrant): { label: string; detail: 
       return { label: 'Read recent app errors', detail: null };
     case 'read_file':
       return { label: `Read ${basename(grant.resource)}`, detail: grant.resource };
+    case 'host_lasting':
+      return describeLastingGrant(grant.resource);
     default:
       return { label: grant.capability, detail: grant.resource === '*' ? null : grant.resource };
   }
@@ -104,7 +129,7 @@ export const ComputerAccessPanel: React.FC = () => {
   const hostCallbacks = useStackCapability('hostCallbacks');
   if (!hostCallbacks) {
     return (
-      <SettingsSection id="settings-computer-access" className="wb-computer-access" title="Computer access">
+      <SettingsSection id="settings-computer-access" className="wb-computer-access" title={`${agentName}’s access`}>
         <StackCapabilityNote capability="hostCallbacks" />
       </SettingsSection>
     );
@@ -122,7 +147,7 @@ export const ComputerAccessPanel: React.FC = () => {
       className="wb-computer-access"
       title={
         <>
-            Computer access
+            {agentName}’s access
             <InfoTip label="computer access">
               <p>
                 {agentName} can ask {APP_NAME} to show notifications, open pages in your browser, use the clipboard,

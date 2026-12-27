@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import fsp, { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PredictedWrite } from '../hostRunPredict';
 import { COPY_CAP_PER_CALL, COPY_CAP_TOTAL, RestoreArea, type KeptOriginal } from '../restoreArea';
 import { volumeOf, type VolumeInfo } from '../volumes';
@@ -73,6 +73,31 @@ describe('RestoreArea', () => {
     await ra.restore('e1', res.kept[0]);
     expect(sha(await readFile(f))).toBe(sha('original\n'));
     expect((await stat(f)).mode & 0o7777).toBe(0o640);
+  });
+
+  it.runIf(process.platform !== 'win32')('gives the manifest the default mode', async () => {
+    const f = path.join(work, 'a.txt');
+    await writeFile(f, 'x');
+    const umask = process.umask(0o022);
+    try {
+      expect((await area().keep('e1', [write(f)])).ok).toBe(true);
+    } finally {
+      process.umask(umask);
+    }
+    expect((await stat(path.join(root, 'e1', 'manifest.json'))).mode & 0o7777).toBe(0o644);
+  });
+
+  it('writes the manifest through a hidden temp file, and removes the entry when that write fails', async () => {
+    const f = path.join(work, 'a.txt');
+    await writeFile(f, 'x');
+    const rename = vi.spyOn(fsp, 'rename').mockRejectedValue(new Error('busy'));
+    try {
+      await expect(area().keep('e1', [write(f)])).rejects.toThrow('busy');
+      expect(path.basename(String(rename.mock.calls[0][0]))).toMatch(/^\.manifest\.json\.[0-9a-f]+\.tmp$/);
+    } finally {
+      rename.mockRestore();
+    }
+    expect(await readdir(root)).toEqual([]);
   });
 
   it('says whether a folder is kept for an entry, and refuses an id that isn’t one name', async () => {

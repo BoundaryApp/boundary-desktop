@@ -10,6 +10,8 @@ import {
   moveEntry,
   privateCutIndex,
   removeEntry,
+  replaceEntry,
+  resolvedEntryKey,
   skipReason,
   stackChange,
   storedStack,
@@ -45,15 +47,45 @@ describe('the Inference stack', () => {
     expect(moveEntry([local, maya], 0, -1)).toEqual([local, maya]);
     expect(moveEntry([local, maya], 1, 1)).toEqual([local, maya]);
     expect(removeEntry([local, maya, cloud], 1)).toEqual([local, cloud]);
+    expect(replaceEntry([local, maya, cloud], 1, { slot: 'openrouter' })).toEqual([local, { slot: 'openrouter' }, cloud]);
   });
 
-  it('asks for an app switch only when the first entry changes, by slot alone', () => {
+  it('asks for an app switch only when the first entry changes, keeping the model it names', () => {
     expect(stackChange([local, maya, cloud], [local, cloud, maya])).toEqual({ first: null, fallbacks: [cloud, maya] });
     expect(stackChange([local, maya], [maya, local])).toEqual({ first: maya, fallbacks: [local] });
-    expect(stackChange([maya, cloud], [{ slot: 'openrouter', modelId: 'x/y' }, maya])).toEqual({
-      first: cloud,
+    expect(stackChange([maya, cloud], [{ slot: 'openrouter', modelId: ' x/y ' }, maya])).toEqual({
+      first: { slot: 'openrouter', modelId: 'x/y' },
       fallbacks: [maya],
     });
+    expect(stackChange([maya, cloud], [cloud, maya])).toEqual({ first: cloud, fallbacks: [maya] });
+  });
+
+  it('lists a first entry with the model it names on its account', () => {
+    const status = {
+      ...emptyInferenceProvidersStatus(),
+      appDefault: 'openrouter' as const,
+      appDefaultModel: 'qwen/qwen3-8b',
+      appFallbacks: [cloud],
+    };
+    expect(storedStack(status)).toEqual([{ slot: 'openrouter', modelId: 'qwen/qwen3-8b' }, cloud]);
+  });
+
+  it('keys a slot entry with no model by the account’s own model', () => {
+    const slots = { openrouter: { configured: true, modelId: 'y' } };
+    expect(resolvedEntryKey({ slot: 'openrouter' }, slots)).toBe('openrouter:y');
+    expect(resolvedEntryKey({ slot: 'openrouter', modelId: 'y' }, slots)).toBe('openrouter:y');
+    expect(resolvedEntryKey({ slot: 'openrouter', modelId: 'z' }, slots)).toBe('openrouter:z');
+    expect(resolvedEntryKey(maya, slots)).toBe(`peer:${PEER.circleId}:${PEER.providerId}:qwen3-32b`);
+  });
+
+  it('lists once two entries that became the same model when the account’s own model changed', () => {
+    const status = {
+      ...emptyInferenceProvidersStatus(),
+      appDefault: 'local' as const,
+      appFallbacks: [cloud, { slot: 'openrouter' as const, modelId: 'y' }],
+      slots: { openrouter: { configured: true, modelId: 'y' } },
+    };
+    expect(storedStack(status)).toEqual([local, cloud]);
   });
 
   it('matches main’s description to a stored entry by key', () => {
@@ -62,17 +94,17 @@ describe('the Inference stack', () => {
     expect(entryState(stack, cloud)).toBeNull();
   });
 
-  it('names why an entry is skipped, from its state or its slot’s health', () => {
-    expect(skipReason(state(maya, { stale: 'provider-untrusted' }), undefined, 'Maya')).toBe('You haven’t trusted Maya');
-    expect(skipReason(state(cloud), { health: 'unauthorized' } as never, 'OpenRouter')).toBe('Needs signing in again');
-    expect(skipReason(state(local), { health: 'unreachable' } as never, 'Local')).toBe('Not answering');
-    expect(skipReason(state(local), { health: 'reachable' } as never, 'Local')).toBeNull();
+  it('names why an entry is skipped, from its stale reason or its slot’s health', () => {
+    expect(skipReason('provider-untrusted', undefined, 'Maya')).toBe('You haven’t trusted Maya');
+    expect(skipReason(null, { health: 'unauthorized' } as never, 'OpenRouter')).toBe('Needs signing in again');
+    expect(skipReason(null, { health: 'unreachable' } as never, 'Local')).toBe('Not answering');
+    expect(skipReason(null, { health: 'reachable' } as never, 'Local')).toBeNull();
   });
 
   it('keeps a confidential pool’s model when it moves first, and says why it’s skipped', () => {
     const pool: InferenceChainEntry = { slot: 'confidential', modelId: 'qwen' };
     expect(stackChange([local, pool], [pool, local])).toEqual({ first: pool, fallbacks: [local] });
-    expect(skipReason(state(pool, { stale: 'pool-no-provider' }), undefined, 'Confidential')).toBe(
+    expect(skipReason('pool-no-provider', undefined, 'Confidential')).toBe(
       'No added provider serves this model now'
     );
   });

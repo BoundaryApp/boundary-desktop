@@ -11,6 +11,7 @@ import {
   setUpScreen,
   tearDownScreen,
 } from './workbenchChatScreenHarness';
+import { goToPage } from './goToPage';
 
 vi.mock('../HermesChatRuntimeProvider', () => import('./workbenchChatScreenMocks'));
 vi.mock('../WorkbenchThread', () => import('./workbenchChatScreenMocks'));
@@ -44,6 +45,7 @@ describe('WorkbenchChatScreen chrome', () => {
       memberSlugs: ['assistant', 'ana'],
       createdAt: '2026-09-23T00:00:00.000Z',
       updatedAt: new Date().toISOString(),
+      projectId: 'p1',
     };
     const now = new Date().toISOString();
     const record = (over: Record<string, unknown>) => ({
@@ -64,13 +66,15 @@ describe('WorkbenchChatScreen chrome', () => {
       listAgents.mockResolvedValue({
         success: true,
         agents: [hermesAgent, ana],
-        standingDmByAgent: { ana: 't-ana' },
+        standingDmByAgent: {},
+        // Ana's thread in Job Search, the project shown (quiet start decision 9).
+        projectThreadsByAgent: { ana: { p1: 't-ana' } },
       });
       listChannels.mockResolvedValue({ success: true, channels: [room], lastOpened: { kind: 'dm', id: 't-ana' } });
       listThreads.mockResolvedValue({
         success: true,
         threads: [
-          { id: 't-ana', title: 'DM · Ana', agentSlug: 'ana', kind: 'dm', updatedAt: now },
+          { id: 't-ana', title: 'DM · Ana', agentSlug: 'ana', kind: 'dm', agentScope: 'p1', projectId: 'p1', updatedAt: now },
           { id: 's-room', title: '#research', kind: 'channel', channelId: 'ch1', channelSlug: 'research', agentSlug: 'assistant', updatedAt: now },
           { id: 't-h', title: 'Plan', agentSlug: 'assistant', kind: 'hermes', projectId: 'p1', updatedAt: now },
         ],
@@ -85,12 +89,15 @@ describe('WorkbenchChatScreen chrome', () => {
       });
     });
 
-    it('counts unseen replies on the rail and clears the count when Mentions opens', async () => {
+    it("counts unseen replies on search's Go to and clears the count when Mentions opens", async () => {
       await renderScreen();
-      const row = await screen.findByRole('button', { name: 'Mentions, 2 new' });
+      fireEvent.click(screen.getByRole('button', { name: 'Search and go to' }));
+      const row = await screen.findByRole('option', { name: /^Mentions.*2 new$/ });
       fireEvent.click(row);
       await waitFor(() => expect(markMentionsSeen).toHaveBeenCalled());
-      expect(await screen.findByRole('button', { name: 'Mentions' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Search and go to' }));
+      expect(screen.getByRole('option', { name: /^Mentions/ }).textContent).not.toContain('new');
+      fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
       // The cards keep their pills for this visit.
       expect(screen.getAllByText('New reply')).toHaveLength(2);
     });
@@ -104,13 +111,15 @@ describe('WorkbenchChatScreen chrome', () => {
       expect(screen.getByRole('tab', { name: /In channels/ }).getAttribute('aria-selected')).toBe('true');
       fireEvent.click(screen.getByRole('button', { name: 'Plan' }));
       expect(await screen.findByText('thread:Plan')).toBeTruthy();
-      fireEvent.click(screen.getByRole('button', { name: /Ana/ }));
+      fireEvent.click(
+        within(screen.getByRole('group', { name: 'Agents' })).getByRole('button', { name: /^(?!Remove|Details).*Ana/ })
+      );
       expect(await screen.findByText('thread:Ana')).toBeTruthy();
     });
 
     it('opens a mention in its room, focused on your message', async () => {
       await renderScreen();
-      fireEvent.click(await screen.findByRole('button', { name: /^Mentions/ }));
+      goToPage('Mentions');
       const list = await screen.findByRole('list', { name: 'Mentions' });
       fireEvent.click(within(list).getAllByRole('button', { name: 'Open in #research' })[0]);
       expect(await screen.findByText('focus:@Ana pricing?')).toBeTruthy();
@@ -119,12 +128,12 @@ describe('WorkbenchChatScreen chrome', () => {
 
     it('focuses the mention once: a detour and a return open the room without it', async () => {
       await renderScreen();
-      fireEvent.click(await screen.findByRole('button', { name: /^Mentions/ }));
+      goToPage('Mentions');
       const list = await screen.findByRole('list', { name: 'Mentions' });
       fireEvent.click(within(list).getAllByRole('button', { name: 'Open in #research' })[0]);
       expect(await screen.findByText('focus:@Ana pricing?')).toBeTruthy();
 
-      fireEvent.click(screen.getByRole('button', { name: 'All chats' }));
+      goToPage('All chats');
       const all = await screen.findByRole('list', { name: 'All chats' });
       fireEvent.click(within(all).getAllByText(/research/)[0]);
       expect(await screen.findByText(/thread:#research/)).toBeTruthy();
@@ -133,7 +142,7 @@ describe('WorkbenchChatScreen chrome', () => {
 
     it('continues in the DM with the exchange as a quote', async () => {
       await renderScreen();
-      fireEvent.click(await screen.findByRole('button', { name: /^Mentions/ }));
+      goToPage('Mentions');
       fireEvent.click(await screen.findByRole('button', { name: 'Continue in DM with Ana' }));
       expect(await screen.findByText(/quote:In #research you asked: @Ana pricing\?/)).toBeTruthy();
       expect(screen.getByText(/Ana: Two vendors\./)).toBeTruthy();
@@ -145,7 +154,7 @@ describe('WorkbenchChatScreen chrome', () => {
         thread: { id: 't-new', title: 'New chat', agentSlug: 'assistant', kind: 'hermes', projectId: 'p1' },
       });
       await renderScreen();
-      fireEvent.click(await screen.findByRole('button', { name: /^Mentions/ }));
+      goToPage('Mentions');
       fireEvent.click(await screen.findByRole('button', { name: 'Continue in a Hermes chat' }));
       await waitFor(() => expect(createHermesChat).toHaveBeenCalled());
       expect(await screen.findByText(/quote:In #research you asked: @Hermes sum up/)).toBeTruthy();
@@ -153,7 +162,7 @@ describe('WorkbenchChatScreen chrome', () => {
 
     it('asks again by pre-filling the room composer, unsent', async () => {
       await renderScreen();
-      fireEvent.click(await screen.findByRole('button', { name: /^Mentions/ }));
+      goToPage('Mentions');
       fireEvent.click(await screen.findByRole('button', { name: 'Ask again' }));
       expect(await screen.findByText('draft:@Ana dates?')).toBeTruthy();
     });

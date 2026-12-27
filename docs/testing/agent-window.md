@@ -28,7 +28,7 @@ The same in-window setup as the button steps above.
 6. Pick another chat from the list, close the window and reopen it: it opens on the chat you picked. **New chat** starts a chat in the same project as the one that was open.
 7. Drag the window's bottom right corner: it resizes between 384×520 and 480×720. Move the button to each corner and open the window: it opens toward the middle and stays on screen. Make the app window small and check it still fits.
 8. Drag text from a Circle message onto the window's composer: it isn't dropped. Paste works.
-9. Trigger an approval from the window (ask the agent to run a shell command with approvals on): it shows in the window. Ask for coding access to a folder: the window shows "This chat wants to work in a folder on your Mac" with **Answer in Chat**, which opens the chat in Chat.
+9. Trigger an approval from the window (ask the agent to run a shell command with approvals on): it shows in the window. Ask for coding access to a folder: the window shows "This chat wants to work in a folder on your Mac" with **Answer in Chat**, which opens the chat in Chat with the full card above the composer. Answer it there and reopen the window: the line is gone.
 10. Open a sheet with the window open: the sheet covers both and neither takes clicks.
 11. With the button at bottom right, make the app window narrower than 720 pixels and open the window. It opens as a sheet against the content area's right side, 384 pixels wide, from under the title row to the bottom, with no resize corner. Widen the app window past 720 pixels: it goes back beside the button.
 12. Narrow the app window below 420 pixels: the sheet fills the content area's width, and nothing scrolls sideways, including the reply's table and the composer.
@@ -65,7 +65,7 @@ macOS only. A build made for testing starts with **Settings → Chat → Keep th
 17. Click into another app with the panel open: the panel stays. Escape, ×, the button and ⌘J (with Boundary in front) each close it. A running reply keeps running.
 18. In the panel, click a link in one of the agent's replies: the link prompt opens in the panel, and **Open** opens your browser. Copy a reply from its **More** menu and paste it in another app. On **Circles**, start editing one of your messages and press Escape: the edit ends and the panel stays. Open a message's delete sheet and press Escape: the sheet closes and the panel stays.
 19. Drag a file from Finder and some text from Safari onto the panel: the cursor shows no drop, and nothing lands. Paste text into the box: it works.
-20. Ask the agent for something that needs a folder it can't reach. The panel shows "This chat wants to work in a folder on your Mac" with **Answer in Boundary's window**, which opens the chat in the window. An approval or a credential prompt shows in the panel itself.
+20. Ask the agent for something that needs a folder it can't reach. The panel shows "This chat wants to work in a folder on your Mac" with **Answer in Boundary's window**, which opens the chat in the window with the full card above the composer. An approval or a credential prompt shows in the panel itself.
 21. On **Circles**: every Circle in name order, bold with counts. Pick one: its last channel opens, with the coloured edge on the box and "Everyone in *Circle* gets a copy". The **Conversation** picker lists channels and direct messages.
 22. Open the same channel on the Circles screen and type in either box: the other shows the same draft. Picking a channel in the panel doesn't change which Circle the Circles screen shows.
 23. With the panel focused on a channel, have someone post there: no notification, and the channel isn't counted unread. Click into another app and have them post again: a notification arrives.
@@ -74,8 +74,8 @@ macOS only. A build made for testing starts with **Settings → Chat → Keep th
 ### Shortcuts and hidden work
 
 25. With Boundary in front, ⌘J opens and closes the panel from every screen, Chat included. In the panel, ⌘N does nothing.
-26. In **Settings → Chat → Shortcut from any app**, it reads **None**. **Record shortcut**, then press ⌘J: it's refused with a line about other apps. Press ⇧A: it's refused too. Record ⌃⌥B: it shows ⌃⌥B. Switch to another app and press ⌃⌥B: the panel opens and closes.
-27. Record a shortcut another app holds, such as Spotlight's ⌘Space: a line says another app is using it, and the setting reads **None**. If a shortcut doesn't work after a relaunch, look for why (use the instance's name in place of `Boundary` for a build with another name):
+26. In **Settings → Chat → Shortcut from any app**, it reads **None**. **Record shortcut**, then press ⌘J: it's refused with a line about other apps. Press ⇧A: it's refused too. Record ⌃⌥B: it shows ⌃⌥B. Switch to another app and press ⌃⌥B: the panel opens and closes. Record ⌘J, then ⇧A, again: each is refused with its line, the setting still shows ⌃⌥B, and ⌃⌥B still opens the panel from another app.
+27. Record a shortcut another app holds, such as Spotlight's ⌘Space. macOS doesn't report that another app has it, so no line about another app appears. If the press reaches Boundary, the setting shows ⌘Space; if the other app takes the press, the setting still shows ⌃⌥B. Record ⌃⌥B again before going on. If a shortcut doesn't work after a relaunch, look for why (use the instance's name in place of `Boundary` for a build with another name):
 
 ```bash
 grep -n "panel shortcut not held" ~/Library/Logs/Boundary/boundary-debug.log | tail -5

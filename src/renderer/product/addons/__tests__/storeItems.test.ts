@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addonStoreItem, discoverShelves, isInstalled, onServicesHome, type StoreItem } from '../storeItems';
-import { hostedWorkspace, lightragListing, listing, localWorkspace, n8nListing, snapshot } from './addonFixtures';
+import { assessAddonFit } from '../../../../shared/addonFit';
+import { actualListing, hostedWorkspace, lightragListing, listing, localWorkspace, n8nListing, snapshot } from './addonFixtures';
 
 const state = (...args: Parameters<typeof addonStoreItem>) => addonStoreItem(...args).state;
 
@@ -10,7 +11,22 @@ describe('addonStoreItem', () => {
   });
 
   it('says it won’t fit when the engine lacks memory', () => {
-    expect(state(listing({ usedMiB: 11800 }), null, [])).toEqual({ kind: 'view', line: 'Won’t fit', tone: 'danger' });
+    expect(state(listing({ usedMiB: 11800, engineResizable: false }), null, [])).toEqual({ kind: 'view', line: 'Won’t fit', tone: 'danger' });
+  });
+
+  it('sends Twenty to its page, which makes room, when the engine can grow', () => {
+    const short = listing({ usedMiB: 11800 });
+    expect(short.fit.suggestedEngineMiB).not.toBeNull();
+    expect(state(short, null, [])).toEqual({ kind: 'view', line: 'Needs more memory', tone: 'warn' });
+    expect(addonStoreItem(short, null, []).fits).toBe(true);
+  });
+
+  it('says Actual won’t fit when memory is short, since its install can’t make room', () => {
+    const base = actualListing();
+    const facts = { ...base.facts, usedMiB: 11800 };
+    const short = { ...base, facts, fit: assessAddonFit(base.entry, facts) };
+    expect(short.fit.suggestedEngineMiB).not.toBeNull();
+    expect(state(short, null, [])).toEqual({ kind: 'view', line: 'Won’t fit', tone: 'danger' });
   });
 
   it('says the stack isn’t running when the engine reports no memory', () => {
@@ -46,8 +62,8 @@ describe('addonStoreItem', () => {
 
   it('fits unless it isn’t installed and the engine lacks room; an engine that’s down hides nothing', () => {
     expect(addonStoreItem(listing(), null, []).fits).toBe(true);
-    expect(addonStoreItem(listing({ usedMiB: 11800 }), null, []).fits).toBe(false);
-    expect(addonStoreItem(listing({ usedMiB: 11800 }, true), null, []).fits).toBe(true);
+    expect(addonStoreItem(listing({ usedMiB: 11800, engineResizable: false }), null, []).fits).toBe(false);
+    expect(addonStoreItem(listing({ usedMiB: 11800, engineResizable: false }, true), null, []).fits).toBe(true);
     expect(addonStoreItem(listing({ engineMiB: 0, usedMiB: 0 }), null, []).fits).toBe(true);
   });
 });
@@ -80,7 +96,7 @@ describe('onServicesHome', () => {
     expect(home(addonStoreItem(listing(), failed, []))).toBe(true);
 
     expect(home(addonStoreItem(listing(), null, []))).toBe(false);
-    expect(home(addonStoreItem(listing({ usedMiB: 11800 }), null, []))).toBe(false);
+    expect(home(addonStoreItem(listing({ usedMiB: 11800, engineResizable: false }), null, []))).toBe(false);
     expect(home(addonStoreItem(listing({ engineMiB: 0, usedMiB: 0 }), null, []))).toBe(false);
   });
 

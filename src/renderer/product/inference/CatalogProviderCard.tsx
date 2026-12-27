@@ -16,6 +16,7 @@ import { SignupStartSheet } from './SignupStartSheet';
 import { signupRunLines } from './signupRunCopy';
 import { slotHealthLabel } from './slotHealthLabel';
 import { useSignupFlag } from './useSignupFlag';
+import { THIS_HOST } from '../thisHost';
 
 function pill(connected: boolean, health: LlmSlotHealth | undefined): { label: string; tone: string } {
   if (!connected) return { label: 'Not connected', tone: '' };
@@ -46,7 +47,9 @@ export const CatalogProviderCard: React.FC<{
   isDefault?: boolean;
   /** The newest sign-up run for this provider, from `useSignupRuns`. */
   run?: SignupRunRecord;
-}> = ({ entry, status, isDefault = false, run }) => {
+  /** Display name of another provider's open sign-up, which Start would give up. */
+  givesUp?: string;
+}> = ({ entry, status, isDefault = false, run, givesUp }) => {
   const slot = catalogSlotId(entry.id);
   const [pasting, setPasting] = useState(false);
   const [apiKey, setApiKey] = useState('');
@@ -151,7 +154,17 @@ export const CatalogProviderCard: React.FC<{
     return () => clearTimeout(timer);
   }, [inStartWindow, startedAt]);
   const runConnected = runView?.state === 'connected';
+  const runUnsent = runView?.state === 'unsent';
   const runNeedsChat = runView?.state === 'waiting' || runView?.state === 'stopped';
+
+  // Main marks the run sent; if this fails the run stays unsent and the card offers Send it.
+  const reportSent = async (threadId: string) => {
+    try {
+      await window.electronAPI.providerSignup.sent({ threadId });
+    } catch {
+      // Left unsent on purpose.
+    }
+  };
 
   const signUp = async (profile?: SignupProfile) => {
     setBusy(true);
@@ -178,9 +191,33 @@ export const CatalogProviderCard: React.FC<{
         );
       } else {
         unsentRun.current = null;
+        void reportSent(run.chatId);
       }
     } catch {
       setSheetError(`Unable to start the ${entry.displayName} sign-up.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // The run's request was never sent (Boundary closed first): ask main for it again and send it.
+  const sendUnsent = async () => {
+    setBusy(true);
+    setSignupError(null);
+    try {
+      const again = await window.electronAPI.providerSignup.resend({ catalogId: entry.id });
+      if (!again.success || !again.threadId || !again.prompt) {
+        setSignupError(again.error ?? `Unable to send the ${entry.displayName} sign-up request.`);
+        return;
+      }
+      const sent = await requestChatSend({ chatId: again.threadId, text: again.prompt });
+      if ('error' in sent) {
+        setSignupError(sent.error);
+        return;
+      }
+      void reportSent(again.threadId);
+    } catch {
+      setSignupError(`Unable to send the ${entry.displayName} sign-up request.`);
     } finally {
       setBusy(false);
     }
@@ -245,6 +282,11 @@ export const CatalogProviderCard: React.FC<{
     >
       <p>{runLines.text}</p>
       {runLines.next ? <p>{runLines.next}</p> : null}
+      {runUnsent ? (
+        <Button variant="secondary" type="button" disabled={busy} onClick={() => void sendUnsent()}>
+          Send it
+        </Button>
+      ) : null}
       {run && runNeedsChat ? (
         <Button variant="secondary" type="button" onClick={() => requestChatOpen(run.sessionId)}>
           Open the chat
@@ -259,6 +301,7 @@ export const CatalogProviderCard: React.FC<{
       open={sheetOpen}
       busy={busy}
       error={sheetError}
+      givesUp={givesUp}
       onStart={(profile) => void signUp(profile)}
       onClose={() => setSheetOpen(false)}
     />
@@ -280,7 +323,7 @@ export const CatalogProviderCard: React.FC<{
       <Field
         label="API key"
         htmlFor={`catalog-key-${entry.id}`}
-        hint={`Paste a key from your ${entry.displayName} account. It is stored encrypted on this Mac.`}
+        hint={`Paste a key from your ${entry.displayName} account. It is stored encrypted on ${THIS_HOST}.`}
       >
         <PasswordField
           id={`catalog-key-${entry.id}`}

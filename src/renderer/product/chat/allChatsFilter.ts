@@ -2,15 +2,13 @@ import type {
   HermesChatThreadSummary,
   HermesConversationKind,
 } from '../../../shared/types/hermesChat';
-import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import { type AgentProfile, BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
 import { hermesSessionSourceLabel } from '../../../shared/types/hermesSessionSource';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { conversationAgent, conversationTitle } from './conversationKinds';
-import { inProject } from './projectMove';
 
-/** The project filter's value for No project; null means any project. */
+/** The scope filter's value for Home; null means any scope. */
 export const NO_PROJECT_FILTER = 'none';
 
 /** All chats filters (ADR 0023). Every field narrows; null / 'all' means "any". */
@@ -20,7 +18,7 @@ export interface AllChatsFilter {
   agentSlug: string | null;
   /** A `hermesSessionSourceLabel` value, e.g. "Telegram". Sessions with none count as "App". */
   source: string | null;
-  /** A project id, `none` for No project, or null for any (ADR 0024 §8). DMs are never filed. */
+  /** A project id, `none` for No project, or null for any (ADR 0024 §8, 0084 §8). */
   project: string | null;
   query: string;
 }
@@ -71,7 +69,7 @@ export function emptyFilterMessage(
     parts.push(`with ${agents.find((a) => a.slug === filter.agentSlug)?.displayName ?? filter.agentSlug}`);
   }
   if (filter.source) parts.push(`from ${filter.source}`);
-  if (filter.project === NO_PROJECT_FILTER) parts.push('with no project');
+  if (filter.project === NO_PROJECT_FILTER) parts.push('at Home');
   else if (filter.project) parts.push(`in ${projectName?.(filter.project) ?? 'that project'}`);
   if (filter.query.trim()) parts.push(`matching “${filter.query.trim()}”`);
   return `${parts.join(' ')}.`;
@@ -80,7 +78,12 @@ export function emptyFilterMessage(
 export function filterAllChats(
   threads: readonly HermesChatThreadSummary[],
   filter: AllChatsFilter,
-  ctx: { agents: readonly AgentProfile[]; channels: readonly ChannelRecord[] }
+  ctx: {
+    agents: readonly AgentProfile[];
+    channels: readonly ChannelRecord[];
+    /** Where a conversation is listed (`conversationScope`). */
+    scopeOf: (thread: HermesChatThreadSummary) => string | null | undefined;
+  }
 ): HermesChatThreadSummary[] {
   const needle = filter.query.trim().toLowerCase();
   const channelFor = (t: HermesChatThreadSummary) =>
@@ -101,7 +104,7 @@ export function filterAllChats(
 
     if (
       filter.project &&
-      !inProject(thread, filter.project === NO_PROJECT_FILTER ? null : filter.project)
+      ctx.scopeOf(thread) !== (filter.project === NO_PROJECT_FILTER ? null : filter.project)
     ) {
       return false;
     }

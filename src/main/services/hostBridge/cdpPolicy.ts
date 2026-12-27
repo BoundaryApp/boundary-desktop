@@ -3,8 +3,8 @@ import { APP_NAME } from '../../../shared/buildIdentity';
  * What the browser relay lets through (ADR 0027 §5–6). Pure functions so they can be tested
  * without a browser.
  *
- * Commands: a denylist of the methods that read or export credentials wholesale, plus a few that
- * hand control to someone else. Everything else passes and is counted, so a traced run of
+ * Commands: a denylist of the methods that read or export credentials wholesale, those that open a
+ * local file by path, and a few that hand control to someone else. Everything else passes and is counted, so a traced run of
  * Hermes's driver can turn this into an allowlist later.
  *
  * Sites: every navigation the relay can see is checked. `file:` and browser-internal pages are
@@ -29,8 +29,37 @@ const BLOCKED_METHODS = new Set([
   'Target.exposeDevToolsProtocol',
 ]);
 
+/**
+ * Drives a non-flat session by wrapping a call in a string, which these checks never read: it
+ * could carry `Network.getAllCookies`, `IO.read` or a `file:` navigation.
+ */
+const WRAPPED_CALL = 'Target.sendMessageToTarget';
+
+/**
+ * Methods that open sessions. Every session must be flat, so each call on it reaches the relay
+ * on its own with a `sessionId` and passes these checks. CDP's `flatten` defaults to false, so it
+ * has to be `true`; for setAutoAttach only when it turns auto-attach on. The same rule as the
+ * stack's browser gateway (`compose/web-browser/gateway/rules.py`, `_attach_verdict`).
+ */
+function notFlatReason(method: string, params: Record<string, unknown> | undefined): string | null {
+  if (method !== 'Target.attachToTarget' && method !== 'Target.setAutoAttach') return null;
+  if (method === 'Target.setAutoAttach' && params?.autoAttach !== true) return null;
+  return params?.flatten === true ? null : `${APP_NAME}'s browser only supports flattened sessions.`;
+}
+
 /** Whole domains that are storage or request interception. */
 const BLOCKED_DOMAINS = ['Fetch.', 'DOMStorage.', 'IndexedDB.', 'CacheStorage.'];
+
+/**
+ * Methods that give Chrome a path to open. Chrome runs on the user's computer, so a page could be
+ * handed any file Chrome can read and page script could read it back. `Input.dispatchDragEvent` is
+ * refused with or without `data.files`; a drag made of `Input.dispatchMouseEvent` calls passes. The
+ * same list as the stack's browser gateway (`compose/web-browser/gateway/rules.py`).
+ */
+const FILE_METHODS = new Set(['DOM.setFileInputFiles', 'Page.handleFileChooser', 'Input.dispatchDragEvent']);
+
+/** Whole domains that install or open things from a path. */
+const FILE_DOMAINS = ['PWA.', 'Extensions.'];
 
 /**
  * Hermes answers page dialogs (alert, confirm) through a "dialog bridge": a page script sends a
@@ -95,14 +124,25 @@ export function blockedMethodReason(
   role: CdpClientRole = 'agent'
 ): string | null {
   if (role === 'credentials') {
-    return CREDENTIAL_METHODS.has(method) ? null : `${APP_NAME}'s browser doesn't allow ${method} for the credential client.`;
+    if (!CREDENTIAL_METHODS.has(method)) return `${APP_NAME}'s browser doesn't allow ${method} for the credential client.`;
+    return notFlatReason(method, params);
   }
   if (method === 'Fetch.enable' && isDialogBridgeFetchEnable(params)) return null;
   if (FETCH_ANSWERS.has(method)) return null;
+  if (method === 'Target.attachToBrowserTarget') {
+    // Sent on a page session too, not only on the browser.
+    return `${APP_NAME}'s browser doesn't allow a browser-wide session.`;
+  }
+  if (method === WRAPPED_CALL) {
+    return `${APP_NAME}'s browser doesn't allow ${method}: send each call on a flattened session instead.`;
+  }
   if (BLOCKED_METHODS.has(method) || BLOCKED_DOMAINS.some((prefix) => method.startsWith(prefix))) {
     return `${APP_NAME}'s browser doesn't allow ${method}: it reads or changes stored logins and site data.`;
   }
-  return null;
+  if (FILE_METHODS.has(method) || FILE_DOMAINS.some((prefix) => method.startsWith(prefix))) {
+    return `${APP_NAME}'s browser doesn't allow ${method}: the agent can't open files on this computer through it.`;
+  }
+  return notFlatReason(method, params);
 }
 
 export interface SitePolicy {

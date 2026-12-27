@@ -1,5 +1,7 @@
+import { EventEmitter } from 'node:events';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HostResourceSnapshot } from '../../../../shared/types/hostResources';
+import type { DockerComposeConfig } from '../../dockerService';
 import { captureIpcHandlers } from '../../__tests__/captureIpcHandlers';
 
 const docker = vi.hoisted(() => ({ client: null as unknown }));
@@ -11,6 +13,20 @@ vi.mock('../HostResourceAttribution', () => ({
 
 let handler: ReturnType<typeof captureIpcHandlers>['handler'];
 let listCalls = 0;
+const streams: Array<EventEmitter & { destroy: ReturnType<typeof vi.fn> }> = [];
+const client = {
+  ping: vi.fn(async () => 'OK'),
+  getEvents: vi.fn(async () => {
+    const stream = Object.assign(new EventEmitter(), { destroy: vi.fn() });
+    streams.push(stream);
+    return stream;
+  }),
+  listContainers: vi.fn(async () => {
+    listCalls++;
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    return [];
+  }),
+};
 
 function fakeContents(id: number) {
   const sent: unknown[] = [];
@@ -28,20 +44,17 @@ function fakeContents(id: number) {
 
 /** Runs the fake clock forward, settling every read the handlers started meanwhile. */
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const subscribe = (contents: unknown) => handler('resources:subscribe-compose-inventory')({ sender: contents });
+const unsubscribe = (contents: unknown) => handler('resources:unsubscribe-compose-inventory')({ sender: contents });
+/** Streams the service opened that nothing has closed. */
+const openStreams = () => streams.filter((stream) => stream.destroy.mock.calls.length === 0);
 
 beforeAll(async () => {
   ({ handler } = captureIpcHandlers());
+  docker.client = client;
   const { dockerService } = await import('../../dockerService');
-  // An already-connected client, so ensureReady starts no event stream or interval.
-  docker.client = {
-    ping: vi.fn(async () => 'OK'),
-    listContainers: vi.fn(async () => {
-      listCalls++;
-      await new Promise((resolve) => setTimeout(resolve, 1));
-      return [];
-    }),
-  };
-  Object.assign(dockerService as unknown as Record<string, unknown>, { docker: docker.client, isConnected: true });
+  // An already-connected client, so a read does not connect again.
+  Object.assign(dockerService as unknown as Record<string, unknown>, { docker: client, isConnected: true });
   const { registerResourceHandlers } = await import('../ipcHandlers');
   registerResourceHandlers();
 });
@@ -49,41 +62,78 @@ beforeAll(async () => {
 describe('compose inventory subscription', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    listCalls = 0;
+    streams.length = 0;
+    client.getEvents.mockClear();
   });
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('reads the inventory once per subscribe and once per engine update', async () => {
+  it('pushes once on subscribe, and pushes an update without reading again', async () => {
     const { dockerService } = await import('../../dockerService');
     const { contents, sent } = fakeContents(1);
-    listCalls = 0;
 
-    await handler('resources:subscribe-compose-inventory')({ sender: contents });
+    await subscribe(contents);
     await wait(300);
     expect(listCalls).toBe(1);
-    expect(sent).toHaveLength(1);
+    expect(sent).toEqual([{ engineRunning: true, projects: [] }]);
 
-    dockerService.emit('compose-configs-updated', []);
+    const config: DockerComposeConfig = { id: 'demo', name: 'demo', status: 'running', services: [], path: '/tmp/demo' };
+    dockerService.emit('compose-configs-updated', [config]);
     await wait(300);
-    expect(listCalls).toBe(2);
+    expect(listCalls).toBe(1);
     expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({ engineRunning: true, projects: [{ id: 'demo', path: '/tmp/demo' }] });
 
-    await handler('resources:unsubscribe-compose-inventory')({ sender: contents });
+    await unsubscribe(contents);
   });
 
-  it('does not start a read loop from get-compose-inventory', async () => {
-    const { contents } = fakeContents(2);
-    await handler('resources:subscribe-compose-inventory')({ sender: contents });
+  it('pushes engine-down when the service reports it disconnected', async () => {
+    const { dockerService } = await import('../../dockerService');
+    const { contents, sent } = fakeContents(2);
+    await subscribe(contents);
     await wait(50);
-    listCalls = 0;
 
-    const read = handler('resources:get-compose-inventory')({ sender: contents });
-    await wait(300);
-    await read;
+    dockerService.emit('disconnected');
+    expect(sent.at(-1)).toEqual({ engineRunning: false, projects: [] });
+
+    await unsubscribe(contents);
+  });
+
+  it('stops the event stream and poll on the last unsubscribe, and restarts them for a new subscriber', async () => {
+    const first = fakeContents(3);
+    const second = fakeContents(4);
+    await subscribe(first.contents);
+    await subscribe(second.contents);
+    await wait(50);
+    expect(client.getEvents).toHaveBeenCalledTimes(1);
+    expect(openStreams()).toHaveLength(1);
+
+    // One window left: the poll still runs.
+    await unsubscribe(first.contents);
+    listCalls = 0;
+    await wait(30_000);
+    expect(listCalls).toBe(1);
+    expect(openStreams()).toHaveLength(1);
+
+    await unsubscribe(second.contents);
+    expect(openStreams()).toHaveLength(0);
+    listCalls = 0;
+    await wait(120_000);
+    expect(listCalls).toBe(0);
+    expect(client.getEvents).toHaveBeenCalledTimes(1);
+
+    await subscribe(first.contents);
+    await wait(50);
+    expect(client.getEvents).toHaveBeenCalledTimes(2);
+    expect(openStreams()).toHaveLength(1);
+    listCalls = 0;
+    await wait(30_000);
     expect(listCalls).toBe(1);
 
-    await handler('resources:unsubscribe-compose-inventory')({ sender: contents });
+    await unsubscribe(first.contents);
+    expect(openStreams()).toHaveLength(0);
   });
 });
 

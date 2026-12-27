@@ -723,7 +723,7 @@ describe('a private project (ADR 0033 §4)', () => {
         modelId: 'qwen',
         floor: 'A' as const,
         lowestPrecision: 'fp8' as const,
-        providers: [{ providerId: 'prem', name: 'Prem', level: 'B' as const, precision: null as null, reason: 'below-level' as const }],
+        providers: [{ providerId: 'prem', name: 'Prem', level: 'B' as const, precision: null as null, reason: 'below-level' as const, levelCapReason: null as null }],
       };
       const privateStop = vi.fn(async () => stop);
       const { setInferenceChainConfidential } = await import('../../../inference/inferenceChainService');
@@ -992,7 +992,7 @@ describe('noteFallbackServed after a turn a pool answered', () => {
     setInferenceChainConfidential({
       poolSettings: () => DEFAULT_POOL_SETTINGS,
       poolStatus: async () => ({ serves: true, servesPrivate: true, contextLength: 32_768 }),
-      providerLabel: (id: string) => (id === 'near' ? { name: 'NEAR AI', level: 'B' as const } : null),
+      providerLabel: (id: string) => (id === 'near' ? { name: 'NEAR AI', level: 'B' as const, levelCapReason: null } : null),
     });
   });
 
@@ -1024,6 +1024,20 @@ describe('noteFallbackServed after a turn a pool answered', () => {
     expect(snapshot.marks).toEqual([]);
   });
 
+  it('records why the provider ran below its catalog level', async () => {
+    const { setInferenceChainConfidential } = await import('../../../inference/inferenceChainService');
+    setInferenceChainConfidential({
+      poolSettings: () => DEFAULT_POOL_SETTINGS,
+      poolStatus: async () => ({ serves: true, servesPrivate: true, contextLength: 32_768 }),
+      providerLabel: () => ({ name: 'Privatemode', level: 'B' as const, levelCapReason: 'unreviewed-release' as const }),
+    });
+    servedBySession = { s1: pool('near', null, 2_000) };
+    const { noteFallbackServed } = await import('../sessionInference');
+    const { listPoolServedTurns } = await import('../hermesAgentStore');
+    noteFallbackServed('s1', 1_000, true);
+    expect(listPoolServedTurns('s1')[0]).toMatchObject({ level: 'B', levelCapReason: 'unreviewed-release' });
+  });
+
   it('reads the chat’s own record before the latest answer for another chat', async () => {
     servedBySession = { s1: pool('near', null, 2_000) };
     latestServed = { slot: 'openrouter', modelId: 'x/other', fellBack: true, sessionKey: 's2', requestedAt: 3_000, at: 3_000 };
@@ -1032,6 +1046,21 @@ describe('noteFallbackServed after a turn a pool answered', () => {
     noteFallbackServed('s1', 1_000, true);
     expect(listPoolServedTurns('s1').map((turn) => turn.providerId)).toEqual(['near']);
     expect(listSessionInferenceMarks('s1')).toEqual([]);
+  });
+
+  it('finds the router’s record under the stored id when the turn ran under a runtime id', async () => {
+    // Hermes sends the agent's stored session id in the header; a turn runs under the gateway's
+    // runtime id, which the alias table ties to it.
+    const { setStoredSessionAlias, listPoolServedTurns } = await import('../hermesAgentStore');
+    setStoredSessionAlias('1c42cb42', 's1');
+    servedBySession = { s1: pool('near', null, 2_000) };
+    pendingMoves = { s1: 'rate-limited' };
+    const { noteFallbackServed } = await import('../sessionInference');
+    noteFallbackServed('1c42cb42', 1_000, true);
+    expect(listPoolServedTurns('1c42cb42').map((turn) => [turn.providerId, turn.moved])).toEqual([
+      ['near', 'rate-limited'],
+    ]);
+    expect(takenSince.at(-1)).toEqual(['s1', 1_000]);
   });
 
   it('keeps a move made by an earlier request of the turn, when the last one stayed', async () => {
@@ -1337,6 +1366,21 @@ describe('noteWordsCrossing (boundary zones decision 10)', () => {
     expect((await noted({ slot: 'local', modelId: 'qwen3:14b' })).entries).toEqual([
       expect.objectContaining({ destination: 'Another machine', zone: 'outside' }),
     ]);
+  });
+
+  it('reads the router’s record under the stored id when the turn ran under a runtime id', async () => {
+    const { setStoredSessionAlias } = await import('../hermesAgentStore');
+    setStoredSessionAlias('1c42cb42', 's1');
+    servedBySession = {
+      s1: { requestedAt: T + 1, at: T + 2, fellBack: false, slot: 'confidential', modelId: 'm', pool: { providerId: 'near', moved: null } },
+    };
+    const { noteWordsCrossing } = await import('../sessionInference');
+    const { getSessionCrossings } = await import('../hermesAgentStore');
+    expect(await noteWordsCrossing('1c42cb42', T)).toBe(true);
+    // The chat screen reads by either id.
+    for (const id of ['1c42cb42', 's1']) {
+      expect(getSessionCrossings(id).entries).toEqual([expect.objectContaining({ destination: 'NEAR AI', zone: 'edge' })]);
+    }
   });
 
   it('uses the applied model on a direct chain, and never another chat’s router answer', async () => {

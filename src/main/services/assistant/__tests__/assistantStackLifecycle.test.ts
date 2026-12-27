@@ -37,7 +37,7 @@ describe('assistantStackLifecycle', () => {
     );
   });
 
-  it('maps the shared database images without catching n8n postgres', () => {
+  it('maps the shared database images without catching the Twenty database', () => {
     expect(resolveContainerFromImageRef('postgres:18-alpine')).toBe('boundary-postgres-db');
     expect(resolveContainerFromImageRef('crystaldba/postgres-mcp:0.3.0')).toBe(
       'boundary-sql-mcp-ro'
@@ -46,13 +46,13 @@ describe('assistantStackLifecycle', () => {
     expect(resolveContainerFromProgressId('Container boundary-sql-mcp-rw')).toBe(
       'boundary-sql-mcp-rw'
     );
-    expect(resolveContainerFromProgressId('Container boundary-n8n-postgres')).not.toBe(
+    expect(resolveContainerFromProgressId('Container boundary-twenty-db')).not.toBe(
       'boundary-postgres-db'
     );
   });
 
   it('seeds one card per Boundary container', () => {
-    const services = seedServiceProgress();
+    const services = seedServiceProgress(['n8n', 'lightrag']);
     expect(services).toHaveLength(15);
     expect(services.map((s) => s.containerName)).toContain('boundary-hermes');
     expect(services.map((s) => s.containerName)).toContain('boundary-opencode');
@@ -62,7 +62,7 @@ describe('assistantStackLifecycle', () => {
   });
 
   it('maps image pull parent_id events onto service cards with download fill', () => {
-    let services = seedServiceProgress();
+    let services = seedServiceProgress(['n8n', 'lightrag']);
     services = applyComposeProgressEvent(services, {
       id: 'Image gptresearcher/gpt-researcher:0.8.1',
       status: 'Working',
@@ -115,7 +115,7 @@ describe('assistantStackLifecycle', () => {
     const { applyLocalImageListing } = await import(
       '../composeEvents'
     );
-    const primed = applyLocalImageListing(seedServiceProgress(), [
+    const primed = applyLocalImageListing(seedServiceProgress(['n8n', 'lightrag']), [
       'nousresearch/hermes-agent:v2026.8.3',
       'neo4j:5.26-community',
       'gptresearcher/gpt-researcher:0.8.1',
@@ -214,7 +214,7 @@ describe('assistantStackLifecycle', () => {
   });
 
   it('applies events onto matching services only', () => {
-    let services = seedServiceProgress();
+    let services = seedServiceProgress(['n8n', 'lightrag']);
     services = applyComposeProgressEvent(services, {
       id: 'Container boundary-lightrag',
       status: 'Working',
@@ -252,7 +252,7 @@ describe('assistantStackLifecycle', () => {
   });
 
   it('Pull → Created → Started → Healthy is strictly non-decreasing', () => {
-    let services = seedServiceProgress();
+    let services = seedServiceProgress(['n8n', 'lightrag']);
     const phases: Array<{ status: string; text: string; image?: boolean }> = [
       { status: 'Working', text: 'Pulling', image: true },
       { status: 'Done', text: 'Created' },
@@ -285,7 +285,7 @@ describe('assistantStackLifecycle', () => {
     const { markStackReadyAfterEnsure } = await import(
       '../composeEvents'
     );
-    const services = seedServiceProgress().map((s) => {
+    const services = seedServiceProgress(['n8n', 'lightrag']).map((s) => {
       if (s.containerName === 'boundary-hermes') {
         return { ...s, state: 'working' as const, progress: 0.85, statusText: 'Started' };
       }
@@ -336,7 +336,7 @@ describe('assistantStackLifecycle', () => {
     const { markSiblingServicesQueued } = await import(
       '../../../../shared/assistantStackLifecycle'
     );
-    const services = seedServiceProgress().map((s) => {
+    const services = seedServiceProgress(['n8n', 'lightrag']).map((s) => {
       if (s.containerName === 'boundary-gpt-researcher') {
         return {
           ...s,
@@ -367,7 +367,7 @@ describe('assistantStackLifecycle', () => {
     const { markSiblingServicesQueued, PROGRESS } = await import(
       '../../../../shared/assistantStackLifecycle'
     );
-    const services = seedServiceProgress().map((s) => {
+    const services = seedServiceProgress(['n8n', 'lightrag']).map((s) => {
       if (s.containerName === 'boundary-gpt-researcher') {
         return {
           ...s,
@@ -432,7 +432,7 @@ describe('assistantStackLifecycle', () => {
   });
 
   it('download fraction drop for a new layer does not lower fill', () => {
-    let services = seedServiceProgress();
+    let services = seedServiceProgress(['n8n', 'lightrag']);
     services = applyComposeProgressEvent(services, {
       id: 'layer-a',
       parent_id: 'Image gptresearcher/gpt-researcher:0.8.1',
@@ -458,12 +458,12 @@ describe('assistantStackLifecycle', () => {
 
   it('mergeServicesById preserves higher previous progress', async () => {
     const { mergeServicesById } = await import('../../../../shared/assistantStackLifecycle');
-    const previous = seedServiceProgress().map((s) =>
+    const previous = seedServiceProgress(['n8n', 'lightrag']).map((s) =>
       s.containerName === 'boundary-hermes'
         ? { ...s, progress: 0.7, state: 'working' as const, statusText: 'Created' }
         : s
     );
-    const incoming = seedServiceProgress({ state: 'pending', phase: 'waiting', statusText: 'Waiting…', progress: 0.05 });
+    const incoming = seedServiceProgress(['n8n', 'lightrag'], { state: 'pending', phase: 'waiting', statusText: 'Waiting…', progress: 0.05 });
     const merged = mergeServicesById(previous, incoming, 'test-reseed');
     expect(merged.find((s) => s.containerName === 'boundary-hermes')!.progress).toBe(0.7);
   });

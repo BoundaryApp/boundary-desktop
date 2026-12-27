@@ -1,6 +1,7 @@
 import type { BitwardenAccount, BitwardenOverview } from '../../../shared/types/addons';
 import { createOverviewStore } from './addonPageActions';
 import { ADDON_SLUG_RULE } from './addonCopy';
+import { THIS_HOST_TITLE } from '../thisHost';
 
 // Bitwarden's connected accounts and the agent's access requests, shared by the detail page,
 // the store card, the unlock card and the Services rail dot. Main reads them with
@@ -59,7 +60,7 @@ export function serverText(a: Pick<BitwardenAccount, 'mode'>): string {
     case 'selfhosted':
       return 'Your own server';
     case 'local':
-      return 'This Mac’s Vaultwarden';
+      return `${THIS_HOST_TITLE}’s Vaultwarden`;
     default:
       return '';
   }

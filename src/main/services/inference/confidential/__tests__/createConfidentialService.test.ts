@@ -20,6 +20,9 @@ vi.mock('../../../secrets/osEncryption', () => ({
 import type { ConfidentialAdapter } from '../adapter';
 import { ConfidentialStore, type StoredConfidential } from '../confidentialStore';
 import { createConfidentialService } from '../createConfidentialService';
+import { CatalogSource } from '../catalogSource';
+import type { CatalogSnapshot } from '../catalogStore';
+import { loadDevCatalog } from '../devProviders';
 import { createFakeAdapter } from '../fakeAdapter';
 import { SpendLog } from '../spendLog';
 
@@ -40,7 +43,7 @@ function standIn(providerId: string): ConfidentialAdapter {
   return createFakeAdapter(providerId, { offers: [], balance: null, attestation: 'pass', toolsWork: true, keyResult: 'ok', chatResults: ['ok'] });
 }
 
-function serviceWithSpies(dir = resourcesDir) {
+function serviceWithSpies(dir = resourcesDir, catalogSource?: CatalogSource) {
   const near = vi.fn((_opts: { apiKey: string; models: string[] }) => standIn('near'));
   const prem = vi.fn((_opts: { apiKey: string; models: string[] }) => standIn('prem'));
   const tinfoil = vi.fn((_opts: { apiKey: string; models: string[] }) => standIn('tinfoil'));
@@ -50,6 +53,7 @@ function serviceWithSpies(dir = resourcesDir) {
   const service = createConfidentialService({
     enabled: true,
     resourcesDir: dir,
+    ...(catalogSource ? { catalogSource } : {}),
     makeStore: () => new ConfidentialStore(memoryStore(data)),
     makeSpendLog: () => new SpendLog(memoryStore({ entries: [] }) as never),
     onChange: vi.fn(),
@@ -116,20 +120,21 @@ describe('createConfidentialService', () => {
     expect(prem).toHaveBeenCalledTimes(1);
   });
 
-  it('passes Privatemode an empty pin list when the catalog has none, so every manifest is refused', async () => {
+  it('passes Privatemode empty pin lists when the catalog has none, so every manifest is refused', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'confidential-catalog-'));
     try {
       const raw = JSON.parse(readFileSync(path.join(resourcesDir, 'confidential', 'dev-catalog.json'), 'utf8')) as { providers: Record<string, unknown>[] };
       const entry = raw.providers.find((provider) => provider.id === 'privatemode');
       if (entry) {
         delete entry.manifestSha256;
+        delete entry.hardwareSha256;
         entry.level = 'B';
       }
       mkdirSync(path.join(dir, 'confidential'));
       writeFileSync(path.join(dir, 'confidential', 'dev-catalog.json'), JSON.stringify(raw));
       const { service, privatemode } = serviceWithSpies(dir);
       await service.addProvider('privatemode', 'sk-privatemode');
-      expect(privatemode).toHaveBeenCalledWith(expect.objectContaining({ manifestSha256: [] }));
+      expect(privatemode).toHaveBeenCalledWith(expect.objectContaining({ manifestSha256: [], hardwareSha256: [] }));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -168,9 +173,55 @@ describe('createConfidentialService', () => {
       expect.objectContaining({
         apiKey: 'sk-privatemode',
         models: ['glm-5.3-flash'],
-        manifestSha256: ['28bf838e62995e6296828ef78ae82c4f7aa25a189d177ded1c362d943a815c6c'],
+        manifestSha256: ['c56cd6f5b77bf411034995f5f8688962ed5b3be2452597981747377a233bf73f'],
+        hardwareSha256: ['e01d82994eec3966cc9f34e2df62d7e15df595d4e34c8f33eee1fe69ee5d5533'],
         log: expect.any(Function),
       })
     );
+  });
+
+  it('builds adapters and stand-ins from the catalog in use', async () => {
+    const bundled = loadDevCatalog(resourcesDir)!;
+    const pin = 'f'.repeat(64);
+    const published = {
+      ...bundled,
+      publishedAt: '2099-01-01T00:00:00Z',
+      providers: bundled.providers.map((p) => (p.id === 'privatemode' ? { ...p, manifestSha256: [pin] } : p)),
+    };
+    const kept: CatalogSnapshot = { catalog: published, publishedAt: published.publishedAt, stale: false, lastRefresh: null, dropped: [] };
+    const store = { load: async () => kept, refresh: async () => kept, snapshot: () => kept };
+    const source = new CatalogSource({ bundled, store });
+    const { service, privatemode } = serviceWithSpies(resourcesDir, source);
+    await service.addProvider('privatemode', 'sk-privatemode');
+    expect(privatemode).toHaveBeenLastCalledWith(expect.objectContaining({ manifestSha256: bundled.providers.find((p) => p.id === 'privatemode')?.manifestSha256 }));
+    await source.load();
+    await service.addProvider('privatemode', 'sk-privatemode');
+    expect(privatemode).toHaveBeenLastCalledWith(expect.objectContaining({ manifestSha256: [pin] }));
+    expect(await service.state()).toMatchObject({ catalog: { publishedAt: '2099-01-01T00:00:00Z' } });
+    expect(service.isDevStandIn('chutes')).toBe(true);
+    expect((await service.addProvider('chutes', 'sk-chutes')).added).toBe(true);
+  });
+
+  it('names a provider the published catalog withdrew from the bundled one', async () => {
+    const bundled = loadDevCatalog(resourcesDir)!;
+    const near = bundled.providers.find((p) => p.id === 'near')!;
+    const published = { ...bundled, publishedAt: '2099-01-01T00:00:00Z', providers: bundled.providers.filter((p) => p.id !== 'near') };
+    let kept: CatalogSnapshot = { catalog: null, publishedAt: null, stale: false, lastRefresh: null, dropped: [] };
+    const store = { load: async () => kept, refresh: async () => kept, snapshot: () => kept };
+    const source = new CatalogSource({ bundled, store });
+    const { service } = serviceWithSpies(resourcesDir, source);
+    await service.addProvider('near', 'near-key');
+    kept = { ...kept, catalog: published, publishedAt: published.publishedAt };
+    await source.refresh();
+    expect(await service.state()).toMatchObject({ withdrawn: [{ id: 'near', name: near.name }] });
+  });
+
+  it('asks the source for a newer catalog when a check finds an unreviewed release', async () => {
+    const source = new CatalogSource({ bundled: loadDevCatalog(resourcesDir)!, store: null });
+    const asked = vi.spyOn(source, 'releaseUnreviewed');
+    const { service, privatemode } = serviceWithSpies(resourcesDir, source);
+    privatemode.mockImplementation(() => ({ ...standIn('privatemode'), verifyAttestation: async () => ({ ok: false, detail: 'manifest-unpinned' }) }));
+    await service.addProvider('privatemode', 'sk-privatemode');
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 });

@@ -162,7 +162,7 @@ describe('createSharedServices', () => {
     await t.services.revoke(CIRCLE, SERVICE, SAM);
 
     expect(t.state()).toEqual({ grants: [], revoke: queued(['key-1', 'key-2']), withdrawn: [] });
-    expect(t.log).toHaveBeenCalledWith('shared service revoke deferred', { service: SERVICE, keys: 2, reason: 'down' });
+    expect(t.log).toHaveBeenCalledWith('shared service revoke deferred', { service: SERVICE, keys: 2, error: 'Error', reason: 'down' });
 
     await t.services.sync();
     expect(t.state().revoke).toEqual(queued(['key-1', 'key-2']));
@@ -285,6 +285,38 @@ describe('revoking on removal (ADR 0048 §9)', () => {
     await t.services.sync({ [CIRCLE]: null });
     expect(t.state().grants).toHaveLength(1);
     expect(t.revoked).toEqual([]);
+  });
+
+  it('logs the kind of a revoke failure that carries no reason, never its message', async () => {
+    const t = setup({
+      revokeKeys: async () => {
+        throw Object.assign(new TypeError('fetch failed for token-key-1'), { cause: { code: 'ECONNREFUSED' } });
+      },
+    });
+    await t.services.grant(grant());
+    await t.services.revoke(CIRCLE, SERVICE, SAM);
+
+    expect(t.log).toHaveBeenCalledWith('shared service revoke deferred', { service: SERVICE, keys: 1, error: 'TypeError:ECONNREFUSED' });
+    expect(JSON.stringify(t.log.mock.calls)).not.toContain('token-key-1');
+  });
+
+  it('logs the kind of a failed save after a revoke', async () => {
+    let failing = false;
+    let saved: StoredServiceGrantsState = { grants: [], revoke: [] };
+    const t = setup({
+      load: async () => structuredClone(saved),
+      revokeKeys: async () => {
+        failing = true;
+      },
+      save: async (next) => {
+        if (failing) throw Object.assign(new Error('no space left'), { code: 'ENOSPC' });
+        saved = structuredClone(next);
+      },
+    });
+    await t.services.grant(grant());
+    await t.services.grant(grant({ level: 'write' }));
+
+    expect(t.log).toHaveBeenCalledWith('shared service revoke deferred', { keys: 1, error: 'Error:ENOSPC' });
   });
 
   it('keeps a revoke for a removed member that fails, and retries it with the next sync', async () => {
@@ -493,7 +525,7 @@ describe('member keys for a hosted workspace (ADR 0072 §3)', () => {
 
     expect(revokedIn).toEqual([SERVICE]);
     expect(t.state().revoke).toEqual([{ service: HOSTED, id: 'key-2' }]);
-    expect(t.log).toHaveBeenCalledWith('shared service revoke still deferred', { service: HOSTED, keys: 1, reason: 'login_refused' });
+    expect(t.log).toHaveBeenCalledWith('shared service revoke still deferred', { service: HOSTED, keys: 1, error: 'Error', reason: 'login_refused' });
   });
 
   it('fails a grant with the mint’s sentence and keeps nothing', async () => {
@@ -576,6 +608,18 @@ describe('member keys for a hosted workspace (ADR 0072 §3)', () => {
     fail = false;
     await t.services.sync();
     expect(released).toHaveBeenCalledWith(HOSTED);
+  });
+
+  it('logs the kind of a failed release, with its reason when it has one', async () => {
+    const released = vi
+      .fn(async () => undefined)
+      .mockRejectedValueOnce(new TypeError('x'))
+      .mockRejectedValueOnce(Object.assign(new Error('x'), { reason: 'login_refused' }));
+    const t = withLogin({ released });
+    await t.services.withdraw(CIRCLE, HOSTED);
+    await t.services.withdraw(CIRCLE, HOSTED);
+    expect(t.log).toHaveBeenCalledWith('shared service release failed', { service: HOSTED, error: 'TypeError' });
+    expect(t.log).toHaveBeenCalledWith('shared service release failed', { service: HOSTED, error: 'Error', reason: 'login_refused' });
   });
 
   it('tells the app when a withdrawn workspace had no grants', async () => {

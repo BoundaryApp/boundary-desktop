@@ -17,6 +17,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CONFIRM="${BOUNDARY_RESET_CONFIRM:-0}"
 KEEP_MACHINE=0
 YES=0
+# A checkout can name other builds to reset: a file <name>.sh here adds the option --<name>. The
+# folder is absent from the public tree. Each file sets APP_NAME, APP_ID and INSTANCE.
+BUILDS_DIR="${ROOT}/private/reset-builds"
+BUILD_FILE=""
 
 usage() {
   cat <<'EOF'
@@ -24,17 +28,27 @@ Reset Boundary Desktop local state for fresh-install testing.
 
 Options:
   --yes              Required unless BOUNDARY_RESET_CONFIRM=1
-  --keep-machine     Do not stop/remove the Podman machine named "boundary"
-  --machine          Force remove the boundary machine (default)
+  --keep-machine     Do not stop/remove the build's Podman machine
+  --machine          Force remove the build's Podman machine (default)
   -h, --help         Show this help
 
 Environment:
   BOUNDARY_RESET_CONFIRM=1   Same as --yes
+  BOUNDARY_APP_NAME          The build's app name (default Boundary); names its folders
+  BOUNDARY_APP_ID            The build's bundle id (default com.boundary.desktop)
+  BOUNDARY_INSTANCE          The build's Podman machine (default boundary)
+  These are the variables a build is made with, and each one set wins
+  over a build file's.
 
 Blocked when Boundary would run against a local assistant stack: when
 BOUNDARY_ASSISTANT_ROOT or the stored assistantRootOverride names a stack other
 than the managed install. BOUNDARY_LOCAL_STACK=1 on its own does not block.
 EOF
+  local f
+  for f in "${BUILDS_DIR}"/*.sh; do
+    [[ -f "${f}" ]] || continue
+    printf '\n  --%-16s Reset the build named in %s\n' "$(basename "${f}" .sh)" "${f#"${ROOT}/"}"
+  done
 }
 
 while [[ $# -gt 0 ]]; do
@@ -47,9 +61,13 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     *)
-      echo "Unknown option: $1" >&2
-      usage >&2
-      exit 2
+      if [[ "$1" =~ ^--[a-z]+$ && -f "${BUILDS_DIR}/${1#--}.sh" ]]; then
+        BUILD_FILE="${BUILDS_DIR}/${1#--}.sh"
+      else
+        echo "Unknown option: $1" >&2
+        usage >&2
+        exit 2
+      fi
       ;;
   esac
   shift
@@ -59,13 +77,47 @@ if [[ "${CONFIRM}" == "1" ]]; then
   YES=1
 fi
 
+# BEGIN build_identity
+# Same names as src/shared/buildIdentity.ts. A build's app name names its userData, log and
+# cache folders, its bundle id names its preferences file, and its instance names its Podman
+# machine. $1 is a file naming another build, or empty for the default one. A name the file leaves
+# out stays empty and is refused, so a reset can't fall back to the default build's folders.
+# Sets APP_NAME, APP_ID and INSTANCE, or prints why a name is unsafe and returns 1.
+build_identity() {
+  if [[ -n "$1" ]]; then
+    APP_NAME=""; APP_ID=""; INSTANCE=""
+    # shellcheck source=/dev/null
+    source "$1" || return 1
+  else
+    APP_NAME="Boundary"; APP_ID="com.boundary.desktop"; INSTANCE="boundary"
+  fi
+  APP_NAME="${BOUNDARY_APP_NAME:-${APP_NAME}}"
+  APP_ID="${BOUNDARY_APP_ID:-${APP_ID}}"
+  INSTANCE="${BOUNDARY_INSTANCE:-${INSTANCE}}"
+  # These become paths handed to rm -rf, so refuse anything that could leave ~/Library.
+  local v
+  for v in "${APP_NAME}" "${APP_ID}"; do
+    if [[ "${v}" == *"/"* || "${v}" == "." || "${v}" == ".." || "${v}" =~ ^[[:space:]]*$ ]]; then
+      echo "Refusing to reset: unsafe app name or id '${v}'." >&2
+      return 1
+    fi
+  done
+  if [[ ! "${INSTANCE}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]; then
+    echo "Refusing to reset: unsafe instance name '${INSTANCE}'." >&2
+    return 1
+  fi
+}
+# END build_identity
+
+build_identity "${BUILD_FILE}" || exit 1
+
 if [[ "${YES}" != "1" ]]; then
   echo "Refusing to wipe without --yes (or BOUNDARY_RESET_CONFIRM=1)." >&2
-  echo "This deletes ~/Library/Application Support/Boundary and related logs/prefs." >&2
+  echo "This deletes ~/Library/Application Support/${APP_NAME} and related logs/prefs." >&2
   exit 1
 fi
 
-SUPPORT="${HOME}/Library/Application Support/Boundary"
+SUPPORT="${HOME}/Library/Application Support/${APP_NAME}"
 
 # BEGIN local_stack_root
 # Same rule as stackMode() in src/main/services/assistant/localStackMode.ts: the stack is
@@ -113,17 +165,18 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-# Refuse if a Boundary / forge process looks active (best-effort).
-if pgrep -fl 'electron-forge start|Electron\.app.*boundary|Boundary\.app' >/dev/null 2>&1; then
-  echo "Boundary or electron-forge appears to be running. Quit it first, then re-run." >&2
-  pgrep -fl 'electron-forge start|Electron\.app.*boundary|Boundary\.app' 2>/dev/null || true
+# Refuse if this build or forge looks active (best-effort).
+RUNNING="electron-forge start|Electron\\.app.*boundary|${APP_NAME//./\\.}\\.app"
+if pgrep -fl "${RUNNING}" >/dev/null 2>&1; then
+  echo "${APP_NAME} or electron-forge appears to be running. Quit it first, then re-run." >&2
+  pgrep -fl "${RUNNING}" 2>/dev/null || true
   exit 1
 fi
 
-LOGS="${HOME}/Library/Logs/Boundary"
-PREFS="${HOME}/Library/Preferences/com.boundary.desktop.plist"
-CACHE_A="${HOME}/Library/Caches/Boundary"
-CACHE_B="${HOME}/Library/Caches/com.boundary.desktop"
+LOGS="${HOME}/Library/Logs/${APP_NAME}"
+PREFS="${HOME}/Library/Preferences/${APP_ID}.plist"
+CACHE_A="${HOME}/Library/Caches/${APP_NAME}"
+CACHE_B="${HOME}/Library/Caches/${APP_ID}"
 
 ARCH="$(uname -m)"
 case "${ARCH}" in
@@ -166,24 +219,24 @@ EOF
   fi
 
   export PATH="${RT}/bin:${PATH}"
-  echo "Stopping/removing Podman machine 'boundary' (if present)…"
-  "${PODMAN}" machine stop boundary >/dev/null 2>&1 || true
-  if "${PODMAN}" machine rm -f boundary >/dev/null 2>&1; then
-    echo "Removed machine: boundary"
+  echo "Stopping/removing Podman machine '${INSTANCE}' (if present)…"
+  "${PODMAN}" machine stop "${INSTANCE}" >/dev/null 2>&1 || true
+  if "${PODMAN}" machine rm -f "${INSTANCE}" >/dev/null 2>&1; then
+    echo "Removed machine: ${INSTANCE}"
   else
-    echo "No boundary machine to remove (or already gone)."
+    echo "No ${INSTANCE} machine to remove (or already gone)."
   fi
   if [[ -n "${TMP_CONF_DIR}" ]]; then
     rm -rf "${TMP_CONF_DIR}"
   fi
 }
 
-echo "Resetting Boundary Desktop local state…"
+echo "Resetting ${APP_NAME} local state…"
 
 if [[ "${KEEP_MACHINE}" -eq 0 ]]; then
   remove_boundary_machine
 else
-  echo "Keeping Podman machine 'boundary' (--keep-machine)."
+  echo "Keeping Podman machine '${INSTANCE}' (--keep-machine)."
 fi
 
 removed=0

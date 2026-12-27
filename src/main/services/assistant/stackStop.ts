@@ -12,10 +12,12 @@ import { stopKeepingLlmProxyUpstream } from './llmProxyKeyKeeper';
 import { persistDebugLog } from '../../persistDebugLog';
 import { errorText } from '../../../shared/utils/errorText';
 import {
+  currentOrSeededServices,
   emitProgress,
+  errorSnapshot,
   getAssistantStackLifecycle,
   markAllServicesDone,
-  seedServiceProgress,
+  seedInstalledServices,
   setLifecycle,
 } from './stackLifecycle';
 import { runBoundaryCompose, runBoundaryComposeWithProgress } from './stackCompose';
@@ -42,7 +44,7 @@ export async function stopAssistantStack(
       lifecycle(
         createLifecycleSnapshot('stopped', {
           message: 'Assistant root not found; nothing to stop.',
-          services: markAllServicesDone(await seedServiceProgress(), 'stopped'),
+          services: markAllServicesDone(await seedInstalledServices(), 'stopped'),
         })
       );
       return { success: true };
@@ -52,7 +54,7 @@ export async function stopAssistantStack(
     lifecycle(
       createLifecycleSnapshot('stopping', {
         message: `Stopping ${APP_NAME} assistant stack…`,
-        services: await seedServiceProgress({ state: 'working', phase: 'stopping', statusText: 'Stopping…', progress: 0.2 }),
+        services: await seedInstalledServices({ state: 'working', phase: 'stopping', statusText: 'Stopping…', progress: 0.2 }),
       })
     );
 
@@ -67,24 +69,13 @@ export async function stopAssistantStack(
     lifecycle(
       createLifecycleSnapshot('stopped', {
         message: 'Assistant stack stopped.',
-        services: markAllServicesDone(
-          getAssistantStackLifecycle().services.length
-            ? getAssistantStackLifecycle().services
-            : await seedServiceProgress(),
-          'stopped'
-        ),
+        services: markAllServicesDone(await currentOrSeededServices(), 'stopped'),
       })
     );
     return { success: true };
   } catch (error) {
     const message = errorText(error);
-    lifecycle(
-      createLifecycleSnapshot('error', {
-        message,
-        error: message,
-        services: getAssistantStackLifecycle().services,
-      })
-    );
+    lifecycle(errorSnapshot(message, { services: getAssistantStackLifecycle().services }));
     return {
       success: false,
       error: message,

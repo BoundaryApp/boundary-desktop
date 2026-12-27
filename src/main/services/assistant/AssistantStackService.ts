@@ -38,9 +38,7 @@ export {
   announceAssistantStackMakingRoom,
   announceAssistantStackStopping,
   getAssistantStackLifecycle,
-  setAssistantStackLifecycleCallback,
   setAssistantStackReadyCallback,
-  type AssistantStackLifecycleCallback,
 } from './stackLifecycle';
 export {
   RemoteStackError,

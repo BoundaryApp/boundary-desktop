@@ -97,7 +97,7 @@ export const CircleNotifySection: React.FC<{ circle: CircleSnapshot }> = ({ circ
       <div className="wb-circle-insp-row">
         <span className="wb-circle-insp-copy">
           <span>@channel notifies me</span>
-          <small>When someone mentions #channel, treat it as a mention of you.</small>
+          <small>When someone mentions @channel, treat it as a mention of you.</small>
         </span>
         <Switch
           checked={prefs.channelMentions}

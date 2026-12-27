@@ -30,6 +30,7 @@ const api = {
     setShortcut: invoker('desktop-agent:set-shortcut'),
   },
   appWindow: {
+    isShown: invoker('app-window:is-shown'),
     onShown: listen('app-window:shown'),
   },
   appearance: {
@@ -124,8 +125,8 @@ const api = {
     check: invoker('stack-location:check'),
     startInstall: invoker('stack-location:start-install'),
     stopInstall: invoker('stack-location:stop-install'),
-    followInstall: invoker('stack-location:follow-install'),
-    forgetInstall: invoker('stack-location:forget-install'),
+    giveUpInstall: invoker('stack-location:give-up-install'),
+    retryInstall: invoker('stack-location:retry-install'),
     switch: invoker('stack-location:switch'),
     pickKeyFile: invoker('stack-location:pick-key-file'),
     linkKey: invoker('stack-location:link-key'),
@@ -134,6 +135,8 @@ const api = {
   providerSignup: {
     start: invoker('provider-signup:start'),
     runs: invoker('provider-signup:runs'),
+    sent: invoker('provider-signup:sent'),
+    resend: invoker('provider-signup:resend'),
     onChanged: listen('provider-signup:changed'),
   },
   whatsNew: {
@@ -202,6 +205,16 @@ const api = {
       account: invoker('addons:vikunja-account'),
       copyPassword: invoker('addons:vikunja-copy-password'),
     },
+    alias: {
+      accounts: invoker('addons:alias-accounts'),
+      connect: invoker('addons:alias-connect'),
+      disconnect: invoker('addons:alias-disconnect'),
+      list: invoker('addons:alias-list'),
+      change: invoker('addons:alias-change'),
+    },
+    lightrag: {
+      copyPassword: invoker('addons:lightrag-copy-password'),
+    },
     bitwarden: {
       overview: invoker('addons:bitwarden-overview'),
       refresh: invoker('addons:bitwarden-refresh'),
@@ -226,10 +239,17 @@ const api = {
     onProgress: listen('addons:progress'),
     onPendingChanged: listen('addons:pending-changed'),
   },
+  /** Durable runs' progress views (ADR 0085 §3). */
+  runs: {
+    list: invoker('runs:list'),
+    stop: invoker('runs:stop'),
+    retry: invoker('runs:retry'),
+    giveUp: invoker('runs:give-up'),
+    onChanged: listen('runs:changed'),
+  },
   resources: {
     getSnapshot: invoker('resources:get-snapshot'),
-    getComposeInventory: invoker('resources:get-compose-inventory'),
-    /** Main pushes the inventory only while at least one subscriber is attached. */
+    /** Main pushes the inventory on subscribe, then on each change while at least one subscriber is attached. */
     subscribeComposeInventory: (callback: (snapshot: IpcEventChannels['resources:compose-inventory']) => void) => {
       const remove = listen('resources:compose-inventory')(callback);
       invoker('resources:subscribe-compose-inventory')()
@@ -338,7 +358,12 @@ const api = {
     setSettings: invoker('confidential:set-settings'),
     rank: invoker('confidential:rank'),
     refresh: invoker('confidential:refresh'),
+    retestTools: invoker('confidential:retest-tools'),
     onState: listen('confidential:state'),
+  },
+  integrationKeys: {
+    list: invoker('integration-keys:list'),
+    remove: invoker('integration-keys:remove'),
   },
   hostBridge: {
     onApproval: listen('host-bridge:approval'),
@@ -358,6 +383,7 @@ const api = {
     rotateTokens: invoker('host-bridge:rotate-tokens'),
     getHostAccess: invoker('host-bridge:host-access'),
     setHostAccess: invoker('host-bridge:host-access-set'),
+    openFullDiskAccess: invoker('host-bridge:open-full-disk-access'),
     onHostAccess: listen('host-bridge:host-access-changed'),
     listChanges: invoker('host-bridge:changes-list'),
     undoTurn: invoker('host-bridge:changes-undo-turn'),
@@ -446,6 +472,11 @@ const api = {
     ackApproval: invoker('hermes-chat:approval-received'),
     respondCredentialRequest: invoker('hermes-chat:credential-respond'),
     listPendingCredentialRequests: invoker('hermes-chat:credential-pending'),
+    getLoginSaveOptions: invoker('hermes-chat:login-save-options'),
+    listLoginSaves: invoker('hermes-chat:login-saves'),
+    retryLoginSave: invoker('hermes-chat:login-save-retry'),
+    dismissLoginSave: invoker('hermes-chat:login-save-dismiss'),
+    onLoginSavesChanged: listen('hermes-chat:login-saves-changed'),
     respondClarifyRequest: invoker('hermes-chat:clarify-respond'),
     listPendingClarifyRequests: invoker('hermes-chat:clarify-pending'),
     listPendingApprovals: invoker('hermes-chat:approval-pending'),
@@ -456,6 +487,9 @@ const api = {
     list: invoker('hermes-projects:list'),
     pickFolder: invoker('hermes-projects:pick-folder'),
     createHost: invoker('hermes-projects:create-host'),
+    createRunning: invoker('hermes-projects:create-running'),
+    createGiveUp: invoker('hermes-projects:create-give-up'),
+    createDismiss: invoker('hermes-projects:create-dismiss'),
     createEmpty: invoker('hermes-projects:create-empty'),
     select: invoker('hermes-projects:select'),
     changeFolder: invoker('hermes-projects:change-folder'),
@@ -495,6 +529,8 @@ const api = {
     readSoul: invoker('hermes-agents:soul-text'),
     saveSoul: invoker('hermes-agents:save-soul'),
     setWritingVoices: invoker('hermes-agents:set-writing-voices'),
+    addToProject: invoker('hermes-agents:add-to-project'),
+    removeFromProject: invoker('hermes-agents:remove-from-project'),
     onChanged: listen('hermes-agents:changed'),
   },
   kanban: {
@@ -566,7 +602,10 @@ const api = {
     checkNewFolder: invoker('coding-folders:check-new-folder'),
     pickParent: invoker('coding-folders:pick-parent'),
     inspectFolder: invoker('coding-folders:inspect-folder'),
+    listAccessRequests: invoker('coding-folders:access-pending'),
+    settleAccessRequest: invoker('coding-folders:access-settle'),
     onAccessRequest: listen('coding-folders:access-request'),
+    onAccessRequestCleared: listen('coding-folders:access-request-cleared'),
     onProgress: listen('coding-folders:progress'),
   },
   urls: {

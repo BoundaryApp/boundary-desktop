@@ -265,30 +265,10 @@ export const InstallJobCallout: React.FC<{
   job: StackInstallJobState;
   onStop: () => void;
   onCheck: () => void;
-  onFollow: () => void;
-  onForget: () => void;
-}> = ({ job, onStop, onCheck, onFollow, onForget }) => {
+  onGiveUp: () => void;
+  onRetry: () => void;
+}> = ({ job, onStop, onCheck, onGiveUp, onRetry }) => {
   const verb = job.kind === 'install' ? 'Installing' : 'Upgrading';
-  if (job.phase === 'interrupted') {
-    return (
-      <Callout variant="info" layout="stacked">
-        <p>
-          <b>
-            An install was running on {job.host} when {APP_NAME} closed
-          </b>
-        </p>
-        <p className="text-fg-muted">It may still be going there. Following it connects to that computer.</p>
-        <Actions>
-          <Button variant="primary" type="button" onClick={onFollow}>
-            Follow it
-          </Button>
-          <Button variant="secondary" type="button" onClick={onForget}>
-            Forget it
-          </Button>
-        </Actions>
-      </Callout>
-    );
-  }
   if (job.phase === 'running') {
     return (
       <Callout variant="info" layout="stacked" role="status">
@@ -303,9 +283,20 @@ export const InstallJobCallout: React.FC<{
               key={step.id}
               look={step.status === 'done' ? 'done' : step.status === 'running' ? 'run' : 'pending'}
               name={step.label}
+              detail={step.status === 'running' ? step.detail : undefined}
             />
           ))}
         </ol>
+        {job.waiting === 'connection' ? (
+          <>
+            {job.reconnecting ? <p>Reconnecting to {job.host} (attempt {job.reconnecting.attempts + 1})…</p> : null}
+            <Actions>
+              <Button variant="secondary" type="button" onClick={onGiveUp}>
+                Give up
+              </Button>
+            </Actions>
+          </>
+        ) : null}
         <p className="text-fg-muted">Keeps going on that computer if you close {APP_NAME}.</p>
         {job.stoppable ? (
           <>
@@ -330,6 +321,7 @@ export const InstallJobCallout: React.FC<{
         </p>
         <VersionedList title="Needs you" items={job.result.needsUser} />
         <VersionedList title="What changed" items={job.result.notices} />
+        {job.result.note ? <p className="text-fg-muted">{job.result.note}</p> : null}
       </Callout>
     );
   }
@@ -358,7 +350,18 @@ export const InstallJobCallout: React.FC<{
           The run’s files are on that computer in <Mono>{error.runFolder}</Mono>
         </p>
       ) : null}
-      <CheckAgain onCheck={onCheck} />
+      {job.waiting === 'answer' ? (
+        <Actions>
+          <Button variant="primary" type="button" onClick={onRetry}>
+            Try again
+          </Button>
+          <Button variant="secondary" type="button" onClick={onGiveUp}>
+            Give up
+          </Button>
+        </Actions>
+      ) : (
+        <CheckAgain onCheck={onCheck} />
+      )}
     </Callout>
   );
 };

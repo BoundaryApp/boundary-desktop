@@ -217,6 +217,16 @@ describe('ProductReadyShell navigation', () => {
     expect(screen.getByText(`inference-screen:${'b'.repeat(64)}`)).toBeTruthy();
   });
 
+  it('forgets the person once Inference is left, so a later visit opens on Stack', () => {
+    const onNavigate = vi.fn();
+    const { rerender } = render(<ProductReadyShell view="chat" onNavigate={onNavigate} />);
+    act(() => openInference({ person: 'b'.repeat(64) }));
+    rerender(<ProductReadyShell view="inference" onNavigate={onNavigate} />);
+    rerender(<ProductReadyShell view="chat" onNavigate={onNavigate} />);
+    rerender(<ProductReadyShell view="inference" onNavigate={onNavigate} />);
+    expect(screen.getByText('inference-screen:none')).toBeTruthy();
+  });
+
   it('opens Chat first when a chat command arrives on another destination', () => {
     const onNavigate = vi.fn();
     render(<ProductReadyShell view="resources" onNavigate={onNavigate} />);

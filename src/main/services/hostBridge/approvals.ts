@@ -48,7 +48,7 @@ interface Pending {
 
 const pending = new Map<string, Pending>();
 /** Calls asking the user outside a card, with the turns they are tied to. */
-const watches = new Set<{ turns: readonly string[]; stopped: boolean }>();
+const watches = new Set<{ turns: readonly string[]; stopped: boolean; listeners: Set<() => void> }>();
 let send: Send = () => {
   /* no window to tell until main sets the sender */
 };
@@ -98,6 +98,8 @@ function turnsOfNewRequest(): readonly string[] | 'stopped' {
 export interface HostBridgeStopWatch {
   /** True once a turn the call is tied to was stopped. */
   stopped(): boolean;
+  /** Calls `listener` once when a tied turn is stopped (at once if one already was); returns a way to unhook it. */
+  onStop(listener: () => void): () => void;
   end(): void;
 }
 
@@ -108,10 +110,24 @@ export interface HostBridgeStopWatch {
  */
 export function watchHostBridgeStop(): HostBridgeStopWatch {
   const turns = turnsOfNewRequest();
-  const watch = turns === 'stopped' ? { turns: [], stopped: true } : { turns, stopped: false };
+  const watch = {
+    turns: turns === 'stopped' ? [] : turns,
+    stopped: turns === 'stopped',
+    listeners: new Set<() => void>(),
+  };
   watches.add(watch);
   return {
     stopped: () => watch.stopped,
+    onStop: (listener) => {
+      if (watch.stopped) {
+        listener();
+        return () => undefined;
+      }
+      watch.listeners.add(listener);
+      return () => {
+        watch.listeners.delete(listener);
+      };
+    },
     end: () => {
       watches.delete(watch);
     },
@@ -142,7 +158,12 @@ export function listPendingHostBridgeApprovals(): HostBridgeApprovalEvent[] {
 /** A chat turn was stopped: settle every request it may have made as `stopped`. */
 export function stopHostBridgeApprovalsForTurn(requestId: string): void {
   lastStopAt = Date.now();
-  for (const watch of watches) if (watch.turns.includes(requestId)) watch.stopped = true;
+  for (const watch of watches) {
+    if (!watch.turns.includes(requestId)) continue;
+    watch.stopped = true;
+    for (const listener of [...watch.listeners]) listener();
+    watch.listeners.clear();
+  }
   for (const [id, entry] of [...pending]) {
     if (entry.turns.includes(requestId)) settle(id, 'stopped');
   }

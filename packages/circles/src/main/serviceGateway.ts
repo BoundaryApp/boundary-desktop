@@ -10,8 +10,8 @@
  * service, the HTTP and JSON-RPC methods and tool name, status and timings, never arguments,
  * results or header values such as an MCP session id (§13).
  */
-import { addUsage, isReservedHeader, TWENTY_FORWARD, type CircleDayUsage, type ServiceForward, type ShareLevel } from '../shared';
-import { localDay } from '../shared/utils';
+import { addUsage, isReservedHeader, shortKey, TWENTY_FORWARD, type CircleDayUsage, type ServiceForward, type ShareLevel } from '../shared';
+import { localDay, isOneOf } from '../shared/utils';
 import { errorName } from './errorKind';
 import { pipeBody, refuse, type GatewaySink, type MemberGatewayDeps } from './gatewayCommon';
 import { pickHeaders } from './gatewayLink';
@@ -75,6 +75,7 @@ export interface ServiceGatewayDeps extends MemberGatewayDeps {
 export const SERVICE_MAX_BODY_BYTES = 1024 * 1024;
 /** Calls one member may have running at once (spec decision 4). */
 export const SERVICE_MEMBER_CONCURRENCY = 4;
+const STOPPED_SHARING = 'This person has stopped sharing.';
 const DEFAULT_ACCEPT = 'application/json, text/event-stream';
 
 /**
@@ -125,17 +126,17 @@ export class ServiceGateway {
     this.served = deps.usage;
   }
 
-  /** Answer one request from `device`. Never throws; every outcome reaches `sink`. */
+  /** Answer one request from `device`. Never throws. Only a call its device gave up on goes unanswered. */
   handle(device: string, request: ServiceRequest, sink: GatewaySink): void {
-    const at = { device: device.slice(0, 8), circle: request.circle.slice(0, 8), service: request.service, id: request.id };
+    const at = { device: shortKey(device), circle: shortKey(request.circle), service: request.service, id: request.id };
     const refuseWith = (status: number, message: string, reason: string): void => {
       this.deps.diag?.('service.refused', { ...at, status, reason });
       refuse(sink, status, message);
     };
 
-    if (this.closed) return refuseWith(503, 'This person has stopped sharing.', 'closed');
+    if (this.closed) return refuseWith(503, STOPPED_SHARING, 'closed');
     const forward = this.deps.upstream(request.service)?.forward ?? TWENTY_FORWARD;
-    if (!(forward.methods as string[]).includes(request.method)) return refuseWith(405, 'Not allowed.', 'method');
+    if (!isOneOf(forward.methods, request.method)) return refuseWith(405, 'Not allowed.', 'method');
     if (request.path.split('?')[0].replace(/\/+$/, '') !== ALLOWED_PATH) {
       return refuseWith(404, 'Not found.', 'path');
     }
@@ -215,7 +216,7 @@ export class ServiceGateway {
     sink: GatewaySink
   ): Promise<void> {
     const started = Date.now();
-    const meta = { member: call.identity.slice(0, 12), service: request.service, level: request.level, method: request.method, ...shape };
+    const meta = { member: shortKey(call.identity), service: request.service, level: request.level, method: request.method, ...shape };
     const post = request.method === 'POST';
     // Rules from the stack were checked, but an upstream may carry rules that weren't, so reserved
     // names are dropped here too, and the gateway's own headers are set last.
@@ -252,7 +253,8 @@ export class ServiceGateway {
       const cancelled = call.abort.signal.aborted;
       if (headSent) sink.end(cancelled ? 'cancelled' : 'The service stopped mid-reply.');
       else if (!cancelled) refuse(sink, 502, 'This person’s service isn’t reachable.');
-      else refuse(sink, 503, 'This person has stopped sharing.');
+      // Any other abort came from the device cancelling or disconnecting, so nobody is listening.
+      else if (this.closed) refuse(sink, 503, STOPPED_SHARING);
       this.deps.log?.('shared service request failed', {
         ...meta,
         cancelled,

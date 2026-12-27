@@ -20,10 +20,21 @@ export interface ProjectEnv {
   unset(keys: readonly string[]): Promise<boolean>;
 }
 
+/** The stack's own `env.sh` doesn't let a client change this key, as one older than the key does. */
+export class EnvKeyRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EnvKeyRefusedError';
+  }
+}
+
 const ENV_SCRIPT = 'scripts/env.sh';
 
-/** What `env.sh` accepts at the pinned v0.3.17 (its `client_writable`), minus the add-on switches. */
-const CLIENT_WRITABLE = /^(?:LLM_(?!PROXY_ADMIN_TOKEN$)[A-Z0-9_]*|LIGHTRAG_LLM_[A-Z0-9_]*|EMBEDDING_[A-Z0-9_]*|[A-Z][A-Z0-9_]*_IMAGE(?:_TAG)?|HERMES_TERMINAL_BACKEND|CODING_[A-Z0-9_]*|CONTEXT_[A-Z0-9_]*|CALDAV_TZ)$/;
+/**
+ * What `env.sh` accepts at the pinned v0.3.25 (its `client_writable`), minus the add-on switches.
+ * `HERMES_EXTRA_WRITE_ROOTS` is new in v0.3.25; an older `env.sh` refuses it.
+ */
+const CLIENT_WRITABLE = /^(?:LLM_(?!PROXY_ADMIN_TOKEN$)[A-Z0-9_]*|LIGHTRAG_LLM_[A-Z0-9_]*|EMBEDDING_[A-Z0-9_]*|[A-Z][A-Z0-9_]*_IMAGE(?:_TAG)?|HERMES_TERMINAL_BACKEND|HERMES_EXTRA_WRITE_ROOTS|CODING_[A-Z0-9_]*|CONTEXT_[A-Z0-9_]*|CALDAV_TZ)$/;
 
 /** Whether `env.sh` lets a client change `key`. */
 export function isClientWritableEnvKey(key: string): boolean {
@@ -71,7 +82,8 @@ type ScriptRunner = Pick<StackCommands, 'runScript' | 'scriptEnv'>;
 
 /**
  * Changes keys through `env.sh` when the stack has it, one run per key that would change, else
- * through the file. Rejects on a key `env.sh` doesn't accept and on any run that fails.
+ * through the file. Rejects on a key `env.sh` doesn't accept (`EnvKeyRefusedError` when the
+ * stack's own script refuses it) and on any run that fails.
  */
 export function projectEnvVia(commands: ScriptRunner, files: StackFiles): ProjectEnv {
   const run = async (args: string[]): Promise<boolean> => {
@@ -83,7 +95,11 @@ export function projectEnvVia(commands: ScriptRunner, files: StackFiles): Projec
       env,
       timeoutMs: SCRIPT_TIMEOUT_MS,
     });
-    if (outcome.kind !== 'done') throw new Error(`env.sh ${args[0]} ${args[1]}: ${outcomeText(outcome)}`);
+    if (outcome.kind !== 'done') {
+      const message = `env.sh ${args[0]} ${args[1]}: ${outcomeText(outcome)}`;
+      const refused = outcome.kind === 'error' && outcome.error === 'not_allowed';
+      throw refused ? new EnvKeyRefusedError(message) : new Error(message);
+    }
     return outcome.done.changed === true;
   };
 

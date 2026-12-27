@@ -1,5 +1,6 @@
 import { isHostToolName, listedHostTools, type HostToolDefinition } from './toolCatalog';
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { isRecord } from '../../../shared/utils/isRecord';
 
 /**
  * The slice of MCP the host bridge speaks: Streamable HTTP with POST and DELETE, one JSON-RPC message per
@@ -103,7 +104,7 @@ export async function handleMcpMessage(
     case 'tools/call': {
       const name = msg.params?.name;
       const args = msg.params?.arguments ?? {};
-      if (typeof name !== 'string' || typeof args !== 'object' || args === null || Array.isArray(args)) {
+      if (typeof name !== 'string' || !isRecord(args)) {
         return error(msg.id, JSON_RPC_ERRORS.invalidParams, 'tools/call needs a name and an arguments object');
       }
       // Any tool in the catalog, listed now or not: a Hermes that hasn't reconnected since the
@@ -111,7 +112,7 @@ export async function handleMcpMessage(
       if (!isKnownTool(name)) {
         return error(msg.id, JSON_RPC_ERRORS.invalidParams, `Unknown tool: ${name}`);
       }
-      return result(msg.id, await callTool(name, args as Record<string, unknown>));
+      return result(msg.id, await callTool(name, args));
     }
     default:
       return error(msg.id, JSON_RPC_ERRORS.methodNotFound, `Method not found: ${msg.method}`);

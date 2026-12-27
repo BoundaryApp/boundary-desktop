@@ -62,11 +62,11 @@ describe('the panel shortcut from any app (ADR 0058 §11)', () => {
     expect(registerPanelShortcut('Shift+Alt+A')).toEqual({ ok: true });
   });
 
-  it('reports a shortcut another app holds and keeps none', () => {
+  it('reports a shortcut that can’t be registered and keeps the one held', () => {
     registerPanelShortcut('Control+Alt+B');
     const result = registerPanelShortcut('Alt+Space');
-    expect(result).toEqual({ ok: false, error: 'Another app is using that shortcut.' });
-    expect(held.size).toBe(0);
+    expect(result).toEqual({ ok: false, error: 'That shortcut can’t be used.' });
+    expect([...held.keys()]).toEqual(['Control+Alt+B']);
   });
 
   it('lets go of it on null', () => {

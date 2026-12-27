@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { CircleNotifyGlobal } from '@boundary/circles/shared';
 import { SettingsRow, SettingsSection } from '../../components/settings/SettingsSection';
 import { Switch } from '../../components/ui/switch';
+import { NOTIFICATIONS_KEPT } from '../thisHost';
 
 const api = () => window.electronAPI.circles;
 
@@ -37,7 +38,7 @@ export const NotificationsSettingsSection: React.FC = () => {
       </SettingsRow>
       <SettingsRow
         label="Show message text in notifications"
-        hint="macOS keeps notifications in Notification Center and may show them on the lock screen."
+        hint={NOTIFICATIONS_KEPT}
       >
         <Switch label="Show message text in notifications" checked={global.showText} onChange={(showText) => change({ ...global, showText })} />
       </SettingsRow>

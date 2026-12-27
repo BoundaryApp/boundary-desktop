@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import type {
@@ -158,6 +158,49 @@ describe('transcript message rows', () => {
     await act(async () => release());
     const done = await screen.findByText('partial');
     expect(done.closest('.wb-msg')?.querySelector('.wb-acts.is-pinned')).not.toBeNull();
+  });
+
+  it('copies a reply’s text parts with a blank line between them, and is off without text', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const answers: ChatModelAdapter = {
+      async run({ messages }) {
+        const asked = messages.at(-1)?.content[0];
+        return asked?.type === 'text' && asked.text === 'two parts'
+          ? { content: [{ type: 'text', text: 'Before.' }, { type: 'reasoning', text: 'hm' }, { type: 'text', text: 'After.' }] }
+          : { content: [{ type: 'text', text: '' }] };
+      },
+    };
+    let runtime: AssistantRuntime | undefined;
+    render(<Harness history={[]} chatAdapter={answers} onRuntime={(r) => (runtime = r)} />);
+    const lastCopy = () => {
+      const row = [...document.querySelectorAll<HTMLElement>('.wb-msg.is-assistant .wb-acts')].at(-1)!;
+      return within(row).getByRole<HTMLButtonElement>('button', { name: 'Copy' });
+    };
+
+    await act(async () => runtime?.thread.append('two parts'));
+    await screen.findByText('After.');
+    await act(async () => void fireEvent.click(lastCopy()));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('Before.\n\nAfter.');
+
+    await act(async () => runtime?.thread.append('nothing'));
+    expect(lastCopy().disabled).toBe(true);
+  });
+
+  it('drops Copied when the row switches to another version of the message', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (): Promise<void> => undefined }, configurable: true });
+    let runtime: AssistantRuntime | undefined;
+    render(<Harness history={[]} onRuntime={(r) => (runtime = r)} />);
+    await act(async () => runtime?.thread.append('version one'));
+    await act(async () =>
+      runtime?.thread.append({ role: 'user', content: [{ type: 'text', text: 'version two' }], parentId: null })
+    );
+    const row = () => within(document.querySelector<HTMLElement>('.wb-msg.is-user')!);
+    await act(async () => void fireEvent.click(row().getByRole('button', { name: 'Copy' })));
+    expect(row().getByRole('button', { name: 'Copy' }).textContent).toBe('Copied');
+    await act(async () => void fireEvent.click(row().getByRole('button', { name: 'Previous version' })));
+    expect(row().getByText('version one')).toBeTruthy();
+    expect(row().getByRole('button', { name: 'Copy' }).textContent).toBe('');
   });
 
   it('says "No tools used" only on replies known to have run none', async () => {

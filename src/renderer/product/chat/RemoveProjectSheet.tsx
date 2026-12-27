@@ -12,6 +12,7 @@ import { Callout } from '../../components/ui/alert';
 import { TypedNameField } from './TypedNameField';
 import { unsharedCommits } from './folderContents';
 import { FolderFacts, UnsharedCommitsRisk } from './FolderFacts';
+import { TRASH } from '../thisHost';
 
 /**
  * Remove project… (ADR 0067). A folder project is forgotten and its folder stays; a
@@ -81,12 +82,12 @@ export const RemoveProjectSheet: React.FC<RemoveProjectSheetProps> = ({
 
   const confirmLabel = action.busy
     ? made
-      ? 'Moving to the Trash…'
+      ? `Moving to the ${TRASH}…`
       : 'Removing…'
     : busyTask
       ? 'Stop task and remove'
       : made
-        ? 'Move to Trash'
+        ? `Move to ${TRASH}`
         : 'Remove project';
 
   return (
@@ -124,7 +125,7 @@ export const RemoveProjectSheet: React.FC<RemoveProjectSheetProps> = ({
               ) : null}
               <p className="wb-sheet-help">
                 Its files exist only in this folder, so removing the project moves the folder to
-                the Trash.
+                the {TRASH}.
               </p>
             </>
           ) : (
@@ -133,7 +134,7 @@ export const RemoveProjectSheet: React.FC<RemoveProjectSheetProps> = ({
               The agent can no longer read or change it.
             </p>
           )}
-          <p className="wb-sheet-help">Its chats stay, under No project.</p>
+          <p className="wb-sheet-help">Its chats move to Home.</p>
           {facts.refusal ? (
             <Callout variant="warn" layout="row" size="sm" className="wb-sheet-banner" role={undefined}>
               <p>{facts.refusal}</p>

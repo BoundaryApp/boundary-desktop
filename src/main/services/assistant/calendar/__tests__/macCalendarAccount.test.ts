@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MacCalendarSummary } from '../../../../../shared/types/calendars';
+import { APP_NAME } from '../../../../../shared/buildIdentity';
+import { stubPlatform } from '../../../__tests__/stubPlatform';
 
 const h = vi.hoisted(() => ({
   dataRoot: '',
@@ -104,7 +106,7 @@ import {
 } from '../macCalendarAccount';
 import { syncMacCalendarTokens } from '../macCalendarTokens';
 import { connectCalendar, recheckCalendar, removeCalendar, runDailyCalendarCheck, setCalendarAccess } from '../calendarService';
-import { MAC_TOKEN_ENV, defaultAllowedCalendarIds } from '../calendarModel';
+import { MAC_TOKEN_ENV } from '../calendarModel';
 import { hasCalDavAccounts, type StoredCalendarAccount } from '../calendarStore';
 import { MAC_CHANGE_TOOLS, MAC_READ_TOOLS } from '../macCalendarTools';
 
@@ -178,12 +180,6 @@ beforeEach(() => {
 
 afterEach(() => {
   fs.rmSync(path.dirname(h.dataRoot), { recursive: true, force: true });
-});
-
-describe('the choose step', () => {
-  it('ticks every calendar except birthdays and subscribed by default', () => {
-    expect(defaultAllowedCalendarIds(CALENDARS)).toEqual(['cal-work', 'cal-home']);
-  });
 });
 
 describe('macCalendarStatus', () => {
@@ -262,7 +258,6 @@ describe('connectMacCalendars', () => {
     expect(byProfile.default.entry).toEqual({
       url: 'http://host.docker.internal:47001/calendar',
       timeout: 60,
-      connect_timeout: 60,
       keepalive_interval: 15,
       parked_retry_interval: 15,
       trust: 'untrusted',
@@ -281,6 +276,25 @@ describe('connectMacCalendars', () => {
     expect(Object.values(stored)).not.toContain(assistantToken);
     // The bridge has the tokens before Hermes reconnects.
     expect(h.events).toEqual(['listing:1', 'tokens:assistant,researcher', 'reload']);
+  });
+
+  it('says to reinstall when a Mac has no helper', async () => {
+    stubPlatform('darwin');
+    h.helperState = 'missing';
+    expect(await connectMac({ assistant: 'read' })).toEqual({
+      success: false,
+      error: `The calendar helper isn’t installed. Reinstall ${APP_NAME} and try again.`,
+    });
+  });
+
+  it.each(['win32', 'linux'] as const)('says it works only on a Mac on %s', async (platform) => {
+    stubPlatform(platform);
+    h.helperState = 'missing';
+    expect(await connectMac({ assistant: 'read' })).toEqual({
+      success: false,
+      error: 'Calendars on this Mac work only on macOS.',
+    });
+    expect(storedMac()).toBeUndefined();
   });
 
   it('refuses a second Mac account', async () => {
@@ -385,7 +399,11 @@ describe('partial failures', () => {
 });
 
 describe('the CalDAV connect', () => {
-  it('refuses a CalDAV account whose name slugifies to mac', async () => {
+  it.each([
+    ['darwin', 'That name is kept for Calendars on this Mac.'],
+    ['win32', `${APP_NAME} keeps that name for itself. Choose another.`],
+  ] as const)('refuses a CalDAV account whose name slugifies to mac on %s', async (platform, error) => {
+    stubPlatform(platform);
     for (const name of ['Mac', ' MAC! ']) {
       const result = await connectCalendar({
         name,
@@ -395,7 +413,7 @@ describe('the CalDAV connect', () => {
         password: 'abcd-efgh-ijkl-mnop',
         access: { assistant: 'read' },
       });
-      expect(result).toEqual({ success: false, error: 'That name is kept for Calendars on this Mac.' });
+      expect(result).toEqual({ success: false, error });
     }
   });
 });

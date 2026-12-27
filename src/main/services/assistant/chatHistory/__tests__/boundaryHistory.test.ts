@@ -145,6 +145,35 @@ describe('buildBoundaryHistory', () => {
     expect(history.writingVoices.map((v) => v.id)).toEqual(['v-agent', 'v-kept', 'v-prompt', 'v-other']);
   });
 
+  it("carries each agent's project threads and the projects they are for (quiet start decision 9)", () => {
+    const store = {
+      ...fakeStore(),
+      projectThreadsByAgent: { coder: { 'p-3': 's-coder-p3' } },
+      sessionMeta: { ...fakeStore().sessionMeta, 's-coder-p3': { agentSlug: 'coder' } },
+    };
+    const history = buildBoundaryHistory({
+      store,
+      souls: {},
+      projects: [project('p-1'), project('p-2'), project('p-3')],
+      writingVoices: [],
+      appVersion: '1',
+      source: { stack: 'local' },
+      now: new Date('2026-12-11T10:00:00.000Z'),
+    });
+    expect(history.standingDmByAgent).toEqual({ coder: 's-dm' });
+    expect(history.projectThreadsByAgent).toEqual({ coder: { 'p-3': 's-coder-p3' } });
+    expect(history.sessions['s-coder-p3']).toMatchObject({ profile: 'coder' });
+    expect(history.projects.map((p) => p.id)).toEqual(['p-1', 'p-2', 'p-3']);
+    // A store from before project threads writes no key for them.
+    expect(build()).not.toHaveProperty('projectThreadsByAgent');
+  });
+
+  it('collects a project thread with no record of its own, under its agent', () => {
+    const store = { ...fakeStore(), projectThreadsByAgent: { coder: { 'p-3': 's-bare' } } };
+    expect(storeSessionIds(store)).toContain('s-bare');
+    expect(sessionProfile(store, 's-bare')).toBe('coder');
+  });
+
   it('leaves out what belongs to one install', () => {
     const text = JSON.stringify(build());
     for (const key of ['lastOpened', 'mentionsSeenAt', 'failedChats', 'roomSoulsSent', 'roomVoicesSent', 'orchestrator', 'poolServedTurns', 'local-1']) {

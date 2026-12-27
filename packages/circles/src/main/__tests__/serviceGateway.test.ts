@@ -25,6 +25,7 @@ function sink() {
     contentType: '',
     chunks: [] as Buffer[],
     error: undefined as string | undefined,
+    ended: false,
     done: new Promise<void>((resolve) => (finish = resolve)),
     headers: undefined as Record<string, string> | undefined,
     head: (status: number, contentType: string, headers?: Record<string, string>) => {
@@ -35,6 +36,7 @@ function sink() {
     chunk: (data: Buffer): void => void result.chunks.push(Buffer.from(data)),
     end: (error?: string) => {
       result.error = error;
+      result.ended = true;
       finish();
     },
     text: () => Buffer.concat(result.chunks).toString('utf8'),
@@ -268,11 +270,12 @@ describe('ServiceGateway', () => {
     gw.handle(DEVICE, request(), out);
     expect(gw.stats().running).toBe(1);
     gw.dropPeer(DEVICE);
-    await out.done;
-    expect(out.status).toBe(503);
     await flush();
     expect(gw.stats().running).toBe(0);
     expect(calls).toHaveLength(1);
+    expect(calls[0]!.init.signal?.aborted).toBe(true);
+    // Nobody is left to answer.
+    expect([out.status, out.ended]).toEqual([0, false]);
   });
 
   it('cancels one call by id and leaves the others', async () => {
@@ -281,8 +284,9 @@ describe('ServiceGateway', () => {
     gw.handle(DEVICE, request({ id: 1 }), first);
     gw.handle(DEVICE, request({ id: 2 }), sink());
     gw.cancel(DEVICE, 1);
-    await first.done;
     await flush();
+    // A cancelled call needs no answer: the member's device has already stopped listening.
+    expect([first.status, first.ended]).toEqual([0, false]);
     expect(gw.stats().running).toBe(1);
     expect(calls[1]!.init.signal?.aborted).toBe(false);
   });
@@ -303,12 +307,15 @@ describe('ServiceGateway', () => {
     expect(out.error).toBe('The service stopped mid-reply.');
   });
 
-  it('refuses everything after close and stops what is running', async () => {
-    const { gw } = gateway();
+  it('refuses everything after close, and stops and answers what is running', async () => {
+    const { gw, calls } = gateway();
     const running = sink();
     gw.handle(DEVICE, request(), running);
     gw.close();
     await running.done;
+    expect(calls[0]!.init.signal?.aborted).toBe(true);
+    expect(running.status).toBe(503);
+    expect(running.text()).toContain('This person has stopped sharing.');
     const after = sink();
     gw.handle(DEVICE, request({ id: 2 }), after);
     await after.done;

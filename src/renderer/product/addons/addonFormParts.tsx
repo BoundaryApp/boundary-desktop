@@ -8,6 +8,7 @@ import { ChoiceGroup } from '../../components/ui/choice-group';
 import { ChoiceRow } from '../../components/ui/choice-row';
 import { Checkbox } from '../../components/ui/checkbox';
 import { Radio } from '../../components/ui/radio';
+import { THIS_HOST } from '../thisHost';
 
 // Form pieces the add-on sheets share.
 
@@ -88,7 +89,7 @@ export const SetupPath: React.FC<{ title: string; children: React.ReactNode }> =
 export type SetupWay = 'here' | 'connect';
 
 export const SETUP_WAY_TITLE: Record<SetupWay, string> = {
-  here: 'Run it on this Mac',
+  here: `Run it on ${THIS_HOST}`,
   connect: 'Connect one you already use',
 };
 

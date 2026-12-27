@@ -1,11 +1,13 @@
 import Store from 'electron-store';
 import {
   FEATURE_FLAGS,
+  flagDescription,
   isFeatureFlagName,
   type FeatureFlagName,
   type FeatureFlagsView,
 } from '../shared/featureFlags';
 import { isRecord } from '../shared/utils/isRecord';
+import { THIS_HOST } from './thisHost';
 
 export interface FeatureFlagStore {
   get(key: string): unknown;
@@ -69,6 +71,7 @@ export function createFeatureFlags(deps: {
     view() {
       const flags = FEATURE_FLAGS.map((flag) => ({
         ...flag,
+        description: flagDescription(flag, THIS_HOST),
         on: current(flag.name),
         fromEnv: envValue(flag.name) !== null,
       }));

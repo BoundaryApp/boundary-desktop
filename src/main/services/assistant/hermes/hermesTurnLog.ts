@@ -1,12 +1,14 @@
 import { persistDebugLog } from '../../../persistDebugLog';
+import { isKnownTool } from '../../../../shared/boundaryZones';
 import type { HermesConversationKind } from '../../../../shared/types/hermesChat';
 import type { MessageCompletePayload } from './vendor/gateway-contract.generated';
 import type { StreamCadenceSummary } from './streamCadence';
 
 /**
  * Debug-log lines for chat turns (ADR 0031 §6). Metadata only: ids, slugs, counts, durations,
- * enum values and error names or codes. Never message text, titles, tool names or arguments,
- * or an error's message (it can echo what was sent).
+ * enum values, error names or codes, and the names of tools in Boundary's own table. Never message
+ * text, titles, tool arguments, any other tool's name (an MCP tool's holds its server's name, which
+ * a person can choose), or an error's message (it can echo what was sent).
  */
 
 const AREA = 'chat-turn';
@@ -61,6 +63,8 @@ export interface TurnEnd {
   firstEventAt?: number | null;
   visibleTokens?: number;
   toolCalls?: number;
+  /** Every tool the turn called, in order, as Hermes named it. `loggedTools` says what is written. */
+  toolNames?: readonly string[];
   error?: unknown;
   /** `message.complete`'s `error_surface.code`, an enum Hermes sets on a failed turn. */
   errorCode?: string | null;
@@ -81,6 +85,19 @@ export interface TurnLog {
   end(end: TurnEnd): void;
   /** A line mid-turn, for a turn that goes quiet. `data` is metadata only. */
   note(message: string, data: Record<string, unknown>): void;
+}
+
+/**
+ * The turn's tools with a count each, such as `{ terminal: 2, 'other-mcp': 1 }`. A name outside
+ * Boundary's table counts as `other-mcp` or `other`.
+ */
+function loggedTools(names: readonly string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const name of names) {
+    const key = isKnownTool(name) ? name : name.startsWith('mcp__') ? 'other-mcp' : 'other';
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return counts;
 }
 
 /** Error name and code, never the message. */
@@ -127,6 +144,7 @@ export function startTurnLog(
         ttftMs: end.firstEventAt != null ? end.firstEventAt - startedAt : null,
         ...(end.visibleTokens != null ? { visibleTokens: end.visibleTokens } : {}),
         ...(end.toolCalls != null ? { toolCalls: end.toolCalls } : {}),
+        ...(end.toolNames?.length ? { tools: loggedTools(end.toolNames) } : {}),
         ...errorIdentity(end.error),
         ...(end.errorCode ? { errorCode: end.errorCode } : {}),
         ...(end.lastEvent !== undefined ? { lastEvent: end.lastEvent, lastEventMsAgo: end.lastEventMsAgo ?? null } : {}),

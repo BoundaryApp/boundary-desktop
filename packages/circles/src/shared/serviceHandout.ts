@@ -6,6 +6,7 @@
  * Payloads come from another member's device and are checked here before use.
  */
 import { LOCAL_TWENTY_SERVICE, twentySlugOf, type ShareLevel } from './serviceOffers';
+import { isRecord } from './utils';
 
 /** Provider to member: the member's own keys and where the workspace is. */
 export const SERVICE_KEYS_TOPIC = 'service-keys';
@@ -84,7 +85,7 @@ function parseKey(value: unknown): HandedOutKey | null {
 /** The hand-out in a `service-keys` payload, or null when it isn't one this build takes. */
 export function parseServiceKeys(value: unknown): ServiceKeysPayload | null {
   const payload = value as Partial<ServiceKeysPayload> | null;
-  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return null;
+  if (!isRecord(payload)) return null;
   if (!isHostedService(payload.service)) return null;
   if (payload.level !== 'read' && payload.level !== 'write') return null;
   const url = handoutUrl(payload.url);

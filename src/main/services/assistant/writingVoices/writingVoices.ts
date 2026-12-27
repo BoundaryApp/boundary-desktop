@@ -37,10 +37,10 @@ import {
 } from './writingVoiceStore';
 import { readWritingVoiceStyle, writeNeverDoes } from './writingVoiceStyle';
 import { errorName } from '../../../../shared/utils/errorText';
+import { WRITING_VOICE_NAME_MAX } from '../../../../shared/writingVoiceLimits';
+import { TRASH } from '../../../thisHost';
 
 export { hashWritingVoiceSamples, writingVoiceDir } from './writingVoicePaths';
-
-const MAX_NAME_LENGTH = 60;
 
 type Deps = { contentRoot?: string };
 
@@ -66,8 +66,8 @@ function uniqueName(name: string, used: Set<string>): string {
 function checkName(raw: string, self?: string): { name: string } | { error: string } {
   const name = raw.trim();
   if (!name) return { error: 'Give the voice a name.' };
-  if (name.length > MAX_NAME_LENGTH) {
-    return { error: `Use a name of ${MAX_NAME_LENGTH} characters or fewer.` };
+  if (name.length > WRITING_VOICE_NAME_MAX) {
+    return { error: `Use a name of ${WRITING_VOICE_NAME_MAX} characters or fewer.` };
   }
   const clash = listWritingVoiceRecords().find(
     (v) => v.id !== self && v.name.toLowerCase() === name.toLowerCase()
@@ -312,7 +312,7 @@ export async function deleteWritingVoice(
       await deps.trash(writingVoiceDir(id, deps.contentRoot));
     }
   } catch {
-    return { success: false, error: "The voice's folder couldn't be moved to the Trash." };
+    return { success: false, error: `The voice's folder couldn't be moved to the ${TRASH}.` };
   }
   removeWritingVoiceRecord(id);
   persistDebugLog('writing-voices', 'deleted', { id });

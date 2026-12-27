@@ -1,7 +1,9 @@
 import type { ActualBudget, ActualBudgetState, ActualOverview } from '../../../shared/types/addons';
 import { hostOf } from '../../../shared/utils/endpointUrl';
+import { APP_NAME } from '../../../shared/buildIdentity';
 import { createOverviewStore, lineFromIpc } from './addonPageActions';
 import { ADDON_SLUG_RULE } from './addonCopy';
+import { THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
 
 // Actual Budget's connected budgets, shared by the detail page, the store card and the Services
 // rail dot. Main reads the stack's index rows, which carry no password or token, and keeps the
@@ -54,14 +56,14 @@ export function stateMessage(b: Pick<ActualBudget, 'state' | 'server'>): string 
     case 'timeout':
       return 'The server didn’t answer within 45 seconds.';
     case 'server_off':
-      return 'This Mac’s Actual server is off. Turn it on to use this budget.';
+      return `${THIS_HOST_TITLE}’s Actual server is off. Turn it on to use this budget.`;
     case 'unknown':
-      return 'The stack reported a state Boundary doesn’t know.';
+      return `The stack reported a state ${APP_NAME} doesn’t know.`;
   }
 }
 
 /** The server's host for a message: `this Mac’s server` for `local`. */
-const serverHost = (server: string): string => (server === 'local' ? 'this Mac’s server' : hostOf(server));
+const serverHost = (server: string): string => (server === 'local' ? `${THIS_HOST}’s server` : hostOf(server));
 
 /**
  * What the connect sheet says for each `connect` error (spec, phase 7). An error this build
@@ -83,6 +85,8 @@ export function connectErrorText(error: string, slug: string, server: string): s
       return 'This budget is encrypted. Enter its encryption password.';
     case 'server_unreachable':
       return `Couldn’t reach ${serverHost(server)}. Check the address and that the server is running.`;
+    case 'certificate_untrusted':
+      return `Couldn’t verify the HTTPS certificate of ${serverHost(server)}. Check the address and the certificate.`;
     case 'timeout':
       return 'The server didn’t answer within 45 seconds. Try again.';
     default:

@@ -26,10 +26,18 @@ import {
   keptMentions,
   PeerModelRef,
   type ShareLevel,
+  GENERAL_CHANNEL_ID,
+  LOCAL_TWENTY_SERVICE,
+  MAX_CHANNEL_NAME,
+  clampPageSize,
+  SERVICES_APP,
+  HEX_KEY_PATTERN,
+  isName,
+  shortKey,
 } from '../shared';
-import { localDay, slugify  } from '../shared/utils';
+import { localDay, slugify } from '../shared/utils';
 import { setAwayBlocker } from './awayMode';
-import { CHAT_APP, MAX_CHANNEL_NAME } from './circleChat';
+import { CHAT_APP } from './circleChat';
 import { cleanOffer, isRecordName, MAX_OFFERED_MODELS, type CircleMessageShared, type CircleRecordScope } from './circleOps';
 import { encodeSignal, isSignalTopic, type CircleSignal } from './circleSignals';
 import { diag } from './circlesDiagnostics';
@@ -66,13 +74,13 @@ import {
   setServedServiceUsage,
   loadServiceGrants,
   saveServiceGrants,
+  stopSharingWithGoneCircles,
   storedCircleKeys,
 } from './circlesStore';
 import { NETWORK_ENTRY } from './networkEntry';
 import { createKeyedRegistry, createRegistry } from './handlerRegistry';
 import { createCircleNotifier, type CircleMessageChange, type Viewing } from './circleNotifier';
 import { circleNotifierDeps } from './circleNotifications';
-import { GENERAL_CHANNEL_ID, LOCAL_TWENTY_SERVICE, SERVICES_APP, HEX_KEY_PATTERN, isName, shortKey } from '../shared';
 import { createSharedServices, type CircleMembership } from './sharedServices';
 import { getUsedServices } from './usedServicesRuntime';
 import { circlesHost, circlesSharing } from './circlesHost';
@@ -95,6 +103,7 @@ import type {
 } from './networkMessages';
 import { captureStderr } from './stderrTail';
 import { UsageTail } from './usageTail';
+import { THIS_HOST_TITLE } from './thisHost';
 
 /**
  * Main's side of Circles (ADR 0032 §1): it owns the user's keys and choices and runs the network
@@ -170,9 +179,6 @@ function stopNotifying(): void {
   notifier = null;
 }
 const messageChangeHandlers = createRegistry<CircleMessageChange>();
-/** Messages a read returns when the caller doesn't say. */
-const DEFAULT_MESSAGE_LIMIT = 50;
-const MAX_MESSAGE_LIMIT = 200;
 /** The waiting join was cancelled, so its failure isn't one to show. */
 let joinCancelled = false;
 /** Whether the secrets saved at admission reached the store. */
@@ -201,12 +207,7 @@ const sharedServices = createSharedServices({
   load: loadServiceGrants,
   save: saveServiceGrants,
   // Read at call time: this runs at import, before the app configures Circles.
-  mintsMemberKeys: (service) => {
-    const { services } = circlesSharing();
-    if (services.mintsMemberKeys) return services.mintsMemberKeys(service);
-    const signIn = services.ownerSignIn(service);
-    return signIn === 'saved' || signIn === 'refused';
-  },
+  mintsMemberKeys: (service) => circlesSharing().services.mintsMemberKeys(service),
   mintKeys: (service, name, level) => circlesSharing().services.mintKeys(service, name, level),
   revokeKeys: (service, ids) => circlesSharing().services.revokeKeys(service, ids),
   released: async (service) => {
@@ -351,6 +352,11 @@ function setState(next: Partial<CirclesState>): void {
   circlesHost().broadcast('circles:state', state);
 }
 
+/** Show what the store holds after a Circle goes: who this user still shares with, and the invite codes left. */
+function showStoredCircleData(): void {
+  setState({ sharing: getCircleSharing(), inviteCodeIds: getInviteCodeIds() });
+}
+
 export function getCirclesState(): CirclesState {
   return state;
 }
@@ -377,7 +383,8 @@ async function start(): Promise<void> {
   let circles: CircleSecrets[];
   try {
     wipeOutdatedCircles(circlesStorageDir());
-    setState({ sharing: getCircleSharing(), inviteCodeIds: getInviteCodeIds() });
+    stopSharingWithGoneCircles();
+    showStoredCircleData();
     seeds = await loadCircleSeeds();
     circles = await listCircleSecrets();
   } catch (error) {
@@ -450,7 +457,7 @@ async function start(): Promise<void> {
           forgetCircle(message.key);
           removedHandlers.emit(message.key, handlerFailed('removed'));
           syncSharedServices(false);
-          setState({ inviteCodeIds: getInviteCodeIds() });
+          showStoredCircleData();
           break;
         case 'folder-changed':
           folderChangeHandlers.emit(message.key, handlerFailed('folder-change'));
@@ -1044,9 +1051,9 @@ export function listCircleChannels(circleKey: string): Promise<CirclesResult<{ c
 export function getCircleMessages(
   circleKey: string,
   channel: string,
-  { before, limit = DEFAULT_MESSAGE_LIMIT }: { before?: CircleMessageRef; limit?: number } = {}
+  { before, limit }: { before?: CircleMessageRef; limit?: number } = {}
 ): Promise<CirclesResult<{ messages: CircleMessage[]; more: boolean }>> {
-  const count = Math.max(1, Math.min(MAX_MESSAGE_LIMIT, Math.floor(limit) || DEFAULT_MESSAGE_LIMIT));
+  const count = clampPageSize(limit);
   return run({ op: 'chat-messages', key: circleKey, channel, ...(before ? { before } : {}), limit: count }, (reply) => ({
     messages: reply.chat?.messages ?? [],
     more: reply.chat?.more === true,
@@ -1381,7 +1388,7 @@ export async function getCircleInviteHints(key: string): Promise<CirclesResult<{
 export async function getCircleInviteCode(key: string, inviteId: string): Promise<CirclesResult<{ code: string }>> {
   setState({ inviteCodeIds: pruneInviteCodes(state.snapshot.circles) });
   const code = await readInviteCode(key, inviteId);
-  return code ? { success: true, state, code } : fail(new Error('This Mac no longer has that code.'));
+  return code ? { success: true, state, code } : fail(new Error(`${THIS_HOST_TITLE} no longer has that code.`));
 }
 
 export function setCircleRole(key: string, identity: string, role: CircleRole): Promise<CirclesResult> {
@@ -1397,7 +1404,7 @@ export function leaveCircle(key: string): Promise<CirclesResult> {
   return run({ op: 'leave', key }, (): object => {
     markCircleLeaving(key);
     leavingHandlers.emit(key, handlerFailed('leaving'));
-    setState({ inviteCodeIds: getInviteCodeIds() });
+    showStoredCircleData();
     syncSharedServices(false);
     return {};
   });
@@ -1407,7 +1414,7 @@ export function deleteCircle(key: string): Promise<CirclesResult> {
   return run({ op: 'delete', key }, (): object => {
     forgetCircle(key);
     leavingHandlers.emit(key, handlerFailed('leaving'));
-    setState({ inviteCodeIds: getInviteCodeIds() });
+    showStoredCircleData();
     syncSharedServices(false);
     return {};
   });

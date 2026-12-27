@@ -1,4 +1,5 @@
 import React, { Profiler, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AgentScopeNote } from './AgentScopeNote';
 import { identitySameChat, type SameChat } from './chatIdentity';
 import { abbreviateHome } from '../../../shared/utils/format';
 import { ComposerPrimitive, ThreadPrimitive } from '@assistant-ui/react';
@@ -39,11 +40,11 @@ import { parseMemberMentions } from '../../../shared/hermesMentions';
 import { BUILTIN_AGENT_FALLBACK, builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { type DmTab } from './MentionsPane';
 import { DmContextChip, DmFindBar, DmHorizonContext, DmLogHead } from './DmThreadTools';
-import { horizonLabel, horizonPlacement } from './dmHorizon';
+import { horizonLabel, horizonPlacement, rowIdsKey } from './dmHorizon';
 import { withQuote } from '../../../shared/markdownText';
 import { formatPhaseLine, sharedFallbackMarkText } from './chatTelemetryFormat';
 import { ContextMeter } from './ContextMeter';
-import { ThreadEmpty } from './ThreadEmpty';
+import { ThreadEmpty, ThreadStarters } from './ThreadEmpty';
 import { RunButton } from './RunButton';
 import { BUSY_SEND_CHOICES, BusySendMenu } from './BusySendMenu';
 import { useListNavigation } from '../../components/ui/use-list-navigation';
@@ -65,16 +66,18 @@ import { HeldTurnLine, type ChatLink } from './HeldTurnLine';
 import {
   mergePlacedMarks,
   messageTimesKey,
+  parseTurnTimes,
   placeTranscriptMarks,
   TranscriptMarksAtEnd,
   TranscriptMarksContext,
+  turnTimesKey,
   type TranscriptMark,
 } from './TranscriptMarks';
 import { TurnChangesLine } from './TurnChangesLine';
 import { turnLineTime, useHostChanges } from './useHostChanges';
-import { messageTimeMs } from './messageMeta';
 import { ThreadHead } from './ThreadHead';
 import {
+  poolLevelMarks,
   poolMoveMarks,
   poolReplyTurns,
   PoolReplyLinesContext,
@@ -110,7 +113,10 @@ import { Button } from '../../components/ui/button';
 import { Switch } from '../../components/ui/switch';
 import { Tabs, TabsContent } from '../../components/ui/tabs';
 import type { PatchProjectInference } from './useProjects';
-import { chatFilesOf, type ChatFiles } from './chatFiles';
+import { chatFilesKeyOf, type ChatFiles } from './chatFiles';
+import { agentInProject, type ProjectAgentMembership } from '../../../shared/projectAgents';
+import { formatModKey } from '../../../shared/appCommands';
+import { isMacPlatform } from '../useAppShortcuts';
 
 export interface BranchedFrom {
   parentTitle: string;
@@ -137,6 +143,8 @@ interface WorkbenchThreadProps {
   kind?: HermesConversationKind | null;
   channel?: ChannelRecord | null;
   agents?: AgentProfile[];
+  /** Which agents are in which projects: in a project's channel only they can be @-mentioned. */
+  projectAgents?: ProjectAgentMembership | null;
   /** The conversation's own project (a DM: the folder it works in), not the rail's. */
   activeProject: HermesProjectRecord | null;
   projects: HermesProjectRecord[];
@@ -147,10 +155,13 @@ interface WorkbenchThreadProps {
    * picker, as for a chat with no messages yet.
    */
   onMoveProject?: () => void;
+  /**
+   * An agent thread's scope (quiet start decision 9): null for its Home thread, else the
+   * project's name. Absent for other kinds. A project thread's folder chip is fixed.
+   */
+  agentScope?: { projectName: string | null } | null;
   /** Why Move is unavailable right now (a reply is running), or null. */
   moveDisabledReason?: string | null;
-  /** The header's project crumb opens the project page. */
-  onOpenProject?: () => void;
   /** Moves and DM folder changes, drawn in the transcript like inference switches. */
   projectMarks?: SessionProjectMark[];
   connecting?: boolean;
@@ -207,9 +218,9 @@ interface WorkbenchThreadProps {
   onReviewSoulDraft?: (slug: string, soul: string) => void;
   /** Share a message to a Circle; absent when the user is in no Circle (ADR 0042 §9). */
   onShareToCircle?: (share: { text: string; role: 'user' | 'assistant'; model?: string }) => void;
-  /** Sends a reply to the inspector's Check tab; absent where no inspector shows it. */
+  /** Sends a reply to the writing check in the right panel; absent where there is no right panel. */
   onCheckReply?: (check: { messageId: string; markdown: string; source: string }) => void;
-  /** Sends a project file the agent wrote to the inspector's Check tab. */
+  /** Sends a project file the agent wrote to the writing check in the right panel. */
   onCheckProjectFile?: (projectId: string, relativePath: string) => void;
   /** A Files line name opens the file's preview in the Project tab (ADR 0078 §7). */
   onOpenProjectFile?: (relativePath: string) => void;
@@ -270,12 +281,13 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   kind = null,
   channel = null,
   agents = NO_AGENTS,
+  projectAgents = null,
   activeProject,
   projects,
   activeProjectId,
   onMoveProject,
+  agentScope = null,
   moveDisabledReason = null,
-  onOpenProject,
   projectMarks = NO_PROJECT_MARKS,
   connecting = false,
   rpcAvailable = true,
@@ -361,8 +373,9 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   const conversationKind: HermesConversationKind = kind ?? 'dm';
   const isChannel = conversationKind === 'channel';
   const isDm = conversationKind === 'dm';
-  // Filed conversations show project / title, with Move in the title menu (ADR 0024 §5).
-  const filed = !isDm && Boolean(onOpenProject);
+  // Filed conversations have Move in the title menu (ADR 0024 §5–6); the empty composer has
+  // nothing to move yet.
+  const filed = !isDm && Boolean(onMoveProject);
   const [findOpen, setFindOpen] = useState(false);
   const ownerDocument = useOwnerDocument();
   const ownerWindow = useOwnerWindow();
@@ -380,8 +393,10 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
     ownerWindow.addEventListener('keydown', onKey);
     return () => ownerWindow.removeEventListener('keydown', onKey);
   }, [isDm, ownerWindow]);
-  const threadMessages = useAuiState((s) => s.thread.messages);
-  const hasMessages = threadMessages.length > 0;
+  // The transcript is read through selectors that return strings and numbers, never the
+  // message array: the runtime rebuilds that array on every streamed chunk (BD-0540).
+  const messageCount = useAuiState((s) => s.thread.messages.length);
+  const hasMessages = messageCount > 0;
   // Old transcripts name a moved project's old /opt/projects path (ADR 0080 §9).
   const currentContainerPath = activeProject?.containerPath;
   const legacyContainerPath = activeProject?.legacyContainerPath;
@@ -392,10 +407,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
         : null,
     [currentContainerPath, legacyContainerPath]
   );
-  const chatFilesKey = useMemo(
-    () => chatFilesOf(threadMessages, containerPath).join('\n'),
-    [threadMessages, containerPath]
-  );
+  const chatFilesKey = useAuiState((s) => chatFilesKeyOf(s.thread.messages, containerPath));
   const chatFilesRef = useRef(onChatFilesChange);
   chatFilesRef.current = onChatFilesChange;
   const chatProjectId = activeProject?.id ?? null;
@@ -553,7 +565,6 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   // Open in #room: once the transcript is in, bring your message into view and mark it.
   // Matched by text, newest first; if it is not found the log stays at the bottom.
   const focusRef = useRef(focusText);
-  const messageCount = threadMessages.length;
   useEffect(() => {
     const target = focusRef.current?.trim();
     if (!target || messageCount === 0) return;
@@ -581,10 +592,17 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   });
   const { approval, chatApprovals, credentialRequest } = interrupts;
 
+  // In a project's channel, agents outside the project can't be @-mentioned (quiet start decision 8).
+  const mentionableAgents = useMemo(() => {
+    const projectId = channel?.projectId ?? null;
+    if (!projectId) return agents;
+    const project = projects.find((p) => p.id === projectId) ?? { id: projectId };
+    return agents.filter((a) => agentInProject(projectAgents, project, a, agents));
+  }, [agents, channel, projects, projectAgents]);
   const memberAgents = useMemo(() => {
     if (!channel) return [];
-    return agents.filter((a) => channel.memberSlugs.includes(a.slug));
-  }, [agents, channel]);
+    return mentionableAgents.filter((a) => channel.memberSlugs.includes(a.slug));
+  }, [mentionableAgents, channel]);
 
   // Composer-derived values are read from the store with narrow selectors, never
   // mirrored into local state from input events: a state update inside the input
@@ -599,7 +617,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
 
   const mention = useMentionMenu({
     inputRef,
-    agents,
+    agents: mentionableAgents,
     channel,
     isChannel,
     activeProject,
@@ -744,6 +762,9 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   // Run control (run-control spec Phase 1): one button in the input's corner sends while
   // idle and stops while a run is in flight. There is no Stop while nothing runs.
   const running = useAuiState((s) => s.thread.isRunning);
+  // ADR 0084 §1: an empty chat puts its composer in the middle, under the greeting.
+  const threadEmpty = useAuiState((s) => s.thread.isEmpty);
+  const centred = threadEmpty && !compact && !isChannel && !connecting;
   // A turn on this chat that this screen is not streaming: started in another window, or
   // before the chat screen remounted. Stop cancels it in main by its request id.
   const chatTurn = findRunningTurn(useRunningTurns(), sessionId, sameChat);
@@ -914,7 +935,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
     gate.placeholder ??
     (stoppable
       ? runQueue.alwaysQueue
-        ? 'Enter queues · ⌘↵ sends now'
+        ? `Enter queues · ${formatModKey('↵', isMacPlatform())} sends now`
         : 'Draft your next message… Enter asks what to do with it'
       : isHermesChat
           ? (compact?.placeholder ?? `Ask ${agentName} anything`)
@@ -924,13 +945,16 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
             ? addressingMembers
               ? `Address #${channel?.slug ?? 'channel'} · Enter wakes mentioned members`
               : `Post to #${channel?.slug ?? 'channel'} · @ to address someone now`
-            : `Message ${speakerName}…`);
+            : agentScope
+              ? `Message ${speakerName} ${agentScope.projectName ? `in ${agentScope.projectName}` : 'at Home'}…`
+              : `Message ${speakerName}…`);
 
+  const rowIds = useAuiState((s) => (isDm ? rowIdsKey(s.thread.messages) : ''));
   const horizon = useMemo(() => {
     if (!isDm) return null;
-    const placed = horizonPlacement(live.historyWindow, threadMessages);
+    const placed = horizonPlacement(live.historyWindow, rowIds);
     return placed ? { index: placed.index, label: horizonLabel(agentName, placed.window) } : null;
-  }, [isDm, live.historyWindow, threadMessages, agentName]);
+  }, [isDm, live.historyWindow, rowIds, agentName]);
   const contextBudget = isDm ? live.historyWindow?.budget ?? null : null;
 
   const { inferenceMarks, poolTurns, turnWindows } = inference;
@@ -955,14 +979,8 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   }, [poolOwners, confidential]);
   // Host changes (host access phase 2): one Undo line per turn, after that turn's last reply.
   const hostChanges = useHostChanges(sessionId);
-  const turnTimes = useMemo(
-    () =>
-      threadMessages.flatMap((message) => {
-        const ms = messageTimeMs(message);
-        return ms == null ? [] : [{ role: message.role, ms }];
-      }),
-    [threadMessages]
-  );
+  const turnTimesString = useAuiState((s) => turnTimesKey(s.thread.messages));
+  const turnTimes = useMemo(() => parseTurnTimes(turnTimesString), [turnTimesString]);
   // This screen streams a turn, or the chat has one this screen doesn't stream (another window,
   // a background turn): no line for the turn in flight.
   const turnInFlight = running || chatTurn != null;
@@ -1039,15 +1057,20 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   const transcriptMarks = useMemo(
     () =>
       mergePlacedMarks(
-        placedMarks,
-        poolMoveMarks(poolOwners, replyTimes, (turn) => CONFIDENTIAL_COPY.tookOver(turn.providerName, turn.moved))
+        mergePlacedMarks(
+          placedMarks,
+          poolMoveMarks(poolOwners, replyTimes, (turn) => CONFIDENTIAL_COPY.tookOver(turn.providerName, turn.moved))
+        ),
+        poolLevelMarks(poolOwners, replyTimes, (turn, previous) =>
+          CONFIDENTIAL_COPY.levelChanged(turn.providerName, turn, previous)
+        )
       ),
     [placedMarks, poolOwners, replyTimes]
   );
 
   return (
     <ThreadPrimitive.Root
-      className="relative flex h-full min-h-0 flex-col"
+      className={`relative flex h-full min-h-0 flex-col${centred ? ' wb-thread-centred' : ''}`}
       onKeyDown={onPaneKeyDown}
       // The open chat's id, for test runs to check which chat they act on. Nothing else.
       data-chat={sessionId ?? undefined}
@@ -1061,10 +1084,9 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
         agents={agents}
         channel={channel}
         startedAt={startedAt}
-        activeProject={activeProject}
+        sessionId={sessionId}
         filed={filed}
         branchedFrom={branchedFrom}
-        onOpenProject={onOpenProject}
         onMoveProject={onMoveProject}
         moveDisabledReason={moveDisabledReason}
         onMakeChannel={onMakeChannel}
@@ -1113,9 +1135,11 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
             channelSlug={isChannel ? channel?.slug ?? 'channel' : null}
             project={activeProject}
             onStarter={fillComposer}
+            centred={centred}
           />
         </ThreadPrimitive.Empty>
 
+        {isDm && agentScope ? <AgentScopeNote agentName={agentName} scope={agentScope} /> : null}
         {isDm ? <DmLogHead startedAt={startedAt} onSearch={() => setFindOpen(true)} /> : null}
 
         <TaskCardsContext.Provider value={taskCards}>
@@ -1241,6 +1265,11 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
                     </Button>
                   ) : null}
                 </div>
+                {inference.sendWithError ? (
+                  <p className="wb-pool-stop-error" role="alert">
+                    {inference.sendWithError}
+                  </p>
+                ) : null}
               </div>
             ) : null}
             {inference.privateRefused && inference.poolStop ? (
@@ -1250,7 +1279,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
                 onAllowLevelB={inference.allowLevelB ? () => void inference.allowLevelB?.() : undefined}
                 onUseLocal={() => void inference.sendViaLocal()}
                 busy={inference.allowingLevelB}
-                error={inference.allowLevelBError}
+                error={inference.allowLevelBError ?? inference.sendWithError}
               />
             ) : inference.privateRefused ? (
               <div className="wb-offline-prompt" role="alert">
@@ -1271,6 +1300,9 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
                       Send with {formatInferenceChipTitle('local', inference.localModelId)}
                     </Button>
                   </div>
+                ) : null}
+                {inference.sendWithError ? (
+                  <p className="wb-pool-stop-error">{inference.sendWithError}</p>
                 ) : null}
               </div>
             ) : null}
@@ -1327,7 +1359,17 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
               ) : null}
             </div>
             <div className="wb-cluster">
-              {compact ? null : onMoveProject && (isDm || messageCount > 0) ? (
+              {compact ? null : isDm && agentScope?.projectName ? (
+                // A project thread works in its project's folders and can't move (decision 9).
+                <span
+                  className="wb-chip is-fixed"
+                  title={`${agentName}'s thread in ${agentScope.projectName} works in this project's folders.`}
+                >
+                  <ProjectGlyph project={activeProject} inline size={12} />
+                  <b>{agentScope.projectName}</b>
+                  {activeProject ? <span className="mono">{abbreviateHome(activeProject.hostPath)}</span> : null}
+                </span>
+              ) : onMoveProject && (isDm || messageCount > 0) ? (
                 <button
                   type="button"
                   className="wb-chip"
@@ -1336,7 +1378,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
                     moveDisabledReason ??
                     (isDm
                       ? `The folder ${agentName} works in. Changes are marked in the thread.`
-                      : `This chat lives in ${activeProject?.name ?? 'No project'}. Move it to work in another folder.`)
+                      : `This chat lives in ${activeProject?.name ?? 'Home'}. Move it to work in another folder.`)
                   }
                   onClick={onMoveProject}
                 >
@@ -1348,7 +1390,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
                       <span className="mono">{abbreviateHome(activeProject.hostPath)}</span>
                     </>
                   ) : (
-                    'No project'
+                    'Home'
                   )}
                 </button>
               ) : (
@@ -1370,6 +1412,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
                 applying={phase === 'restarting'}
                 projectInferenceKey={projectInferenceKey(activeProject)}
                 resolved={inference.resolved}
+                pending={inference.pending}
                 marks={inference.inferenceMarks}
                 poolTurns={inference.poolTurns}
                 refresh={inference.refresh}
@@ -1413,6 +1456,11 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
           </ComposerPrimitive.Root>
         </Profiler>
       </div>
+      {centred ? (
+        <div className="wb-empty-after">
+          <ThreadStarters project={activeProject} onStarter={fillComposer} />
+        </div>
+      ) : null}
       <p className="sr-only" aria-live="polite">
         {announcement}
       </p>

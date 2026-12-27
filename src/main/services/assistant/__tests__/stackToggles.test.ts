@@ -3,6 +3,7 @@
  * recreates hermes when the stack is up. n8n and LightRAG are add-ons (builtinAddons.test.ts).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ASSISTANT_STACK_HERMES_BOOT_TIMEOUT_MS } from '../../../../shared/assistantStackConstants';
 
 const fakes = await vi.hoisted(async () => (await import('./stackServiceMocks')).createComposeFakes());
 const { saved, mode } = vi.hoisted(() => ({
@@ -53,12 +54,6 @@ import { composeCalls as parseComposeCalls, dockerRuntime } from './stackService
 const { runCompose } = fakes;
 const composeCalls = () => parseComposeCalls(runCompose);
 
-/** The one compose call's subcommand and what follows it, without the project and profile flags. */
-function composeCommand(): string[] {
-  expect(runCompose).toHaveBeenCalledTimes(1);
-  return composeCalls()[0].command;
-}
-
 let healthy = true;
 
 beforeEach(() => {
@@ -108,7 +103,7 @@ describe('setWebSearchModeRunning', () => {
       const pending = setWebSearchModeRunning('private-first');
       await vi.advanceTimersByTimeAsync(0);
       expect(replaced.mock.calls).toEqual([['web-search']]);
-      await vi.advanceTimersByTimeAsync(130_000);
+      await vi.advanceTimersByTimeAsync(ASSISTANT_STACK_HERMES_BOOT_TIMEOUT_MS + 10_000);
       expect((await pending).success).toBe(false);
       expect(replaced.mock.calls).toEqual([['web-search']]);
     } finally {

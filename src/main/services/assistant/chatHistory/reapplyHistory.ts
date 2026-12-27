@@ -1,7 +1,6 @@
-import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import { type AgentProfile, BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
-import { BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
 import type { WritingVoiceRecord } from '../../../../shared/types/writingVoices';
 import type { HermesAgentsStoreShape, SessionMeta } from '../hermes/hermesAgentStore';
 import type { BoundaryHistoryFile, ExportedSession } from './boundaryHistory';
@@ -173,6 +172,18 @@ export function reapplyBoundaryHistory(input: ReapplyInput): ReapplyResult {
   for (const [agent, sessionId] of Object.entries(history.standingDmByAgent)) {
     if (!sessionId || !apply.has(sessionId) || !agentsHere.has(agent) || target.standingDmByAgent[agent]) continue;
     writable('standingDmByAgent')[agent] = sessionId;
+  }
+  // Project threads (quiet start decision 9), under the project they match here. One whose project
+  // has no match here stays a side chat of its agent.
+  for (const [agent, byProject] of Object.entries(history.projectThreadsByAgent ?? {})) {
+    if (!agentsHere.has(agent) || agent === BUILTIN_ASSISTANT_SLUG) continue;
+    for (const [exportedProjectId, sessionId] of Object.entries(byProject ?? {})) {
+      const projectId = project(exportedProjectId);
+      if (!sessionId || !projectId || !apply.has(sessionId)) continue;
+      if (target.projectThreadsByAgent?.[agent]?.[projectId]) continue;
+      const threads = writable('projectThreadsByAgent');
+      threads[agent] = { ...(threads[agent] ?? {}), [projectId]: sessionId };
+    }
   }
 
   // An agent created by this import takes its writing voices from the export.

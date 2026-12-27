@@ -19,7 +19,22 @@ interface ToolCopy {
   args: readonly string[];
   /** Touches an existing event, so on `calendar-mac` it takes `span` (default "this"). */
   span?: true;
+  /**
+   * A read. Hermes v1.0.0 asks before every tool on a `trust: untrusted` entry, reads included.
+   * From stack v0.3.24 Boundary lists the reads in the entry's `read_tools` and they don't ask
+   * (CR 0059 R1); this card is for older stacks. It also offers Allow this session and Always allow.
+   */
+  read?: true;
 }
+
+/** The read tools' card text: what the agent wants to look at. Their arguments are the Mac's. */
+const READ = (action: string, args: readonly string[]): ToolCopy => ({
+  action,
+  once: 'Allow',
+  deny: 'Don’t allow',
+  args,
+  read: true,
+});
 
 const TOOLS: Record<string, ToolCopy> = {
   caldav_create_event: {
@@ -72,6 +87,14 @@ const TOOLS: Record<string, ToolCopy> = {
     deny: 'Don’t remove',
     args: ['uid', 'email', 'calendar_name'],
   },
+  caldav_list_calendars: READ('See which calendars there are', []),
+  caldav_get_events: READ('Read events', ['calendar_name', 'start', 'end']),
+  caldav_get_today_events: READ('Read today’s events', ['calendar_name']),
+  caldav_get_week_events: READ('Read this week’s events', ['calendar_name']),
+  caldav_get_event_by_uid: READ('Read an event', ['uid', 'calendar_name']),
+  caldav_search_events: READ('Search events', ['query', 'calendar_name']),
+  caldav_get_freebusy: READ('Check when you’re free', ['start', 'end', 'calendar_name']),
+  caldav_list_attendees: READ('See who’s invited', ['uid', 'calendar_name']),
 };
 
 export interface CalendarApprovalRow {
@@ -86,6 +109,13 @@ export interface CalendarApprovalCopy {
   rows: CalendarApprovalRow[];
   once: string;
   deny: string;
+  /** A read, whose card also offers Allow this session and Always allow. */
+  read: boolean;
+}
+
+/** The Always allow confirmation for a calendar read: Hermes remembers it per calendar and tool. */
+export function calendarAlwaysDescription(): string {
+  return 'The agent won’t ask again before it does this with this calendar account, in this chat or later ones.';
 }
 
 export function calendarSlugFromServer(server: string): string | null {
@@ -157,7 +187,7 @@ export function formatEventTime(start: string, end: string): string {
 const NOTES_MAX = 280;
 
 /**
- * The card's text for a calendar write, or null when the generic card should show: not a
+ * The card's text for a calendar read or write, or null when the generic card should show: not a
  * calendar server, an unknown tool, or arguments the table doesn't know.
  */
 export function calendarApprovalCopy(
@@ -186,7 +216,7 @@ export function calendarApprovalCopy(
 
   if (args.start || args.end) {
     const when = args.start ? formatEventTime(args.start, args.end ?? '') : `Ends ${formatEventTime(args.end, '')}`;
-    add(mcp.tool === 'caldav_update_event' ? 'New time' : 'When', when);
+    add(mcp.tool === 'caldav_update_event' ? 'New time' : tool.read ? 'Between' : 'When', when);
   }
   // "Personal › Work", as the account card and the mock name them.
   const inAccount = (calendar: string | undefined) => (calendar ? `${account} › ${calendar}` : account);
@@ -197,6 +227,7 @@ export function calendarApprovalCopy(
     add('Calendar', inAccount(args.calendar_name));
   }
   if (takesSpan) add('Applies to', SPAN_TEXT[args.span ?? 'this']);
+  add('Search for', args.query);
   add('Where', args.location);
   add(mcp.tool === 'caldav_remove_attendee' ? 'Remove' : 'Invite', args.email);
   add('Guests', args.attendees);
@@ -219,5 +250,6 @@ export function calendarApprovalCopy(
     rows,
     once: tool.once,
     deny: tool.deny,
+    read: tool.read === true,
   };
 }

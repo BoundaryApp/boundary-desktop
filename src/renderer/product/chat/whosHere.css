@@ -1,0 +1,182 @@
+/* Who's here in the right panel (quiet start decision 7): agents at the top, the Channels dock at
+   the bottom. The dock is there before the first channel and grows upward to about half the
+   panel, then scrolls on its own, so neither list pushes the other. */
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+.wb-here {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.wb-here-agents {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-1-5) 0;
+}
+
+.wb-here-dock {
+  flex: none;
+  max-height: 55%;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.wb-here-dock-head {
+  justify-content: flex-start;
+}
+
+.wb-here-dock-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-here-dock-toggle:hover {
+  color: var(--text-muted);
+}
+
+.wb-here-dock-list {
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: var(--space-2);
+}
+
+.wb-here-empty {
+  margin-top: 0;
+}
+
+/* A row and its twisty share a line; rows with no side chats keep the twisty's room. */
+.wb-here-line {
+  display: flex;
+  align-items: center;
+  padding-left: var(--space-1);
+}
+
+.wb-here-line > .wb-row {
+  margin-left: 0;
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+.wb-here-line .wb-here-twisty {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  color: var(--text-faint);
+}
+
+.wb-here-twisty.is-none {
+  visibility: hidden;
+}
+
+.wb-here-twisty svg,
+.wb-here-dock-toggle svg {
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.wb-here-twisty svg.is-open,
+.wb-here-dock-toggle svg.is-open {
+  transform: rotate(90deg);
+}
+
+/* Side chats hang off a guide line under what they branched from. */
+.wb-here-kids {
+  margin-left: calc(var(--space-5) + var(--space-0-5));
+  padding-left: var(--space-1-5);
+  border-left: 1px solid var(--line);
+}
+
+.wb-here-kids > .wb-row {
+  margin-left: 0;
+  width: calc(100% - var(--space-2));
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+  font-size: var(--size-xs);
+}
+
+.wb-here-count {
+  flex: none;
+  margin-left: auto;
+  align-self: center;
+  color: var(--text-faint);
+  font-size: var(--size-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-here-hint {
+  align-items: center;
+  color: var(--text-faint);
+  font-size: var(--size-xs);
+  margin-left: calc(var(--space-1) + var(--space-4));
+  width: calc(100% - var(--space-1) - var(--space-4) - var(--space-2));
+}
+
+/*
+ * The row's › for its details (quiet start decision 10): it keeps its width while hidden, so
+ * nothing on the row shifts when it shows on hover or focus.
+ */
+.wb-here-line .wb-here-more {
+  flex: none;
+  margin-right: var(--space-2);
+  color: var(--text-faint);
+  opacity: 0;
+}
+
+.wb-here-line:hover .wb-here-more,
+.wb-here-line:focus-within .wb-here-more {
+  opacity: 1;
+}
+
+.wb-here-add .wb-here-count {
+  font-size: var(--size-2xs);
+}
+
+.wb-here-add-menu {
+  width: 300px;
+}
+
+/* What an added agent can now reach. */
+.wb-here-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-5);
+  margin: var(--space-1) var(--space-2) var(--space-1) calc(var(--space-1) + var(--space-4));
+  padding: var(--space-2) var(--space-2-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: var(--size-xs);
+  line-height: 1.45;
+}
+
+.wb-here-note p {
+  flex: 1;
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.wb-here-note b {
+  color: var(--text);
+  font-weight: var(--weight-strong);
+}
+}

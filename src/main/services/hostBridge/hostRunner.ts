@@ -127,7 +127,7 @@ async function removeUntouched(made: Precreated[]): Promise<void> {
   }
 }
 
-function childEnv(env: HostRunEnvironment, scratch: string): NodeJS.ProcessEnv {
+export function childEnv(env: HostRunEnvironment, scratch: string): NodeJS.ProcessEnv {
   return {
     PATH: PATH_VALUE,
     HOME: env.home,
@@ -140,7 +140,7 @@ function childEnv(env: HostRunEnvironment, scratch: string): NodeJS.ProcessEnv {
 }
 
 /** Collects up to the cap; `onOverflow` fires once when output passes it. */
-function collector(onOverflow: () => void): { push(chunk: Buffer): void; text(): string; over: () => boolean } {
+export function collector(onOverflow: () => void): { push(chunk: Buffer): void; text(): string; over: () => boolean } {
   const chunks: Buffer[] = [];
   let size = 0;
   let over = false;
@@ -164,7 +164,7 @@ function collector(onOverflow: () => void): { push(chunk: Buffer): void; text():
 }
 
 /** Each child leads its own process group, so a stop reaches whatever it started. */
-function stop(child: ChildProcess | null): void {
+export function stop(child: ChildProcess | null): void {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   try {
     process.kill(-child.pid, 'SIGKILL');

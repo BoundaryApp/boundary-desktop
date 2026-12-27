@@ -7,6 +7,7 @@ import {
   type SkillWriteOp,
   type StagedSkillWrite,
 } from '../../../shared/skillWrites';
+import { APP_NAME } from '../../../shared/buildIdentity';
 
 /**
  * A skill the agent wants to save, staged by Hermes until the owner decides (CR 0055). It sits in
@@ -58,7 +59,7 @@ export const SkillWriteInterrupt: React.FC<{
         <p className="why">
           {recovered.background
             ? 'Hermes’s background review staged this write after a chat, not during one.'
-            : 'Boundary didn’t see the turn that staged this write, so this is Hermes’s own diff, and it can’t tell whether that turn read a web page.'}
+            : `${APP_NAME} didn’t see the turn that staged this write, so this is Hermes’s own diff, and it can’t tell whether that turn read a web page.`}
         </p>
       ) : null}
       <div className="wb-skill-write-ops">

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { CircleOfferView, CirclesState } from '../../../../../packages/circles/src/shared/types';
 import type { InferenceChainEntry } from '../../../../shared/types/inferenceChain';
 import { BO, CIRCLE_KEY as CIRCLE, ME, circleOffer, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';
-import { chainCandidates, describeChainEntry, poolModelName, staleReason, type ChainContext } from '../entries';
+import { chainCandidates, describeChainEntry, poolModelName, poolSkip, staleReason, type ChainContext } from '../entries';
 import { describeStackHere, levelRefuses } from '../stack';
 import { EMPTY_RANKING, QWEN_RANKING, poolState } from '../../../__tests__/confidentialFixtures';
 import type { PoolRanking } from '../../../../shared/types/confidentialState';
@@ -113,7 +113,7 @@ describe('a confidential pool', () => {
     expect(describeChainEntry(pool, ctx)).toEqual({
       entry: pool,
       label: 'Confidential · meta-llama/llama-3.3-70b',
-      source: 'Confidential pool',
+      source: 'Confidential',
       detail: 'No added provider serves this model now. Skipped.',
       skipped: true,
     });
@@ -143,8 +143,8 @@ describe('a confidential pool', () => {
       detail: '2 providers · New chats go to NEAR AI Cloud, about $0.012 a turn',
       skipped: false,
     });
-    expect(view({ qwen: EMPTY_RANKING })).toMatchObject({ detail: 'No provider in this pool can serve now', skipped: true });
-    expect(view({ qwen: null }).detail).toBe('No provider in this pool can serve now');
+    expect(view({ qwen: EMPTY_RANKING })).toMatchObject({ detail: 'No added provider serves this model now', skipped: true });
+    expect(view({ qwen: null }).detail).toBe('No added provider serves this model now');
     // While the ranking loads, the rung says so instead of an error.
     expect(view({})).toMatchObject({ detail: 'Finding who serves it', skipped: false });
     // Without rankings (the chip, the inspector), nothing is known here, so it isn't marked skipped.
@@ -246,5 +246,46 @@ describe('a chat’s or project’s stack, described in the renderer', () => {
     expect(levelRefuses([{ slot: 'openrouter' }, shared()], { privacyLocked: false })).toBeNull();
     expect(levelRefuses([{ slot: 'openrouter' }], { privacyLocked: true })).toMatch(/must be Local/);
     expect(levelRefuses([], { privacyLocked: false })).toMatch(/at least one/);
+  });
+});
+
+describe('poolSkip', () => {
+  const base = poolState();
+  const providers = base.enabled === true ? base.providers : [];
+  const [prem, near] = providers;
+  const ctx = (rankingExcluded: PoolRanking['excluded'], list = providers) => ({
+    models: [] as never[],
+    providers: list,
+    rankings: { qwen: { ...EMPTY_RANKING, excluded: rankingExcluded } },
+  });
+
+  it('names the one provider whose failed tool test holds the pool back, so it can run again', () => {
+    const only = ctx([{ providerId: 'prem', reason: 'no-tools' }], [prem]);
+    expect(poolSkip('qwen', only)).toEqual({
+      text: 'Prem failed its tool test, so it can’t run agent chats',
+      retest: { providerId: 'prem', name: 'Prem' },
+    });
+  });
+
+  it('says every provider failed its tool test without offering one test', () => {
+    const both = ctx([
+      { providerId: 'prem', reason: 'no-tools' },
+      { providerId: 'near', reason: 'no-tools' },
+    ]);
+    expect(poolSkip('qwen', both)).toEqual({ text: 'Your providers failed their tool tests, so none can run agent chats' });
+  });
+
+  it('names a single provider’s other reason, and falls back when the reasons differ', () => {
+    expect(poolSkip('qwen', ctx([{ providerId: 'prem', reason: 'no-balance' }], [prem])).text).toBe('Prem’s balance is empty');
+    const mixed = ctx([
+      { providerId: 'prem', reason: 'no-tools' },
+      { providerId: 'near', reason: 'no-balance' },
+    ]);
+    expect(poolSkip('qwen', mixed)).toEqual({ text: 'No added provider serves this model now' });
+  });
+
+  it('says when nobody is added, or nobody added carries the model', () => {
+    expect(poolSkip('qwen', ctx([], [])).text).toBe('No confidential providers added yet');
+    expect(poolSkip('dsflash', ctx([], [prem, near])).text).toBe('None of your providers carry this model');
   });
 });

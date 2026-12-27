@@ -1,8 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../__tests__/electronApiFake';
-import { emptyInferenceProvidersStatus } from '../../../shared/types/onboarding';
-import type { InferenceProvidersStatus } from '../../../shared/types/onboarding';
+import { emptyInferenceProvidersStatus, type InferenceProvidersStatus } from '../../../shared/types/onboarding';
 import {
   getInferenceStatus,
   refreshInferenceStatus,

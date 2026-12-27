@@ -195,6 +195,31 @@ describe.skipIf(!hasPython3)(`settings program on python3 (${hasPython3 ? 'run' 
     expect(await config('juniper')).toEqual({ skills: { disabled: ['x'], external_dirs: ['/opt/skills'] } });
   });
 
+  it('adds to the list in the file, not the one it planned from', async () => {
+    const KEY = 'tools.tool_search.always_include';
+    const want = (profile: string): DesiredHermesProfile => ({ profile, set: [], listIncludes: [[KEY, 'mine']] });
+    const pins = (...names: string[]) => ({ tools: { tool_search: { always_include: names } } });
+    makeProfile('', pins('a'));
+    makeProfile('worker', pins('a', 'b'));
+    makeProfile('done', pins('a'));
+    const writes = [
+      ...(await plan([want('')])),
+      // Boundary couldn't read this one.
+      planHermesProfileWrites(want('worker'), null),
+      ...(await plan([want('done')])),
+    ];
+    // The stack's bootstrap adds pins between the plan and the write.
+    makeProfile('', pins('a', 'late'));
+    makeProfile('done', pins('a', 'mine'));
+
+    const run = apply(writes);
+
+    expect(run.status).toBe(0);
+    expect(await config('')).toEqual(pins('a', 'late', 'mine'));
+    expect(await config('worker')).toEqual(pins('a', 'b', 'mine'));
+    expect(await config('done')).toEqual(pins('a', 'mine'));
+  });
+
   it('writes setIfUnset only where the profile has no value, and clears Boundary’s browser URL', async () => {
     makeProfile('', { model: { max_tokens: 4096 }, browser: { cdp_url: BOUNDARY_CDP } });
     makeProfile('worker', { browser: { cdp_url: 'ws://elsewhere.example.com:9222/devtools/browser/x' } });

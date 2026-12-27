@@ -6,7 +6,7 @@ import { WritingVoicePicker } from '../writingVoices/WritingVoicePicker';
 import { useWritingVoiceOptions } from '../writingVoices/useWritingVoiceOptions';
 import { Button } from '../../components/ui/button';
 
-/** Lines of role shown before "Show more" in the Agent tab. */
+/** Lines of role shown before "Show more" in agent details. */
 const ROLE_LINES = 4;
 
 /**
@@ -81,14 +81,31 @@ function repeatsRole(excerpt: string, role: string): boolean {
   return head.length > 0 && norm(role).startsWith(head);
 }
 
+/**
+ * Agent details (quiet start decision 10): the scopes the agent is in and that its memory is
+ * shared across them (decision 20), its role, soul and writing voice, and what can be done with
+ * it here.
+ */
 export function AgentPane({
   agent,
+  scopes = [],
+  onMessage,
+  onRemove,
+  scopeName,
   onAddToChannel,
   onEdit,
   onEditSoul,
   soulSeq = 0,
 }: {
   agent: AgentProfile;
+  /** Home and the projects the agent is in. */
+  scopes?: readonly string[];
+  /** Its thread for the scope shown. */
+  onMessage?: () => void;
+  /** Takes it out of the scope's project only; absent at Home and for the main agent. */
+  onRemove?: () => void;
+  /** The project Remove takes it out of. */
+  scopeName?: string;
   onAddToChannel: () => void;
   onEdit?: () => void;
   /** Every agent's soul is editable in the app, the built-in one's included (ADR 0075 §4). */
@@ -145,6 +162,20 @@ export function AgentPane({
           </span>
         </span>
       </div>
+      {scopes.length > 0 ? (
+        <div className="wb-insp-soul">
+          <div className="kicker">In</div>
+          <div className="wb-insp-scopes" aria-label={`${agent.displayName} is in`}>
+            {scopes.map((name) => (
+              <span key={name}>{name}</span>
+            ))}
+          </div>
+          <p className="wb-insp-note">
+            {agent.displayName}&rsquo;s memory is shared across these, so something said in one can come up in
+            another.
+          </p>
+        </div>
+      ) : null}
       <div className="wb-insp-soul">
         <div className="kicker">Role</div>
         <p ref={roleRef} className={roleLong && !roleOpen ? 'is-clamped' : undefined}>
@@ -168,8 +199,12 @@ export function AgentPane({
         </div>
       ) : null}
       <AgentVoices agent={agent} />
-      <p className="wb-insp-note">Private memory. Shared folder only when a project is bound.</p>
       <div className="wb-insp-actions">
+        {onMessage ? (
+          <Button size="sm" type="button" onClick={onMessage}>
+            Message
+          </Button>
+        ) : null}
         <Button variant="secondary" size="sm" type="button" onClick={onAddToChannel}>
           Add to channel
         </Button>
@@ -194,6 +229,13 @@ export function AgentPane({
           </Button>
         ) : null}
       </div>
+      {onRemove && scopeName ? (
+        <div className="wb-insp-actions">
+          <Button variant="danger" size="sm" type="button" onClick={onRemove}>
+            Remove from {scopeName}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

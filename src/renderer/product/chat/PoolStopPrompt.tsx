@@ -46,6 +46,9 @@ export const PoolStopPrompt: React.FC<{
                 precision: provider.precision,
                 lowestPrecision: stop.lowestPrecision,
               })}
+              {provider.levelCapReason && provider.reason === 'below-level'
+                ? ` ${copy.levelCap(provider.levelCapReason, provider.name, provider.level)}`
+                : null}
             </li>
           ))
         ) : (

@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+const debugLog = vi.hoisted(() => vi.fn());
+vi.mock('../../../persistDebugLog', () => ({ persistDebugLog: debugLog }));
 import type { StackCommands, StackFiles } from '../../stackHost/types';
 import type { StackScripts } from '../addonInstances';
 import {
@@ -209,6 +212,43 @@ describe('stack v0.3.21 json lines', () => {
       expect(error.reason).toBe(reason);
       expect(error.message).not.toContain(PASSWORD);
     }
+  });
+
+  it('reads an unverified certificate as its own reason, not as Twenty not answering', async () => {
+    // twenty_admin.py's line at stack v0.3.25 (key_protocol.untrusted_certificate).
+    const message = "can't verify the certificate of Twenty at https://acme.crm.example.com: unable to get local issuer certificate";
+    const { stack: untrusted } = fakeStack([errorLine('certificate_untrusted', message)], 4);
+    const error = (await createMemberKey(untrusted, { slug: 'acme', owner, ownerStdin: true, jsonLines: true, name: 'Ada', access: 'read' }).catch(
+      (e: unknown) => e
+    )) as CrmKeyError;
+    expect(error.reason).toBe('certificate');
+    expect(error.message).toContain('HTTPS certificate');
+    const { stack } = fakeStack([errorLine('server_unreachable', "can't reach Twenty at https://acme.crm.example.com: <urlopen error timed out>")], 4);
+    await expect(revokeMemberKey(stack, { jsonLines: true, id: 'k9' })).rejects.toMatchObject({ reason: 'unreachable' });
+  });
+
+  it('logs why a key call failed, with the stack’s message and nothing secret', async () => {
+    debugLog.mockClear();
+    const message = `can't reach Twenty at https://crm.example.com: ${owner.email} ${PASSWORD} eyJhbGciOi.payload.sig`;
+    const line = JSON.stringify({ phase: 'error', error: 'server_unreachable', step: 'roles', message, logTail: [`signing in as ${owner.email}`] });
+    const { stack } = fakeStack([line], 4);
+    await expect(
+      createMemberKey(stack, { slug: 'acme', owner, ownerStdin: true, jsonLines: true, name: 'Ada', access: 'read' })
+    ).rejects.toMatchObject({ reason: 'unreachable' });
+    expect(debugLog).toHaveBeenCalledTimes(1);
+    const [area, text, data] = debugLog.mock.calls[0] as [string, string, Record<string, unknown>];
+    expect([area, text]).toEqual(['addons', 'crm key failed']);
+    expect(data).toMatchObject({ action: 'create', slug: 'acme', exit: 4, error: 'server_unreachable', step: 'roles', reason: 'unreachable' });
+    expect(data.message).toContain("can't reach Twenty at https://crm.example.com");
+    const logged = JSON.stringify(data);
+    for (const secret of [PASSWORD, owner.email, 'eyJhbGciOi', 'signing in']) expect(logged).not.toContain(secret);
+  });
+
+  it('logs nothing when a key call succeeds', async () => {
+    debugLog.mockClear();
+    const { stack } = fakeStack([JSON.stringify({ phase: 'done', id: 'k1', token: TOKEN })]);
+    await createMemberKey(stack, { jsonLines: true, name: 'Ada', access: 'read' });
+    expect(debugLog).not.toHaveBeenCalled();
   });
 
   it('is detected from crm.sh key_finish', async () => {

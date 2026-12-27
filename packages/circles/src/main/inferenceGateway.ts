@@ -12,6 +12,7 @@
 import {
   addUsage,
   limitFor,
+  shortKey,
   usedToday,
   type CircleDayUsage,
   type CircleLimit,
@@ -53,6 +54,8 @@ export interface InferenceGatewayDeps extends MemberGatewayDeps {
 
 /** Larger than any chat request Boundary sends, and well under secret-stream's 16 MB frame. */
 export const GATEWAY_MAX_BODY_BYTES = 8 * 1024 * 1024;
+const STOPPED_SHARING = 'This provider has stopped sharing.';
+
 interface Job {
   device: string;
   request: GatewayRequest;
@@ -111,9 +114,9 @@ export class InferenceGateway {
     });
   }
 
-  /** Answer one request from `device`. Never throws; every outcome reaches `sink`. */
+  /** Answer one request from `device`. Never throws. Only a request its device gave up on goes unanswered. */
   handle(device: string, request: GatewayRequest, sink: GatewaySink): void {
-    const at = { device: device.slice(0, 8), circle: request.circle.slice(0, 8), id: request.id };
+    const at = { device: shortKey(device), circle: shortKey(request.circle), id: request.id };
     this.deps.diag?.('gateway.request', {
       ...at,
       method: request.method,
@@ -135,7 +138,7 @@ export class InferenceGateway {
     sink: GatewaySink,
     refuseWith: (status: number, message: string, reason: string) => void
   ): void {
-    if (this.closed) return refuseWith(503, 'This provider has stopped sharing.', 'closed');
+    if (this.closed) return refuseWith(503, STOPPED_SHARING, 'closed');
     const path = normalizePath(request.path);
     const isModels = request.method === 'GET' && path === '/v1/models';
     const isChat = request.method === 'POST' && path === '/v1/chat/completions';
@@ -172,9 +175,9 @@ export class InferenceGateway {
     if (over) return refuseWith(429, over, 'over-limit');
     // Shape only: counts, never content.
     this.deps.diag?.('gateway.queued', {
-      device: device.slice(0, 8),
+      device: shortKey(device),
       id: request.id,
-      member: identity.slice(0, 8),
+      member: shortKey(identity),
       model,
       stream: body.stream === true,
       messages: Array.isArray(body.messages) ? body.messages.length : null,
@@ -190,7 +193,7 @@ export class InferenceGateway {
 
   /** The consumer gave up on a request: drop it from the queue or stop it. */
   cancel(device: string, id: number): void {
-    this.deps.diag?.('gateway.cancel', { device: device.slice(0, 8), id });
+    this.deps.diag?.('gateway.cancel', { device: shortKey(device), id });
     this.dropWhere((job) => job.device === device && job.request.id === id);
   }
 
@@ -198,7 +201,7 @@ export class InferenceGateway {
   dropPeer(device: string): void {
     const queued = this.queue.filter((job) => job.device === device).length;
     const running = this.running?.device === device;
-    if (queued || running) this.deps.diag?.('gateway.drop-peer', { device: device.slice(0, 8), queued, running });
+    if (queued || running) this.deps.diag?.('gateway.drop-peer', { device: shortKey(device), queued, running });
     this.dropWhere((job) => job.device === device);
   }
 
@@ -210,7 +213,7 @@ export class InferenceGateway {
   /** Refuse whatever is waiting and stop what is running. */
   close(): void {
     this.closed = true;
-    this.dropWhere(() => true, 'This provider has stopped sharing.');
+    this.dropWhere(() => true, STOPPED_SHARING);
   }
 
   private dropWhere(test: (job: Job) => boolean, reason?: string): void {
@@ -279,7 +282,7 @@ export class InferenceGateway {
     const { sink } = job;
     const upstream = this.deps.upstream();
     const started = Date.now();
-    const meta = { member: job.identity.slice(0, 12), model: job.model, queuedMs: started - job.queuedAt };
+    const meta = { member: shortKey(job.identity), model: job.model, queuedMs: started - job.queuedAt };
     if (!upstream) {
       this.count(job.identity, { requests: -1 });
       refuse(sink, 503, 'This provider’s model server isn’t set up.');
@@ -289,7 +292,7 @@ export class InferenceGateway {
       this.count(job.identity, { requests: -1 });
       return;
     }
-    this.deps.diag?.('gateway.start', { device: job.device.slice(0, 8), id: job.request.id, waitMs: meta.queuedMs });
+    this.deps.diag?.('gateway.start', { device: shortKey(job.device), id: job.request.id, waitMs: meta.queuedMs });
     let headSent = false;
     let bytes = 0;
     let chunks = 0;
@@ -304,7 +307,7 @@ export class InferenceGateway {
       });
       const headMs = Date.now() - started;
       this.deps.diag?.('gateway.upstream-head', {
-        device: job.device.slice(0, 8),
+        device: shortKey(job.device),
         id: job.request.id,
         status: response.status,
         contentType: response.headers.get('content-type'),
@@ -324,7 +327,7 @@ export class InferenceGateway {
       if (tokens) this.count(job.identity, { tokens });
       this.deps.log?.('shared model request', { ...meta, status: response.status, tokens, ms: Date.now() - started });
       this.deps.diag?.('gateway.done', {
-        device: job.device.slice(0, 8),
+        device: shortKey(job.device),
         id: job.request.id,
         status: response.status,
         bytes,
@@ -339,6 +342,8 @@ export class InferenceGateway {
       if (!headSent) this.count(job.identity, { requests: -1 });
       if (headSent) sink.end(cancelled ? 'cancelled' : 'The model server stopped mid-reply.');
       else if (!cancelled) refuse(sink, 502, 'The model server isn’t reachable.');
+      // Any other abort came from the device cancelling or disconnecting, so nobody is listening.
+      else if (this.closed) refuse(sink, 503, STOPPED_SHARING);
       this.deps.log?.('shared model request failed', {
         ...meta,
         cancelled,
@@ -346,7 +351,7 @@ export class InferenceGateway {
         ms: Date.now() - started,
       });
       this.deps.diag?.('gateway.failed', {
-        device: job.device.slice(0, 8),
+        device: shortKey(job.device),
         id: job.request.id,
         cancelled,
         afterHead: headSent,

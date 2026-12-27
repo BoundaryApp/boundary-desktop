@@ -1,3 +1,4 @@
+import '../../../__tests__/asMac';
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +9,7 @@ import { CirclesRail } from '../../circles/CirclesRail';
 import { CirclePlace } from '../../circles/chat/CirclePlace';
 import { COVER, SAM, STUDIO, added, change, circle, offered } from './sharedFolderFixtures';
 import { setStackCapabilitiesForTests } from '../../stackCapabilities';
+import { FILE_MANAGER } from '../../thisHost';
 
 const NEW = 'ee'.repeat(32);
 
@@ -44,6 +46,7 @@ const createHost = vi.fn();
 const addSourceFolder = vi.fn();
 const listProjects = vi.fn();
 const viewing = vi.fn();
+const folderDefaultRoot = vi.fn();
 
 beforeEach(() => {
   listing = [];
@@ -82,6 +85,11 @@ beforeEach(() => {
   addSourceFolder.mockReset().mockResolvedValue({ success: true });
   listProjects.mockReset().mockResolvedValue({ success: true, activeId: null, projects: [{ id: 'p-book', name: 'Book' }, { id: 'p-site', name: 'Site' }] });
   viewing.mockReset().mockResolvedValue(undefined);
+  folderDefaultRoot
+    .mockReset()
+    .mockImplementation(async ({ circle: c, name }: { circle: string; name?: string }) =>
+      name === undefined ? `/Users/jordan/Circles/${c}` : `/Users/jordan/Circles/${c}/${name}`
+    );
   stubElectronAPI({
     circles: {
       viewing,
@@ -98,7 +106,7 @@ beforeEach(() => {
       folderCompare,
       folderResolve,
       folderSetRole,
-      folderDefaultRoot: async ({ circle: c, name }: { circle: string; name: string }) => `/Users/jordan/Circles/${c}/${name}`,
+      folderDefaultRoot,
       onFolderChanged: (listener: (event: { key: string }) => void) => {
         folderListeners.push(listener);
         return () => {
@@ -106,7 +114,7 @@ beforeEach(() => {
         };
       },
     },
-    projects: { pickFolder, createHost, addSourceFolder, list: listProjects },
+    projects: { createRunning: vi.fn().mockResolvedValue({ success: true, running: null }), pickFolder, createHost, addSourceFolder, list: listProjects },
   });
 });
 
@@ -229,6 +237,100 @@ describe('adding a folder to an existing project', () => {
   });
 });
 
+describe('adding a folder whose project step fails', () => {
+  const ROOT = '/Users/jordan/Circles/Studio/Cover art';
+  const open = async () => {
+    listing = [offered];
+    mount();
+    fireEvent.click(await within(rail()).findByRole('button', { name: /Cover art/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to this Mac…' }));
+    const sheet = screen.getByRole('dialog', { name: 'Add Cover art to this Mac' });
+    await waitFor(() => expect(within(sheet).getByRole('button', { name: /Add and download/ }).hasAttribute('disabled')).toBe(false));
+    // From here each read of the list is one `onAdded`.
+    foldersList.mockClear();
+    return sheet;
+  };
+  const press = (sheet: HTMLElement, name: string | RegExp) => fireEvent.click(within(sheet).getByRole('button', { name }));
+
+  it('retries only the project, at the location the folder went to', async () => {
+    createHost.mockResolvedValueOnce({ success: false, error: 'No space left.' });
+    const sheet = await open();
+    press(sheet, /Add and download/);
+    expect(await within(sheet).findByText('Cover art is on this Mac, but the project wasn’t created: No space left.')).toBeTruthy();
+    expect(foldersList).toHaveBeenCalledTimes(1);
+    expect((within(sheet).getByRole('button', { name: 'Change…' }) as HTMLButtonElement).disabled).toBe(true);
+
+    press(sheet, 'Create project');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open project' }));
+    expect(onOpenProject).toHaveBeenLastCalledWith('p-cover');
+    expect(createHost).toHaveBeenLastCalledWith({ hostPath: ROOT, name: 'Cover art' });
+    expect(folderAdd).toHaveBeenCalledTimes(1);
+    expect(foldersList).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps offering the retry while the project step fails, and counts the folder as added once', async () => {
+    createHost.mockResolvedValueOnce({ success: false, error: 'First.' }).mockRejectedValueOnce(new Error('Second.'));
+    const sheet = await open();
+    press(sheet, /Add and download/);
+    await within(sheet).findByText(/First\./);
+    press(sheet, 'Create project');
+    expect(await within(sheet).findByText('Cover art is on this Mac, but the project wasn’t created: Second.')).toBeTruthy();
+    expect(foldersList).toHaveBeenCalledTimes(1);
+    expect(within(sheet).getByRole('button', { name: 'Create project' })).toBeTruthy();
+  });
+
+  it('treats a project step that throws as failed, not the folder', async () => {
+    createHost.mockRejectedValueOnce(new Error('Bridge closed.'));
+    const sheet = await open();
+    press(sheet, /Add and download/);
+    await within(sheet).findByText('Cover art is on this Mac, but the project wasn’t created: Bridge closed.');
+    press(sheet, 'Create project');
+    await screen.findByRole('button', { name: 'Open project' });
+    expect(folderAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries adding it to an existing project', async () => {
+    addSourceFolder.mockResolvedValueOnce({ success: false, error: 'Project is busy.' });
+    const sheet = await open();
+    fireEvent.click(await within(sheet).findByRole('radio', { name: /An existing project/ }));
+    press(sheet, /Add and download/);
+    expect(await within(sheet).findByText('Cover art is on this Mac, but it wasn’t added to the project: Project is busy.')).toBeTruthy();
+    press(sheet, 'Add to project');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open project' }));
+    expect(onOpenProject).toHaveBeenLastCalledWith('p-book');
+    expect(addSourceFolder).toHaveBeenLastCalledWith({ projectId: 'p-book', hostPath: ROOT });
+    expect(folderAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes on "No project for now", with nothing more to do', async () => {
+    createHost.mockResolvedValueOnce({ success: false, error: 'No space left.' });
+    const sheet = await open();
+    press(sheet, /Add and download/);
+    await within(sheet).findByText(/No space left/);
+    fireEvent.click(within(sheet).getByRole('radio', { name: /No project for now/ }));
+    press(sheet, 'Done');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(folderAdd).toHaveBeenCalledTimes(1);
+    expect(createHost).toHaveBeenCalledTimes(1);
+    expect(foldersList).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Cover art is on this Mac/)).toBeTruthy();
+  });
+
+  it('starts over when the sheet is opened again', async () => {
+    createHost.mockResolvedValueOnce({ success: false, error: 'No space left.' });
+    const sheet = await open();
+    press(sheet, /Add and download/);
+    await within(sheet).findByText(/No space left/);
+    press(sheet, 'Cancel');
+    fireEvent.click(screen.getByRole('button', { name: 'Add to this Mac…' }));
+    const again = screen.getByRole('dialog', { name: 'Add Cover art to this Mac' });
+    await waitFor(() => expect(within(again).getByRole('button', { name: /Add and download/ }).hasAttribute('disabled')).toBe(false));
+    press(again, /Add and download/);
+    await waitFor(() => expect(folderAdd).toHaveBeenCalledTimes(2));
+  });
+});
+
 describe('sharing a folder', () => {
   const openShare = async () => {
     listing = [added()];
@@ -276,6 +378,22 @@ describe('sharing a folder', () => {
     await waitFor(() => expect(folderShare).toHaveBeenCalledWith(expect.objectContaining({ copy: true, role: 'editor' })));
   });
 
+  it('shows the paths main makes folders at, not ones built from the raw names', async () => {
+    // Main makes names safe as folder names, so a "/" or ":" in a name is not the path it uses.
+    folderDefaultRoot.mockImplementation(async ({ name }: { circle: string; name?: string }) =>
+      name === undefined ? '/Users/jordan/Circles/Mom Dad' : `/Users/jordan/Circles/Mom Dad/${name.replace(/[/:]/g, ' ')}`
+    );
+    pickFolder.mockResolvedValue({ success: true, hostPath: '/Users/jordan/Library/Mobile Documents/Notes:2026' });
+    folderCheck.mockResolvedValue({ problem: { kind: 'sync-tool', tool: 'iCloud Drive', message: 'This folder is in iCloud Drive.' } });
+    const sheet = await openShare();
+    expect(await within(sheet).findByText('Made in ~/Circles/Mom Dad/')).toBeTruthy();
+    expect(folderDefaultRoot).toHaveBeenCalledWith({ circle: 'Studio' });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Choose folder…' }));
+    await within(sheet).findByRole('heading', { name: 'Share a copy of Notes:2026' });
+    expect(await within(sheet).findByText('~/Circles/Mom Dad/Notes 2026')).toBeTruthy();
+    expect(folderDefaultRoot).toHaveBeenCalledWith({ circle: 'Studio', name: 'Notes:2026' });
+  });
+
   it('starts an empty folder by name', async () => {
     const sheet = await openShare();
     fireEvent.click(within(sheet).getByRole('radio', { name: /Start an empty folder/ }));
@@ -317,7 +435,7 @@ describe('a folder on this Mac', () => {
     const calls = folderFiles.mock.calls.length;
     act(() => folderListeners.forEach((listener) => listener({ key: COVER })));
     await waitFor(() => expect(folderFiles.mock.calls.length).toBeGreaterThan(calls));
-    fireEvent.click(screen.getByRole('button', { name: 'Show in Finder' }));
+    fireEvent.click(screen.getByRole('button', { name: `Show in ${FILE_MANAGER}` }));
     expect(folderReveal).toHaveBeenCalledWith({ key: COVER });
   });
 

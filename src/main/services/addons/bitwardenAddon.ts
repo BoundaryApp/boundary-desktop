@@ -9,12 +9,15 @@ import type {
   BitwardenServer,
   BitwardenSyncResult,
 } from '../../../shared/types/addons';
+import { SCRIPT_NOT_STARTED } from '../stackHost/localScript';
 import { bitwardenServerUrl, isBitwardenScope, isBitwardenSlug } from '../../../shared/bitwardenSlug';
 import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
 import { enableAddon, flagOn, readStackFile, scriptFailure, type AddonScript, type AddonScriptLine, type AddonScriptOutcome, type ScriptJsonOutcome } from './addonScript';
-import { isRecord } from '../../../shared/utils/isRecord';
+import { isRecord, recordOf } from '../../../shared/utils/isRecord';
+import { textOr } from '../../../shared/utils/coerce';
 import { errorName, errorText } from '../../../shared/utils/errorText';
+import { isOneOf } from '../../../shared/utils/isOneOf';
 
 // Bitwarden's connected accounts and the agent's access requests (spec decisions 26–32, CR 0028).
 // The stack keeps everything: `addon.sh connect bitwarden` writes the account file and its
@@ -28,6 +31,8 @@ const STATES: readonly BitwardenAccountState[] = ['unlocked', 'locked', 'offline
 const CONNECT_TIMEOUT_MS = 300_000;
 const UNLOCK_TIMEOUT_MS = 120_000;
 const READ_TIMEOUT_MS = 120_000;
+/** The broker gives a save 120 seconds; the read of the local vault before it is quick. */
+const SAVE_TIMEOUT_MS = 150_000;
 /** The least time between two broker repairs, so a broker that stays down isn't restarted on every refresh. */
 const BROKER_REPAIR_INTERVAL_MS = 60_000;
 /** The first `enable` pulls the broker's image. */
@@ -63,6 +68,11 @@ export async function bitwardenOffered(files: StackFiles): Promise<boolean> {
   }
 }
 
+/** Whether the stack's `vault.sh` can save a new login to an account (`save-login`, stack v0.3.25). */
+async function stackSavesLogins(files: StackFiles): Promise<boolean> {
+  return /^\s*save-login\)/m.test((await readStackFile(files, 'scripts/vault.sh')) ?? '');
+}
+
 /** `BITWARDEN_ENABLED` in the stack's `.env`, which `addon.sh enable` and `disable` write. */
 export async function readBitwardenEnabled(files: StackFiles): Promise<boolean> {
   return flagOn((await readStackEnv(files, 'stack', '.env')).BITWARDEN_ENABLED);
@@ -80,13 +90,11 @@ async function readStoredAccounts(files: StackFiles): Promise<Set<string>> {
 
 /* Checks on what the renderer sends, before anything reaches a script. */
 
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-
 function serverInput(value: unknown): BitwardenServer {
-  const v = (value ?? {}) as Record<string, unknown>;
+  const v = recordOf(value);
   if (v.kind === 'us' || v.kind === 'eu') return { kind: v.kind };
   if (v.kind === 'selfhosted') {
-    const url = bitwardenServerUrl(text(v.url));
+    const url = bitwardenServerUrl(textOr(v.url, ''));
     if (!url) throw new Error('A self-hosted server’s address must start with https:// and name a host.');
     return { kind: 'selfhosted', url };
   }
@@ -99,18 +107,18 @@ function serverInput(value: unknown): BitwardenServer {
  * without one, Keep me unlocked without a master password, or the name `local`.
  */
 export function bitwardenConnectInput(input: unknown): BitwardenConnectInput {
-  const i = (input ?? {}) as Record<string, unknown>;
+  const i = recordOf(input);
   if (!isBitwardenSlug(i.slug)) {
     throw new Error('Start the name with a letter, and use up to 31 lowercase letters, numbers and dashes. It can’t be local.');
   }
   const server = serverInput(i.server);
-  const scope = text(i.scope).trim();
+  const scope = textOr(i.scope, '').trim();
   if (!isBitwardenScope(scope)) throw new Error('Name a folder, or an organization collection ID.');
   if (i.unlock !== 'manual' && i.unlock !== 'stored') throw new Error('Choose how the account unlocks.');
-  const clientId = text(i.clientId).trim();
-  const clientSecret = text(i.clientSecret).trim();
+  const clientId = textOr(i.clientId, '').trim();
+  const clientSecret = textOr(i.clientSecret, '').trim();
   if (!clientId || !clientSecret) throw new Error('Enter the API key’s client_id and client_secret.');
-  const masterPassword = text(i.masterPassword);
+  const masterPassword = textOr(i.masterPassword, '');
   if (i.unlock === 'stored' && !masterPassword) throw new Error('Keep me unlocked needs the master password.');
   if (/[\r\n]/.test(clientId + clientSecret + masterPassword)) throw new Error('A key or password can’t contain a line break.');
   if (typeof i.replace !== 'boolean') throw new Error('Say whether to replace an existing account.');
@@ -142,8 +150,6 @@ export function connectStdin(input: BitwardenConnectInput): Record<string, unkno
 
 const failure = scriptFailure;
 
-const str = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
-
 /**
  * Stack 0.3.16's last `status --json` line, `{"signer":"<state>"}`, which describes the sign-in
  * signer rather than an account. Account lines, refused ones included, always carry `state`.
@@ -159,27 +165,27 @@ function isSignerLine(line: Record<string, unknown>): boolean {
  */
 function parseVaultStatus(objects: Record<string, unknown>[]): { rows: Record<string, unknown>[]; signer: string | null } {
   const done = objects.find((line) => line.phase === 'done' && Array.isArray(line.accounts));
-  if (done) return { rows: (done.accounts as unknown[]).filter(isRecord), signer: str(done.signer) };
+  if (done) return { rows: (done.accounts as unknown[]).filter(isRecord), signer: textOr(done.signer, '') || null };
   return {
     rows: objects.filter((line) => !isSignerLine(line) && line.phase === undefined),
-    signer: str(objects.find(isSignerLine)?.signer),
+    signer: textOr(objects.find(isSignerLine)?.signer, '') || null,
   };
 }
 
 /** One `status --json` line as an account row. */
 export function accountFromStatus(line: Record<string, unknown>, stored: Set<string>): BitwardenAccount {
-  const slug = str(line.slug);
-  const state = STATES.includes(line.state as BitwardenAccountState) ? (line.state as BitwardenAccountState) : 'unknown';
+  const slug = textOr(line.slug, '') || null;
+  const state = isOneOf(STATES, line.state) ? line.state : 'unknown';
   const retry = line.retry_after;
   return {
     slug,
-    mode: str(line.mode),
-    scope: str(line.scope),
+    mode: textOr(line.mode, '') || null,
+    scope: textOr(line.scope, '') || null,
     unlock: line.unlock === 'manual' || line.unlock === 'stored' ? line.unlock : null,
     state,
-    error: str(line.error),
+    error: textOr(line.error, '') || null,
     retryAfter: typeof retry === 'number' && Number.isFinite(retry) ? Math.max(0, Math.round(retry)) : null,
-    file: str(line.file),
+    file: textOr(line.file, '') || null,
     canDisconnect: slug !== null && stored.has(slug),
   };
 }
@@ -190,14 +196,14 @@ export function parseRequests(reply: Record<string, unknown>): BitwardenRequest[
     Array.isArray(value) ? value.filter(isRecord) : [];
   const requests: BitwardenRequest[] = [];
   for (const p of list(reply.pending)) {
-    const requestId = str(p.request_id);
-    const account = str(p.account);
+    const requestId = textOr(p.request_id, '');
+    const account = textOr(p.account, '');
     if (!requestId || !account) continue;
     requests.push({
       requestId,
       account,
-      site: text(p.site),
-      reason: text(p.reason),
+      site: textOr(p.site, ''),
+      reason: textOr(p.reason, ''),
       created: typeof p.created === 'number' ? p.created : 0,
     });
   }
@@ -213,7 +219,7 @@ const errorLine = (outcome: ScriptJsonOutcome): Record<string, unknown> | undefi
 
 /** A `vault.sh` read that exited with no reply: the error line's message, its last stderr line, or the exit code. */
 const readError = (outcome: ScriptJsonOutcome): string =>
-  str(errorLine(outcome)?.message) ?? outcome.logTail.at(-1) ?? `vault.sh exited with code ${outcome.code}`;
+  textOr(errorLine(outcome)?.message, '') || (outcome.logTail.at(-1) ?? `vault.sh exited with code ${outcome.code}`);
 
 /**
  * Why a `vault.sh` read failed. From stack 0.3.21 the error line names it (`broker_down` when the
@@ -222,7 +228,23 @@ const readError = (outcome: ScriptJsonOutcome): string =>
  * answer, and 2 when it answered with an error.
  */
 const readFailureName = (outcome: ScriptJsonOutcome): string =>
-  str(errorLine(outcome)?.error) ?? (outcome.code === 1 ? 'broker_down' : 'command_failed');
+  textOr(errorLine(outcome)?.error, '') || (outcome.code === 1 ? 'broker_down' : 'command_failed');
+
+/** One login to save: the values of the `vault.login_created` event, and the account chosen on the card. */
+export interface SaveLoginInput {
+  account: string;
+  handle: string;
+  profile: string;
+  origin: string;
+  identifier: string;
+  /** Sets the password of the item already there. Only for an item Boundary created. */
+  replace: boolean;
+}
+
+export type SaveLoginResult =
+  | { ok: true; handle: string; created: boolean }
+  /** `error` is the stack's code, or `no_result` when the script ended without one. */
+  | { ok: false; error: string; handle: string | null };
 
 type RunOptions = { input?: Record<string, unknown>; timeoutMs?: number; onLine?: (line: AddonScriptLine) => void };
 
@@ -266,12 +288,26 @@ export interface BitwardenService {
   disconnectUnlocked(slug: string): Promise<AddonScriptResult<{ message: string }>>;
   unlock(slug: string, masterPassword: string): Promise<AddonScriptResult>;
   lock(slug: string): Promise<AddonScriptResult>;
+  /** The accounts a new login can be saved to; none while Bitwarden is off or the stack is too old. */
+  saveAccounts(): Promise<BitwardenAccount[]>;
+  /** `vault.sh save-login`, once. The password goes from Hermes to the broker and never through here. */
+  saveLogin(input: SaveLoginInput): Promise<SaveLoginResult>;
   /** `vault.sh sync --json`, then `requests --json` so a granted request clears. */
   sync(): Promise<BitwardenSyncResult>;
   /** `addon.sh enable bitwarden --json`, under the caller's lock. */
   enable(options?: { onLine?: (line: AddonScriptLine) => void }): Promise<AddonScriptOutcome>;
   /** Each new overview, for the renderer. */
   onChange(cb: (overview: BitwardenOverview) => void): () => void;
+}
+
+function saveLoginResult(outcome: AddonScriptOutcome): SaveLoginResult {
+  if (outcome.kind === 'done') {
+    const handle = textOr(outcome.done.handle, '');
+    return handle ? { ok: true, handle, created: outcome.done.created === true } : { ok: false, error: 'no_result', handle: null };
+  }
+  if (outcome.kind === 'error') return { ok: false, error: outcome.error, handle: outcome.handle ?? null };
+  // bash never started, so nothing was sent; any other early end may have saved the login.
+  return { ok: false, error: outcome.code === SCRIPT_NOT_STARTED ? 'command_failed' : 'no_result', handle: null };
 }
 
 export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenService {
@@ -388,7 +424,7 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
     await readStatus();
     await changed();
     if (outcome.kind !== 'done') return failure(outcome);
-    return { ok: true, message: text(outcome.done.message) };
+    return { ok: true, message: textOr(outcome.done.message, '') };
   };
 
   /** `vault.sh unlock` or `lock` for one account, then the states again (decision 27). */
@@ -443,7 +479,7 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
         // The broker restarted: other manual accounts are locked now (decision 29).
         await readStatus();
         await changed();
-        if (outcome.kind === 'done') return { ok: true, message: text(outcome.done.message) };
+        if (outcome.kind === 'done') return { ok: true, message: textOr(outcome.done.message, '') };
         const failed = failure(outcome);
         return outcome.kind === 'error' && outcome.retryAfter !== undefined ? { ...failed, retryAfter: outcome.retryAfter } : failed;
       }),
@@ -454,6 +490,30 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
     unlock: (slug, masterPassword) => accountCommand('unlock', slug, { master_password: masterPassword }),
 
     lock: (slug) => accountCommand('lock', slug),
+
+    async saveAccounts() {
+      if (!(await readBitwardenEnabled(deps.files)) || !(await stackSavesLogins(deps.files))) return [];
+      return accounts.filter((account) => account.slug !== null && account.state !== 'refused');
+    },
+
+    async saveLogin(input) {
+      const args = ['save-login', '--account', input.account, '--handle', input.handle, '--origin', input.origin];
+      args.push('--identifier', input.identifier, '--profile', input.profile);
+      if (input.replace) args.push('--replace');
+      args.push('--json');
+      const started = now();
+      const outcome = await deps.run('vault.sh', args, { timeoutMs: SAVE_TIMEOUT_MS });
+      const result = saveLoginResult(outcome);
+      // Never the account, site, username or a handle.
+      deps.log('save-login', {
+        replace: input.replace,
+        ok: result.ok,
+        error: result.ok === false ? result.error : null,
+        created: result.ok ? result.created : null,
+        ms: now() - started,
+      });
+      return result;
+    },
 
     async sync() {
       const outcome = await deps.runJson('vault.sh', ['sync', '--json'], { timeoutMs: READ_TIMEOUT_MS });

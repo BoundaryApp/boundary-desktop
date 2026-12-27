@@ -165,8 +165,13 @@ export function setHostBridgeAgentStopped(stopped: boolean): void {
   store.set('agentStopped', stopped);
 }
 
+/** A stored level, with anything unknown (a newer build's level, a typo) read as Off. */
+export function readHostAccessLevel(stored: unknown): HostAccessLevel {
+  return stored === 'standard' || stored === 'full' ? stored : 'off';
+}
+
 export function getHostAccessLevel(): HostAccessLevel {
-  return store.get('hostAccessLevel') === 'standard' ? 'standard' : 'off';
+  return readHostAccessLevel(store.get('hostAccessLevel'));
 }
 
 export function setHostAccessLevel(level: HostAccessLevel): void {

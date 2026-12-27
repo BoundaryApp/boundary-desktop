@@ -6,12 +6,13 @@
  * request is sealed to that key with a fresh encapsulation and nonce and sent under the session
  * id. The key isn't covered by Prem's evidence, which is why Prem is level C, but nothing is
  * sent without a passing check or without sealing. A session is reused for 30 minutes per model
- * and dropped after any failed chat. Replies are opened here, so the router hands Hermes plain
- * OpenAI chat completions output. Errors from fetch and the verifier are reduced to a failure
+ * and dropped after a failed chat, unless the failure is about the account or the request
+ * (`failureKeepsVerification`). Replies are opened here, so the router hands Hermes plain OpenAI
+ * chat completions output. Errors from fetch and the verifier are reduced to a failure
  * kind and a fixed detail; their text may quote a URL or body.
  */
 import type { AdapterChatResult, AdapterFailure, ConfidentialAdapter, ListedOffer } from '../adapter';
-import { discard, knownEntries, parseJson, plainRequest, postChat, rateLimited, readBounded, receiveReply, serverFailure, settleOrAbort, sharedMethods, KEY_LIFETIME_MS, ERROR_BODY_LIMIT, REPLY_LIMIT, MODELS_LIMIT } from '../adapterKit';
+import { discard, knownEntries, parseJson, perModelCache, plainChatOf, postChat, rateLimited, readBounded, receiveReply, serverFailure, settleOrAbort, sharedMethods, type Attested, ERROR_BODY_LIMIT, REPLY_LIMIT, MODELS_LIMIT } from '../adapterKit';
 import type { SseEvent } from '../sseTransform';
 import { loadReticle } from './loadReticle';
 import { attestPrem, type ReticleLike } from './premAttestation';
@@ -32,10 +33,7 @@ const PUBLIC_KEY_LIMIT = 64 * 1024;
 interface PremSession {
   sessionId: string;
   publicKeyHex: string;
-  verifiedAt: number;
 }
-
-type SessionResult = { ok: true; session: PremSession } | { ok: false; failure: AdapterFailure };
 
 export interface PremAdapterOptions {
   apiKey: string;
@@ -151,14 +149,6 @@ export function createPremAdapter(opts: PremAdapterOptions): ConfidentialAdapter
   const now = opts.now ?? Date.now;
   const log = opts.log ?? ((): void => undefined);
   const authorization = `Bearer ${opts.apiKey}`;
-  /** Verified sessions by provider model id. */
-  const sessions = new Map<string, PremSession>();
-
-  const logAttestation = (model: string, outcome: string): void => {
-    log('confidential attestation', { provider: 'prem', model, outcome, tcbStatus: null });
-  };
-
-  /** Attests `model`, then fetches the enclave key, caching the session on success and dropping it otherwise. */
   /**
    * Whether Reticle's first host and Prem's gateway answer a HEAD without the key. A thrown fetch,
    * a 5xx or a 429 from either is false; any other status, a 404 included, means the host is up.
@@ -178,13 +168,10 @@ export function createPremAdapter(opts: PremAdapterOptions): ConfidentialAdapter
     return answers.every(Boolean);
   }
 
-  async function attest(model: string, signal: AbortSignal): Promise<SessionResult> {
-    sessions.delete(model);
-    const failed = (failure: AdapterFailure): SessionResult => {
-      logAttestation(model, failure.kind === 'attestation-failed' ? `failed:${failure.detail}` : failure.kind);
-      return { ok: false, failure };
-    };
-    const aborted = (): SessionResult => failed({ kind: 'unreachable', detail: 'aborted' });
+  /** Attests `model`, then fetches the enclave key. */
+  async function attest(model: string, signal: AbortSignal): Promise<Attested<PremSession>> {
+    const failed = (failure: AdapterFailure): Attested<PremSession> => ({ ok: false, failure });
+    const aborted = (): Attested<PremSession> => failed({ kind: 'unreachable', detail: 'aborted' });
 
     // The first load compiles Reticle's WASM and takes no signal, so the caller isn't kept waiting
     // for it; the load carries on and is cached for the next check.
@@ -226,45 +213,23 @@ export function createPremAdapter(opts: PremAdapterOptions): ConfidentialAdapter
     const publicKeyHex = isRecord(reply) ? reply.publicKey : undefined;
     if (!isPremPublicKey(publicKeyHex)) return failed({ kind: 'attestation-failed', detail: 'enclave-key' });
 
-    const session = { sessionId: attested.value.sessionId, publicKeyHex, verifiedAt: now() };
-    sessions.set(model, session);
-    logAttestation(model, 'verified');
-    return { ok: true, session };
+    return { ok: true, value: { sessionId: attested.value.sessionId, publicKeyHex } };
   }
 
-  async function sessionFor(model: string, signal: AbortSignal): Promise<SessionResult> {
-    const cached = sessions.get(model);
-    if (cached && now() - cached.verifiedAt < KEY_LIFETIME_MS) return { ok: true, session: cached };
-    return attest(model, signal);
-  }
-
-  /**
-   * A failed chat drops the model's session, in case Prem's enclave (and its key) changed. An
-   * abort is the caller leaving, so the session stays, as it does for a stream aborted mid-way.
-   */
-  function failChat(model: string, failure: AdapterFailure, signal: AbortSignal): AdapterChatResult {
-    if (!signal.aborted) sessions.delete(model);
-    return { ok: false, failure };
-  }
+  /** Verified sessions by provider model id. */
+  const sessions = perModelCache({ provider: 'prem', now, log, attest });
+  const { failChat } = sessions;
 
   async function chat(body: string, signal: AbortSignal): Promise<AdapterChatResult> {
-    const parsed = parseJson(body);
-    if (!isRecord(parsed) || typeof parsed.model !== 'string' || parsed.model === '') {
-      return { ok: false, failure: { kind: 'server', status: 400 } };
-    }
-    const model = parsed.model;
-    // The same message rules as NEAR: text content only, earlier turns' reasoning dropped, no log
-    // probabilities. Prem seals the whole body, so this keeps the providers alike rather than hiding anything.
-    let request: Record<string, unknown>;
-    try {
-      request = plainRequest(parsed);
-    } catch {
-      return { ok: false, failure: { kind: 'server', status: 400 } };
-    }
+    // Cut to the fields the other providers get. Prem seals the whole body, so this is data
+    // minimisation: the enclave gets nothing it doesn't need.
+    const plain = plainChatOf(body);
+    if (plain.ok === false) return plain;
+    const { model, request } = plain;
 
-    const verified = await sessionFor(model, signal);
+    const verified = await sessions.get(model, signal);
     if (verified.ok === false) return { ok: false, failure: verified.failure };
-    const session = verified.session;
+    const session = verified.value;
 
     let sealed: PremSealed;
     try {
@@ -288,7 +253,7 @@ export function createPremAdapter(opts: PremAdapterOptions): ConfidentialAdapter
       mapEvent: streamMapper(sealed, log),
       signal,
       limit: REPLY_LIMIT,
-      drop: (): void => void sessions.delete(model),
+      drop: (): void => sessions.drop(model),
       fail: (failure) => failChat(model, failure, signal),
     });
     if ('done' in received) return received.done;
@@ -344,6 +309,6 @@ export function createPremAdapter(opts: PremAdapterOptions): ConfidentialAdapter
       return knownEntries(data, opts.models, premModelId).map(listedOffer);
     },
 
-    ...sharedMethods(opts.models, attest, chat),
+    ...sharedMethods(opts.models, sessions.getUnlessRecent, chat),
   };
 }

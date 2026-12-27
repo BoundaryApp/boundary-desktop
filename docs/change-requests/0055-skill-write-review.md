@@ -1,7 +1,7 @@
 # 0055 · Skill-write review for an app client
 
 **Serves:** [ADR 0075](../adr/0075-agent-souls-and-the-app-rules-skill.md) (the app rules skill) and the public issue "Review a skill before the agent saves it".
-**Status:** draft, not sent
+**Status:** R3 released in v0.3.22 ([#64](https://github.com/kaxline/sovereign-agent-stack/issues/64)); R1 and R2 accepted as an upstream Hermes request, not built
 
 ## Background
 
@@ -23,6 +23,8 @@ Boundary plans to turn `skills.write_approval` on for chat profiles and show eac
 
 **Boundary fallback:** build the card from the `skill_manage` call's own arguments as they arrive in the stream, and resolve with `/skills approve <id>` or `/skills reject <id>` through `command.dispatch`, reading only whether the reply reports success.
 
+> **Stack reply (accepted as an upstream request, not built):** a new gateway module of about 100–130 lines, more than the stack patches itself, so it goes upstream (drafted, not filed). Use the fallback. In v0.23.6 the review commands are answered by `_cmd_skills` (`tui_gateway/methods_tools.py`) through `hermes_cli/write_approval_commands.py`, and the gate moved to `approval/write_approval.py` (it was `tools/write_approval.py` in v0.23.2).
+
 **Priority:** Wanted.
 
 ## R2 · An event when a skill write is staged
@@ -35,6 +37,8 @@ Boundary plans to turn `skills.write_approval` on for chat profiles and show eac
 
 **Boundary fallback:** cards show only for writes seen in the stream. Writes left pending stay until the next `/skills pending` review.
 
+> **Stack reply:** included in the same upstream draft as an optional part of R1. Not built.
+
 **Priority:** Later.
 
 ## R3 · No `skill_manage` where nobody can review
@@ -46,5 +50,7 @@ Boundary plans to turn `skills.write_approval` on for chat profiles and show eac
 **Acceptance:** with the gate on, a cron run's tool list has no `skill_manage`; an interactive chat on the same profile still has it.
 
 **Boundary fallback:** Boundary turns the gate on for chat profiles only and leaves `browser` and `api-server` as they are.
+
+> **Stack reply (accepted and built as the overlay `patch-skill-write-surface.py`, landed as `dfbb78e`, released in v0.3.22, [#64](https://github.com/kaxline/sovereign-agent-stack/issues/64)):** with `skills.write_approval` on, `skill_manage` gets a check that leaves it out wherever `_slash_review_surface` (`approval/write_approval.py` in v0.23.6) says nobody can review: cron runs, kanban tasks, and the `api_server` and webhook platforms. `skills_list` and `skill_view` stay; with the gate off nothing changes. `scripts/test-skill-write-surface.py --image` checks a cron fire (no `skill_manage`) and an interactive turn on the same profile (keeps it) with a stub model. Not checked: kanban, `api_server`, webhooks, a running stack, Boundary's client. A profile that serves both Boundary chats and `api_server` loses `skill_manage` on its `api_server` sessions once the gate is on there.
 
 **Priority:** Wanted.

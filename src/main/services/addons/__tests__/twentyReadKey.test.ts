@@ -28,6 +28,7 @@ import { pendingChanges } from '../pendingRestart';
 import { createTwentyService } from '../twentyService';
 import { readKeyName } from '../twentyReadKey';
 import { HOSTED_SETTINGS, LOCAL_SETTINGS, twentyWorkspacesDir, writeTwentyWorkspace } from './twentyStoreFixtures';
+import { THIS_HOST } from '../../../thisHost';
 
 const TOKEN = 'eyJ-read-token-abc';
 const PASSWORD = 'owner-password-xyz';
@@ -40,12 +41,14 @@ describe('making a hosted workspace’s read-only key', () => {
   let root: string;
   let dir: string;
   let calls: Call[];
-  let answers: { create: Answer; configure: Answer; revoke: Answer };
+  let answers: { create: Answer; configure: Answer; revoke: Answer; secret: Answer };
   let remote: boolean;
+  let fetchImpl: typeof fetch;
+  let asked: Array<{ url: string; body: string }>;
 
   const runScript: StackCommands['runScript'] = async (script, args, options) => {
     calls.push({ script, args, env: options.env ?? {}, input: options.input });
-    const action = script.endsWith('crm.sh') ? (args[1] as 'create' | 'revoke') : 'configure';
+    const action = script.endsWith('crm.sh') ? (args[1] as 'create' | 'revoke') : (args[0] as 'configure' | 'secret');
     const answer = answers[action];
     for (const line of answer.stdout ?? []) options.onStdout?.(line);
     for (const line of answer.stderr ?? []) options.onStderr?.(line);
@@ -59,6 +62,10 @@ describe('making a hosted workspace’s read-only key', () => {
       runScript,
       run: async () => ({ code: 0, lines: [] }),
       remote: () => remote,
+      fetch: (async (url: string, init: RequestInit) => {
+        asked.push({ url, body: String(init.body) });
+        return fetchImpl(url, init);
+      }) as unknown as typeof fetch,
     });
 
   const writeCrm = (text: string) => {
@@ -74,6 +81,12 @@ describe('making a hosted workspace’s read-only key', () => {
       create: { code: 0, stdout: [JSON.stringify({ phase: 'done', id: 'k1', token: TOKEN })] },
       configure: { code: 0, stdout: ['{"flags": {}}'] },
       revoke: { code: 0, stdout: [JSON.stringify({ phase: 'done' })] },
+      secret: { code: 0, stdout: ['rw-key'] },
+    };
+    asked = [];
+    // A Twenty this Mac can't reach: the workspace id lookup stores nothing.
+    fetchImpl = async () => {
+      throw new TypeError('fetch failed');
     };
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'twenty-read-key-'));
     dir = twentyWorkspacesDir(root);
@@ -142,6 +155,26 @@ describe('making a hosted workspace’s read-only key', () => {
     expect(scripts()).toEqual(['crm.sh key']);
   });
 
+  it('says the certificate couldn’t be verified rather than that Twenty isn’t answering', async () => {
+    const message =
+      "can't verify the certificate of Twenty at https://acme.crm.example.com: unable to get local issuer certificate";
+    answers.create = { code: 4, stdout: [JSON.stringify({ phase: 'error', error: 'certificate_untrusted', step: null, message, logTail: [] })] };
+    const result = await service().makeReadKey('work', owner);
+    expect(result).toEqual({ ok: false, message: expect.stringContaining('couldn’t verify the HTTPS certificate') });
+    expect(scripts()).toEqual(['crm.sh key']);
+  });
+
+  it('signs in without reading the workspace first, and says to connect again when the stack can’t pick it', async () => {
+    answers.create = { code: 4, stdout: [JSON.stringify({ phase: 'error', error: 'ambiguous_workspace', message: 'x' })] };
+    expect(await service().makeReadKey('work', owner)).toEqual({
+      ok: false,
+      message:
+        'That owner can enter more than one workspace on this server, so the agent stack can’t tell which one is crm-work. Connect crm-work again with a working read-write key so Boundary can store which workspace it is, then try again.',
+    });
+    expect(scripts()).toEqual(['crm.sh key']);
+    expect(asked).toEqual([]);
+  });
+
   it('refuses a workspace that already has a read-only key, has no read-write key, is local or is gone', async () => {
     writeTwentyWorkspace(dir, 'both', HOSTED_SETTINGS, { keyRw: 'rw', keyRo: 'ro' });
     writeTwentyWorkspace(dir, 'reader', HOSTED_SETTINGS);
@@ -149,7 +182,7 @@ describe('making a hosted workspace’s read-only key', () => {
     const twenty = service();
     expect(await twenty.makeReadKey('both', owner)).toEqual({ ok: false, message: 'crm-both already has a read-only key.' });
     expect(await twenty.makeReadKey('reader', owner)).toEqual({ ok: false, message: 'crm-reader has no read-write key.' });
-    expect(await twenty.makeReadKey('main', owner)).toEqual({ ok: false, message: 'crm-main is this Mac’s Twenty.' });
+    expect(await twenty.makeReadKey('main', owner)).toEqual({ ok: false, message: `crm-main is ${THIS_HOST}’s Twenty.` });
     expect(await twenty.makeReadKey('gone', owner)).toEqual({ ok: false, message: 'crm-gone isn’t connected any more.' });
     expect(calls).toEqual([]);
   });
@@ -167,7 +200,7 @@ describe('making a hosted workspace’s read-only key', () => {
     let configured = false;
     const slowRun: StackCommands['runScript'] = async (script, args, options) => {
       if (script.endsWith('crm.sh')) await gate;
-      else configured = true;
+      else if (args[0] === 'configure') configured = true;
       return runScript(script, args, options);
     };
     const twenty = createTwentyService({
@@ -176,6 +209,9 @@ describe('making a hosted workspace’s read-only key', () => {
       runScript: slowRun,
       run: async () => ({ code: 0, lines: [] }),
       remote: () => false,
+      fetch: async () => {
+        throw new TypeError('fetch failed');
+      },
     });
     const making = twenty.makeReadKey('work', owner);
     await expect(runExclusive(async (): Promise<void> => undefined)).rejects.toThrow();

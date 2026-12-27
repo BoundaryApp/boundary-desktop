@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   applyFolderNodes,
   cleanPath,
-  conflictPath,
   FILES_PREFIX,
   fileKey,
   FOLDER_KEY,
@@ -14,6 +13,7 @@ import {
   isNeverShared,
   personKey,
 } from '../folderOps';
+import { conflictPath } from '../../shared';
 
 const hex = (char: string, length = 64) => char.repeat(length);
 

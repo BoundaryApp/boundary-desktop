@@ -1,6 +1,8 @@
 import type { IpcResult } from '../ipc/result';
 import type { CatalogProviderId } from '../providerCatalog';
 import type { LlmSlotHealth } from './onboarding';
+import type { KeyPlacement } from './integrationKeys';
+import type { LoginSaveChoice } from './loginSaves';
 import type { SessionInferenceOverride } from './inference';
 
 /**
@@ -11,8 +13,8 @@ export type HermesConversationKind = 'hermes' | 'dm' | 'side' | 'channel';
 
 /** Last-opened conversation after ready — never Recent. */
 export interface HermesLastOpened {
-  kind: 'hermes' | 'dm' | 'channel';
-  /** Session id for Hermes chats and DMs; channel id for rooms. */
+  kind: HermesConversationKind;
+  /** Session id for Hermes chats, DMs and side chats; channel id for rooms. */
   id: string;
 }
 
@@ -39,8 +41,16 @@ export interface HermesChatThreadSummary {
    * the folder the agent works in, not a filing.
    */
   projectId?: string | null;
+  /**
+   * An agent thread's scope (quiet start decision 9): null for the agent's Home thread, else the
+   * project it is the thread for. Set on kind dm only. A Home thread's `projectId` is still its
+   * Works in folder (spec open question 6); a project thread's is its project.
+   */
+  agentScope?: string | null;
   /** The session's working folder as Hermes last reported it (session.list); main only. */
   cwd?: string;
+  /** Messages Hermes has stored for the session (`session.list` `message_count`); main only. */
+  messageCount?: number;
   /** Hermes holds nothing for this chat: only Boundary's record of its failed sends. */
   failed?: boolean;
 }
@@ -385,7 +395,10 @@ export type HermesChatCreateThreadResult = IpcResult<{ thread?: HermesChatThread
 
 export interface HermesOpenAgentDmPayload {
   agentSlug: string;
-  /** The folder a new DM starts in. An existing DM keeps its own (ADR 0024 §7). */
+  /**
+   * The scope whose thread to open (quiet start decision 9): a project id, or null or absent for
+   * the agent's Home thread. A project thread is made the first time and works in the project.
+   */
   projectId?: string | null;
 }
 
@@ -616,6 +629,12 @@ export interface HermesChatCredentialRequestEvent {
   signup?: { catalogId: CatalogProviderId; displayName: string; replaces: boolean };
   /** vault.capture_secret, viewer: why it can't be connected. Absent when `signup` is set. */
   signupRefusal?: string;
+  /** secret: the host of the skill's `help` when it's an https URL, to fill in **Used for**. */
+  helpHost?: string;
+  /** secret: Boundary already holds a key under `envVar`, bound to this host (ADR 0082 §1). */
+  savedKey?: { host: string };
+  /** secret: Boundary keeps the key and answers with a placeholder; false on a remote stack host. */
+  keysHere?: boolean;
   replayed?: boolean;
 }
 
@@ -630,8 +649,15 @@ export interface HermesChatCredentialRespondPayload {
   login?: { identifier: string; password: string };
   /** Approve a password Hermes generates, or one the user typed. */
   createLogin?: { generate: true } | { password: string };
+  /** vault.create_login: also save the login to Bitwarden. Stays in Boundary; Hermes never sees it. */
+  bitwarden?: LoginSaveChoice;
   /** Approve storing a captured key. */
   approve?: true;
+  /**
+   * secret, when the event said `keysHere`: bind `value` to a host, or answer with the key
+   * Boundary already holds for the variable (no `value`).
+   */
+  integrationKey?: { host: string; placement: KeyPlacement } | { useSaved: true };
 }
 
 /** One question of a Hermes `clarify` request. */
@@ -694,13 +720,14 @@ export interface HermesCompletePathPayload {
   sessionId?: string;
 }
 
+/**
+ * One `complete.path` item as Hermes sends it. For an `@` word, `text` is the whole reference,
+ * `@` included (`@file:letters/acme.md`, `@folder:docs/`, `@diff`, `@<profile>`).
+ */
 export interface HermesCompletePathItem {
   text: string;
   display?: string;
   meta?: string;
-  /** When set, this item is an agent mention rather than a file path. */
-  kind?: 'agent' | 'file';
-  agentSlug?: string;
 }
 
 export type HermesCompletePathResult = IpcResult<{

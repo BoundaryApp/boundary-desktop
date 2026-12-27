@@ -97,6 +97,7 @@ import { holdFolderRemounts, recordMountedProjectFolders } from './hermes/projec
 import { errorText, errorName } from '../../../shared/utils/errorText';
 import {
   beginStartRun,
+  currentOrSeededServices,
   currentStartTimer,
   emitProgress,
   emitStage,
@@ -106,7 +107,7 @@ import {
   isFirstRunStart,
   readySnapshot,
   seedReadyServices,
-  seedServiceProgress,
+  seedInstalledServices,
   setLifecycle,
 } from './stackLifecycle';
 import {
@@ -298,7 +299,7 @@ async function ensureAssistantStackRunningImpl(): Promise<EnsureAssistantStackRe
       createLifecycleSnapshot('starting', {
         message: 'Preparing assistant stack…',
         stage: 'provision',
-        services: await seedServiceProgress({ state: 'pending', phase: 'waiting', statusText: 'Waiting…', progress: 0 }),
+        services: await seedInstalledServices({ state: 'pending', phase: 'waiting', statusText: 'Waiting…', progress: 0 }),
       })
     );
 
@@ -386,9 +387,7 @@ async function ensureAssistantStackRunningImpl(): Promise<EnsureAssistantStackRe
     await waitUntilAssistantHealthy(ports);
     await recordStartedStack({ overlayHostPaths, buildImages });
 
-    const baseServices = getAssistantStackLifecycle().services.length
-      ? getAssistantStackLifecycle().services
-      : await seedServiceProgress();
+    const baseServices = await currentOrSeededServices();
     setLifecycle(readySnapshot('Assistant stack is ready.', baseServices));
 
     const status = buildAssistantStackStatus({ ready: true });

@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { DirectFile } from './directMessages';
 import { HEX_KEY_PATTERN } from '../shared';
 import { circlesHost } from './circlesHost';
+import { HOST_KEYCHAIN_TITLE } from './thisHost';
 
 const SUFFIX = '.dm';
 
@@ -47,10 +48,10 @@ export function directStore(dir: string): DirectStore {
       // No re-encrypt callback: the next save seals with the current key, in order with other saves.
       const json = await circlesHost().tryDecryptFromBase64(sealed);
       // Never replaced: the file stays as it is, and that Circle's DMs refuse until the keychain opens it.
-      if (!json) throw new Error('This Mac’s keychain won’t open its direct messages.');
+      if (!json) throw new Error(`${HOST_KEYCHAIN_TITLE} won’t open its direct messages.`);
       const parsed = JSON.parse(json) as DirectFile;
       // A later build's file is left for that build, never overwritten by this one.
-      if (parsed.version !== 1) throw new Error('These direct messages were saved by a newer Boundary.');
+      if (parsed.version !== 1) throw new Error(`These direct messages were saved by a newer ${circlesHost().appName}.`);
       return parsed;
     },
     async save(circleKey, value) {

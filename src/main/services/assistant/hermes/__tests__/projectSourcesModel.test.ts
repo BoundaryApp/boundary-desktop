@@ -1,8 +1,10 @@
+import { THIS_HOST } from '../../../../thisHost';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { HermesSourceSpec } from '../../../../../shared/types/hermesProjectTypes';
 import {
   buildCatalog,
   buildNextStep,
@@ -10,15 +12,18 @@ import {
   globMatch,
   HandWrittenIndexError,
   indexKind,
+  isOutsideSource,
   MANIFEST_NAME,
   filterMountableContextRoots,
   parseSourcesYaml,
   refuseAddFolderReason,
   renderIndex,
+  rowsForSources,
   serializeColonPaths,
   serializeSourcesYaml,
   shouldSkipRel,
   slugifySourceId,
+  sourceHostPath,
   splitColonPaths,
   sourcesFromData,
   visibilityForSource,
@@ -95,6 +100,30 @@ describe('sources.yaml parse/serialize', () => {
         sources: [{ id: 'bad id', path: '.' }],
       })
     ).toThrow(/invalid source id/);
+  });
+});
+
+describe('a source’s host folder', () => {
+  const spec = (sourcePath: string): HermesSourceSpec => ({ id: 'notes', path: sourcePath, retrieval: 'files', include: [], exclude: [] });
+
+  it('puts ~/ under the home folder, keeps an absolute path, and puts anything else under the project', () => {
+    vi.spyOn(os, 'homedir').mockReturnValue('/home/ada');
+    expect(sourceHostPath('/work/hub', spec('~/Notes'))).toBe('/home/ada/Notes');
+    expect(sourceHostPath('/work/hub', spec('/data/notes/'))).toBe('/data/notes');
+    expect(sourceHostPath('/work/hub', spec('docs'))).toBe('/work/hub/docs');
+    expect(sourceHostPath('/work/hub', spec('.'))).toBe('/work/hub');
+    expect(() => sourceHostPath('/work/hub', spec('~'))).toThrow(/must not be \$HOME alone/);
+  });
+
+  it('counts only absolute and ~/ sources as outside the project', () => {
+    expect([spec('~/Notes'), spec('/data'), spec('docs'), spec('.'), spec('~')].map(isOutsideSource)).toEqual([true, true, false, false, false]);
+  });
+
+  it('shows a missing ~/ source where it should be, and a missing relative one as before', () => {
+    vi.spyOn(os, 'homedir').mockReturnValue('/home/ada-missing');
+    const hub = tmpDir('bd-src-rows-');
+    const rows = rowsForSources([spec('~/Notes'), { ...spec('gone'), id: 'gone' }], hub, { contextRoots: [], codingRoots: [] });
+    expect(rows.map((row) => row.hostPath)).toEqual(['/home/ada-missing/Notes', hub]);
   });
 });
 
@@ -480,7 +509,7 @@ describe('next step and ids', () => {
     );
     expect(step?.tone).toBe('ok');
     expect(step?.title).toMatch(/behind the files/i);
-    expect(step?.body).toMatch(/Refresh/);
+    expect(step?.body).toBe(`Refresh rewrites INDEX.md from ${THIS_HOST}.`);
     expect(step?.commands).toBeUndefined();
     expect(JSON.stringify(step)).not.toMatch(/make project-index/);
   });

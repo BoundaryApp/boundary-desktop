@@ -4,18 +4,18 @@ import type { AddonId, VikunjaStoreView } from '../../../shared/types/addons';
 import { AddonPageColumns, AddonPageTop, AddonSwitchPanel, GetPanel, RemoveDataSheet } from './AddonDetailParts';
 import { addonPageState, lineFromIpc, switchAddon, useAddonActions, useRefreshOnOpen } from './addonPageActions';
 import { Panel } from './AddonPanel';
-import { addonPill } from './addonCopy';
+import { addonPill, PASSWORD_COPIED } from './addonCopy';
 import { reloadAddons, startAddonInstall, useAddonInstall, useAddonListing } from './useAddons';
 import { VikunjaConnectSheet } from './VikunjaConnectSheet';
 import { VikunjaStores } from './VikunjaStores';
 import { AddonFromYourCircles, shareWordsOf } from './SharedServices';
+import { THIS_HOST } from '../thisHost';
 
 // Todo lists (Vikunja, CR 0032): Get turns it on through `addon.sh enable`, which also creates the
 // account and the agents' tokens. Open goes to the web app, already signed in. Copy password is
 // for another browser or device; main copies it and the renderer only ever sees the username.
 
 const NEW_CHATS = 'Chats you start now can use it.';
-const PASSWORD_COPIED = 'Password copied. Boundary clears it from the clipboard in 60 seconds.';
 
 /**
  * Opens the signed-in web app, or with `slug` a remote list store's address. Resolves to a line to
@@ -111,7 +111,7 @@ export const VikunjaDetail: React.FC<{
   // Remote only: this Mac's server starts with Get's progress, or Turn on when its lists are still here.
   const runHere = () => {
     if (dataLeft) {
-      void act(switchAddon('vikunja', entry.name, true, () => setNote(`Vikunja on this Mac is on. ${NEW_CHATS}`)));
+      void act(switchAddon('vikunja', entry.name, true, () => setNote(`Vikunja on ${THIS_HOST} is on. ${NEW_CHATS}`)));
       return;
     }
     startAddonInstall('vikunja');
@@ -128,8 +128,8 @@ export const VikunjaDetail: React.FC<{
       switchAddon('vikunja', entry.name, false, () =>
         setNote(
           remotes
-            ? 'Vikunja on this Mac is off. Your other list stores stay connected.'
-            : 'Todo lists is off. Your lists stay on this Mac.'
+            ? `Vikunja on ${THIS_HOST} is off. Your other list stores stay connected.`
+            : `Todo lists is off. Your lists stay on ${THIS_HOST}.`
         )
       )
     );
@@ -157,7 +157,7 @@ export const VikunjaDetail: React.FC<{
         <GetPanel
           id="vikunja"
           title="Todo lists you and your agents share"
-          lead="Vikunja runs on this Mac, with its data in the shared database. Agents add, update and check off tasks; you use the web app, already signed in."
+          lead={`Vikunja runs on ${THIS_HOST}, with its data in the shared database. Agents add, update and check off tasks; you use the web app, already signed in.`}
           disabled={!canGet || busy}
           onInstallStarted={onInstallStarted}
         >
@@ -188,7 +188,7 @@ export const VikunjaDetail: React.FC<{
           ) : null}
 
           {!listStores && on && !listing.stopped ? (
-            <Panel title="Your lists" lead="The web app opens in your browser, signed in to this Mac’s account.">
+            <Panel title="Your lists" lead={`The web app opens in your browser, signed in to ${THIS_HOST}’s account.`}>
               <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-muted">
                 <Button type="button" size="sm" disabled={busy || running} onClick={() => void open()}>
                   Open todo lists
@@ -206,7 +206,7 @@ export const VikunjaDetail: React.FC<{
           {on || dataLeft || remoteOnly ? (
             <AddonSwitchPanel
               listing={listing}
-              title="Todo lists on this Mac"
+              title={`Todo lists on ${THIS_HOST}`}
               lead={
                 on
                   ? remotes
@@ -214,14 +214,14 @@ export const VikunjaDetail: React.FC<{
                     : 'Turning it off stops Vikunja. Your lists stay and come back when you turn it on.'
                   : remoteOnly
                     ? dataLeft
-                      ? 'Off. Agents use your other list stores. Your lists from before are still on this Mac.'
+                      ? `Off. Agents use your other list stores. Your lists from before are still on ${THIS_HOST}.`
                       : 'Off. Agents use your other list stores.'
-                    : 'Off. Your lists are still on this Mac.'
+                    : `Off. Your lists are still on ${THIS_HOST}.`
               }
               actions={
                 remoteOnly ? (
                   <Button type="button" disabled={busy || running || !canGet} onClick={runHere}>
-                    Run on this Mac
+                    Run on {THIS_HOST}
                   </Button>
                 ) : undefined
               }
@@ -233,7 +233,7 @@ export const VikunjaDetail: React.FC<{
               offTitle="Turn off Todo lists?"
               offText={
                 remotes
-                  ? 'Vikunja on this Mac stops. Your other list stores stay connected.'
+                  ? `Vikunja on ${THIS_HOST} stops. Your other list stores stay connected.`
                   : 'Vikunja stops and chats you start afterwards don’t get the todo tools. Your lists stay in the database.'
               }
               onDialog={setDialog}
