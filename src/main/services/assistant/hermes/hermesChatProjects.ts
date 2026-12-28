@@ -24,6 +24,8 @@ import { getHermesGatewaySession } from './hermesGatewaySession';
 import { getStoredHermesProject, listStoredHermesProjects } from './hermesProjectStore';
 import { listRunningTurns } from './hermesRunningTurns';
 import { projectContainerPaths } from '../../../../shared/hermesToolPaths';
+import { persistDebugLog } from '../../../persistDebugLog';
+import { errorIdentity } from '../../../../shared/utils/errorText';
 
 // ADR 0024: every conversation stores its project, and that project is the only one that
 // applies to it. The rail's project (the store's activeId) is navigation and never reaches
@@ -270,7 +272,7 @@ export async function applyConversationFolder(
     await gateway.setSessionCwd(sessionId, cwd);
     appliedFolder.set(sessionId, cwd);
   } catch (err) {
-    console.warn('[hermesChatProjects] could not set the session folder', err);
+    persistDebugLog('projects', 'session folder change failed', { sessionId, projectId, ...errorIdentity(err) });
   }
 }
 

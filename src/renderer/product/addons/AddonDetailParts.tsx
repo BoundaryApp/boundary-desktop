@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Button } from '../../components/ui/button';
-import { Callout } from '../../components/ui/alert';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { Pill } from '../../components/ui/badge';
+import { Button } from '@boundaryapp/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { Pill } from '@boundaryapp/ui/badge';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { cn } from '../../lib/utils';
+import { cn } from '@boundaryapp/ui/cn';
 import { ADDON_LOCAL_REMOVE_MESSAGE, type AddonCatalogEntry, type AddonId, type AddonListing } from '../../../shared/types/addons';
 import { ADDON_FACTS, bytesGB, listingPort, memGB, wholeGB, type PillTone } from './addonCopy';
 import { EngineMemoryBar } from './EngineMemoryBar';

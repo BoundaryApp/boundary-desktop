@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   __test,
+  announceAssistantStackMakingRoom,
   announceAssistantStackStopping,
   stopAssistantStack,
 } from '../AssistantStackService';
@@ -141,6 +142,40 @@ describe('stopAssistantStack cleanup', () => {
       error: 'Compose timed out',
       services: before.services,
     });
+  });
+
+  it('shows its message on an ordinary stop', async () => {
+    const messages: string[] = [];
+    onTestFinished(onAssistantStackLifecycle(({ phase, message }) => messages.push(`${phase}: ${message}`)));
+    __test.setLifecycleSnapshot(createLifecycleSnapshot('ready', { message: 'Ready' }));
+    messages.length = 0;
+
+    await stopAssistantStack();
+
+    expect(messages[0]).toMatch(/^stopping: Stopping .+ assistant stack…$/);
+    expect(messages.at(-1)).toBe('stopped: Assistant stack stopped.');
+  });
+
+  it('keeps the announced phase and message on a quiet stop, and still moves the cards', async () => {
+    announceAssistantStackMakingRoom('Making room for Twenty…');
+    const snapshots: AssistantStackLifecycleSnapshot[] = [];
+    onTestFinished(onAssistantStackLifecycle((snapshot) => snapshots.push(snapshot)));
+    const card = (snapshot: AssistantStackLifecycleSnapshot) =>
+      snapshot.services.find((service) => service.containerName === 'boundary-hermes');
+    const before = card(__test.getLifecycleSnapshot());
+    expect(before).toBeDefined();
+    runComposeStreaming.mockImplementation(async (_runtime, _args, options) => {
+      options.onStderrLine(JSON.stringify({ id: 'Container boundary-hermes', status: 'Stopping' }));
+      return { stdout: '', stderr: '', code: 0 };
+    });
+
+    expect(await stopAssistantStack({ quiet: true })).toEqual({ success: true });
+
+    expect(snapshots.length).toBeGreaterThan(0);
+    expect(new Set(snapshots.map(({ phase, message }) => `${phase}: ${message}`))).toEqual(
+      new Set(['starting: Making room for Twenty…'])
+    );
+    expect(card(__test.getLifecycleSnapshot())).not.toEqual(before);
   });
 
   it('skips compose stop in local-stack mode', async () => {

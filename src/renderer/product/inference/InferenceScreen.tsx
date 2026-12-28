@@ -14,17 +14,18 @@ import {
 } from '../circles';
 import { entryKey, type ChainContext } from './entries';
 import { ModelConnections } from './ModelConnections';
-import { alsoAvailable, modelOptions, switchRefusal, type ModelFilter } from './models';
+import { alsoAvailable, findModel, modelOptions, switchRefusal, type ModelFilter } from './models';
 import { ModelPanel, ModelsTab } from './ModelsTab';
 import { dryRun, removeEntry, replaceEntry, shownStack } from './stack';
 import { buildRungs, EntryDetails, StackList } from './StackList';
 import { useAppStack } from './useAppStack';
 import { EVERY_SLOT, useListedModels } from './useListedModels';
 import { poolContext, usePoolRankings, useConfidentialState } from './useConfidentialState';
-import { Button } from '../../components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
+import { FormError } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@boundaryapp/ui/tabs';
 import './inference.css';
-import { Checkbox } from '../../components/ui/checkbox';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
 import { THIS_HOST } from '../thisHost';
 
 /** The tabs of Inference (inference stack spec decision 1). */
@@ -181,7 +182,7 @@ export const InferenceScreen: React.FC<{
   const chosen = shownTab === 'stack' ? (rungs.find((rung) => entryKey(rung.entry) === selected) ?? null) : null;
   const models = modelOptions(list, ctx);
   const chosenIndex = list.findIndex((entry) => entryKey(entry) === selected);
-  const chosenModel = shownTab === 'models' ? (models.find((model) => model.id === selectedModel) ?? null) : null;
+  const chosenModel = shownTab === 'models' ? findModel(models, selectedModel) : null;
   /** Open the Models tab at a model, clearing a filter or search that would hide it. */
   const showModel = (id: string) => {
     go('models');
@@ -291,7 +292,7 @@ export const InferenceScreen: React.FC<{
                 query={modelQuery}
                 onFilter={setModelFilter}
                 onQuery={setModelQuery}
-                selected={selectedModel}
+                selected={chosenModel?.id ?? null}
                 onSelect={setSelectedModel}
               />
             </TabsContent>
@@ -321,9 +322,7 @@ export const InferenceScreen: React.FC<{
 
           {/* A save can start on Stack or Models, so its answer shows on every tab. */}
           {(error ?? switchError) ? (
-            <p className="wb-inf-error" role="alert">
-              {error ?? switchError}
-            </p>
+            <FormError className="mt-4.5 mb-0">{error ?? switchError}</FormError>
           ) : notice ? (
             <p className="wb-inf-note" role="status">
               {notice}
@@ -359,7 +358,7 @@ export const InferenceScreen: React.FC<{
 
       {chosenModel ? (
         <ModelPanel
-          key={chosenModel.id}
+          key={selectedModel}
           model={chosenModel}
           locked={locked}
           onAdd={addRoute}

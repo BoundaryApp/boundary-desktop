@@ -20,7 +20,7 @@
 | 5 The project's panel on the left; the Project tab goes                   | Built; in-app check pending | 3 |
 | 6 Who's here: agents and the channel dock on the right                    | Built; in-app check pending | 3          |
 | 7 Details one level deep: channel, agent, check, file                     | Built; in-app check pending | 5, 6       |
-| 8 Agents added to projects                                                | Built; in-app check pending | 6          |
+| 8 Agents added to projects                                                | Done                        | 6          |
 | 9 One thread per agent per scope                                          | Built; in-app check pending | 8          |
 | 10 Waiting marks across scopes                                            | Built; in-app check pending | 3, 6       |
 

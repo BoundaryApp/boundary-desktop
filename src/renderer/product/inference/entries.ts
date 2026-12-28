@@ -1,10 +1,8 @@
 import {
   formatInferenceChipTitle,
   inferenceSlotLabel,
-  isVisibleChatProvider,
   sharedModelLabel,
 } from '../../../shared/inferenceDisplay';
-import { storedSlotIds } from '../../../shared/inferenceSlots';
 import { chainEntryKey } from '../../../shared/inferenceChainKey';
 import type { InferenceChainEntry, InferenceChainStaleReason } from '../../../shared/types/inferenceChain';
 import type { CirclesState } from '@boundary/circles/shared';
@@ -194,24 +192,6 @@ function describePool(entry: InferenceChainEntry, ctx: ChainContext, place: Chai
   return view(`${count} · New chats go to ${name}, about ${formatTurnCost(first.cost)} a turn`, false);
 }
 
-/** A pool the user could add, with how many of their providers can serve it now. */
-function poolCandidate(model: CanonicalModel, pools: PoolContext): ChainEntryView {
-  const entry: InferenceChainEntry = { slot: 'confidential', modelId: model.id };
-  const label = poolLabel(poolModelName([model], model.id));
-  const serving = pools.rankings?.[model.id]?.serving ?? [];
-  const carriers = pools.providers.filter((provider) => provider.added && provider.models.includes(model.id));
-  const loading = !pools.rankings || !(model.id in pools.rankings);
-  const detail =
-    serving.length > 0
-      ? `${serving.length} of your providers · from ${formatTurnCost(serving[0].cost)} a turn`
-      : carriers.length === 0
-        ? 'None of your providers carry it'
-        : loading
-          ? 'Finding who serves it'
-          : 'None of your providers can serve it now';
-  return { entry, label, source: POOL_SOURCE, detail, skipped: true };
-}
-
 /** The Circle a shared model comes from, its offer there, and the member's name. */
 function peerSource(entry: InferenceChainEntry, ctx: ChainContext) {
   const circle = ctx.circles.snapshot.circles.find((candidate) => candidate.key === entry.peer?.circleId);
@@ -301,45 +281,4 @@ export function entryIsPrivate(entry: InferenceChainEntry, ctx: ChainContext): b
   if (entry.slot === 'local') return true;
   if (entry.slot === 'confidential') return ctx.pools?.servesPrivate?.[entry.modelId?.trim() ?? ''] === true;
   return entry.slot === 'peer' && ctx.circles.providers[entry.peer?.providerId ?? '']?.private === true;
-}
-
-/**
- * Entries the user could add: the other connected provider, models members share, and a pool
- * for each catalog model when pools are on. One that can't serve yet can still be added: the
- * router skips it until it can (ADR 0039 §3).
- */
-export function chainCandidates(
-  primary: InferenceChainEntry | null,
-  fallbacks: InferenceChainEntry[],
-  ctx: ChainContext
-): ChainEntryView[] {
-  const taken = new Set([...(primary ? [primary] : []), ...fallbacks].map((entry) => entryKey({ ...entry, modelId: '' })));
-  const takenExact = new Set([...(primary ? [primary] : []), ...fallbacks].map(entryKey));
-  const candidates: ChainEntryView[] = [];
-  for (const slot of storedSlotIds().filter(isVisibleChatProvider)) {
-    const status = ctx.slots[slot];
-    if (!status?.configured || !status.modelId || taken.has(entryKey({ slot }))) continue;
-    candidates.push(describeChainEntry({ slot }, ctx, 'candidate'));
-  }
-  for (const circle of ctx.circles.snapshot.circles) {
-    for (const offer of circle.offers) {
-      if (offer.isMine) continue;
-      for (const model of offer.models) {
-        const entry: InferenceChainEntry = {
-          slot: 'peer',
-          modelId: model.id,
-          peer: { circleId: circle.key, providerId: offer.identity },
-        };
-        if (takenExact.has(entryKey(entry))) continue;
-        candidates.push(describeChainEntry(entry, ctx, 'candidate'));
-      }
-    }
-  }
-  // Pools come from the catalog: one per model, added or not (spec decision 4).
-  const { pools } = ctx;
-  for (const model of pools?.models ?? []) {
-    if (!pools || takenExact.has(entryKey({ slot: 'confidential', modelId: model.id }))) continue;
-    candidates.push(poolCandidate(model, pools));
-  }
-  return candidates;
 }

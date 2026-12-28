@@ -32,11 +32,6 @@ export function useInferenceStatus(): InferenceStatusState {
   return useIpcStore(store);
 }
 
-/** The latest status, for event handlers. Null until the first fetch answers. */
-export function getInferenceStatus(): InferenceProvidersStatus | null {
-  return store.get().status;
-}
-
 export async function refreshInferenceStatus(): Promise<void> {
   const mine = ++generation;
   store.update((state) => ({ ...state, loading: true, error: null }));

@@ -1,6 +1,7 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { allowCommand } from '../../../shared/stackListenerCommand';
 import type { AssistantStackLifecycleSnapshot } from '../../../shared/types/assistantStack';
 import type { SshStackHostLocation } from '../../../shared/types/stackHostLocation';
 import type {
@@ -60,6 +61,10 @@ stubElectronAPI({
   },
 });
 
+/** This computer's listener key, and the command main builds from it. */
+const LINK_KEY = 'ab'.repeat(32);
+const ALLOW = allowCommand(LINK_KEY, 'test-mac');
+
 const localState: StackLocationState = { location: { kind: 'local' }, storedError: null, fixedByEnv: false, version: 'v0.3.17', job: null };
 
 beforeEach(() => {
@@ -71,7 +76,7 @@ beforeEach(() => {
   retryInstall.mockReset().mockResolvedValue(true);
   switchTo.mockReset().mockResolvedValue({ success: true });
   pickKeyFile.mockReset();
-  linkKey.mockReset().mockResolvedValue({ success: true, publicKey: 'ab'.repeat(32), allowCommand: 'make allow-key KEY=' + 'ab'.repeat(32) });
+  linkKey.mockReset().mockResolvedValue({ success: true, publicKey: LINK_KEY, allowCommand: ALLOW });
   runningWork.mockReset().mockResolvedValue([]);
 });
 
@@ -437,6 +442,38 @@ describe('StackLocationSection', () => {
     await waitFor(() => expect(switchTo).toHaveBeenCalledWith(location));
   });
 
+  it('queues a switch until the running work ends', async () => {
+    runningWork.mockResolvedValue([{ kind: 'chat', title: 'Trip plan' } as RunningWorkItem]);
+    await openForm();
+    await checkWith({ kind: 'ready', label: 'l', host: 'homeserver.local', version: 'v0.3.17', location });
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch to homeserver.local' }));
+    const queue = await screen.findByRole('button', { name: 'Switch when it finishes' });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(queue);
+      const queued = screen.getByRole('button', { name: 'Switches when the task finishes' }) as HTMLButtonElement;
+      expect(queued.disabled).toBe(true);
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(switchTo).not.toHaveBeenCalled();
+      runningWork.mockResolvedValue([]);
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(switchTo).toHaveBeenCalledExactlyOnceWith(location);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops the switch on Cancel', async () => {
+    runningWork.mockResolvedValue([{ kind: 'chat', title: 'Trip plan' } as RunningWorkItem]);
+    await openForm();
+    await checkWith({ kind: 'ready', label: 'l', host: 'homeserver.local', version: 'v0.3.17', location });
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch to homeserver.local' }));
+    const notice = (await screen.findByRole('button', { name: 'Switch now' })).parentElement!;
+    fireEvent.click(within(notice).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: 'Switch now' })).toBeNull();
+    expect(switchTo).not.toHaveBeenCalled();
+  });
+
   it('shows why a switch failed', async () => {
     switchTo.mockResolvedValue({ success: false, error: "Couldn't stop the agent stack on this computer: x" });
     await openForm();
@@ -502,7 +539,6 @@ describe('StackLocationSection reach it by', () => {
     ...localState,
     location,
   });
-  const ALLOW = 'make allow-key KEY=' + 'ab'.repeat(32);
 
   async function openListenerForm() {
     getState.mockResolvedValue(listenerState());
@@ -554,6 +590,16 @@ describe('StackLocationSection reach it by', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
     await act(async () => undefined);
     expect(screen.getByText('Couldn’t copy the command.')).toBeTruthy();
+  });
+
+  it('finds the typed key again after Address and This computer', async () => {
+    await openListenerForm();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Listener key' }), { target: { value: KEY } });
+    fireEvent.click(screen.getByRole('radio', { name: /Address/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /This computer/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /Another computer/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /Listener key/ }));
+    expect((screen.getByRole('textbox', { name: 'Listener key' }) as HTMLInputElement).value).toBe(KEY);
   });
 
   it('shows the keychain message in place of the command', async () => {

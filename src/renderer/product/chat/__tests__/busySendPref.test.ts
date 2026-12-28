@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BUSY_SEND_STORAGE_KEY, readBusySendPref, resetBusySendPrefForTests, useBusySendPref } from '../busySendPref';
+import { BUSY_SEND_STORAGE_KEY, resetBusySendPrefForTests, useBusySendPref } from '../busySendPref';
 
 afterEach(() => {
   window.localStorage.removeItem(BUSY_SEND_STORAGE_KEY);
@@ -9,7 +9,6 @@ afterEach(() => {
 
 describe('busySendPref (run-control spec 2.7)', () => {
   it('asks by default', () => {
-    expect(readBusySendPref()).toBe('ask');
     expect(renderHook(() => useBusySendPref()).result.current[0]).toBe('ask');
   });
 
@@ -35,6 +34,6 @@ describe('busySendPref (run-control spec 2.7)', () => {
 
   it('reads anything unexpected as ask', () => {
     window.localStorage.setItem(BUSY_SEND_STORAGE_KEY, 'sometimes');
-    expect(readBusySendPref()).toBe('ask');
+    expect(renderHook(() => useBusySendPref()).result.current[0]).toBe('ask');
   });
 });

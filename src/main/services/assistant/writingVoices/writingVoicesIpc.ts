@@ -65,13 +65,16 @@ function startCalibration(id: string): WritingVoiceActionResult {
   return { success: true };
 }
 
-function openInFinder(id: string, file?: string): WritingVoiceActionResult {
+async function openInFinder(id: string, file?: string): Promise<WritingVoiceActionResult> {
   const dir = writingVoiceDir(id);
   const target = file ? path.join(dir, file) : dir;
   if (!fs.existsSync(target)) return { success: false, error: 'That file is not there any more.' };
-  if (file) void shell.openPath(target);
-  else shell.showItemInFolder(target);
-  return { success: true };
+  if (!file) {
+    shell.showItemInFolder(target);
+    return { success: true };
+  }
+  const error = await shell.openPath(target);
+  return error ? { success: false, error } : { success: true };
 }
 
 /** Every window reloads its voices: one was created, deleted, renamed or edited. */

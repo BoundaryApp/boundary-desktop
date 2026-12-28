@@ -30,8 +30,9 @@ import {
 } from './hermesProjectStore';
 import { splitColonPaths } from './projectSourcesModel';
 import { samePath } from '../../hostPaths';
-import { errorText } from '../../../../shared/utils/errorText';
+import { errorIdentity, errorText } from '../../../../shared/utils/errorText';
 import { TRASH } from '../../../thisHost';
+import { persistDebugLog } from '../../../persistDebugLog';
 
 /** Removing a project (ADR 0067). */
 
@@ -69,12 +70,8 @@ async function madeProjectTypedName(project: HermesProjectRecord) {
   return { git, requiresTypedName: deleteNeedsTypedName({ createdByBoundary: true, ...git }) };
 }
 
-function warn(message: string, error?: unknown): void {
-  if (error === undefined) {
-    console.warn(`[projects] remove: ${message}`);
-    return;
-  }
-  console.warn(`[projects] remove: ${message}`, errorText(error));
+function log(message: string, project: HermesProjectRecord, error?: unknown): void {
+  persistDebugLog('projects', `remove: ${message}`, { projectId: project.id, ...errorIdentity(error) });
 }
 
 function fail(error: string, extra: Partial<HermesProjectRemoveResult> = {}): HermesProjectRemoveResult {
@@ -94,14 +91,14 @@ async function forgetOnGateway(project: HermesProjectRecord, wasActive: boolean)
     gateway = getHermesGatewaySession();
     await gateway.ensureConnected();
   } catch (error) {
-    warn('gateway not reachable, skipped projects.delete:', error);
+    log('gateway not reachable, projects.delete skipped', project, error);
     return;
   }
   if (wasActive) {
     try {
       await gateway.setActiveProject(null);
     } catch (error) {
-      warn('projects.set_active failed:', error);
+      log('projects.set_active failed', project, error);
     }
   }
   const id = project.hermesProjectId;
@@ -109,40 +106,46 @@ async function forgetOnGateway(project: HermesProjectRecord, wasActive: boolean)
     try {
       await gateway.deleteProject(id);
     } catch (error) {
-      warn('projects.delete failed:', error);
+      log('projects.delete failed', project, error);
     }
   }
 }
 
-async function removeFolderProject(
-  project: HermesProjectRecord,
-  payload: HermesProjectRemovePayload
+/**
+ * Forget folder projects and drop their binds, all in one Hermes restart. A failed restart puts
+ * every record back.
+ */
+async function removeFolderProjects(
+  projects: readonly HermesProjectRecord[],
+  payload: Pick<HermesProjectRemovePayload, 'stopRunningTask'>
 ): Promise<HermesProjectRemoveResult> {
-  const coding = Boolean(project.codingEnabled);
-  if (coding) {
+  const coding = projects.filter((project) => project.codingEnabled);
+  if (coding.length > 0) {
     const busy = await codingFoldersBusy();
     if (busy.busy && !payload.stopRunningTask) {
       return fail('A coding task is running.', { busy });
     }
   }
 
-  const drop = listedExtraSourcePaths([project]);
+  const drop = listedExtraSourcePaths(projects);
   const files = getStackFiles();
-  let saved: HermesProjectRecord | null = null;
-  let wasActive = false;
+  let saved: HermesProjectRecord[] = [];
+  let activeId: string | null = null;
   let previousRoots: string[] | null = null;
   const mount = await syncOverlayAndRecreate({
-    mountLabel: project.hostPath,
+    mountLabel: projects.map((project) => project.hostPath).join(', '),
     // Dropping the record drops the folder from the coding mounts, so coding goes off in
     // this restart (§2.1).
-    codingAgent: coding,
+    codingAgent: coding.length > 0,
     prepare: async () => {
-      saved = getStoredHermesProject(project.id);
-      if (!saved) throw new Error('Project not found.');
-      wasActive = getActiveHermesProjectId() === project.id;
+      const stored = projects.map((project) => getStoredHermesProject(project.id));
+      if (stored.some((project) => !project)) throw new Error('Project not found.');
+      saved = stored.filter((project) => project !== null);
+      const active = getActiveHermesProjectId();
+      activeId = projects.some((project) => project.id === active) ? active : null;
       previousRoots = splitColonPaths((await readStackEnv(files, 'stack', '.env')).CONTEXT_EXTRA_ROOTS);
-      removeStoredHermesProject(project.id);
-      if (wasActive) setActiveHermesProjectId(null);
+      for (const project of projects) removeStoredHermesProject(project.id);
+      if (activeId) setActiveHermesProjectId(null);
       // A folder another project still lists keeps its mount.
       const stillListed = listedExtraSourcePaths();
       const ownOnly = drop.filter((item) => !stillListed.some((other) => samePath(other, item)));
@@ -151,12 +154,12 @@ async function removeFolderProject(
       return roots;
     },
     rollback: async () => {
-      if (saved) upsertStoredHermesProject(saved);
-      if (wasActive) setActiveHermesProjectId(project.id);
+      for (const project of saved) upsertStoredHermesProject(project);
+      if (activeId) setActiveHermesProjectId(activeId);
       if (previousRoots) await persistContextExtraRoots(previousRoots, getProjectEnv());
     },
   });
-  if (coding) {
+  for (const project of coding) {
     auditCodingChange(
       'coding_revoke',
       { path: path.resolve(project.hostPath), projectId: project.id },
@@ -166,11 +169,13 @@ async function removeFolderProject(
   }
   if (!mount.success) return fail(mount.error ?? 'Hermes didn’t restart.');
 
-  await removeProjectMountPoint(project.containerPath, getStackFiles(), 'remove: ');
-  if (project.legacyContainerPath) {
-    await removeProjectMountPoint(project.legacyContainerPath, getStackFiles(), 'remove: ');
+  for (const project of projects) {
+    await removeProjectMountPoint(project.containerPath, project.id);
+    if (project.legacyContainerPath) {
+      await removeProjectMountPoint(project.legacyContainerPath, project.id);
+    }
+    await forgetOnGateway(project, activeId === project.id);
   }
-  await forgetOnGateway(project, wasActive);
   return { ...listResult(), removed: true };
 }
 
@@ -185,7 +190,7 @@ async function removeMadeProject(
   // A folder that's already gone has nothing to lose or move; the record is all that's left.
   const folderGone = !folderFacts(project.hostPath).isDirectory;
   if (folderGone) {
-    warn(`folder already gone, forgetting ${project.slug}`);
+    log('folder already gone, forgetting the project', project);
   } else {
     // Recomputed here rather than trusted from the sheet.
     const { requiresTypedName } = await madeProjectTypedName(project);
@@ -218,7 +223,24 @@ export async function removeHermesProject(
   const refusal = refusalFor(project);
   if (refusal) return fail(refusal);
   if (project.kind === 'empty') return removeMadeProject(project, payload);
-  return removeFolderProject(project, payload);
+  return removeFolderProjects([project], payload);
+}
+
+/**
+ * Remove several folder projects with one Hermes restart instead of one each. All of them go or
+ * none does: any refusal, or a restart that fails, leaves every project in place.
+ */
+export async function removeHermesFolderProjects(
+  projectIds: readonly string[]
+): Promise<HermesProjectRemoveResult> {
+  const projects = [...new Set(projectIds)].map((id) => getStoredHermesProject(id)).filter((project) => project !== null);
+  if (projects.length === 0) return fail('Project not found.');
+  for (const project of projects) {
+    if (project.kind === 'empty') return fail(`${project.name} isn’t a folder project.`);
+    const refusal = refusalFor(project);
+    if (refusal) return fail(refusal);
+  }
+  return removeFolderProjects(projects, {});
 }
 
 /** What the Remove project sheet shows: the refusal, and for a Boundary-made project what would be lost. */

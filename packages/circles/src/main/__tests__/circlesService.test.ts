@@ -156,10 +156,12 @@ vi.mock('../circlesStore', () => ({
   saveHandedOutKeys: async (): Promise<void> => undefined,
 }));
 
+const localModel = vi.fn(async () => ({ endpointUrl: 'http://127.0.0.1:1234/v1' }));
+
 /** What the app supplies through the configuration point; only the local model matters here. */
 const sharing = (): CirclesSharing =>
   ({
-    localModel: async () => ({ endpointUrl: 'http://127.0.0.1:1234/v1' }),
+    localModel,
     services: { mintKeys: vi.fn(), revokeKeys: vi.fn(), upstreamFor: vi.fn() },
     usedServiceRegistry: () => ({
       list: async (): Promise<unknown[]> => [],
@@ -1182,11 +1184,13 @@ describe('circlesService', () => {
         return { service, published };
       }
 
-      it.each([
-        ['left', (service: Awaited<ReturnType<typeof load>>) => service.leaveCircle(A)],
-        ['deleted', (service: Awaited<ReturnType<typeof load>>) => service.deleteCircle(A)],
-        ['was removed from', async (): Promise<void> => void lastChild!.emit('message', { type: 'circle-removed', key: A })],
-      ])('offers nothing after rejoining a Circle the user %s, until they share again', async (_how, go) => {
+      const waysOut: Array<[string, (service: Awaited<ReturnType<typeof load>>) => Promise<unknown>]> = [
+        ['left', (service) => service.leaveCircle(A)],
+        ['deleted', (service) => service.deleteCircle(A)],
+        ['was removed from', async () => lastChild!.emit('message', { type: 'circle-removed', key: A })],
+      ];
+
+      it.each(waysOut)('offers nothing after rejoining a Circle the user %s, until they share again', async (_how, go) => {
         const { service, published } = await sharedWithBoth();
         await go(service);
         snapshot(circle(B));
@@ -1202,6 +1206,70 @@ describe('circlesService', () => {
 
         await service.setCircleSharingSettings({ ...shared, circles: [A, B] });
         expect(published().slice(before)).toContain(A);
+        await service.stopCircles();
+      });
+
+      /** This user's offer as published, so a sync that still sees the Circle would withdraw it. */
+      const published: CircleOfferView = { identity: ME, name: 'Ada', isMine: true, models: [model], available: true, away: true, online: true };
+      const upstreams = (requests: Array<{ op: string; upstream?: unknown }>) =>
+        requests.flatMap((request) => (request.op === 'share-upstream' ? [request.upstream] : []));
+
+      it.each(waysOut)('lets the Mac sleep and drops the upstream when the only Circle shared with is one the user %s', async (_how, go) => {
+        stored.sharing = { ...shared, circles: [A] };
+        // The snapshot keeps the Circle throughout, as when the network's next one is still on its way.
+        const { service, requests } = await sharingService([circle(A, [published]), circle(B)]);
+        await flush();
+        expect(blocker.running.size).toBe(1);
+        expect(upstreams(requests()).at(-1)).not.toBeNull();
+
+        await go(service);
+        await flush();
+        expect(blocker.running.size).toBe(0);
+        expect(upstreams(requests()).at(-1)).toBeNull();
+        expect(requests().filter((request) => request.op === 'withdraw-offer')).toEqual([]);
+        await service.stopCircles();
+      });
+
+      it.each(waysOut)('stays awake and serving for another Circle after one the user %s', async (_how, go) => {
+        stored.sharing = shared;
+        const { service, requests } = await sharingService([circle(A, [published]), circle(B, [published])]);
+        await flush();
+        await go(service);
+        await flush();
+        expect(blocker.running.size).toBe(1);
+        expect(powerSaveBlocker.stop).not.toHaveBeenCalled();
+        expect(upstreams(requests()).at(-1)).not.toBeNull();
+        expect(requests().filter((request) => request.op.endsWith('-offer'))).toEqual([]);
+        await service.stopCircles();
+      });
+
+      it('lets the Mac sleep even when the network refuses the sync', async () => {
+        stored.sharing = { ...shared, circles: [A] };
+        const { service } = await sharingService([circle(A, [published])]);
+        await flush();
+        lastChild!.reply = (request) => (request.op === 'leave' ? { ok: true } : { ok: false, error: 'no' });
+        await service.leaveCircle(A);
+        await flush();
+        expect(blocker.running.size).toBe(0);
+        await service.stopCircles();
+      });
+
+      it('isn’t undone by an earlier sync still waiting on the local model', async () => {
+        stored.sharing = { ...shared, circles: [A] };
+        const { service, requests } = await sharingService([circle(A, [published])]);
+        await flush();
+        let answer!: () => void;
+        localModel.mockImplementationOnce(
+          () => new Promise((resolve) => (answer = () => resolve({ endpointUrl: 'http://127.0.0.1:1234/v1' })))
+        );
+        const earlier = service.setCircleSharingSettings({ ...shared, circles: [A] });
+        await service.leaveCircle(A);
+        await flush();
+        answer();
+        await earlier;
+        await flush();
+        expect(blocker.running.size).toBe(0);
+        expect(upstreams(requests()).at(-1)).toBeNull();
         await service.stopCircles();
       });
 
@@ -1232,6 +1300,60 @@ describe('circlesService', () => {
       expect((await service.setCircleSharingSettings({ models: [{ id: ' ', tools: true }], circles: [A], paused: false, away: false })).success).toBe(false);
       await service.setCircleSharingSettings({ models: [model], circles: [A, 'nope'], paused: false, away: false });
       expect(stored.sharing).toMatchObject({ circles: [A] });
+    });
+  });
+
+  describe('keeping the Mac awake for shared services (ADR 0048 §8)', () => {
+    const ME = 'ab'.repeat(32);
+    const [A, B] = ['a1'.repeat(32), 'b2'.repeat(32)];
+    const circle = (key: string) => ({ key, name: key.slice(0, 2), members: [] as unknown[], invites: [] as unknown[], offers: [] as unknown[], writable: true });
+    const awayOffer = {
+      app: 'services',
+      scope: 'member',
+      identity: ME,
+      key: 'twenty.main',
+      value: { kind: 'twenty', name: 'Twenty', levels: ['read'], available: true, away: true },
+      confirmed: true,
+    };
+
+    /** Circles A and B running, with an away offer in each of `offered`. The records stay readable throughout. */
+    async function offering(...offered: string[]) {
+      stored.name = 'Ada';
+      for (const key of [A, B]) stored.circles.set(key, { namespace: 'n', key, encryptionKey: 'e' });
+      const service = await load();
+      (await import('../servicesView')).listenForServices();
+      await service.ensureCirclesStarted();
+      lastChild!.reply = (request) => {
+        const { op, key } = request as { op: string; key?: string };
+        return op === 'records-list' ? { ok: true, records: offered.includes(key!) ? [awayOffer] : [] } : { ok: true };
+      };
+      lastChild!.emit('message', { type: 'circles-ready', snapshot: { identity: ME, circles: [circle(A), circle(B)] } });
+      await flush();
+      expect(blocker.running.size).toBe(1);
+      return service;
+    }
+
+    const waysOut: Array<[string, (service: Awaited<ReturnType<typeof load>>) => Promise<unknown>]> = [
+      ['left', (service) => service.leaveCircle(A)],
+      ['deleted', (service) => service.deleteCircle(A)],
+      ['was removed from', async () => lastChild!.emit('message', { type: 'circle-removed', key: A })],
+    ];
+
+    it.each(waysOut)('lets the Mac sleep when the only Circle with an away offer is one the user %s', async (_how, go) => {
+      const service = await offering(A);
+      await go(service);
+      await flush();
+      expect(blocker.running.size).toBe(0);
+      await service.stopCircles();
+    });
+
+    it.each(waysOut)('stays awake for another Circle’s away offer after one the user %s', async (_how, go) => {
+      const service = await offering(A, B);
+      await go(service);
+      await flush();
+      expect(blocker.running.size).toBe(1);
+      expect(powerSaveBlocker.stop).not.toHaveBeenCalled();
+      await service.stopCircles();
     });
   });
 

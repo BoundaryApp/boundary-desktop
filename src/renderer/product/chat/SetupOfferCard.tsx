@@ -1,7 +1,7 @@
 import React from 'react';
 import { CalendarDays } from 'lucide-react';
 import { openSettings } from '../settingsNavigation';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 
 /** Scene 1 of docs/calendar-ux-study/click-through.html, under the reply that called offer_setup. */
 export const SetupOfferCard: React.FC<{ onDismiss: () => void }> = ({ onDismiss }) => (

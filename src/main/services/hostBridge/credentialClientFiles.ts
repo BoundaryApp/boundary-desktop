@@ -8,6 +8,7 @@ import {
   writeCredentialClientFiles,
 } from './credentialClient';
 import { errorName } from '../../../shared/utils/errorText';
+import { createSerialQueue } from '../../../shared/utils/serialQueue';
 
 /**
  * The relay's credential client (ADR 0065): its token for this run of the bridge, the port its
@@ -16,7 +17,7 @@ import { errorName } from '../../../shared/utils/errorText';
  */
 let credentialTokens: CredentialTokens | null = null;
 let credentialPort: number | null = null;
-let credentialWrites: Promise<void> = Promise.resolve();
+const credentialWrites = createSerialQueue();
 
 /** Where the Bitwarden broker mounts `/secrets`, or null with no stack. */
 async function credentialFolder(): Promise<string | null> {
@@ -32,8 +33,8 @@ async function credentialFolder(): Promise<string | null> {
 function syncCredentialFiles(reason: string): Promise<void> {
   const token = credentialTokens?.current ?? null;
   const port = credentialPort;
-  credentialWrites = credentialWrites
-    .then(async () => {
+  return credentialWrites(async () => {
+    try {
       const dir = await credentialFolder();
       if (!dir) return;
       if (!token || port === null) {
@@ -43,15 +44,14 @@ function syncCredentialFiles(reason: string): Promise<void> {
       }
       const result = await writeCredentialClientFiles(dir, { url: credentialClientUrl(port), token });
       persistDebugLog('host-bridge', 'credential client files', { reason, result, port });
-    })
-    .catch((err: unknown) => {
+    } catch (err) {
       const code = (err as NodeJS.ErrnoException | undefined)?.code;
       persistDebugLog('host-bridge', 'credential client files not written', {
         reason,
         error: code ?? (errorName(err)),
       });
-    });
-  return credentialWrites;
+    }
+  });
 }
 
 /** Write the files again, as after the add-on's folders are made or the stack is applied. */

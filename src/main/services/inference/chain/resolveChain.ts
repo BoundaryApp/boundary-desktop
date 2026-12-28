@@ -6,9 +6,7 @@ import type {
   InferenceChain,
   InferenceChainEntry,
   InferenceChainEntryState,
-  InferenceChainLevels,
   InferenceChainStaleReason,
-  PickedInferenceChain,
 } from '../../../../shared/types/inferenceChain';
 import type { PoolStatus } from '../confidential/confidentialService';
 
@@ -43,17 +41,6 @@ export interface InferenceChainFacts {
 
 function poolStatusOf(entry: InferenceChainEntry, facts: InferenceChainFacts): PoolStatus | undefined {
   return facts.poolStatus?.(entry.modelId?.trim() ?? '');
-}
-
-/**
- * The first level that has a chain supplies the whole chain: chat, then project, then the
- * app default (ADR 0033 §1). Levels are never merged.
- */
-export function pickInferenceChain(levels: InferenceChainLevels): PickedInferenceChain | null {
-  if (levels.chat?.length) return { chain: levels.chat, provenance: 'chat-override' };
-  if (levels.project?.length) return { chain: levels.project, provenance: 'project-default' };
-  if (levels.app?.length) return { chain: levels.app, provenance: 'app-default' };
-  return null;
 }
 
 function staleReason(

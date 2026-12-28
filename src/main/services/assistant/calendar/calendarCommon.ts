@@ -163,7 +163,7 @@ export function fenceCronAfterCalendarChanges(): Promise<void> {
 }
 
 export async function reloadMcp(): Promise<void> {
-  await getHermesGatewaySession().requestMcp('reload.mcp', { confirm: true });
+  await getHermesGatewaySession().reloadMcp();
 }
 
 /** A connect's result when it failed, saying so when the account was saved before the failure. */

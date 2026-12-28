@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { Button } from '../../components/ui/button';
-import { NativeSelect } from '../../components/ui/native-select';
-import { Callout } from '../../components/ui/alert';
-import { Pill } from '../../components/ui/badge';
+import { Button } from '@boundaryapp/ui/button';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Pill } from '@boundaryapp/ui/badge';
 import {
   isAddonScriptFailure,
   type ActualAccess,

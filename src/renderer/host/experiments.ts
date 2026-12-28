@@ -5,8 +5,6 @@
 export type {
   BuiltinAgentMarkProps,
   BuiltinAgentPortraitProps,
-  HomeRowProps,
-  ProviderSetupViewProps,
   RendererExperiment,
   RingFigureProps,
 } from '../experiments';

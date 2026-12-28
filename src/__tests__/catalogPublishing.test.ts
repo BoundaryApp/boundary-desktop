@@ -24,7 +24,7 @@ const SOURCE_FILE = path.resolve(__dirname, '../../resources/confidential/dev-ca
 const FIXTURES = path.resolve(__dirname, '../main/services/inference/confidential/privatemode/__tests__/fixtures');
 const DATE = '2026-12-23T09:00:00.000Z';
 
-type Source = { publishedAt: string; models: { id: string; name: string }[]; providers: Record<string, unknown>[] };
+type Source = { publishedAt: string; models: { id: string; name: string; aliases?: unknown[] }[]; providers: Record<string, unknown>[] };
 const source = (): Source => JSON.parse(readFileSync(SOURCE_FILE, 'utf8')) as Source;
 const fixture = (name: string): Buffer => readFileSync(path.join(FIXTURES, name));
 const json = (name: string): unknown => JSON.parse(fixture(name).toString('utf8'));
@@ -85,6 +85,24 @@ describe('catalog publishing', () => {
     const model = source();
     model.models.push({ id: 'nameless' } as never);
     expect(() => publishedBody(model, DATE)).toThrow(/models/);
+  });
+
+  it('publishes aliases, and refuses one the app would ignore', () => {
+    const key = keyPair();
+    const file = sealEnvelope(publishedBody(source(), DATE), key.pem);
+    expect(opened(file, [key.publicPem]).models).toEqual(source().models);
+    const shared = source();
+    shared.models[1]!.aliases = [...shared.models[1]!.aliases!, shared.models[0]!.aliases![0]];
+    expect(() => publishedBody(shared, DATE)).toThrow(/models\.qwen\.aliases/);
+  });
+
+  it('gives no alias to the September DeepSeek build, whose weights the confidential offers don’t serve', () => {
+    const aliases = source().models.flatMap((model) => model.aliases ?? []);
+    expect(aliases).toContain('deepseek/deepseek-v4.1-flash-1017');
+    expect(aliases).not.toContain('deepseek/deepseek-v4.1-flash');
+    expect(aliases).not.toContain('deepseek-ai/DeepSeek-V4.1-Flash');
+    // Variants and moving names would add a second pill for one account, or change weights later.
+    for (const alias of aliases) expect(alias).not.toMatch(/:(free|batch|tee|latest)$|latest$|abliterated|uncensored/i);
   });
 
   const parsed = (): ConfidentialCatalog => {

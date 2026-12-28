@@ -10,8 +10,8 @@ import {
   approvalWhy,
 } from './approvalCopy';
 import { calendarAlwaysDescription, calendarApprovalCopy, calendarSlugFromServer } from './calendarApprovalCopy';
-import { InterruptCard, InterruptConfirm } from '../../components/ui/interrupt-card';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui/menu';
+import { InterruptCard, InterruptConfirm } from '@boundaryapp/ui/interrupt-card';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@boundaryapp/ui/menu';
 
 interface ApprovalInterruptProps {
   approval: HermesChatApprovalEvent;

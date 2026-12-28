@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useAgentActivity } from './agentActivity';
 import { useBuiltinAgentName } from '../useBuiltinAgentName';
 import { ariaShortcut, formatShortcut } from '../../../shared/appCommands';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui/menu';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@boundaryapp/ui/menu';
 import { rendererExperiments } from '../../experiments';
 import { Bubble } from '../chat/ConversationMark';
 import { usePanelChat } from '../agentPanel/agentPanelChat';

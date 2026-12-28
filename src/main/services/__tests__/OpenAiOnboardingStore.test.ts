@@ -8,7 +8,6 @@ import {
   clearOpenAiConfig,
   getLlmConnection,
   getOpenAiOnboardingStatus,
-  getSlotApiKey,
   getSlotConnectionMaterial,
   getStoredLlmConnectionMaterial,
   saveLlmConnection,
@@ -81,7 +80,7 @@ describe('OpenAiOnboardingStore', () => {
     expect(result.status?.appDefault).toBe('infrastructure');
     expect(result.status?.slots.infrastructure?.endpointUrl).toBe('https://example.test/v1');
     expect(result.status?.slots.infrastructure?.modelId).toBe('openai/gpt-4o');
-    expect(await getSlotApiKey(getAppDefaultSlot())).toBe('sk-test-key');
+    expect((await getStoredLlmConnectionMaterial())?.apiKey).toBe('sk-test-key');
     expect((await getLlmConnection())?.modelId).toBe('openai/gpt-4o');
   });
 
@@ -177,7 +176,7 @@ describe('OpenAiOnboardingStore', () => {
 
     expect(result.status?.slots.openrouter?.modelId).toBe('openai/gpt-4o');
     expect(result.status?.configured).toBe(true);
-    expect(await getSlotApiKey('openrouter')).toBe('sk-or-second');
+    expect((await getSlotConnectionMaterial('openrouter'))?.apiKey).toBe('sk-or-second');
   });
 
   it('classifies IPv6 loopback endpoints as local', () => {
@@ -220,7 +219,7 @@ describe('OpenAiOnboardingStore', () => {
     expect(blank.success).toBe(false);
     expect(blank.error).toBe('Enter an API key.');
     expect(blank.status?.slots.infrastructure?.modelId).toBe('m');
-    expect(await getSlotApiKey('infrastructure')).toBe('sk-first');
+    expect((await getSlotConnectionMaterial('infrastructure'))?.apiKey).toBe('sk-first');
   });
 
   it('returns stored material only for the endpoint it was saved with', async () => {
@@ -258,7 +257,7 @@ describe('OpenAiOnboardingStore', () => {
 
     expect(result.success).toBe(true);
     expect(result.status?.slots.local?.configured).toBe(true);
-    expect(await getSlotApiKey('local')).toBe('local');
+    expect((await getSlotConnectionMaterial('local'))?.apiKey).toBe('local');
   });
 
   it('disconnects the default and falls back to the other configured visible slot', async () => {
@@ -291,7 +290,7 @@ describe('OpenAiOnboardingStore', () => {
 
     expect(result.success).toBe(true);
     expect(result.status?.slots.local?.modelId).toBe('llama3:latest');
-    expect(await getSlotApiKey(getAppDefaultSlot())).toBe('ollama');
+    expect((await getStoredLlmConnectionMaterial())?.apiKey).toBe('ollama');
   });
 
   it('migrates a v1 local document into the local slot as appDefault', async () => {
@@ -343,6 +342,30 @@ describe('OpenAiOnboardingStore', () => {
     expect((await getLlmConnection())?.modelId).toBe('model-abc');
   });
 
+  it('ignores a provider setup an older build left pending', async () => {
+    onboardingStore.set('pendingProviderSetup', {
+      providerId: 'baseten',
+      providerName: 'Baseten',
+      instanceId: 'instance-1',
+      taskId: 'task-1',
+      startedAt: '2026-10-01T00:00:00.000Z',
+    });
+
+    const before = await getOpenAiOnboardingStatus();
+    expect(before.configured).toBe(false);
+    expect(before).not.toHaveProperty('pending');
+
+    const saved = await saveLocalLlmEndpoint({
+      runtime: 'ollama',
+      endpointUrl: 'http://127.0.0.1:11434/v1',
+      modelId: 'qwen3:14b',
+    });
+    expect(saved.success).toBe(true);
+    expect(saved.status?.configured).toBe(true);
+    expect(saved.status?.appDefault).toBe('local');
+    onboardingStore.delete('pendingProviderSetup');
+  });
+
   it('leaves no v1 root keys behind after migrating, even once defaults are written back', async () => {
     const encryptedApiKey = (await safeStorage.encryptStringAsync('ollama')).toString('base64');
     writeV1DocumentForTesting({
@@ -377,7 +400,7 @@ describe('OpenAiOnboardingStore', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toContain('OS encryption is not available');
-    expect(await getSlotApiKey(getAppDefaultSlot())).toBeNull();
+    expect(slotHasStoredKey('infrastructure')).toBe(false);
   });
 });
 
@@ -453,7 +476,7 @@ describe('catalog provider slots (ADR 0074)', () => {
     vi.spyOn(safeStorage, 'encryptStringAsync').mockImplementation(async (value: string) =>
       Buffer.from(`rotated:${value}`, 'utf-8')
     );
-    await getSlotApiKey(HF);
+    await getSlotConnectionMaterial(HF);
     const after = rawStore().get('slots')[HF].encryptedApiKey;
     expect(after).not.toBe(before);
     expect(Buffer.from(after, 'base64').toString('utf-8')).toBe('rotated:hf-secret-token');
@@ -652,10 +675,9 @@ describe('v1 migration on every read path', () => {
   const readers: Array<[string, () => unknown, (value: unknown) => void]> = [
     ['getOpenAiOnboardingStatus', () => getOpenAiOnboardingStatus(), (status) =>
       expect(status).toMatchObject({ appDefault: 'local', slots: { local: { modelId: v1.modelId } } })],
-    ['getSlotApiKey', () => getSlotApiKey('local'), (key) => expect(key).toBe('ollama')],
     ['storedApiKeys', () => storedApiKeys(), (keys) => expect(keys).toEqual(['ollama'])],
     ['getSlotConnectionMaterial', () => getSlotConnectionMaterial('local'), (material) =>
-      expect(material).toMatchObject({ endpointUrl: v1.endpointUrl, modelId: v1.modelId })],
+      expect(material).toMatchObject({ endpointUrl: v1.endpointUrl, apiKey: 'ollama', modelId: v1.modelId })],
     ['storedMaterialFor', () => storedMaterialFor({ endpointUrl: v1.endpointUrl }), (material) =>
       expect(material).toMatchObject({ apiKey: 'ollama' })],
     ['getStoredLlmConnectionMaterial', () => getStoredLlmConnectionMaterial(), (material) =>

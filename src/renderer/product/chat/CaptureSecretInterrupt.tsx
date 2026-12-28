@@ -3,7 +3,7 @@ import type {
   HermesChatCredentialRequestEvent,
   HermesChatCredentialRespondPayload,
 } from '../../../shared/types/hermesChat';
-import { InterruptCard } from '../../components/ui/interrupt-card';
+import { InterruptCard } from '@boundaryapp/ui/interrupt-card';
 import { credentialKicker, credentialNote, credentialWhy } from './credentialCopy';
 import { CredentialNote } from './CredentialInterrupt';
 

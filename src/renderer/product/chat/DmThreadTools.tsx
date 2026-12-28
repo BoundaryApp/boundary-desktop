@@ -8,12 +8,12 @@ import React, {
   useState,
 } from 'react';
 import { useAuiState } from '@assistant-ui/store';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui/menu';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@boundaryapp/ui/menu';
 import { formatShortDate } from '../../../shared/messageTime';
 import { dmDays, matchOffsets, stepMatch } from './dmThreadIndex';
 import { formatTokenCount } from '../../../shared/utils/format';
-import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
+import { Button } from '@boundaryapp/ui/button';
+import { Input } from '@boundaryapp/ui/input';
 import { formatModKey } from '../../../shared/appCommands';
 import { isMacPlatform } from '../useAppShortcuts';
 

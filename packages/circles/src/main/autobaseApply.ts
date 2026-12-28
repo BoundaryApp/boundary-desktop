@@ -29,6 +29,21 @@ export interface ApplyView {
   list(prefix: string): Promise<unknown[]>;
 }
 
+/** The signature check apply is given, since this file has no native modules. */
+export interface ProofVerifier {
+  /** ed25519 verify over raw bytes. */
+  verify(message: Buffer, signature: Buffer, publicKey: Buffer): boolean;
+}
+
+/** Whether `identity` signed `proof`. A `verify` that throws, as on bytes of the wrong length, counts as no. */
+export function verifyProof(proof: Buffer, signature: string, identity: string, deps: ProofVerifier): boolean {
+  try {
+    return deps.verify(proof, Buffer.from(signature, 'hex'), Buffer.from(identity, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
 /** Applies each node in order, skipping ack nodes, and reports why any operation was skipped. */
 export async function applyEach(
   nodes: ApplyNode[],

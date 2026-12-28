@@ -52,11 +52,12 @@ const PAGES = [
   'view=tabs',
   'view=project',
   'view=project-empty',
+  'view=all-chats',
 ];
 /** Window widths: the default, and a narrow window where wide content must scroll. The
  *  inspector only shows from 1280px, so its views run at the default alone. */
 const WIDTHS = [1400, 900];
-const INSPECTOR_VIEWS = ['view=circle-tab', 'view=circle-person', 'view=project', 'view=project-empty'];
+const INSPECTOR_VIEWS = ['view=circle-tab', 'view=circle-person', 'view=project', 'view=project-empty', 'view=all-chats'];
 const widths = (query) => (INSPECTOR_VIEWS.includes(query) ? [1400] : WIDTHS);
 
 /** Runs in the page; returns one line per problem. */
@@ -226,10 +227,10 @@ await runHarness({ root, name: 'sheet-layout' }, async ({ url, theme, outDir, ne
     const state = `${query.replace(/view=|state=/g, '').replace('&', '-')}-${width}`;
     const page = await newPage({ viewport: { width, height: 1800 } }, `${state} ${theme}`);
     await page.goto(`${url}?${query}&theme=${theme}`);
-    await page.waitForSelector('.wb-settings-section, .wb-sheet, .wb-insp-pane, .wb-pp');
+    await page.waitForSelector('.wb-settings-section, .wb-sheet, .wb-insp-pane, .wb-pp, .wb-recent-pane');
     const problems = await page.evaluate(measure);
     const shot = path.join(outDir, `${state}-${theme}.png`);
-    await page.locator('.wb-settings-sheet, .wb-sheet, .wb-right, .wb-left').first().screenshot({ path: shot });
+    await page.locator('.wb-settings-sheet, .wb-sheet, .wb-right, .wb-left, .wb-recent-pane').first().screenshot({ path: shot });
     await page.close();
     report(`${state} ${theme}`, problems);
   }

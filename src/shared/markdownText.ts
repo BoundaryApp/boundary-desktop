@@ -1,6 +1,7 @@
 /**
  * Plain-text and quote helpers for reply extras (message-actions spec, Phase 4).
  */
+import { createFenceTracker } from './utils/codeFence';
 
 /**
  * Reply markdown → plain text: keeps words, code and link targets, drops the syntax.
@@ -9,16 +10,11 @@
  */
 export function markdownToPlainText(markdown: string): string {
   const out: string[] = [];
-  let inFence = false;
+  const fence = createFenceTracker();
   for (const raw of markdown.replace(/\r\n?/g, '\n').split('\n')) {
-    if (/^\s*(```|~~~)/.test(raw)) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) {
-      out.push(raw);
-      continue;
-    }
+    const { kind } = fence(raw);
+    if (kind === 'code') out.push(raw);
+    if (kind !== 'text') continue;
     // Horizontal rules and table separator rows carry no words.
     if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(raw)) continue;
     if (raw.includes('|') && /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(raw)) continue;
@@ -77,15 +73,11 @@ const TAG_RE = /<\/?([A-Za-z][A-Za-z0-9-]*)[^<>]*>/g;
  * anything inside code are left as they are.
  */
 export function escapeUnknownTags(markdown: string): string {
-  let inFence = false;
+  const fence = createFenceTracker();
   return markdown
     .split('\n')
     .map((line) => {
-      if (/^\s*(```|~~~)/.test(line)) {
-        inFence = !inFence;
-        return line;
-      }
-      if (inFence) return line;
+      if (fence(line).kind !== 'text') return line;
       return line
         .split(/(`+[^`]*`+)/)
         .map((part, i) =>

@@ -18,7 +18,7 @@ import {
   directTextBytes,
 } from '@boundary/circles/shared';
 import { Avatar } from '../CircleControls';
-import { useOwnerDocument } from '../../../components/ui/ownerDocument';
+import { useOwnerDocument } from '@boundaryapp/ui/ownerDocument';
 import type { DirectChatView } from '../useDirectChat';
 import { directSlot, takeMessageFocus, useMessageFocusVersion } from '../circlesNavigation';
 import { CopyAction, DayDivider, EditIcon } from '../../chat/MessageActions';
@@ -42,11 +42,11 @@ import {
   timeLabel,
 } from './threadParts';
 import { CIRCLE_LINK_SAFETY } from './LinkConfirmSheet';
-import { Button } from '../../../components/ui/button';
-import { useSheetAction } from '../../../components/ui/use-sheet-action';
+import { Button } from '@boundaryapp/ui/button';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { presenceWord } from './onlineDot';
 import { ReplyQuote, ReplyStrip } from './ReplyQuote';
-import { Textarea } from '../../../components/ui/textarea';
+import { Textarea } from '@boundaryapp/ui/textarea';
 import './circleChat.css';
 import './direct.css';
 import { THIS_HOST, THIS_HOST_TITLE } from '../../thisHost';

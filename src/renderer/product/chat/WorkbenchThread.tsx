@@ -1,7 +1,7 @@
 import React, { Profiler, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AgentScopeNote } from './AgentScopeNote';
 import { identitySameChat, type SameChat } from './chatIdentity';
-import { abbreviateHome } from '../../../shared/utils/format';
+import { abbreviateHome, pathBasename } from '../../../shared/utils/format';
 import { ComposerPrimitive, ThreadPrimitive } from '@assistant-ui/react';
 import { useAui, useAuiState } from '@assistant-ui/store';
 import type { HermesConversationKind } from '../../../shared/types/hermesChat';
@@ -14,7 +14,7 @@ import type {
 import { isCronSessionSource } from '../../../shared/types/hermesSessionSource';
 import { useSetupOffer } from './setupOffers';
 import { ProjectPicker } from './ProjectPicker';
-import { useOwnerDocument, useOwnerWindow } from '../../components/ui/ownerDocument';
+import { useOwnerDocument, useOwnerWindow } from '@boundaryapp/ui/ownerDocument';
 import { InferenceChip } from './InferenceChip';
 import { HostAccessChip } from './HostAccessChip';
 import { projectInferenceKey } from './projectInferenceKey';
@@ -47,7 +47,7 @@ import { ContextMeter } from './ContextMeter';
 import { ThreadEmpty, ThreadStarters } from './ThreadEmpty';
 import { RunButton } from './RunButton';
 import { BUSY_SEND_CHOICES, BusySendMenu } from './BusySendMenu';
-import { useListNavigation } from '../../components/ui/use-list-navigation';
+import { useListNavigation } from '@boundaryapp/ui/use-list-navigation';
 import { QueueChips } from './QueueChips';
 import { useRunQueueControl } from './useRunQueueControl';
 import { projectMarkText } from './projectMove';
@@ -109,11 +109,12 @@ import { useChatInference } from './useChatInference';
 import { NO_LOCAL_MODEL_TEXT, PoolStopPrompt } from './PoolStopPrompt';
 import { composerBlockFor, composerGate } from './composerGate';
 import { composerSharedHint, sharedFoldersIn, useSharedFoldersOnMac } from './sharedFolderProject';
-import { Button } from '../../components/ui/button';
-import { Switch } from '../../components/ui/switch';
-import { Tabs, TabsContent } from '../../components/ui/tabs';
+import { Button } from '@boundaryapp/ui/button';
+import { Switch } from '@boundaryapp/ui/switch';
+import { Tabs, TabsContent } from '@boundaryapp/ui/tabs';
 import type { PatchProjectInference } from './useProjects';
 import { chatFilesKeyOf, type ChatFiles } from './chatFiles';
+import { BRANCHED } from './chatLabels';
 import { agentInProject, type ProjectAgentMembership } from '../../../shared/projectAgents';
 import { formatModKey } from '../../../shared/appCommands';
 import { isMacPlatform } from '../useAppShortcuts';
@@ -510,7 +511,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
                 .saveReply({ projectId: activeProject.id, content: markdown })
                 .then((result) => {
                   if (result.success && result.path) {
-                    setNotice(`Saved ${result.path.split(/[\\/]/).pop()}`);
+                    setNotice(`Saved ${pathBasename(result.path)}`);
                   } else if (!result.canceled) {
                     setNotice(result.error ?? 'Could not save the reply.');
                   }
@@ -1116,7 +1117,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
 
       {showBranchToast && branchedFrom ? (
         <div className="wb-toast" role="status">
-          Branched into a new chat
+          {BRANCHED}
           <button type="button" onClick={branchedFrom.onOpenParent}>
             Go back
           </button>

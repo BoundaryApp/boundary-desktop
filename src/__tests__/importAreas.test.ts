@@ -23,7 +23,9 @@ describe('areaOf', () => {
     expect(areaOf('src/main/ipc.ts')).toBe('main:core');
     expect(areaOf('src/renderer/product/chat/Thread.tsx')).toBe('ui:chat');
     expect(areaOf('src/renderer/product/ProductApp.tsx')).toBe('ui:shell');
-    expect(areaOf('src/renderer/components/ui/button.tsx')).toBe('ui:components');
+    expect(areaOf('packages/ui/src/button.tsx')).toBe('ui:components');
+    expect(areaOf('packages/ui/src/lib/error-text.ts')).toBe('ui:components');
+    expect(areaOf('packages/ui/package.json')).toBeNull();
     expect(areaOf('src/renderer/onboarding/Step.tsx')).toBe('renderer:core');
     expect(areaOf('src/index.css')).toBe('renderer:core');
     expect(areaOf('src/preloadIpc.ts')).toBe('preload');
@@ -69,6 +71,13 @@ describe('importGraph', () => {
       { from: 'src/main/services/demo/net.ts', to: 'src/main/log.ts' },
     ]);
     expect(unresolved).toEqual([{ from: 'src/renderer/product/chat/A.tsx', specifier: './nowhere' }]);
+  });
+
+  it('resolves a .js specifier to the TypeScript file it is built from', () => {
+    const files: Record<string, string> = { 'packages/ui/src/a.tsx': "import { b } from './b.js';", 'packages/ui/src/b.ts': '' };
+    const { imports, unresolved } = importGraph(Object.keys(files), (path) => files[path], (path) => path in files);
+    expect(unresolved).toEqual([]);
+    expect(imports.get('packages/ui/src/a.tsx')).toEqual(['packages/ui/src/b.ts']);
   });
 
   it('finds where a process entry leaves its area, following imports inside it', () => {
@@ -249,7 +258,7 @@ describe('host files', () => {
 describe('entry-only areas', () => {
   const imp = (to: string, from = 'src/features/a/renderer/x.ts') => ({ from, to });
   const shared = imp('src/shared/x.ts');
-  const component = imp('src/renderer/components/ui/button.tsx');
+  const component = imp('packages/ui/src/button.tsx');
   const entry = imp('src/features/b/shared/index.ts');
   const inner = imp('src/features/b/shared/inner.ts');
   const exception = imp('src/main/services/inference/one.ts', 'src/features/a/main/y.ts');

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { Callout } from '../../components/ui/alert';
-import { Button } from '../../components/ui/button';
-import { Textarea } from '../../components/ui/textarea';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Textarea } from '@boundaryapp/ui/textarea';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 
 interface SoulFile {
   hash: string;

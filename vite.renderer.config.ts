@@ -2,12 +2,14 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { resolve } from 'path';
+import { oneUiCopy } from './build/oneUiCopy';
 
 // https://vitejs.dev/config
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    oneUiCopy(),
     {
       name: 'boundary-app-name',
       transformIndexHtml: (html) =>
@@ -22,6 +24,8 @@ export default defineConfig({
     global: 'globalThis'
   },
   resolve: {
+    // A copy another package brings gives way to the app's.
+    dedupe: ['@boundaryapp/ui'],
     alias: {
       // The release notes a build bundles, or an empty folder (ADR 0059).
       '@release-notes': resolve(process.env.BOUNDARY_RELEASE_NOTES_DIR || 'src/release-notes-empty'),

@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Release } from '../../../shared/types/releaseNotes';
-import { Sheet } from '../../components/ui/sheet';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { ReleaseShot } from './ReleaseShot';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 
 const TITLE_ID = 'whats-new-title';
 

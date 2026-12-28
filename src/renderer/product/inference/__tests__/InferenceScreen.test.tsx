@@ -698,6 +698,58 @@ describe('Inference: Also available (inference stack spec decision 8)', () => {
   });
 });
 
+describe('Inference: a model’s aliases (ADR 0083 decision 4)', () => {
+  beforeEach(() => resetIpcStoresForTests());
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  /** The catalog says Maya's qwen3-32b and OpenRouter's anthropic/claude are its `qwen`. */
+  const aliasedState = () => {
+    const state = poolState();
+    if (!state.enabled) throw new Error('The pool fixture is off.');
+    return { ...state, models: state.models.map((m) => (m.id === 'qwen' ? { ...m, aliases: ['qwen3-32b', 'anthropic/claude'] } : m)) };
+  };
+
+  it('switches a cloud row to the confidential route in the same place', async () => {
+    setUpPools([{ slot: 'openrouter' }, maya]);
+    stubElectronAPI({ confidential: poolBridge(aliasedState()) });
+    render(<InferenceScreen />);
+    await waitFor(() => expect(rungs()).toHaveLength(3));
+    const also = await alsoAvailableFor(rungs()[1]!);
+    fireEvent.click(await also.findByRole('button', { name: /^Switch to Confidential/ }));
+    await waitFor(() => expect(api.onboarding.setAppFallbacks).toHaveBeenCalledWith({ fallbacks: [pool, maya] }));
+  });
+
+  it('opens a member’s aliased model from Show in Models', async () => {
+    setUpPools([{ slot: 'openrouter' }]);
+    stubElectronAPI({ confidential: poolBridge(aliasedState()) });
+    render(<InferenceScreen />);
+    await openSharing();
+    const person = await screen.findByRole('region', { name: 'Maya' });
+    fireEvent.click(within(person).getByRole('button', { name: 'Show in Models' }));
+    const side = within(await screen.findByRole('complementary', { name: 'Model details' }));
+    expect(side.getByRole('heading', { name: 'Qwen 3.8 27B' })).toBeTruthy();
+    expect(side.getByText('Maya')).toBeTruthy();
+  });
+
+  it('keeps the open model and the picked route when the catalog arrives after the click', async () => {
+    setUpPools([]);
+    let arrive: (state: ReturnType<typeof aliasedState>) => void = () => undefined;
+    const bridge = poolBridge(aliasedState());
+    bridge.getState.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+    stubElectronAPI({ confidential: bridge });
+    render(<InferenceScreen />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Models' }));
+    fireEvent.click(await screen.findByRole('button', { name: /anthropic\/claude/ }));
+    const details = () => within(screen.getByRole('complementary', { name: 'Model details' }));
+    expect(details().getByRole('heading', { name: 'anthropic/claude' })).toBeTruthy();
+    await act(async () => arrive(aliasedState()));
+    expect(await details().findByRole('heading', { name: 'Qwen 3.8 27B' })).toBeTruthy();
+    expect(details().getByRole('radio', { name: /OpenRouter/ })).toHaveProperty('checked', true);
+  });
+});
+
 describe('Inference with a private project’s floor', () => {
   beforeEach(() => resetIpcStoresForTests());
   afterEach(() => {

@@ -27,6 +27,7 @@ import type {
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { writeFileAtomic } from '../../fsAtomic';
 import { realPathOrNull, removeTree, type KeptOriginal, type RestoreArea } from './restoreArea';
+import { createSerialQueue } from '../../../shared/utils/serialQueue';
 
 const CHANGES_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 /** Files over this size are compared by size and mtime, not read back for a hash. */
@@ -64,9 +65,9 @@ export interface HostChangesDeps {
   log?: (message: string, data?: Record<string, unknown>) => void;
   /**
    * Whether Undo must not write to `p` (a real path): the deny lists and start-up items, as the
-   * predictor classifies them. `tree`: the write covers everything under `p`.
+   * predictor classifies them. `tree`: the write covers everything under `p`. `keptAt`: the level
+   * in effect when the change's originals were kept.
    */
-  /** `keptAt` is the level in effect when the change's originals were kept. */
   protectedPath?: (p: string, tree: boolean, keptAt?: KeptAtLevel) => boolean;
   /** The level in effect now, recorded on each entry as it begins. */
   levelNow?: () => KeptAtLevel;
@@ -141,7 +142,8 @@ export class HostChanges {
   private stored: StoredEntry[] | null = null;
   /** Pending entries found on disk at load: their call died with the last run. */
   private readonly orphaned = new Set<string>();
-  private chain: Promise<unknown> = Promise.resolve();
+  /** Runs each mutation after every earlier one has finished. */
+  private readonly serial = createSerialQueue();
   private readonly notes = new Map<string, RestoredNote>();
   private readonly now: () => number;
   private readonly hashLimit: number;
@@ -198,13 +200,6 @@ export class HostChanges {
       // The log line below still says it happened.
     }
     this.deps.log?.('change ledger file was invalid', { why, keptAs: path.basename(aside) });
-  }
-
-  /** Runs `fn` after every earlier mutation has finished. */
-  private serial<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.chain.then(fn, fn);
-    this.chain = next.catch((): void => undefined);
-    return next;
   }
 
   private async persist(): Promise<void> {

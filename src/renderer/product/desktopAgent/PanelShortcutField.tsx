@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { isMacPlatform } from '../useAppShortcuts';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { noteDesktopAgentShortcut } from './useDesktopAgentSwitch';
 
 const MODIFIER_KEYS = new Set(['Meta', 'Control', 'Alt', 'Shift', 'OS', 'AltGraph', 'CapsLock', 'Fn']);

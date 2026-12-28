@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Callout } from '../../components/ui/alert';
-import { Input } from '../../components/ui/input';
-import { Field } from '../../components/ui/field';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Input } from '@boundaryapp/ui/input';
+import { Field } from '@boundaryapp/ui/field';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { slugFromName } from '../../../shared/actualSlug';
 import { ADDON_SLUG } from '../../../shared/utils/slug';
 import {
@@ -17,10 +17,10 @@ import { APP_NAME } from '../../../shared/buildIdentity';
 import { AccessRadios, ChangeWayLink, STILL_SHEET } from './addonFormParts';
 import { connectErrorText, refreshActual } from './useActual';
 import { startActualRemoteInstall } from './useAddons';
-import { ChoiceGroup } from '../../components/ui/choice-group';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Radio } from '../../components/ui/radio';
-import { ACTUAL_ACCESS_HELP, ADDON_SLUG_RULE } from './addonCopy';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Radio } from '@boundaryapp/ui/radio';
+import { ACTUAL_ACCESS_HELP, ADDON_SLUG_RULE, entryName } from './addonCopy';
 import { THIS_HOST } from '../thisHost';
 
 // Connect a budget (spec decision 20). The sheet asks for a server address and its password,
@@ -239,7 +239,7 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
       onClose={onClose}
       busy={busy !== null}
       titleId="actual-connect-title"
-      title={preset.signInAgain ? `Sign in again to budget-${preset.slug}` : local ? `Connect a budget on ${THIS_HOST}` : 'Connect a budget'}
+      title={preset.signInAgain ? `Sign in again to ${entryName('actual', preset.slug)}` : local ? `Connect a budget on ${THIS_HOST}` : 'Connect a budget'}
       {...(onChangeWay
         ? { ...STILL_SHEET, kicker: <ChangeWayLink disabled={busy !== null} onClick={onChangeWay} /> }
         : { className: 'wb-sheet-wide' })}
@@ -379,7 +379,7 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
                 <span className="text-danger">{ADDON_SLUG_RULE}</span>
               ) : exists ? (
                 <span className="text-danger">
-                  {`budget-${slug} is already connected. `}
+                  {`${entryName('actual', slug)} is already connected. `}
                   {replace ? (
                     'Connecting removes the old connection first.'
                   ) : (
@@ -389,7 +389,7 @@ const ConnectForm: React.FC<FormProps> = ({ preset, existing, addonOn, onClose, 
                   )}
                 </span>
               ) : (
-                `Agents see this budget as budget-${slug || '…'}.`
+                `Agents see this budget as ${entryName('actual', slug || '…')}.`
               )
             }
           >

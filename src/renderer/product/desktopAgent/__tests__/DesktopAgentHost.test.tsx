@@ -4,7 +4,7 @@ import { Window as HappyWindow } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DESKTOP_BUTTON_WINDOW, DESKTOP_PANEL_WINDOW } from '../../../../shared/types/desktopAgent';
 import { installElectronAPI } from '../../../__tests__/electronApiFake';
-import { useOwnerDocument } from '../../../components/ui/ownerDocument';
+import { useOwnerDocument } from '@boundaryapp/ui/ownerDocument';
 import { DesktopAgentHost } from '../DesktopAgentHost';
 import { adoptStyles } from '../childDocument';
 import { dispatchAppCommand, isMacPlatform } from '../../useAppShortcuts';

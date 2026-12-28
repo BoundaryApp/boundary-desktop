@@ -275,6 +275,29 @@ describe('recoverInterruptedProjectSwap', () => {
     expect(read(paths.projectRoot, 'data/hermes/state.db')).toBe('chats');
   });
 
+  it('has nothing to recover when the app is killed while writing the journal', async () => {
+    const before = snapshot(paths.projectRoot);
+    const write = fs.promises.writeFile.bind(fs.promises);
+    vi.spyOn(fs.promises, 'writeFile').mockImplementationOnce(async (file, data) => {
+      await write(file, String(data).slice(0, 20));
+      throw new Error('killed');
+    });
+    // A killed app cleans nothing up either. The first call, before the journal, clears project.previous.
+    vi.spyOn(fs.promises, 'rm').mockRejectedValue(new Error('killed')).mockResolvedValueOnce(undefined);
+    await expect(swapProjectTreePreservingData(paths)).rejects.toThrow('killed');
+    vi.restoreAllMocks();
+
+    expect(await recoverInterruptedProjectSwap(paths.journalPath)).toBe(false);
+    expect(snapshot(paths.projectRoot)).toEqual(before);
+
+    // The partial file stays beside the trees, out of the way of the next upgrade.
+    const leftover = fs.readdirSync(home).filter((name) => name.endsWith('.tmp'));
+    expect(leftover).toHaveLength(1);
+    await swapProjectTreePreservingData(paths);
+    expect(read(paths.projectRoot, 'docker-compose.yml')).toBe('new compose');
+    expect(Object.keys(snapshot(paths.projectRoot)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
   it('refuses to guess with an unreadable journal', async () => {
     fs.writeFileSync(paths.journalPath, '{not json');
     await expect(recoverInterruptedProjectSwap(paths.journalPath)).rejects.toThrow(

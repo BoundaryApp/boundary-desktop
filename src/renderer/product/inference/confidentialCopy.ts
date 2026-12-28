@@ -203,19 +203,19 @@ const movedReasons: Record<Exclude<PoolMoveReason, 'new-session'>, string> = {
 };
 
 /**
- * A provider's Settings row and details when its last check found it below its catalog level.
+ * A provider's row and details in Inference when its last check found it below its catalog level.
  * `unreviewed-release` is the only reason a check gives.
  */
 function levelCap(_reason: LevelCapReason, catalogLevel: TrustLevel): string {
   return `Running an update ${APP_NAME} hasn’t reviewed yet. Hardware checked; the code inside isn’t. Back to level ${catalogLevel} once ${APP_NAME} reviews it.`;
 }
 
-/** A provider's Settings callout when its tool test failed (ADR 0047 §6). */
+/** A provider's callout in Inference when its tool test failed (ADR 0047 §6). */
 function toolsFailed(name: string): string {
   return `${name} failed its tool test, so pools skip it for agent chats. Every ${APP_NAME} chat uses tools, so it serves none of them until a test passes.`;
 }
 
-/** An added provider the provider list no longer has, on its Settings row and in its details. */
+/** An added provider the provider list no longer has, on its row and in its details. */
 const withdrawn = {
   label: 'Withdrawn',
   text: `No longer in ${APP_NAME}’s provider list, so no chat uses it.`,
@@ -274,11 +274,20 @@ export const CONFIDENTIAL_COPY = {
     levelCap: (_reason: LevelCapReason, name: string, level: TrustLevel): string =>
       `${name} is running an update ${APP_NAME} hasn’t reviewed, so it’s level ${level} for now.`,
   },
+  /** The pool's level floor, in a model's panel. */
+  lowestLevel: 'Lowest level',
+  /** An added provider that can serve, on its card. */
+  ready: 'Ready',
+  /** Try the stack, on a rung a private project's turn doesn't reach. */
+  privateStopsHere: 'A private project stops before this',
   /** Who answered a chat: the chip and the line under each reply (spec decision 9). */
   servedBy: (model: string, provider: string): string => `${model} · ${provider}`,
   /** The marker above the first reply after a chat moved provider; null when it didn't move. */
   tookOver: (provider: string, moved: PoolMoveReason | null): string | null =>
     moved && moved !== 'new-session' ? `${provider} took over: ${movedReasons[moved]}` : null,
+  /** The pool panel's note while Prefer one provider is on. */
+  preferOne: (provider: string, thresholdPercent: number): string =>
+    `Prefer one provider is on. Chats stay on ${provider} unless it fails or another is more than ${thresholdPercent}% cheaper.`,
   turnNote:
     'A turn is an estimate: 75,000 tokens in, 60% of them cached, and 2,500 out. A chat stays on its provider, so its cache isn’t lost; new chats go to whoever is first then.',
   spend: {
@@ -290,6 +299,10 @@ export const CONFIDENTIAL_COPY = {
         : `${n} turns reported no token counts and aren’t in the estimate.`,
     removed: 'Removed',
     empty: 'No turns in the last 30 days.',
+    loading: 'Loading…',
+    failed: `${APP_NAME} couldn’t read the spend. Close this and open it again.`,
+    /** Main keeps no spend log, so there is nothing to count. */
+    noRecord: 'There’s no record of spend to show.',
   },
   /** The How pools work sheet (prototype help page; ADR 0047 decision 10). */
   help: {

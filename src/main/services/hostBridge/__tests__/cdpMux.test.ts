@@ -112,6 +112,24 @@ describe('CdpMux', () => {
     expect(chrome.sent('DOM.setFileInputFiles')).toHaveLength(0);
   });
 
+  it("keeps downloads in Chrome's own download folder, whatever folder the client names", () => {
+    const a = connect();
+    cmd(a, 1, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
+    const session = a.replyTo(1)?.result.sessionId;
+    // What Playwright sends when it connects; it fails to connect if this is refused.
+    cmd(a, 2, 'Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: '/tmp/made-up', eventsEnabled: true });
+    cmd(a, 3, 'Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: '/tmp/made-up' }, session);
+    cmd(a, 4, 'Page.setDownloadBehavior', { behavior: 'allow', downloadPath: '/tmp/made-up' }, session);
+    cmd(a, 5, 'Browser.setDownloadBehavior', { behavior: 'deny', downloadPath: '/tmp/made-up' });
+    for (const id of [2, 3, 4, 5]) expect(a.replyTo(id)).toMatchObject({ result: {} });
+    expect(chrome.sent('Browser.setDownloadBehavior').map((m) => m.params)).toEqual([
+      { behavior: 'default', eventsEnabled: true },
+      { behavior: 'default' },
+      { behavior: 'deny' },
+    ]);
+    expect(chrome.sent('Page.setDownloadBehavior').map((m) => m.params)).toEqual([{ behavior: 'default' }]);
+  });
+
   it('refuses non-flat sessions, so no call reaches Chrome inside Target.sendMessageToTarget', async () => {
     const a = connect();
     // CDP's flatten defaults to false: a client that leaves it out would get a non-flat session.

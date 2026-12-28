@@ -296,13 +296,13 @@ export function createPoolSender(deps: {
         if (entry.providerId === providerId) entry.providerId = null;
         moved = reason;
       };
+      /** Providers tried this send, and how many of them were below the floor. */
+      let tried = 0;
+      let below = 0;
       /**
        * The provider runs below the request's floor now. That isn't a failure: the service records
        * the level, so ranking leaves the provider out of pools at this floor and keeps it in lower ones.
        */
-      /** Providers tried this send, and how many of them were below the floor. */
-      let tried = 0;
-      let below = 0;
       const belowLevel = (providerId: string): void => {
         if (entry.providerId === providerId) entry.providerId = null;
         moved = 'below-level';
@@ -404,9 +404,13 @@ export function createPoolSender(deps: {
         if (!failureMovesOn(failure)) {
           // A request error: another provider wouldn't fare better.
           const status = failure.kind === 'server' ? failure.status : 400;
-          log(providerId, moved, `status-${status}`);
+          const refusedHere = failure.kind === 'server' && failure.refusedHere === true;
+          log(providerId, moved, refusedHere ? 'refused-here' : `status-${status}`);
           const overflow = failure.kind === 'server' && failure.contextOverflow === true;
-          return { ok: false, outcome: overflow ? { kind: 'status', status, contextOverflow: true } : { kind: 'status', status } };
+          return {
+            ok: false,
+            outcome: { kind: 'status', status, ...(overflow ? { contextOverflow: true } : {}), ...(refusedHere ? { refusedHere: true } : {}) },
+          };
         }
         moveOn(providerId, failure, failure.kind);
       }

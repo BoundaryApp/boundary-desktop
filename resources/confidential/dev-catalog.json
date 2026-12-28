@@ -4,15 +4,31 @@
   "models": [
     {
       "id": "qwen",
-      "name": "Qwen 3.8 27B"
+      "name": "Qwen 3.8 27B",
+      "aliases": [
+        "qwen/qwen3.8-27b",
+        "Qwen/Qwen3.8-27B",
+        "qwen-3-8-27b",
+        "qwen3.8:27b"
+      ]
     },
     {
       "id": "dsflash",
-      "name": "DeepSeek V4.1 Flash"
+      "name": "DeepSeek V4.1 Flash",
+      "aliases": [
+        "deepseek/deepseek-v4.1-flash-1017",
+        "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+        "deepseek-v4-1-flash-1017"
+      ]
     },
     {
       "id": "glmflash",
-      "name": "GLM 5.3 Flash"
+      "name": "GLM 5.3 Flash",
+      "aliases": [
+        "z-ai/glm-5.3-flash",
+        "zai-org/GLM-5.3-Flash",
+        "z-ai-glm-5-3-flash"
+      ]
     }
   ],
   "providers": [

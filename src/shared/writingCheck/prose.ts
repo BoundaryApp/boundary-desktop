@@ -6,6 +6,7 @@
  * inline code and URLs. Every character of a block's text maps back to its source offset, so
  * a flag can point at the exact characters the user wrote.
  */
+import { createFenceTracker } from '../utils/codeFence';
 
 type BlockKind = 'paragraph' | 'heading' | 'listItem';
 
@@ -44,7 +45,8 @@ interface Pending {
   rawEnd: number;
 }
 
-const FENCE = /^\s{0,3}(```|~~~)/;
+/** The most spaces a fence may start after here; a deeper one is read as text. */
+const FENCE_MAX_INDENT = 3;
 const HEADING = /^(\s{0,3}(#{1,6})\s+)(.*?)(\s+#+)?\s*$/;
 const LIST = /^(\s*(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?)/;
 const SKIPPED = [
@@ -158,19 +160,18 @@ function finish(pending: Pending, source: string): ProseBlock {
 export function extractProse(source: string): ProseDoc {
   const blocks: ProseBlock[] = [];
   let pending: Pending | null = null;
-  let inFence = false;
+  const fence = createFenceTracker(FENCE_MAX_INDENT);
   const flush = () => {
     if (pending && pending.pieces.length > 0) blocks.push(finish(pending, source));
     pending = null;
   };
 
   for (const line of splitLines(source)) {
-    if (FENCE.test(line.text)) {
+    const { kind } = fence(line.text);
+    if (kind !== 'text') {
       flush();
-      inFence = !inFence;
       continue;
     }
-    if (inFence) continue;
     if (line.text.trim() === '' || SKIPPED.some((pattern) => pattern.test(line.text))) {
       flush();
       continue;

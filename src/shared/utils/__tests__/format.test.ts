@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { abbreviateHome, formatBytes, formatTokenCount, joinNames } from '../format';
+import { abbreviateHome, formatBytes, formatTokenCount, joinNames, pathBasename } from '../format';
 
 const GiB = 1024 ** 3;
 
@@ -81,5 +81,26 @@ describe('abbreviateHome', () => {
     expect(abbreviateHome('/opt/stack')).toBe('/opt/stack');
     expect(abbreviateHome('/Users')).toBe('/Users');
     expect(abbreviateHome('/homework/x')).toBe('/homework/x');
+  });
+});
+
+describe('pathBasename', () => {
+  it.each([
+    ['a POSIX path', '/Users/maya/code/app', 'app'],
+    ['a Windows path', 'C:\\Users\\maya\\code\\app', 'app'],
+    ['a Windows path with forward slashes', 'C:/Users/maya\\app', 'app'],
+    ['a Windows share', '\\\\server\\share\\app', 'app'],
+    ['a trailing separator', '/Users/maya/app/', 'app'],
+    ['trailing Windows separators', 'C:\\code\\app\\\\', 'app'],
+    ['a bare name', 'app', 'app'],
+    ['a Windows drive root', 'C:\\', 'C:'],
+  ])('reads the last part of %s', (_name, path, expected) => {
+    expect(pathBasename(path)).toBe(expected);
+  });
+
+  it('gives back a path with no named part', () => {
+    expect(pathBasename('/')).toBe('/');
+    expect(pathBasename('\\')).toBe('\\');
+    expect(pathBasename('')).toBe('');
   });
 });

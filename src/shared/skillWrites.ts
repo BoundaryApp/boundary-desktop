@@ -146,9 +146,15 @@ export function skillDescription(skillMd: string): string | null {
   return value || null;
 }
 
-const WEB_TOOLS = new Set(['web_search', 'web_extract']);
+/** Hermes's own web tools, and the stack's SearXNG ones, which it offers in their place. */
+const WEB_TOOLS = new Set([
+  'web_search',
+  'web_extract',
+  'mcp__searxng__searxng_web_search',
+  'mcp__searxng__web_url_read',
+]);
 
-/** A tool whose output is text from the web: Hermes's web tools and its browser tools. */
+/** A tool whose output is text from the web: a search, a page read, or a browser tool. */
 export function readsWeb(toolName: string): boolean {
   return WEB_TOOLS.has(toolName) || toolName.startsWith('browser_');
 }

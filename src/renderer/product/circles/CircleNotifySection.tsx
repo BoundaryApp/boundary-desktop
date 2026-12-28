@@ -5,9 +5,9 @@ import {
   type CircleNotifyPrefs,
   type CircleSnapshot,
 } from '@boundary/circles/shared';
-import { Segmented } from '../../components/ui/segmented';
+import { Segmented } from '@boundaryapp/ui/segmented';
 import { announceNotifyPrefs, onNotifyPrefs } from './circleNotifyPrefsEvents';
-import { Switch } from '../../components/ui/switch';
+import { Switch } from '@boundaryapp/ui/switch';
 
 const api = () => window.electronAPI.circles;
 

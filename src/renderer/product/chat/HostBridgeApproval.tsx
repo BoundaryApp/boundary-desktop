@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { InterruptCard, InterruptConfirm } from '../../components/ui/interrupt-card';
+import { InterruptCard, InterruptConfirm } from '@boundaryapp/ui/interrupt-card';
 import type {
   HostBridgeApprovalChoice,
   HostBridgeApprovalEvent,
 } from '../../../shared/types/hostBridge';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { formatBytes } from '../../../shared/utils/format';
-import { Checkbox } from '../../components/ui/checkbox';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
 
 interface HostBridgeApprovalProps {
   approval: HostBridgeApprovalEvent;

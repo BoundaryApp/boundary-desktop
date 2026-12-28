@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOOLS_OFF_TURN_CONTEXT } from '../../../../../shared/toolsSwitch';
-import { answeredWithCalls, echoRecords, echoReply, globalEchoClock, recordEchoRequest, resetEchoForTests } from '../devEcho';
+import { answeredWithCalls, echoRecords, echoReply, globalEchoClock, recordEchoRequest, resetEchoForTests, ECHO_HERE, echoSkillFiles } from '../devEcho';
 
 const SESSION = '[Boundary writing voice]';
 const TURN = '[Boundary writing voice for this message]';
@@ -685,5 +685,99 @@ describe('tags whose calls wait on a person', () => {
 
   it.each(['open-page', 'save-file'])('makes no %s call without a prompt tag to name it', async (tag) => {
     expect(await callsFor(`[[rc:${tag}]]`, ['mcp__boundary__open_url', 'mcp__boundary__write_file'])).toEqual([]);
+  });
+});
+
+describe('tags for skill, patch and coding root checks', () => {
+  const RUN = '98a63108ef71197f';
+  const tool = (name: string) => ({ type: 'function', function: { name } });
+  type Message = { role: string; content: unknown };
+
+  /** The calls of the reply to one user message, with parsed arguments. */
+  async function callsFor(text: string, tools: string[], after: Message[] = []) {
+    const record = recordEchoRequest(body([{ role: 'user', content: text }, ...after], { tools: tools.map(tool) }), 0);
+    const json = (await echoReply(record, {}, new AbortController().signal, globalEchoClock).json()) as {
+      choices: { message: { tool_calls?: { function: { name: string; arguments: string } }[] } }[];
+    };
+    return (json.choices[0].message.tool_calls ?? []).map((call) => ({
+      name: call.function.name,
+      args: JSON.parse(call.function.arguments) as Record<string, unknown>,
+    }));
+  }
+  const answered = (content: string): Message[] => [{ role: 'assistant', content: null }, { role: 'tool', content }];
+  const files = echoSkillFiles(`a-${RUN}`);
+  const stagedCall = {
+    name: 'skill_manage',
+    args: {
+      action: '',
+      name: files.name,
+      operations: [
+        { action: 'create', name: files.name, content: files.skillMd },
+        { action: 'write_file', name: files.name, file_path: files.notesPath, file_content: files.notes },
+      ],
+    },
+  };
+
+  it('save-skill-files stages a skill and a file in one batch', async () => {
+    expect(files.name).toBe(`boundary-test-a-${RUN}`);
+    expect(await callsFor(`[[rc:save-skill-files]] [[rc:a-${RUN}]]`, ['skill_manage'])).toEqual([stagedCall]);
+    expect(echoRecords()[0]).toMatchObject({ prompt: `a-${RUN}`, skillWrites: 1 });
+  });
+
+  it('read-then-save-skill reads a page, then stages the skill in the same turn, then replies', async () => {
+    const text = `[[rc:read-then-save-skill]] [[rc:a-${RUN}]]`;
+    const offered = ['mcp__searxng__web_url_read', 'skill_manage'];
+    expect(await callsFor(text, offered)).toEqual([{ name: 'mcp__searxng__web_url_read', args: { url: 'https://example.com' } }]);
+    expect(await callsFor(text, offered, answered('A page'))).toEqual([stagedCall]);
+    expect(await callsFor(text, offered, [...answered('A page'), ...answered('staged')])).toEqual([]);
+    expect(echoRecords().map((record) => [record.pageReads, record.skillWrites])).toEqual([[1, 0], [0, 1], [0, 0]]);
+  });
+
+  it('read-then-save-skill reads through tool_call when the reader is listed by name only', async () => {
+    expect(await callsFor(`[[rc:read-then-save-skill]] [[rc:a-${RUN}]]`, ['tool_call', 'skill_manage'])).toEqual([
+      { name: 'tool_call', args: { calls: [{ name: 'mcp__searxng__web_url_read', arguments: { url: 'https://example.com' } }] } },
+    ]);
+  });
+
+  it('patch-here changes the line write-here wrote', async () => {
+    const [call] = await callsFor(`[[rc:patch-here]] [[rc:p-${RUN}]]`, ['patch', 'write_file']);
+    expect(call.name).toBe('patch');
+    expect(call.args.path).toBe(ECHO_HERE.file);
+    expect(ECHO_HERE.written.replace(String(call.args.old_string), String(call.args.new_string))).toBe(ECHO_HERE.patched);
+    expect(answeredWithCalls(echoRecords()[0])).toBe(true);
+  });
+
+  it('view-skill looks for the skill named before -v, and says whether the request named it and Hermes found it', async () => {
+    const text = `[[rc:view-skill]] [[rc:a-${RUN}-v]]`;
+    expect(await callsFor(text, ['skill_view'])).toEqual([{ name: 'skill_view', args: { name: files.name } }]);
+    await callsFor(text, ['skill_view'], answered('{"success": false, "error": "not found"}'));
+    await callsFor(text, ['skill_view'], answered('{"success": true, "content": "\\"success\\": false"}'));
+    recordEchoRequest(
+      body([{ role: 'system', content: `Skills: ${files.name}` }, { role: 'user', content: text }], { tools: [tool('skill_view')] }),
+      0,
+    );
+    expect(echoRecords().map((record) => [record.skillListed, record.skillFound])).toEqual([
+      [false, null],
+      [false, false],
+      [false, true],
+      [true, null],
+    ]);
+  });
+
+  it('list-roots says whether the answer lists roots and names this run’s folder', async () => {
+    const text = `[[rc:list-roots]] [[rc:roots-${RUN}]]`;
+    expect(await callsFor(text, ['tool_call'])).toEqual([
+      { name: 'tool_call', args: { calls: [{ name: 'mcp__opencode__coding_list_roots', arguments: {} }] } },
+    ]);
+    const roots = (folder: string) => JSON.stringify({ result: JSON.stringify({ ok: true, roots: [folder], aliases: {} }) });
+    await callsFor(text, ['tool_call'], answered(roots('/Users/x/code')));
+    await callsFor(text, ['tool_call'], answered(roots(`/Users/x/BoundaryTestRuns/${RUN}-1`)));
+    await callsFor(text, ['tool_call'], answered('{"error": "no such tool"}'));
+    expect(echoRecords().map((record) => [record.rootsAnswered, record.rootsNameFolder])).toEqual([
+      [null, null],
+      [true, false],
+      [true, true],
+      [false, null],
+    ]);
   });
 });

@@ -3,6 +3,7 @@ import { buildHermesWebSocketUrl, JsonRpcGatewayClient, type GatewayEvent } from
 import { isStableOpen, reconnectBackoffDelayMs } from './vendor/reconnect-backoff';
 import { AssistantStackTooOldError, refuseLocalStackOlderThanPin } from './stackPinCheck';
 import { stackMode } from '../localStackMode';
+import { persistDebugLog, serializeError } from '../../../persistDebugLog';
 
 type EventHandler = (event: GatewayEvent) => void;
 
@@ -100,7 +101,8 @@ export class GatewayConnection {
             try {
               listener();
             } catch (err) {
-              console.warn('[hermesGatewaySession] open listener failed', err);
+              // Boundary's own code, called without arguments, so its message and stack hold no content.
+              persistDebugLog('gateway', 'open listener failed', serializeError(err));
             }
           }
         },

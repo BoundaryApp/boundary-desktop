@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useWhatsNew } from './state';
 import { WhatsNewDialog, type CloseReason } from './WhatsNewDialog';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import './whatsNew.css';
 
 const TOAST_MS = 6_000;

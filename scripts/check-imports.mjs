@@ -207,7 +207,6 @@ const allow = new Set([
   'ui:circles -> ui:chat',
   'ui:circles -> ui:inference',
   'ui:circles -> ui:shell',
-  'ui:components -> renderer:core',
   'ui:desktopAgent -> renderer:core',
   'ui:desktopAgent -> ui:agentButton',
   'ui:desktopAgent -> ui:agentPanel',
@@ -218,7 +217,6 @@ const allow = new Set([
   'ui:inference -> ui:chat',
   'ui:inference -> ui:circles',
   'ui:inference -> ui:shell',
-  'ui:services -> renderer:core',
   'ui:shell -> renderer:core',
   'ui:shell -> ui:addons',
   'ui:shell -> ui:agentButton',
@@ -273,6 +271,10 @@ const hostSources = [
   {
     to: 'src/renderer/product/chat/runningTurns.ts',
     reason: 'useRunningTurns lists the agent turns running now; chat keeps that store.',
+  },
+  {
+    to: 'src/renderer/product/chat/chatLabels.ts',
+    reason: 'Test runs find the chat screen’s controls by the labels it draws, so they read them from here instead of keeping copies.',
   },
   {
     to: 'src/renderer/product/inference/inferenceNavigation.ts',

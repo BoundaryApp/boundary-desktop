@@ -1,5 +1,6 @@
 import { PROVIDER_CATALOG, catalogEntryForSlot, confidentialMarker, type ConfidentialMarker } from '../../../shared/providerCatalog';
 import { handle, handleResult } from '../../ipc';
+import { persistDebugLog } from '../../persistDebugLog';
 import {
   classifyInferenceSlot,
   clearLlmSlot,
@@ -81,19 +82,30 @@ function slotAccepted(slot: unknown, optional = false): boolean {
   return (optional && slot == null) || isStoredSlotId(slot);
 }
 
+/** Logs where an adoption failed. The endpoint, the model and the error text, which can quote them, stay out. */
+function logAdoptFailure(
+  stage: 'discovery' | 'verification' | 'save',
+  detail: { httpStatus?: number; encryptionAvailable?: boolean } = {}
+): void {
+  persistDebugLog('onboarding', 'local model not adopted', { stage, ...detail });
+}
+
 async function adoptLocalLlm(input: AdoptLocalLlmInput): Promise<AdoptLocalLlmResult> {
   const discovery = await discoverLocalLlms();
   const endpoint = discovery.endpoints.find((item) => item.runtime === input.runtime);
   if (!endpoint) {
+    logAdoptFailure('discovery');
     const name = input.runtime === 'ollama' ? 'Ollama' : 'LM Studio';
     return { success: false, error: `${name} is no longer reachable.` };
   }
 
   const modelId = input.modelId ?? preferredLocalLlmModelId(endpoint);
   if (!input.modelId && !hasLoadedLocalLlmModel(endpoint)) {
+    logAdoptFailure('discovery');
     return { success: false, error: 'No model is loaded on this local server yet.' };
   }
   if (!modelId) {
+    logAdoptFailure('discovery');
     return { success: false, error: 'No model is loaded on this local server yet.' };
   }
 
@@ -105,6 +117,7 @@ async function adoptLocalLlm(input: AdoptLocalLlmInput): Promise<AdoptLocalLlmRe
     provider: input.runtime,
   });
   if (!verification.ok) {
+    logAdoptFailure('verification', { httpStatus: verification.httpStatus });
     return {
       success: false,
       error: verification.error ?? 'The selected endpoint did not return a valid chat response.',
@@ -116,6 +129,9 @@ async function adoptLocalLlm(input: AdoptLocalLlmInput): Promise<AdoptLocalLlmRe
     endpointUrl: input.endpointUrl,
     modelId,
   });
+  if (!result.success) {
+    logAdoptFailure('save', { encryptionAvailable: result.status?.encryptionAvailable });
+  }
   return applyIfDefaultSlot(result, 'local');
 }
 

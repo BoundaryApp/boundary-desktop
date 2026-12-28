@@ -139,9 +139,14 @@ export async function resolveAssistantPorts(options?: {
     };
     // The developer stack's own ports are not Boundary's to move.
     if (isLocalAssistantStackMode()) return stored;
+    const busy: number[] = [];
     choice = await keepOrReplaceStoredPorts(stored, {
       candidates,
-      isPortFree: (port) => isPortFree(port),
+      isPortFree: async (port) => {
+        const free = await isPortFree(port);
+        if (!free) busy.push(port);
+        return free;
+      },
       ownStackRunning: boundaryStackRunning,
     });
     if (choice === stored) return stored;
@@ -149,6 +154,7 @@ export async function resolveAssistantPorts(options?: {
       persistDebugLog('assistant-stack', 'stored ports busy, moving', {
         from: stored.portOffset,
         to: choice.portOffset,
+        busy,
       });
     }
   } else {

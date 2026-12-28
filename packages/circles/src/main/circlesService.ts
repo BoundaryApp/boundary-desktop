@@ -230,12 +230,6 @@ const sharedServices = createSharedServices({
   log: (message, data) => circlesHost().persistDebugLog('circles', message, data ?? {}),
 });
 
-/**
- * Who is in each Circle this device keeps, for dropping shared-service grants (ADR 0048 §9). A
- * Circle this user is leaving is left out, so its grants go. A Circle whose members can't be
- * trusted yet (not in the snapshot, joining, catching up, or needing an update) is `null`, so
- * nobody loses access because this device hasn't caught up.
- */
 /** The Circle with this key in the current snapshot, if this device has it. */
 export function circleByKey(key: string): CircleSnapshot | undefined {
   return state.snapshot.circles.find((circle) => circle.key === key);
@@ -251,6 +245,12 @@ export function settledCircle(key: string): CircleSnapshot | undefined {
   return circle && circle.writable && !circle.needsUpdate && circle.myRole !== null ? circle : undefined;
 }
 
+/**
+ * Who is in each Circle this device keeps, for dropping shared-service grants (ADR 0048 §9). A
+ * Circle this user is leaving is left out, so its grants go. A Circle whose members can't be
+ * trusted yet (not in the snapshot, joining, catching up, or needing an update) is `null`, so
+ * nobody loses access because this device hasn't caught up.
+ */
 function serviceMembership(): CircleMembership {
   const { kept, leaving } = storedCircleKeys();
   const membership: CircleMembership = {};
@@ -458,6 +458,7 @@ async function start(): Promise<void> {
           removedHandlers.emit(message.key, handlerFailed('removed'));
           syncSharedServices(false);
           showStoredCircleData();
+          syncSharingLogged(message.key);
           break;
         case 'folder-changed':
           folderChangeHandlers.emit(message.key, handlerFailed('folder-change'));
@@ -481,7 +482,6 @@ async function start(): Promise<void> {
         case 'chat-update':
           onChatUpdate(message.update);
           return;
-        case 'addons':
         case 'stopped':
           return;
       }
@@ -765,22 +765,34 @@ async function requestOrThrow(body: CirclesRequest): Promise<void> {
 }
 
 /** `syncSharing` for callers that don't wait on it: a failure goes to the log. */
-function syncSharingLogged(): void {
-  syncSharing().catch((error: unknown) => logFailure('sharing sync failed', error));
+function syncSharingLogged(gone?: string): void {
+  syncSharing(gone).catch((error: unknown) => logFailure('sharing sync failed', error));
 }
 
-/** Bring the network process in line with the stored sharing settings (ADR 0034 §1–2, §4). */
-async function syncSharing(): Promise<void> {
+/** Whether any Circle on this device is shared with. */
+function sharingAny(): boolean {
+  const { models, circles } = state.sharing;
+  return models.length > 0 && state.snapshot.circles.some((circle) => circles.includes(circle.key));
+}
+
+/**
+ * Bring the network process in line with the stored sharing settings (ADR 0034 §1–2, §4). `gone`
+ * is a Circle the user is no longer in, which the snapshot can still list: it takes no requests.
+ */
+async function syncSharing(gone?: string): Promise<void> {
   if (!child || state.status !== 'running') {
     setAwayBlocker(false);
     return;
   }
+  // Before anything is awaited, so a failed request or an earlier sync can't leave the Mac awake.
+  setAwayBlocker(sharingAny() && state.sharing.away && !state.sharing.paused);
+  const connection = sharingAny() ? await circlesSharing().localModel() : null;
+  // Read after the wait: a later sync may have stopped the sharing meanwhile.
   const { models, circles, paused, away, limits } = state.sharing;
   const me = state.snapshot.identity;
-  const sharingAny = models.length > 0 && state.snapshot.circles.some((circle) => circles.includes(circle.key));
+  const local = sharingAny() ? connection : null;
+  diag('main.sharing-sync', { ...sharingSummary(), sharingAny: sharingAny(), localConnected: Boolean(local) });
   // Upstream first, so a member who sees the new offer can use it straight away.
-  const local = sharingAny ? await circlesSharing().localModel() : null;
-  diag('main.sharing-sync', { ...sharingSummary(), sharingAny, localConnected: Boolean(local) });
   await requestOrThrow({
     op: 'share-upstream',
     upstream: local ? { baseUrl: local.endpointUrl, ...(local.apiKey ? { apiKey: local.apiKey } : {}) } : null,
@@ -789,7 +801,7 @@ async function syncSharing(): Promise<void> {
   for (const circle of state.snapshot.circles) {
     const mine = circle.offers.find((offer) => offer.identity === me);
     // A Circle still joining can't take an offer. This runs again once it has caught up.
-    if (!circle.writable) continue;
+    if (!circle.writable || circle.key === gone) continue;
     const wanted = models.length > 0 && circles.includes(circle.key);
     if (!wanted) {
       if (mine) await requestOrThrow({ op: 'withdraw-offer', key: circle.key });
@@ -803,7 +815,6 @@ async function syncSharing(): Promise<void> {
       JSON.stringify(mine.models) === JSON.stringify(offer.models);
     if (!same) await requestOrThrow({ op: 'publish-offer', key: circle.key, offer });
   }
-  setAwayBlocker(sharingAny && away && !paused);
 }
 
 /**
@@ -1405,6 +1416,7 @@ export function leaveCircle(key: string): Promise<CirclesResult> {
     markCircleLeaving(key);
     leavingHandlers.emit(key, handlerFailed('leaving'));
     showStoredCircleData();
+    syncSharingLogged(key);
     syncSharedServices(false);
     return {};
   });
@@ -1415,6 +1427,7 @@ export function deleteCircle(key: string): Promise<CirclesResult> {
     forgetCircle(key);
     leavingHandlers.emit(key, handlerFailed('leaving'));
     showStoredCircleData();
+    syncSharingLogged(key);
     syncSharedServices(false);
     return {};
   });

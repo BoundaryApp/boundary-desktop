@@ -1,6 +1,6 @@
 import React from 'react';
-import { Checkbox } from '../../components/ui/checkbox';
-import { Listbox, ListboxOption } from '../../components/ui/listbox';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
+import { Listbox, ListboxOption } from '@boundaryapp/ui/listbox';
 import { formatModKey } from '../../../shared/appCommands';
 import { isMacPlatform } from '../useAppShortcuts';
 

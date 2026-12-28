@@ -141,11 +141,22 @@ describe('plainChatRequest', () => {
     expect(plainChatRequest({ model: 'm', tool_choice: 'whatever' })).not.toHaveProperty('tool_choice');
   });
 
+  it('asks for json_object in place of a json_schema and sends no schema text', () => {
+    const out = plainChatRequest({
+      model: 'm',
+      response_format: { type: 'json_schema', json_schema: { name: 'secret_name', strict: true, schema: { type: 'object', properties: { title: { type: 'string', description: 'secret' } } } } },
+    });
+    expect(out).toEqual({ model: 'm', response_format: { type: 'json_object' } });
+    expect(JSON.stringify(out)).not.toContain('secret');
+  });
+
   it.each([
     ['stop', { stop: ['x'] }],
     ['functions', { functions: [] }],
     ['prediction', { prediction: { type: 'content', content: 'x' } }],
-    ['a json_schema response format', { response_format: { type: 'json_schema', json_schema: {} } }],
+    ['a json_schema response format without a schema', { response_format: { type: 'json_schema' } }],
+    ['another response format', { response_format: { type: 'grammar', grammar: 'x' } }],
+    ['a response format that isn’t an object', { response_format: 'json_schema' }],
     ['tools that aren’t a list', { tools: {} }],
     ['a tool that isn’t a function', { tools: [{ type: 'web_search' }] }],
     ['an image part', { messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'x' } }] }] }],

@@ -265,6 +265,15 @@ export function useStackLocation(initialChoice?: 'local' | 'ssh') {
     [doSwitch]
   );
 
+  /** **Switch when it finishes**: the switch waits for the running agent work it asked about. */
+  const queueSwitch = useCallback(
+    () => setSwitchState((current) => (current.phase === 'confirm' ? { ...current, queued: true } : current)),
+    []
+  );
+
+  /** **Cancel** on the question about running agent work. */
+  const cancelSwitch = useCallback(() => setSwitchState({ phase: 'idle' }), []);
+
   return {
     state,
     loadError,
@@ -289,7 +298,8 @@ export function useStackLocation(initialChoice?: 'local' | 'ssh') {
     retryInstall,
     stopInstall,
     switchState,
-    setSwitchState,
+    queueSwitch,
+    cancelSwitch,
     switchError,
     linkKey,
     retryLinkKey,

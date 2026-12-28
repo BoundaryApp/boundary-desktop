@@ -1,4 +1,4 @@
-/* The app's stylesheet for the circle-compact, sheet-layout and startup-layout harnesses, with
+/* The app's stylesheet for the circle-compact, circle-rail, sheet-layout and startup-layout harnesses, with
    Tailwind told to scan the app's source: from a harness folder it would only find class names
    used in that harness. */
 @import "../../src/index.css";

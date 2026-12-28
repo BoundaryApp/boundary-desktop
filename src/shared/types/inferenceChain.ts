@@ -1,4 +1,3 @@
-import type { InferenceProvenance } from './inference';
 import type { PeerModelRef } from '@boundary/circles/shared';
 import type { InferenceSlotId } from './onboarding';
 
@@ -29,18 +28,6 @@ export function isConfidentialEntry(
 
 /** Ordered by preference; the router tries entries top to bottom (ADR 0033 §1). */
 export type InferenceChain = InferenceChainEntry[];
-
-/** The chains a chat could resolve through, most specific first (ADR 0033 §1). */
-export interface InferenceChainLevels {
-  chat?: InferenceChain | null;
-  project?: InferenceChain | null;
-  app?: InferenceChain | null;
-}
-
-export interface PickedInferenceChain {
-  chain: InferenceChain;
-  provenance: InferenceProvenance;
-}
 
 /** Why an entry can't be used right now. It stays in the chain so the user sees it (ADR 0033 §10). */
 export type InferenceChainStaleReason =

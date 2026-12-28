@@ -16,7 +16,7 @@
 | 2 Tabs and inspector: Stack, Connections, Sharing                        | Done                                     | 1          |
 | 3 Stack rows: model name first, route pill with zone ring, cost per turn | Done                                     | 2          |
 | 4 Models tab and adding by route                                         | Done                                     | 3          |
-| 5 One model across routes and Also available                             | Done; routes match on identical ids      | 4          |
+| 5 One model across routes and Also available                             | Done; matched by id or catalog alias     | 4          |
 | 6 Project and chat stacks use the same rows                              | Done                                     | 3          |
 | 7 Excluding a provider for one model                                     | Done; per model in Pool settings         | 3          |
 | 8 Every model a cloud account lists                                      | Built; in-app check pending              | 4          |
@@ -42,10 +42,7 @@ A user builds a stack of models. They pick a model, see where its requests would
 13. **The context note stays under the stack:** "Replies are limited to 32K of context, set by Gemma 4 12B, the smallest here."
 14. **Project and chat stacks use the same row.** The project inspector's stack, the chat's own stack and the composer chip show the model name first and the same pill (phase 6).
 15. **A provider can be excluded for one confidential model** (ADR 0083 decision 3). **Who serves it** has a switch on each added provider. Turning one off stores the provider id under the model's canonical id in Pool settings, so it applies to that model in every stack, project and chat, and the panel says so. The provider moves to **Can't serve it** with "Excluded for this model.", which comes after **Not added** and before the confidential spec's other reasons. The row's provider count, zone ring, cost and **next turn** follow. Turning off the last one is allowed; the row then reads as skipped. **Pool settings** lists each exclusion with a way to include the provider again.
-
-## Open questions
-
-1. **Matching one model across routes.** The confidential catalog maps canonical model ids to each provider's id. OpenRouter, catalog slot, local and shared model ids aren't mapped to anything. One option is optional aliases on the catalog's canonical models (ADR 0083, Not decided here); until one is chosen, routes are one model only when their ids are the same string (a confidential route's id is the canonical id), so a model the catalog doesn't map shows as its own entry and **Also available** lists only routes with the same id.
+16. **The catalog's aliases decide which routes are one model** (ADR 0083 decision 4). A canonical model lists the exact ids other routes use for the same weights. The Models tab shows those routes in one row under the catalog's name, and **Also available** offers them. An id with no alias stays its own model. Search finds a model by any of its routes' ids.
 
 ## Acceptance criteria
 
@@ -61,3 +58,4 @@ A user builds a stack of models. They pick a model, see where its requests would
 10. [x] `openInference({ person })` and `openInference({ addConfidentialProvider })` open the right tab and panel, and **Sign in again** opens the connection's panel.
 11. [x] The project inspector's stack and the chat's own stack use the same row and pill.
 12. [x] Switching a provider off in **Who serves it** lists it as "Excluded for this model." in every stack, drops it from the row's provider count, ring and cost, and **Pool settings** can include it again.
+13. [x] A model the catalog lists aliases for shows its confidential, cloud, local and Circle routes in one row, and an id it doesn't list stays its own model.

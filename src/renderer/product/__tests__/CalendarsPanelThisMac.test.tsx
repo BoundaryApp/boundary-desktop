@@ -165,6 +165,12 @@ describe('CalendarsPanel', () => {
     fireEvent.click(within(alert).getByRole('button', { name: 'Open Privacy Settings' }));
     expect(calendarsApi.openPrivacySettings).toHaveBeenCalledWith();
 
+    // The callout is already an alert, so a failure inside it isn't a second one.
+    calendarsApi.openPrivacySettings.mockResolvedValue({ success: false, error: 'No settings.' });
+    fireEvent.click(within(alert).getByRole('button', { name: 'Open Privacy Settings' }));
+    expect(await within(alert).findByText('No settings.')).toBeTruthy();
+    expect(within(card).getAllByRole('alert')).toHaveLength(1);
+
     calendarsApi.macStatus.mockResolvedValue({ access: 'granted', calendars: macCalendars });
     act(() => {
       window.dispatchEvent(new Event('focus'));
@@ -200,6 +206,7 @@ describe('CalendarsPanel', () => {
     calendarsApi.macRestartHelper.mockRejectedValue(new Error('no'));
     fireEvent.click(within(again).getByRole('button', { name: 'Restart' }));
     expect(await within(card).findByText('Couldn’t restart the calendar helper.')).toBeTruthy();
+    expect(within(card).getAllByRole('alert')).toHaveLength(1);
     expect(within(again).getByRole('button', { name: 'Restart' })).toBeTruthy();
   });
 

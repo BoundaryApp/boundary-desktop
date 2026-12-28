@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import type { AddonId, AliasAccount } from '../../../shared/types/addons';
 import { errorText } from '../../../shared/utils/errorText';
 import { AddonPageColumns, AddonPageTop, AddonSwitchPanel, RemoveDataSheet } from './AddonDetailParts';

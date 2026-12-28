@@ -19,7 +19,13 @@ const state = vi.hoisted(() => ({
   log: vi.fn(),
   use: vi.fn(),
   entryNames: vi.fn(),
+  /** Circles' event handlers by hook name; an event reaches the handlers added since the test began. */
+  handlers: new Map<string, Array<(event: unknown) => void>>(),
 }));
+const hook = vi.hoisted(() => (name: string) => (handler: (event: never) => void) => {
+  state.handlers.set(name, [...(state.handlers.get(name) ?? []), handler as (event: unknown) => void]);
+  return (): void => undefined;
+});
 
 vi.mock('../circlesService', () => ({
   getCirclesState: () => state.circles,
@@ -35,12 +41,17 @@ vi.mock('../circlesService', () => ({
     offer: state.offer,
     grant: state.grant,
     withdraw: state.withdraw,
+    handOut: async (): Promise<void> => undefined,
     adoptMemberKeys: state.adoptMemberKeys,
   }),
   retrySharedServices: state.retry,
   presentCircleKeys: () => new Set((state.circles as { snapshot: { circles: { key: string }[] } }).snapshot.circles.map((circle) => circle.key)),
-  onCircleRecord: vi.fn(),
-  onCirclesReady: vi.fn(),
+  onCircleRecord: (_app: string, handler: () => void) => hook('record')(handler),
+  onCircleSignal: vi.fn(),
+  onCirclesReady: hook('ready'),
+  onCirclesSnapshot: hook('snapshot'),
+  onCircleLeaving: hook('leaving'),
+  onCircleRemoved: hook('removed'),
 }));
 vi.mock('../circlesStore', () => ({ getServedServiceUsage: () => state.served }));
 vi.mock('../usedServicesRuntime', () => ({
@@ -76,7 +87,9 @@ vi.mock('../circlesHost', () => ({
   }),
 }));
 
-import { readServicesView, servicesView, setServiceOwnerLogin, shareService, stopSharingService, useService } from '../servicesView';
+import { setAwayBlocker } from '../awayMode';
+import { getCircleRecords } from '../circlesService';
+import { listenForServices, readServicesView, servicesView, setServiceOwnerLogin, shareService, stopSharingService, useService } from '../servicesView';
 
 const member = (identity: string, name: string, online = true, isMe = false) => ({ identity, name, role: 'member', isMe, online });
 const family = { key: 'c1', name: 'Family', members: [member('ada', 'Ada', true, true), member('bo', 'Bo', false), member('cy', 'Cy')] };
@@ -104,6 +117,8 @@ beforeEach(() => {
   state.adoptMemberKeys.mockReset().mockResolvedValue(0);
   state.retry.mockReset().mockResolvedValue(undefined);
   state.broadcast.mockReset();
+  state.handlers = new Map();
+  vi.mocked(setAwayBlocker).mockReset();
   state.used = [];
   state.served = undefined;
   state.log.mockReset();
@@ -428,5 +443,107 @@ describe('any shareable add-on (ADR 0076)', () => {
     state.records.set('c1', [offer('bo', 'actual.home', { kind: 'actual' })]);
     await useService({ circle: 'c1', provider: 'bo', service: 'actual.home', access: 'read' });
     expect(state.use).toHaveBeenCalledWith(expect.objectContaining({ provider: 'bo', service: 'actual.home', access: 'read' }));
+  });
+});
+
+describe('keeping the Mac awake for shared services (ADR 0048 §8)', () => {
+  const studio = { key: 'c2', name: 'Studio', members: [member('ada', 'Ada', true, true), member('eve', 'Eve')] };
+  const emit = (name: string, event?: unknown): void => state.handlers.get(name)?.forEach((handler) => handler(event));
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const awake = () => vi.mocked(setAwayBlocker).mock.lastCall;
+  /** As the service does it: the handlers hear the snapshot before the state has it. */
+  const snapshot = (...circles: unknown[]): void => {
+    const next = { identity: 'ada', circles };
+    emit('snapshot', next);
+    state.circles = { ...state.circles, snapshot: next };
+  };
+  /** Makes the next records read wait for the returned function. */
+  const holdNextRead = () => {
+    let release!: () => void;
+    vi.mocked(getCircleRecords).mockImplementationOnce(async (circle) => {
+      const records = state.records.get(circle);
+      await new Promise<void>((resolve) => (release = resolve));
+      return { success: true, records } as Awaited<ReturnType<typeof getCircleRecords>>;
+    });
+    return () => release();
+  };
+
+  /** Offers a service with away mode on in each of `offered`, and starts listening. */
+  async function start(...offered: string[]): Promise<void> {
+    snapshot(family, studio);
+    for (const circle of offered) state.records.set(circle, [offer('ada', 'twenty.main', { away: true })]);
+    listenForServices();
+    emit('ready');
+    await flush();
+    expect(awake()).toEqual([true, 'services']);
+  }
+
+  // Leaving and deleting a Circle both emit `leaving`.
+  it.each(['leaving', 'removed'])('stops on %s for the only Circle with an away offer, whose records can still be read', async (event) => {
+    await start('c1');
+    emit(event, 'c1');
+    await flush();
+    expect(awake()).toEqual([false, 'services']);
+  });
+
+  it.each(['leaving', 'removed'])('goes on after %s while another Circle has an away offer', async (event) => {
+    await start('c1', 'c2');
+    emit(event, 'c1');
+    await flush();
+    expect(vi.mocked(setAwayBlocker).mock.calls).not.toContainEqual([false, 'services']);
+    expect(awake()).toEqual([true, 'services']);
+  });
+
+  it('still leaves the Circle out when a record changes before the next snapshot', async () => {
+    await start('c1');
+    emit('leaving', 'c1');
+    emit('record');
+    await flush();
+    expect(awake()).toEqual([false, 'services']);
+  });
+
+  it('isn’t started again by an earlier check that finishes last', async () => {
+    await start('c1');
+    const release = holdNextRead();
+    emit('record');
+    emit('leaving', 'c1');
+    await flush();
+    release();
+    await flush();
+    expect(awake()).toEqual([false, 'services']);
+  });
+
+  it('leaves the Circle out of a check that the snapshot without it arrives during', async () => {
+    await start('c1');
+    emit('leaving', 'c1');
+    snapshot(studio);
+    await flush();
+    expect(awake()).toEqual([false, 'services']);
+  });
+
+  it('isn’t started again by a check that Circles stopping interrupts', async () => {
+    await start('c1');
+    const release = holdNextRead();
+    emit('record');
+    state.circles = { ...state.circles, status: 'stopped' };
+    release();
+    await flush();
+    expect(awake()).toEqual([false, 'services']);
+  });
+
+  it.each([
+    ['in the snapshot when the user left', true],
+    ['already out of it', false],
+  ])('counts the Circle again once the user rejoins and offers there, when it was %s', async (_when, listed) => {
+    await start('c1');
+    if (!listed) snapshot(studio);
+    emit('leaving', 'c1');
+    await flush();
+    expect(awake()).toEqual([false, 'services']);
+    if (listed) snapshot(studio);
+    snapshot(family, studio);
+    emit('record');
+    await flush();
+    expect(awake()).toEqual([true, 'services']);
   });
 });

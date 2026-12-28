@@ -305,9 +305,7 @@ function ensureSignupFlagWatched(): void {
       onFlagChange: onChange,
       syncListing: syncHostToolListing,
       hermesClients: connectedHermesClients,
-      reload: async () => {
-        await getHermesGatewaySession().requestMcp('reload.mcp', { confirm: true });
-      },
+      reload: () => getHermesGatewaySession().reloadMcp(),
       label,
       log: (message, data) => persistDebugLog('host-bridge', message, data),
     });

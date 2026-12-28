@@ -3,7 +3,7 @@
  * `useState` whose setter is called with `true` in a function that later calls it with `false`
  * (directly or in a callback), when that function either awaits or chains `.then`, `.catch` or
  * `.finally` between the two, or sets an error state (a `useState` whose name contains "error").
- * The state's name doesn't matter. `useSheetAction` (src/renderer/components/ui/use-sheet-action.ts)
+ * The state's name doesn't matter. `useSheetAction` (packages/ui/src/use-sheet-action.ts)
  * runs this pattern once, with the `finally` that copies keep dropping.
  *
  * Files with copies not yet moved are listed in `allow` with their count, which may only go down:
@@ -60,7 +60,6 @@ export const allow = {
   'src/renderer/product/inference/LevelStackSheet.tsx': 1,
   'src/renderer/product/inference/ModelConnections.tsx': 1,
   'src/renderer/product/inference/useAppStack.ts': 1,
-  'src/renderer/product/inference/useConfidentialSpend.ts': 1,
   'src/renderer/product/useStackLocation.ts': 1,
   'src/renderer/setup/SetupContext.tsx': 1,
   'src/renderer/setup/SetupShell.tsx': 1,
@@ -75,7 +74,7 @@ if (existsSync(experimentAllowances)) {
   Object.assign(allow, JSON.parse(readFileSync(experimentAllowances, 'utf8')).busyState ?? {});
 }
 
-const HELPER = 'useSheetAction (src/renderer/components/ui/use-sheet-action.ts)';
+const HELPER = 'useSheetAction (packages/ui/src/use-sheet-action.ts)';
 
 /** `useState(…)` or `React.useState(…)`. */
 function isUseState(init) {

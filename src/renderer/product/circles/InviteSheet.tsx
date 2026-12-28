@@ -9,10 +9,10 @@ import {
   type CirclesState,
 } from '@boundary/circles/shared';
 import { CircleButton, TextButton } from './CircleControls';
-import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
-import { Sheet } from '../../components/ui/sheet';
-import { useCopyText } from '../../components/ui/ownerDocument';
+import { Button } from '@boundaryapp/ui/button';
+import { Input } from '@boundaryapp/ui/input';
+import { Sheet } from '@boundaryapp/ui/sheet';
+import { useCopyText } from '@boundaryapp/ui/ownerDocument';
 import { useAction } from './useCircles';
 import { joinNames } from '../../../shared/utils/format';
 import { THIS_HOST_TITLE } from '../thisHost';

@@ -83,9 +83,6 @@ const BuiltinAgentPortrait: React.FC<{ size?: ConversationMarkSize; className?: 
   );
 };
 
-/** The built-in agent's rail section head names the agent, so it shows the portrait. */
-export const BuiltinAgentSectionMark: React.FC = () => <BuiltinAgentPortrait size={14} />;
-
 interface AgentMarkProps {
   /** The built-in agent gets its portrait; a personality gets its DM circle. */
   agent: Pick<AgentProfile, 'slug' | 'displayName' | 'builtIn'> | null | undefined;

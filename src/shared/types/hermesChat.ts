@@ -233,7 +233,7 @@ export interface HermesRunningTurn {
   admission?: 'held' | 'running';
 }
 
-/** Replies at once for the local model server (Settings → Inference, workload plan Phase 1a). */
+/** Replies at once for the local model server (set in Inference, workload plan Phase 1a). */
 export interface RepliesAtOnce {
   /** The server's origin. */
   server: string;

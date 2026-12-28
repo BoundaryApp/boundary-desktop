@@ -22,7 +22,7 @@ stubElectronAPI({
 });
 
 import { TaskPane } from '../TaskPane';
-import { openMenu } from '../../../__tests__/openMenu';
+import { openMenu } from '@boundaryapp/ui/testing';
 import { setKanbanSnapshotForTests } from '../kanbanActivity';
 
 const nowS = Math.floor(Date.now() / 1000);

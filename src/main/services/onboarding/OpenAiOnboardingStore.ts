@@ -9,7 +9,6 @@ import type {
   LlmSlotHealth,
   LlmSlotStatus,
   LocalLlmRuntime,
-  PendingProviderSetup,
   SaveLlmConnectionInput,
   SaveLlmConnectionResult,
   SaveOpenAiConfigResult,
@@ -26,7 +25,6 @@ import {
 } from '../secrets/osEncryption';
 import { secretPreview } from '../secrets/secretPreview';
 import { dummyApiKeyForLocalLlm } from './LocalLlmDiscovery';
-import { notifyConnectionSaved } from './onboardingExtensions';
 import { isLoopbackUrl, isOpenRouterUrl, sameEndpoint } from '../../../shared/utils/endpointUrl';
 import { isStoredSlotId, storedSlotIds } from '../../../shared/inferenceSlots';
 import { errorText } from '../../../shared/utils/errorText';
@@ -65,7 +63,6 @@ interface OpenAiOnboardingStoreShape {
   appSharedModel?: InferenceChainEntry;
   /** Slot entries tried after the app default (ADR 0033). Peer entries arrive with Circles. */
   appFallbacks?: InferenceChainEntry[];
-  pendingProviderSetup?: PendingProviderSetup;
   /** OpenRouter's connection while disconnected. Outside `slots`, so nothing sends with it. */
   savedOpenRouterConnection?: StoredConnection;
   endpointUrl?: string;
@@ -154,11 +151,6 @@ async function withStatus(
       status: await getOpenAiOnboardingStatus(),
     };
   }
-}
-
-/** Kept for the deploy experiment, which still imports it; Boundary code calls isOsEncryptionAvailable. */
-export function isOpenAiConfigEncryptionAvailable(): Promise<boolean> {
-  return isOsEncryptionAvailable();
 }
 
 export function classifyInferenceSlot(input: {
@@ -442,11 +434,6 @@ export async function getOpenAiOnboardingStatus(): Promise<InferenceProvidersSta
   status.configured =
     Boolean(appSharedModel) || Boolean(appDefault && status.slots[appDefault]?.configured);
 
-  const pending = store.get('pendingProviderSetup');
-  if (pending && !status.configured) {
-    status.pending = pending;
-  }
-
   const saved = store.get('savedOpenRouterConnection');
   if (saved) {
     status.savedOpenRouterKey = {
@@ -455,11 +442,6 @@ export async function getOpenAiOnboardingStatus(): Promise<InferenceProvidersSta
     };
   }
   return status;
-}
-
-export async function getSlotApiKey(slot: InferenceSlotId | null): Promise<string | null> {
-  if (!slot) return null;
-  return decryptApiKey(slotConnection(readSlots(), slot)?.encryptedApiKey);
 }
 
 /** Every stored model key, including OpenRouter's while disconnected. For masking only. */
@@ -614,8 +596,6 @@ function persistSlotConnection(
   // The new key replaces a key kept by an earlier disconnect.
   if (saved) deleteStoreKey('savedOpenRouterConnection');
   if (options.makeDefault !== false) assignAppDefaultIfEmpty(slot);
-  deleteStoreKey('pendingProviderSetup');
-  notifyConnectionSaved();
 }
 
 /**
@@ -707,20 +687,6 @@ export async function updateLlmModel(modelId: string, slot?: InferenceSlotId): P
   });
 }
 
-export function getPendingProviderSetup(): PendingProviderSetup | undefined {
-  return store.get('pendingProviderSetup');
-}
-
-export function setPendingProviderSetup(pending: PendingProviderSetup): Promise<InferenceProvidersStatus> {
-  store.set('pendingProviderSetup', pending);
-  return getOpenAiOnboardingStatus();
-}
-
-export function clearPendingProviderSetup(): Promise<InferenceProvidersStatus> {
-  deleteStoreKey('pendingProviderSetup');
-  return getOpenAiOnboardingStatus();
-}
-
 export async function saveLocalLlmEndpoint(input: {
   runtime: LocalLlmRuntime;
   endpointUrl: string;
@@ -784,8 +750,6 @@ export async function reconnectSavedOpenRouterKey(): Promise<SaveLlmConnectionRe
   writeSlot('openrouter', saved);
   deleteStoreKey('savedOpenRouterConnection');
   assignAppDefaultIfEmpty('openrouter');
-  deleteStoreKey('pendingProviderSetup');
-  notifyConnectionSaved();
   return { success: true, status: await getOpenAiOnboardingStatus() };
 }
 
@@ -799,7 +763,6 @@ export async function clearOpenAiConfig(): Promise<ClearOpenAiConfigResult> {
     writeSlots({});
     appChoiceStorage.setAppDefault(null);
     deleteStoreKey('appSharedModel');
-    deleteStoreKey('pendingProviderSetup');
     deleteStoreKey('savedOpenRouterConnection');
     ephemeralHealth.clear();
   });

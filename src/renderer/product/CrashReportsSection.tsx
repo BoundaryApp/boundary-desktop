@@ -2,16 +2,16 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { APP_NAME } from '../../shared/buildIdentity';
 import type { CrashReportsView } from '../../shared/crashReports';
 import { errorText } from '../../shared/utils/errorText';
-import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
-import { Callout } from '../components/ui/alert';
-import { Button } from '../components/ui/button';
-import { Switch } from '../components/ui/switch';
-import { useSheetAction } from '../components/ui/use-sheet-action';
+import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Switch } from '@boundaryapp/ui/switch';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 
 const LABEL = 'Send crash reports';
 
 function hint(view: CrashReportsView): string {
-  const base = `When ${APP_NAME} hits an error, it sends the error type and where in the code it happened. It never sends your chats, files, passwords or folder names.`;
+  const base = `When ${APP_NAME} hits an error or crashes, it sends the type of failure and, for an error, where in the code it happened. It never sends your chats, files, passwords or folder names.`;
   return view.fromEnv ? `${base} Set by BOUNDARY_CRASH_REPORTS, so the switch has no effect.` : base;
 }
 

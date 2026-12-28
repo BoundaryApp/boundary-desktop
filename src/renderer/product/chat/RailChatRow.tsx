@@ -9,7 +9,7 @@ import { WaitingDot, WaitingLine, useWaiting } from './waitingMarks';
 import { rowKey } from './waitingModel';
 import { RunningTurnDot } from './WorkingDot';
 
-/** One of the built-in agent's chats, as the rail and a project's panel list it. */
+/** One of the built-in agent's chats, as `RailChatList` lists it. */
 export const RailChatRow: React.FC<{
   thread: HermesChatThreadSummary;
   agents: readonly AgentProfile[];

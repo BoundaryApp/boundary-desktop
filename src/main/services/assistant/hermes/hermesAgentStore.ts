@@ -682,7 +682,6 @@ function crossingsSince(): string {
   return now;
 }
 
-/** What left the chat, as the inspector lists it (boundary zones decision 10). */
 /** The id and every id the alias table ties to it: its stored id and the runtime ids of either. */
 function sessionIdsOf(sessionId: string): string[] {
   const aliases = store().get('sessionAliases') ?? {};

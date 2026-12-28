@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import type { LoginSaveNote } from '../../../shared/types/loginSaves';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { BitwardenUnlockSheet } from '../addons/BitwardenUnlockSheet';
 
 /** What happened, without saying the site has an account: the login is saved before the site accepts it. */

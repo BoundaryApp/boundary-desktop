@@ -66,6 +66,10 @@ describe('ActualDetail connect sheet', () => {
     expect(addons.actual.serverBudgets).toHaveBeenCalledWith({ server: SERVER, password: 'pw' });
     // The only budget is picked, its name becomes the slug, and Look things up is preselected.
     expect(field('Name agents use').value).toBe('home');
+    expect(within(dialog).getByText('Agents see this budget as budget-home.')).toBeTruthy();
+    fireEvent.change(field('Name agents use'), { target: { value: '' } });
+    expect(within(dialog).getByText('Agents see this budget as budget-….')).toBeTruthy();
+    fireEvent.change(field('Name agents use'), { target: { value: 'home' } });
     expect((within(dialog).getByRole('radio', { name: /Look things up/ }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(confirm('Connect'));
     await vi.waitFor(() => expect(addons.actual.connect).toHaveBeenCalled());

@@ -1,0 +1,143 @@
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+.wb-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  /* Over a drag area (the start-up screen, a title bar) Electron would send clicks to moving
+     the window instead of to the sheet. */
+  -webkit-app-region: no-drag;
+  background: color-mix(in srgb, var(--surface-0) 72%, transparent);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 48px var(--space-6);
+  overflow: auto;
+  animation: wb-fade-in var(--dur-panel) var(--ease);
+}
+
+.wb-sheet {
+  width: min(480px, 100%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  padding: var(--space-5) 22px 22px;
+  color: var(--text);
+  animation: wb-rise-in var(--dur-panel) var(--ease);
+}
+
+.wb-sheet-kicker {
+  font-size: var(--size-2xs);
+  font-weight: var(--weight-strong);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  margin-bottom: var(--space-2);
+}
+
+.wb-sheet h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--size-heading);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.02em;
+}
+
+.wb-sheet-error {
+  color: var(--overhead);
+  font-size: var(--size-ui);
+  margin: 0 0 var(--space-2-5);
+}
+
+/* macOS order: Cancel or Back sits left of the primary, which ends the row. The top margin
+   keeps the row off the content above; it collapses into that content's own bottom margin. */
+.wb-sheet-actions {
+  margin-top: var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.wb-sheet-actions > :is(.wb-btn-solid, .wb-btn-ghost) {
+  width: auto;
+  padding-inline: var(--space-3);
+  text-align: center;
+}
+
+.wb-sheet-actions > .wb-btn-solid {
+  border: 1px solid transparent;
+}
+
+/* A secondary action that starts the row, like New folder… in a file picker. */
+.wb-sheet-actions > .is-start {
+  margin-right: auto;
+}
+
+/* A Settings panel over the current screen. Above the screen's own sheets; the panel's
+   sheets anchor to .wb-settings-sheet, so they aren't clipped by the scrolling body. */
+.wb-settings-sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: color-mix(in srgb, var(--surface-0) 56%, transparent);
+  animation: wb-fade-in var(--dur-panel) var(--ease);
+  -webkit-app-region: no-drag;
+}
+
+.wb-settings-sheet {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--settings-sheet-width), 100%);
+  border-left: 1px solid var(--line);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-overlay);
+  animation: wb-rise-in var(--dur-panel) var(--ease);
+  outline: none;
+}
+
+.wb-settings-sheet-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-6) var(--space-3);
+}
+
+/* The sheet's head already spaces the first section; later sections keep their margin. */
+.wb-settings-sheet-body > .wb-settings-section:first-child > h2:first-child {
+  margin-top: 0;
+}
+
+.wb-settings-sheet-head h1 {
+  margin: 0;
+  font-size: var(--size-section);
+  font-weight: var(--weight-strong);
+}
+
+/* A title with something beside it (titleAside), e.g. a copy button. */
+.wb-settings-sheet-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+/* Without a title, the close sits on the right. */
+.wb-settings-sheet-head > :only-child {
+  margin-left: auto;
+}
+
+.wb-settings-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--space-6) var(--space-8);
+}
+}

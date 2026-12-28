@@ -16,6 +16,7 @@ export type StartupErrorKind =
   | 'checksum'
   | 'python'
   | 'upgrade'
+  | 'unfinished-update'
   | 'health'
   | 'slow-start'
   | 'setup'
@@ -47,6 +48,13 @@ export const ADDRESS_POOLS_EXHAUSTED =
 
 /** Starts the line the main process adds to that error naming projects with unused networks. */
 export const UNUSED_NETWORK_PROJECTS_LABEL = 'Compose projects with unused networks: ';
+
+/**
+ * Starts the error of a start that ran local images from before a stack update, because building the
+ * new ones couldn't reach the internet. First, since container logs are cut from the end.
+ */
+export const UNFINISHED_UPDATE_NOTE =
+  'The local images are from before the last stack update: building the new ones needs the internet.';
 
 function addressPoolsBody(message: string): string {
   if (/could not find free subnet/i.test(message)) {
@@ -132,9 +140,10 @@ const RULES: Rule[] = [
   },
   {
     kind: 'network',
-    test: /fetch failed|ENOTFOUND|EAI_AGAIN|getaddrinfo|ECONNRESET|ETIMEDOUT|network is unreachable|TLS handshake timeout|i\/o timeout|dial tcp|failed to download/i,
+    test: /fetch failed|ENOTFOUND|EAI_AGAIN|getaddrinfo|ECONNRESET|ETIMEDOUT|network is unreachable|TLS handshake timeout|i\/o timeout|dial tcp|no such host|server misbehaving|failed to download/i,
     title: 'Couldn’t download your tools',
-    body: `${APP_NAME} couldn’t reach the internet to download them. Check your connection, then try again.`,
+    body: (_message, host) =>
+      `Part of what your tools need isn’t on ${host} yet, and ${APP_NAME} couldn’t reach the internet to download it. This can happen on a first start, after an update, or when container images were removed. Connect to the internet, then try again. Once a start finishes, later starts work offline.`,
   },
   {
     kind: 'checksum',
@@ -153,6 +162,14 @@ const RULES: Rule[] = [
     test: /before upgrading it/i,
     title: 'Couldn’t update your tools',
     body: `${APP_NAME} stops your tools to update them, and they didn’t stop. Try again.`,
+  },
+  {
+    // After the causes a user can fix offline (a busy port, a stopped engine), before the rest.
+    kind: 'unfinished-update',
+    test: new RegExp(UNFINISHED_UPDATE_NOTE),
+    title: 'Your tools need the internet to finish updating',
+    body: (_message, host) =>
+      `${APP_NAME} couldn’t reach the internet to finish updating your tools, and they didn’t start with the older versions on ${host}. Connect to the internet, then try again. Once a start finishes, later starts work offline.`,
   },
   {
     kind: 'health',

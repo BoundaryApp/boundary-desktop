@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PoolServedTurn, ResolvedSessionInference } from '../../../shared/types/inference';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@boundaryapp/ui/popover';
 import { LevelBadge } from '../inference/LevelBadge';
 import { useWordsZones } from './useWordsZones';
 import {

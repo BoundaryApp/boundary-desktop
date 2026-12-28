@@ -12,7 +12,7 @@ import { join } from 'node:path';
  * The workspace packages whose links must point into this checkout.
  * @type {readonly string[]}
  */
-export const workspacePackages = ['@boundary/circles'];
+export const workspacePackages = ['@boundary/circles', '@boundaryapp/ui'];
 
 /**
  * The workspace links in `root/node_modules` that are missing or point outside `root`.

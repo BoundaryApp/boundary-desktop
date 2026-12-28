@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Callout } from '../../components/ui/alert';
-import { Input } from '../../components/ui/input';
-import { Field } from '../../components/ui/field';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Input } from '@boundaryapp/ui/input';
+import { Field } from '@boundaryapp/ui/field';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { isAddonScriptFailure } from '../../../shared/types/addons';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { unlockErrorText } from './useBitwarden';

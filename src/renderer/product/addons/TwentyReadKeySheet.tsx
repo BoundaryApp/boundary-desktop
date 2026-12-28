@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { OwnerLoginFields, type OwnerLoginDraft } from './SharedServices';
+import { entryName } from './addonCopy';
 import { reloadTwenty } from './useTwenty';
 import { APP_NAME } from '../../../shared/buildIdentity';
 
@@ -50,7 +51,7 @@ export const TwentyReadKeySheet: React.FC<{
       onClose={onClose}
       busy={busy}
       titleId="twenty-read-key-title"
-      title={`Make a read-only key for crm-${slug}`}
+      title={`Make a read-only key for ${entryName('twenty', slug)}`}
       error={error}
       actions={
         <SheetConfirmActions
@@ -63,7 +64,7 @@ export const TwentyReadKeySheet: React.FC<{
       }
     >
       <p className="wb-sheet-lede">
-        {`${APP_NAME} signs in to this workspace as its owner once, makes a key named “Boundary read-only key (crm-${slug})” with a role that can only read records, and stores it on the workspace. Agents get it after the next restart. The sign-in isn’t kept.`}
+        {`${APP_NAME} signs in to this workspace as its owner once, makes a key named “Boundary read-only key (${entryName('twenty', slug)})” with a role that can only read records, and stores it on the workspace. Agents get it after the next restart. The sign-in isn’t kept.`}
       </p>
       <OwnerLoginFields
         idPrefix="twenty-read-key-owner"

@@ -1,6 +1,6 @@
 import React from 'react';
 import { AtSign, Check, KeyRound, ListTodo, Mail, MoreHorizontal, Network, Pause, Users, Wallet, Workflow } from 'lucide-react';
-import { cn } from '../../lib/utils';
+import { cn } from '@boundaryapp/ui/cn';
 import { STORE_CATEGORIES, type StoreItem, type StoreKey } from './storeItems';
 
 const ICONS: Record<StoreKey, React.FC<{ className?: string }>> = {

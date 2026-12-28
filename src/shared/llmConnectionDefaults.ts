@@ -20,10 +20,3 @@ export const OAUTH_LLM_CAPABILITIES: LlmConnectionCapabilities = {
   endpointChangePolicy: 'fixed',
   supportsModelRefresh: true,
 };
-
-export const INFRASTRUCTURE_LLM_CAPABILITIES: LlmConnectionCapabilities = {
-  kind: 'infrastructure',
-  modelChangePolicy: 'fixed',
-  endpointChangePolicy: 'fixed',
-  supportsModelRefresh: false,
-};

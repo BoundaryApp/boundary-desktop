@@ -1,6 +1,7 @@
 import React from 'react';
 import type { WritingVoiceView } from '../../../shared/types/writingVoices';
-import { Listbox, ListboxGroup, ListboxOption } from '../../components/ui/listbox';
+import { Listbox, ListboxGroup, ListboxOption } from '@boundaryapp/ui/listbox';
+import { WRITING_VOICES } from './chatLabels';
 
 /**
  * The `/` list above the composer; one group so far, Writing voices (ADR 0056 §6). The
@@ -19,7 +20,7 @@ export const CommandMenu: React.FC<{
 }> = ({ listId, optionId, query, items, index, agentVoiceId, agentName, onPick }) => (
   <div className="wb-mentions wb-command-menu" onMouseDown={(event) => event.preventDefault()}>
     <Listbox id={listId} className="wb-list-inset" aria-label="Commands">
-      <ListboxGroup label="Writing voices">
+      <ListboxGroup label={WRITING_VOICES}>
         {items.map((voice, i) => (
           <ListboxOption
             key={voice.id}

@@ -1,3 +1,4 @@
+import { pathBasename } from '../../../shared/utils/format';
 import type { ProjectCrossingFolder } from '../../../shared/projectAgents';
 import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import type { HermesProjectSourcesInspect } from '../../../shared/types/hermesProjectTypes';
@@ -14,8 +15,6 @@ export interface ProjectReach {
   channels: string[];
 }
 
-const baseName = (path: string): string => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
-
 /**
  * The project's folders agents can see, with their access: the project folder and writable
  * folders can be edited, read-only ones read. A folder not visible to agents is left out.
@@ -25,7 +24,7 @@ export function reachFolders(inspect: HermesProjectSourcesInspect | null): Reach
   return inspect.sources.flatMap((row): ReachFolder[] => {
     if (row.visibility === 'unmounted') return [];
     const access = row.visibility === 'readonly' ? 'read' : 'edit';
-    return [{ id: row.id, name: baseName(row.hostPath || row.path), access }];
+    return [{ id: row.id, name: pathBasename(row.hostPath || row.path), access }];
   });
 }
 

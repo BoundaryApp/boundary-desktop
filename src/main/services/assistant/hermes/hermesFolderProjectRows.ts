@@ -1,8 +1,10 @@
 import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
-import { errorText } from '../../../../shared/utils/errorText';
+import { errorIdentity, errorText } from '../../../../shared/utils/errorText';
 import type { GatewayProjectInfo } from './hermesProjectsMerge';
 import { isLibraryContainerPath } from './hermesProjectsOverlay';
 import { listStoredHermesProjects, replaceStoredHermesProjects } from './hermesProjectStore';
+import { persistDebugLog } from '../../../persistDebugLog';
+import { createFailureStreakLog } from '../../../failureStreakLog';
 
 /** The gateway calls a folder project's Hermes row needs. */
 export interface FolderProjectRowGateway {
@@ -20,8 +22,11 @@ function isRealId(id: string | null | undefined): id is string {
   return Boolean(id) && !id!.startsWith('fs:');
 }
 
-function warn(project: HermesProjectRecord, error: unknown): void {
-  console.warn(`[projects] row: ${project.id}`, errorText(error));
+/** Every project list tries a failed row again, so a failure is logged once until the row works. */
+const rowFailures = createFailureStreakLog('projects');
+
+function logStepFailed(message: string, project: HermesProjectRecord, error: unknown): void {
+  persistDebugLog('projects', message, { projectId: project.id, ...errorIdentity(error) });
 }
 
 /**
@@ -36,7 +41,7 @@ async function adoptRow(
   rowName?: string
 ): Promise<string> {
   if (rowName !== project.name) {
-    await gateway.renameProject(id, project.name).catch((error) => warn(project, error));
+    await gateway.renameProject(id, project.name).catch((error) => logStepFailed('project row rename failed', project, error));
   }
   return id;
 }
@@ -84,7 +89,9 @@ async function ensureRow(
       const old = new Set([project.legacyContainerPath, previousPath]);
       for (const folder of old) {
         if (!folder || folder === target) continue;
-        await gateway.removeProjectFolder(id, folder).catch((error) => warn(project, error));
+        await gateway
+          .removeProjectFolder(id, folder)
+          .catch((error) => logStepFailed('project row folder remove failed', project, error));
       }
       return null;
     } catch (error) {
@@ -133,9 +140,10 @@ export async function ensureFolderProjectRows(
     try {
       const id = await ensureRow(gateway, project, listed, previousPaths.get(project.id));
       changed = true;
+      rowFailures.succeeded(project.id);
       if (id && id !== project.hermesProjectId) recordRowId(project, id);
     } catch (error) {
-      warn(project, error);
+      rowFailures.failed(project.id, 'project row failed', { projectId: project.id, ...errorIdentity(error) });
     }
   }
   return { changed };

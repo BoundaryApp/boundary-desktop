@@ -9,12 +9,12 @@ import type { CodingChangeMode } from './codingFoldersStore';
 import { useCodingGrant } from './useCodingGrant';
 import { CodingBusyButtons, CodingBusyWarning } from './CodingBusyChoice';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Callout } from '../../components/ui/alert';
-import { Button } from '../../components/ui/button';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Checkbox } from '../../components/ui/checkbox';
-import { Input } from '../../components/ui/input';
-import { Segmented } from '../../components/ui/segmented';
+import { Callout, FormError } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
+import { Input } from '@boundaryapp/ui/input';
+import { Segmented } from '@boundaryapp/ui/segmented';
 import { CODING_COPY } from './codingCopy';
 import { INSTALL_GIT, THIS_HOST } from '../thisHost';
 
@@ -158,7 +158,7 @@ export const NewFolderForm: React.FC<NewFolderFormProps> = ({
           aria-invalid={taken || Boolean(check && !check.success)}
         />
       </label>
-      {check && !check.success ? <p className="wb-sheet-error">{check.error}</p> : null}
+      {check && !check.success ? <FormError>{check.error}</FormError> : null}
       <div className="wb-field">
         <span>Location</span>
         <div className="wb-field-row">
@@ -174,7 +174,7 @@ export const NewFolderForm: React.FC<NewFolderFormProps> = ({
           </Button>
         </div>
       </div>
-      {parentError ? <p className="wb-sheet-error">{parentError}</p> : null}
+      <FormError>{parentError}</FormError>
       {ready ? (
         <div className="wb-will-create">
           Will create <span className="mono">{abbreviateHome(target)}</span>
@@ -245,7 +245,7 @@ export const NewFolderForm: React.FC<NewFolderFormProps> = ({
         <p className="wb-sheet-help">{agentName} can read it and list it in the project index.</p>
       )}
       {agent?.busy ? <CodingBusyWarning agent={agent} verb="add" look="sheet" /> : null}
-      {error ? <p className="wb-sheet-error">{error}</p> : null}
+      <FormError>{error}</FormError>
       <div className="wb-sheet-actions">
         <Button variant="secondary" block type="button" disabled={busy} onClick={onBack}>
           Back

@@ -1,4 +1,4 @@
-import type { StepLook } from '../components/ui/step-list';
+import type { StepLook } from '@boundaryapp/ui/step-list';
 import type {
   RuntimeProvisionSnapshot,
   RuntimeProvisionStage,

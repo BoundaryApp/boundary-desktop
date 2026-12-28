@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Field } from '../../../components/ui/field';
-import { NativeSelect } from '../../../components/ui/native-select';
+import { Field } from '@boundaryapp/ui/field';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
 
 async function listDevices(): Promise<MediaDeviceInfo[]> {
   try {

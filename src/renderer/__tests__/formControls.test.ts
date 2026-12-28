@@ -4,13 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const index = readFileSync(join(here, '../../index.css'), 'utf8');
-const tokens = readFileSync(join(here, '../styles/tokens.css'), 'utf8');
+const styles = join(here, '../../../packages/ui/src/styles');
+const theme = readFileSync(join(styles, 'theme.css'), 'utf8');
+const tokens = readFileSync(join(styles, 'tokens.css'), 'utf8');
 const workbench = readFileSync(join(here, '../product/chat/workbench.css'), 'utf8');
 
-/** The `select { ... }` block inside index.css's base layer. */
+/** The `select { ... }` block inside theme.css's base layer. */
 function baseSelectRule(): string {
-  const layer = index.slice(index.indexOf('@layer base {'));
+  const layer = theme.slice(theme.indexOf('@layer base {'));
   const match = /\n {2}select \{([\s\S]*?)\n {2}\}/.exec(layer);
   return match ? match[1] : '';
 }
@@ -36,8 +37,9 @@ describe('select caret', () => {
 describe('field captions', () => {
   it('styles only a span directly inside .wb-field as its caption', () => {
     // A descendant selector turned red errors in a Field hint into faint uppercase captions.
-    expect(workbench).toMatch(/\.wb-field > span,\n\.wb-field-label \{/);
-    expect(workbench).not.toMatch(/\.wb-field span[,\s{]/);
+    const field = readFileSync(join(styles, 'field.css'), 'utf8');
+    expect(field).toMatch(/\.wb-field > span,\n\.wb-field-label \{/);
+    expect(field + workbench).not.toMatch(/\.wb-field span[,\s{]/);
   });
 });
 
@@ -75,7 +77,7 @@ describe('cascade layers', () => {
   }
 
   it('puts every app rule in a layer, so utilities outrank app rules', () => {
-    const files = stylesheets(join(root, 'src')).filter((path) => !path.endsWith('tokens.css'));
+    const files = ['src', 'packages/ui/src'].flatMap((dir) => stylesheets(join(root, dir))).filter((path) => !/(tokens|fonts)\.css$/.test(path));
     expect(files.length).toBeGreaterThan(10);
     for (const path of files) {
       const statements = topLevel(readFileSync(path, 'utf8'));
@@ -89,8 +91,8 @@ describe('cascade layers', () => {
   });
 });
 
-/** Every stylesheet under src/ except index.css, tokens.css and experiments (which keep their own
- *  inputs), as [path from repo root, css without comments]. */
+/** Every stylesheet under src/ and packages/ui/src except index.css, theme.css (the select's base rule),
+ *  tokens.css and experiments (which keep their own inputs), as [path from repo root, css without comments]. */
 function appStylesheets(): [string, string][] {
   const root = join(here, '../../..');
   const walk = (dir: string): string[] =>
@@ -99,8 +101,8 @@ function appStylesheets(): [string, string][] {
       if (entry.isDirectory()) return entry.name === 'node_modules' || entry.name === 'experiments' ? [] : walk(path);
       return entry.name.endsWith('.css') ? [path] : [];
     });
-  return walk(join(root, 'src'))
-    .filter((path) => !/(^|\/)(index|tokens)\.css$/.test(path))
+  return [...walk(join(root, 'src')), ...walk(join(root, 'packages/ui/src'))]
+    .filter((path) => !/(^|\/)(index|theme|tokens)\.css$/.test(path))
     .map((path) => [relative(root, path), readFileSync(path, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')]);
 }
 
@@ -160,12 +162,12 @@ function isBareControl(compound: string): boolean {
 // Rules that still style a bare control, each with its reason.
 const BARE_CONTROL_ALLOWED: [RegExp, string][] = [
   [
-    /^\.workbench :is\(/,
+    /^\.wb-page :is\(/,
     "the shell's transition and focus for every control; the focus rule skips data-slot controls and serves the range slider, assistant-ui's composer and message editor, and experiments' inputs (ADR 0064 §10)",
   ],
   [/^\.wb-prose :is\(/, 'transition and focus for controls inside a reply'],
   [/^\.wb-thread-head :is\(/, "keeps controls in the thread header out of the window's drag region"],
-  [/^\.wb-composer(\.is-locked)? textarea/, "assistant-ui's composer (ComposerPrimitive.Input), which isn't a components/ui control"],
+  [/^\.wb-composer(\.is-locked)? textarea/, "assistant-ui's composer (ComposerPrimitive.Input), which isn't a @boundaryapp/ui control"],
   [/^\.wb-input-box textarea:not\(:where\(\[data-slot\]\)\)$/, "assistant-ui's composer inside its input box"],
   [/^\.wb-reply-text-slider input/, 'the reply text range slider, which has no primitive'],
 ];
@@ -177,7 +179,7 @@ describe('bare form controls', () => {
       for (const selector of selectors(css)) {
         if (!isBareControl(subject(selector))) continue;
         if (BARE_CONTROL_ALLOWED.some(([allowed]) => allowed.test(selector))) continue;
-        found.push(`${file}: ${selector} styles a bare form control. Style the component in components/ui/control.css.`);
+        found.push(`${file}: ${selector} styles a bare form control. Style the component in packages/ui.`);
       }
     }
     expect(found).toEqual([]);
@@ -188,7 +190,7 @@ describe('bare form controls', () => {
     for (const [file, css] of appStylesheets()) {
       for (const selector of selectors(css)) {
         if (/(?:\.wb-switch|\.wb-circle-switch|\.wn-switch button)(?:\.[\w-]+|\[[^\]]*\]|::?[\w-]+(?:\([^)]*\))?)*$/.test(selector)) {
-          found.push(`${file}: ${selector} restyles a switch. Switch draws itself from components/ui/choice.css (ADR 0064).`);
+          found.push(`${file}: ${selector} restyles a switch. Switch draws itself from packages/ui (ADR 0064).`);
         }
       }
     }
@@ -222,10 +224,10 @@ describe('choice buttons', () => {
   it('no app rule keys a look on aria-pressed, aria-checked or role=radio', () => {
     const found: string[] = [];
     for (const [file, css] of appStylesheets()) {
-      if (file.startsWith('src/renderer/components/ui/')) continue;
+      if (file.startsWith('packages/ui/')) continue;
       for (const selector of selectors(css)) {
         if (!/\[aria-pressed|\[role=(?:'radio'|"radio"|radio)\]|\[aria-checked/.test(selector)) continue;
-        found.push(`${file}: ${selector} keys a look on aria-pressed, aria-checked or role=radio. Use the components/ui control.`);
+        found.push(`${file}: ${selector} keys a look on aria-pressed, aria-checked or role=radio. Use the @boundaryapp/ui control.`);
       }
     }
     expect(found).toEqual([]);
@@ -234,7 +236,7 @@ describe('choice buttons', () => {
 
 // App-wide rules that list [role='option'] beside every other control, with their reason.
 const MENU_ROLE_ALLOWED: [RegExp, string][] = [
-  [/^\.(?:workbench|wb-prose) :is\(button, a, summary, /, "the shared control transition and focus ring, which list every control's role"],
+  [/^\.(?:wb-page|wb-prose) :is\(button, a, summary, /, "the shared control transition and focus ring, which list every control's role"],
 ];
 
 describe('menus and listboxes', () => {
@@ -249,7 +251,7 @@ describe('menus and listboxes', () => {
     for (const [file, css] of appStylesheets()) {
       for (const selector of selectors(css)) {
         if (old.test(selector) || oldRow.test(selector)) {
-          found.push(`${file}: ${selector} styles a menu or list row. Use Menu or Listbox from components/ui (ADR 0068).`);
+          found.push(`${file}: ${selector} styles a menu or list row. Use Menu or Listbox from @boundaryapp/ui (ADR 0068).`);
         }
       }
     }
@@ -259,11 +261,11 @@ describe('menus and listboxes', () => {
   it('no app rule keys a look on aria-selected or a menu or option role', () => {
     const found: string[] = [];
     for (const [file, css] of appStylesheets()) {
-      if (file.startsWith('src/renderer/components/ui/')) continue;
+      if (file.startsWith('packages/ui/')) continue;
       for (const selector of selectors(css)) {
         if (!/\[aria-checked|\[aria-selected|\[role=['"]?menu|\[role=(?:'option'|"option"|option)\]/.test(selector)) continue;
         if (MENU_ROLE_ALLOWED.some(([allowed]) => allowed.test(selector))) continue;
-        found.push(`${file}: ${selector} keys a look on a menu or option state. Use Menu or Listbox from components/ui (ADR 0068).`);
+        found.push(`${file}: ${selector} keys a look on a menu or option state. Use Menu or Listbox from @boundaryapp/ui (ADR 0068).`);
       }
     }
     expect(found).toEqual([]);
@@ -302,7 +304,7 @@ describe('tabs', () => {
     const found: string[] = [];
     for (const [file, css] of appStylesheets()) {
       for (const selector of selectors(css)) {
-        if (old.test(selector)) found.push(`${file}: ${selector} styles a tab. Use Tabs from components/ui.`);
+        if (old.test(selector)) found.push(`${file}: ${selector} styles a tab. Use Tabs from @boundaryapp/ui.`);
       }
     }
     expect(found).toEqual([]);

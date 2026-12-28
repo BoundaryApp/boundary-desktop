@@ -2,7 +2,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
-import { openMenu } from '../../../__tests__/openMenu';
+import { openMenu } from '@boundaryapp/ui/testing';
 import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 

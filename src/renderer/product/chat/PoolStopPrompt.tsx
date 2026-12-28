@@ -5,11 +5,11 @@ import { LevelBadge } from '../inference/LevelBadge';
 import { openInference } from '../inference/inferenceNavigation';
 import { poolModelName } from '../inference/entries';
 import { poolContext, useConfidentialState } from '../inference/useConfidentialState';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 
 /** What the stop says when there's no local model to send with; the same words as the plain stop. */
 export const NO_LOCAL_MODEL_TEXT =
-  'Connect a local model in Settings, mark a shared model’s provider Private in Circles, or turn off Private for the project.';
+  'Connect a local model in Inference, mark a shared model’s provider Private in Circles, or turn off Private for the project.';
 
 /**
  * A private project's send stopped at a pool no added provider qualifies for (confidential

@@ -5,16 +5,15 @@ import { fileURLToPath } from 'node:url';
 // The JSX opening-tag scan the raw-control ratchets share (every raw-control and hand-styled-button scan): which
 // .tsx files to read, and each tag's own attributes, without strings, comments or nested tags.
 
-/** The repository root, the renderer's sources and components/ui, which the scans skip. */
+/** The repository root and the renderer's sources. The shared components are in packages/ui, outside them. */
 export const root = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 export const renderer = join(root, 'src/renderer');
-export const ui = join(renderer, 'components/ui');
 
-/** Product .tsx files under `dir`, skipping tests and `skip` (usually components/ui). */
-export function sources(dir: string, skip?: string): string[] {
+/** Product .tsx files under `dir`, skipping tests. */
+export function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) return entry.name === '__tests__' || path === skip ? [] : sources(path, skip);
+    if (entry.isDirectory()) return entry.name === '__tests__' ? [] : sources(path);
     return entry.name.endsWith('.tsx') ? [path] : [];
   });
 }

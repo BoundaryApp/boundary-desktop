@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
-import { InfoTip } from '../components/ui/info-tip';
+import { InfoTip } from '@boundaryapp/ui/info-tip';
 import type { WebSearchMode, WebSearchModeState } from '../../shared/webSearchMode';
-import { Button } from '../components/ui/button';
-import { ChoiceGroup } from '../components/ui/choice-group';
-import { ChoiceRow } from '../components/ui/choice-row';
-import { Radio } from '../components/ui/radio';
+import { Button } from '@boundaryapp/ui/button';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Radio } from '@boundaryapp/ui/radio';
 import { useBuiltinAgentName } from './useBuiltinAgentName';
 import { errorText } from '../../shared/utils/errorText';
-import { Callout } from '../components/ui/alert';
+import { Callout } from '@boundaryapp/ui/alert';
 
 /**
  * Settings → Agent browser → Web search: who answers Hermes's web searches and page reads (the

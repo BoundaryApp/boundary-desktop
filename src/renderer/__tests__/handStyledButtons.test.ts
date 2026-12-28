@@ -5,7 +5,7 @@ import { attributes, renderer, root, sources } from './jsxScan';
 import allowances from './handStyledButtons.allowances.json';
 
 // A <button> that takes the button look from workbench classes instead of rendering
-// <Button> from components/ui/button (ADR 0061). Each file may keep the count in the
+// <Button> from @boundaryapp/ui/button (ADR 0061). Each file may keep the count in the
 // allowances file while call sites move; counts only go down.
 const HAND_STYLED = /\bwb-btn\b|\bwb-btn-|\bwb-inference-btn\b/;
 
@@ -38,7 +38,7 @@ describe('hand-styled buttons', () => {
   it('no file has more hand-styled buttons than its allowance', () => {
     const over = [...counts]
       .filter(([file, count]) => count > (allowed[file] ?? 0))
-      .map(([file, count]) => `${file}: ${count} hand-styled buttons, allowance ${allowed[file] ?? 0}. Use <Button> from components/ui/button.`);
+      .map(([file, count]) => `${file}: ${count} hand-styled buttons, allowance ${allowed[file] ?? 0}. Use <Button> from @boundaryapp/ui/button.`);
     expect(over).toEqual([]);
   });
 

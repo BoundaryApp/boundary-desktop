@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Chip } from '../../components/ui/chip';
-import { ChipGroup } from '../../components/ui/chip-group';
+import { Chip } from '@boundaryapp/ui/chip';
+import { ChipGroup } from '@boundaryapp/ui/chip-group';
 import type { Category } from '../../../shared/writingCheck/rules';
 import { formatDayAndTime } from '../../../shared/messageTime';
 import { cachedCheck, checkedBlocks } from './writingCheckView';

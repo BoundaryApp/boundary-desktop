@@ -5,8 +5,8 @@ import { SETTINGS_PANELS } from './settingsPanels';
 import { SETTINGS_TABS, isSettingsPanelTab, type OpenSettingsRequest } from './settingsNavigation';
 import { experimentSettingsTabs } from '../experiments';
 import { GeneralSettings } from './GeneralSettings';
-import { Button } from '../components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
+import { Button } from '@boundaryapp/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@boundaryapp/ui/tabs';
 
 interface ProductSettingsScreenProps {
   onBack: () => void;

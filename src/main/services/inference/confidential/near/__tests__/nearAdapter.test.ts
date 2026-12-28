@@ -509,7 +509,7 @@ describe('chat', () => {
       model: MODEL,
       messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] }],
     });
-    expect(await adapterFor(near).chat(body, signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
+    expect(await adapterFor(near).chat(body, signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400, refusedHere: true } });
     expect(near.chats).toHaveLength(0);
   });
 

@@ -6,7 +6,7 @@ import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { setRunningTurnsForTests } from '../../chat/runningTurns';
 import { dispatchAppCommand } from '../../useAppShortcuts';
 import { AgentButton } from '../AgentButton';
-import { flushMenu } from '../../../__tests__/openMenu';
+import { flushMenu } from '@boundaryapp/ui/testing';
 import { resetAgentButtonSpotForTests } from '../agentButtonSpot';
 import { resetPanelChatForTests, setPanelChat } from '../../agentPanel/agentPanelChat';
 

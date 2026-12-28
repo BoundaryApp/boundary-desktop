@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import type { RuntimeProvisionSnapshot } from '../../shared/types/capability';
 import { APP_NAME } from '../../shared/buildIdentity';
-import { StepListRow } from '../components/ui/step-list';
-import { DebugLogCopy } from '../components/settings/DebugLogCopy';
+import { StepListRow } from '@boundaryapp/ui/step-list';
+import { DebugLogCopy } from './DebugLogCopy';
 import { formatElapsed } from '../lib/time';
 import { SetupShell } from './SetupShell';
 import {

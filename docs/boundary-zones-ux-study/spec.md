@@ -61,12 +61,12 @@ Level A counts as inside because ADR 0047 decision 6 defines it as checked hardw
 
 ## Acceptance criteria
 
-1. [ ] The ring renders in all three zones, with and without the dot, at 12, 16 and 24 px, in both themes, and reads in grayscale.
-2. [ ] The composer zone line shows one summary for the words and one for the tools, and collapses to **Inside the boundary** when every route is inside.
+1. [ ] The ring renders in all three zones, with and without the dot, at 12 and 16 px, in both themes, and reads in grayscale.
+2. [x] The composer zone line shows one summary for the words and one for the tools, and collapses to **Inside the boundary** when every route is inside.
 3. [ ] The popover lists each route with its destination and reason, and names a fallback to a lower zone.
-4. [ ] A turn that used an outside tool gets one crossing line naming kinds, counts and hosts; a turn that stayed inside gets none. A unit test checks the line never contains tool arguments other than the host.
+4. [x] A turn that used an outside tool gets one crossing line naming kinds, counts and hosts; a turn that stayed inside gets none. A unit test checks the line never contains tool arguments other than the host.
 5. [ ] A tool missing from Boundary's table shows as outside with the unknown-tool reason.
-6. [ ] The inspector's **What left this chat** groups crossings by destination and empties when the chat is deleted.
+6. [x] The inspector's **What left this chat** groups crossings by destination and empties when the chat is deleted.
 7. [ ] A private project's composer line names outside tools that can still run, until open question 1 is settled.
-8. [ ] Level C's badge uses neutral colors.
+8. [x] Level C's badge uses neutral colors.
 9. [x] The help page ships with the text in the prototype, updated for anything the build changes.

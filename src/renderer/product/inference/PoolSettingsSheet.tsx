@@ -1,16 +1,16 @@
 import React from 'react';
 import { withExclusion, type Precision, type PoolSettings, type TrustLevel } from '../../../shared/types/confidential';
-import { Button } from '../../components/ui/button';
-import { NativeSelect } from '../../components/ui/native-select';
-import { Field } from '../../components/ui/field';
-import { Sheet } from '../../components/ui/sheet';
+import { Button } from '@boundaryapp/ui/button';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
+import { Field } from '@boundaryapp/ui/field';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { CONFIDENTIAL_COPY } from './confidentialCopy';
 import { LevelBadge } from './LevelBadge';
 import { useConfidentialState } from './useConfidentialState';
-import { Switch } from '../../components/ui/switch';
-import { ChoiceGroup } from '../../components/ui/choice-group';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Radio } from '../../components/ui/radio';
+import { Switch } from '@boundaryapp/ui/switch';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Radio } from '@boundaryapp/ui/radio';
 
 const LEVEL_TITLES: Record<TrustLevel, string> = { A: 'Level A only', B: 'Level B or better', C: 'Any level' };
 const LEVELS: TrustLevel[] = ['A', 'B', 'C'];

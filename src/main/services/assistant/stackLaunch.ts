@@ -20,7 +20,7 @@ async function hasModelToApply(): Promise<boolean> {
 /**
  * Full setup-step path: ensure running, then sync LLM into Hermes. With no model connected
  * (the user chose **Set up later**), setup finishes without one: Hermes's bootstrap points it at
- * llm-proxy, which answers 503 until a model is connected in Settings and applied.
+ * llm-proxy, which answers 503 until a model is connected in Inference and applied.
  */
 export async function ensureAssistantStackAndApplyLlm(): Promise<EnsureAssistantStackResult> {
   const ensured = await ensureAssistantStackRunning();

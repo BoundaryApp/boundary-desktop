@@ -283,9 +283,10 @@ function innerMessage(message: Record<string, unknown>, alias: (id: unknown) => 
  * `idAliases`. Version 4 seals all of it, so the allowlist is data minimisation: NEAR gets the
  * fields a chat needs and nothing else Hermes adds. Throws `UnsupportedContent` for non-text
  * content, a non-string text field, `messages` or `tools` that isn't a list, top-level
- * `functions`, `prediction` or `stop`, a `response_format` other than `text` or `json_object`,
- * and tool calls, tools or an object `tool_choice` whose type isn't `function`. A string
- * `tool_choice` other than `auto`, `none` or `required` is dropped.
+ * `functions`, `prediction` or `stop`, a `response_format` other than `text`, `json_object` or
+ * `json_schema` (which goes out as `json_object`, without its schema), and tool calls, tools or
+ * an object `tool_choice` whose type isn't `function`. A string `tool_choice` other than `auto`,
+ * `none` or `required` is dropped.
  */
 export function innerRequest(body: Record<string, unknown>): Record<string, unknown> {
   const { plain, out } = reducedRequest(body);

@@ -5,7 +5,7 @@ import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import { InspectorToggleProvider, type InspectorToggleState } from '../InspectorToggle';
 import { ThreadHead, type ThreadHeadProps } from '../ThreadHead';
-import { openMenu } from '../../../__tests__/openMenu';
+import { openMenu } from '@boundaryapp/ui/testing';
 
 const agents = [
   { slug: 'assistant', displayName: 'Marlow', builtIn: true },

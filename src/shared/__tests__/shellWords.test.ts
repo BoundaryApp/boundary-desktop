@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitCommandLine } from '../shellWords';
+import { splitCommandLine, splitWordsLenient } from '../shellWords';
 
 describe('splitCommandLine', () => {
   it('splits commands and stages and pulls out redirects', () => {
@@ -76,5 +76,22 @@ describe('splitCommandLine', () => {
 
   it('returns no commands for an empty line', () => {
     expect(splitCommandLine('  ')).toEqual([]);
+  });
+});
+
+describe('splitWordsLenient', () => {
+  it('splits commands and stages outside quotes', () => {
+    expect(splitWordsLenient(`log show --last 5m | grep -i 'a | b' && echo "x;y"; ls`)).toEqual([
+      [
+        ['log', 'show', '--last', '5m'],
+        ['grep', '-i', 'a | b'],
+      ],
+      [['echo', 'x;y']],
+      [['ls']],
+    ]);
+  });
+
+  it('keeps an unclosed quote to the end', () => {
+    expect(splitWordsLenient(`grep 'oops`)).toEqual([[['grep', 'oops']]]);
   });
 });

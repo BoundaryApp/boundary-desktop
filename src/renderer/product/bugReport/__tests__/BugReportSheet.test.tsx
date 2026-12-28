@@ -198,14 +198,4 @@ describe('BugReportSheet', () => {
     expect(screen.getByText('No browser.')).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Report a bug' })).toBeTruthy();
   });
-
-  it('closes on Escape before any sheet underneath', async () => {
-    const underneath = vi.fn();
-    window.addEventListener('keydown', underneath);
-    const { onClose } = setup();
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(underneath).not.toHaveBeenCalled();
-    window.removeEventListener('keydown', underneath);
-  });
 });

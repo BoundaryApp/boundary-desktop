@@ -11,7 +11,7 @@ import { isOneOf } from '../../../shared/utils/isOneOf';
 import { isRecord } from '../../../shared/utils/isRecord';
 import { textOr } from '../../../shared/utils/coerce';
 import type { StackFiles } from '../stackHost/types';
-import { outcomeError, outcomeText, storedBeforeFailure, type AddonScriptOutcome } from './addonScript';
+import { ADDON_SCRIPT_TIMEOUT_MS, outcomeError, outcomeText, storedBeforeFailure, type AddonScriptOutcome } from './addonScript';
 import { readAliasAccounts, readEmailAliasEnabled } from './emailAliasAddon';
 
 // Email alias accounts and the aliases on them (CR 0049 R1, stack v0.3.24). `addon.sh connect
@@ -19,8 +19,6 @@ import { readAliasAccounts, readEmailAliasEnabled } from './emailAliasAddon';
 // `alias.sh list|enable|disable|delete` work on the aliases the stack made. The key goes to the
 // script's stdin only. Logs take account names, codes and counts, never an alias or a site.
 
-/** The check has a 20 s limit per request to the service, then Hermes reloads. */
-const CONNECT_TIMEOUT_MS = 300_000;
 /** `list` reads the account's aliases a page at a time, each with a 20 s limit. */
 const ALIAS_TIMEOUT_MS = 120_000;
 
@@ -102,7 +100,7 @@ const disconnectArgs = (slug: string) => ['disconnect', 'email-alias', '--instan
 
 /** Takes an account that was only now connected out again. True when nothing of it is left. */
 async function takeOut(deps: AliasDeps, slug: string, why: string): Promise<boolean> {
-  const removed = await deps.run('addon.sh', disconnectArgs(slug), { timeoutMs: CONNECT_TIMEOUT_MS });
+  const removed = await deps.run('addon.sh', disconnectArgs(slug), { timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.disconnect });
   // The stack deletes the account before it reloads Hermes, so a failed reload still removed it.
   const gone = removed.kind === 'done' || !(await isStored(deps, slug));
   deps.log('connect undone', { slug, why, outcome: removed.kind, error: outcomeError(removed), gone });
@@ -130,7 +128,7 @@ export function connectAliasAccount(deps: AliasDeps, input: AliasConnectInput): 
           ...(input.domain ? { domain: input.domain } : {}),
         },
         secretKeys: ['api_key'],
-        timeoutMs: CONNECT_TIMEOUT_MS,
+        timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.connect,
       }
     );
     deps.log('connect', {
@@ -163,7 +161,7 @@ export function connectAliasAccount(deps: AliasDeps, input: AliasConnectInput): 
 export async function disconnectAliasAccount(deps: AliasDeps, rawSlug: unknown): Promise<void> {
   const slug = knownSlug(rawSlug);
   await deps.exclusive(async () => {
-    const outcome = await deps.run('addon.sh', disconnectArgs(slug), { timeoutMs: CONNECT_TIMEOUT_MS });
+    const outcome = await deps.run('addon.sh', disconnectArgs(slug), { timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.disconnect });
     deps.log('disconnect', { slug, outcome: outcome.kind, error: outcomeError(outcome) });
     if (outcome.kind !== 'done' && outcomeError(outcome) !== 'not_found') throw new Error(outcomeText(outcome));
   });

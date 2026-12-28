@@ -35,15 +35,13 @@ export type ServiceCredential = 'member' | 'instance';
 export const LOCAL_TWENTY_SERVICE = 'twenty.main';
 
 /** A Twenty workspace's service id: `twenty.<slug>` (ADR 0072 §1). */
-export const twentyServiceId = (slug: string): string => `twenty.${slug}`;
+export const twentyServiceId = (slug: string): string => serviceIdOf('twenty', slug);
 
 /** The workspace slug in a Twenty service id, or null when `service` isn't one. */
 export function twentySlugOf(service: string): string | null {
-  return service.startsWith('twenty.') && service.length > 'twenty.'.length ? service.slice('twenty.'.length) : null;
+  const named = serviceKindOf(service);
+  return named?.kind === 'twenty' ? named.slug : null;
 }
-
-/** An Actual budget's service id: `actual.<slug>` (ADR 0072 §1). */
-export const actualServiceId = (slug: string): string => serviceIdOf('actual', slug);
 
 /** The add-on and instance slug a service id names, or null when it isn't `<add-on>.<slug>`. */
 export function serviceKindOf(service: string): { kind: ServiceKind; slug: string } | null {

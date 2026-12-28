@@ -438,7 +438,7 @@ describe('innerRequest', () => {
       { messages: [], prediction: { type: 'content', content: 'secret' } },
       { messages: [], stop: ['secret'] },
       { messages: [], stop: 'secret' },
-      { messages: [], response_format: { type: 'json_schema', json_schema: { name: 'secret', schema: {} } } },
+      { messages: [], response_format: { type: 'json_schema', json_schema: 'secret' } },
       { messages: [], response_format: { type: 'grammar', grammar: 'secret' } },
       { messages: [], response_format: 'json_object' },
       { messages: [], model: 42 },
@@ -447,6 +447,16 @@ describe('innerRequest', () => {
     const allowed = innerRequest({ model: 'm', messages: [{ role: 'assistant', content: 'ok', function_call: null, audio: null }], functions: null, prediction: null, stop: null, response_format: null });
     expect(allowed).toEqual({ model: 'm', messages: [{ role: 'assistant', content: 'ok' }] });
     expect(innerRequest({ model: 'm', messages: [], response_format: { type: 'text' } }).response_format).toEqual({ type: 'text' });
+  });
+
+  it('asks for json_object in place of a json_schema and seals no schema text', () => {
+    const out = innerRequest({
+      model: 'm',
+      messages: [],
+      response_format: { type: 'json_schema', json_schema: { name: 'secret_name', strict: true, schema: { type: 'object', properties: { title: { type: 'string', description: 'secret' } } } } },
+    });
+    expect(out).toEqual({ model: 'm', messages: [], response_format: { type: 'json_object' } });
+    expect(JSON.stringify(out)).not.toContain('secret');
   });
 
   it('drops replayed reasoning, Hermes tool call keys and message fields outside the allowlist', () => {

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { AgentChatPanel } from '../agentPanel/AgentChatPanel';
 import { usePanelChat } from '../agentPanel/agentPanelChat';
 import { useFocusComposer } from '../agentPanel/useFocusComposer';

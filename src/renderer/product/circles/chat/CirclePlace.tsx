@@ -31,7 +31,7 @@ import { FolderMark, FolderView, SharedFolderIcon } from './FolderView';
 import { ShareFolderSheet } from './ShareFolderSheet';
 import { folderState } from './sharedFolderView';
 import { useSharedFolders } from './useSharedFolders';
-import { Button } from '../../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import './circleChat.css';
 import './sharedFolders.css';
 import { THIS_HOST } from '../../thisHost';

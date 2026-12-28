@@ -6,13 +6,15 @@ import { describe, expect, it, vi } from 'vitest';
 // experiment can draw their own built-in mark; this file checks the app's own.
 vi.mock('../../../experiments', () => ({ rendererExperiments: [] }));
 
-import { AgentMark, BuiltinAgentSectionMark, ConversationMark } from '../ConversationMark';
+import { AgentMark, ConversationMark } from '../ConversationMark';
 
 const mark = (container: HTMLElement) => container.querySelector('.wb-kind-mark') as HTMLElement;
 
-describe("the built-in agent's section head", () => {
+const hermes = { slug: 'hermes', displayName: 'Hermes', builtIn: true };
+
+describe("the built-in agent's own mark", () => {
   it('shows the start-up face at 14px', () => {
-    const { container } = render(<BuiltinAgentSectionMark />);
+    const { container } = render(<AgentMark agent={hermes} size={14} />);
     const face = container.querySelector('.wb-kind-mark.is-hermes.is-14.is-face');
     expect(face?.querySelector('svg')?.getAttribute('viewBox')).toBe('0.5 0.3 13 13');
     // The antenna's ball, and the head with its eyes cut out of it.
@@ -21,7 +23,7 @@ describe("the built-in agent's section head", () => {
   });
 
   it("differs from the speech bubble that marks the agent's chats", () => {
-    const head = render(<BuiltinAgentSectionMark />).container.querySelector('svg');
+    const head = render(<AgentMark agent={hermes} size={14} />).container.querySelector('svg');
     const row = render(<ConversationMark kind="hermes" />).container.querySelector('svg');
     expect(row?.getAttribute('viewBox')).toBe('-2 -1.6 20 20');
     expect(head?.innerHTML).not.toBe(row?.innerHTML);
@@ -31,9 +33,7 @@ describe("the built-in agent's section head", () => {
 describe('AgentMark', () => {
   it('gives the built-in agent its face, not the mark its chats use', () => {
     for (const size of [14, 18, 24] as const) {
-      const { container } = render(
-        <AgentMark agent={{ slug: 'hermes', displayName: 'Hermes', builtIn: true }} size={size} />
-      );
+      const { container } = render(<AgentMark agent={hermes} size={size} />);
       expect(mark(container).className).toBe(`wb-kind-mark is-hermes is-${size} is-face`);
       expect(mark(container).querySelector('circle')).not.toBeNull();
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { errorName, errorText } from '../errorText';
+import { errorIdentity, errorName, errorText } from '../errorText';
 
 describe('errorText', () => {
   it('reads an Error message and stringifies anything else', () => {
@@ -13,6 +13,19 @@ describe('errorText', () => {
     expect(errorText(new Error(''), 'Try again.')).toBe('Try again.');
     expect(errorText({ code: 1 }, 'Try again.')).toBe('Try again.');
     expect(errorText(undefined, 'Try again.')).toBe('Try again.');
+  });
+});
+
+describe('errorIdentity', () => {
+  it('reads the name and code and never the message', () => {
+    const refused = Object.assign(new TypeError('secret path'), { code: 'ENOENT' });
+    expect(errorIdentity(refused)).toEqual({ errorName: 'TypeError', errorCode: 'ENOENT' });
+    expect(errorIdentity(new Error('secret path'))).toEqual({ errorName: 'Error' });
+  });
+
+  it('has nothing to say about a value that is not an object', () => {
+    expect(errorIdentity('secret path')).toEqual({});
+    expect(errorIdentity(null)).toEqual({});
   });
 });
 

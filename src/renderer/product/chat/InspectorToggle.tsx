@@ -1,7 +1,7 @@
 import React, { createContext, useContext } from 'react';
 import { ariaShortcut, formatShortcut } from '../../../shared/appCommands';
 import { isMacPlatform } from '../useAppShortcuts';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import type { PanelDetails } from './rightPanelDetails';
 
 /** What the center pane's headers need to draw the inspector toggle (ADR 0069 §1). */

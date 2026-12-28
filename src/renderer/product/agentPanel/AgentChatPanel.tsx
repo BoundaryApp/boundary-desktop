@@ -11,8 +11,8 @@ import { keepIfEqual } from '../chat/useChatLists';
 import { defaultThreadId, useOpenChatIds } from '../chat/useOpenChatIds';
 import { agentChats, panelChatNow, setPanelChat, usePanelChat } from './agentPanelChat';
 import { THIS_HOST } from '../../host/wording';
-import { Button } from '../../components/ui/button';
-import { NativeSelect } from '../../components/ui/native-select';
+import { Button } from '@boundaryapp/ui/button';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
 import { errorText } from '../../../shared/utils/errorText';
 import './agentPanel.css';
 

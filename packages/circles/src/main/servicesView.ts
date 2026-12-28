@@ -36,7 +36,9 @@ import {
   circleByKey,
   getCirclesState,
   getSharedServices,
+  onCircleLeaving,
   onCircleRecord,
+  onCircleRemoved,
   onCircleSignal,
   onCirclesReady,
   onCirclesSnapshot,
@@ -189,20 +191,51 @@ export async function servicesView(): Promise<SharedServicesView> {
   return { sharing, offered };
 }
 
+/** Circles the user is out of that the snapshot still lists; their offers no longer count. */
+const goneCircles = new Set<string>();
+
+/** Counts away checks, so one that a later check overtook changes nothing. */
+let awayChecks = 0;
+
 /** Keeps the Mac awake while any of this user's service offers asks for it (ADR 0048 §8). */
 async function syncServiceAway(): Promise<void> {
+  const check = ++awayChecks;
   const state = getCirclesState();
   if (state.status !== 'running') return setAwayBlocker(false, 'services');
   const me = state.snapshot.identity;
+  // Listed before anything is awaited: a snapshot that arrives meanwhile clears `goneCircles`.
+  const circles = state.snapshot.circles.filter((circle) => !goneCircles.has(circle.key));
   let away = false;
-  for (const circle of state.snapshot.circles) {
+  for (const circle of circles) {
     const records = await offersIn(circle.key).catch((): CircleRecordEntry[] => []);
     away ||= records.some((record) => {
       const offer = record.identity === me ? parseServiceOffer(record.value) : null;
       return Boolean(offer?.away && offer.available);
     });
   }
-  setAwayBlocker(away, 'services');
+  if (check !== awayChecks) return;
+  // Circles can stop during the reads, which lets the Mac sleep.
+  setAwayBlocker(away && getCirclesState().status === 'running', 'services');
+}
+
+/** `syncServiceAway` for callers that don't wait on it. */
+const syncServiceAwayInBackground = (): void => void syncServiceAway().catch((): void => undefined);
+
+/**
+ * The network sends no record change when this device leaves, deletes or is removed from a
+ * Circle, so away mode is checked then too.
+ */
+function listenForGoneCircles(): void {
+  const gone = (key: string): void => {
+    // Only a listed Circle is kept, or one rejoined later would stay left out.
+    if (circleByKey(key)) goneCircles.add(key);
+    syncServiceAwayInBackground();
+  };
+  onCircleLeaving(gone);
+  onCircleRemoved(gone);
+  onCirclesSnapshot((snapshot) => {
+    for (const key of goneCircles) if (!snapshot.circles.some((circle) => circle.key === key)) goneCircles.delete(key);
+  });
 }
 
 const changed = (): void => circlesHost().broadcast('circles:services-changed');
@@ -422,9 +455,14 @@ function listenForHandouts(): void {
 export function listenForServices(): void {
   onCircleRecord(SERVICES_APP, () => {
     changed();
-    void syncServiceAway().catch((): void => undefined);
+    syncServiceAwayInBackground();
   });
-  onCirclesReady(() => void syncServiceAway().catch((): void => undefined));
+  onCirclesReady(() => {
+    // A new network process lists only the Circles this device still has.
+    goneCircles.clear();
+    syncServiceAwayInBackground();
+  });
+  listenForGoneCircles();
   listenForHandouts();
 }
 

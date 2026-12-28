@@ -4,14 +4,15 @@ import type {
   HostBridgeApprovalEvent,
 } from '../../../shared/types/hostBridge';
 import type { IpcEventArgs } from '../../ipc';
+import { APPROVAL_TIMEOUT_MS } from './callTimeouts';
 
 /**
  * Approvals that Boundary raises for host-bridge calls (ADR 0027 §7). Unlike Hermes's own
  * approvals, these start in main: the card shows Boundary's reading of the call, and the answer
  * never travels through Hermes.
  *
- * A request nobody answers is denied after `APPROVAL_TIMEOUT_MS`, comfortably inside the MCP
- * call timeout Boundary sets in Hermes (180 s), so Hermes hears "denied" rather than a timeout.
+ * A request nobody answers is denied after `APPROVAL_TIMEOUT_MS`, inside the MCP call timeout
+ * Boundary sets in Hermes (`callTimeouts.ts`), so Hermes hears "denied" rather than a timeout.
  *
  * Stop settles them too. Hermes sends no chat id with an MCP call (CR 0054 R2), so a request is
  * tied to every chat turn running when it arrives, and stopping any of those turns settles it
@@ -20,7 +21,6 @@ import type { IpcEventArgs } from '../../ipc';
  * turn's call landing late. Requests asked while no turn ran (a scheduled job) are left alone.
  */
 
-const APPROVAL_TIMEOUT_MS = 120_000;
 /** How long after a stop a request with no turn running still counts as the stopped turn's. */
 export const STOPPED_GRACE_MS = 10_000;
 

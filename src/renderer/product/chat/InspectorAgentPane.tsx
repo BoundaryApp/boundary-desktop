@@ -4,7 +4,7 @@ import { AgentMark } from './ConversationMark';
 import type { AgentWritingVoices } from '../../../shared/types/writingVoices';
 import { WritingVoicePicker } from '../writingVoices/WritingVoicePicker';
 import { useWritingVoiceOptions } from '../writingVoices/useWritingVoiceOptions';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 
 /** Lines of role shown before "Show more" in agent details. */
 const ROLE_LINES = 4;

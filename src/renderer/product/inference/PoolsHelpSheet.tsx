@@ -1,7 +1,7 @@
 import React from 'react';
 import type { TrustLevel } from '../../../shared/types/confidential';
-import { Button } from '../../components/ui/button';
-import { Sheet } from '../../components/ui/sheet';
+import { Button } from '@boundaryapp/ui/button';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { CONFIDENTIAL_COPY } from './confidentialCopy';
 import { LevelBadge } from './LevelBadge';
 

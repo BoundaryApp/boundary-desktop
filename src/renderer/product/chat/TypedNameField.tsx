@@ -1,5 +1,5 @@
 import React from 'react';
-import { Input } from '../../components/ui/input';
+import { Input } from '@boundaryapp/ui/input';
 
 /** The "Type <name> to confirm" field a delete or removal review asks for when work could be lost. */
 export const TypedNameField: React.FC<{

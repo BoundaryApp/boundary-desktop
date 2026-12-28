@@ -48,6 +48,7 @@ vi.mock('../AssistantStackStore', async (importOriginal) => ({
 }));
 
 import { getAssistantStackAccess, reloadHermesForAddons } from '../AssistantStackService';
+import { addCodingGrantRecord, isHermesPending, resetCodingGrantStoreForTests } from '../coding/codingGrantStore';
 import { onHermesReplaced } from '../hermesLifecycle';
 import { composeCalls as parseComposeCalls, dockerRuntime } from './stackServiceMocks';
 
@@ -119,6 +120,37 @@ describe('reloadHermesForAddons', () => {
     runCompose.mockRejectedValueOnce(new Error('bootstrap exited 1'));
     expect(await reloadHermesForAddons()).toEqual({ success: false, error: 'bootstrap exited 1' });
     expect(runCompose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('reloadHermesForAddons and coding folders', () => {
+  beforeEach(() => {
+    checkout.root = fs.mkdtempSync(path.join(os.tmpdir(), 'bd-addon-reload-'));
+    installed.ids = [];
+    local.on = false;
+    runCompose.mockReset().mockResolvedValue({ stdout: '', stderr: '' });
+    getContainerRuntime.mockResolvedValue(runtime());
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true })) as unknown as typeof fetch);
+    resetCodingGrantStoreForTests();
+    addCodingGrantRecord({ hostPath: '/Users/ada/Code', projectId: null, origin: 'add', createdByBoundary: false });
+  });
+
+  afterEach(() => {
+    resetCodingGrantStoreForTests();
+    fs.rmSync(checkout.root, { recursive: true, force: true });
+    vi.unstubAllGlobals();
+  });
+
+  it('clears the pending restart of a coding folder', async () => {
+    expect(isHermesPending('/Users/ada/Code')).toBe(true);
+    expect(await reloadHermesForAddons()).toEqual({ success: true });
+    expect(isHermesPending('/Users/ada/Code')).toBe(false);
+  });
+
+  it('records nothing in local stack mode, whose checkout has its own coding roots', async () => {
+    local.on = true;
+    expect(await reloadHermesForAddons()).toEqual({ success: true });
+    expect(isHermesPending('/Users/ada/Code')).toBe(true);
   });
 });
 

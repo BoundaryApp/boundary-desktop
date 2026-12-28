@@ -56,7 +56,7 @@ import {
 } from './hermesAgentStore';
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
 import { hasStackCapability, stackCapabilityRefusal } from '../../stackHost/capabilities';
-import { errorText } from '../../../../shared/utils/errorText';
+import { errorIdentity, errorText } from '../../../../shared/utils/errorText';
 import { profileDirRel, readHermesProfileFolder } from './hermesProfilePaths';
 import type { IpcResult } from '../../../../shared/ipc/result';
 import { persistDebugLog } from '../../../persistDebugLog';
@@ -319,9 +319,8 @@ async function createHermesAgentNow(
   } catch (err) {
     // Still register it: the profile may already exist, or the gateway may lag. Turns route to
     // the profile and surface their own errors.
-    const message = errorText(err);
-    if (!/already|exists/i.test(message)) {
-      console.warn('[hermesAgents] profile not created', slug, message);
+    if (!/already|exists/i.test(errorText(err))) {
+      persistDebugLog('agents', 'profile create failed', { slug, ...errorIdentity(err) });
     }
   }
 
@@ -345,11 +344,7 @@ async function registerNewAgent(agent: AgentProfile): Promise<void> {
   void import('../AssistantStackService')
     .then(({ setUpNewHermesProfile }) => setUpNewHermesProfile(slug))
     .catch((err) => {
-      console.warn(
-        '[hermesAgents] new profile setup not written',
-        slug,
-        errorText(err)
-      );
+      persistDebugLog('agents', 'new profile setup failed', { slug, ...errorIdentity(err) });
     });
 }
 

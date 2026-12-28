@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordDebugLog } from '../../../../__tests__/recordDebugLog';
 import type { OrchestratorRecord } from '../hermesAgentStore';
 
 const state = vi.hoisted(() => ({
@@ -83,7 +84,6 @@ describe('ensureOrchestratorAgent', () => {
     resetOrchestratorForTests();
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(0);
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -142,6 +142,29 @@ describe('ensureOrchestratorAgent', () => {
     vi.setSystemTime(30_000 + 60_000);
     await ensureOrchestratorAgent();
     expect(enableProfileToolsets).toHaveBeenCalledTimes(3);
+  });
+
+  it('logs a setup that keeps failing once, by error name', async () => {
+    const lines = recordDebugLog();
+    enableProfileToolsets.mockRejectedValue(new Error('session not found: Plan the party'));
+    await ensureOrchestratorAgent();
+    vi.setSystemTime(30_000);
+    await ensureOrchestratorAgent();
+    expect(enableProfileToolsets).toHaveBeenCalledTimes(2);
+    expect(lines).toEqual([{ area: 'orchestrator', message: 'setup failed', data: { errorName: 'Error' } }]);
+  });
+
+  it('logs a role update that keeps failing once, without its text', async () => {
+    const lines = recordDebugLog();
+    state.record = { slug: 'orchestrator', kanbanEnabled: true };
+    state.agents.add('orchestrator');
+    state.roles.set('orchestrator', worktreeRole());
+    updateHermesAgent.mockResolvedValue({ success: false, error: 'refused' });
+    // Set up already, so every list refresh runs this.
+    await ensureOrchestratorAgent();
+    await ensureOrchestratorAgent();
+    expect(updateHermesAgent).toHaveBeenCalledTimes(2);
+    expect(lines).toEqual([{ area: 'orchestrator', message: 'role update failed', data: { slug: 'orchestrator' } }]);
   });
 
   it('retries at once when the gateway opens, without waiting out the backoff', async () => {

@@ -15,7 +15,7 @@ import { ADDON_SLUG } from '../../../shared/utils/slug';
 import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
 import {
-  ADDON_ENABLE_TIMEOUT_MS,
+  ADDON_SCRIPT_TIMEOUT_MS,
   findListEntry,
   flagOn,
   outcomeText,
@@ -49,12 +49,10 @@ const STATES: readonly ActualBudgetState[] = [
   'timeout',
 ];
 
-/** `budget.sh` runs `actual-admin.mjs` with a 45 s limit per check; connect adds a reload. */
+/** `budget.sh` runs `actual-admin.mjs` with a 45 s limit per check; access adds a reload. */
 const BUDGETS_TIMEOUT_MS = 120_000;
-const CONNECT_TIMEOUT_MS = 300_000;
+const ACCESS_TIMEOUT_MS = 300_000;
 const STATUS_TIMEOUT_MS = 600_000;
-const CONFIGURE_TIMEOUT_MS = 120_000;
-const LIST_TIMEOUT_MS = 60_000;
 
 /**
  * One level's loopback listener as `addon.sh list --json` reports it in `hostPorts` (stack
@@ -306,7 +304,7 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
 
   const enable: ActualService['enable'] = async (options = {}) => {
     const outcome = await deps.run('addon.sh', ['enable', 'actual', ...(options.reinit ? ['--reinit'] : []), '--json'], {
-      timeoutMs: ADDON_ENABLE_TIMEOUT_MS,
+      timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.enable,
       onLine: options.onLine,
     });
     deps.log('enable', { reinit: Boolean(options.reinit), outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });
@@ -315,7 +313,7 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
 
   const disconnectUnlocked = async (slug: string): Promise<AddonScriptResult> => {
     const outcome = await deps.run('addon.sh', ['disconnect', 'actual', '--instance', slug, '--json'], {
-      timeoutMs: CONNECT_TIMEOUT_MS,
+      timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.disconnect,
     });
     deps.log('disconnect', { outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });
     if (outcome.kind !== 'done') return failure(outcome);
@@ -342,7 +340,7 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
     if (input.encryptionPassword) stdin.encryption_password = input.encryptionPassword;
     const outcome = await deps.run('addon.sh', ['connect', 'actual', '--instance', input.slug, '--json'], {
       input: stdin,
-      timeoutMs: CONNECT_TIMEOUT_MS,
+      timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.connect,
     });
     deps.log('connect', {
       local: input.server === 'local',
@@ -409,7 +407,7 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
 
     setAccess: (slug, access) =>
       deps.exclusive(async () => {
-        const outcome = await deps.run('budget.sh', ['access', slug, access, '--json'], { timeoutMs: CONNECT_TIMEOUT_MS });
+        const outcome = await deps.run('budget.sh', ['access', slug, access, '--json'], { timeoutMs: ACCESS_TIMEOUT_MS });
         deps.log('access', { access, outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });
         if (outcome.kind !== 'done') return failure(outcome);
         const mcp = Array.isArray(outcome.done.mcp) ? outcome.done.mcp.filter((n): n is string => typeof n === 'string') : [];
@@ -420,7 +418,7 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
       deps.exclusive(async () => {
         const configured = await deps.runPlain('addon.sh', ['configure', 'actual'], {
           input: { host_ports: on },
-          timeoutMs: CONFIGURE_TIMEOUT_MS,
+          timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.configure,
         });
         deps.log('host ports', { on, configure: configured.code });
         if (configured.code !== 0) {
@@ -429,7 +427,7 @@ export function createActualService(deps: ActualServiceDeps): ActualService {
         }
         const enabled = await enable();
         if (enabled.kind !== 'done') return failure(enabled);
-        const listed = await deps.runPlain('addon.sh', ['list', '--json'], { timeoutMs: LIST_TIMEOUT_MS });
+        const listed = await deps.runPlain('addon.sh', ['list', '--json'], { timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.list });
         if (listed.code !== 0) {
           return { ok: false as const, error: 'command_failed', message: `addon.sh list exited with code ${listed.code}` };
         }

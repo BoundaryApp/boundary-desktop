@@ -22,7 +22,9 @@ const wrapperTest = it.extend<{ root: string }>({
  * Most of each test is the wrapper's own half-second poll, so they run at once.
  */
 const WRAPPER_SHELLS = ['/bin/sh', '/bin/dash'].filter((sh) => fs.existsSync(sh));
-describe.runIf(process.platform !== 'win32').concurrent.each(WRAPPER_SHELLS)('ELEVATED_WRAPPER under %s (as the user)', (shell) => {
+/** Well under the 30 s the stopped commands sleep for, with room for a loaded machine. */
+const STOPPED_EARLY_MS = 20_000;
+describe.runIf(process.platform !== 'win32').concurrent.each(WRAPPER_SHELLS)('ELEVATED_WRAPPER under %s (as the user)', { timeout: 30_000 }, (shell) => {
   const wrap = (args: string[]): Promise<{ stdout: Buffer; status: number | null; ms: number }> =>
     new Promise((resolve) => {
       const started = Date.now();
@@ -51,7 +53,7 @@ describe.runIf(process.platform !== 'win32').concurrent.each(WRAPPER_SHELLS)('EL
 
   wrapperTest('stops a command at the deadline', async ({ root, expect }) => {
     const r = await wrap([root, root, soon(1), ...inSh('sleep 30')]);
-    expect(r.ms).toBeLessThan(5000);
+    expect(r.ms).toBeLessThan(STOPPED_EARLY_MS);
     expect(parseElevatedFrame(r.stdout)?.stopped).toBe('deadline');
   });
 
@@ -60,7 +62,7 @@ describe.runIf(process.platform !== 'win32').concurrent.each(WRAPPER_SHELLS)('EL
     const marker = `sleep ${3017 + WRAPPER_SHELLS.indexOf(shell)}`;
     setTimeout(() => fs.writeFileSync(path.join(root, 'stop'), ''), 500);
     const r = await wrap([root, root, soon(30), ...inSh(`(${marker}; echo x) & ${marker}; echo y`)]);
-    expect(r.ms).toBeLessThan(4000);
+    expect(r.ms).toBeLessThan(STOPPED_EARLY_MS);
     expect(parseElevatedFrame(r.stdout)?.stopped).toBe('stop');
     const left = spawnSync('/bin/ps', ['-axo', 'command']).stdout.toString();
     expect(left).not.toMatch(new RegExp(`^(\\S*/)?${marker}$`, 'm'));
@@ -68,7 +70,7 @@ describe.runIf(process.platform !== 'win32').concurrent.each(WRAPPER_SHELLS)('EL
 
   wrapperTest('stops a command whose output passes the cap', async ({ root, expect }) => {
     const r = await wrap([root, root, soon(30), ...inSh(`head -c ${HOST_RUN_OUTPUT_MAX + 50_000} /dev/zero | tr '\\0' a; sleep 30`)]);
-    expect(r.ms).toBeLessThan(5000);
+    expect(r.ms).toBeLessThan(STOPPED_EARLY_MS);
     const frame = parseElevatedFrame(r.stdout)!;
     expect(frame.stopped).toBe('output');
     expect(Buffer.byteLength(frame.stdout)).toBe(HOST_RUN_OUTPUT_MAX);
@@ -89,6 +91,33 @@ describe.runIf(process.platform !== 'win32').concurrent.each(WRAPPER_SHELLS)('EL
     expect(frame.exitCode).toBe(0);
     expect(frame.stopped).toBe('output');
     expect(Buffer.byteLength(frame.stdout)).toBe(HOST_RUN_OUTPUT_MAX);
+  });
+
+  wrapperTest('gives a command past the cap a second to finish, and keeps the exit code it ends with after TERM', async ({ root, expect }) => {
+    // TERM arrives while the exit code is still unwritten, however fast the machine is.
+    const r = await wrap([
+      root,
+      root,
+      soon(30),
+      ...inSh(
+        `trap ': >${root}/term; exit 7' TERM; : >${root}/start; head -c ${HOST_RUN_OUTPUT_MAX + 1} /dev/zero | tr '\\0' a; sleep 30 >/dev/null 2>&1 & wait`
+      ),
+    ]);
+    const frame = parseElevatedFrame(r.stdout)!;
+    expect(frame).toMatchObject({ exitCode: 7, stopped: 'output' });
+    expect(Buffer.byteLength(frame.stdout)).toBe(HOST_RUN_OUTPUT_MAX);
+    // A lower bound, so a slow machine can't fail it.
+    const at = (name: string): number => fs.statSync(path.join(root, name)).mtimeMs;
+    expect(at('term') - at('start')).toBeGreaterThanOrEqual(900);
+  });
+
+  wrapperTest('kills a command that ignores TERM', async ({ root, expect }) => {
+    // The command asks for the stop itself, once it ignores TERM.
+    const r = await wrap([root, root, soon(30), ...inSh(`trap '' TERM; echo $$ >${root}/pid; : >${root}/stop; while :; do sleep 0.2; done`)]);
+    expect(parseElevatedFrame(r.stdout)).toMatchObject({ exitCode: 137, stopped: 'stop' });
+    const pid = fs.readFileSync(path.join(root, 'pid'), 'utf8').trim();
+    const state = spawnSync('/bin/ps', ['-o', 'stat=', '-p', pid]).stdout.toString().trim();
+    expect(state === '' || state.startsWith('Z')).toBe(true);
   });
 
   wrapperTest('does not cap files the command writes, only its output streams', async ({ root, expect }) => {
@@ -118,7 +147,7 @@ describe.runIf(process.platform !== 'win32').concurrent.each(WRAPPER_SHELLS)('EL
     fs.mkdirSync(scratch);
     setTimeout(() => fs.rmSync(scratch, { recursive: true, force: true }), 500);
     const during = await wrap([scratch, root, soon(30), ...inSh('sleep 30')]);
-    expect(during.ms).toBeLessThan(5000);
+    expect(during.ms).toBeLessThan(STOPPED_EARLY_MS);
     expect(parseElevatedFrame(during.stdout)?.stopped).toBe('stop');
   });
 

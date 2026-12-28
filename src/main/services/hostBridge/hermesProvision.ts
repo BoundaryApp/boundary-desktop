@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { HERMES_BRIDGE_CALL_TIMEOUT_S } from './callTimeouts';
 import { HOST_TOOLS, type HostToolName } from './toolCatalog';
 import { upsertHermesEnvLines } from '../assistant/stackEnv';
 import { editProfileEnvs } from '../assistant/hermes/hermesProfilePaths';
@@ -37,8 +38,6 @@ export const HERMES_SAVE_TOOL_NAME = `mcp__${HERMES_BRIDGE_SERVER_KEY}__${SAVE_T
 export const HERMES_PINNED_TOOLS_KEY = 'tools.tool_search.always_include';
 const BRIDGE_TOKEN_ENV = 'BOUNDARY_BRIDGE_TOKEN';
 const BROWSER_TOKEN_ENV = 'BOUNDARY_BROWSER_TOKEN';
-/** Above the bridge's 120 s approval timeout, so a slow approval reaches Hermes as "denied". */
-const HERMES_BRIDGE_CALL_TIMEOUT_S = 180;
 /**
  * The stack's guidance for an MCP server an app hosts (assistant docs/extending.md): a session
  * counts as healthy after one keepalive, and a parked server is retried this often (the stack's

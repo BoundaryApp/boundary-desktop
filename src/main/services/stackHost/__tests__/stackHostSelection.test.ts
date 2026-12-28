@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SshStackHostLocation } from '../../../../shared/types/stackHostLocation';
 import type { HostKeyCheck, SshConnection, SshTarget } from '../sshConnection';
 import { SshStackHostError, type SshStackHost, type SshStackHostDeps } from '../sshStackHost';
-import { connectSshStackLocation, type SshStackSelectionDeps } from '../stackHostSelection';
+import { classifyConnectFailure, connectSshStackLocation, type SshStackSelectionDeps } from '../stackHostSelection';
 import { StackLinkError, StackLinkKeyError } from '../link/linkErrors';
 import { fakeOpenLink, fakeReverseConnection, sftpOverLocalFiles } from './sshTestDoubles';
 import { reverseForwards } from '../sshReverseForwards';
@@ -65,6 +65,24 @@ const location = (extra: Partial<SshStackHostLocation> = {}): SshStackHostLocati
   ...extra,
 });
 
+describe('classifyConnectFailure', () => {
+  const denied = new Error('Host denied (verification failed)');
+  const refused = Object.assign(new Error('All configured authentication methods failed'), { level: 'client-authentication' });
+
+  it.each([
+    ['no key confirmed', denied, 'SHA256:other', undefined, { reason: 'host_key_unconfirmed', fingerprint: 'SHA256:other' }],
+    ['another key than the confirmed one', denied, 'SHA256:other', FINGERPRINT, { reason: 'host_key_changed', fingerprint: 'SHA256:other' }],
+    ['an unconfirmed key over a refused sign-in', refused, 'SHA256:other', undefined, { reason: 'host_key_unconfirmed', fingerprint: 'SHA256:other' }],
+    ['a refused sign-in after the confirmed key', refused, FINGERPRINT, FINGERPRINT, { reason: 'auth_failed' }],
+    ['a drop after the confirmed key', new Error('read ECONNRESET'), FINGERPRINT, FINGERPRINT, { reason: 'connect_failed' }],
+    ['no key offered', new Error('connect ECONNREFUSED'), null, FINGERPRINT, { reason: 'connect_failed' }],
+    ['no key offered or confirmed', new Error('connect ECONNREFUSED'), null, undefined, { reason: 'connect_failed' }],
+    ['a thrown null', null, null, FINGERPRINT, { reason: 'connect_failed' }],
+  ])('%s', (_name, error, offered, hostKeyFingerprint, expected) => {
+    expect(classifyConnectFailure(error, offered, { hostKeyFingerprint })).toEqual(expected);
+  });
+});
+
 describe('connectSshStackLocation', () => {
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bd-select-'));
@@ -109,6 +127,7 @@ describe('connectSshStackLocation', () => {
     const { deps, created } = setup();
     const result = await connectSshStackLocation(location({ hostKeyFingerprint: undefined }), deps);
     expect(result).toMatchObject({ ok: false, reason: 'host_key_unconfirmed', fingerprint: FINGERPRINT });
+    expect(result.ok === false && result.message).toBe("ana@pc.example.com's host key (SHA256:abc) hasn't been confirmed yet.");
     expect(created).toEqual([]);
   });
 
@@ -118,6 +137,8 @@ describe('connectSshStackLocation', () => {
       ok: false,
       reason: 'host_key_changed',
       fingerprint: 'SHA256:other',
+      message:
+        'ana@pc.example.com offered host key SHA256:other, not the confirmed SHA256:abc. It may have been reinstalled, or something is in the way.',
     });
   });
 

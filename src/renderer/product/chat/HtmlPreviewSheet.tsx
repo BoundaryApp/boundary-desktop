@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Sheet } from '../../components/ui/sheet';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { previewSrcdoc } from '../../../shared/htmlPreview';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 
 interface HtmlPreviewSheetProps {
   /** Path inside the container; the sheet is closed while this is null. */

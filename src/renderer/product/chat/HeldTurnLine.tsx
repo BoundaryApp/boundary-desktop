@@ -1,5 +1,6 @@
 import React from 'react';
 import type { HermesHeldTurn } from '../../../shared/types/hermesChat';
+import { RUN_HELD_NOW } from './chatLabels';
 
 /** A chat's name and how to open it, as the chat screen resolves a session id. */
 export type ChatLink = { label: string; open: () => void } | null;
@@ -37,7 +38,7 @@ export const HeldTurnLine: React.FC<{
           {names.length > 0 ? <> · answering in {names}</> : null}
         </span>
         <button type="button" className="wb-ending-act" onClick={onRunNow}>
-          Run now
+          {RUN_HELD_NOW}
         </button>
       </p>
     </div>

@@ -16,11 +16,11 @@
 | 3 The window | Built; not yet tried in the app | 1, 2, 8 |
 | 4 Narrow windows | Built; not yet tried in the app | 3 |
 | 5 UI in another document | Built; not yet tried in the app | — |
-| 6 The switch, and closing hides the window | Built; not yet tried in the app | — |
-| 7 The desktop button | Built; not yet tried in the app | 5, 6 |
-| 8 The panel's Agent tab | Built; not yet tried in the app | 7 |
-| 9 The panel's Circles tab | Built; not yet tried in the app | 7 |
-| 10 Pausing hidden work and shortcuts | Built; not yet tried in the app | 6, 8 |
+| 6 The switch, and closing hides the window | Built; partly checked in the app | — |
+| 7 The desktop button | Built; partly checked in the app | 5, 6 |
+| 8 The panel's Agent tab | Built; partly checked in the app | 7 |
+| 9 The panel's Circles tab | Built; partly checked in the app | 7 |
+| 10 Pausing hidden work and shortcuts | Built; partly checked in the app | 6, 8 |
 
 Phases 1 and 2 can run at the same time. Phases 5 to 10 build [ADR 0058](../adr/0058-agent-button-outside-the-app-window.md): on macOS, with **Keep the agent button on the desktop** on, the button and a panel float over every app, and decisions 1 to 5, 9 and 11 below give way to that ADR. With the switch off, and on Windows and Linux, phases 2 to 4 hold. Phase 3 draws the agent chat view phase 8 built. Nothing here depends on the Circles destination, but the window is most useful once Circles has its own screen (Circles screen spec phase 10).
 
@@ -97,9 +97,9 @@ ADR 0052 holds what the button and window are and what they see. These are the s
 - [ ] **8.** Nothing from a Circle channel, or any other screen, enters a message the user didn't type or paste.
 - [x] **9.** The window reads "only you see this" in its line and placeholder and carries no Circle brand edge.
 - [x] **10.** Below 720 pixels wide the window opens as a sheet, with no horizontal scroll at 400 pixels.
-- [ ] **11.** With the desktop switch on, closing Boundary's window hides it, a Dock click brings it back as it was, and ⌘Q quits with the panel open.
-- [ ] **12.** The button shows over another app in full screen and on every Space, and showing or hovering it leaves that app in front.
-- [ ] **13.** A reply streams in the panel while Boundary's window is hidden, and ⤢ opens the same chat in Chat with the draft kept.
+- [x] **11.** With the desktop switch on, closing Boundary's window hides it, a Dock click brings it back as it was, and ⌘Q quits with the panel open.
+- [x] **12.** The button shows over another app in full screen and on every Space, and showing or hovering it leaves that app in front.
+- [x] **13.** A reply streams in the panel while Boundary's window is hidden, and ⤢ opens the same chat in Chat with the draft kept.
 - [x] **14.** The button lands where it was dropped after a restart, and moves to the main display's bottom right when its display is gone.
-- [ ] **15.** A Circle message sent from the Circles tab shows the brand edge and "Everyone in *Circle* gets a copy", and the Agent tab never does.
+- [x] **15.** A Circle message sent from the Circles tab shows the brand edge and "Everyone in *Circle* gets a copy", and the Agent tab never does.
 - [x] **16.** The switch defaults on in test builds and off in release builds, and turning it off while the window is hidden shows the window.

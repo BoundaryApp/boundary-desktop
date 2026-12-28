@@ -158,7 +158,7 @@ const PASS_THROUGH_CALLS: Call[] = [
   { method: 'vault.lock', keys: ['profile', 'name'] },
   // connectCapture.ts through requestVault, after a sign-up run's capture is approved.
   { method: 'vault.take', keys: ['id'] },
-  // calendarService.ts through requestMcp.
+  // calendarAccess.ts and calendarCommon.ts through requestMcp, and HermesGatewaySession.reloadMcp.
   { method: 'reload.mcp', keys: ['confirm'] },
   { method: 'mcp.servers.status', keys: [] },
   { method: 'mcp.servers.remove', keys: ['profile', 'name'] },

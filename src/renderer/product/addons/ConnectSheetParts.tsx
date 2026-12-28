@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Callout } from '../../components/ui/alert';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Callout } from '@boundaryapp/ui/alert';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import type { IpcResult } from '../../../shared/ipc/result';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { ConfirmSheet } from './AddonDetailParts';

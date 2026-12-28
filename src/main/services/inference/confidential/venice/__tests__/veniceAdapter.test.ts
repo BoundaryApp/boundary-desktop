@@ -200,7 +200,7 @@ describe('createVeniceAdapter', () => {
     const venice = fakeVenice();
     const image = { role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:,' } }] };
     const result = await adapterFor(venice).chat(JSON.stringify({ model: MODEL, messages: [image] }), signal());
-    expect(result).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
+    expect(result).toEqual({ ok: false, failure: { kind: 'server', status: 400, refusedHere: true } });
     expect(venice.chats).toHaveLength(0);
   });
 
@@ -208,7 +208,7 @@ describe('createVeniceAdapter', () => {
     for (const role of ['developer', 'function']) {
       const venice = fakeVenice();
       const body = JSON.stringify({ model: MODEL, messages: [{ role, content: 'secret instructions' }, { role: 'user', content: 'hi' }] });
-      expect(await adapterFor(venice).chat(body, signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
+      expect(await adapterFor(venice).chat(body, signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400, refusedHere: true } });
       expect(venice.chats).toHaveLength(0);
     }
   });

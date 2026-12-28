@@ -421,7 +421,7 @@
   background: var(--brand-dim);
 }
 
-/* The select box is a Checkbox (components/ui); this rule only places it. */
+/* The select box is a Checkbox (@boundaryapp/ui); this rule only places it. */
 .wb-circle-pick-box {
   position: absolute;
   top: var(--space-1-5);

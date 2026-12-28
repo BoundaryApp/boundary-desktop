@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Streamdown } from 'streamdown';
 import type { HermesProjectFileReadResult } from '../../../shared/types/hermesProjectTypes';
-import { Button } from '../../components/ui/button';
-import { useOwnerDocument, useOwnerWindow } from '../../components/ui/ownerDocument';
+import { Button } from '@boundaryapp/ui/button';
+import { useOwnerDocument, useOwnerWindow } from '@boundaryapp/ui/ownerDocument';
 import { formatBytes } from '../../../shared/utils/format';
-import { FILE_MANAGER } from '../thisHost';
+import { ADD_TO_CHAT, OPEN_FILE, SHOW_IN_FILE_MANAGER } from './chatLabels';
 
 /** A file in one of the project's folders, as the preview opens it. */
 export interface PreviewTarget {
@@ -142,14 +142,14 @@ export function FilePreview({ target, onBack, onAddToChat }: FilePreviewProps) {
               setNotice({ text: `Added ${name} to the message.`, warn: false });
             }}
           >
-            Add to chat
+            {ADD_TO_CHAT}
           </Button>
         ) : null}
         <Button type="button" variant="secondary" size="sm" onClick={() => openFile(false)}>
-          Open
+          {OPEN_FILE}
         </Button>
         <Button type="button" variant="secondary" size="sm" onClick={() => openFile(true)}>
-          Show in {FILE_MANAGER}
+          {SHOW_IN_FILE_MANAGER}
         </Button>
       </div>
     </section>

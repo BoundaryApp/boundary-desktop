@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
 import { appFirstModel } from '../../../shared/appFirstEntry';
 import { formatInferenceChipTitle } from '../../../shared/inferenceDisplay';
 import { poolTitle, useConfidentialState } from '../inference/useConfidentialState';
@@ -11,10 +11,10 @@ import type {
   WritingVoiceSampleCheck,
   WritingVoiceSource,
 } from '../../../shared/types/writingVoices';
-import { Button } from '../../components/ui/button';
-import { Textarea } from '../../components/ui/textarea';
-import { Input } from '../../components/ui/input';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Button } from '@boundaryapp/ui/button';
+import { Textarea } from '@boundaryapp/ui/textarea';
+import { Input } from '@boundaryapp/ui/input';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { errorText } from '../../../shared/utils/errorText';
 import { WRITING_VOICE_ENOUGH_LONG_PIECES, WRITING_VOICE_LONG_PIECE_WORDS, WRITING_VOICE_NAME_MAX } from '../../../shared/writingVoiceLimits';
 
@@ -117,9 +117,15 @@ export const NewWritingVoiceSheet: React.FC<{
   const add = (more: WritingVoiceSource[]) =>
     setSources((current) => [...current, ...more.filter((s) => !current.some((c) => sameSource(c, s)))]);
 
+  // Not through `run`, which would mark the sheet busy while the dialog is open.
   const choose = async () => {
-    const picked = await window.electronAPI.writingVoices.pick();
-    if ('paths' in picked) add(picked.paths.map((p) => ({ kind: 'file' as const, path: p })));
+    setError(null);
+    try {
+      const picked = await window.electronAPI.writingVoices.pick();
+      if ('paths' in picked) add(picked.paths.map((p) => ({ kind: 'file' as const, path: p })));
+    } catch (err) {
+      setError(errorText(err));
+    }
   };
 
   const drop = (event: React.DragEvent) => {

@@ -1,12 +1,12 @@
 /**
  * The Models tab's list (inference stack spec decisions 6 and 7): every model the user can add,
- * once per model, with each route that reaches it. Routes come from the same places
- * `chainCandidates` takes them (a configured slot's model, each model a member shares, one per
- * confidential catalog model) and read as stack rows do (`describeStackRow`).
+ * once per model, with each route that reaches it. Routes come from each connected account's
+ * models, each model a member shares and each confidential catalog model, and read as stack rows
+ * do (`describeStackRow`).
  *
- * One model across routes (spec open question 2) is decided only as far as ids go: a route joins
- * a model when its model id is the same string, and a confidential route's id is the catalog's
- * canonical id. No aliases are guessed, so "qwen3-8b" and "qwen/qwen3-8b" stay two models.
+ * A route joins a model when its model id is the same string, or when the confidential catalog
+ * lists that id as an alias of the model (ADR 0083 decision 4). A confidential route's id is the
+ * catalog's canonical id. No aliases are guessed, so an unlisted id stays its own model.
  */
 import { storedSlotIds } from '../../../shared/inferenceSlots';
 import { isVisibleChatProvider } from '../../../shared/inferenceDisplay';
@@ -22,6 +22,8 @@ export type RouteKind = 'local' | 'confidential' | 'peer' | 'cloud';
 export interface ModelRouteOption {
   entry: InferenceChainEntry;
   key: string;
+  /** The id this route uses for the model, which can be an alias of the row's. */
+  modelId: string;
   kind: RouteKind;
   /** How the route reads: its pill, the cost of a turn and the model's facts on this route. */
   row: StackRowView;
@@ -106,17 +108,25 @@ function blockedReason(entry: InferenceChainEntry, ctx: ChainContext): string | 
   return `Trust ${peerMemberName(entry, ctx)} on the Sharing tab first`;
 }
 
+/** Each alias's canonical id, from the catalog. */
+function canonicalIds(ctx: ChainContext): Map<string, string> {
+  return new Map((ctx.pools?.models ?? []).flatMap((model) => (model.aliases ?? []).map((alias): [string, string] => [alias, model.id])));
+}
+
 /** The models the user can add, each once, sorted by name. */
 export function modelOptions(list: readonly InferenceChainEntry[], ctx: ChainContext): ModelOption[] {
   const byId = new Map<string, ModelOption>();
+  const canonical = canonicalIds(ctx);
   for (const entry of allRoutes(ctx)) {
-    const id = modelIdOf(entry, ctx);
+    const modelId = modelIdOf(entry, ctx);
+    const id = canonical.get(modelId) ?? modelId;
     const row = describeStackRow(entry, ctx, null);
     const stale = staleReason(entry, ctx);
     const blocked = blockedReason(entry, ctx);
     const route: ModelRouteOption = {
       entry,
       key: entryKey(entry),
+      modelId,
       kind: routeKind(entry),
       row,
       usable: stale === null && blocked === null,
@@ -136,6 +146,12 @@ export function modelOptions(list: readonly InferenceChainEntry[], ctx: ChainCon
     }
   }
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The model with this id, else the one with a route that uses it, such as a member's id for an aliased model. */
+export function findModel(models: readonly ModelOption[], id: string | null): ModelOption | null {
+  if (id === null) return null;
+  return models.find((model) => model.id === id) ?? models.find((model) => model.routes.some((route) => route.modelId === id)) ?? null;
 }
 
 const ZONE_RANK: Record<Zone, number> = { inside: 0, edge: 1, outside: 2 };
@@ -194,12 +210,13 @@ export function switchRefusal(
 
 export type ModelFilter = 'all' | RouteKind;
 
-/** The models a filter chip and a search leave: any route of the kind, a name or id holding the text. */
+/** The models a filter chip and a search leave: any route of the kind, a name or a route's id holding the text. */
 export function filterModels(models: readonly ModelOption[], filter: ModelFilter, query: string): ModelOption[] {
   const text = query.trim().toLowerCase();
   return models.filter(
     (model) =>
       (filter === 'all' || model.routes.some((route) => route.kind === filter)) &&
-      (!text || model.name.toLowerCase().includes(text) || model.id.toLowerCase().includes(text))
+      (!text ||
+        [model.name, model.id, ...model.routes.map((route) => route.modelId)].some((value) => value.toLowerCase().includes(text)))
   );
 }

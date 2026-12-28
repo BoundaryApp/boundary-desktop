@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { MAX_CHANNEL_NAME, type CircleChannel } from '@boundary/circles/shared';
-import { Field } from '../../../components/ui/field';
-import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
+import { Field } from '@boundaryapp/ui/field';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
 import { CircleFormSheet } from './CircleFormSheet';
-import { Input } from '../../../components/ui/input';
+import { Input } from '@boundaryapp/ui/input';
 import { useAction } from '../useCircles';
 
 /** Which channel sheet is open: adding one, renaming one, or removing one. */

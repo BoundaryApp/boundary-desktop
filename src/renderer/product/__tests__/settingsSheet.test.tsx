@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Sheet } from '../../components/ui/sheet';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import type { InferenceStatusState } from '../../onboarding/inferenceStatus';
 import { ProductReadyShell } from '../ProductReadyShell';
 import { openSettings } from '../settingsNavigation';

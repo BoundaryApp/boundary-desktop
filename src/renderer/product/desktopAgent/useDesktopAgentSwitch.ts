@@ -10,6 +10,9 @@ export interface DesktopAgentSwitch {
   shortcut: string | null;
 }
 
+// What changed since the store started. Newer than the first read, which may still be on its way.
+let changed: Partial<DesktopAgentSwitch> = {};
+
 /**
  * **Keep the agent button on the desktop** and whether the button is hidden, shared by every screen
  * that reads it. Asks main once, when first read, and follows its two events from then on. Off
@@ -19,12 +22,18 @@ const switchStore = createIpcStore<DesktopAgentSwitch>({
   initial: { available: false, on: false, hidden: false, shortcut: null },
   start: (store) => {
     const api = window.electronAPI.desktopAgent;
-    // Not `followMain`: each event carries one field, so hearing one can't stand in for the read.
-    api.onChanged((on) => store.update((was) => ({ ...was, on })));
-    api.onHiddenChanged((hidden) => store.update((was) => ({ ...was, hidden })));
-    api.get().then(store.set, (): void => undefined);
+    changed = {};
+    // Not `followMain`: each event carries one field, so the read still supplies the others.
+    api.onChanged((on) => change({ on }));
+    api.onHiddenChanged((hidden) => change({ hidden }));
+    api.get().then((first) => store.set({ ...first, ...changed }), (): void => undefined);
   },
 });
+
+function change(fields: Partial<DesktopAgentSwitch>): void {
+  changed = { ...changed, ...fields };
+  switchStore.update((was) => ({ ...was, ...fields }));
+}
 
 export function useDesktopAgentSwitch(): DesktopAgentSwitch {
   return useIpcStore(switchStore);
@@ -32,5 +41,5 @@ export function useDesktopAgentSwitch(): DesktopAgentSwitch {
 
 /** Main sends no event for the shortcut, so Settings records the one it saved. */
 export function noteDesktopAgentShortcut(shortcut: string | null): void {
-  switchStore.update((was) => ({ ...was, shortcut }));
+  change({ shortcut });
 }

@@ -1,12 +1,11 @@
 import React from 'react';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { type HermesChatThreadSummary } from '../../../shared/types/hermesChat';
 import { type AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import { type ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import { type HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
-import { RailChatRow } from './RailChatRow';
-import { findRunningTurn, useRunningTurns } from './runningTurns';
+import { RAIL_HERMES_LIMIT, RailChatList } from './RailChatList';
 import { WorkingNow } from './WorkingNow';
 import { PlacedCallBar } from '../circles';
 import type { CenterMode } from './centerMode';
@@ -25,9 +24,6 @@ function SectAddIcon() {
     </svg>
   );
 }
-
-/** Hermes chats listed inline under the Hermes section; the rest live in All chats. */
-export const RAIL_HERMES_LIMIT = 5;
 
 /** The rail's conversations in order, for ⌘[ / ⌘] (Hermes rows, channels, then DMs). */
 export function railOrder(input: {
@@ -102,11 +98,8 @@ export const ChatRail: React.FC<ChatRailProps> = ({
 }) => {
   const hermesName = builtinAgentName(agents);
   const newChatKeys = formatShortcut('new-chat', isMacPlatform());
-  const inConversation = centerMode === 'conversation';
   const shownProject = projects.find((p) => p.id === activeProjectId) ?? null;
   const shownName = shownProject?.name ?? 'Home';
-  const runningTurns = useRunningTurns();
-  const turnOf = (chatId: string | null | undefined) => findRunningTurn(runningTurns, chatId, sameChat);
   return (
     <aside className="wb-left">
       {head ?? <div className="wb-titlebar-spacer" aria-hidden="true" />}
@@ -145,28 +138,16 @@ export const ChatRail: React.FC<ChatRailProps> = ({
               </button>{' '}
               · {newChatKeys}
             </p>
-          ) : (
-            hermesChats.slice(0, RAIL_HERMES_LIMIT).map((thread) => (
-              <RailChatRow
-                key={thread.id}
-                thread={thread}
-                agents={agents}
-                on={inConversation && sameChat(thread.id, activeThreadId)}
-                turn={turnOf(thread.id)}
-                onOpen={onOpenThread}
-              />
-            ))
-          )}
-          {hermesChats.length > 0 ? (
-            <button
-              type="button"
-              className="wb-link-row is-tight"
-              title={projects.length > 0 ? `All chats in ${shownName}` : undefined}
-              onClick={() => onOpenAllChats('hermes')}
-            >
-              {projects.length > 0 ? `All chats in ${shownName}…` : `All ${hermesName} chats…`}
-            </button>
           ) : null}
+          <RailChatList
+            chats={hermesChats}
+            agents={agents}
+            openChatId={centerMode === 'conversation' ? activeThreadId : null}
+            sameChat={sameChat}
+            scopeName={projects.length > 0 ? shownName : null}
+            onOpenThread={onOpenThread}
+            onOpenAllChats={() => onOpenAllChats('hermes')}
+          />
 
           </>
           )}

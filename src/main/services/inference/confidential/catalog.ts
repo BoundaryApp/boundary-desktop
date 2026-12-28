@@ -60,7 +60,20 @@ function isRate(value: unknown): value is number {
 
 function parseModel(value: unknown): CanonicalModel | null {
   if (!isRecord(value) || !isText(value.id) || !isText(value.name)) return null;
-  return { id: value.id, name: value.name };
+  const { id } = value;
+  const listed: unknown[] = Array.isArray(value.aliases) ? value.aliases : [];
+  // A padded alias could never match: ids are trimmed before they're compared.
+  const aliases = listed.filter((alias): alias is string => isText(alias) && alias === alias.trim() && alias !== id);
+  return { id, name: value.name, ...(aliases.length > 0 ? { aliases: [...new Set(aliases)] } : {}) };
+}
+
+/** Drops each alias that names more than one model: one two models claim, or another model's id. */
+function withClearAliases(models: CanonicalModel[]): CanonicalModel[] {
+  return models.map(({ aliases, ...model }) => {
+    const others = models.filter((other) => other.id !== model.id);
+    const clear = aliases?.filter((alias) => !others.some((other) => other.id === alias || other.aliases?.includes(alias)));
+    return clear?.length ? { ...model, aliases: clear } : model;
+  });
 }
 
 function parsePrice(value: unknown): ModelPrice | string {
@@ -198,7 +211,7 @@ export function parseCatalog(value: unknown): CatalogParseResult {
   if (!Array.isArray(value.models) || !Array.isArray(value.providers)) {
     return { ok: false, error: 'catalog needs models and providers arrays' };
   }
-  const models = value.models.map(parseModel).filter((model): model is CanonicalModel => model !== null);
+  const models = withClearAliases(value.models.map(parseModel).filter((model): model is CanonicalModel => model !== null));
   const modelIds = new Set(models.map((model) => model.id));
   const dropped: CatalogDrop[] = [];
   const providers: CatalogProvider[] = [];

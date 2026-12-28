@@ -14,7 +14,7 @@ import type {
 } from '../../../shared/types/inference';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
 import { useInferenceStatus } from '../../onboarding/inferenceStatus';
-import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@boundaryapp/ui/popover';
 import { useCirclesState } from '../circles';
 import { entryKey, poolModelName, staleReason, type ChainContext } from '../inference/entries';
 import { describeStackRow } from '../inference/stackRow';

@@ -9,6 +9,7 @@ import type { BitwardenAccount } from '../../../../shared/types/addons';
 import { errorName } from '../../../../shared/utils/errorText';
 import { recordOf } from '../../../../shared/utils/isRecord';
 import { textOr } from '../../../../shared/utils/coerce';
+import { createSerialQueue } from '../../../../shared/utils/serialQueue';
 import type { SaveLoginInput, SaveLoginResult } from '../../addons/bitwardenAddon';
 
 /**
@@ -126,7 +127,7 @@ export class LoginSaves {
   private readonly state: LoginSavesState;
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Saves run one at a time. */
-  private queue: Promise<void> = Promise.resolve();
+  private readonly serial = createSerialQueue();
 
   constructor(private readonly deps: LoginSavesDeps) {
     const oldest = Date.now() - LOGIN_SAVE_MAX_AGE_MS;
@@ -277,7 +278,7 @@ export class LoginSaves {
 
   /** @internal Resolves once every queued save has ended. */
   settled(): Promise<void> {
-    return this.queue;
+    return this.serial(async (): Promise<void> => undefined);
   }
 
   private start(record: LoginSaveRecord, unlocked = false): void {
@@ -285,7 +286,7 @@ export class LoginSaves {
     record.hidden = false;
     record.begun = false;
     this.changed();
-    this.queue = this.queue.then(async () => {
+    void this.serial(async () => {
       const started = Date.now();
       let state: LoginSaveState;
       try {

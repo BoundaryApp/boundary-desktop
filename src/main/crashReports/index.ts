@@ -7,7 +7,7 @@ import { relaunchApp, restartRefusal } from '../restartToApply';
 import { broadcast } from '../services/windows';
 import { registerCrashReportsHandlers } from './ipc';
 import { createCrashReportsSetting, type CrashReportsSetting, type CrashReportsStore } from './setting';
-import { crashReportsActive, startCrashReports } from './start';
+import { crashReportsActive, startCrashReports, type StartCrashReportsDeps } from './start';
 
 let setting: CrashReportsSetting | null = null;
 
@@ -21,7 +21,8 @@ export function initCrashReports(store: CrashReportsStore): void {
     environment: INSTANCE_NAME,
     home: os.homedir(),
     // Synchronous, before ready; only reached when reports are on, so it loads nothing otherwise.
-    load: () => createRequire(import.meta.url)('@sentry/electron/main') as { init(options: object): void },
+    load: () => createRequire(import.meta.url)('@sentry/electron/main') as ReturnType<StartCrashReportsDeps['load']>,
+    app,
     log: (message, detail) => persistDebugLog('crash-reports', message, { error: detail }),
   });
 }

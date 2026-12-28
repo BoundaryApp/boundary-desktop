@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import type { ProjectAgentMembership } from '../../../../shared/projectAgents';
-import { openMenu } from '../../../__tests__/openMenu';
+import { openMenu } from '@boundaryapp/ui/testing';
 import {
   addAgentToProject,
   listAgents,

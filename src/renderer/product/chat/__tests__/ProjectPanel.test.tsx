@@ -12,7 +12,7 @@ import { replied } from '../../../__tests__/mockReplies';
 import { ProjectPanel } from '../ProjectPanel';
 import { resetCodingFoldersStoreForTests } from '../codingFoldersStore';
 import { resetFilesViewChoicesForTests, resetOpenedFilesForTests } from '../openedFiles';
-import { flushMenu, openMenu } from '../../../__tests__/openMenu';
+import { flushMenu, openMenu } from '@boundaryapp/ui/testing';
 import { FILE_MANAGER } from '../../thisHost';
 
 const listCodingFolders = vi.fn();
@@ -158,6 +158,20 @@ describe('ProjectPanel', () => {
     expect(onOpenThread).toHaveBeenCalledWith('t2');
     fireEvent.click(within(chats).getByRole('button', { name: 'New chat in Job Search' }));
     expect(onNewChat).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists five chats and links to the rest, with none marked while no conversation is open', () => {
+    const onOpenAllChats = vi.fn();
+    const chats = [1, 2, 3, 4, 5, 6].map((i) => ({ id: `t${i}`, title: `Chat ${i}`, kind: 'hermes' as const }));
+    renderRail({ chats: { ...noChats, chats, onOpenAllChats } });
+    const section = screen.getByRole('region', { name: 'Chats' });
+    const rows = within(section).getAllByRole('button', { name: /^Chat \d/ });
+    expect(rows.map((row) => row.textContent)).toEqual(['Chat 1', 'Chat 2', 'Chat 3', 'Chat 4', 'Chat 5']);
+    expect(rows.some((row) => row.classList.contains('is-on'))).toBe(false);
+    const link = within(section).getByRole('button', { name: 'All chats in Job Search…' });
+    expect(link.title).toBe('All chats in Job Search');
+    fireEvent.click(link);
+    expect(onOpenAllChats).toHaveBeenCalledTimes(1);
   });
 
   it("lists a folder's files under All files, and Folders goes back (ADR 0078 §4)", async () => {

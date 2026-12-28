@@ -1,6 +1,7 @@
 import React from 'react';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { queueChipLabel, type QueuedPrompt } from './runQueue';
+import { QUEUE_LABEL, QUEUE_PAUSED_LABEL } from './chatLabels';
 
 /**
  * Messages waiting to send, above the input (run-control spec 2.4–2.5): dashed while they
@@ -17,7 +18,7 @@ export const QueueChips: React.FC<{
 }> = ({ items, paused, canSendHead, onSendNow, onEdit, onRemove }) => {
   if (items.length === 0) return null;
   return (
-    <ul className="wb-queue" aria-label={paused ? 'Queued messages, paused' : 'Queued messages'}>
+    <ul className="wb-queue" aria-label={paused ? QUEUE_PAUSED_LABEL : QUEUE_LABEL}>
       {items.map((item, index) => (
         <li key={item.id} className={`wb-qchip${paused ? ' is-paused' : ''}`}>
           <span className="wb-qchip-label">{queueChipLabel(index, paused)}</span>

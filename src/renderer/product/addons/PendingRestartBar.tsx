@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Button } from '../../components/ui/button';
-import { Callout } from '../../components/ui/alert';
-import { Pill } from '../../components/ui/badge';
+import { Button } from '@boundaryapp/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Pill } from '@boundaryapp/ui/badge';
 import { RestartChoices, RunningNotice, useAssistantRestart, useRunningWork } from '../assistantRestart';
 import { usePendingChanges } from './useTwenty';
 

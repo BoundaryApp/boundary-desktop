@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useOwnerWindow } from '../../components/ui/ownerDocument';
+import { useOwnerWindow } from '@boundaryapp/ui/ownerDocument';
 
 /**
  * Opening the agent's chat puts focus in its composer (agent window spec decision 9, ADR 0058

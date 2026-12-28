@@ -1,6 +1,6 @@
 /**
- * Classes nothing renders. Fails on a `wb-*` or `cs-*` class in a stylesheet under `src` that no
- * source file under `src` names, giving the class, file and line. Tests and comments don't count
+ * Classes nothing renders. Fails on a `wb-*` or `cs-*` class in a stylesheet under `src` or `packages/ui/src`
+ * that no source file under either names, giving the class, file and line. Tests and comments don't count
  * as a use. See scripts/css-classes.mjs for how a class built by a template literal is matched.
  *
  * Private experiments are absent from the public repository, so a class styled outside them needs
@@ -17,6 +17,7 @@ import { stylesheets } from './css-spacing.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const src = join(root, 'src');
+const ui = join(root, 'packages', 'ui', 'src');
 
 /** @param {string} dir @returns {string[]} */
 function sources(dir) {
@@ -31,7 +32,7 @@ const experiments = join(src, 'experiments') + sep;
 /** What core files name, and what any file names, which experiment stylesheets are held to. */
 const core = { names: new Set(), prefixes: new Set() };
 const all = { names: new Set(), prefixes: new Set() };
-for (const file of sources(src)) {
+for (const file of [...sources(src), ...sources(ui)]) {
   const source = readFileSync(file, 'utf8');
   if (!/\b(wb|cs)-/.test(source)) continue;
   const { names, prefixes } = namedClasses(file, source);
@@ -43,7 +44,7 @@ for (const file of sources(src)) {
 
 let total = 0;
 const problems = [];
-for (const file of stylesheets(root, src).sort()) {
+for (const file of [...stylesheets(root, src), ...stylesheets(root, ui)].sort()) {
   const styled = styledClasses(readFileSync(join(root, file), 'utf8'));
   const used = join(root, file).startsWith(experiments) ? all : core;
   total += styled.size;

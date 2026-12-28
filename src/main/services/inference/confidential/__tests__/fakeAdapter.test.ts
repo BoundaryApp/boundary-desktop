@@ -4,7 +4,7 @@ import { failureMovesOn, type AdapterFailure } from '../adapter';
 import { echoRecords, resetEchoForTests } from '../devEcho';
 import { FAKE_ADAPTER_ASSUMPTIONS, createFakeAdapter, type FakeAdapterScript } from '../fakeAdapter';
 import { rankPool } from '../pool';
-import { observedTurn } from '../prices';
+import { usageCounts } from '../prices';
 
 const signal = new AbortController().signal;
 
@@ -73,10 +73,10 @@ describe('createFakeAdapter', () => {
     if (result.ok === false) throw new Error('expected ok');
     const json = (await result.response.json()) as {
       choices: { message: { tool_calls?: { function: { name: string } }[] } }[];
-      usage: Parameters<typeof observedTurn>[0];
+      usage: unknown;
     };
     expect(json.choices[0].message.tool_calls?.[0].function.name).toBe('search');
-    expect(observedTurn(json.usage)?.cachedShare).toBeGreaterThan(0);
+    expect(usageCounts(json.usage)?.cachedTokens).toBeGreaterThan(0);
 
     const plain = await fake.chat(JSON.stringify({ messages: [] }), signal);
     if (plain.ok === false) throw new Error('expected ok');

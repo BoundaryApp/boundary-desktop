@@ -73,7 +73,7 @@ export function createBitwardenInstaller(deps: BitwardenInstallerDeps): Bitwarde
         } else if (step === 'stop') {
           if (await readBitwardenEnabled(stackFilesAt(deps.paths().root))) await ops.disable('stop');
         } else if (step === 'delete-data') {
-          ops.check(await deps.run('addon.sh', ['remove', 'bitwarden', '--delete-data', '--json'], { timeoutMs: 600_000 }), 'delete-data');
+          ops.check(await deps.run('addon.sh', ['remove', 'bitwarden', '--delete-data', '--json']), 'delete-data');
           return stayedDetail(facts);
         }
       },

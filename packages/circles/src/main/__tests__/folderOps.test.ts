@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   applyFolderNodes,
   cleanPath,
@@ -100,6 +100,18 @@ describe('create', () => {
     const h = harness();
     await h.run(ada, { type: 'create', name: 'Mine', format: 1, role: 'editor', member: { ...ada, signature: hex('0', 128) } });
     expect(h.skipped).toEqual(['bad creator intro']);
+  });
+
+  it('refuses an intro when the signature check throws', async () => {
+    const h = harness();
+    const verify = () => {
+      throw new Error('bad length');
+    };
+    const onSkip = vi.fn();
+    const create: FolderOp = { type: 'create', name: 'Mine', format: 1, role: 'editor', member: ada };
+    await applyFolderNodes([{ value: create, from: { key: Buffer.from(ada.writer, 'hex') } }], h.view, h.host, { verify, onSkip });
+    expect(onSkip.mock.calls).toEqual([['bad creator intro']]);
+    expect(h.data.size).toBe(0);
   });
 
   it('stops at a format this build can’t apply', async () => {

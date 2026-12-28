@@ -88,7 +88,10 @@ export function setCodingGrantState(hostPath: string, state: CodingGrantState): 
   store.set('states', { ...getCodingGrantStates(), [key(hostPath)]: state });
 }
 
-/** Hermes was just created with these coding roots in its environment. */
+/**
+ * Hermes was just created with these coding roots in its environment. Called by the start and by
+ * every recreate (`replaceHermes` in stackRecreate.ts), with the roots read before compose ran.
+ */
 export function recordHermesCodingRoots(roots: readonly string[]): void {
   store.set('hermesRoots', [...new Set(roots.map(key))].sort());
 }

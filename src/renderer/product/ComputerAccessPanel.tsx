@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { HostBridgeGrant } from '../../shared/types/hostBridge';
-import { InfoTip } from '../components/ui/info-tip';
+import { InfoTip } from '@boundaryapp/ui/info-tip';
 import { errorText } from '../../shared/utils/errorText';
+import { pathBasename } from '../../shared/utils/format';
 import { APP_NAME } from '../../shared/buildIdentity';
-import { Callout, LoadingBlock } from '../components/ui/alert';
-import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
-import { Button } from '../components/ui/button';
+import { Callout, LoadingBlock } from '@boundaryapp/ui/alert';
+import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
+import { Button } from '@boundaryapp/ui/button';
 import { useBuiltinAgentName } from './useBuiltinAgentName';
 import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
 
@@ -17,10 +18,6 @@ import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
 
 type AgentState = { stopped: boolean; error?: string; hermesError?: string };
 type Rotation = { status: 'running' } | { status: 'done' } | { status: 'failed'; error: string };
-
-function basename(filePath: string): string {
-  return filePath.split(/[\\/]/).filter(Boolean).pop() ?? filePath;
-}
 
 /** Don't ask again choices for `host_run` (ADR 0077 §4): `<kind>:<mount point>`. */
 const LASTING_KINDS: Record<string, string> = {
@@ -40,7 +37,7 @@ function describeLastingGrant(resource: string): { label: string; detail: string
   const kind = LASTING_KINDS[resource.slice(0, at)];
   const mount = resource.slice(at + 1);
   if (at < 0 || !kind) return { label: 'host_lasting', detail: resource };
-  const where = mount === '/' ? 'this computer' : `"${basename(mount)}"`;
+  const where = mount === '/' ? 'this computer' : `"${pathBasename(mount)}"`;
   return { label: `${kind} ${where} without asking`, detail: mount };
 }
 
@@ -55,7 +52,7 @@ export function describeGrant(grant: HostBridgeGrant): { label: string; detail: 
     case 'app_diagnostics':
       return { label: 'Read recent app errors', detail: null };
     case 'read_file':
-      return { label: `Read ${basename(grant.resource)}`, detail: grant.resource };
+      return { label: `Read ${pathBasename(grant.resource)}`, detail: grant.resource };
     case 'host_lasting':
       return describeLastingGrant(grant.resource);
     default:

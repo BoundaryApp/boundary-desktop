@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import type { HermesProjectRecord, HermesProjectSourcesInspect } from '../../../shared/types/hermesProjectTypes';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Callout } from '../../components/ui/alert';
-import { Button } from '../../components/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
 import {
   dismissCodingError,
   forceQueuedCodingChanges,

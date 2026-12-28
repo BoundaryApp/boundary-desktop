@@ -36,9 +36,6 @@ const PROBE_NAME = 'Name the sign-in check lists keys under; it must match no re
 
 /** @type {Record<string, Kept[]>} */
 const keep = {
-  'packages/circles/src/main/networkProcess.ts': [
-    { text: 'Boundary circles spike block', reason: 'Test data the developer-only network spike writes.' },
-  ],
   'src/main/services/addons/crmKeys.ts': [{ text: 'Boundary sign-in check', reason: PROBE_NAME }],
   'src/main/services/addons/memberKeys.ts': [{ text: 'Boundary sign-in check', reason: PROBE_NAME }],
   'src/main/services/addons/twentyReadKey.ts': [{ text: 'Boundary read-only key', reason: KEY_NAME }],

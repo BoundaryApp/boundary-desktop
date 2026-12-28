@@ -14,7 +14,7 @@ the work current.
 | 3 | Channel rename + delete | Not built | `renameHermesChannel`, `deleteHermesChannel`, both sheets, IPC | Medium |
 | 4 | Agent edit, no delete | Not built; roster and Agent tab are read-only | `updateHermesAgent` (local store only), sheet `mode='edit'` | Small–medium |
 | 5 | `@` not-in-channel adds and inserts | Not built; the row opens the Add-to-channel sheet | Add, then insert on success | Small |
-| 6 | Draft card | Owner gate shipped. The raw `agent-draft` fence still shows; a failed Create from the card sets an error nobody sees | `stripAgentDraftFence`, open sheet on error | Small |
+| 6 | Draft card | Owner gate shipped. The raw `agent-draft` fence still shows; a failed Create from the card sets an error nobody sees | `stripDraftFences`, open sheet on error | Small |
 
 ## What later ADRs change
 

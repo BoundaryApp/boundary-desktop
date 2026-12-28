@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Input } from '../../components/ui/input';
+import { Input } from '@boundaryapp/ui/input';
 import { THIS_HOST } from '../thisHost';
 
 interface EmptyProjectSheetProps {

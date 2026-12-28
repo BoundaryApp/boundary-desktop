@@ -27,11 +27,11 @@ import { stackVersionForRef } from './stackUpgradeHooks';
 import {
   TWENTY_CRM_INIT_NEED,
   type LocalStackUpgradeResult,
-  type StackUpgradeMessage,
-  type StackUpgradeNeed,
 } from '../../../shared/types/assistantStack';
 import { persistDebugLog } from '../../persistDebugLog';
+import { writeFileAtomic, writeFileAtomicSync } from '../../fsAtomic';
 import { requireStackCapability } from '../stackHost/capabilities';
+import { parseNeedsUser, parseNotices } from '../stackHost/jsonLine';
 import { errorText } from '../../../shared/utils/errorText';
 
 const execFileAsync = promisify(execFile);
@@ -84,16 +84,27 @@ function looksLikeProjectRoot(candidate: string): boolean {
   return fs.existsSync(path.join(candidate, BOUNDARY_ASSISTANT_BASE_COMPOSE_FILE));
 }
 
+/**
+ * Logs a marker that is there but can't be used, which otherwise looks like a first install and
+ * drops the upgrade hooks it owed. Never its content.
+ */
+function logUnusableMarker(reason: 'not_json' | 'no_project_ref' | 'unreadable', bytes: number | null): null {
+  persistDebugLog('assistant-stack', 'provision marker unusable', { reason, bytes });
+  return null;
+}
+
+/** The marker, or null when there is none or it can't be used. */
 export function readProvisionMarker(): AssistantStackProvisionMarker | null {
   const markerPath = resolveProvisionMarkerPath();
   if (!fs.existsSync(markerPath)) {
     return null;
   }
+  let raw: string | null = null;
   try {
-    const raw = fs.readFileSync(markerPath, 'utf8');
+    raw = fs.readFileSync(markerPath, 'utf8');
     const parsed = JSON.parse(raw) as AssistantStackProvisionMarker;
     if (!parsed || typeof parsed.projectRef !== 'string') {
-      return null;
+      return logUnusableMarker('no_project_ref', Buffer.byteLength(raw));
     }
     return {
       projectRef: parsed.projectRef,
@@ -115,7 +126,7 @@ export function readProvisionMarker(): AssistantStackProvisionMarker | null {
       ...(parsed.hermesBootstrapForce === true ? { hermesBootstrapForce: true } : {}),
     };
   } catch {
-    return null;
+    return raw === null ? logUnusableMarker('unreadable', null) : logUnusableMarker('not_json', Buffer.byteLength(raw));
   }
 }
 
@@ -144,11 +155,7 @@ export async function writeProvisionMarker(
     const value = key in partial ? partial[key] : existing?.[key];
     if (value !== undefined) Object.assign(next, { [key]: value });
   }
-  await fs.promises.writeFile(
-    resolveProvisionMarkerPath(),
-    `${JSON.stringify(next, null, 2)}\n`,
-    'utf8'
-  );
+  await writeFileAtomic(resolveProvisionMarkerPath(), `${JSON.stringify(next, null, 2)}\n`, { keepMode: true });
 }
 
 /**
@@ -224,18 +231,7 @@ function resolveUpgradeResultPath(): string {
 
 export function writeStackUpgradeResult(result: LocalStackUpgradeResult): void {
   fs.mkdirSync(resolveAssistantStackHome(), { recursive: true });
-  fs.writeFileSync(resolveUpgradeResultPath(), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
-}
-
-function upgradeMessages(value: unknown): Array<Record<string, unknown>> {
-  return Array.isArray(value) ? value.filter((n): n is Record<string, unknown> => !!n && typeof n === 'object') : [];
-}
-
-function upgradeMessage(n: Record<string, unknown>): StackUpgradeMessage {
-  return {
-    message: typeof n.message === 'string' ? n.message : '',
-    version: typeof n.version === 'string' ? n.version : '',
-  };
+  writeFileAtomicSync(resolveUpgradeResultPath(), `${JSON.stringify(result, null, 2)}\n`, { keepMode: true });
 }
 
 /**
@@ -256,11 +252,8 @@ export function readStackUpgradeResult(): LocalStackUpgradeResult | null {
       from: raw.from,
       to: raw.to,
       at: typeof raw.at === 'string' ? raw.at : '',
-      needsUser: upgradeMessages(raw.needsUser).map((n): StackUpgradeNeed => {
-        const message = upgradeMessage(n);
-        return { id: upgradeNeedId(n, message.message), ...message };
-      }),
-      notices: upgradeMessages(raw.notices).map(upgradeMessage),
+      needsUser: parseNeedsUser(raw.needsUser, upgradeNeedId),
+      notices: parseNotices(raw.notices),
     };
   } catch {
     return null;

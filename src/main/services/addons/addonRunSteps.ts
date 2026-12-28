@@ -1,12 +1,13 @@
 /**
  * What every add-on run kind shares: the failure values steps return, the hooks a definition gets
- * from the host, and the wrappers that run a step body under them (addonRuns.ts,
- * addonRunKinds.ts).
+ * from the host, the wrappers that run a step body under them, and the definition and Remove body
+ * the kinds in addonRuns.ts and addonRunKinds.ts are built from.
  */
-import type { StepScope } from 'durable-runs';
+import type { RunContext, RunDefinition, StepScope } from 'durable-runs';
 import type { AddonId, AddonStepId } from '../../../shared/types/addons';
 import type { ProgressReport } from '../../../shared/types/runs';
 import { errorText } from '../../../shared/utils/errorText';
+import type { PlannedStep } from '../runs/runProgress';
 import { outcomeText, type AddonScriptOutcome } from './addonScript';
 import { Cancelled, CancelFailed, StepFailed } from './addonRunState';
 
@@ -100,7 +101,7 @@ export function outcomeOf(hooks: DefinitionHooks, signal: AbortSignal, work: () 
  * view once the lock is taken, so a refused run doesn't take it over until it fails. A refusal
  * before entering fails the run with its message, as a click refused by the lock does.
  */
-export async function underLock(
+async function underLock(
   runner: { exclusive<T>(work: () => Promise<T>): Promise<T> },
   hooks: DefinitionHooks,
   held: boolean,
@@ -127,7 +128,67 @@ export async function underLock(
   });
 }
 
+/** Every run's input: which add-on it is for, and what its kind asks (`I`). */
+export type AddonRunInput<I = object> = I & { addon: AddonId };
+/** Finds the runner an installer registered for an add-on. */
+export type RunnerLookup<R> = (id: AddonId) => R | undefined;
+type ReporterFor = (scope: StepScope) => AddonReport;
+
+/** An add-on run kind: finds the add-on's runner and runs `body` under its lock. */
+export function kindDefinition<R extends { exclusive<T>(work: () => Promise<T>): Promise<T> }, I = object>(
+  kind: string,
+  lookup: RunnerLookup<R>,
+  hooks: DefinitionHooks,
+  body: (ctx: RunContext, runner: R, input: AddonRunInput<I>, report: ReporterFor) => Promise<AddonRunOutput>
+): RunDefinition<AddonRunInput<I>, AddonRunOutput> {
+  return {
+    kind,
+    version: 1,
+    run: async (ctx, input) => {
+      const runner = lookup(input.addon);
+      if (!runner) {
+        hooks.log('run without a runner', { runId: ctx.runId, kind, addon: input.addon });
+        return { result: 'no-runner' };
+      }
+      hooks.began(ctx.runId, input.addon);
+      const report: ReporterFor = (scope) => (r) => hooks.report(ctx.runId, scope, r);
+      return underLock(runner, hooks, hooks.holds(input.addon, kind), () => hooks.entered(ctx.runId), () =>
+        body(ctx, runner, input, report)
+      );
+    },
+  };
+}
+
+/**
+ * A Remove's body: wait for the stack, journal the plan, then one journal step per planned view
+ * step `runs` keeps. `step` returns what is journaled, which differs by kind: a script add-on's
+ * detail is a string, Twenty's and Actual's are notes by view step.
+ */
+export async function runRemoval<P extends { steps: AddonStepId[] }>(
+  ctx: RunContext,
+  hooks: DefinitionHooks,
+  plan: () => Promise<P>,
+  step: (id: AddonStepId, plan: P, scope: StepScope) => Promise<{ ok: true } | { failed: AddonRunFailure }>,
+  runs: (id: AddonStepId) => boolean = () => true
+): Promise<AddonRunOutput> {
+  await ctx.need('stack');
+  const planned = await ctx.step('plan', REPEAT, (s) => guarded(hooks, s.signal, async () => ({ plan: await plan() })));
+  if ('failed' in planned) return FAILED;
+  for (const id of planned.plan.steps.filter(runs)) {
+    const done = await ctx.step(id, REPEAT, (s) => step(id, planned.plan, s));
+    if ('failed' in done) return FAILED;
+  }
+  return DONE;
+}
+
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+/** A Remove's view steps, each its own journal step: the journaled plan's, or `fallback` until it is read. */
+export function plannedSteps(results: ReadonlyMap<string, unknown>, fallback: AddonStepId[]): PlannedStep[] {
+  const plan = results.get('plan');
+  const steps = isRecord(plan) && isRecord(plan.plan) && Array.isArray(plan.plan.steps) ? (plan.plan.steps as AddonStepId[]) : fallback;
+  return steps.map((id) => ({ id, journal: id }));
+}
 
 /** A step result's failure value, which every Get and Remove step returns instead of throwing. */
 export function failureIn(value: unknown): AddonRunFailure | null {

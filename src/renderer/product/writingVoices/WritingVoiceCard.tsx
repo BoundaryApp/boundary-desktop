@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { WRITING_VOICE_NAME_MAX } from '../../../shared/writingVoiceLimits';
-import { Badge } from '../../components/ui/badge';
-import type { WritingVoiceStep, WritingVoiceView, WritingVoiceViewResult } from '../../../shared/types/writingVoices';
+import { Badge } from '@boundaryapp/ui/badge';
+import type { WritingVoiceActionResult, WritingVoiceStep, WritingVoiceView, WritingVoiceViewResult } from '../../../shared/types/writingVoices';
 import { DeleteWritingVoiceSheet } from './DeleteWritingVoiceSheet';
-import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { FormError } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Input } from '@boundaryapp/ui/input';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { CLIENT_CONTEXT_MAX_CHARS } from '../../../shared/assistantStackConstants';
 import { FILE_MANAGER } from '../thisHost';
 
@@ -59,11 +60,14 @@ export const WritingVoiceCard: React.FC<{
     return true;
   };
 
-  const calibrate = (): void =>
+  /** An action with nothing to show for itself but its refusal. */
+  const act = (action: (id: string) => Promise<WritingVoiceActionResult>): void =>
     void run(async (): Promise<void> => {
-      const result = await api.calibrate(voice.id);
+      const result = await action(voice.id);
       if ('error' in result) setError(result.error);
     });
+
+  const calibrate = (): void => act(api.calibrate);
 
   const saveNeverDoes = (): void =>
     void run(async (): Promise<void> => {
@@ -204,7 +208,7 @@ export const WritingVoiceCard: React.FC<{
         </>
       ) : null}
 
-      {error ? <p className="wb-voice-error">{error}</p> : null}
+      <FormError className="mb-0">{error}</FormError>
 
       {samples ? (
         <ul className="wb-voice-files">
@@ -250,7 +254,7 @@ export const WritingVoiceCard: React.FC<{
           </>
         )}
         {voice.style ? (
-          <Button variant="secondary" size="sm" type="button" onClick={() => void api.openStyle(voice.id)}>
+          <Button variant="secondary" size="sm" type="button" disabled={busy} onClick={() => act(api.openStyle)}>
             Open STYLE.md
           </Button>
         ) : null}
@@ -267,7 +271,7 @@ export const WritingVoiceCard: React.FC<{
         <Button variant="secondary" size="sm" type="button" onClick={() => setRenaming(voice.name)}>
           Rename
         </Button>
-        <Button variant="secondary" size="sm" type="button" onClick={() => void api.reveal(voice.id)}>
+        <Button variant="secondary" size="sm" type="button" disabled={busy} onClick={() => act(api.reveal)}>
           Show in {FILE_MANAGER}
         </Button>
         <Button variant="danger" size="sm" type="button" disabled={calibrating} onClick={() => setDeleting(true)}>

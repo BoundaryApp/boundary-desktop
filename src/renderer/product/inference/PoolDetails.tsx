@@ -6,8 +6,8 @@ import { CONFIDENTIAL_COPY, exclusionText, formatTurnCost, formatUsd } from './c
 import { poolSkip } from './entries';
 import { LevelBadge } from './LevelBadge';
 import { usePoolRankings, useConfidentialState } from './useConfidentialState';
-import { Button } from '../../components/ui/button';
-import { Switch } from '../../components/ui/switch';
+import { Button } from '@boundaryapp/ui/button';
+import { Switch } from '@boundaryapp/ui/switch';
 
 /** A price per million tokens, as the prototype's pool panel shows it. */
 function priceLine(price: ModelPrice, live: boolean): string {
@@ -103,10 +103,7 @@ export const PoolDetails: React.FC<{
         </ol>
       )}
       {settings.preferOneProvider && first ? (
-        <p className="wb-conf-note">
-          Prefer one provider is on. Chats stay on {first.name} unless it fails or another is more than{' '}
-          {settings.preferThresholdPercent}% cheaper.
-        </p>
+        <p className="wb-conf-note">{CONFIDENTIAL_COPY.preferOne(first.name, settings.preferThresholdPercent)}</p>
       ) : null}
       <p className="wb-conf-note">{CONFIDENTIAL_COPY.turnNote}</p>
       {canExclude ? (
@@ -150,7 +147,7 @@ export const PoolDetails: React.FC<{
 
       <p className="wb-inf-kick">Rules every confidential model follows</p>
       <dl className="wb-inf-kv">
-        <dt>Lowest level</dt>
+        <dt>{CONFIDENTIAL_COPY.lowestLevel}</dt>
         <dd>
           {floor} · {CONFIDENTIAL_COPY.levels[floor].short}
         </dd>

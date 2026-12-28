@@ -11,9 +11,9 @@
     "prefix": ""
   },
   "aliases": {
-    "components": "src/renderer/components",
-    "utils": "src/renderer/lib/utils",
-    "ui": "src/renderer/components/ui",
+    "components": "packages/ui/src",
+    "utils": "@boundaryapp/ui/cn",
+    "ui": "packages/ui/src",
     "lib": "src/renderer/lib",
     "hooks": "src/renderer/hooks"
   },

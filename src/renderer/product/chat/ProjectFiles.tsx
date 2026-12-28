@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Badge } from '../../components/ui/badge';
+import { Badge } from '@boundaryapp/ui/badge';
 import type { HermesProjectFileSearchMatch } from '../../../shared/types/hermesProjectTypes';
 import { changedLabel, ProjectFileRow } from './ProjectFileRow';
 import type { OpenedFile } from './openedFiles';
+import { FILE_CHANGED, FROM_THIS_CHAT, MATCHING_FILES, YOU_OPENED, noFileMatches, showMore } from './chatLabels';
 
 /** A file in one of the project's folders. */
 export interface ProjectFileRef {
@@ -105,7 +106,7 @@ function RecentGroup({ title, rows, ...list }: FileListProps & { title: string; 
       <FileList {...list} label={title} rows={shown} />
       {rows.length > shown.length ? (
         <button type="button" className="wb-browse-more" onClick={() => setShowAll(true)}>
-          Show {rows.length - shown.length} more
+          {showMore(rows.length - shown.length)}
         </button>
       ) : null}
     </section>
@@ -140,12 +141,12 @@ export function RecentFiles({ chatFiles, opened, ...list }: RecentFilesProps) {
     <div className="wb-browse">
       <RecentGroup
         {...list}
-        title="From this chat"
-        rows={rows.chat.map((file) => ({ ...file, meta: <Badge variant="brand">Changed</Badge> }))}
+        title={FROM_THIS_CHAT}
+        rows={rows.chat.map((file) => ({ ...file, meta: <Badge variant="brand">{FILE_CHANGED}</Badge> }))}
       />
       <RecentGroup
         {...list}
-        title="You opened"
+        title={YOU_OPENED}
         rows={rows.opened.map((file) => ({ ...file, meta: changedLabel(file.at) }))}
       />
     </div>
@@ -205,7 +206,7 @@ export function FileSearchResults({ query, projectName, ...list }: FileSearchRes
       {search.state === 'error' ? <p className="wb-warn">{search.error}</p> : null}
       {shown.state === 'ready' && shown.matches.length === 0 ? (
         <p className="wb-browse-note">
-          No file name contains “{trimmed}”. Search looks at file names in every folder of {projectName}, not
+          {noFileMatches(trimmed)} Search looks at file names in every folder of {projectName}, not
           what the files say.
         </p>
       ) : null}
@@ -217,7 +218,7 @@ export function FileSearchResults({ query, projectName, ...list }: FileSearchRes
           </h3>
           <FileList
             {...list}
-            label="Matching files"
+            label={MATCHING_FILES}
             rows={shown.matches.map((match) => ({ ...match, meta: changedLabel(match.modifiedMs) }))}
           />
           {shown.total > shown.matches.length ? (

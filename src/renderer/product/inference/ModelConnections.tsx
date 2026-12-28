@@ -7,7 +7,7 @@ import type {
   LlmSlotHealth,
   LlmSlotStatus,
 } from '../../../shared/types/onboarding';
-import { InfoTip } from '../../components/ui/info-tip';
+import { InfoTip } from '@boundaryapp/ui/info-tip';
 import { ModelPicker } from '../../onboarding/ModelPicker';
 import { takeInferenceStatus, useInferenceStatus } from '../../onboarding/inferenceStatus';
 import { useAppSwitch } from '../../onboarding/appSwitch';
@@ -20,7 +20,7 @@ import {
 } from '../../onboarding/modelConnection';
 import { cloudInferenceNotice, cloudKeyLimitTip } from '../cloudInferenceCopy';
 import { CircleSharingLine, useCirclesState } from '../circles';
-import { Callout, LoadingBlock } from '../../components/ui/alert';
+import { Callout, FormError, LoadingBlock } from '@boundaryapp/ui/alert';
 import { CatalogProviderCard } from './CatalogProviderCard';
 import { useSignupRuns } from './useSignupRuns';
 import { ConfidentialProviders } from './ConfidentialProviders';
@@ -28,10 +28,23 @@ import { useConfidentialState } from './useConfidentialState';
 import { PROVIDER_CATALOG, catalogEntry, catalogSlotId } from '../../../shared/providerCatalog';
 import { localLlmLoadingNotice } from '../../../shared/localLlm';
 import { RepliesAtOnceRow } from './RepliesAtOnce';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { useStackCapability } from '../stackCapabilities';
 import type { StackOwnModel } from '../../../shared/types/stackLocation';
 import { THIS_HOST } from '../thisHost';
+
+/** The cards this screen draws itself. Catalog and confidential providers keep their own errors. */
+type CardSlot = 'local' | 'openrouter';
+
+/** What the last action in a card came to. `at` names the found model it was for, if any. */
+interface CardFeedback {
+  tone: 'ok' | 'bad';
+  text: string;
+  at?: string;
+}
+
+const foundModelKey = (endpoint: DiscoveredLocalLlm, model: DiscoveredLocalLlmModel) =>
+  `${endpoint.runtime}:${endpoint.baseUrl}:${model.id}`;
 
 /** A change to the app default saved while a reply runs (the result's `deferred`). */
 const DEFERRED_NOTE = 'A reply is still running, so the assistant switches on your next message.';
@@ -163,15 +176,16 @@ export const ModelConnections: React.FC<{
     signIn: signInToOpenRouter,
     cancel: handleCancelOpenRouterSignIn,
   } = useOAuthSignIn('openrouter');
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  // Save model feedback shows beside the picker; the page-level banner is out of view below it.
+  const [cardFeedback, setCardFeedback] = useState<Partial<Record<CardSlot, CardFeedback>>>({});
+  const showInCard = useCallback((slot: CardSlot, feedback: CardFeedback | undefined) => {
+    setCardFeedback((current) => ({ ...current, [slot]: feedback }));
+  }, []);
+  // Save model feedback shows beside the picker, not with the card's other feedback.
   const [modelSaveFeedback, setModelSaveFeedback] = useState<{
-    slot: 'local' | 'openrouter';
+    slot: CardSlot;
     tone: 'ok' | 'bad';
     text: string;
   } | null>(null);
-  const [testBySlot, setTestBySlot] = useState<Partial<Record<InferenceSlotId, string>>>({});
   const { status, error: statusError } = useInferenceStatus();
   const loading = status === null;
   const signupRuns = useSignupRuns();
@@ -210,10 +224,10 @@ export const ModelConnections: React.FC<{
     return result;
   }, []);
 
-  const refreshModels = useCallback(async (slot: 'local' | 'openrouter') => {
+  const refreshModels = useCallback(async (slot: CardSlot) => {
     const result = await window.electronAPI.onboarding.listConfiguredEndpointModels({ slot });
     if (!result.success) {
-      setError(result.error ?? 'Unable to refresh models.');
+      showInCard(slot, { tone: 'bad', text: result.error ?? 'Unable to refresh models.' });
       return;
     }
     if (slot === 'local') {
@@ -231,7 +245,7 @@ export const ModelConnections: React.FC<{
           : result.models[0]?.id ?? current
       );
     }
-  }, []);
+  }, [showInCard]);
 
   useEffect(() => {
     if (!status) return;
@@ -255,16 +269,16 @@ export const ModelConnections: React.FC<{
 
   const handleScan = async () => {
     setBusy(true);
-    setError(null);
+    showInCard('local', undefined);
     try {
       const result = await window.electronAPI.onboarding.discoverLocalLlms();
       if (!result.success) {
-        setError(result.error ?? 'Scan failed.');
+        showInCard('local', { tone: 'bad', text: result.error ?? 'Scan failed.' });
         return;
       }
       setDiscovered(result.endpoints);
       if (result.endpoints.length === 0) {
-        setNotice('No local runtime found. Start Ollama or LM Studio and scan again.');
+        showInCard('local', { tone: 'ok', text: 'No local runtime found. Start Ollama or LM Studio and scan again.' });
       }
     } finally {
       setBusy(false);
@@ -274,20 +288,21 @@ export const ModelConnections: React.FC<{
   const handleAdoptLocal = async (endpoint: DiscoveredLocalLlm, model: DiscoveredLocalLlmModel) => {
     setBusy(true);
     setAdopting(model);
-    setError(null);
+    showInCard('local', undefined);
     try {
       const result = await adoptLocalLlm(endpoint, model.id);
       if (!result.success) {
-        setError(result.error ?? 'Unable to use this local endpoint.');
+        showInCard('local', { tone: 'bad', text: result.error ?? 'Unable to use this local endpoint.', at: foundModelKey(endpoint, model) });
         return;
       }
       await takeInferenceStatus(result);
       setDiscovered([]);
-      setNotice(
-        result.deferred
+      showInCard('local', {
+        tone: 'ok',
+        text: result.deferred
           ? `Local runtime connected. ${DEFERRED_NOTE}`
-          : 'Local runtime connected. The assistant restarts if this is the app default.'
-      );
+          : 'Local runtime connected. The assistant restarts if this is the app default.',
+      });
     } finally {
       setAdopting(null);
       setBusy(false);
@@ -296,12 +311,12 @@ export const ModelConnections: React.FC<{
 
   const handleConnectOpenRouter = async () => {
     setBusy(true);
-    setError(null);
+    showInCard('openrouter', undefined);
     try {
       const signedIn = await signInToOpenRouter();
       if (!signedIn || signedIn.kind === 'cancelled') return;
       if (signedIn.kind === 'failed') {
-        setError(signedIn.error ?? 'OpenRouter sign-in failed.');
+        showInCard('openrouter', { tone: 'bad', text: signedIn.error ?? 'OpenRouter sign-in failed.' });
         return;
       }
       const { credentials } = signedIn;
@@ -312,40 +327,40 @@ export const ModelConnections: React.FC<{
         extraHeaders: credentials.extraHeaders,
       });
       if (!listed.success) {
-        setError(listed.error ?? 'Unable to load OpenRouter models.');
+        showInCard('openrouter', { tone: 'bad', text: listed.error ?? 'Unable to load OpenRouter models.' });
         return;
       }
       const keep = selectedOpenRouterModel || status?.savedOpenRouterKey?.modelId;
       const modelId = keepOrFirstModel(listed.models, keep);
       if (!modelId) {
-        setError('No models available after connect.');
+        showInCard('openrouter', { tone: 'bad', text: 'No models available after connect.' });
         return;
       }
       const saved = await window.electronAPI.onboarding.saveLlmConnection(
         connectionFromCredentials(credentials, modelId, { slot: 'openrouter' })
       );
       if (!saved.success) {
-        setError(saved.error ?? 'Unable to save OpenRouter.');
+        showInCard('openrouter', { tone: 'bad', text: saved.error ?? 'Unable to save OpenRouter.' });
         return;
       }
       await takeInferenceStatus(saved);
       setOpenRouterModels(listed.models);
       setSelectedOpenRouterModel(modelId);
-      setNotice(
-        saved.deferred
+      showInCard('openrouter', {
+        tone: 'ok',
+        text: saved.deferred
           ? `OpenRouter connected. ${DEFERRED_NOTE}`
-          : 'OpenRouter connected. The assistant restarts only if this is the app default.'
-      );
+          : 'OpenRouter connected. The assistant restarts only if this is the app default.',
+      });
     } finally {
       setBusy(false);
     }
   };
 
-  const handleSaveModel = async (slot: 'local' | 'openrouter', modelId: string) => {
+  const handleSaveModel = async (slot: CardSlot, modelId: string) => {
     if (!modelId) return;
     setBusy(true);
-    setError(null);
-    setNotice(null);
+    showInCard(slot, undefined);
     setModelSaveFeedback(null);
     try {
       const result = await window.electronAPI.onboarding.updateLlmModel({ slot, modelId });
@@ -371,7 +386,19 @@ export const ModelConnections: React.FC<{
     }
   };
 
-  const renderModelSaveFeedback = (slot: 'local' | 'openrouter') =>
+  const renderCardFeedback = (slot: CardSlot, at?: string) => {
+    const feedback = cardFeedback[slot];
+    if (!feedback || feedback.at !== at) return null;
+    return feedback.tone === 'bad' ? (
+      <FormError className={at ? 'my-3' : 'mt-3 mb-0'}>{feedback.text}</FormError>
+    ) : (
+      <Callout size="sm" className="mt-3">
+        <p>{feedback.text}</p>
+      </Callout>
+    );
+  };
+
+  const renderModelSaveFeedback = (slot: CardSlot) =>
     modelSaveFeedback?.slot === slot ? (
       <p
         role={modelSaveFeedback.tone === 'bad' ? 'alert' : 'status'}
@@ -381,34 +408,34 @@ export const ModelConnections: React.FC<{
       </p>
     ) : null;
 
-  const selectModel = (slot: 'local' | 'openrouter', modelId: string) => {
+  const selectModel = (slot: CardSlot, modelId: string) => {
     if (modelSaveFeedback?.slot === slot) setModelSaveFeedback(null);
     if (slot === 'local') setSelectedLocalModel(modelId);
     else setSelectedOpenRouterModel(modelId);
   };
 
-  const handleTest = async (slot: InferenceSlotId) => {
+  const handleTest = async (slot: CardSlot) => {
     setBusy(true);
-    setError(null);
+    showInCard(slot, undefined);
     try {
       const result = await testSlot(slot);
       if (!result.success) {
-        setError(result.error ?? 'Test message failed.');
+        showInCard(slot, { tone: 'bad', text: result.error ?? 'Test message failed.' });
         return;
       }
-      setTestBySlot((current) => ({ ...current, [slot]: result.content ?? 'ready' }));
+      showInCard(slot, { tone: 'ok', text: result.content ?? 'ready' });
     } finally {
       setBusy(false);
     }
   };
 
-  const handleDisconnect = async (slot: InferenceSlotId) => {
+  const handleDisconnect = async (slot: CardSlot) => {
     setBusy(true);
-    setError(null);
+    showInCard(slot, undefined);
     try {
       const result = await window.electronAPI.onboarding.clearLlmSlot({ slot });
       if (!result.success) {
-        setError(result.error ?? 'Unable to disconnect.');
+        showInCard(slot, { tone: 'bad', text: result.error ?? 'Unable to disconnect.' });
         return;
       }
       await takeInferenceStatus(result);
@@ -418,9 +445,8 @@ export const ModelConnections: React.FC<{
       } else {
         setOpenRouterModels([]);
         setSelectedOpenRouterModel('');
-        setNotice(`OpenRouter disconnected. Its key stays saved on ${THIS_HOST} until you remove it.`);
+        showInCard(slot, { tone: 'ok', text: `OpenRouter disconnected. Its key stays saved on ${THIS_HOST} until you remove it.` });
       }
-      setTestBySlot((current) => ({ ...current, [slot]: undefined }));
     } finally {
       setBusy(false);
     }
@@ -428,16 +454,15 @@ export const ModelConnections: React.FC<{
 
   const handleReconnectSavedKey = async () => {
     setBusy(true);
-    setError(null);
-    setNotice(null);
+    showInCard('openrouter', undefined);
     try {
       const result = await window.electronAPI.onboarding.reconnectSavedOpenRouterKey();
       await takeInferenceStatus(result);
       if (!result.success) {
-        setError(result.error ?? 'Unable to reconnect OpenRouter.');
+        showInCard('openrouter', { tone: 'bad', text: result.error ?? 'Unable to reconnect OpenRouter.' });
         return;
       }
-      setNotice('OpenRouter reconnected with the saved key.');
+      showInCard('openrouter', { tone: 'ok', text: 'OpenRouter reconnected with the saved key.' });
     } finally {
       setBusy(false);
     }
@@ -445,16 +470,15 @@ export const ModelConnections: React.FC<{
 
   const handleForgetSavedKey = async () => {
     setBusy(true);
-    setError(null);
-    setNotice(null);
+    showInCard('openrouter', undefined);
     try {
       const result = await window.electronAPI.onboarding.forgetSavedOpenRouterKey();
       await takeInferenceStatus(result);
       if (!result.success) {
-        setError(result.error ?? 'Unable to remove the saved key.');
+        showInCard('openrouter', { tone: 'bad', text: result.error ?? 'Unable to remove the saved key.' });
         return;
       }
-      setNotice(`Saved OpenRouter key removed from ${THIS_HOST}. It stays active at OpenRouter.`);
+      showInCard('openrouter', { tone: 'ok', text: `Saved OpenRouter key removed from ${THIS_HOST}. It stays active at OpenRouter.` });
     } finally {
       setBusy(false);
     }
@@ -534,26 +558,29 @@ export const ModelConnections: React.FC<{
                           Scan this machine
                         </Button>
                       </div>
+                      {renderCardFeedback('local')}
                       {discovered.map((endpoint) => (
                         <div key={`${endpoint.runtime}:${endpoint.baseUrl}`} className="mt-3">
                           <p>
                             {endpoint.displayName} · <span className="mono">{endpoint.baseUrl}</span>
                           </p>
                           {endpoint.models.map((model) => (
-                            <Button
-                              variant="secondary"
-                              key={model.id}
-                              type="button"
-                              disabled={busy}
-                              title={model.id}
-                              className="max-w-full"
-                              onClick={() => void handleAdoptLocal(endpoint, model)}
-                            >
-                              <span className="truncate">
-                                Use {model.id}
-                                {model.loaded ? ' (loaded)' : ' (not loaded)'}
-                              </span>
-                            </Button>
+                            <React.Fragment key={model.id}>
+                              <Button
+                                variant="secondary"
+                                type="button"
+                                disabled={busy}
+                                title={model.id}
+                                className="max-w-full"
+                                onClick={() => void handleAdoptLocal(endpoint, model)}
+                              >
+                                <span className="truncate">
+                                  Use {model.id}
+                                  {model.loaded ? ' (loaded)' : ' (not loaded)'}
+                                </span>
+                              </Button>
+                              {renderCardFeedback('local', foundModelKey(endpoint, model))}
+                            </React.Fragment>
                           ))}
                         </div>
                       ))}
@@ -644,7 +671,7 @@ export const ModelConnections: React.FC<{
                           Disconnect
                         </Button>
                       </div>
-                      {testBySlot.local && <p className="wb-inference-note">{testBySlot.local}</p>}
+                      {renderCardFeedback('local')}
                       <CircleSharingLine circles={circles} />
                     </>
                   )}
@@ -822,11 +849,9 @@ export const ModelConnections: React.FC<{
                           Disconnect
                         </Button>
                       </div>
-                      {testBySlot.openrouter && (
-                        <p className="wb-inference-note">{testBySlot.openrouter}</p>
-                      )}
                     </>
                   )}
+                  {renderCardFeedback('openrouter')}
                 </article>
 
                 {PROVIDER_CATALOG.map((entry) => (
@@ -848,10 +873,9 @@ export const ModelConnections: React.FC<{
                     endpoint.
                   </p>
                 )}
-          {notice && <p className="wb-inference-note">{notice}</p>}
-          {(error ?? statusError) && (
+          {statusError && (
             <Callout variant="destructive" layout="row" size="sm" className="wb-inference-callout is-after" role={undefined}>
-              <p>{error ?? statusError}</p>
+              <p>{statusError}</p>
             </Callout>
           )}
     </section>

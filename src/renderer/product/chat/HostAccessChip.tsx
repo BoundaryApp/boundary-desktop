@@ -11,7 +11,7 @@ import {
   MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
-} from '../../components/ui/menu';
+} from '@boundaryapp/ui/menu';
 import { THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
 import { FULL_ACCESS_WAITING, fullAccessWaiting, HOST_ACCESS_LEVELS, useHostAccess } from '../useHostAccess';
 

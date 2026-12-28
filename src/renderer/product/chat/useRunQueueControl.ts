@@ -15,7 +15,7 @@ import {
   useRunQueue,
 } from './runQueue';
 import { useBusySendPref } from './busySendPref';
-import { useOwnerDocument } from '../../components/ui/ownerDocument';
+import { useOwnerDocument } from '@boundaryapp/ui/ownerDocument';
 import { BUSY_SEND_CHOICES, BUSY_SEND_DEFAULT_INDEX, type BusySendChoice } from './BusySendMenu';
 
 /**

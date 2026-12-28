@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
 import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import type { SameChat } from './chatIdentity';
 import { AgentMark, ConversationMark } from './ConversationMark';
 import { findRunningTurn, useRunningTurns } from './runningTurns';

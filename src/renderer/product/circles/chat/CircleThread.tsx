@@ -23,9 +23,9 @@ import {
   refKey,
   sameRef,
 } from '@boundary/circles/shared';
-import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
-import { useSheetAction } from '../../../components/ui/use-sheet-action';
-import { useOwnerDocument } from '../../../components/ui/ownerDocument';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
+import { useOwnerDocument } from '@boundaryapp/ui/ownerDocument';
 import { Avatar } from '../CircleControls';
 import type { CircleChatView, MentionPick } from '../useCircleChat';
 import { CopyAction, DayDivider, EditIcon } from '../../chat/MessageActions';
@@ -40,12 +40,13 @@ import { useCircleMentions } from './useCircleMentions';
 import { Bubble, ComposerTools, DeleteIcon, DeleteSheet, EditBox, NO_IMAGES, ReplyIcon, ThreadLog, isGrouped, timeLabel, whenRow, useComposerDraft, useHighlight, useReadWhileFocused, composerKey, rememberedStore, useRemembered, useTextRuntime } from './threadParts';
 import { useReplyTargets } from './useReplyTargets';
 import { CIRCLE_LINK_SAFETY } from './LinkConfirmSheet';
-import { Button } from '../../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import './circleChat.css';
-import { Checkbox } from '../../../components/ui/checkbox';
-import { NativeSelect } from '../../../components/ui/native-select';
-import { Textarea } from '../../../components/ui/textarea';
-import { useListNavigation } from '../../../components/ui/use-list-navigation';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
+import { Textarea } from '@boundaryapp/ui/textarea';
+import { useListNavigation } from '@boundaryapp/ui/use-list-navigation';
+import { layerTakesEscape } from '@boundaryapp/ui/use-dismiss';
 import { errorText } from '../../../../shared/utils/errorText';
 import { THIS_HOST_TITLE } from '../../thisHost';
 
@@ -683,7 +684,7 @@ export const CircleThread: React.FC<CircleThreadProps> = ({
   useEffect(() => {
     if (!selecting || confirmingRemove) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onStopSelecting?.();
+      if (event.key === 'Escape' && !layerTakesEscape(doc.defaultView ?? window)) onStopSelecting?.();
     };
     doc.addEventListener('keydown', onKey);
     return () => doc.removeEventListener('keydown', onKey);

@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { attributes, renderer, root, sources, ui } from './jsxScan';
+import { attributes, renderer, root, sources } from './jsxScan';
 
 // A checkbox or radio written as a raw <input>, or a switch built by hand instead of rendering
-// Checkbox, Radio or Switch from components/ui (ADR 0064). No file may have one.
+// Checkbox, Radio or Switch from @boundaryapp/ui (ADR 0064). No file may have one.
 
 const CHOICE_TYPE = /(?:^|\s)type=(?:"(?:checkbox|radio)"|'(?:checkbox|radio)'|\{\s*["'](?:checkbox|radio)["']\s*\})/;
 const SWITCH_ROLE = /(?:^|\s)role=(?:"switch"|'switch'|\{\s*["']switch["']\s*\})/;
@@ -22,7 +22,7 @@ function countRaw(source: string): number {
 }
 
 const counts = new Map(
-  sources(renderer, ui)
+  sources(renderer)
     .map((path) => [relative(root, path), countRaw(readFileSync(path, 'utf8'))] as const)
     .filter(([, count]) => count > 0),
 );
@@ -39,7 +39,7 @@ describe('raw choice controls', () => {
 
   it('no file has a raw checkbox, radio or hand-made switch', () => {
     const found = [...counts].map(
-      ([file, count]) => `${file}: ${count} raw choice controls. Use Checkbox, Radio or Switch from components/ui.`,
+      ([file, count]) => `${file}: ${count} raw choice controls. Use Checkbox, Radio or Switch from @boundaryapp/ui.`,
     );
     expect(found).toEqual([]);
   });

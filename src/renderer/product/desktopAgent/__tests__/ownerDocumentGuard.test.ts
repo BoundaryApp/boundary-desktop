@@ -9,11 +9,11 @@ import { describe, expect, it } from 'vitest';
  * `isNode` and `isElement` instead.
  */
 const DRAWN_IN_THE_PANEL = [
-  'components/ui/interrupt-card.tsx',
-  'components/ui/popover.tsx',
-  'components/ui/use-dismiss.ts',
-  'components/ui/select.tsx',
-  'components/ui/info-tip.tsx',
+  '../../packages/ui/src/interrupt-card.tsx',
+  '../../packages/ui/src/popover.tsx',
+  '../../packages/ui/src/use-dismiss.ts',
+  '../../packages/ui/src/select.tsx',
+  '../../packages/ui/src/info-tip.tsx',
   'product/chat/MessageActions.tsx',
   'product/chat/ThreadMessages.tsx',
   'product/chat/WorkbenchThread.tsx',
@@ -86,9 +86,9 @@ const PAGE_CLIPBOARD = /\bnavigator\.clipboard\b|\bActionBarPrimitive\.Copy\b/;
 describe('clipboard writes in UI code', () => {
   it('go through useCopyText', () => {
     const src = resolve(__dirname, '../../../..');
-    const files = [...sourceFiles('renderer'), ...sourceFiles('experiments').filter((file) => file.includes('/renderer/'))];
+    const files = [...sourceFiles('renderer'), ...sourceFiles('../packages/ui/src'), ...sourceFiles('experiments').filter((file) => file.includes('/renderer/'))];
     const offending = files
-      .filter((file) => file !== join('renderer', 'components', 'ui', 'ownerDocument.tsx'))
+      .filter((file) => file !== join('..', 'packages', 'ui', 'src', 'ownerDocument.tsx'))
       .flatMap((file) =>
         readFileSync(resolve(src, file), 'utf8')
           .split('\n')

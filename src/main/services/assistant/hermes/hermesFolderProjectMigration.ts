@@ -1,5 +1,6 @@
 import { folderProjectContainerPath, isLibraryContainerPath } from './hermesProjectsOverlay';
 import { listStoredHermesProjects, replaceStoredHermesProjects } from './hermesProjectStore';
+import { persistDebugLog } from '../../../persistDebugLog';
 
 /**
  * Move each folder project bound at `/opt/projects/<slug>` to its own path (ADR 0080 §8). Runs
@@ -25,7 +26,7 @@ export function moveFolderProjectsOutOfLibrary(platform: NodeJS.Platform = proce
   });
   if (moved > 0) {
     replaceStoredHermesProjects(next);
-    console.log(`[projects] moved ${moved} folder project(s) to their own path`);
+    persistDebugLog('projects', 'folder projects moved to their own path', { moved });
   }
   return true;
 }

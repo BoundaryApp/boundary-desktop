@@ -5,7 +5,8 @@ import type { HermesChatThreadSummary } from '../../../../shared/types/hermesCha
 import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 
-import { ChatRail, RAIL_HERMES_LIMIT, railOrder, type ChatRailProps } from '../ChatRail';
+import { ChatRail, railOrder, type ChatRailProps } from '../ChatRail';
+import { RAIL_HERMES_LIMIT } from '../RailChatList';
 import { setRunningTurnsForTests } from '../runningTurns';
 import { setKanbanSnapshotForTests } from '../kanbanActivity';
 import type { KanbanTaskSummary } from '../../../../shared/types/hermesKanban';
@@ -102,6 +103,19 @@ describe('ChatRail (ADR 0023)', () => {
     renderRail({ hermesChats: [chat(1), chat(2)], activeThreadId: 'h2' });
     expect(screen.getByRole('button', { name: 'Chat 2' }).className).toContain('is-on');
     expect(screen.getByRole('button', { name: 'Chat 1' }).className).not.toContain('is-on');
+  });
+
+  it('marks no chat while the center shows something else', () => {
+    renderRail({ hermesChats: [chat(1), chat(2)], activeThreadId: 'h2', centerMode: 'mentions' });
+    expect(screen.getByRole('button', { name: 'Chat 2' }).className).not.toContain('is-on');
+  });
+
+  it('names the scope in the All chats link once there are projects', () => {
+    const props = renderRail({ hermesChats: [chat(1)], projects: [{ id: 'p1', name: 'Taxes' }] as never });
+    const link = screen.getByRole('button', { name: 'All chats in Home…' });
+    expect(link.title).toBe('All chats in Home');
+    fireEvent.click(link);
+    expect(props.onOpenAllChats).toHaveBeenCalledWith('hermes');
   });
 
   it('walks Hermes rows, then channels, then DMs for ⌘[ / ⌘]', () => {

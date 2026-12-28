@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest';
 import type { CirclesState } from '../../../../../packages/circles/src/shared/types';
 import type { ConfidentialState, PoolRanking } from '../../../../shared/types/confidentialState';
 import type { InferenceChainEntry } from '../../../../shared/types/inferenceChain';
-import { BO, CIRCLE_KEY, circleOffer, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';
+import { BO, CIRCLE_KEY, ME, circleOffer, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';
 import { QWEN_RANKING, poolState } from '../../../__tests__/confidentialFixtures';
 import type { ChainContext } from '../entries';
-import { alsoAvailable, filterModels, initialRoute, modelOptions, recommendedRoute, switchRefusal, type ModelOption } from '../models';
-import { levelRefuses } from '../stack';
+import { alsoAvailable, filterModels, findModel, initialRoute, modelOptions, recommendedRoute, switchRefusal, type ModelOption } from '../models';
+import { levelRefuses, replaceEntry } from '../stack';
 
 /** Bo shares `qwen`, the catalog's canonical id, and `llama-3`, which nothing else serves. */
 function circles(trusted = true): CirclesState {
@@ -75,6 +75,19 @@ describe('the Models tab lists each model once (inference stack spec decision 6)
     expect(qwen.inStack).toBe(true);
     expect(qwen.routes.map((route) => route.inStack)).toEqual([false, false, true]);
     expect(byName(models, 'llama-3').inStack).toBe(false);
+  });
+
+  it('leaves out models the user shares themselves', () => {
+    const mine = circleOffer({ identity: ME, isMine: true, models: [{ id: 'mine', tools: false }] });
+    const theirs = circleOffer({ models: [{ id: 'llama-3', tools: false }] });
+    const sharing = runningCircles({ circles: [circleSnapshot({ offers: [mine, theirs] })] });
+    expect(modelOptions([], ctx({ slots: {}, circles: sharing, pools: undefined })).map((model) => model.id)).toEqual(['llama-3']);
+  });
+
+  it('lists confidential routes only when pools are on', () => {
+    const kinds = (models: ModelOption[]) => models.flatMap((model) => model.routes.map((route) => route.kind));
+    expect(kinds(modelOptions([], ctx()))).toContain('confidential');
+    expect(kinds(modelOptions([], ctx({ pools: undefined })))).not.toContain('confidential');
   });
 
   it('narrows by where a route runs and by name', () => {
@@ -168,7 +181,11 @@ describe('adding a model asks which route (inference stack spec decision 7)', ()
   it('passes over a route that can’t be used now, and won’t add an untrusted member’s model', () => {
     const untrusted = modelOptions([], ctx({ slots: {}, circles: circles(false) }));
     const llama = byName(untrusted, 'llama-3');
-    expect(llama.routes[0]).toMatchObject({ usable: false, blocked: 'Trust Bo on the Sharing tab first' });
+    expect(llama.routes[0]).toMatchObject({
+      usable: false,
+      blocked: 'Trust Bo on the Sharing tab first',
+      detail: expect.stringMatching(/Can’t be used until you trust Bo/),
+    });
     expect(recommendedRoute(llama)).toBeNull();
     // The pool serves qwen; Bo's untrusted copy is outside anyway, and can't be recommended.
     expect(recommendedRoute(byName(untrusted, 'Qwen 3.8 27B'))?.kind).toBe('confidential');
@@ -212,5 +229,61 @@ describe('a row can change route in place (inference stack spec decision 8)', ()
     expect(switchRefusal(route(models, { slot: 'local' }, 'Bo'), list, 0, level)).toMatch(/can’t come first/);
     expect(switchRefusal(route(models, pool, 'Bo'), list, 1, level)).toBeNull();
     expect(alsoAvailable(models, bo, ctx())).toHaveLength(2);
+  });
+});
+
+describe('the catalog’s aliases join a model’s routes (ADR 0083 decision 4)', () => {
+  const ALIAS = 'qwen/qwen3.8-27b';
+  const aliased = { ...pools, models: [{ id: 'qwen', name: 'Qwen 3.8 27B', aliases: [ALIAS] }, state.models[1]!] };
+  const withAliases = (overrides: Partial<ChainContext> = {}) => ctx({ pools: aliased, ...overrides });
+  const pool: InferenceChainEntry = { slot: 'confidential', modelId: 'qwen' };
+
+  it('lists one row for the canonical id and its aliases, under the catalog’s name', () => {
+    const models = modelOptions([], withAliases());
+    const qwen = byName(models, 'Qwen 3.8 27B');
+    expect(qwen.id).toBe('qwen');
+    expect(qwen.routes.map((route) => route.kind)).toEqual(['local', 'cloud', 'peer', 'confidential']);
+    expect(models.some((model) => model.id === ALIAS)).toBe(false);
+  });
+
+  it('keeps every id that isn’t listed as its own model', () => {
+    const near = ['Qwen/Qwen3.8-27B', `${ALIAS}:free`, `${ALIAS}:tee`, `${ALIAS}-abliterated`, 'qwen3.8-27b', 'qwen/qwen3.8-27b-1214'];
+    const listed = { openrouter: near.map((id) => ({ id })) };
+    const models = modelOptions([], withAliases({ listed }));
+    expect(models.map((model) => model.id)).toEqual(expect.arrayContaining(near));
+    expect(byName(models, 'Qwen 3.8 27B').routes.filter((route) => route.kind === 'cloud')).toHaveLength(1);
+  });
+
+  it('offers the confidential route for a cloud row and the cloud route for a confidential one', () => {
+    const cloud: InferenceChainEntry = { slot: 'openrouter', modelId: ALIAS };
+    const list: InferenceChainEntry[] = [{ slot: 'provider:huggingface' }, cloud];
+    const models = modelOptions(list, withAliases());
+    const confidential = alsoAvailable(models, cloud, withAliases()).find((route) => route.kind === 'confidential')!;
+    // The swap keeps the place and stores the route's own id.
+    expect(replaceEntry(list, 1, confidential.entry)).toEqual([{ slot: 'provider:huggingface' }, pool]);
+    const back = alsoAvailable(modelOptions([pool], withAliases()), pool, withAliases()).find((route) => route.kind === 'cloud')!;
+    expect(back.entry).toEqual({ slot: 'openrouter' });
+    expect(back.modelId).toBe(ALIAS);
+  });
+
+  it('keeps a level’s rule that a confidential route can’t come first', () => {
+    const list: InferenceChainEntry[] = [{ slot: 'openrouter' }];
+    const route = alsoAvailable(modelOptions(list, withAliases()), list[0]!, withAliases()).find((r) => r.kind === 'confidential')!;
+    expect(switchRefusal(route, list, 0, (next) => levelRefuses(next, { privacyLocked: false }))).toMatch(/can’t come first/);
+  });
+
+  it('marks only the route the stack holds', () => {
+    const qwen = byName(modelOptions([{ slot: 'openrouter' }], withAliases()), 'Qwen 3.8 27B');
+    expect(qwen.inStack).toBe(true);
+    expect(qwen.routes.filter((route) => route.inStack).map((route) => route.kind)).toEqual(['cloud']);
+  });
+
+  it('is found by any of its routes’ ids', () => {
+    const models = modelOptions([], withAliases());
+    expect(filterModels(models, 'all', 'QWEN/qwen3.8').map((model) => model.id)).toEqual(['qwen']);
+    expect(findModel(models, ALIAS)?.id).toBe('qwen');
+    expect(findModel(models, 'qwen')?.id).toBe('qwen');
+    expect(findModel(models, 'qwen/other')).toBeNull();
+    expect(findModel(models, null)).toBeNull();
   });
 });

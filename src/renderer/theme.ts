@@ -11,10 +11,6 @@ const DARK_QUERY = '(prefers-color-scheme: dark)';
 // Stored unquoted ("dark", not "\"dark\""), as it has been since ADR 0018.
 const theme = createStoredValue<ThemePreference>(THEME_STORAGE_KEY, 'system', isThemePreference, RAW_STRING_CODEC);
 
-export function readStoredThemePreference(): ThemePreference {
-  return theme.get();
-}
-
 function resolveTheme(preference: ThemePreference): ResolvedTheme {
   if (preference !== 'system') return preference;
   return window.matchMedia?.(DARK_QUERY).matches === false ? 'light' : 'dark';

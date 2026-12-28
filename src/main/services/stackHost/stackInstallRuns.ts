@@ -104,6 +104,7 @@ export function createStackInstallRuns(options: {
   let provisional: { runId: string; state: StackInstallJobState } | null = null;
   let engine: Runs | null = null;
   /** Adoption of a stored run, which `start` waits for so it can't race it. */
+  // eslint-disable-next-line no-restricted-syntax -- marks when adoption is done; nothing queues on it
   let adoption: Promise<void> = Promise.resolve();
   let bridge: RunProgress | null = null;
   let lastJob = 'null';

@@ -11,7 +11,7 @@
  */
 import type { Precision } from '../../../../../shared/types/confidential';
 import type { AdapterChatResult, AdapterFailure, ConfidentialAdapter, ListedOffer } from '../adapter';
-import { fetchModelList, knownEntries, listedOfferOf, mapAccountError, modelKeyCache, oneTokenKeyCheck, parseJson, postChat, sharedMethods } from '../adapterKit';
+import { REFUSED_HERE, fetchModelList, knownEntries, listedOfferOf, mapAccountError, modelKeyCache, oneTokenKeyCheck, parseJson, postChat, sharedMethods } from '../adapterKit';
 import { pickVerifiedModelKey, liveNearVerifierDeps, type NearVerifierDeps } from './nearAttestation';
 import { encryptRequestV4, nearHeaders, newClientKeys, openResponse, streamOpener, type ReplyContext } from './nearCrypto';
 import { isRecord } from '../../../../../shared/utils/isRecord';
@@ -114,7 +114,7 @@ export function createNearAdapter(opts: NearAdapterOptions): ConfidentialAdapter
   async function chat(body: string, signal: AbortSignal): Promise<AdapterChatResult> {
     const request = parseJson(body);
     if (!isRecord(request) || typeof request.model !== 'string' || request.model === '') {
-      return { ok: false, failure: { kind: 'server', status: 400 } };
+      return REFUSED_HERE;
     }
     const model = request.model;
 

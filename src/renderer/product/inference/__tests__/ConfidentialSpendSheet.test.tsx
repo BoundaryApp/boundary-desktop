@@ -7,6 +7,7 @@ import type {
 } from '../../../../shared/types/confidentialState';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { ConfidentialSpendSheet } from '../ConfidentialSpendSheet';
+import { useConfidentialSpend } from '../useConfidentialSpend';
 
 function row(overrides: Partial<ConfidentialSpendRow>): ConfidentialSpendRow {
   return {
@@ -134,6 +135,54 @@ describe('ConfidentialSpendSheet', () => {
       within(dialog()).getByText('No turns in the last 30 days.'),
     ).toBeTruthy();
     expect(within(dialog()).queryByRole('table')).toBeNull();
+  });
+
+  it('says it is loading from the first render, until main answers', async () => {
+    let answer!: (value: ConfidentialSpend) => void;
+    const getSpend = vi.fn().mockReturnValue(
+      new Promise<ConfidentialSpend>((resolve) => (answer = resolve)),
+    );
+    stubElectronAPI({ confidential: { getSpend } });
+    // The first render comes before any effect, so `loading` can't wait for one to set it.
+    const seen: string[] = [];
+    const Probe = (): null => {
+      const { loading, failed, spend: answered } = useConfidentialSpend(true);
+      seen.push(JSON.stringify({ loading, failed, answered }));
+      return null;
+    };
+    render(<Probe />);
+    expect(seen[0]).toBe('{"loading":true,"failed":false,"answered":null}');
+    cleanup();
+    render(<ConfidentialSpendSheet open onClose={vi.fn()} />);
+    expect(within(dialog()).getByText('Loading…')).toBeTruthy();
+    expect(within(dialog()).queryByText(/no record/)).toBeNull();
+    await act(async () => answer(spend([row({})])));
+    expect(within(dialog()).queryByText('Loading…')).toBeNull();
+    expect(within(rowOf('NEAR AI Cloud')).getByText('312')).toBeTruthy();
+  });
+
+  it('says when the numbers could not be read, and reads them again on the next open', async () => {
+    const getSpend = vi.fn().mockRejectedValueOnce(new Error('IPC channel closed'));
+    stubElectronAPI({ confidential: { getSpend } });
+    const view = render(<ConfidentialSpendSheet open onClose={vi.fn()} />);
+    await act(async () => undefined);
+    expect(within(dialog()).getByRole('alert').textContent).toBe(
+      'Boundary couldn’t read the spend. Close this and open it again.',
+    );
+    expect(within(dialog()).queryByText('Loading…')).toBeNull();
+    view.rerender(<ConfidentialSpendSheet open={false} onClose={vi.fn()} />);
+    getSpend.mockResolvedValueOnce(spend([row({})]));
+    view.rerender(<ConfidentialSpendSheet open onClose={vi.fn()} />);
+    expect(within(dialog()).queryByRole('alert')).toBeNull();
+    await act(async () => undefined);
+    expect(within(rowOf('NEAR AI Cloud')).getByText('312')).toBeTruthy();
+  });
+
+  it('says when there is no record to show', async () => {
+    await mount(null);
+    expect(within(dialog()).getByText('There’s no record of spend to show.')).toBeTruthy();
+    expect(within(dialog()).queryByText('No turns in the last 30 days.')).toBeNull();
+    expect(within(dialog()).queryByRole('alert')).toBeNull();
   });
 
   it('clears the last numbers on close, so a reopen waits for fresh ones', async () => {

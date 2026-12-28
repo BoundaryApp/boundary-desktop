@@ -1,12 +1,10 @@
 import type { StackCommands } from '../stackHost/types';
-import { runAddonScript } from './addonScript';
+import { ADDON_SCRIPT_TIMEOUT_MS, runAddonScript } from './addonScript';
 import type { TwentyConnectInput, TwentyConnectResult } from '../../../shared/types/addons';
 
 export type { TwentyConnectInput, TwentyConnectResult };
 
 const DEFAULT_TIMEOUT_MS = 600_000;
-/** `crm.sh add` checks up to two keys, each with a 20 s curl. */
-const CONNECT_TIMEOUT_MS = 120_000;
 const ERROR_PREFIX = '[crm] ERROR: ';
 
 /**
@@ -93,7 +91,7 @@ export async function connectTwentyWorkspace(
     TWENTY_ACCESS: input.access,
   };
   const keys = [input.keyRw, input.keyRo];
-  const { code, lines: raw } = await run({ runScript, args, env, timeoutMs: CONNECT_TIMEOUT_MS });
+  const { code, lines: raw } = await run({ runScript, args, env, timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.connectTwenty });
   const lines = raw.map((line) => hideKeys(line, keys));
   const checks = lines.filter((line) => ACCEPTED_LINE.test(line));
   if (code === 0) return { ok: true, checks, reloadOwed: owesReload(lines) };
@@ -217,7 +215,7 @@ export async function reconnectTwentyWorkspace(
     env,
     input: values,
     secretKeys: ['key_ro', 'key_rw'],
-    timeoutMs: CONNECT_TIMEOUT_MS,
+    timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.connectTwenty,
   });
   if (outcome.kind === 'done') return { ok: true, checks: [], reloadOwed: false };
   if (outcome.kind === 'error') return connectFailure(outcome.message || outcome.error, outcome.error, []);

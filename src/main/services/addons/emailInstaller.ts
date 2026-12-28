@@ -54,7 +54,7 @@ export function createEmailInstaller(deps: EmailInstallerDeps): EmailInstaller {
         if (step === 'stop') {
           if ((await readEmailFlags(stackFilesAt(deps.paths().root))).enabled) await ops.disable('stop');
         } else if (step === 'delete-data') {
-          ops.check(await deps.run('addon.sh', ['remove', 'email', '--delete-data', '--json'], { timeoutMs: 600_000 }), 'delete-data');
+          ops.check(await deps.run('addon.sh', ['remove', 'email', '--delete-data', '--json']), 'delete-data');
         }
       },
     },

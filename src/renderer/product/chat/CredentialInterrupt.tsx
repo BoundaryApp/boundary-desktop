@@ -3,7 +3,7 @@ import type {
   HermesChatCredentialRequestEvent,
   HermesChatCredentialRespondPayload,
 } from '../../../shared/types/hermesChat';
-import { InterruptCard } from '../../components/ui/interrupt-card';
+import { InterruptCard } from '@boundaryapp/ui/interrupt-card';
 import {
   credentialKicker,
   credentialNote,
@@ -14,9 +14,9 @@ import {
   savedKeyLine,
   USED_FOR_HINT,
 } from './credentialCopy';
-import { Input } from '../../components/ui/input';
-import { Field } from '../../components/ui/field';
-import { Segmented, type SegmentedOption } from '../../components/ui/segmented';
+import { Input } from '@boundaryapp/ui/input';
+import { Field } from '@boundaryapp/ui/field';
+import { Segmented, type SegmentedOption } from '@boundaryapp/ui/segmented';
 import type { KeyPlacement } from '../../../shared/types/integrationKeys';
 import { parseKeyHost, validPlacementName } from '../../../shared/integrationKeyHost';
 

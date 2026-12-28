@@ -4,7 +4,7 @@ import { Window as HappyWindow } from 'happy-dom';
 import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installElectronAPI, stubElectronAPI } from '../../__tests__/electronApiFake';
-import { OwnerDocumentProvider } from '../../components/ui/ownerDocument';
+import { OwnerDocumentProvider } from '@boundaryapp/ui/ownerDocument';
 import { onAppWindowShown, useAppWindowShown, usePaintsOnScreen } from '../appWindowShown';
 
 let send: (shown: boolean) => void;

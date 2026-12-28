@@ -1,16 +1,16 @@
 import React, { useEffect, useId, useState } from 'react';
 import { abbreviateHome } from '../../../../shared/utils/format';
 import type { CircleSnapshot, SharedFolderListing, SharedFolderRole  } from '@boundary/circles/shared';
-import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
 import { Avatar } from '../CircleControls';
 import { OnlineDot } from './onlineDot';
 import { SharedFolderIcon } from './FolderView';
 import { accessLine, defaultRole, personName, quorumLine, sizeLine } from './sharedFolderView';
-import { Button } from '../../../components/ui/button';
-import { ChoiceGroup } from '../../../components/ui/choice-group';
-import { ChoiceRow } from '../../../components/ui/choice-row';
-import { Radio } from '../../../components/ui/radio';
-import { NativeSelect } from '../../../components/ui/native-select';
+import { Button } from '@boundaryapp/ui/button';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Radio } from '@boundaryapp/ui/radio';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
 import { useAction } from '../useCircles';
 import { FILE_MANAGER, THIS_HOST, TRASH } from '../../thisHost';
 

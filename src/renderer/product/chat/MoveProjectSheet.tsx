@@ -4,9 +4,9 @@ import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTyp
 import type { SessionInferenceOverride } from '../../../shared/types/inference';
 import { useInferenceStatus } from '../../onboarding/inferenceStatus';
 import { poolTitle, useConfidentialState } from '../inference/useConfidentialState';
-import { Listbox, ListboxOption } from '../../components/ui/listbox';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useListNavigation } from '../../components/ui/use-list-navigation';
+import { Listbox, ListboxOption } from '@boundaryapp/ui/listbox';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useListNavigation } from '@boundaryapp/ui/use-list-navigation';
 import { ProjectGlyph } from './ProjectGlyph';
 import { effectiveInference, moveEffects, type MoveEffect } from './projectMove';
 

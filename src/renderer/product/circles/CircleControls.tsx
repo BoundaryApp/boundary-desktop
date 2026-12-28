@@ -1,7 +1,7 @@
 import React from 'react';
-import { Button } from '../../components/ui/button';
-import { Switch } from '../../components/ui/switch';
-import { cn } from '../../lib/utils';
+import { Button } from '@boundaryapp/ui/button';
+import { Switch } from '@boundaryapp/ui/switch';
+import { cn } from '@boundaryapp/ui/cn';
 import './circles.css';
 
 /**

@@ -311,6 +311,22 @@ describe('createHermesAgent', () => {
     );
   });
 
+  it('logs a profile Hermes did not create by its error name, and still registers the agent', async () => {
+    persistDebugLog.mockClear();
+    createProfile.mockRejectedValueOnce(new Error('bad description: Finds sources.'));
+    setUpNewHermesProfile.mockRejectedValueOnce(new Error('disk full'));
+    const { createHermesAgent } = await import('../hermesAgents');
+    const result = await createHermesAgent({ displayName: 'Unlucky', role: 'Finds sources.' });
+    expect(result.success).toBe(true);
+    const slug = result.agent?.slug;
+    await vi.waitFor(() =>
+      expect(persistDebugLog.mock.calls).toEqual([
+        ['agents', 'profile create failed', { slug, errorName: 'Error' }],
+        ['agents', 'new profile setup failed', { slug, errorName: 'Error' }],
+      ])
+    );
+  });
+
   it('creates with the supplied soul as given (ADR 0075 §5)', async () => {
     createProfile.mockClear();
     dataRoot.dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-agents-')), 'data');

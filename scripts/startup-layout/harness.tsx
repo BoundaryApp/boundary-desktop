@@ -3,11 +3,12 @@
  * in ./notes fills the story slot. `?notes=0` leaves the notes seen, so the tool story shows
  * instead; `?theme=light` picks the light palette.
  */
+// First, as the app loads its stylesheet before any component's.
+import '../lib/harness.css';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { seedServiceProgress } from '../../src/shared/assistantStackLifecycle';
 import { StartupScreen } from '../../src/renderer/product/startup/StartupScreen';
-import '../lib/harness.css';
 
 const params = new URLSearchParams(window.location.search);
 if (params.get('theme') === 'light') document.documentElement.dataset.theme = 'light';

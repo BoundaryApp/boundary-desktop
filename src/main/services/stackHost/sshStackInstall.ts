@@ -1,11 +1,12 @@
 import { errorText } from '../../../shared/utils/errorText';
 import path from 'node:path';
 import type { SshConnection } from './sshConnection';
-import { remoteCommand, shellQuote, type SshExec } from './sshStackCommands';
+import { shellQuote } from '../../../shared/utils/shellQuote';
+import { remoteCommand, type SshExec } from './sshStackCommands';
 import { isSftpMissing, type SftpOps } from './sshStackFiles';
 import type { StackRelease } from './stackRelease';
-import { isRecord } from '../../../shared/utils/isRecord';
-import { parseJsonObjectLine, strings } from './jsonLine';
+import type { StackUpgradeMessage, StackUpgradeNeed } from '../../../shared/types/assistantStack';
+import { parseJsonObjectLine, parseNeedsUser, parseNotices, parseSetupStep, strings } from './jsonLine';
 import { textOr } from '../../../shared/utils/coerce';
 
 const posix = path.posix;
@@ -33,20 +34,6 @@ export interface StackInstallStep {
   status: 'running' | 'done';
 }
 
-/** Something an upgrade hook couldn't do for the user (`needs_user` in `upgrades/lib.sh`). */
-export interface StackNeedsUser {
-  id: string;
-  message: string;
-  /** The release whose upgrade hook asked. */
-  version: string;
-}
-
-/** A behaviour change an upgrade hook reported, with nothing to do. */
-export interface StackNotice {
-  message: string;
-  version: string;
-}
-
 /** `install.sh`'s `done` line. */
 export interface StackInstallResult {
   version: string;
@@ -56,8 +43,9 @@ export interface StackInstallResult {
   /** The backup the upgrade made, on the host. Null for a fresh install or the same version again. */
   backup: string | null;
   /** Shown to the user after an upgrade: the stack can't finish these alone. */
-  needsUser: StackNeedsUser[];
-  notices: StackNotice[];
+  needsUser: StackUpgradeNeed[];
+  /** Behaviour changes the upgrade hooks reported, with nothing to do. */
+  notices: StackUpgradeMessage[];
 }
 
 export type StackInstallErrorCode =
@@ -166,12 +154,9 @@ type InstallLine =
 export function parseInstallLine(line: string): InstallLine | null {
   const raw = parseJsonObjectLine(line);
   if (!raw) return null;
-  if (raw.phase === 'setup' && typeof raw.step === 'string' && (raw.status === 'running' || raw.status === 'done')) {
-    return { phase: 'setup', step: { step: raw.step, status: raw.status } };
-  }
+  const step = parseSetupStep(raw);
+  if (step) return { phase: 'setup', step };
   if (raw.phase === 'done' && typeof raw.version === 'string') {
-    const needsUser = Array.isArray(raw.needs_user) ? raw.needs_user.filter(isRecord) : [];
-    const notices = Array.isArray(raw.notices) ? raw.notices.filter(isRecord) : [];
     return {
       phase: 'done',
       result: {
@@ -179,8 +164,8 @@ export function parseInstallLine(line: string): InstallLine | null {
         previousVersion: textOr(raw.previous_version, null),
         fresh: raw.fresh === true,
         backup: textOr(raw.backup, null),
-        needsUser: needsUser.map((n) => ({ id: textOr(n.id, ''), message: textOr(n.message, ''), version: textOr(n.version, '') })),
-        notices: notices.map((n) => ({ message: textOr(n.message, ''), version: textOr(n.version, '') })),
+        needsUser: parseNeedsUser(raw.needs_user),
+        notices: parseNotices(raw.notices),
       },
     };
   }

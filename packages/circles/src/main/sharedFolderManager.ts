@@ -135,6 +135,7 @@ export class SharedFolderManager {
    * process. After a Circles restart, main's folder list still holds every folder, but the new
    * network process knows none of them until `start` opens them.
    */
+  // eslint-disable-next-line no-restricted-syntax -- marks when the folders are open; nothing queues on it
   private opened: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: SharedFolderDeps) {}

@@ -1,10 +1,10 @@
 import React from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
-import { Segmented } from '../components/ui/segmented';
+import { Segmented } from '@boundaryapp/ui/segmented';
 import { useThemePreference } from '../theme';
 import { useReplyText } from '../replyText';
 import { describeReplyText } from '../../shared/replyText';
-import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
+import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
 import { useBusySendPref } from './chat/busySendPref';
 import { rendererExperiments } from '../experiments';
 import { dispatchAppCommand, isMacPlatform } from './useAppShortcuts';
@@ -12,8 +12,8 @@ import { CirclesProfileSection, NotificationsSettingsSection } from './circles';
 import { useDesktopAgentSwitch } from './desktopAgent/useDesktopAgentSwitch';
 import { PanelShortcutField } from './desktopAgent/PanelShortcutField';
 import { APP_NAME } from '../../shared/buildIdentity';
-import { Button } from '../components/ui/button';
-import { Switch } from '../components/ui/switch';
+import { Button } from '@boundaryapp/ui/button';
+import { Switch } from '@boundaryapp/ui/switch';
 import type { SettingsPanelTab } from './settingsNavigation';
 import { formatModKey, formatShortcut } from '../../shared/appCommands';
 

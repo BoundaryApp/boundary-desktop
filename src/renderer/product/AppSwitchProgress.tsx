@@ -1,7 +1,7 @@
 import React from 'react';
 import type { AppSwitchStage, AppSwitchState } from '../../shared/types/onboarding';
 import { cancelAppSwitch } from '../onboarding/appSwitch';
-import { Button } from '../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 
 const STAGES: Array<{ stage: AppSwitchStage; label: string }> = [
   { stage: 'preparing', label: 'Checking the model…' },

@@ -2,7 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
-import { flushMenu, openMenu } from '../../../__tests__/openMenu';
+import { flushMenu, openMenu } from '@boundaryapp/ui/testing';
 import type { HostAccessLevel, HostAccessView } from '../../../../shared/types/hostBridge';
 
 const settings = vi.hoisted(() => ({ openSettings: vi.fn() }));

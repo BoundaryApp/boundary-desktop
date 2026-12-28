@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { MAX_NAME_LENGTH } from '@boundary/circles/shared';
-import { Field } from '../../../components/ui/field';
+import { Field } from '@boundaryapp/ui/field';
 import { CircleFormSheet } from './CircleFormSheet';
-import { Input } from '../../../components/ui/input';
+import { Input } from '@boundaryapp/ui/input';
 import { useAction } from '../useCircles';
 
 /** Which of the Circles list's sheets is open (ADR 0043 §7). */

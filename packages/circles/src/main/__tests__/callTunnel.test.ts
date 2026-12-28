@@ -10,7 +10,6 @@ import {
   wholeLimit,
   type TunnelChannel,
 } from '../callTunnel';
-import { probeMessage } from '../unorderedProbe';
 
 /** One end of a fake Hyperswarm connection; `trySend` delivers to the linked end. */
 class FakeChannel extends EventEmitter implements TunnelChannel {
@@ -91,7 +90,9 @@ describe('call tunnel', () => {
   it('frames and parses a message, and ignores other messages on the connection', () => {
     const message = frame(0xabcdef, 2, 5, Buffer.from('rtp'));
     expect(parseFrame(message)).toEqual({ id: 0xabcdef, part: 2, sequence: 5, payload: Buffer.from('rtp') });
-    expect(parseFrame(probeMessage(3))).toBeNull();
+    const foreign = Buffer.alloc(64);
+    foreign.write('BCP1');
+    expect(parseFrame(foreign)).toBeNull();
     expect(parseFrame(Buffer.alloc(4))).toBeNull();
     expect(wholeLimit(1200)).toBe(1100);
   });

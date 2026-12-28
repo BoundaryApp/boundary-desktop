@@ -1,19 +1,6 @@
 import type { ComponentType } from 'react';
-import type { PendingProviderSetup } from '../shared/types/onboarding';
 import type { Mood } from './product/startup/StartupScreen';
 import type { SetupStepDefinition } from './setup/types';
-
-export interface ProviderSetupViewProps {
-  /** The setup the onboarding status reports as pending; null when opened from a home row. */
-  pending: PendingProviderSetup | null;
-  /** Back to the model setup step's home view. */
-  onHome: () => void;
-}
-
-export interface HomeRowProps {
-  /** Opens ProviderSetupView with no pending setup. */
-  onSelect: () => void;
-}
 
 export interface RingFigureProps {
   mood: Mood;
@@ -63,10 +50,6 @@ export interface ExperimentSettingsTab {
  * experiment's components can import modules that import this one.
  */
 export interface RendererExperiment {
-  /** Takes over the model setup step while a provider setup is pending, or after HomeRow is chosen. */
-  ProviderSetupView?: ComponentType<ProviderSetupViewProps>;
-  /** A row on the model setup step's home screen. */
-  HomeRow?: ComponentType<HomeRowProps>;
   /** Setup steps, placed before Assistant. Count them against the cap in setup/steps/index.ts. */
   setupSteps?: SetupStepDefinition[];
   /** Drawn in the centre of the start-up ring in place of the face. The first one wins. */

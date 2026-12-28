@@ -2,9 +2,9 @@ import React from 'react';
 import { SetupShell, SetupSpinner } from './SetupShell';
 import { SetupPreparing } from './SetupPreparing';
 import { useSetup } from './SetupContext';
-import { DebugLogCopy } from '../components/settings/DebugLogCopy';
-import { Callout } from '../components/ui/alert';
-import { Button } from '../components/ui/button';
+import { DebugLogCopy } from './DebugLogCopy';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
 import { APP_NAME } from '../../shared/buildIdentity';
 import { THIS_HOST } from '../product/thisHost';
 

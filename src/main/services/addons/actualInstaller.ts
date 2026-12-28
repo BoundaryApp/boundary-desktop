@@ -14,7 +14,7 @@ import { Cancelled, StepFailed } from './addonRunState';
 import type { ActualGetInput, ActualRemovalPlan, ActualRemoveInput, ActualRunner, ConnectCheck, StepNotes } from './addonRunKinds';
 import type { AddonReport, AddonRuns } from './addonRuns';
 import { deleteImagesStep, readImagesBeforeRemoval, type ImagesToRemove } from './addonRemoval';
-import { outcomeText, pullByteTotals, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
+import { ADDON_SCRIPT_TIMEOUT_MS, outcomeText, pullByteTotals, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
 import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
 import { THIS_HOST, THIS_HOST_TITLE } from '../../thisHost';
@@ -124,7 +124,7 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
 
   /** `addon.sh configure actual` with `local`. It prints no JSON; exit 0 is success. */
   const setLocal = async (local: boolean, step: AddonStepId) => {
-    const outcome = await deps.run('addon.sh', ['configure', 'actual'], { input: { local }, timeoutMs: 120_000 });
+    const outcome = await deps.run('addon.sh', ['configure', 'actual'], { input: { local }, timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.configure });
     if (outcome.kind === 'done' || (outcome.kind === 'exited' && outcome.code === 0)) return;
     throw new StepFailed(step, `Couldn’t change ${name}’s server setting: ${outcomeText(outcome)}`, outcome.logTail);
   };
@@ -136,7 +136,7 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
       await setLocal(false, step);
       check(await deps.service.enable(), step);
     } else {
-      check(await deps.run('addon.sh', ['disable', 'actual', '--json'], { timeoutMs: 600_000 }), step);
+      check(await deps.run('addon.sh', ['disable', 'actual', '--json']), step);
     }
   }
 
@@ -267,7 +267,7 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
       } else if (id === 'stop') {
         if (plan.remote) await stopLocal('stop');
         else if ((await readActualFlags(deps.files)).enabled) {
-          check(await deps.run('addon.sh', ['disable', 'actual', '--json'], { timeoutMs: 600_000 }), 'stop', signal);
+          check(await deps.run('addon.sh', ['disable', 'actual', '--json']), 'stop', signal);
         }
       } else if (id === 'delete-data') {
         if (plan.remote) {
@@ -275,7 +275,7 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
           await deps.deleteDir(await actualDataDir(deps.files, deps.paths().root));
           await deps.files.remove('userContent', 'addons/actual/secrets/server_password');
         } else {
-          check(await deps.run('addon.sh', ['remove', 'actual', '--delete-data', '--json'], { timeoutMs: 600_000 }), 'delete-data', signal);
+          check(await deps.run('addon.sh', ['remove', 'actual', '--delete-data', '--json']), 'delete-data', signal);
         }
       } else if (id === 'delete-images') {
         return deleteImagesStep(name, plan.images, deps.removeImages);
@@ -336,7 +336,7 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
         await deps.runs.giveUpWaiting('actual');
         // The waiting run is gone, so the sign-in it held can go.
         dropUnusedSecrets();
-        check(await deps.run('addon.sh', ['disable', 'actual', '--json'], { timeoutMs: 600_000 }), 'start');
+        check(await deps.run('addon.sh', ['disable', 'actual', '--json']), 'start');
         deps.runs.clear('actual');
       }),
 

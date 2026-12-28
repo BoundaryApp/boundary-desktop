@@ -15,7 +15,7 @@ import { CirclesMark } from './CirclesMark';
 import { CircleTile } from '../CirclesDock';
 import { peopleLine } from './peopleLine';
 import { CircleNotifySection } from '../CircleNotifySection';
-import { Button } from '../../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { useRereadSharedServices, useSharedServices } from '../../addons/useSharedServices';
 import { useShareWordsByAddon } from '../../addons/SharedServices';
 import { CircleSharedSection, sharedRows, SharedRowList, type SharedRow } from './CircleShared';
@@ -30,7 +30,6 @@ function peopleInOrder(circle: CircleSnapshot): CircleMemberView[] {
   );
 }
 
-/** Calls go to people other than this user who are online now. */
 /** Online, not you, and not the person this window is already in a call with. */
 const canCall = (member: CircleMemberView, callWith: string | null | undefined): boolean =>
   !member.isMe && member.online && member.identity !== callWith;

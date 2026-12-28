@@ -26,7 +26,6 @@ export interface ConfidentialStateApi {
   addProvider: (id: string, apiKey: string) => Promise<AddProviderResult>;
   removeProvider: (id: string) => Promise<ConfidentialState>;
   setSettings: (settings: PoolSettings) => Promise<ConfidentialState>;
-  rank: (modelId: string, opts: { privateProject: boolean; projectFloor?: TrustLevel }) => Promise<PoolRanking | null>;
   /** Reads each added provider’s balance and hardware check again. */
   refresh: () => Promise<ConfidentialState>;
   /** Runs a provider’s tool test again. */
@@ -41,7 +40,6 @@ export function useConfidentialState(): ConfidentialStateApi {
     addProvider: (id, apiKey) => confidential.addProvider({ id, apiKey }),
     removeProvider: (id) => confidential.removeProvider({ id }),
     setSettings: (settings) => confidential.setSettings(settings),
-    rank: (modelId, opts) => confidential.rank({ modelId, ...opts }),
     refresh: () => confidential.refresh(),
     retestTools: (id) => confidential.retestTools({ id }),
   };

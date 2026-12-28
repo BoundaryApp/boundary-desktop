@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { IntegrationKeySummary } from '../../shared/types/integrationKeys';
 import { APP_NAME } from '../../shared/buildIdentity';
-import { Callout, LoadingBlock } from '../components/ui/alert';
-import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
-import { Button } from '../components/ui/button';
-import { InlineConfirm } from '../components/ui/inline-confirm';
-import { useSheetAction } from '../components/ui/use-sheet-action';
+import { Callout, LoadingBlock } from '@boundaryapp/ui/alert';
+import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
+import { Button } from '@boundaryapp/ui/button';
+import { InlineConfirm } from '@boundaryapp/ui/inline-confirm';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { useStackCapability } from './stackCapabilities';
 
 function placementText(key: IntegrationKeySummary): string {

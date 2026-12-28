@@ -257,6 +257,31 @@ async function poolStatuses(
   return { statuses, ...(floor ? { floor } : {}) };
 }
 
+/** The last context length each shared model's offer stated, by entry key; kept until Boundary quits. */
+const offeredContexts = new Map<string, number>();
+
+function rememberOfferedContexts(described: InferenceChainEntryState[]): void {
+  for (const { entry, key, stale, contextLength } of described) {
+    if (entry.slot !== 'peer' || (stale && stale !== 'provider-offline')) continue;
+    if (contextLength) offeredContexts.set(key, contextLength);
+    else offeredContexts.delete(key);
+  }
+}
+
+/**
+ * The context Hermes is sized for. A shared model its provider has stopped offering, by a pause for
+ * one, still counts with the length it last stated: a larger length is a new Hermes setting, so
+ * dropping it would restart Hermes in the send that falls back, and again when the model returns.
+ * Leaving the Circle or withdrawing trust is the user's own change to the chain, so neither counts.
+ */
+function sizedContextLength(entries: InferenceChainEntryState[]): number | undefined {
+  const away = entries
+    .filter(({ stale }) => stale === 'offer-withdrawn' || stale === 'model-not-offered')
+    .map(({ key }) => offeredContexts.get(key));
+  const lengths = [chainContextLength(entries), ...away].filter((length) => length !== undefined);
+  return lengths.length ? Math.min(...lengths) : undefined;
+}
+
 /** A describe this slow is logged, with each context lookup's time, to show where it waited. */
 const SLOW_DESCRIBE_MS = 1_000;
 
@@ -336,6 +361,7 @@ async function describeChain(
     providerTrusted: circles.providerTrusted,
     poolStatus: (modelId) => pools.statuses.get(modelId),
   });
+  rememberOfferedContexts(described);
   return { primary, described, connections, circles, ...(pools.floor ? { projectFloor: pools.floor } : {}) };
 }
 
@@ -384,7 +410,7 @@ export async function planInferenceChain(
       cut: locked.ok ? !locked.entries.includes(state) : true,
     })),
     result: !locked.ok || (startsRouted && nothingLeft) ? 'refused' : usableStates.length <= 1 && !mustRoute ? 'direct' : 'routed',
-    contextLength: locked.ok ? (chainContextLength(locked.entries) ?? null) : null,
+    contextLength: locked.ok ? (sizedContextLength(locked.entries) ?? null) : null,
   });
   if (!locked.ok) {
     const poolStop = await privatePoolStop(described, projectFloor);
@@ -428,7 +454,7 @@ export async function planInferenceChain(
       entries: locked.entries,
       upstreams,
       modelId: primary.modelId,
-      contextLength: chainContextLength(locked.entries),
+      contextLength: sizedContextLength(locked.entries),
     },
     slowestUrl,
     ...(offlineLeft.length
@@ -471,7 +497,7 @@ export async function describeAppStack(): Promise<InferenceStack> {
   const kept = locked.ok ? locked.entries : [];
   return {
     entries: described.map((state) => ({ ...state, privateCut: !kept.includes(state) })),
-    contextLength: chainContextLength(described),
+    contextLength: sizedContextLength(described),
     noPrivate: !locked.ok,
   };
 }

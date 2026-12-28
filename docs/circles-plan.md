@@ -6,7 +6,7 @@ Builds [ADR 0032](adr/0032-circles.md) (Circles), [0033](adr/0033-inference-chai
 
 | Phase | Status | Depends on |
 | --- | --- | --- |
-| 0 Network process packaging spike | Built; the signed build and two-Mac test run with the first release candidate | |
+| 0 Network process packaging spike | Done: Circles ship on this network process, and call setup between two signed builds passed over it (12 Nov 2026). The spike's own code and checklist are removed | |
 | 1 Chain model and resolver | Done | |
 | 2 Router and chain UI | Built: fallbacks shipped for the app default, project pins and chat overrides; live proxy case passed against a running stack (22 Nov 2026) | 1 |
 | 3 Circles: identity, invites, roles, presence | Built; not yet tried in the app or between two Macs | 0 |
@@ -25,7 +25,7 @@ Phases 0 and 1 can run at the same time, and so can 2 and 3.
 
 **Done when.** The packaged app starts on a clean Mac with every native addon loaded, and the two-Mac test replicates.
 
-**Checks.** [Circles network spike check](testing/circles-network-spike.md). Autobase's behaviour with no indexer online: [Autobase 7: writers' entries while no indexer is online](circles-autobase-confirmation.md).
+**Checks.** Autobase's behaviour with no indexer online: [Autobase 7: writers' entries while no indexer is online](circles-autobase-confirmation.md).
 
 ## Phase 1 · Chain model and resolver
 

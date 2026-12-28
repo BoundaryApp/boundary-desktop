@@ -1,5 +1,5 @@
 import React from 'react';
-import { cn } from '../../lib/utils';
+import { cn } from '@boundaryapp/ui/cn';
 import type { AddonHostFacts } from '../../../shared/addonFit';
 import { memGB } from './addonCopy';
 import { StackCapabilityNote } from '../stackCapabilities';

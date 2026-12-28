@@ -8,10 +8,10 @@ import {
 } from '@boundary/circles/shared';
 import { localDay } from '../../../shared/utils/localDay';
 import { formatTokenCount } from '../../../shared/utils/format';
-import { Input } from '../../components/ui/input';
+import { Input } from '@boundaryapp/ui/input';
 import { CircleButton } from './CircleControls';
 import { useAction } from './useCircles';
-import { NativeSelect } from '../../components/ui/native-select';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
 import { THIS_HOST } from '../thisHost';
 
 /**

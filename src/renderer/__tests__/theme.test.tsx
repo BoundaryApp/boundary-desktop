@@ -1,10 +1,10 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from './electronApiFake';
 import { THEME_STORAGE_KEY } from '../../shared/theme';
-import { applyTheme, initTheme, readStoredThemePreference, useThemePreference } from '../theme';
-import { Segmented } from '../components/ui/segmented';
+import { applyTheme, initTheme, useThemePreference } from '../theme';
+import { Segmented } from '@boundaryapp/ui/segmented';
 
 function mockSystemDark(dark: boolean) {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
@@ -59,7 +59,7 @@ describe('theme preference', () => {
   it('defaults to system and resolves it from the OS setting', () => {
     mockSystemDark(false);
     initTheme();
-    expect(readStoredThemePreference()).toBe('system');
+    expect(renderHook(() => useThemePreference()).result.current[0]).toBe('system');
     expect(applyTheme('system')).toBe('light');
     expect(document.documentElement.dataset.theme).toBe('light');
     mockSystemDark(true);
@@ -85,7 +85,7 @@ describe('theme preference', () => {
     window.localStorage.setItem(THEME_STORAGE_KEY, 'light');
     initTheme();
     expect(document.documentElement.dataset.theme).toBe('light');
-    expect(readStoredThemePreference()).toBe('light');
+    expect(renderHook(() => useThemePreference()).result.current[0]).toBe('light');
   });
 
   it('takes the main process choice when it differs and stores it unquoted', async () => {

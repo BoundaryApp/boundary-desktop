@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { APP_NAME } from '../../../../../shared/buildIdentity';
 import type { InferenceChainEntryState } from '../../../../../shared/types/inferenceChain';
 import { meterUsage } from '../../confidential/usageMeter';
 import { ROUTER_ERROR_TYPE, ROUTER_SESSION_HEADER } from '../routerWire';
@@ -453,6 +454,19 @@ describe('chain router', () => {
       expect(res.status).toBe(400);
       expect(res.headers.get(ROUTER_SERVED_HEADER)).toBeNull();
       expect(await res.json()).toEqual({ error: { message: expect.stringContaining('HTTP 400'), type: ROUTER_ERROR_TYPE } });
+      expect(fake.calls).toEqual([]);
+    });
+
+    it('says a request Boundary refused to send wasn’t sent, without blaming the provider', async () => {
+      const fake = upstreams({ 'local.test': ok('local') });
+      const poolFetch = vi.fn<PoolFetch>(async () => ({ ok: false, outcome: { kind: 'status', status: 400, refusedHere: true } }));
+      await start({ fetchImpl: fake.fetchImpl, poolFetch, getChain: () => pooled });
+      const res = await post(userTurn);
+      expect(res.status).toBe(400);
+      const { error } = (await res.json()) as { error: { message: string; type: string } };
+      expect(error.type).toBe(ROUTER_ERROR_TYPE);
+      expect(error.message).toContain(`${APP_NAME} couldn’t send this request`);
+      expect(error.message).not.toContain('provider refused');
       expect(fake.calls).toEqual([]);
     });
 

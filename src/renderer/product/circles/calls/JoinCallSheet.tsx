@@ -1,14 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { MediaAccessStatus, MediaDevice } from '../../../../shared/types/media';
 import { APP_NAME } from '../../../../shared/buildIdentity';
-import { Sheet } from '../../../components/ui/sheet';
+import { FormError } from '@boundaryapp/ui/alert';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { watchLevel } from './audioLevel';
 import { openMedia } from './deviceFallback';
 import type { JoinOptions } from './callService';
 import { DevicePickers } from './DevicePickers';
-import { Button } from '../../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import './calls.css';
-import { Switch } from '../../../components/ui/switch';
+import { Switch } from '@boundaryapp/ui/switch';
 import { PRIVACY_SETTINGS_PATH, SETTINGS_APP } from '../../thisHost';
 
 const blocked = (status: MediaAccessStatus) => status === 'denied' || status === 'restricted';
@@ -33,11 +34,7 @@ const DeniedLine: React.FC<{ device: MediaDevice }> = ({ device }) => {
       <Button variant="secondary" block type="button" onClick={() => void open()}>
         Open {SETTINGS_APP}
       </Button>
-      {failed ? (
-        <p className="wb-sheet-error" role="alert">
-          Couldn’t open {SETTINGS_APP}.
-        </p>
-      ) : null}
+      {failed ? <FormError>Couldn’t open {SETTINGS_APP}.</FormError> : null}
     </div>
   );
 };

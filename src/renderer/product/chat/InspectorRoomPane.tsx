@@ -3,9 +3,9 @@ import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import { AgentMark } from './ConversationMark';
 import type { WaitingItem } from './waitingModel';
-import { InfoTip } from '../../components/ui/info-tip';
-import { Button } from '../../components/ui/button';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui/menu';
+import { InfoTip } from '@boundaryapp/ui/info-tip';
+import { Button } from '@boundaryapp/ui/button';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@boundaryapp/ui/menu';
 
 /**
  * Channel details (quiet start decision 10): what waits in the channel, its members, and Rename

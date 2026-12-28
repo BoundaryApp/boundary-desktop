@@ -15,3 +15,13 @@ export function errorText(error: unknown, fallback?: string): string {
 export function errorName(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
 }
+
+/** The name and code of a thrown value, for logs that must stay content-free like `errorName`'s. */
+export function errorIdentity(error: unknown): { errorName?: string; errorCode?: string | number } {
+  if (error == null || typeof error !== 'object') return {};
+  const err = error as { name?: unknown; code?: unknown };
+  return {
+    ...(typeof err.name === 'string' ? { errorName: err.name } : {}),
+    ...(typeof err.code === 'string' || typeof err.code === 'number' ? { errorCode: err.code } : {}),
+  };
+}

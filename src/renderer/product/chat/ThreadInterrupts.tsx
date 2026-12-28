@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { ApprovalInterrupt } from './ApprovalInterrupt';
 import { CodingAccessInterrupt } from './CodingAccessInterrupt';
@@ -11,7 +11,7 @@ import { ClarifyInterrupt } from './ClarifyInterrupt';
 import { SignupConnectNotice } from './SignupConnectNotice';
 import { LoginSaveNotice } from './LoginSaveNotice';
 import { HostBridgeApproval } from './HostBridgeApproval';
-import { InfoTip } from '../../components/ui/info-tip';
+import { InfoTip } from '@boundaryapp/ui/info-tip';
 import { openSettings } from '../settingsNavigation';
 import type { ChatInterrupts } from './useChatInterrupts';
 import { APP_NAME } from '../../../shared/buildIdentity';

@@ -6,7 +6,7 @@ import { RoomPane } from './InspectorRoomPane';
 import { AgentPane } from './InspectorAgentPane';
 import { WritingCheckPane, type CheckedFile, type WritingCheckRequest } from './WritingCheckPane';
 import type { WaitingItem } from './waitingModel';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 
 /** Details with what they show looked up, ready to draw. */
 export type ShownDetails =

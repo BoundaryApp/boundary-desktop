@@ -18,11 +18,12 @@ import type {
   AssistantStackLifecycleStage,
   AssistantStackServiceProgress,
 } from '../../../shared/types/assistantStack';
-import { Button } from '../../components/ui/button';
-import { useCopyText } from '../../components/ui/ownerDocument';
-import { useDismiss, useEscapeToClose } from '../../components/ui/use-dismiss';
-import { Stepper, type StepperStep } from '../../components/ui/stepper';
-import { useRovingRadio } from '../../components/ui/use-roving-radio';
+import { FormError } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { useCopyText } from '@boundaryapp/ui/ownerDocument';
+import { useDismiss, useEscapeToClose } from '@boundaryapp/ui/use-dismiss';
+import { Stepper, type StepperStep } from '@boundaryapp/ui/stepper';
+import { useRovingRadio } from '@boundaryapp/ui/use-roving-radio';
 import { useWhatsNew } from '../whatsNew/state';
 import { WhatsNewCard } from './WhatsNewCard';
 import { ServiceProgressCards } from '../ServiceProgressCards';
@@ -352,7 +353,7 @@ const RawError: React.FC<{ text: string }> = ({ text }) => {
       <Button type="button" variant="secondary" size="sm" onClick={copy}>
         {copied ? 'Copied' : 'Copy details'}
       </Button>
-      {copied === false ? <p className="text-xs text-danger">Couldn’t copy the details.</p> : null}
+      <FormError className="mb-0">{copied === false ? 'Couldn’t copy the details.' : null}</FormError>
     </div>
   );
 };

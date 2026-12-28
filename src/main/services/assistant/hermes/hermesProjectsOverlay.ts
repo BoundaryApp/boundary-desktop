@@ -19,11 +19,12 @@ import {
 } from '../coding/codingMounts';
 import { stackDataMaskTargets } from '../coding/codingGrantRules';
 import { hasStackCapability } from '../../stackHost/capabilities';
-import { errorText } from '../../../../shared/utils/errorText';
+import { errorIdentity } from '../../../../shared/utils/errorText';
 import {
   ensureIntegrationKeysDir,
   INTEGRATION_KEYS_CONTAINER_DIR,
 } from '../../integrationKeys/integrationKeysFile';
+import { persistDebugLog } from '../../../persistDebugLog';
 
 const HERMES_PROJECTS_OVERLAY_FILENAME = 'docker-compose.projects.yml';
 
@@ -272,22 +273,21 @@ function isFinderFile(name: string): boolean {
  */
 export async function removeProjectMountPoint(
   containerPath: string,
-  files: StackFiles = getStackFiles(),
-  logContext = ''
+  projectId: string,
+  files: StackFiles = getStackFiles()
 ): Promise<void> {
   if (!isLibraryContainerPath(containerPath)) return;
-  const slug = path.posix.basename(containerPath);
-  const rel = `projects/${slug}`;
+  const rel = `projects/${path.posix.basename(containerPath)}`;
   try {
     const entries = await files.list('userContent', rel);
     if (entries === null) return;
     if (entries.some((name) => !isFinderFile(name))) {
-      console.warn(`[projects] ${logContext}placeholder not empty, left ${slug}`);
+      persistDebugLog('projects', 'project placeholder left: not empty', { projectId });
       return;
     }
     await files.remove('userContent', rel);
   } catch (error) {
-    console.warn(`[projects] ${logContext}placeholder ${slug} not removed:`, errorText(error));
+    persistDebugLog('projects', 'project placeholder remove failed', { projectId, ...errorIdentity(error) });
   }
 }
 

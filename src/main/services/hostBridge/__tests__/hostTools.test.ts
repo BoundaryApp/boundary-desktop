@@ -147,6 +147,11 @@ describe('desktop_notification', () => {
     });
   });
 
+  it('says how long an unanswered approval waited', async () => {
+    const result = await executeHostTool('desktop_notification', { title: 'Hi' }, deps({ outcome: 'timeout' }));
+    expect(textOf(result)).toBe('Nobody answered the approval in Boundary within 2 minutes, so nothing was done.');
+  });
+
   it('skips the approval when a grant exists and stores one on "always"', async () => {
     const granted = deps({ grants: ['notify:*'] });
     await executeHostTool('desktop_notification', { title: 'Hi' }, granted);
@@ -300,7 +305,7 @@ describe('files', () => {
     expect(JSON.stringify((d.audit as ReturnType<typeof vi.fn>).mock.calls)).not.toContain('private draft');
 
     const cancelled = deps({ chooseSavePath: vi.fn(async () => null) });
-    expect(textOf(await executeHostTool('write_file', { suggested_name: 'a.txt', content: 'x' }, cancelled))).toMatch(/cancelled/);
+    expect(textOf(await executeHostTool('write_file', { suggested_name: 'a.txt', content: 'x' }, cancelled))).toMatch(/cancelled.*Do not retry it/);
     expect(cancelled.writeFile).not.toHaveBeenCalled();
   });
 

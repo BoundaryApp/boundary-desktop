@@ -1,7 +1,7 @@
 import React from 'react';
 import type { SignupConnectOutcome } from '../../../shared/types/hermesChat';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { slotHealthLabel } from '../inference/slotHealthLabel';
 
 /**

@@ -361,6 +361,14 @@ export async function startChainRouter(options: ChainRouterOptions): Promise<Cha
         });
         return;
       }
+      if (last?.outcome.kind === 'status' && last.outcome.refusedHere === true) {
+        sendError(
+          res,
+          refusedStatus,
+          `${APP_NAME} couldn’t send this request: it holds something ${APP_NAME} doesn’t send to confidential providers. Nothing was sent.`
+        );
+        return;
+      }
       sendError(res, refusedStatus, `The confidential provider refused the request (HTTP ${refusedStatus}).`);
       return;
     }

@@ -1,16 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { BoundaryBrowserState, HostBridgeBrowserSettings } from '../../shared/types/hostBridge';
-import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
-import { InfoTip } from '../components/ui/info-tip';
+import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
+import { InfoTip } from '@boundaryapp/ui/info-tip';
 import { APP_NAME } from '../../shared/buildIdentity';
 import { WebSearchModeSection } from './WebSearchModeSection';
-import { Button } from '../components/ui/button';
-import { Switch } from '../components/ui/switch';
-import { Textarea } from '../components/ui/textarea';
+import { Button } from '@boundaryapp/ui/button';
+import { Switch } from '@boundaryapp/ui/switch';
+import { Textarea } from '@boundaryapp/ui/textarea';
 import { useBuiltinAgentName } from './useBuiltinAgentName';
 import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
 import { errorText } from '../../shared/utils/errorText';
-import { Callout, LoadingBlock } from '../components/ui/alert';
+import { Callout, LoadingBlock } from '@boundaryapp/ui/alert';
 
 /** Settings → Agent browser: Boundary's Chrome for Hermes (ADR 0027 §4, §6). */
 

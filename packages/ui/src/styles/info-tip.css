@@ -1,0 +1,64 @@
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+/* Reference text one hover or click away. The popover renders in a portal, so it
+   sets its own type instead of inheriting .wb-page's. */
+.wb-infotip {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-left: var(--space-1-5);
+  padding: 0;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--text-faint);
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: var(--weight-strong);
+  font-style: normal;
+  letter-spacing: 0;
+  text-transform: none;
+  line-height: 1;
+  vertical-align: middle;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.wb-infotip:hover,
+.wb-infotip[data-state='open'] {
+  color: var(--text);
+}
+
+.wb-infotip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.wb-infotip-pop {
+  z-index: 60;
+  max-width: 280px;
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--size-xs);
+  font-weight: var(--weight-regular);
+  line-height: 1.5;
+  outline: none;
+  animation: wb-fade-in var(--dur-fast) var(--ease);
+}
+
+.wb-infotip-pop p {
+  margin: 0;
+}
+
+.wb-infotip-pop p + p {
+  margin-top: var(--space-1-5);
+}
+}

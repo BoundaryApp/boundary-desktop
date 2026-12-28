@@ -109,6 +109,11 @@ describe('CodingAccessInterrupt', () => {
     addSourceFolder.mockResolvedValue({ success: true });
   });
 
+  it('names a folder on a Windows host by its last part', () => {
+    renderCard({ hostPath: 'C:\\Users\\ada\\Code\\contact-api' });
+    expect(screen.getByText('Let the coding agent work in contact-api?')).toBeTruthy();
+  });
+
   it('grants an existing repo from the chat, lists it in the project, and sends the follow-up', async () => {
     const { onResolved } = renderCard();
     expect(screen.getByText('Let the coding agent work in contact-api?')).toBeTruthy();

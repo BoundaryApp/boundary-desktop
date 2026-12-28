@@ -22,9 +22,11 @@ import { loginToDashboard, mintDashboardWsTicket } from './hermesDashboardAuth';
 import { buildHermesWebSocketUrl } from './vendor';
 import { isStableOpen, reconnectBackoffDelayMs } from './vendor/reconnect-backoff';
 import { boardNotices, eventNotice, type KanbanNotice } from './hermesKanbanNotify';
-import { errorText } from '../../../../shared/utils/errorText';
+import { errorIdentity, errorText } from '../../../../shared/utils/errorText';
 import { isOneOf } from '../../../../shared/utils/isOneOf';
 import { filledText, finiteNumber } from '../../../../shared/utils/coerce';
+import { persistDebugLog } from '../../../persistDebugLog';
+import { createFailureStreakLog } from '../../../failureStreakLog';
 
 // The Hermes kanban board, read through the dashboard's kanban plugin
 // (docs/kanban-activity-ux-study/backend-notes.md). Workers run as separate `hermes chat`
@@ -117,6 +119,8 @@ const noticed = new Set<string>();
 const lastNoticeAt = new Map<string, number>();
 /** Tasks the owner acted on from Boundary, quiet until the given time (ms). */
 const quietUntil = new Map<string, number>();
+/** The feed retries by itself, so each of its failures is logged once until that step works. */
+const feedFailures = createFailureStreakLog('kanban');
 const NOTICE_GAP_MS = 30_000;
 const QUIET_AFTER_ACTION_MS = 60_000;
 
@@ -128,7 +132,7 @@ function emitNotice(notice: KanbanNotice): void {
   if (now - (lastNoticeAt.get(notice.taskId) ?? -Infinity) < NOTICE_GAP_MS) return;
   lastNoticeAt.set(notice.taskId, now);
   // Ids and kinds only: the title and state stay out of the log.
-  console.info(`[hermesKanban] notified for ${notice.taskId} (${notice.key.split(':')[1]})`);
+  persistDebugLog('kanban', 'notified', { taskId: notice.taskId, kind: notice.key.split(':')[1] });
   deps.notify(notice);
 }
 
@@ -156,6 +160,11 @@ class KanbanHttpError extends Error {
   ) {
     super(`kanban ${path.split('?')[0]} answered ${status}`);
   }
+}
+
+/** What a failed board call may log: its path and status, or another error's name and code. */
+function loggedError(err: unknown): Record<string, unknown> {
+  return err instanceof KanbanHttpError ? { name: 'KanbanHttpError', message: err.message } : errorIdentity(err);
 }
 
 function toTaskSummary(raw: Json): KanbanTaskSummary | null {
@@ -376,12 +385,11 @@ async function stopOverlongRuns(nowS: number): Promise<void> {
         `${APP_NAME} stopped this run after ${hours} h because the task has no ` +
         'max_runtime_seconds. Unblock it to try again.';
       await stopAndHold(run.runId, run.taskId, reason);
-      console.warn(
-        `[hermesKanban] stopped run ${run.runId} of ${run.taskId} after ${run.elapsedS}s (no runtime cap)`
-      );
+      persistDebugLog('kanban', 'stopped a run with no runtime cap', { ...run });
     }
+    feedFailures.succeeded('runtime');
   } catch (err) {
-    console.warn('[hermesKanban] runtime check failed:', errorText(err));
+    feedFailures.failed('runtime', 'runtime check failed', loggedError(err));
   }
 }
 
@@ -392,9 +400,10 @@ function refresh(): Promise<void> {
     return refreshing;
   }
   refreshing = readBoard()
+    .then(() => feedFailures.succeeded('board'))
     .catch((err) => {
       if (err instanceof NotAvailableError) throw err;
-      console.warn('[hermesKanban] board read failed:', errorText(err));
+      feedFailures.failed('board', 'board read failed', loggedError(err));
     })
     .finally(() => {
       refreshing = null;
@@ -479,13 +488,14 @@ async function connect(): Promise<void> {
   try {
     await refresh();
     await openEvents();
+    feedFailures.succeeded('feed');
   } catch (err) {
     if (err instanceof NotAvailableError) {
       if (snapshot.available) publish({ ...EMPTY, checkedAt: snapshot.checkedAt });
       scheduleReconnect(UNAVAILABLE_RETRY_MS);
       return;
     }
-    console.warn('[hermesKanban] feed did not connect:', errorText(err));
+    feedFailures.failed('feed', 'feed connect failed', loggedError(err));
     scheduleReconnect();
   }
 }
@@ -623,10 +633,7 @@ export async function kanbanTaskAction(
     }
   } catch (err) {
     void refresh().catch((): void => undefined);
-    console.warn(
-      `[hermesKanban] ${action.kind} on ${taskId} failed:`,
-      errorText(err)
-    );
+    persistDebugLog('kanban', 'task action failed', { action: action.kind, taskId, ...loggedError(err) });
     if (err instanceof KanbanHttpError && (err.status === 400 || err.status === 409)) {
       return { success: false, error: err.detail ?? 'The board refused that change.' };
     }
@@ -658,6 +665,7 @@ export async function getKanbanTaskLog(
 
 /** @internal Vitest only. */
 export function resetKanbanFeedForTests(next: Partial<KanbanDeps> = {}): void {
+  feedFailures.clear();
   if (refreshTimer) clearTimeout(refreshTimer);
   if (reconnectTimer) clearTimeout(reconnectTimer);
   socket?.close();

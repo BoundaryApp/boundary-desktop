@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useOwnerDocument } from '../../components/ui/ownerDocument';
+import { useOwnerDocument } from '@boundaryapp/ui/ownerDocument';
 import { openCircle, requestMessageFocus } from './circlesNavigation';
 import { reportViewing, type ViewingSurface } from './circleViewingRegistry';
 import { useCirclesState } from './useCircles';

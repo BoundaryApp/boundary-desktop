@@ -23,7 +23,7 @@ import {
   HEX_SIGNATURE_PATTERN,
   isName,
 } from '../shared';
-import { type ApplyHost, type ApplyNode, applyEach } from './autobaseApply';
+import { type ApplyHost, type ApplyNode, type ProofVerifier, applyEach, verifyProof } from './autobaseApply';
 import { isRecord } from '../shared/utils';
 
 /** The highest format this build can apply. New Circles start at it. */
@@ -227,9 +227,7 @@ export interface CircleViewStore {
 export type CircleHost = ApplyHost;
 export type CircleNode = ApplyNode;
 
-export interface CircleApplyDeps {
-  /** ed25519 verify over raw bytes. */
-  verify(message: Buffer, signature: Buffer, publicKey: Buffer): boolean;
+export interface CircleApplyDeps extends ProofVerifier {
   /** The highest format to apply; `CIRCLE_FORMAT` unless a test stands in for another build. */
   supportedFormat?: number;
   /** Called with each skipped operation and why, for the debug log. */
@@ -282,17 +280,8 @@ function isIntro(value: unknown): value is CircleMemberIntro {
 }
 
 /** A well-formed intro whose identity really signed this device and writer. */
-export function introIsValid(value: unknown, deps: Pick<CircleApplyDeps, 'verify'>): value is CircleMemberIntro {
-  if (!isIntro(value)) return false;
-  try {
-    return deps.verify(
-      deviceProofMessage(value.device, value.writer),
-      Buffer.from(value.signature, 'hex'),
-      Buffer.from(value.identity, 'hex')
-    );
-  } catch {
-    return false;
-  }
+export function introIsValid(value: unknown, deps: ProofVerifier): value is CircleMemberIntro {
+  return isIntro(value) && verifyProof(deviceProofMessage(value.device, value.writer), value.signature, value.identity, deps);
 }
 
 /** A well-formed offer, cut to its known fields; null when it isn't one. */

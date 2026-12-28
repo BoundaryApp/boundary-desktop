@@ -55,6 +55,13 @@ describe('TwentyConnectSheet', () => {
     expect(submit().disabled).toBe(false);
   });
 
+  it('shows the name agents will see, with a placeholder until it is typed', () => {
+    const { fill, dialog } = open();
+    expect(within(dialog).getByText('Agents see this workspace as crm-….')).toBeTruthy();
+    fill('https://crm.example.com', 'work', 'rw-key');
+    expect(within(dialog).getByText('Agents see this workspace as crm-work.')).toBeTruthy();
+  });
+
   it('offers Replace it for an existing name, then Check and replace', () => {
     const { fill, submit, dialog, addons } = open(['work']);
     fill('https://crm.example.com', 'work', 'rw-key');

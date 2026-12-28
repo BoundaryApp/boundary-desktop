@@ -70,7 +70,27 @@ export interface SshStackSelectionDeps {
 
 
 /** ssh2 gives a refused sign-in the error level `client-authentication` (lib/client.js). */
-export const isAuthFailure = (error: unknown) => (error as { level?: unknown } | null)?.level === 'client-authentication';
+const isAuthFailure = (error: unknown) => (error as { level?: unknown } | null)?.level === 'client-authentication';
+
+type ConnectFailure =
+  | { reason: 'host_key_unconfirmed' | 'host_key_changed'; fingerprint: string }
+  | { reason: 'auth_failed' | 'connect_failed' };
+
+/**
+ * Why a connect to `location` threw `error`. `offered` is the fingerprint its host key check was
+ * given, or null when the connect failed before the host offered a key. A key that matches the
+ * confirmed one isn't the cause, so the error itself decides then.
+ */
+export function classifyConnectFailure(
+  error: unknown,
+  offered: string | null,
+  location: Pick<SshStackHostLocation, 'hostKeyFingerprint'>
+): ConnectFailure {
+  if (offered !== null && offered !== location.hostKeyFingerprint) {
+    return { reason: location.hostKeyFingerprint ? 'host_key_changed' : 'host_key_unconfirmed', fingerprint: offered };
+  }
+  return { reason: isAuthFailure(error) ? 'auth_failed' : 'connect_failed' };
+}
 
 /** Connects to `target`; when that throws, the link under it (a `sock`) is destroyed before the error goes on. */
 export async function connectTarget(
@@ -159,25 +179,24 @@ export async function connectSshStackLocation(
       return !!location.hostKeyFingerprint && fingerprint === location.hostKeyFingerprint;
     }, deps);
   } catch (error) {
-    if (offered && !location.hostKeyFingerprint) {
+    const failure = classifyConnectFailure(error, offered, location);
+    if (failure.reason === 'host_key_unconfirmed') {
       return {
         ok: false,
-        reason: 'host_key_unconfirmed',
-        message: `${label}'s host key (${offered}) hasn't been confirmed yet.`,
-        fingerprint: offered,
+        ...failure,
+        message: `${label}'s host key (${failure.fingerprint}) hasn't been confirmed yet.`,
       };
     }
-    if (offered && offered !== location.hostKeyFingerprint) {
+    if (failure.reason === 'host_key_changed') {
       return {
         ok: false,
-        reason: 'host_key_changed',
-        message: `${label} offered host key ${offered}, not the confirmed ${location.hostKeyFingerprint}. It may have been reinstalled, or something is in the way.`,
-        fingerprint: offered,
+        ...failure,
+        message: `${label} offered host key ${failure.fingerprint}, not the confirmed ${location.hostKeyFingerprint}. It may have been reinstalled, or something is in the way.`,
       };
     }
     return {
       ok: false,
-      reason: isAuthFailure(error) ? 'auth_failed' : 'connect_failed',
+      reason: failure.reason,
       message: `Can't connect to ${label}: ${errorText(error)}`,
     };
   }

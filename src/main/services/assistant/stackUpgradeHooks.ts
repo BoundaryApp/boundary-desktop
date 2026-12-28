@@ -1,8 +1,8 @@
 import type { RunScriptOptions } from '../stackHost/types';
 import { SCRIPT_TIMED_OUT } from '../stackHost/localScript';
-import { parseJsonObjectLine, records, strings } from '../stackHost/jsonLine';
+import { parseJsonObjectLine, parseNeedsUser, parseNotices, parseSetupStep, strings } from '../stackHost/jsonLine';
 import { textOr } from '../../../shared/utils/coerce';
-import type { LocalStackUpgradeResult, StackUpgradeMessage } from '../../../shared/types/assistantStack';
+import type { LocalStackUpgradeResult, StackUpgradeMessage, StackUpgradeNeed } from '../../../shared/types/assistantStack';
 import { errorText } from '../../../shared/utils/errorText';
 
 /**
@@ -12,7 +12,7 @@ import { errorText } from '../../../shared/utils/errorText';
  * `--no-start` upgrade.sh would start the stack through `scripts/up.sh`, which runs the stack's
  * own preparation (profile sync, `vault.sh pre-up`, the n8n key check) that Boundary does its
  * own way. The hooks' `rebuild` and `reload_hermes` requests are covered by Boundary's first
- * `up` after a pin move: `--build` (needsImageBuild) and HERMES_BOOTSTRAP_FORCE=1.
+ * start after a pin move: `compose build` (needsImageBuild) and HERMES_BOOTSTRAP_FORCE=1.
  */
 
 /**
@@ -56,7 +56,7 @@ export interface StackUpgradeDone {
   to: string;
   /** The hooks that ran, in order, e.g. `v0.3.18`. */
   hooks: string[];
-  needsUser: Array<StackUpgradeMessage & { id: string }>;
+  needsUser: StackUpgradeNeed[];
   notices: StackUpgradeMessage[];
 }
 
@@ -70,9 +70,8 @@ type UpgradeLine =
 export function parseUpgradeLine(line: string): UpgradeLine | null {
   const raw = parseJsonObjectLine(line);
   if (!raw) return null;
-  if (raw.phase === 'setup' && typeof raw.step === 'string' && (raw.status === 'running' || raw.status === 'done')) {
-    return { phase: 'setup', step: raw.step, status: raw.status, target: textOr(raw.target, null) };
-  }
+  const setup = parseSetupStep(raw);
+  if (setup) return { phase: 'setup', ...setup, target: textOr(raw.target, null) };
   if (raw.phase === 'done' && typeof raw.from === 'string' && typeof raw.to === 'string') {
     return {
       phase: 'done',
@@ -80,12 +79,8 @@ export function parseUpgradeLine(line: string): UpgradeLine | null {
         from: raw.from,
         to: raw.to,
         hooks: strings(raw.hooks),
-        needsUser: records(raw.needs_user).map((n) => ({
-          id: textOr(n.id, ''),
-          message: textOr(n.message, ''),
-          version: textOr(n.version, ''),
-        })),
-        notices: records(raw.notices).map((n) => ({ message: textOr(n.message, ''), version: textOr(n.version, '') })),
+        needsUser: parseNeedsUser(raw.needs_user),
+        notices: parseNotices(raw.notices),
       },
     };
   }

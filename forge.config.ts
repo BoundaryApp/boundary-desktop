@@ -12,6 +12,7 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import fs from 'node:fs';
 import path from 'node:path';
 import { circlesNetworkExternals, mainExternals } from './build/externals';
+import { collectPackageTree, readPackageJson } from './build/packageTree';
 import { squirrelVersion } from './build/squirrelVersion';
 
 /** Project root — forge.config.ts always lives at the workspace root. */
@@ -32,30 +33,6 @@ const projectRoot = process.cwd();
 const OPTIONAL_NATIVE_ROOTS = ['quickbit-native', 'simdle-native'];
 
 const VITE_EXTERNAL_PACKAGE_ROOTS = [...mainExternals, ...circlesNetworkExternals, ...OPTIONAL_NATIVE_ROOTS];
-
-function readPackageJson(packageName: string, fromDir: string): { dependencies?: Record<string, string> } | null {
-  const direct = path.join(fromDir, 'node_modules', ...packageName.split('/'), 'package.json');
-  if (fs.existsSync(direct)) {
-    return JSON.parse(fs.readFileSync(direct, 'utf8')) as { dependencies?: Record<string, string> };
-  }
-  return null;
-}
-
-function collectPackageTree(roots: readonly string[], sourceRoot: string): string[] {
-  const seen = new Set<string>();
-  const queue = [...roots];
-  while (queue.length > 0) {
-    const name = queue.shift()!;
-    if (seen.has(name)) continue;
-    seen.add(name);
-    const pkg = readPackageJson(name, sourceRoot);
-    if (!pkg?.dependencies) continue;
-    for (const dep of Object.keys(pkg.dependencies)) {
-      queue.push(dep);
-    }
-  }
-  return [...seen];
-}
 
 /**
  * Whether to copy a path inside a package. Holepunch addons ship a `prebuilds/<platform>-<arch>`
@@ -371,7 +348,7 @@ const config: ForgeConfig = {
           target: 'main',
         },
         {
-          // Circles network utilityProcess (ADR 0032 §1), forked by circles/networkSpike.ts.
+          // Circles network utilityProcess (ADR 0032 §1), forked by circlesService.ts and the stack link.
           entry: 'packages/circles/src/main/networkProcess.ts',
           config: 'vite.circlesNetwork.config.ts',
           target: 'main',

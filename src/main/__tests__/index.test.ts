@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import Store from 'electron-store';
 import type { FakeBrowserWindow } from './fakeWindow';
 
@@ -32,6 +32,10 @@ const h = vi.hoisted(() => {
     menuTemplate: [] as any[],
     appReady: false,
     squirrel: false,
+    /** Another build of the app that is running, as `lsappinfo` would name it. */
+    sibling: null as string | null,
+    /** False in a second copy of this build. */
+    gotLock: true,
     /** Startup steps whose order matters, as they ran. */
     startupOrder: [] as string[],
   };
@@ -55,6 +59,7 @@ const h = vi.hoisted(() => {
       getVersion: () => '0.0.0',
       getLocale: () => 'en',
       isPackaged: false,
+      requestSingleInstanceLock: () => state.gotLock,
       dock: { show: vi.fn(async () => undefined) },
     },
     ipcMain: {
@@ -89,7 +94,11 @@ const h = vi.hoisted(() => {
     startUsedServices: vi.fn(async (): Promise<void> => undefined),
   };
 
-  return { state, electron, services, projectCreateRuns, addonSuspend: vi.fn(), onStackLifecycle: vi.fn() };
+  /** The mocked steps a normal launch runs once each, by name. */
+  const bootSteps: Record<string, Mock> = {};
+  const bootStep = (name: string, run: Handler = () => undefined) => (bootSteps[name] = vi.fn(run));
+
+  return { state, electron, services, bootSteps, bootStep, projectCreateRuns, addonSuspend: vi.fn(), onStackLifecycle: vi.fn() };
 });
 
 vi.mock('electron', () => ({
@@ -118,46 +127,46 @@ vi.mock('../services/dockerService', () => ({ dockerService: { destroy: h.servic
 vi.mock('../services/containerRuntime', () => ({
   stopBundledMachineIfStarted: h.services.stopBundledMachineIfStarted,
 }));
-vi.mock('../services/onboarding/ipcHandlers', () => ({ registerOnboardingHandlers: vi.fn() }));
+vi.mock('../services/onboarding/ipcHandlers', () => ({ registerOnboardingHandlers: h.bootStep('registerOnboardingHandlers') }));
 vi.mock('../services/updates/ipcHandlers', () => ({
   updateMenuItem: vi.fn(() => ({ label: 'Check for Updates…', click: vi.fn() })),
   quitAndInstallUpdate: vi.fn(),
-  registerUpdateHandlers: vi.fn(),
+  registerUpdateHandlers: h.bootStep('registerUpdateHandlers'),
   startUpdates: vi.fn(async () => undefined),
   closeUpdatedCard: vi.fn(),
 }));
-vi.mock('../services/whatsNew/ipcHandlers', () => ({ registerWhatsNewHandlers: vi.fn() }));
-vi.mock('../services/capability/ipcHandlers', () => ({ registerCapabilityHandlers: vi.fn() }));
-vi.mock('../services/setup/ipcHandlers', () => ({ registerSetupHandlers: vi.fn() }));
-vi.mock('../services/assistant/ipcHandlers', () => ({ registerAssistantStackHandlers: vi.fn() }));
+vi.mock('../services/whatsNew/ipcHandlers', () => ({ registerWhatsNewHandlers: h.bootStep('registerWhatsNewHandlers') }));
+vi.mock('../services/capability/ipcHandlers', () => ({ registerCapabilityHandlers: h.bootStep('registerCapabilityHandlers') }));
+vi.mock('../services/setup/ipcHandlers', () => ({ registerSetupHandlers: h.bootStep('registerSetupHandlers') }));
+vi.mock('../services/assistant/ipcHandlers', () => ({ registerAssistantStackHandlers: h.bootStep('registerAssistantStackHandlers') }));
 // Records every subscription, from module load on; the sign-up host here is the real one.
 vi.mock('../services/assistant/stackLifecycle', async (importOriginal) => {
   const real = await importOriginal<typeof import('../services/assistant/stackLifecycle')>();
   return { ...real, onAssistantStackLifecycle: h.onStackLifecycle.mockImplementation(real.onAssistantStackLifecycle) };
 });
-vi.mock('../services/resources/ipcHandlers', () => ({ registerResourceHandlers: vi.fn() }));
+vi.mock('../services/resources/ipcHandlers', () => ({ registerResourceHandlers: h.bootStep('registerResourceHandlers') }));
 // Mock factories outlive vi.resetModules, so every fresh copy of main shares this one registry; loadMain empties it.
 vi.mock('../services/runs/runHosts', (importOriginal) => importOriginal());
 // Registers a stand-in add-on host, as the real one does.
 vi.mock('../services/addons/ipcHandlers', async () => {
   const { registerRunHost } = await import('../services/runs/runHosts');
-  return { registerAddonHandlers: vi.fn(() => registerRunHost({ progress: () => null, suspendForQuit: h.addonSuspend })) };
+  return { registerAddonHandlers: h.bootStep('registerAddonHandlers', () => registerRunHost({ progress: () => null, suspendForQuit: h.addonSuspend })) };
 });
-vi.mock('../services/assistant/hermes/hermesChatIpc', () => ({ registerHermesChatHandlers: vi.fn() }));
-vi.mock('../services/assistant/hermes/hermesKanbanIpc', () => ({ registerKanbanHandlers: vi.fn() }));
-vi.mock('../services/assistant/hermes/hermesAgentsIpc', () => ({ registerAgentHandlers: vi.fn() }));
-vi.mock('../services/assistant/hermes/hermesChannelsIpc', () => ({ registerChannelHandlers: vi.fn() }));
+vi.mock('../services/assistant/hermes/hermesChatIpc', () => ({ registerHermesChatHandlers: h.bootStep('registerHermesChatHandlers') }));
+vi.mock('../services/assistant/hermes/hermesKanbanIpc', () => ({ registerKanbanHandlers: h.bootStep('registerKanbanHandlers') }));
+vi.mock('../services/assistant/hermes/hermesAgentsIpc', () => ({ registerAgentHandlers: h.bootStep('registerAgentHandlers') }));
+vi.mock('../services/assistant/hermes/hermesChannelsIpc', () => ({ registerChannelHandlers: h.bootStep('registerChannelHandlers') }));
 vi.mock('../services/assistant/hermes/hermesProjects', () => ({
   getProjectCreateRuns: () => h.projectCreateRuns,
 }));
-vi.mock('../services/assistant/hermes/hermesProjectsIpc', () => ({ registerProjectHandlers: vi.fn() }));
-vi.mock('../services/assistant/coding/codingIpc', () => ({ registerCodingFolderHandlers: vi.fn() }));
-vi.mock('../services/providerSignup/signupIpc', () => ({ registerSignupHandlers: vi.fn() }));
+vi.mock('../services/assistant/hermes/hermesProjectsIpc', () => ({ registerProjectHandlers: h.bootStep('registerProjectHandlers') }));
+vi.mock('../services/assistant/coding/codingIpc', () => ({ registerCodingFolderHandlers: h.bootStep('registerCodingFolderHandlers') }));
+vi.mock('../services/providerSignup/signupIpc', () => ({ registerSignupHandlers: h.bootStep('registerSignupHandlers') }));
 vi.mock('../services/assistant/hermes/hermesBoard', () => ({ installBoardWebviewGuards: vi.fn() }));
-vi.mock('../services/assistant/hermes/hermesVaultIpc', () => ({ registerHermesVaultHandlers: vi.fn() }));
-vi.mock('../services/assistant/calendar/calendarIpc', () => ({ registerCalendarHandlers: vi.fn() }));
-vi.mock('../services/assistant/calendar/calendarService', () => ({ startCalendarHealthChecks: vi.fn() }));
-vi.mock('../services/hostBridge/ipcHandlers', () => ({ registerHostBridgeHandlers: vi.fn() }));
+vi.mock('../services/assistant/hermes/hermesVaultIpc', () => ({ registerHermesVaultHandlers: h.bootStep('registerHermesVaultHandlers') }));
+vi.mock('../services/assistant/calendar/calendarIpc', () => ({ registerCalendarHandlers: h.bootStep('registerCalendarHandlers') }));
+vi.mock('../services/assistant/calendar/calendarService', () => ({ startCalendarHealthChecks: h.bootStep('startCalendarHealthChecks') }));
+vi.mock('../services/hostBridge/ipcHandlers', () => ({ registerHostBridgeHandlers: h.bootStep('registerHostBridgeHandlers') }));
 vi.mock('../services/hostBridge/hostBridgeService', () => ({
   ensureHostBridgeStarted: vi.fn(async () => undefined),
   stopHostBridge: h.services.stopHostBridge,
@@ -173,14 +182,17 @@ vi.mock('../services/assistant/AssistantStackService', () => ({
   stopStackLink: vi.fn(async () => undefined),
   reconnectStackHostNow: vi.fn(),
 }));
-vi.mock('../services/onboarding/LocalLlmWatcher', () => ({ startLocalLlmWatcher: vi.fn() }));
+vi.mock('../services/onboarding/LocalLlmWatcher', () => ({ startLocalLlmWatcher: h.bootStep('startLocalLlmWatcher') }));
 vi.mock('../experiments', () => ({
-  registerExperiments: vi.fn(),
+  registerExperiments: h.bootStep('registerExperiments'),
   startExperimentsBeforeWindow: vi.fn(async () => undefined),
   stopExperiments: h.services.stopExperiments,
   experimentQuitWarnings: vi.fn(() => []),
 }));
-vi.mock('../singleInstance', () => ({ claimSingleInstance: () => true }));
+vi.mock('../siblingBuild', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../siblingBuild')>()),
+  findRunningSibling: () => h.state.sibling,
+}));
 vi.mock('../services/desktopAgent/desktopAgentWindows', async (importOriginal) => {
   const real = await importOriginal<typeof import('../services/desktopAgent/desktopAgentWindows')>();
   return {
@@ -196,7 +208,7 @@ vi.mock('../services/desktopAgent/desktopAgentWindows', async (importOriginal) =
     }),
   };
 });
-vi.mock('../migrations', () => ({ runStartupMigrations: vi.fn(() => h.state.startupOrder.push('migrations')) }));
+vi.mock('../migrations', () => ({ runStartupMigrations: h.bootStep('runStartupMigrations', () => h.state.startupOrder.push('migrations')) }));
 // Mock factories outlive vi.resetModules, so every fresh copy of main shares this one Circles module.
 vi.mock('@boundary/circles/main', async (importOriginal) => {
   const real = await importOriginal<typeof import('@boundary/circles/main')>();
@@ -293,6 +305,9 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   h.state.squirrel = false;
+  h.state.sibling = null;
+  h.state.gotLock = true;
+  h.electron.app.isPackaged = false;
   vi.stubGlobal('MAIN_WINDOW_VITE_DEV_SERVER_URL', undefined);
   vi.stubGlobal('MAIN_WINDOW_VITE_NAME', 'main_window');
   exitSpy = vi.spyOn(process, 'exit').mockImplementation(((): void => undefined) as never);
@@ -376,6 +391,69 @@ describe('boot', () => {
     await flush();
     expect(h.services.persistDebugLog).toHaveBeenCalledWith('startup', 'ready handler threw', expect.anything());
     expect(Win.made).toHaveLength(0);
+  });
+});
+
+describe('a process that will not run', () => {
+  /** Load main as a packaged build beside a running Boundary Beta. */
+  async function loadRefused(): Promise<void> {
+    h.electron.app.isPackaged = true;
+    h.state.sibling = 'Boundary Beta';
+    await loadMain();
+  }
+
+  function expectNothingStarted(): void {
+    const ran = Object.keys(h.bootSteps).filter((name) => h.bootSteps[name].mock.calls.length > 0);
+    expect(ran).toEqual([]);
+    expect(h.electron.ipcMain.handle).not.toHaveBeenCalled();
+    expect(h.projectCreateRuns.open).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  }
+
+  it('is not a normal launch, which runs every boot step once', async () => {
+    await loadMain();
+    expect(Object.keys(h.bootSteps).length).toBeGreaterThan(20);
+    const notOnce = Object.keys(h.bootSteps).filter((name) => h.bootSteps[name].mock.calls.length !== 1);
+    expect(notOnce).toEqual([]);
+  });
+
+  it('registers and starts nothing beside a running sibling build', async () => {
+    vi.useFakeTimers();
+    await loadRefused();
+    expectNothingStarted();
+  });
+
+  it('names the sibling build once ready, and exits when the dialog closes', async () => {
+    await loadRefused();
+    let dismiss!: () => void;
+    h.electron.dialog.showMessageBox.mockImplementationOnce(() => new Promise<void>((resolve) => (dismiss = resolve)));
+    h.state.appHandlers.ready();
+    await flush();
+    expect(h.electron.dialog.showMessageBox).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Boundary Beta is already running' })
+    );
+    expect(h.electron.app.exit).not.toHaveBeenCalled();
+    dismiss();
+    await flush();
+    expect(h.electron.app.exit).toHaveBeenCalledWith(0);
+    expect(Win.made).toHaveLength(0);
+  });
+
+  // A before-quit listener would stop the stack the running build uses. With none, Electron quits.
+  it('leaves quit, activate and window events to Electron while the dialog is open', async () => {
+    await loadRefused();
+    expect(Object.keys(h.state.appHandlers).sort()).toEqual(['child-process-gone', 'ready', 'render-process-gone']);
+  });
+
+  it('exits a second copy of this build without quitting, and registers nothing', async () => {
+    vi.useFakeTimers();
+    h.state.gotLock = false;
+    await loadMain();
+    expect(h.electron.app.exit).toHaveBeenCalledWith(0);
+    expect(h.electron.app.quit).not.toHaveBeenCalled();
+    expect(h.state.appHandlers).not.toHaveProperty('ready');
+    expect(h.state.appHandlers).not.toHaveProperty('before-quit');
+    expectNothingStarted();
   });
 });
 

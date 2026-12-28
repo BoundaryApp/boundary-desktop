@@ -99,16 +99,25 @@ rp1=$!
 ( head -c $((MAX + 1)) <"$work/e.fifo" >"$work/err"; : >"$work/e.done" ) >/dev/null 2>&1 &
 rp2=$!
 set -m 2>/dev/null
+# This subshell outlives TERM, so it can still write the exit code of a command that has finished
+# or that ends on TERM. A caught signal goes back to its default in the command. The code is
+# written with a builtin, since TERM would reach a child such as mv, and rc counts once it isn't empty.
 (
+  trap : TERM
   env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME=/var/root TMPDIR="$work" "$@" >"$work/o.fifo" 2>"$work/e.fifo" </dev/null
-  echo $? >"$work/rc.tmp" && mv "$work/rc.tmp" "$work/rc"
+  echo $? >"$work/rc"
 ) >/dev/null 2>&1 </dev/null &
 pid=$!
 stopped=none
-while [ ! -e "$work/rc" ]; do
+over=0
+while [ ! -s "$work/rc" ]; do
   if [ "$(date +%s)" -ge "$deadline" ]; then stopped=deadline; break; fi
   if [ -e "$scratch/stop" ] || [ ! -d "$scratch" ]; then stopped=stop; break; fi
-  if [ "$(size "$work/out")" -gt "$MAX" ] || [ "$(size "$work/err")" -gt "$MAX" ]; then stopped=output; break; fi
+  if [ "$(size "$work/out")" -gt "$MAX" ] || [ "$(size "$work/err")" -gt "$MAX" ]; then
+    # The command may be about to exit, so it gets two more polls (about a second) before TERM.
+    if [ "$over" -ge 2 ]; then stopped=output; break; fi
+    over=$((over + 1))
+  fi
   sleep 0.5
 done
 killer=
@@ -130,7 +139,7 @@ done
 kill_tree KILL "$rp1"
 kill_tree KILL "$rp2"
 code=
-if [ -e "$work/rc" ]; then code=$(cat "$work/rc"); fi
+if [ -s "$work/rc" ]; then code=$(cat "$work/rc"); fi
 case $code in ''|*[!0-9]*) code=$st ;; esac
 frame "$code" "$stopped"
 exit 0

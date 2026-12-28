@@ -1,5 +1,5 @@
 import React, { useSyncExternalStore } from 'react';
-import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
 import { getCallService } from './callService';
 import { useCallNames } from './useCallNames';
 

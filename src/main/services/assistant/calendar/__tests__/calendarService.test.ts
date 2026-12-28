@@ -9,8 +9,9 @@ const h = vi.hoisted(() => ({
   writeHermesEntries: vi.fn(),
   composeWithInput: vi.fn(),
   requestMcp: vi.fn(),
+  reloadMcp: vi.fn(),
   storeData: {} as Record<string, unknown>,
-  /** `listing:<calendars stored>` when the bridge listing is synced, `reload` for reload.mcp. */
+  /** `listing:<calendars stored>` when the bridge listing is synced, `reload` for the session's reloadMcp. */
   events: [] as string[],
   /** Cron fence marks (`owed:<profile>`), fence runs (`fence`) and `reload`, in order. */
   fence: [] as string[],
@@ -82,7 +83,7 @@ vi.mock('../../hermesCronFence', () => ({
 }));
 
 vi.mock('../../hermes/hermesGatewaySession', () => ({
-  getHermesGatewaySession: () => ({ requestMcp: h.requestMcp }),
+  getHermesGatewaySession: () => ({ requestMcp: h.requestMcp, reloadMcp: h.reloadMcp }),
 }));
 
 import {
@@ -144,12 +145,14 @@ beforeEach(() => {
   h.composeWithInput.mockReset().mockResolvedValue({ stdout: OK_PROBE, stderr: '', code: 0 });
   h.events = [];
   h.fence = [];
-  h.requestMcp.mockReset().mockImplementation(async (method: string) => {
-    if (method === 'reload.mcp') h.events.push('reload');
-    if (method === 'reload.mcp') h.fence.push('reload');
-    return method === 'mcp.servers.status'
+  h.requestMcp.mockReset().mockImplementation(async (method: string) =>
+    method === 'mcp.servers.status'
       ? { servers: [{ name: 'calendar-personal', connected: true, status: 'connected', tools: 18 }] }
-      : {};
+      : { ok: true, removed: true }
+  );
+  h.reloadMcp.mockReset().mockImplementation(async () => {
+    h.events.push('reload');
+    h.fence.push('reload');
   });
 });
 
@@ -190,7 +193,7 @@ describe('connectCalendar', () => {
     expect(sets[0].profile).toBe('');
     expect(sets[0].entry).toMatchObject({ trust: 'untrusted', headers: { 'X-Caldav-Url': 'https://caldav.icloud.com/' } });
     expect(JSON.stringify(sets[0].entry)).not.toContain(PW);
-    expect(h.requestMcp).toHaveBeenCalledWith('reload.mcp', { confirm: true });
+    expect(h.reloadMcp).toHaveBeenCalled();
   });
 
   it('writes no read_tools on a stack without the overlay, where every calendar tool asks', async () => {
@@ -259,7 +262,7 @@ describe('connectCalendar', () => {
   it('says so when Hermes hasn’t connected yet', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
     h.requestMcp.mockImplementation(async (method: string) =>
-      method === 'mcp.servers.status' ? { servers: [{ name: 'calendar-personal', connected: false, status: 'failed', tools: 0 }] } : {}
+      method === 'mcp.servers.status' ? { servers: [{ name: 'calendar-personal', connected: false, status: 'failed', tools: 0 }] } : { ok: true, removed: true }
     );
     let settled = false;
     const pending = connect({ assistant: 'read' }).finally(() => {
@@ -390,7 +393,7 @@ describe('removeCalendar', () => {
         const { JsonRpcGatewayError } = await import('../../hermes/vendor/json-rpc-channel');
         throw new JsonRpcGatewayError("server 'calendar-personal' not found", { code: 4064 });
       }
-      return {};
+      return { ok: true, removed: true };
     });
     const result = await removeCalendar({ slug: 'personal' });
     expect(result.success).toBe(true);
@@ -410,12 +413,11 @@ describe('removeCalendar', () => {
     await connect({ assistant: 'read' });
     h.fence = [];
     h.requestMcp.mockImplementation(async (method: string, params: { profile?: string }) => {
-      if (method === 'reload.mcp') h.fence.push('reload');
       if (method === 'mcp.servers.remove' && params.profile === 'researcher') {
         const { JsonRpcGatewayError } = await import('../../hermes/vendor/json-rpc-channel');
         throw new JsonRpcGatewayError("server 'calendar-personal' not found", { code: 4064 });
       }
-      return {};
+      return { ok: true, removed: true };
     });
     await removeCalendar({ slug: 'personal' });
     expect(h.fence).toEqual(['owed:', 'fence', 'reload']);
@@ -468,11 +470,11 @@ describe('replaceCalendarPassword', () => {
   it('writes nothing when the new password is rejected', async () => {
     await connect({ assistant: 'read', researcher: 'read' });
     h.composeWithInput.mockResolvedValue(REJECTED);
-    h.requestMcp.mockClear();
+    h.reloadMcp.mockClear();
     const result = await replaceCalendarPassword({ slug: 'personal', password: NEW_PW });
     expect(result).toMatchObject({ success: false, error: 'The server didn’t accept that password.' });
     expect(envOf('')).toContain(`BOUNDARY_CALENDAR_PERSONAL_PASSWORD=${PW}`);
-    expect(h.requestMcp).not.toHaveBeenCalledWith('reload.mcp', { confirm: true });
+    expect(h.reloadMcp).not.toHaveBeenCalled();
   });
 
   it('re-provisions every agent with access and reloads, without a restart', async () => {
@@ -481,7 +483,7 @@ describe('replaceCalendarPassword', () => {
     await recheckCalendar({ slug: 'personal' });
 
     h.composeWithInput.mockResolvedValue({ stdout: OK_PROBE, stderr: '', code: 0 });
-    h.requestMcp.mockClear();
+    h.reloadMcp.mockClear();
     h.compose.mockClear();
     const result = await replaceCalendarPassword({ slug: 'personal', password: NEW_PW });
     expect(result).toMatchObject({ success: true, account: { passwordTail: 'cdef', lastCheck: { status: 'ok' } } });
@@ -489,7 +491,7 @@ describe('replaceCalendarPassword', () => {
       expect(envOf(profile)).toContain(`BOUNDARY_CALENDAR_PERSONAL_PASSWORD=${NEW_PW}`);
       expect(envOf(profile)).not.toContain(PW);
     }
-    expect(h.requestMcp).toHaveBeenCalledWith('reload.mcp', { confirm: true });
+    expect(h.reloadMcp).toHaveBeenCalled();
     expect(h.compose.mock.calls.some(([a]) => (a as string[]).includes('restart'))).toBe(false);
     expect(configSets().every((s) => !JSON.stringify(s.entry).includes(NEW_PW))).toBe(true);
   });

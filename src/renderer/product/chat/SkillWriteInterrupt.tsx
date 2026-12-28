@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { InterruptCard } from '../../components/ui/interrupt-card';
+import { InterruptCard } from '@boundaryapp/ui/interrupt-card';
 import {
   skillDescription,
   skillWriteName,

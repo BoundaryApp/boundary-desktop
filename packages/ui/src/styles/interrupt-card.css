@@ -1,0 +1,297 @@
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+.wb-approve-host {
+  position: relative;
+  z-index: 2;
+}
+
+.wb-approve {
+  border-top: 1px solid var(--tool-line);
+  background: var(--tool-bg);
+  padding: var(--space-3) var(--chat-inline) 14px;
+  position: relative;
+}
+
+.wb-approve.is-stack::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: -7px;
+  height: 10px;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  background: var(--surface-1);
+  border: 1px solid var(--tool-line);
+  border-bottom: 0;
+  opacity: 0.7;
+}
+
+.wb-approve .kicker {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--size-2xs);
+  font-weight: var(--weight-strong);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ok);
+}
+
+.wb-approve .kicker.is-warn {
+  color: var(--warn);
+}
+
+.wb-approve .kicker > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-approve .kicker .count {
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: var(--text-faint);
+  letter-spacing: 0.04em;
+}
+
+.wb-approve .why {
+  margin: var(--space-2) 0 0;
+  font-size: var(--size-ui);
+  line-height: 1.5;
+  max-width: 62ch;
+}
+
+/* Calendar writes — docs/calendar-ux-study scene 8 */
+.wb-approve-event {
+  margin: var(--space-2) 0 0;
+  max-width: 62ch;
+}
+
+.wb-approve-event .title {
+  margin: 0;
+  font-size: var(--size-ui);
+  font-weight: var(--weight-strong);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.wb-approve-event dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 3px var(--space-3);
+  margin: var(--space-1-5) 0 0;
+  font-size: var(--size-xs);
+  line-height: 1.45;
+}
+
+.wb-approve-event dt {
+  color: var(--text-faint);
+}
+
+.wb-approve-event dd {
+  margin: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.wb-approve .cmd-toggle {
+  margin: var(--space-2-5) 0 0;
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+  font-weight: var(--weight-medium);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
+.wb-approve .cmd-toggle:hover {
+  color: var(--text);
+}
+
+.wb-approve .cmd {
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: var(--surface-0);
+  border: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+
+.wb-approve-items {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--size-xs);
+  color: var(--text-muted);
+}
+
+.wb-approve-items li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.wb-approve-items .size {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-approve-dontask {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-left: auto;
+  font-size: var(--size-xs);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.wb-approve-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.wb-approve-actions .run {
+  background: var(--text);
+  color: var(--solid-fg);
+  font-weight: var(--weight-medium);
+  border-radius: var(--radius-md);
+  padding: var(--space-1-5) var(--space-3);
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wb-approve-actions .run:disabled,
+.wb-approve-actions .reject:disabled,
+.wb-approve-actions .more:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.wb-approve-actions .run kbd {
+  margin-left: var(--space-1-5);
+  font-family: var(--font-mono);
+  font-size: var(--size-2xs);
+  font-weight: var(--weight-medium);
+  opacity: 0.55;
+}
+
+.wb-approve-actions .reject {
+  border: 1px solid var(--danger-line);
+  color: var(--danger);
+  background: transparent;
+  border-radius: var(--radius-md);
+  padding: var(--space-1-5) var(--space-2-5);
+  font: inherit;
+  cursor: pointer;
+}
+
+.wb-approve-actions .reject:hover:not(:disabled) {
+  background: var(--danger-dim);
+}
+
+.wb-approve-actions .more {
+  margin-left: auto;
+  border: 1px solid var(--line);
+  color: var(--text-muted);
+  background: transparent;
+  border-radius: var(--radius-md);
+  padding: var(--space-1-5) var(--space-2-5);
+  font: inherit;
+  cursor: pointer;
+}
+
+.wb-approve-actions .more:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.wb-approve-confirm {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  border-radius: var(--radius-lg);
+  padding: 14px var(--space-4) var(--space-4);
+  box-shadow: var(--shadow-overlay);
+  z-index: 6;
+}
+
+.wb-approve-confirm h3 {
+  margin: 0;
+  font-size: var(--size-title);
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.02em;
+}
+
+.wb-approve-confirm p {
+  margin: var(--space-2) 0 0;
+  color: var(--text-muted);
+  font-size: var(--size-ui);
+  line-height: 1.5;
+}
+
+.wb-approve-confirm .cmd {
+  margin: var(--space-2-5) 0 0;
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: var(--surface-0);
+  border: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.wb-approve-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: 14px;
+}
+
+.wb-approve-confirm-actions .ghost {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--space-1-5) var(--space-2-5);
+  color: var(--text-muted);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wb-approve-confirm-actions .danger {
+  background: var(--danger-dim);
+  border: 1px solid var(--danger-line);
+  color: var(--danger);
+  border-radius: var(--radius-md);
+  padding: var(--space-1-5) var(--space-2-5);
+  font-weight: var(--weight-medium);
+  font: inherit;
+  cursor: pointer;
+}
+
+.wb-approve .why.is-warn {
+  color: var(--overhead);
+}
+
+.wb-approve-actions .more.is-plain {
+  margin-left: 0;
+}
+}

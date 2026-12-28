@@ -5,9 +5,9 @@ import type {
   KanbanTaskSummary,
 } from '../../../shared/types/hermesKanban';
 import { WAIT_REASON_TEXT, type WaitReason } from './kanbanActivity';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui/menu';
-import { Button } from '../../components/ui/button';
-import { Textarea } from '../../components/ui/textarea';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@boundaryapp/ui/menu';
+import { Button } from '@boundaryapp/ui/button';
+import { Textarea } from '@boundaryapp/ui/textarea';
 import { formatModKey } from '../../../shared/appCommands';
 import { isMacPlatform } from '../useAppShortcuts';
 

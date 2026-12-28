@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { ChoiceGroup } from '../../components/ui/choice-group';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Field } from '../../components/ui/field';
-import { Input } from '../../components/ui/input';
-import { Radio } from '../../components/ui/radio';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Field } from '@boundaryapp/ui/field';
+import { Input } from '@boundaryapp/ui/input';
+import { Radio } from '@boundaryapp/ui/radio';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
 import type { VikunjaAccess, VikunjaConnectInput } from '../../../shared/types/addons';
 import { THIS_HOST } from '../thisHost';
 import { vikunjaSlugProblem, vikunjaUrlProblem } from '../../../shared/vikunjaStores';

@@ -1,8 +1,8 @@
 import React from 'react';
 import type { Zone } from '../../../shared/boundaryZones';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Button } from '../../components/ui/button';
-import { Sheet } from '../../components/ui/sheet';
+import { Button } from '@boundaryapp/ui/button';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { ZoneRing } from './ZoneRing';
 import { THIS_HOST } from '../thisHost';
 

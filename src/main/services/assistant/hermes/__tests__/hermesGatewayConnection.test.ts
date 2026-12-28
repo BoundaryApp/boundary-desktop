@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordDebugLog } from '../../../../__tests__/recordDebugLog';
 import { FakeGatewaySocket as FakeWS, run, tick } from './fakeGatewaySocket';
 
 const openWindows = vi.hoisted(() => ({ count: 1 }));
@@ -145,12 +146,17 @@ describe('connection owner (G06-6, new-C-2)', () => {
 
   it('opens even when an open listener throws', async () => {
     const gw = newSession();
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const lines = recordDebugLog();
     gw.onOpen(() => {
       throw new Error('listener broke');
     });
     await run(gw.ensureConnected());
     expect(gw.connectionState).toBe('open');
+    expect(lines).toContainEqual({
+      area: 'gateway',
+      message: 'open listener failed',
+      data: expect.objectContaining({ name: 'Error', message: 'listener broke' }),
+    });
   });
 
   it('does not redial after dispose', async () => {

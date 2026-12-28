@@ -7,13 +7,13 @@ import {
   type ThreadMessageLike,
 } from '@assistant-ui/react';
 import { messageRowSelector } from '@boundary/circles/shared';
-import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
-import { useSheetAction } from '../../../components/ui/use-sheet-action';
-import { useOwnerDocument } from '../../../components/ui/ownerDocument';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
+import { useOwnerDocument } from '@boundaryapp/ui/ownerDocument';
 import { Icon } from '../../chat/MessageActions';
 import { RunButton } from '../../chat/RunButton';
-import { Button } from '../../../components/ui/button';
-import { Textarea } from '../../../components/ui/textarea';
+import { Button } from '@boundaryapp/ui/button';
+import { Textarea } from '@boundaryapp/ui/textarea';
 
 /**
  * Pieces a Circle channel and a direct conversation share: the edit box, the delete icon and
@@ -186,14 +186,14 @@ export const EditBox: React.FC<{
 export const Bubble: React.FC<{ plain: boolean; gone: boolean; children: React.ReactNode }> = ({ plain, gone, children }) =>
   plain ? <>{children}</> : <div className={`wb-bubble${gone ? ' is-gone' : ''}`}>{children}</div>;
 
+/** Every mounted view of a store, so a channel open in the panel and the Circles screen shows one draft. */
+const storeListeners = new WeakMap<Map<string, unknown>, Set<() => void>>();
+
 /**
  * Values by conversation that outlive the thread showing them, for this page only: moving
  * between a channel, a direct conversation and a folder unmounts one thread and mounts another,
  * and every view of the same conversation shows the same value.
  */
-/** Every mounted view of a store, so a channel open in the panel and the Circles screen shows one draft. */
-const storeListeners = new WeakMap<Map<string, unknown>, Set<() => void>>();
-
 export function useRemembered<T>(store: Map<string, T>): [Record<string, T>, (key: string, value: T | undefined) => void] {
   const [values, setValues] = useState<Record<string, T>>(() => Object.fromEntries(store));
   useEffect(() => {

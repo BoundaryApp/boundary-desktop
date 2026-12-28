@@ -3,7 +3,7 @@ import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
 import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import { newestFirst } from '../../../shared/utils/sort';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import type { ChatIds } from './useChatIds';
 import type { SameChat } from './chatIdentity';
 import { defaultThreadId } from './useOpenChatIds';

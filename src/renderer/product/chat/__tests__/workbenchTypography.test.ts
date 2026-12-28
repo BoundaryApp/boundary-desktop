@@ -5,13 +5,15 @@ import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const css = readFileSync(join(here, '../workbench.css'), 'utf8');
-const tokens = readFileSync(join(here, '../../../styles/tokens.css'), 'utf8');
+const styles = join(here, '../../../../../packages/ui/src/styles');
+const tokens = readFileSync(join(styles, 'tokens.css'), 'utf8');
 
 describe('workbench transcript type', () => {
   it('keeps chrome on IBM Plex Sans at 13px', () => {
     expect(tokens).toContain('--font-ui: "IBM Plex Sans Variable", "IBM Plex Sans"');
     expect(tokens).toContain('--size-ui: 13px;');
-    expect(css).toMatch(/font-family: var\(--font-ui\);[\s\S]*font-size: var\(--size-ui\);/);
+    const page = readFileSync(join(styles, 'page.css'), 'utf8');
+    expect(page).toMatch(/\.wb-page \{[^}]*font-family: var\(--font-ui\);[^}]*font-size: var\(--size-ui\);/);
   });
 
   it('defaults assistant prose to IBM Plex Serif at 15.5px / 1.7, read through the reply tokens', () => {

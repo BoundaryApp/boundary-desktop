@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { HostTurnChanges, UndoConflict, UndoResult } from '../../../shared/types/hostBridge';
-import { Button } from '../../components/ui/button';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Button } from '@boundaryapp/ui/button';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { HostConflictPrompt } from './HostConflictPrompt';
 
 type Conflict = UndoConflict;

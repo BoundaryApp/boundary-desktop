@@ -5,10 +5,10 @@ import type {
   HermesProjectFileSearchMatch,
   HermesProjectRecord,
 } from '../../../shared/types/hermesProjectTypes';
-import { Input } from '../../components/ui/input';
-import { Sheet } from '../../components/ui/sheet';
-import { Listbox, ListboxGroup, ListboxOption } from '../../components/ui/listbox';
-import { useListNavigation } from '../../components/ui/use-list-navigation';
+import { Input } from '@boundaryapp/ui/input';
+import { Sheet } from '@boundaryapp/ui/sheet';
+import { Listbox, ListboxGroup, ListboxOption } from '@boundaryapp/ui/listbox';
+import { useListNavigation } from '@boundaryapp/ui/use-list-navigation';
 import { ConversationMark } from './ConversationMark';
 import { conversationAgent, conversationMeta, conversationTitle, kindLabel } from './conversationKinds';
 import { taskCounts, useKanbanSnapshot } from './kanbanActivity';

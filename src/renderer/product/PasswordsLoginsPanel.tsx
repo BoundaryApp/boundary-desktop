@@ -12,7 +12,7 @@ import { BUILTIN_ASSISTANT_SLUG } from '../../shared/types/hermesAgentTypes';
 import { hostOf } from '../../shared/utils/endpointUrl';
 import { builtinAgent, builtinAgentName } from '../../shared/hermesAgentIdentity';
 import { useToast } from './settingsPanelHooks';
-import { useSheetAction } from '../components/ui/use-sheet-action';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { useStoredAgents } from './useBuiltinAgentName';
 import type {
   VaultIdentifierType,
@@ -28,20 +28,20 @@ import {
   signInOriginMismatch,
   suggestSignInSites,
 } from '../../shared/vaultSites';
-import { InfoTip } from '../components/ui/info-tip';
-import { Segmented } from '../components/ui/segmented';
-import { Sheet } from '../components/ui/sheet';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../components/ui/menu';
+import { InfoTip } from '@boundaryapp/ui/info-tip';
+import { Segmented } from '@boundaryapp/ui/segmented';
+import { Sheet } from '@boundaryapp/ui/sheet';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@boundaryapp/ui/menu';
 import { APP_NAME } from '../../shared/buildIdentity';
-import { RetryCallout } from '../components/ui/alert';
-import { Button } from '../components/ui/button';
-import { Field } from '../components/ui/field';
-import { InlineConfirm } from '../components/ui/inline-confirm';
-import { PasswordField } from '../components/ui/password-field';
-import { NativeSelect } from '../components/ui/native-select';
-import { Input } from '../components/ui/input';
-import { Listbox, ListboxOption } from '../components/ui/listbox';
-import { useListNavigation } from '../components/ui/use-list-navigation';
+import { FormError, RetryCallout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Field } from '@boundaryapp/ui/field';
+import { InlineConfirm } from '@boundaryapp/ui/inline-confirm';
+import { PasswordField } from '@boundaryapp/ui/password-field';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
+import { Input } from '@boundaryapp/ui/input';
+import { Listbox, ListboxOption } from '@boundaryapp/ui/listbox';
+import { useListNavigation } from '@boundaryapp/ui/use-list-navigation';
 
 /** Passwords & Logins (docs/passwords-logins-study). */
 
@@ -478,7 +478,7 @@ function SourceRow({
           </p>
         </form>
       ) : null}
-      {error ? <p className="wb-sheet-error wb-vault-row-error">{error}</p> : null}
+      <FormError className="wb-vault-row-error">{error}</FormError>
     </li>
   );
 }

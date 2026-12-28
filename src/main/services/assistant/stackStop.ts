@@ -13,7 +13,6 @@ import { persistDebugLog } from '../../persistDebugLog';
 import { errorText } from '../../../shared/utils/errorText';
 import {
   currentOrSeededServices,
-  emitProgress,
   errorSnapshot,
   getAssistantStackLifecycle,
   markAllServicesDone,
@@ -23,8 +22,9 @@ import {
 import { runBoundaryCompose, runBoundaryComposeWithProgress } from './stackCompose';
 
 /**
- * Stop the stack's containers. `quiet` leaves the lifecycle as it is, for a stop the stack
- * starts again from (making room, ADR 0055 §3): 'stopping' and 'stopped' put up the quit overlay.
+ * Stop the stack's containers. `quiet` leaves the lifecycle's phase and message as they are, for
+ * a stop the stack starts again from (making room, ADR 0055 §3): 'stopping' and 'stopped' put up
+ * the quit overlay. The service cards still move as the containers stop.
  */
 export async function stopAssistantStack(
   options: { quiet?: boolean } = {}
@@ -49,7 +49,6 @@ export async function stopAssistantStack(
       );
       return { success: true };
     }
-    emitProgress(`Stopping ${APP_NAME} assistant stack…`);
     stopKeepingLlmProxyUpstream();
     lifecycle(
       createLifecycleSnapshot('stopping', {

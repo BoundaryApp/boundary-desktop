@@ -1,11 +1,11 @@
-import { createRuns, type RunRow, type RunStore } from 'durable-runs';
+import { createRuns, type Encoded, type RunRow, type RunStore } from 'durable-runs';
 import { memoryStore } from 'durable-runs/memory';
 import { crashMatrix } from 'durable-runs/testing';
 import { describe, expect, it } from 'vitest';
 import { type AddonId, type AddonInstallSnapshot, cancelledSnapshot } from '../../../../shared/types/addons';
 import { StepFailed } from '../addonRunState';
 import { addonInstallDefinition, addonRemoveDefinition, type AddonRemovalPlan, type AddonRunner, type AddonRuns } from '../addonRuns';
-import { createTestAddonRuns, fakeRunner, gate } from './addonRunsFake';
+import { createTestAddonRuns, fakeActualRunner, fakeRunner, fakeTwentyRunner, gate } from './addonRunsFake';
 
 const statuses = (s: AddonInstallSnapshot | null) => s?.steps.map((step) => `${step.id}:${step.status}`);
 
@@ -553,6 +553,115 @@ describe('Remove', () => {
     await host.runs.remove('bitwarden');
     expect(host.runs.snapshot('bitwarden')?.error?.message).toBe('no stack');
     expect(runner.calls).toEqual(['plan']);
+  });
+});
+
+/**
+ * Rows as 0.0.2 journals them, written out so a change to a kind, a step key or a result's shape
+ * fails here: a run cut off by an upgrade resumes from rows like these (ADR 0085).
+ */
+describe('a Remove journaled before an upgrade', () => {
+  async function journaled(id: AddonId, kind: string, input: Record<string, Encoded>, results: Record<string, Encoded>): Promise<RunStore> {
+    const store = memoryStore();
+    const at = Date.now();
+    await store.create({
+      format: 1,
+      id: 'old-run',
+      kind,
+      version: 1,
+      status: 'running',
+      claim: 0,
+      scope: 'test',
+      subjects: [id],
+      dedupeKey: `test|${id}`,
+      input: { ...input, addon: id },
+      createdAt: at,
+      updatedAt: at,
+    });
+    await store.claim('old-run', 0);
+    for (const [key, result] of Object.entries(results)) {
+      const step = { key, status: 'completed' as const, attempt: 1, result, checkpoints: [] as Encoded[], startedAt: at, finishedAt: at };
+      expect(await store.write('old-run', 1, { step })).toBe(true);
+    }
+    return store;
+  }
+
+  async function journal(store: RunStore) {
+    const { run, steps } = (await store.get('old-run'))!;
+    return { status: run.status, output: run.output, results: Object.fromEntries(steps.map((step) => [step.key, step.result])) };
+  }
+
+  it('script add-on: runs the steps left with the journaled facts, and journals details as strings', async () => {
+    const before = {
+      plan: { plan: { steps: ['disconnect', 'stop', 'delete-data'], facts: { accounts: ['a'] } } },
+      disconnect: { ok: true, detail: 'One account stayed.' },
+    };
+    const store = await journaled('bitwarden', 'addon.remove', {}, before);
+    const host = createTestAddonRuns(store);
+    const runner = fakeRunner('bitwarden', { removal: { 'delete-data': { detail: 'Kept the backup.' } } });
+    host.runs.register('bitwarden', runner);
+    host.runs.open();
+    await host.runs.settled();
+    expect(runner.calls).toEqual(['stop {"accounts":["a"]}', 'delete-data {"accounts":["a"]}']);
+    expect(host.runs.snapshot('bitwarden')).toEqual({
+      id: 'bitwarden',
+      kind: 'remove',
+      done: true,
+      steps: [
+        { id: 'disconnect', status: 'done', detail: 'One account stayed.' },
+        { id: 'stop', status: 'done' },
+        { id: 'delete-data', status: 'done', detail: 'Kept the backup.' },
+      ],
+    });
+    expect(await journal(store)).toEqual({
+      status: 'completed',
+      output: { result: 'done' },
+      results: { ...before, stop: { ok: true }, 'delete-data': { ok: true, detail: 'Kept the backup.' } },
+    });
+  });
+
+  it('Twenty: runs the steps left but the restart, and journals notes by step', async () => {
+    const before = {
+      plan: { plan: { steps: ['stop', 'delete-data', 'delete-images', 'restart'], images: { images: ['img'], error: null as Encoded } } },
+      stop: { ok: true },
+    };
+    const store = await journaled('twenty', 'addon.twenty.remove', { installed: true, deleteImages: true }, before);
+    const host = createTestAddonRuns(store);
+    const runner = fakeTwentyRunner();
+    host.runs.register('twenty', runner);
+    host.runs.open();
+    await host.runs.settled();
+    expect(runner.calls).toEqual(['delete-data', 'delete-images']);
+    expect(statuses(host.runs.snapshot('twenty'))).toEqual(['stop:done', 'delete-data:done', 'delete-images:done', 'restart:waiting']);
+    expect(await journal(store)).toEqual({
+      status: 'completed',
+      output: { result: 'done' },
+      results: {
+        ...before,
+        'delete-data': { ok: true },
+        'delete-images': { ok: true, notes: { 'delete-images': { detail: 'Kept img.', extra: { kept: ['img'] } } } },
+      },
+    });
+  });
+
+  it('Actual: runs the steps left', async () => {
+    const before = {
+      plan: { plan: { steps: ['disconnect', 'stop', 'delete-data'], remote: true, images: { images: [] as Encoded[], error: null as Encoded } } },
+      disconnect: { ok: true },
+    };
+    const store = await journaled('actual', 'addon.actual.remove', { deleteImages: false, disconnect: true }, before);
+    const host = createTestAddonRuns(store);
+    const runner = fakeActualRunner();
+    host.runs.register('actual', runner);
+    host.runs.open();
+    await host.runs.settled();
+    expect(runner.calls).toEqual(['stop', 'delete-data']);
+    expect(host.runs.snapshot('actual')?.done).toBe(true);
+    expect(await journal(store)).toEqual({
+      status: 'completed',
+      output: { result: 'done' },
+      results: { ...before, stop: { ok: true }, 'delete-data': { ok: true } },
+    });
   });
 });
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import type { VikunjaStoreView } from '../../../shared/types/addons';
 import { DisconnectConfirm } from './ConnectSheetParts';
 import { Panel } from './AddonPanel';

@@ -9,17 +9,17 @@ import {
   type ReportLink,
 } from '../../../shared/bugReport';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Callout } from '../../components/ui/alert';
-import { Button } from '../../components/ui/button';
-import { Field } from '../../components/ui/field';
-import { Sheet } from '../../components/ui/sheet';
-import { Stepper } from '../../components/ui/stepper';
-import { Switch } from '../../components/ui/switch';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
-import { useCopyText } from '../../components/ui/ownerDocument';
-import { Textarea } from '../../components/ui/textarea';
-import { Input } from '../../components/ui/input';
-import { SettingsRow } from '../../components/settings/SettingsSection';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Field } from '@boundaryapp/ui/field';
+import { Sheet } from '@boundaryapp/ui/sheet';
+import { Stepper } from '@boundaryapp/ui/stepper';
+import { Switch } from '@boundaryapp/ui/switch';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
+import { useCopyText } from '@boundaryapp/ui/ownerDocument';
+import { Textarea } from '@boundaryapp/ui/textarea';
+import { Input } from '@boundaryapp/ui/input';
+import { SettingsRow } from '@boundaryapp/ui/settings-section';
 import './bugReport.css';
 
 type Step = 'describe' | 'review' | 'handoff';
@@ -85,19 +85,6 @@ export const BugReportSheet: React.FC<{
 
   const link = useMemo(() => fitReportLink(title, body), [title, body]);
   const removed = includeErrors ? (context?.redactions ?? []) : [];
-
-  // Escape closes this sheet first, even over a Settings sheet that also listens for it.
-  const { busy } = action;
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || busy) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      onClose();
-    };
-    window.addEventListener('keydown', onKeyDown, { capture: true });
-    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, [busy, onClose]);
 
   const toReview = () => {
     setTitle(draftTitle(what));

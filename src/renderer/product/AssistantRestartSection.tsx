@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Callout } from '../components/ui/alert';
-import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
+import { Callout } from '@boundaryapp/ui/alert';
+import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
 import type { RunningWorkItem } from '../../shared/types/updates';
 import { RestartChoices, RunningNotice, useAssistantRestart } from './assistantRestart';
-import { Button } from '../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 
 type Phase = 'idle' | 'confirm' | 'done';
 

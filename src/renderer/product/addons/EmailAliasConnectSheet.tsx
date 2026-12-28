@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { Radio } from '../../components/ui/radio';
-import { ChoiceGroup } from '../../components/ui/choice-group';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Field } from '../../components/ui/field';
-import { Input } from '../../components/ui/input';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { Radio } from '@boundaryapp/ui/radio';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Field } from '@boundaryapp/ui/field';
+import { Input } from '@boundaryapp/ui/input';
 import type { AliasServiceId } from '../../../shared/types/addons';
 import { ALIAS_SERVICES, aliasDomainProblem, aliasSlugProblem, aliasUrlProblem } from '../../../shared/emailAlias';
 import { APP_NAME } from '../../../shared/buildIdentity';

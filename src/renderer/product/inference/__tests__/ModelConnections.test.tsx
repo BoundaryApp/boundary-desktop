@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CIRCLE_KEY, circleSharing, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
@@ -276,6 +276,112 @@ describe('Model sources', () => {
 
     await waitFor(() => {
       expect(onboardingApi.clearLlmSlot).toHaveBeenCalledWith({ slot: 'local' });
+    });
+  });
+
+  describe('what an action says, in the card it was pressed in', () => {
+    const noModel = { configured: false, encryptionAvailable: true, appDefault: null as null, slots: {} };
+    const lmStudio = {
+      runtime: 'lmstudio',
+      displayName: 'LM Studio',
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      models: [
+        { id: 'first-model', loaded: true },
+        { id: 'second-model', loaded: true },
+      ],
+    };
+    const card = async (name: 'Local' | 'OpenRouter') =>
+      within((await screen.findByRole('heading', { level: 3, name })).closest('article')!);
+
+    it('puts a refused adopt right after the model that was picked', async () => {
+      onboardingApi.getStatus.mockResolvedValue(noModel);
+      onboardingApi.discoverLocalLlms.mockResolvedValue({ success: true, endpoints: [lmStudio] });
+      onboardingApi.adoptLocalLlm.mockResolvedValue({ success: false, error: 'Encryption is unavailable.' });
+
+      render(<ModelConnections />);
+      const local = await card('Local');
+      fireEvent.click(local.getByRole('button', { name: 'Scan this machine' }));
+      const picked = await local.findByRole('button', { name: 'Use first-model (loaded)' });
+      fireEvent.click(picked);
+
+      const alert = await local.findByRole('alert');
+      expect(alert.textContent).toBe('Encryption is unavailable.');
+      expect(picked.nextElementSibling).toBe(alert);
+      expect(screen.getAllByText('Encryption is unavailable.')).toHaveLength(1);
+    });
+
+    it('says in the Local card that a scan failed, then that a second one found nothing', async () => {
+      onboardingApi.getStatus.mockResolvedValue(noModel);
+      onboardingApi.discoverLocalLlms.mockResolvedValueOnce({ success: false, endpoints: [], error: 'Scan broke.' });
+      onboardingApi.discoverLocalLlms.mockResolvedValueOnce({ success: true, endpoints: [] });
+
+      render(<ModelConnections />);
+      const local = await card('Local');
+      fireEvent.click(local.getByRole('button', { name: 'Scan this machine' }));
+      expect((await local.findByRole('alert')).textContent).toBe('Scan broke.');
+
+      fireEvent.click(local.getByRole('button', { name: 'Scan this machine' }));
+      expect((await local.findByRole('status')).textContent).toMatch(/No local runtime found/);
+      expect(screen.queryByText('Scan broke.')).toBeNull();
+    });
+
+    it('confirms an adopted model in the Local card', async () => {
+      onboardingApi.getStatus.mockResolvedValue(noModel);
+      onboardingApi.discoverLocalLlms.mockResolvedValue({ success: true, endpoints: [lmStudio] });
+      onboardingApi.adoptLocalLlm.mockImplementation(async () => {
+        onboardingApi.getStatus.mockResolvedValue(localOnlyStatus);
+        return { success: true, status: localOnlyStatus };
+      });
+
+      render(<ModelConnections />);
+      const local = await card('Local');
+      fireEvent.click(local.getByRole('button', { name: 'Scan this machine' }));
+      fireEvent.click(await local.findByRole('button', { name: 'Use first-model (loaded)' }));
+
+      expect((await local.findByText(/Local runtime connected/)).closest('[role="status"]')).toBeTruthy();
+    });
+
+    it.each(['Local', 'OpenRouter'] as const)('keeps %s Test and Disconnect failures in that card', async (name) => {
+      onboardingApi.getStatus.mockResolvedValue(bothStatus);
+      onboardingApi.sendLlmTestMessage.mockResolvedValue({ success: false, error: 'No answer.' });
+      onboardingApi.clearLlmSlot.mockResolvedValue({ success: false, error: 'Still connected.' });
+
+      render(<ModelConnections />);
+      const own = await card(name);
+      const other = await card(name === 'Local' ? 'OpenRouter' : 'Local');
+
+      fireEvent.click(own.getByRole('button', { name: 'Test' }));
+      expect((await own.findByRole('alert')).textContent).toBe('No answer.');
+      expect(other.queryByRole('alert')).toBeNull();
+
+      await waitFor(() => expect(own.getByRole('button', { name: 'Disconnect' })).toHaveProperty('disabled', false));
+      fireEvent.click(own.getByRole('button', { name: 'Disconnect' }));
+      expect(await own.findByText('Still connected.')).toBeTruthy();
+      expect(screen.getAllByRole('alert')).toHaveLength(1);
+    });
+
+    it('drops an earlier test reply when the next test fails', async () => {
+      onboardingApi.getStatus.mockResolvedValue(localOnlyStatus);
+      onboardingApi.sendLlmTestMessage.mockResolvedValueOnce({ success: true, content: 'ready' });
+      onboardingApi.sendLlmTestMessage.mockResolvedValueOnce({ success: false, error: 'No answer.' });
+
+      render(<ModelConnections />);
+      const local = await card('Local');
+      fireEvent.click(local.getByRole('button', { name: 'Test' }));
+      expect((await local.findByText('ready')).closest('[role="status"]')).toBeTruthy();
+
+      await waitFor(() => expect(local.getByRole('button', { name: 'Test' })).toHaveProperty('disabled', false));
+      fireEvent.click(local.getByRole('button', { name: 'Test' }));
+      expect((await local.findByRole('alert')).textContent).toBe('No answer.');
+      expect(local.queryByText('ready')).toBeNull();
+    });
+
+    it('keeps a failed status load, which belongs to no card, below the cards', async () => {
+      onboardingApi.getStatus.mockRejectedValue(new Error('Status broke.'));
+
+      render(<ModelConnections />);
+
+      expect((await screen.findByText('Status broke.')).closest('article')).toBeNull();
     });
   });
 

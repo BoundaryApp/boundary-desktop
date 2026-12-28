@@ -6,10 +6,10 @@ import { formatDayAndTime } from '../../../shared/messageTime';
 import { AgentMark } from './ConversationMark';
 import { findRunningTurn, useRunningTurns } from './runningTurns';
 import { WorkingDot } from './WorkingDot';
-import { Button } from '../../components/ui/button';
-import { Chip } from '../../components/ui/chip';
-import { ChipGroup } from '../../components/ui/chip-group';
-import { TabsList, TabsTrigger } from '../../components/ui/tabs';
+import { Button } from '@boundaryapp/ui/button';
+import { Chip } from '@boundaryapp/ui/chip';
+import { ChipGroup } from '@boundaryapp/ui/chip-group';
+import { TabsList, TabsTrigger } from '@boundaryapp/ui/tabs';
 
 interface MentionsPaneProps {
   mentions: HermesMentionRecord[];

@@ -99,6 +99,8 @@ export class FolderMirror {
   private readonly waiting = new Set<string>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly queue = createSerialQueue();
+  /** The last work given to `queue`, for `idle`. */
+  // eslint-disable-next-line no-restricted-syntax -- marks the queue's last work; `queue` runs it one at a time
   private tail: Promise<unknown> = Promise.resolve();
   private watcher: { close(): void } | null = null;
   private rescan: ReturnType<typeof setInterval> | null = null;

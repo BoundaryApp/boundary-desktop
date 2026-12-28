@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordDebugLog } from '../../../../__tests__/recordDebugLog';
 import { HermesGatewaySession } from '../hermesGatewaySession';
 import { JsonRpcGatewayError } from '../vendor/json-rpc-channel';
 import type { JsonRpcGatewayClient } from '../vendor';
@@ -80,6 +81,7 @@ describe('deleteHermesSession', () => {
   });
 
   it('still deletes the stored id when the close fails', async () => {
+    const lines = recordDebugLog();
     const { session, sent } = gatewayWith({
       'session.close': new JsonRpcGatewayError('session not found', { code: 4007 }),
       'session.delete': { deleted: 'st' },
@@ -87,6 +89,11 @@ describe('deleteHermesSession', () => {
     link(session, 'rt', 'st');
     expect(await deleteHermesSession('rt')).toEqual({ deleted: true });
     expect(sent.map((s) => s.method)).toEqual(['session.close', 'session.delete']);
+    expect(lines).toContainEqual({
+      area: 'gateway',
+      message: 'session.close before delete failed',
+      data: { sessionId: 'st', errorName: 'JsonRpcGatewayError', errorCode: 4007 },
+    });
   });
 
   it('reports the delete’s error, not the close’s, when both fail', async () => {

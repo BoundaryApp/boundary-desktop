@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import type { CallbackState } from '../../../shared/stackCapabilities';
-import type { ReverseForwards } from './sshReverseForwards';
+import { SCRIPT_TIMED_OUT } from './localScript';
+import { ReverseForwardError, type ReverseForwards } from './sshReverseForwards';
 import type { StackStatus } from './sshStackHost';
 import type { StackCommands } from './types';
 
@@ -69,7 +70,6 @@ export interface CallbackProbeOptions {
 const DEFAULT_TIMEOUT_MS = 20_000;
 const SCRIPT_CANNOT_CONNECT = 11;
 const SCRIPT_BAD_ANSWER = 12;
-const TIMED_OUT = 124;
 
 /** A one-shot listener: answers `ok` to a line that is the nonce, `no` to anything else. */
 async function nonceListener(nonce: string): Promise<{ port: number; heard: () => boolean; close: () => void }> {
@@ -124,7 +124,7 @@ export async function probeCallbacks(
     try {
       remote = await reverse.expose(listener.port);
     } catch (error) {
-      if ((error as { code?: unknown }).code === 'remote_forwarding_refused') {
+      if (error instanceof ReverseForwardError && error.code === 'remote_forwarding_refused') {
         return { state: 'off', reason: 'remote_forwarding_refused' };
       }
       return { state: 'pending' };
@@ -142,7 +142,7 @@ export async function probeCallbacks(
     if (listener.heard()) return { state: 'on' };
     const cannotReach: CallbackState = { state: 'off', reason: 'containers_cannot_reach', engineKind: host.status().engineKind };
     if (result.code === 0) return cannotReach;
-    if (result.code === SCRIPT_CANNOT_CONNECT || result.code === SCRIPT_BAD_ANSWER || result.code === TIMED_OUT) {
+    if (result.code === SCRIPT_CANNOT_CONNECT || result.code === SCRIPT_BAD_ANSWER || result.code === SCRIPT_TIMED_OUT) {
       return cannotReach;
     }
     // Compose's `service "hermes" is not running` (exit 1), a restarting container, or an exec

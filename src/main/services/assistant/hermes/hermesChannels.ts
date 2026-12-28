@@ -54,7 +54,8 @@ import {
   setAgentThreadId,
   upsertStoredChannel,
 } from './hermesAgentStore';
-import { errorText } from '../../../../shared/utils/errorText';
+import { errorIdentity, errorText } from '../../../../shared/utils/errorText';
+import { persistDebugLog } from '../../../persistDebugLog';
 
 /** A slug no other room has; `exceptId` lets a renamed room keep its own. */
 function uniqueChannelSlug(base: string, exceptId?: string): string {
@@ -248,7 +249,7 @@ export async function renameHermesChannel(
     try {
       await getHermesGatewaySession().setSessionTitle(next.sessionId, `#${slug}`);
     } catch (err) {
-      console.warn('[hermesChannels] could not retitle the room session', err);
+      persistDebugLog('channels', 'room session retitle failed', { channelId: channel.id, ...errorIdentity(err) });
     }
   }
   return { success: true, channel: next };

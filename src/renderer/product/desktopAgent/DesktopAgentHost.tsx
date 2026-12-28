@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DESKTOP_BUTTON_WINDOW, DESKTOP_PANEL_WINDOW } from '../../../shared/types/desktopAgent';
-import { OwnerDocumentProvider } from '../../components/ui/ownerDocument';
+import { OwnerDocumentProvider } from '@boundaryapp/ui/ownerDocument';
 import { adoptStyles, openChildWindow } from './childDocument';
 import { useAppCommand, useShortcutKeys } from '../useAppShortcuts';
 import { noteDesktopAgentDocument, setDesktopPanelOpen, toggleDesktopPanel, useDesktopPanelOpen } from './desktopPanel';

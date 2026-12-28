@@ -8,6 +8,7 @@ import {
   cleanMentions,
   CIRCLE_KEY,
   circleRecordKey,
+  introIsValid,
   MAX_RECORD_VALUE_BYTES,
   lostMembership,
   memberKey,
@@ -193,6 +194,17 @@ describe('applyCircleNodes', () => {
     ]);
     await applyCircleNodes([{ value: null, from: { key: Buffer.from(ada.writer, 'hex') } }], view, host, { verify, onSkip: skipped });
     expect(skipped.mock.calls.map(([reason]) => reason)).toEqual(['no such member', 'unknown operation']);
+  });
+
+  it('refuses an intro when the signature check throws or a field only looks like hex', () => {
+    const throws = () => {
+      throw new Error('bad length');
+    };
+    expect(introIsValid(ada, { verify })).toBe(true);
+    expect(introIsValid(ada, { verify: throws })).toBe(false);
+    // One-element arrays pass a pattern test as their text, and decode to the wrong bytes.
+    expect(introIsValid({ ...ada, identity: [ada.identity] }, { verify })).toBe(false);
+    expect(introIsValid({ ...ada, signature: [ada.signature] }, { verify })).toBe(false);
   });
 
   it('creates once, and only with the bootstrap writer as the creator', async () => {

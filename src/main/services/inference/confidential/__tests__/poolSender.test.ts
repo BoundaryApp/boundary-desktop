@@ -154,6 +154,22 @@ describe('createPoolSender', () => {
     expect(service.noteFailure).not.toHaveBeenCalled();
   });
 
+  it('logs a provider’s request error by its status', async () => {
+    const { sender, log } = setup({ near: spied('near', { chatResults: [{ kind: 'server', status: 400 }] }) }, ['near']);
+    await sender.send('qwen', body, signal(), ctx());
+    expect(log).toHaveBeenLastCalledWith('confidential pool send', expect.objectContaining({ provider: 'near', outcome: 'status-400' }));
+  });
+
+  it('logs a refusal Boundary made as refused-here and marks its status', async () => {
+    const prem = spied('prem');
+    const refused: AdapterFailure = { kind: 'server', status: 400, refusedHere: true };
+    const { sender, service, log } = setup({ near: spied('near', { chatResults: [refused] }), prem }, ['near', 'prem']);
+    expect(await sender.send('qwen', body, signal(), ctx())).toEqual({ ok: false, outcome: { kind: 'status', status: 400, refusedHere: true } });
+    expect(log).toHaveBeenLastCalledWith('confidential pool send', expect.objectContaining({ provider: 'near', outcome: 'refused-here' }));
+    expect(prem.chat).not.toHaveBeenCalled();
+    expect(service.noteFailure).not.toHaveBeenCalled();
+  });
+
   it('checks attestation once per session per provider', async () => {
     const near = spied('near');
     const { sender } = setup({ near }, ['near']);

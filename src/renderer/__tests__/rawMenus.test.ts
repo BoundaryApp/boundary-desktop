@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { attributes, ownAttributes, renderer, root, sources, ui } from './jsxScan';
+import { attributes, ownAttributes, renderer, root, sources } from './jsxScan';
 
 // A menu or list popup written by hand with role="menu", "menuitem", "menuitemcheckbox",
-// "menuitemradio", "listbox" or "option", instead of Menu or Listbox from components/ui
+// "menuitemradio", "listbox" or "option", instead of Menu or Listbox from @boundaryapp/ui
 // (ADR 0068). None are allowed.
 
 const ROLES = '(?:menu|menuitem|menuitemcheckbox|menuitemradio|listbox|option)';
@@ -20,7 +20,7 @@ export function countRaw(source: string): number {
 }
 
 const counts = new Map(
-  sources(renderer, ui)
+  sources(renderer)
     .map((path) => [relative(root, path), countRaw(readFileSync(path, 'utf8'))] as const)
     .filter(([, count]) => count > 0),
 );
@@ -40,7 +40,7 @@ describe('raw menus', () => {
 
   it('no file has a hand-built menu or list', () => {
     const found = [...counts].map(
-      ([file, count]) => `${file}: ${count} hand-built menu or list roles. Use Menu or Listbox from components/ui.`
+      ([file, count]) => `${file}: ${count} hand-built menu or list roles. Use Menu or Listbox from @boundaryapp/ui.`
     );
     expect(found).toEqual([]);
   });

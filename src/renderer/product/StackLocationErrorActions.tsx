@@ -1,6 +1,6 @@
 import React from 'react';
 import type { AssistantStackErrorKind } from '../../shared/types/assistantStack';
-import { Button } from '../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { openStackLocationLayer } from './stackLocationLayerEvents';
 
 /**

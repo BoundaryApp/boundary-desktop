@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { InferenceChainEntry } from '../../shared/types/inferenceChain';
-import { Callout } from '../components/ui/alert';
+import { Callout } from '@boundaryapp/ui/alert';
 import { chooseSharedModel } from './inferenceStatus';
 import {
   offerProviders,

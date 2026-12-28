@@ -1,23 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import type { CircleSharing, CircleSnapshot, CirclesState } from '@boundary/circles/shared';
 import type { InferenceProvidersStatus, ListedModel } from '../../../shared/types/onboarding';
-import { Callout } from '../../components/ui/alert';
-import { Button } from '../../components/ui/button';
-import { InfoTip } from '../../components/ui/info-tip';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { InfoTip } from '@boundaryapp/ui/info-tip';
 import { useInferenceStatus } from '../../onboarding/inferenceStatus';
 import { dispatchAppCommand } from '../useAppShortcuts';
 import { CircleButton, CircleSwitch } from './CircleControls';
 import { SharingUsage } from './CircleUsage';
 import { useAction, useCirclesState } from './useCircles';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Checkbox } from '../../components/ui/checkbox';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
 import { THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
 
 /**
- * Sharing the local model server with Circles (ADR 0034 §1, §4), on the Circles screen. Models,
- * pause and away mode apply to every Circle, so they sit in one panel on Sharing, with a switch
- * per Circle; each Circle's page has the same switch as a shortcut. Each change saves at once; main publishes the offers and points the
- * gateway at the local server. Settings shows a status line that links here.
+ * Sharing the local model server with Circles (ADR 0034 §1, §4), on Inference's Sharing tab. Models,
+ * pause and away mode apply to every Circle, so they sit in one panel with a switch per Circle. Each
+ * change saves at once; main publishes the offers and points the gateway at the local server. The
+ * Local card on the Connections tab shows the state as a status line (`CircleSharingLine`).
  */
 
 interface SharingView {
@@ -27,26 +27,26 @@ interface SharingView {
   /** Why members can't use the shared models now; null when they can, or nothing is shared. */
   blocked: string | null;
   /** The fix for `blocked` is the local model in Inference. */
-  fixInSettings: boolean;
+  fixInInference: boolean;
 }
 
 function sharingView(circles: CirclesState, status: InferenceProvidersStatus | null): SharingView {
   const { sharing } = circles;
   const sharedCircles = circles.snapshot.circles.filter((circle) => sharing.circles.includes(circle.key));
   const sharingAny = sharing.models.length > 0 && sharedCircles.length > 0;
-  const view: SharingView = { sharedCircles, sharingAny, blocked: null, fixInSettings: false };
+  const view: SharingView = { sharedCircles, sharingAny, blocked: null, fixInInference: false };
   if (!sharingAny) return view;
   if (sharing.paused) return { ...view, blocked: "Paused: members can't use your models" };
   // Offers stay published in these two cases; the gateway refuses or the request fails.
   const local = status?.slots?.local;
   if (status && !local) {
-    return { ...view, blocked: "No local model server: members can't use your models", fixInSettings: true };
+    return { ...view, blocked: "No local model server: members can't use your models", fixInInference: true };
   }
   if (local?.health === 'unreachable') {
     return {
       ...view,
       blocked: "Your local model server isn't responding: members can't use your models",
-      fixInSettings: true,
+      fixInInference: true,
     };
   }
   if (circles.status !== 'running') return { ...view, blocked: "Circles aren't connected: members can't use your models" };
@@ -84,7 +84,7 @@ function circleNames(circles: CircleSnapshot[]): string {
 
 /** The next step for someone not sharing yet. */
 function startHint(sharing: CircleSharing, hasLocal: boolean, circles: CircleSnapshot[]): string {
-  if (!hasLocal) return 'Connect a local model server in Settings to share it with your Circles.';
+  if (!hasLocal) return 'Connect a local model server in Inference to share it with your Circles.';
   if (sharing.models.length > 0) return 'Turn on a Circle below so its members can use your models.';
   if (circles.length > 0) return `Choose a model so members of ${circleNames(circles)} can use it.`;
   return "You aren't sharing a model. Choose one here, then turn on a Circle below.";
@@ -119,7 +119,7 @@ export const CircleSharingPanel: React.FC<{ circles: CirclesState }> = ({ circle
   if (!circles.snapshot.circles.length || !canShare(circles, status)) return null;
 
   const { sharing } = circles;
-  const { sharedCircles, sharingAny, blocked, fixInSettings } = view;
+  const { sharedCircles, sharingAny, blocked, fixInInference } = view;
   const sharedIds = new Set(sharing.models.map((model) => model.id));
   const models: ListedModel[] = serverModels.length > 0 ? serverModels : local?.modelId ? [{ id: local.modelId }] : [];
   // A shared model the server no longer lists stays visible, so it can be turned off.
@@ -169,7 +169,7 @@ export const CircleSharingPanel: React.FC<{ circles: CirclesState }> = ({ circle
                     sharing.models.length === 1 ? 'this model' : `these ${sharing.models.length} models`
                   } while ${APP_NAME} is open.`}
             </span>
-            {fixInSettings ? (
+            {fixInInference ? (
               <CircleButton size="row" variant="secondary" onClick={openModelSources}>
                 Open Inference
               </CircleButton>
@@ -269,7 +269,7 @@ export function CircleSharingLine({ circles }: { circles: CirclesState }) {
       : blocked
         ? `${blocked}.`
         : `Shared with ${circleNames(sharedCircles)}${circles.sharing.away ? ', with away mode on' : ''}.`;
-  // The sharing controls sit below the model sources in Inference, so the line needs no link.
+  // The sharing controls are on Inference's Sharing tab, a click away, so the line has no link.
   return (
     <div className="wb-share-line">
       <p className="wb-share-status">{text}</p>

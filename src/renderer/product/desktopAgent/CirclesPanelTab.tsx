@@ -23,8 +23,8 @@ import { openSettings } from '../settingsNavigation';
 import { dispatchAppCommand } from '../useAppShortcuts';
 import { leavePanelForWindow, setPanelCircle, usePanelCircle } from './desktopPanel';
 import '../circles/chat/circleChat.css';
-import { Button } from '../../components/ui/button';
-import { NativeSelect } from '../../components/ui/native-select';
+import { Button } from '@boundaryapp/ui/button';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
 
 const byName = (a: CircleSnapshot, b: CircleSnapshot): number => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 

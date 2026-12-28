@@ -22,7 +22,7 @@ describe('overlays above the start-up screen take clicks', () => {
   });
 
   it('marks the sheet backdrop no-drag', () => {
-    expect(rules(read('../../chat/workbench.css'), '.wb-sheet-backdrop').join('')).toMatch(NO_DRAG);
+    expect(rules(read('../../../../../packages/ui/src/styles/sheet.css'), '.wb-sheet-backdrop').join('')).toMatch(NO_DRAG);
   });
 
   it('marks the What’s new opt-out toast no-drag', () => {
@@ -34,6 +34,6 @@ describe('overlays above the start-up screen take clicks', () => {
 // menu, the left panel's header) is drawn inside a drag area and needs no-drag to take clicks.
 describe('menus opened from a title bar take clicks', () => {
   it('marks every popper wrapper no-drag', () => {
-    expect(rules(read('../../../../index.css'), '[data-radix-popper-content-wrapper]').join('')).toMatch(NO_DRAG);
+    expect(rules(read('../../../../../packages/ui/src/styles/theme.css'), '[data-radix-popper-content-wrapper]').join('')).toMatch(NO_DRAG);
   });
 });

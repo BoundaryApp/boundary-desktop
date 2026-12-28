@@ -26,8 +26,6 @@ declare module 'corestore' {
     clear(start: number, end?: number): Promise<unknown>;
     readonly contiguousLength: number;
     update(opts?: { wait?: boolean }): Promise<boolean>;
-    /** Marks a peer search as running; call the returned function when it ends. */
-    findingPeers(): () => void;
   }
 
   export default class Corestore {
@@ -52,10 +50,6 @@ declare module 'hyperswarm' {
     flushed(): Promise<void>;
   }
 
-  /**
-   * A connection: `@hyperswarm/secret-stream` over a udx-native stream. Unordered messages arrive
-   * as `message` events with a Buffer.
-   */
   /** The UDX stream under a connection; read for diagnostics only. */
   export interface UdxStream {
     readonly remoteHost: string | null;
@@ -81,6 +75,10 @@ declare module 'hyperswarm' {
     readonly ephemeral: boolean;
   }
 
+  /**
+   * A connection: `@hyperswarm/secret-stream` over a udx-native stream. Unordered messages arrive
+   * as `message` events with a Buffer.
+   */
   export interface SecretStream extends Duplex {
     readonly opened: Promise<boolean>;
     readonly isInitiator: boolean;

@@ -510,8 +510,8 @@ describe('chat', () => {
   it('returns 400 and sends nothing for content it won’t send', async () => {
     const p = fakePrivatemode();
     const result = await adapterFor(p).chat(chatBody({ messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'x' } }] }] }), signal());
-    expect(result).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
-    expect(await adapterFor(p).chat('not json', signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
+    expect(result).toEqual({ ok: false, failure: { kind: 'server', status: 400, refusedHere: true } });
+    expect(await adapterFor(p).chat('not json', signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400, refusedHere: true } });
     expect(p.chats).toHaveLength(0);
     expect(p.initialize).not.toHaveBeenCalled();
   });

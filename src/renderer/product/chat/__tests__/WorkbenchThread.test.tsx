@@ -331,7 +331,7 @@ describe('WorkbenchThread in a private project', () => {
     main.current = refused;
     await status(false);
     await act(async () => void render(<Harness />));
-    expect(screen.getByRole('alert').textContent).toMatch(/Connect a local model in Settings/);
+    expect(screen.getByRole('alert').textContent).toMatch(/Connect a local model in Inference/);
     expect(screen.queryByRole('button', { name: /Send with/ })).toBeNull();
   });
 
@@ -540,7 +540,7 @@ describe('WorkbenchThread when a private project’s pool has no provider at its
     await status(false);
     await act(async () => void render(<Harness project={project} />));
     expect((screen.getByRole('button', { name: 'Use Local for this chat' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByRole('alert').textContent).toMatch(/Connect a local model in Settings/);
+    expect(screen.getByRole('alert').textContent).toMatch(/Connect a local model in Inference/);
   });
 });
 

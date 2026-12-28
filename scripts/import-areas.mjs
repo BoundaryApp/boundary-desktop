@@ -9,13 +9,15 @@ import { dirname, join, normalize } from 'node:path';
 
 /**
  * The area a path belongs to, or null outside `src/` and the workspace packages. A package's
- * `src/main` and `src/shared` folders are `main:<name>` and `shared:<name>`.
+ * `src/main` and `src/shared` folders are `main:<name>` and `shared:<name>`; all of `packages/ui/src`
+ * is `ui:components`, the design system.
  * @param {string} path repo-relative, forward slashes
  */
 export function areaOf(path) {
   const parts = path.split('/');
   if (parts[0] === 'packages') {
     const [, name, src, side] = parts;
+    if (name === 'ui') return src === 'src' && parts.length > 3 ? 'ui:components' : null;
     if (src !== 'src' || parts.length < 5) return null;
     return side === 'main' || side === 'shared' ? `${side}:${name}` : null;
   }
@@ -28,7 +30,6 @@ export function areaOf(path) {
   }
   if (top === 'renderer') {
     if (second === 'product') return parts.length > 4 ? `ui:${third}` : 'ui:shell';
-    if (second === 'components') return 'ui:components';
     return 'renderer:core';
   }
   if (top === 'shared') return 'shared';
@@ -96,6 +97,11 @@ function resolveImport(from, specifier, isFile, packages) {
   const base = normalize(join(dirname(from), specifier)).split('\\').join('/');
   for (const suffix of SUFFIXES) {
     if (isFile(base + suffix)) return { file: base + suffix };
+  }
+  // A package compiled by plain tsc names the built file: `./x.js` is x.ts or x.tsx here.
+  const source = base.replace(/\.js$/, '');
+  for (const suffix of base.endsWith('.js') ? ['.ts', '.tsx'] : []) {
+    if (isFile(source + suffix)) return { file: source + suffix };
   }
   return { unresolved: base };
 }

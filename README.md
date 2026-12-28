@@ -53,6 +53,10 @@ Chromium and are not part of either; run them after changing those screens' CSS 
 layers) that its allow list does not name; [ADR 0071](docs/adr/0071-import-boundaries-between-areas.md)
 says what an area is and when to add an edge.
 
+`bun run check:test-only-exports` fails on an exported function, constant or class that only tests
+use. Delete it with its tests, or list it in `scripts/check-test-only-exports.mjs` with a reason. A
+name ending in `ForTests` passes.
+
 ## Packaging
 
 ```bash

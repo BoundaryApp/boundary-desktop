@@ -278,6 +278,18 @@ describe('StartupScreen', () => {
     expect(onRetry).toHaveBeenCalled();
   });
 
+  it('announces that the details could not be copied', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } });
+    try {
+      render(<StartupScreen variant="launch" stage="error" services={services} error="compose failed" />);
+      expect(screen.queryByText('Couldn’t copy the details.')).toBeNull();
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Copy details' })));
+      expect(screen.getByText('Couldn’t copy the details.').getAttribute('role')).toBe('alert');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('falls back to a general message for an unrecognised error', () => {
     render(<StartupScreen variant="launch" stage="error" services={services} error="Something odd" />);
     expect(screen.getByRole('heading', { name: 'Your assistant didn’t start' })).toBeTruthy();

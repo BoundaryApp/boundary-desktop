@@ -8,16 +8,17 @@ import {
   formatModelPricing,
   getModelPromptPricePerToken,
 } from '../../shared/modelListingDisplay';
-import { Button } from '../components/ui/button';
-import { Input } from '../components/ui/input';
-import { Label } from '../components/ui/label';
+import { FormError } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Input } from '@boundaryapp/ui/input';
+import { Label } from '@boundaryapp/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../components/ui/select';
+} from '@boundaryapp/ui/select';
 
 type PriceSortDirection = 'asc' | 'desc';
 type AaSortDirection = 'asc' | 'desc';
@@ -194,7 +195,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
   savedModelId,
   summaryAction,
 }) => {
-  // Settings can show two pickers at once (Local and OpenRouter); each label needs its own id.
+  // Inference can show two pickers at once (Local and OpenRouter); each label needs its own id.
   const controlId = useId();
   const [filter, setFilter] = useState('');
   const [open, setOpen] = useState(false);
@@ -465,11 +466,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
       {!filterable && selectedModel?.description && (
         <p className="text-ui text-fg-faint">{selectedModel.description}</p>
       )}
-      {error && (
-        <div className="rounded-md border border-danger-line bg-danger-dim px-3 py-2.5 text-ui text-danger">
-          {error}
-        </div>
-      )}
+      <FormError className="mb-0">{error}</FormError>
     </div>
   );
 };

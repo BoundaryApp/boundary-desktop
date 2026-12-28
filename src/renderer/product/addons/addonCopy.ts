@@ -15,11 +15,19 @@ import { APP_NAME } from '../../../shared/buildIdentity';
 import type { TwoWayAddon } from './addonCapabilities';
 import { THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
 
+/** An add-on's state and the button that brings it back, said the same on every screen. */
+export const ADDON_STATE_TEXT = { installing: 'Installing', offDataKept: 'Off · data kept', turnOn: 'Turn on' } as const;
+
 // Words and figures for the Add-ons screens (docs/addons-ux-study/prototype.html). Memory is
 // in GiB, as the engine's size is set; downloads and disk are decimal GB, as Finder shows them.
 
 /** The add-on store's name rule (ADDON_SLUG), as every connect sheet words it. */
 export const ADDON_SLUG_RULE = 'Start the name with a letter, and use up to 31 lowercase letters, numbers and dashes.';
+
+const ENTRY_PREFIX = { twenty: 'crm', actual: 'budget' } as const;
+
+/** What agents see a connected workspace or budget as: the stack's entry name, such as `crm-work`. */
+export const entryName = (addon: keyof typeof ENTRY_PREFIX, slug: string): string => `${ENTRY_PREFIX[addon]}-${slug}`;
 
 /** One decimal: `2208` MiB → `2.2`. */
 export const memGB = (mib: number): string => (Math.round((mib / 1024) * 10) / 10).toFixed(1);

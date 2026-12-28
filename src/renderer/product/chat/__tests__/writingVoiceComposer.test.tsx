@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssistantRuntimeProvider, useLocalRuntime } from '@assistant-ui/react';
 import { useAuiState } from '@assistant-ui/store';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
-import { flushMenu, openMenu } from '../../../__tests__/openMenu';
+import { flushMenu, openMenu } from '@boundaryapp/ui/testing';
 import type { HermesSessionWritingVoice } from '../../../../shared/types/hermesChat';
 import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type { WritingVoiceView } from '../../../../shared/types/writingVoices';

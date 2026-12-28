@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button } from '../../components/ui/button';
-import { Callout } from '../../components/ui/alert';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Button } from '@boundaryapp/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import type { AliasAccount, AliasAction, EmailAlias } from '../../../shared/types/addons';
 import { ALIAS_SERVICES } from '../../../shared/emailAlias';
 import { ConfirmSheet } from './AddonDetailParts';

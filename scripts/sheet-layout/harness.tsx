@@ -3,8 +3,11 @@
  * panel in the Settings sheet, a Circle form sheet, or the Circle inspector tab); `?state=` picks an Updates state from STATES;
  * `?theme=light` picks the light palette.
  */
+// First, as the app loads its stylesheet before any component's.
+import '../lib/harness.css';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import type { HermesChatThreadSummary } from '../../src/shared/types/hermesChat';
 import type { UpdateSnapshot } from '../../src/shared/types/updates';
 import { SettingsSheet } from '../../src/renderer/product/SettingsSheet';
 import { StartJoinSheets } from '../../src/renderer/product/circles/chat/StartJoinSheets';
@@ -13,22 +16,23 @@ import { CircleTab } from '../../src/renderer/product/circles/chat/CircleTab';
 import { CallCheckSheet } from '../../src/renderer/product/circles/chat/CallCheckSheet';
 import type { CallCheck } from '../../src/renderer/product/circles/callCheck';
 import type { CallCheckResult, CircleSnapshot, CirclesState  } from '@boundary/circles/shared';
+import { AllChatsPane } from '../../src/renderer/product/chat/AllChatsPane';
 import { ProjectPanel } from '../../src/renderer/product/chat/ProjectPanel';
 import type { HermesProjectRecord } from '../../src/shared/types/hermesProjectTypes';
-import { Callout, RetryCallout } from '../../src/renderer/components/ui/alert';
+import { Callout, RetryCallout } from '@boundaryapp/ui/alert';
 import { MoreHorizontal, PanelRight, Plus, X } from 'lucide-react';
-import { Button } from '../../src/renderer/components/ui/button';
-import { Checkbox } from '../../src/renderer/components/ui/checkbox';
-import { Field } from '../../src/renderer/components/ui/field';
-import { Input } from '../../src/renderer/components/ui/input';
-import { NativeSelect } from '../../src/renderer/components/ui/native-select';
-import { PasswordField } from '../../src/renderer/components/ui/password-field';
-import { Select, SelectTrigger, SelectValue } from '../../src/renderer/components/ui/select';
-import { Textarea } from '../../src/renderer/components/ui/textarea';
-import { ChoiceGroup } from '../../src/renderer/components/ui/choice-group';
-import { ChoiceRow } from '../../src/renderer/components/ui/choice-row';
-import { Chip } from '../../src/renderer/components/ui/chip';
-import { ChipGroup } from '../../src/renderer/components/ui/chip-group';
+import { Button } from '@boundaryapp/ui/button';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
+import { Field } from '@boundaryapp/ui/field';
+import { Input } from '@boundaryapp/ui/input';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
+import { PasswordField } from '@boundaryapp/ui/password-field';
+import { Select, SelectTrigger, SelectValue } from '@boundaryapp/ui/select';
+import { Textarea } from '@boundaryapp/ui/textarea';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Chip } from '@boundaryapp/ui/chip';
+import { ChipGroup } from '@boundaryapp/ui/chip-group';
 import {
   Menu,
   MenuCheckboxItem,
@@ -42,13 +46,12 @@ import {
   MenuSub,
   MenuSubTrigger,
   MenuTrigger,
-} from '../../src/renderer/components/ui/menu';
-import { Listbox, ListboxGroup, ListboxOption } from '../../src/renderer/components/ui/listbox';
-import { Segmented } from '../../src/renderer/components/ui/segmented';
-import { Radio } from '../../src/renderer/components/ui/radio';
-import { Switch } from '../../src/renderer/components/ui/switch';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../src/renderer/components/ui/tabs';
-import '../lib/harness.css';
+} from '@boundaryapp/ui/menu';
+import { Listbox, ListboxGroup, ListboxOption } from '@boundaryapp/ui/listbox';
+import { Segmented } from '@boundaryapp/ui/segmented';
+import { Radio } from '@boundaryapp/ui/radio';
+import { Switch } from '@boundaryapp/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@boundaryapp/ui/tabs';
 import '../../src/renderer/product/chat/workbench.css';
 
 const params = new URLSearchParams(window.location.search);
@@ -215,7 +218,7 @@ const callCheck = { results, onResult: (): (() => void) => none } as unknown as 
 
 function circleTab(person: string | null): React.ReactNode {
   return (
-    <div className="workbench" style={{ display: 'flex', justifyContent: 'flex-end', height: '100vh' }}>
+    <div className="workbench wb-page" style={{ display: 'flex', justifyContent: 'flex-end', height: '100vh' }}>
       <CircleTab
         circle={circle}
         circles={circles}
@@ -248,7 +251,7 @@ const project: HermesProjectRecord = {
 /** The project's left panel (quiet start decision 4); `withFolder` false is a new empty project. */
 function projectRail(withFolder: boolean): React.ReactNode {
   return (
-    <div className="workbench" style={{ display: 'flex', height: '100vh' }}>
+    <div className="workbench wb-page" style={{ display: 'flex', height: '100vh' }}>
       <aside className="wb-left">
         <div className="wb-nav-scroll">
           <ProjectPanel
@@ -281,6 +284,28 @@ function projectRail(withFolder: boolean): React.ReactNode {
           />
         </div>
       </aside>
+    </div>
+  );
+}
+
+/** All chats in a project install: a filed chat with a checkbox, and a DM with the gap in its place. */
+function allChats(): React.ReactNode {
+  const threads = [
+    { id: 't1', title: 'Plan the allotment rota', kind: 'hermes', projectId: 'p1' },
+    { id: 't2', title: 'Ada', kind: 'dm' },
+  ].map((thread) => ({ ...thread, createdAt: '2026-01-02T09:00:00Z', updatedAt: '2026-01-02T09:00:00Z' }) as HermesChatThreadSummary);
+  return (
+    <div className="workbench wb-page" style={{ display: 'flex', height: '100vh' }}>
+      <AllChatsPane
+        threads={threads}
+        agents={[]}
+        channels={[]}
+        projects={[project]}
+        scopeOf={(thread) => thread.projectId}
+        sameChat={(a, b) => a === b}
+        onOpen={none}
+        onMove={none}
+      />
     </div>
   );
 }
@@ -728,6 +753,7 @@ const VIEWS: Record<string, React.ReactNode> = {
   menus: menus(),
   'icon-buttons': iconButtons(),
   tabs: React.createElement(tabs),
+  'all-chats': allChats(),
   project: projectRail(true),
   'project-empty': projectRail(false),
   'call-check': <CallCheckSheet check={callCheck} circle={circle} open onClose={none} />,

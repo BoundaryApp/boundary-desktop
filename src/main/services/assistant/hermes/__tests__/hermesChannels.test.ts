@@ -6,6 +6,8 @@ import type { ChannelRecord } from '../../../../../shared/types/hermesChannelTyp
 const getSessionAgentSlug = vi.fn();
 const setLastOpened = vi.fn();
 const setSessionTitle = vi.fn();
+const persistDebugLog = vi.hoisted(() => vi.fn());
+vi.mock('../../../../persistDebugLog', () => ({ persistDebugLog }));
 const storedSessionId = vi.fn((id: string) => id);
 
 vi.mock('../hermesAgentStore', () => ({
@@ -342,11 +344,14 @@ describe('renameHermesChannel (ADR 0010 §3)', () => {
   });
 
   it('still renames when Hermes cannot retitle its session', async () => {
-    setSessionTitle.mockRejectedValue(new Error('Session not found'));
-    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    setSessionTitle.mockRejectedValue(new Error('Title #pricing is taken'));
+    persistDebugLog.mockClear();
     const { renameHermesChannel } = await import('../hermesChannels');
     const result = await renameHermesChannel({ channelId: 'ch1', title: 'Pricing' });
     expect(result).toMatchObject({ success: true, channel: { slug: 'pricing' } });
+    expect(persistDebugLog.mock.calls).toEqual([
+      ['channels', 'room session retitle failed', { channelId: 'ch1', errorName: 'Error' }],
+    ]);
   });
 
   it('refuses an empty name or an unknown room', async () => {

@@ -3,7 +3,8 @@ import type {
   HermesProjectRecord,
   HermesProjectSourcesInspect,
 } from '../../../shared/types/hermesProjectTypes';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { pathBasename } from '../../../shared/utils/format';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { grantFor } from './codingFolderView';
 import {
   createAndList,
@@ -146,7 +147,7 @@ export function useProjectSources(
     (hostPath: string, mode: CodingChangeMode) => {
       if (!project) return;
       const projectId = project.id;
-      const name = hostPath.split('/').filter(Boolean).pop() ?? hostPath;
+      const name = pathBasename(hostPath);
       setAddSourceOpen(false);
       void applyGrant([hostPath], mode, grantAndList({ projectId, hostPath, origin: 'add' })).then(
         (result) => {

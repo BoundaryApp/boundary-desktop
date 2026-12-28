@@ -1,11 +1,14 @@
 import { errorName } from '../../shared/utils/errorText';
+import { reportProcessesGone, type CaptureMessage, type ProcessGoneEvents } from './processGone';
 import type { CrashReportsSetting } from './setting';
 import { scrubEvent, type ScrubbableEvent } from './scrub';
 
 /**
  * SDK defaults that would send more than errors: native minidumps (process memory), local
  * variable values, breadcrumbs from console, Electron events and network requests, screenshots,
- * event-loop-block reports and release-health session pings.
+ * event-loop-block reports and release-health session pings. ChildProcess is dropped because
+ * reportProcessesGone replaces it: its messages quote the process and reason, which the scrubber
+ * hides, and it leaves crashes to the minidumps.
  */
 export const DROPPED_INTEGRATIONS: readonly string[] = [
   'SentryMinidump',
@@ -17,6 +20,7 @@ export const DROPPED_INTEGRATIONS: readonly string[] = [
   'Screenshots',
   'RendererEventLoopBlock',
   'MainProcessSession',
+  'ChildProcess',
 ];
 
 let active = false;
@@ -39,7 +43,9 @@ export interface StartCrashReportsDeps {
   environment: string;
   home: string;
   /** Requires `@sentry/electron/main` synchronously outside tests. */
-  load: () => { init(options: object): void };
+  load: () => { init(options: object): void; captureMessage: CaptureMessage };
+  /** Electron's `app`, for processes that die. */
+  app: ProcessGoneEvents;
   log: (message: string, detail?: unknown) => void;
 }
 
@@ -70,6 +76,7 @@ export function startCrashReports(deps: StartCrashReportsDeps): boolean {
         defaults.filter((integration) => !DROPPED_INTEGRATIONS.includes(integration.name)),
     });
     active = true;
+    reportProcessesGone(deps.app, (message, context) => sentry.captureMessage(message, context));
     return true;
   } catch (error) {
     deps.log('crash reports did not start', errorName(error));

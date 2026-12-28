@@ -13,9 +13,9 @@ import {
   ComposerPrimitive,
 } from '@assistant-ui/react';
 import { useAui, useAuiState } from '@assistant-ui/store';
-import { Button } from '../../components/ui/button';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui/menu';
-import { isElement, useCopyText, useOwnerDocument } from '../../components/ui/ownerDocument';
+import { Button } from '@boundaryapp/ui/button';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@boundaryapp/ui/menu';
+import { isElement, useCopyText, useOwnerDocument } from '@boundaryapp/ui/ownerDocument';
 import type { HermesChatMessage } from '../../../shared/types/hermesChat';
 import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { projectPathsOf } from './projectPaths';
@@ -35,6 +35,7 @@ import { messageCustom } from './messageCustom';
 import { useServerPath } from './HermesChatRuntimeProvider';
 import { CONTINUE_RUN_CONFIG } from './hermesChatModelAdapter';
 import { isReplyInterrupted } from './runInterrupts';
+import { BRANCH_CHAT, CONTINUE_REPLY, EDIT_MESSAGE, FILES_WRITTEN, RETRY_REPLY, replyVoiceLine } from './chatLabels';
 import { useStackCapability } from '../stackCapabilities';
 import { isMacPlatform } from '../useAppShortcuts';
 
@@ -187,8 +188,8 @@ const BranchAction: React.FC = () => {
       type="button"
       variant="quiet"
       size="icon-xs"
-      aria-label="Branch to new chat"
-      title="Branch to new chat"
+      aria-label={BRANCH_CHAT}
+      title={BRANCH_CHAT}
       onClick={() => onBranch(branchRequestAt(aui.thread.getState().messages, index))}
     >
       <BranchIcon />
@@ -545,7 +546,7 @@ const WroteList: React.FC<{
   const [expanded, setExpanded] = useState(false);
   const shown = expanded ? rows : rows.slice(0, FILES_SHOWN);
   return (
-    <div className="wb-files" aria-label="Files written">
+    <div className="wb-files" aria-label={FILES_WRITTEN}>
       <span className="wb-files-label">Wrote</span>
       <ul>
         {shown.map((row) => (
@@ -822,7 +823,7 @@ export const UserMessageActions: React.FC = () => {
       <CopyAction />
       {canRewind ? (
         <ActionBarPrimitive.Edit asChild>
-          <Button type="button" variant="quiet" size="icon-xs" aria-label="Edit" title="Edit">
+          <Button type="button" variant="quiet" size="icon-xs" aria-label={EDIT_MESSAGE} title={EDIT_MESSAGE}>
             <EditIcon />
           </Button>
         </ActionBarPrimitive.Edit>
@@ -947,7 +948,7 @@ export const ReplyEnding: React.FC = () => {
           onClick={() => aui.thread.startRun({ parentId: id, runConfig: CONTINUE_RUN_CONFIG })}
         >
           <ContinueIcon />
-          Continue
+          {CONTINUE_REPLY}
         </button>
       ) : null}
     </p>
@@ -974,7 +975,7 @@ export const AssistantMessageActions: React.FC = () => {
       <CheckAction />
       {canRewind ? (
         <ActionBarPrimitive.Reload asChild>
-          <Button type="button" variant="quiet" size="icon-xs" aria-label="Retry" title="Retry">
+          <Button type="button" variant="quiet" size="icon-xs" aria-label={RETRY_REPLY} title={RETRY_REPLY}>
             <RetryIcon />
           </Button>
         </ActionBarPrimitive.Reload>
@@ -990,7 +991,7 @@ export const AssistantMessageActions: React.FC = () => {
         </span>
       ) : null}
       <span className="wb-acts-end">
-        {voiceName ? <span className="wb-reply-voice">In {voiceName} voice</span> : null}
+        {voiceName ? <span className="wb-reply-voice">{replyVoiceLine(voiceName)}</span> : null}
         <MessageTime />
       </span>
     </ActionBarPrimitive.Root>
