@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { renderer, root, sources } from './jsxScan';
@@ -30,7 +30,9 @@ describe('hand-written form errors', () => {
   });
 
   it('match their allowances: use <FormError> for a new one, and lower the count when one goes', () => {
-    const counts = [...sources(renderer), ...sources(join(root, 'src', 'experiments'))]
+    // Some copies of this repository have no experiments.
+    const experiments = join(root, 'src', 'experiments');
+    const counts = [...sources(renderer), ...(existsSync(experiments) ? sources(experiments) : [])]
       .map((path) => [relative(root, path), countRaw(readFileSync(path, 'utf8'))] as const)
       .filter(([, count]) => count > 0);
     expect(Object.fromEntries(counts)).toEqual(ALLOWED);
