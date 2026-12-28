@@ -1,4 +1,5 @@
 import { persistDebugLog } from '../../../persistDebugLog';
+import { errorIdentity } from '../../../../shared/utils/errorText';
 import { isKnownTool } from '../../../../shared/boundaryZones';
 import type { HermesConversationKind } from '../../../../shared/types/hermesChat';
 import type { MessageCompletePayload } from './vendor/gateway-contract.generated';
@@ -98,16 +99,6 @@ function loggedTools(names: readonly string[]): Record<string, number> {
     counts[key] = (counts[key] ?? 0) + 1;
   }
   return counts;
-}
-
-/** Error name and code, never the message. */
-function errorIdentity(error: unknown): { errorName?: string; errorCode?: string | number } {
-  if (error == null || typeof error !== 'object') return {};
-  const err = error as { name?: unknown; code?: unknown };
-  return {
-    ...(typeof err.name === 'string' ? { errorName: err.name } : {}),
-    ...(typeof err.code === 'string' || typeof err.code === 'number' ? { errorCode: err.code } : {}),
-  };
 }
 
 export function startTurnLog(

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import type { HermesChatThreadSummary } from '../../../../shared/types/hermesChat';
 import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import type { InferenceProvidersStatus } from '../../../../shared/types/onboarding';
 import {
   effectiveInference,
+  inProject,
   moveEffects,
-  projectCounts,
   projectMarkText,
 } from '../projectMove';
 
@@ -37,15 +38,17 @@ const status: InferenceProvidersStatus = {
 };
 
 describe('projectMove (ADR 0024)', () => {
-  it('counts filed conversations per project, leaving DMs out', () => {
-    expect(
-      projectCounts([
-        { id: 'a', title: 'a', kind: 'hermes', projectId: 'boundary' },
-        { id: 'b', title: 'b', kind: 'channel', projectId: 'boundary' },
-        { id: 'c', title: 'c', kind: 'hermes', projectId: null },
-        { id: 'd', title: 'd', kind: 'dm', projectId: 'boundary' },
-      ])
-    ).toEqual({ boundary: 2, none: 1 });
+  it('files conversations under their project, leaving DMs out', () => {
+    const threads: HermesChatThreadSummary[] = [
+      { id: 'a', title: 'a', kind: 'hermes', projectId: 'boundary' },
+      { id: 'b', title: 'b', kind: 'channel', projectId: 'boundary' },
+      { id: 'c', title: 'c', kind: 'hermes', projectId: null },
+      { id: 'd', title: 'd', kind: 'dm', projectId: 'boundary' },
+      { id: 'e', title: 'e', kind: 'dm' },
+    ];
+    const filedIn = (projectId: string | null) => threads.filter((t) => inProject(t, projectId)).map((t) => t.id);
+    expect(filedIn('boundary')).toEqual(['a', 'b']);
+    expect(filedIn(null)).toEqual(['c']);
   });
 
   it('resolves chat override, then the project pin, then the app default', () => {

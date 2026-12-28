@@ -62,7 +62,6 @@ export {
 } from './directService';
 export { DIRECT_TOPICS } from './directMessages';
 export { registerCirclesHandlers } from './ipcHandlers';
-export { startCirclesNetworkSpike, stopCirclesNetworkSpike } from './networkSpike';
 export { getUsedServices, startUsedServices } from './usedServicesRuntime';
 export type { MemberKeys } from './sharedServices';
 export type { ServiceUpstream } from './serviceGateway';

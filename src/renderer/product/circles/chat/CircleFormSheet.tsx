@@ -1,6 +1,6 @@
 import React from 'react';
-import { Sheet } from '../../../components/ui/sheet';
-import { Button } from '../../../components/ui/button';
+import { Sheet } from '@boundaryapp/ui/sheet';
+import { Button } from '@boundaryapp/ui/button';
 
 /** A Circle sheet that is one form: Cancel and a submit button, with the call's error. */
 export const CircleFormSheet: React.FC<{

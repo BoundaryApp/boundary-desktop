@@ -7,13 +7,13 @@ import {
   type StackUpgradeNeed,
 } from '../../shared/types/assistantStack';
 import { APP_NAME } from '../../shared/buildIdentity';
-import { Callout } from '../components/ui/alert';
-import { Button } from '../components/ui/button';
-import { Checkbox } from '../components/ui/checkbox';
-import { ChoiceRow } from '../components/ui/choice-row';
-import { StepListRow } from '../components/ui/step-list';
-import { useCopyText } from '../components/ui/ownerDocument';
-import { useSheetAction } from '../components/ui/use-sheet-action';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { StepListRow } from '@boundaryapp/ui/step-list';
+import { useCopyText } from '@boundaryapp/ui/ownerDocument';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 
 /** `v0.3.17` as the page shows it. */
 export const shownVersion = (version: string) => version.replace(/^v/, '');

@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { MAX_NAME_LENGTH, type CirclesState } from '@boundary/circles/shared';
-import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
-import { Sheet } from '../../components/ui/sheet';
+import { Button } from '@boundaryapp/ui/button';
+import { Input } from '@boundaryapp/ui/input';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { CircleButton } from './CircleControls';
 import { useAction, useCirclesState } from './useCircles';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { SettingsRow, SettingsSection } from '../../components/settings/SettingsSection';
+import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
 
 /**
  * The user's side of Circles: the name members see, joining from setup, and the profile in
@@ -15,7 +15,7 @@ import { SettingsRow, SettingsSection } from '../../components/settings/Settings
 
 const api = () => window.electronAPI.circles;
 
-export function NameForm({ current, onSaved }: { current: string; onSaved?: () => void }) {
+export function NameForm({ current }: { current: string }) {
   const [name, setName] = useState(current);
   const action = useAction();
   return (
@@ -23,9 +23,7 @@ export function NameForm({ current, onSaved }: { current: string; onSaved?: () =
       className="flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        void action.run(() => api().setDisplayName({ name })).then((result) => {
-          if (result?.success) onSaved?.();
-        });
+        void action.run(() => api().setDisplayName({ name }));
       }}
     >
       <label htmlFor="circles-name" className="text-ui text-fg">
@@ -44,7 +42,7 @@ export function NameForm({ current, onSaved }: { current: string; onSaved?: () =
 }
 
 /** Joins and waits here, for setup. */
-export function JoinForm({ onJoin }: { onJoin?: (code: string) => void }) {
+export function JoinForm() {
   const [code, setCode] = useState('');
   const join = useAction();
   return (
@@ -53,10 +51,6 @@ export function JoinForm({ onJoin }: { onJoin?: (code: string) => void }) {
       className="flex flex-col gap-2.5 rounded-lg border border-line bg-surface-1 p-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (onJoin) {
-          onJoin(code);
-          return;
-        }
         void join.run(() => api().join({ code })).then((result) => {
           if (result?.success) setCode('');
         });

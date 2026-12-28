@@ -19,6 +19,8 @@ import { errorName } from '../../../shared/utils/errorText';
 const logFor = (id: BuiltinAddonId) => (message: string, data: Record<string, unknown>) =>
   persistDebugLog('addons', `${id} ${message}`, data);
 
+const NEO4J_STOP_TIMEOUT_MS = 120_000;
+
 /**
  * After LightRAG turns off: stop Neo4j. `addon.sh disable lightrag` stops a `uses` service only
  * when `compose config --services` no longer lists it, and the COMPOSE_PROFILES Boundary hands the
@@ -27,7 +29,7 @@ const logFor = (id: BuiltinAddonId) => (message: string, data: Record<string, un
  */
 async function stopNeo4j(log: ReturnType<typeof logFor>): Promise<void> {
   try {
-    await composeOnStack(['stop', 'neo4j'], { profiles: ['rag'], timeoutMs: 120_000 });
+    await composeOnStack(['stop', 'neo4j'], { profiles: ['rag'], timeoutMs: NEO4J_STOP_TIMEOUT_MS });
     log('neo4j stopped', {});
   } catch (error) {
     log('neo4j not stopped', { error: errorName(error) });

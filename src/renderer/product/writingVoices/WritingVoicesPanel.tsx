@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { SettingsSection } from '../../components/settings/SettingsSection';
+import { SettingsSection } from '@boundaryapp/ui/settings-section';
 import type { WritingVoiceView } from '../../../shared/types/writingVoices';
 import { NewWritingVoiceSheet } from './NewWritingVoiceSheet';
 import { WritingVoiceCard } from './WritingVoiceCard';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import './writingVoices.css';
 
 /** Settings → Writing voices (ADR 0056 §2). */

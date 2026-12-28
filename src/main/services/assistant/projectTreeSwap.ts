@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { writeFileAtomic } from '../../fsAtomic';
 import { requireStackCapability } from '../stackHost/capabilities';
 import { errorText } from '../../../shared/utils/errorText';
 
@@ -148,7 +149,8 @@ export async function swapProjectTreePreservingData(paths: ProjectSwapPaths): Pr
   await fs.promises.rm(previousRoot, { recursive: true, force: true });
   const undo: UndoStep[] = [];
   try {
-    await fs.promises.writeFile(journalPath, `${JSON.stringify(paths, null, 2)}\n`, 'utf8');
+    // In one step: recovery refuses to guess from a partial journal, which would fail every start.
+    await writeFileAtomic(journalPath, `${JSON.stringify(paths, null, 2)}\n`);
     if (exists(projectRoot)) {
       await fs.promises.rename(projectRoot, previousRoot);
       undo.push(() => fs.promises.rename(previousRoot, projectRoot));

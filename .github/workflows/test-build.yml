@@ -8,6 +8,14 @@ on:
     branches: [main]
   workflow_call:
 
+# A new push to a pull request cancels the run it supersedes. Every other run gets a group of its
+# own from its run id: a shared group would drop a pending run when a newer one queues, even with
+# cancel-in-progress off. A release workflow that calls this one passes its own event, name and
+# run id, so its gate is never cancelled.
+concurrency:
+  group: test-build-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test-build:
     runs-on: ${{ matrix.os }}
@@ -85,6 +93,10 @@ jobs:
         if: matrix.os != 'windows-latest'
         run: bun run check:unused
 
+      - name: Exports only tests use
+        if: matrix.os != 'windows-latest'
+        run: bun run check:test-only-exports
+
       - name: Repeated blocks
         if: matrix.os != 'windows-latest'
         run: bun run check:duplicates
@@ -99,6 +111,10 @@ jobs:
 
       - name: Import boundaries
         run: bun run check:imports
+
+      - name: Third-party notices
+        if: matrix.os != 'windows-latest'
+        run: bun run check:notices
 
       - name: Stack archive checksum
         if: matrix.os != 'windows-latest'

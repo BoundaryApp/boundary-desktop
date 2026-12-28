@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { loadGuide } from './content';
 import { ReleaseShot } from './ReleaseShot';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import './whatsNew.css';
 
 /**

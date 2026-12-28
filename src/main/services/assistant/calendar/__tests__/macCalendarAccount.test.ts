@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   compose: vi.fn(),
   writeHermesEntries: vi.fn(),
   requestMcp: vi.fn(),
+  reloadMcp: vi.fn(),
   helperRequest: vi.fn(),
   log: vi.fn(),
   helperState: 'running' as string,
@@ -90,7 +91,7 @@ vi.mock('../../../hostBridge/hostBridgeService', () => ({
 }));
 
 vi.mock('../../hermes/hermesGatewaySession', () => ({
-  getHermesGatewaySession: () => ({ requestMcp: h.requestMcp }),
+  getHermesGatewaySession: () => ({ requestMcp: h.requestMcp, reloadMcp: h.reloadMcp }),
 }));
 
 vi.mock('../macCalendarHelper', () => ({
@@ -170,12 +171,12 @@ beforeEach(() => {
     if (op === 'listCalendars') return structuredClone(h.calendars);
     throw new Error(`unexpected op ${op}`);
   });
-  h.requestMcp.mockReset().mockImplementation(async (method: string) => {
-    if (method === 'reload.mcp') h.events.push('reload');
-    return method === 'mcp.servers.status'
+  h.requestMcp.mockReset().mockImplementation(async (method: string) =>
+    method === 'mcp.servers.status'
       ? { servers: [{ name: 'calendar-mac', connected: true, status: 'connected', tools: 12 }] }
-      : {};
-  });
+      : { ok: true, removed: true }
+  );
+  h.reloadMcp.mockReset().mockImplementation(async () => void h.events.push('reload'));
 });
 
 afterEach(() => {
@@ -334,11 +335,13 @@ describe('access changes and removal', () => {
     h.compose.mockClear();
     h.writeHermesEntries.mockClear();
     h.requestMcp.mockClear();
+    h.reloadMcp.mockClear();
     const result = await setMacCalendars({ allowedCalendarIds: ['cal-bday'] });
     expect(result).toMatchObject({ success: true, account: { allowedCalendarIds: ['cal-bday'] } });
     expect(h.compose).not.toHaveBeenCalled();
     expect(h.writeHermesEntries).not.toHaveBeenCalled();
     expect(h.requestMcp).not.toHaveBeenCalled();
+    expect(h.reloadMcp).not.toHaveBeenCalled();
     expect(await setMacCalendars({ allowedCalendarIds: [] })).toEqual({ success: false, error: 'Choose at least one calendar.' });
     expect(storedMac()?.allowedCalendarIds).toEqual(['cal-bday']);
   });

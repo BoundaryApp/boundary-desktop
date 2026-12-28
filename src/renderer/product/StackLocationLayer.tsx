@@ -1,6 +1,6 @@
 import React from 'react';
-import { Button } from '../components/ui/button';
-import { Sheet } from '../components/ui/sheet';
+import { Button } from '@boundaryapp/ui/button';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { StackLocationSection } from './StackLocationSection';
 import './stackLocation.css';
 
@@ -11,7 +11,7 @@ import './stackLocation.css';
  * The caller marks the app behind it inert while it's open.
  */
 export const StackLocationLayer: React.FC<{ choice?: 'local' | 'ssh'; onClose: () => void }> = ({ choice, onClose }) => (
-  <div className="workbench wb-stack-location-layer">
+  <div className="workbench wb-page wb-stack-location-layer">
     <Sheet
       open
       onClose={onClose}

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCrashReportsSetting, type CrashReportsSetting } from '../../crashReports/setting';
 import { DROPPED_INTEGRATIONS, crashReportsActive, resetCrashReportsForTests, startCrashReports } from '../../crashReports/start';
@@ -21,10 +22,14 @@ function setting(on: boolean): CrashReportsSetting {
 
 function deps(overrides: Partial<Parameters<typeof startCrashReports>[0]> = {}) {
   const init = vi.fn<(options: InitOptions) => void>();
-  const load = vi.fn(() => ({ init: init as unknown as (options: object) => void }));
+  const captureMessage = vi.fn();
+  const app = new EventEmitter();
+  const load = vi.fn(() => ({ init: init as unknown as (options: object) => void, captureMessage }));
   const log = vi.fn();
   return {
     init,
+    captureMessage,
+    app,
     load,
     log,
     args: {
@@ -33,6 +38,7 @@ function deps(overrides: Partial<Parameters<typeof startCrashReports>[0]> = {}) 
       release: '0.0.2',
       environment: 'boundary-preview',
       home: '/Users/sam',
+      app,
       load,
       log,
       ...overrides,
@@ -83,7 +89,7 @@ describe('startCrashReports', () => {
     const d = deps();
     startCrashReports(d.args);
     const options = d.init.mock.calls[0][0];
-    const defaults = ['SentryMinidump', 'LocalVariablesAsync', 'Console', 'MainProcessSession', 'LinkedErrors'].map((name) => ({ name }));
+    const defaults = ['SentryMinidump', 'LocalVariablesAsync', 'Console', 'MainProcessSession', 'ChildProcess', 'LinkedErrors'].map((name) => ({ name }));
     expect(options.integrations(defaults).map((i) => i.name)).toEqual(['LinkedErrors']);
     expect(DROPPED_INTEGRATIONS).toContain('SentryMinidump');
     expect(DROPPED_INTEGRATIONS).toContain('LocalVariablesAsync');
@@ -122,5 +128,18 @@ describe('startCrashReports', () => {
     const d = deps();
     expect(startCrashReports(d.args)).toBe(true);
     expect(crashReportsActive()).toBe(true);
+  });
+
+  it('reports a crashed process once started', () => {
+    const d = deps();
+    startCrashReports(d.args);
+    d.app.emit('render-process-gone', {}, {}, { reason: 'crashed' });
+    expect(d.captureMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('listens for no crashes while the switch is off', () => {
+    const d = deps({ setting: setting(false) });
+    startCrashReports(d.args);
+    expect(d.app.eventNames()).toEqual([]);
   });
 });

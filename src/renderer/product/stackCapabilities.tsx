@@ -4,7 +4,7 @@ import {
   type StackCapability,
   type StackHostCapabilities,
 } from '../../shared/stackCapabilities';
-import { Callout } from '../components/ui/alert';
+import { Callout } from '@boundaryapp/ui/alert';
 import { createIpcStore, followMain, useIpcStore } from '../lib/ipcStore';
 
 /**

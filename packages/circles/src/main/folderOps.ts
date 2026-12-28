@@ -10,7 +10,7 @@
  * Kept free of native modules so it can be tested on its own; the signature check is passed in.
  */
 
-import { type ApplyHost, type ApplyNode, type ApplyView, applyEach } from './autobaseApply';
+import { type ApplyHost, type ApplyNode, type ApplyView, type ProofVerifier, applyEach, verifyProof } from './autobaseApply';
 import { conflictPath, HEX_KEY_PATTERN, HEX_SIGNATURE_PATTERN, isName } from '../shared';
 
 /** The highest folder format this build can apply. New folders start at it. */
@@ -109,9 +109,7 @@ export type FolderView = ApplyView;
 export type FolderHost = ApplyHost;
 export type FolderNode = ApplyNode;
 
-export interface FolderApplyDeps {
-  /** ed25519 verify over raw bytes. */
-  verify(message: Buffer, signature: Buffer, publicKey: Buffer): boolean;
+export interface FolderApplyDeps extends ProofVerifier {
   /** The highest format to apply; `FOLDER_FORMAT` unless a test stands in for another build. */
   supportedFormat?: number;
   /** Called with each skipped operation and why, for the debug log. Never log the operation's paths. */
@@ -146,17 +144,9 @@ export function isFolderIntro(value: unknown): value is FolderDeviceIntro {
 }
 
 /** A well-formed intro whose identity really signed this device, writer and blob core. */
-function folderIntroIsValid(value: unknown, deps: Pick<FolderApplyDeps, 'verify'>): value is FolderDeviceIntro {
+function folderIntroIsValid(value: unknown, deps: ProofVerifier): value is FolderDeviceIntro {
   if (!isFolderIntro(value)) return false;
-  try {
-    return deps.verify(
-      folderDeviceProof(value.device, value.writer, value.blobs),
-      Buffer.from(value.signature, 'hex'),
-      Buffer.from(value.identity, 'hex')
-    );
-  } catch {
-    return false;
-  }
+  return verifyProof(folderDeviceProof(value.device, value.writer, value.blobs), value.signature, value.identity, deps);
 }
 
 const isFormat = (format: unknown): format is number => Number.isInteger(format) && (format as number) >= 1;

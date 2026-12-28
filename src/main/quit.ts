@@ -1,5 +1,4 @@
 import { app, BrowserWindow, dialog } from 'electron';
-import { createFileLogger } from '../shared/utils/logger';
 import { confirmQuit, isCallLive, quitDialogOn } from './callQuit';
 import { persistDebugLog, serializeError } from './persistDebugLog';
 import { experimentQuitWarnings, stopExperiments } from './experiments';
@@ -11,13 +10,11 @@ import { suspendRunHosts } from './services/runs/runHosts';
 import { stopMacCalendarHelper } from './services/assistant/calendar/macCalendarHelper';
 import { withdrawHeldTurnsForQuit } from './services/assistant/hermes/workloadScheduler';
 import { announceAssistantStackStopping, stopAssistantStack, stopStackLink } from './services/assistant/AssistantStackService';
-import { stopCirclesNetworkSpike, stopCircles, getUsedServices } from '@boundary/circles/main';
+import { stopCircles, getUsedServices } from '@boundary/circles/main';
 import { stopInferenceRouter } from './services/inference/inferenceRouterService';
 import { quitAndInstallUpdate } from './services/updates/ipcHandlers';
 import { getMainWindow } from './services/windows';
 import { isQuitting, quitWarnings, setQuitting, setQuitWarnings } from './quitState';
-
-const log = createFileLogger(import.meta.url);
 
 /** How long Squirrel gets to take over before Boundary exits; the update then installs on exit. */
 const UPDATE_INSTALL_DEADLINE_MS = 30_000;
@@ -68,7 +65,6 @@ export function runQuitTeardown(): Promise<Record<string, number>> {
     await timed('calendarHelper', stopMacCalendarHelper);
     // Experiments may use Circles, so they stop before it.
     await timed('experiments', stopExperiments);
-    await timed('circlesNetwork', stopCirclesNetworkSpike);
     // Before the link and the stack stop, which end any run's step midway: the run then resumes on
     // the next launch instead of recording that failure.
     await timed('runHosts', () => suspendRunHosts((error) => logFailed('runHosts', error)));
@@ -147,7 +143,7 @@ export function registerShutdownHooks(): void {
         try {
           dockerService.destroy();
         } catch (e) {
-          console.warn('dockerService.destroy after uncaughtException:', e);
+          persistDebugLog('startup', 'docker client close failed', { after: 'uncaughtException', ...serializeError(e) });
         }
       } else {
         persistDebugLog('startup', 'teardown after uncaughtException done', { stepMs: result });
@@ -173,7 +169,7 @@ export function registerShutdownHooks(): void {
       try {
         dockerService.destroy();
       } catch (e) {
-        console.warn(`dockerService.destroy after ${signal}:`, e);
+        persistDebugLog('startup', 'docker client close failed', { after: signal, ...serializeError(e) });
       }
       process.exit(signal === 'SIGINT' ? 130 : 143);
     };
@@ -197,7 +193,7 @@ export function stopStackThen(finish: () => void): void {
   try {
     announceAssistantStackStopping();
   } catch (error) {
-    log('Error announcing assistant stack stop:', error);
+    persistDebugLog('startup', 'stack stop announcement failed', serializeError(error));
   }
   getMainWindow()?.show();
 

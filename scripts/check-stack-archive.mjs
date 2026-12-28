@@ -2,37 +2,29 @@
  * Downloads the pinned agent stack zip and the pinned release tarball, and compares each with
  * its pinned checksum (SOVEREIGN_AGENT_STACK_ARCHIVE_SHA256, SOVEREIGN_AGENT_STACK_RELEASE_SHA256).
  * A hash left behind by a pin change passes every offline check, then refuses the download on
- * every install and upgrade.
+ * every install and upgrade. The URLs come from the helpers the app downloads with. Run it with bun,
+ * since node can't load the constants file's extensionless imports.
  *
  * A match is recorded in the git folder, which every worktree shares, and reused for a week
  * (verified-download.mjs). CI and `--fresh` always download.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import {
+  SOVEREIGN_AGENT_STACK_ARCHIVE_SHA256,
+  SOVEREIGN_AGENT_STACK_REF,
+  SOVEREIGN_AGENT_STACK_RELEASE_SHA256,
+  SOVEREIGN_AGENT_STACK_VERSION,
+  sovereignAgentStackArchiveUrl,
+  sovereignAgentStackReleaseUrl,
+} from '../src/shared/assistantStackConstants.ts';
 import { verifyDownload } from './verified-download.mjs';
-
-const constantsPath = join(
-  dirname(fileURLToPath(import.meta.url)),
-  '../src/shared/assistantStackConstants.ts'
-);
-const constants = readFileSync(constantsPath, 'utf8');
-
-function constant(name) {
-  const match = constants.match(new RegExp(`${name}\\s*=\\s*'([^']+)'`));
-  if (!match) {
-    console.error(`check-stack-archive: ${name} not found in ${constantsPath}`);
-    process.exit(1);
-  }
-  return match[1];
-}
 
 function cacheFolder() {
   if (process.env.CI || process.argv.includes('--fresh')) return null;
   try {
     const gitDir = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
-      cwd: dirname(constantsPath),
+      cwd: import.meta.dirname,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     });
@@ -58,14 +50,8 @@ async function check(url, expected) {
   return result.source === 'download' ? 'downloaded' : `matched ${day(result.matchedAt)}`;
 }
 
-const ref = constant('SOVEREIGN_AGENT_STACK_REF');
-const version = constant('SOVEREIGN_AGENT_STACK_VERSION');
-const repo = 'https://github.com/kaxline/sovereign-agent-stack';
-const archive = await check(`${repo}/archive/${ref}.zip`, constant('SOVEREIGN_AGENT_STACK_ARCHIVE_SHA256'));
-const release = await check(
-  `${repo}/releases/download/${version}/sovereign-agent-stack-${version}.tar.gz`,
-  constant('SOVEREIGN_AGENT_STACK_RELEASE_SHA256')
-);
+const archive = await check(sovereignAgentStackArchiveUrl(), SOVEREIGN_AGENT_STACK_ARCHIVE_SHA256);
+const release = await check(sovereignAgentStackReleaseUrl(), SOVEREIGN_AGENT_STACK_RELEASE_SHA256);
 console.log(
-  `Stack archive (${ref.slice(0, 7)}, ${archive}) and release tarball (${version}, ${release}) match their pinned checksums.`
+  `Stack archive (${SOVEREIGN_AGENT_STACK_REF.slice(0, 7)}, ${archive}) and release tarball (${SOVEREIGN_AGENT_STACK_VERSION}, ${release}) match their pinned checksums.`
 );

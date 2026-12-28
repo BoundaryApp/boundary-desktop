@@ -4,6 +4,7 @@ import { relativeInside } from '../hostPaths';
 import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
 import {
+  ADDON_SCRIPT_TIMEOUT_MS,
   enableAddon,
   findListEntry,
   flagOn,
@@ -26,9 +27,6 @@ import { THIS_HOST } from '../../thisHost';
 // vikunja` registers the database schema (hook `prepare`), starts `vikunja` and `vikunja-proxy`,
 // creates the account and mints the agents' tokens (hook `init`). Boundary holds no password or
 // token; it opens the signed-in web app at the URL `addon.sh list --json` reports.
-
-/** `enable` pulls two images and runs `init` on its first run. */
-const LIST_TIMEOUT_MS = 60_000;
 
 /** The stack tree offers Todo lists: `addon.sh`, and a manifest with the `prepare` hook (0.3.15). */
 export async function vikunjaAvailable(files: StackFiles): Promise<boolean> {
@@ -247,7 +245,7 @@ export function createVikunjaService(deps: VikunjaServiceDeps): VikunjaService {
     enable: (options = {}) => enableAddon(deps, 'vikunja', { onLine: options.onLine }),
     refresh: async () => ({ enabled: await readVikunjaEnabled(stackFilesAt(deps.paths().root)) }),
     webUrl: async () => {
-      const outcome = await deps.plain(['list', '--json'], { timeoutMs: LIST_TIMEOUT_MS });
+      const outcome = await deps.plain(['list', '--json'], { timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.list });
       if (outcome.code !== 0) {
         deps.log('list failed', { code: outcome.code });
         return { error: `Couldn’t read the add-on list (addon.sh exited with code ${outcome.code}).` };

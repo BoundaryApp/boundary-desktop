@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import type { AddonListing, TwentyAccess } from '../../../shared/types/addons';
 import { hereFacts, SETUP_WAYS, TWENTY_INSTALL_ACCESS_HELP } from './addonCopy';
 import { AccessRadios, Facts, SETUP_WAY_TITLE, SetupPath } from './addonFormParts';

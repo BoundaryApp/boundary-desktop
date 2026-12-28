@@ -21,14 +21,20 @@ The stored chain already has the shape the user thinks in. An `InferenceChainEnt
 
    The exclusion isn't a field on the stack entry. A field there would change how every level saves its stack, would let one model appear twice with different provider lists (which **Also available**'s one-route-per-model rule and the Models tab's **In stack** assume can't happen), and would hide the exclusion from Connections, where providers are managed. Not offering it at all leaves removing a provider in Connections, which drops it for every model. The cost of Pool settings is that the exclusion is the same in every stack and project, so the switch says so. A project-level override could come later, as a private project already has its own floor.
 
-## Not decided here
+4. **The confidential catalog says which ids name one model.** A canonical model can list `aliases`: the exact ids that OpenRouter, a catalog slot, a local runtime or a Circle member uses for the same weights. Inference puts a route in a model's row when its id is the canonical id or a listed alias. The match is case-sensitive and nothing is guessed, so an unlisted id is its own model.
 
-- **One model across routes.** Showing a model once with several routes needs to know that OpenRouter's, a local runtime's or a member's id names the same model as a canonical id. The confidential catalog maps canonical ids to confidential providers only. One option is optional aliases on the catalog's canonical models, read by the Models tab; until something is chosen, an unmapped id is its own model.
+   - A dated version is an alias only when its weights are the ones the confidential offers serve. A fine-tune, a name that moves (`latest`) and a variant of a listed id (`:free`, `:batch`) are never aliases. An id that names the base model can be one even when it serves a quantized build, since the catalog already treats precision as a property of an offer.
+   - Aliases only group routes. Each route keeps its own id in the stored chain and in requests, and rankings, exclusions and private-project rules read the canonical id.
+   - A published catalog can add, correct or remove aliases, because models come from the published catalog (0047 §4). An alias can't add a destination: routes come from the accounts, members and providers the user has.
+
+   Matching on the Hugging Face repository each provider reports would need no list, but some reports name the wrong repository, and local runtimes and members report none. Normalizing names would join different weights: `deepseek-v4.1-flash` and `deepseek-v4.1-flash-1017` are separate releases.
 
 ## Consequences
 
-- The change is in the renderer. The stored chain, the router and the stack contract are unchanged by decisions 1 and 2.
+- The change is in the renderer. The stored chain, the router and the stack contract are unchanged by decisions 1, 2 and 4.
 - Decision 3 adds `excludedProviders` to the stored pool settings, read by main's ranking (0047 §7). A settings file without it reads as no exclusions. The stored chain stays unchanged.
 - Links that land on Inference (`openInference`) choose a tab and a panel instead of scrolling.
 - The project inspector's stack, a chat's own stack and the composer chip move to the same row and pill, so a model looks the same at every level.
 - "Pool" stops appearing in the stack's labels. It stays in the help page and in code.
+- Builds that don't know `aliases` ignore the field, and the catalog's signature still verifies, so its format stays 1.
+- Aliases reach Inference with the catalog's models, so they apply only while Confidential providers is on.

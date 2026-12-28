@@ -26,19 +26,6 @@ export function inProject(
   return isFiled(thread) && (thread.projectId ?? null) === projectId;
 }
 
-/** Filed conversations per project id, with `none` for No project (the rail menu's counts). */
-export function projectCounts(
-  threads: readonly HermesChatThreadSummary[]
-): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const thread of threads) {
-    if (!isFiled(thread)) continue;
-    const key = thread.projectId ?? 'none';
-    counts[key] = (counts[key] ?? 0) + 1;
-  }
-  return counts;
-}
-
 export interface EffectiveInference {
   slot: InferenceChainSlot;
   modelId: string;

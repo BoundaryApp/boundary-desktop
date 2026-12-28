@@ -1,6 +1,6 @@
 import React from 'react';
-import { Button } from '../../components/ui/button';
-import { FILE_MANAGER } from '../thisHost';
+import { Button } from '@boundaryapp/ui/button';
+import { ADD_TO_CHAT, SHOW_IN_FILE_MANAGER, addFileToChat, openFileNamed, previewFile, showFileInManager } from './chatLabels';
 
 const dayFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const yearFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
@@ -75,7 +75,7 @@ export interface ProjectFileRowProps {
 export function ProjectFileRow({ name, where, meta, onPreview, onAddToChat, onOpen, onReveal }: ProjectFileRowProps) {
   return (
     <>
-      <button type="button" className="wb-browse-row-main" title={`Preview ${name}`} onClick={onPreview}>
+      <button type="button" className="wb-browse-row-main" title={previewFile(name)} onClick={onPreview}>
         <FileIcon />
         <span className="wb-browse-row-name">
           {name}
@@ -89,8 +89,8 @@ export function ProjectFileRow({ name, where, meta, onPreview, onAddToChat, onOp
             type="button"
             variant="quiet"
             size="icon-xs"
-            aria-label={`Add ${name} to chat`}
-            title="Add to chat"
+            aria-label={addFileToChat(name)}
+            title={ADD_TO_CHAT}
             onClick={onAddToChat}
           >
             <AddIcon />
@@ -100,7 +100,7 @@ export function ProjectFileRow({ name, where, meta, onPreview, onAddToChat, onOp
           type="button"
           variant="quiet"
           size="icon-xs"
-          aria-label={`Open ${name}`}
+          aria-label={openFileNamed(name)}
           title="Open in its app"
           onClick={onOpen}
         >
@@ -110,8 +110,8 @@ export function ProjectFileRow({ name, where, meta, onPreview, onAddToChat, onOp
           type="button"
           variant="quiet"
           size="icon-xs"
-          aria-label={`Show ${name} in ${FILE_MANAGER}`}
-          title={`Show in ${FILE_MANAGER}`}
+          aria-label={showFileInManager(name)}
+          title={SHOW_IN_FILE_MANAGER}
           onClick={onReveal}
         >
           <RevealIcon />

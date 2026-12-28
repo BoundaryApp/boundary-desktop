@@ -1,0 +1,40 @@
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+.wb-field {
+  display: block;
+  margin-bottom: 14px;
+}
+
+/* Field (packages/ui/src/field) uses .wb-field-label; older fields put a caption span directly
+   inside the label. Only that direct span is a caption: a span deeper in the field, such as a
+   red error in the hint or a name inside the caption, keeps its own style. */
+.wb-field > span,
+.wb-field-label {
+  display: block;
+  font-size: var(--size-2xs);
+  font-weight: var(--weight-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  margin-bottom: var(--space-1-5);
+}
+
+/* Fields side by side, sharing the row. */
+.wb-fields-inline {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.wb-fields-inline > .wb-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.wb-field-hint {
+  margin: var(--space-1-5) 0 0;
+  font-size: var(--size-xs);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+}

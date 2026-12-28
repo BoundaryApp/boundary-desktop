@@ -22,7 +22,7 @@ import {
 import { formatElapsed, useNowSeconds } from '../../lib/time';
 import { WorkingDot } from './WorkingDot';
 import { NeedsYouCard, RunMenu, TaskComposer, useTaskAction } from './TaskControls';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { InspectorToggle } from './InspectorToggle';
 
 /** Where the task was filed, when that conversation is one Boundary knows. */

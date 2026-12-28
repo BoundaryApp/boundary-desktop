@@ -7,7 +7,7 @@ vi.mock('../../../../main/services/stackHost/stackHostLocation', () => ({
   readStackHostLocation: () => ({ location: { kind: 'local' } }),
   remoteStackFolderRefusal: (): string | null => null,
 }));
-import { describeStartupError } from '../../../../shared/startupErrors';
+import { UNFINISHED_UPDATE_NOTE, describeStartupError } from '../../../../shared/startupErrors';
 import { python3SetupError } from '../../../../main/services/assistant/runSovereignSetup';
 
 describe('describeStartupError', () => {
@@ -66,6 +66,22 @@ describe('describeStartupError', () => {
     const other = describeStartupError(raw, 'this computer');
     expect(other[part]).toContain(elsewhere);
     expect(`${other.title} ${other.body}`).not.toMatch(/\bMac\b/);
+  });
+
+  it('says an offline start needs the internet once', () => {
+    const { body } = describeStartupError('dial tcp: lookup registry-1.docker.io: no such host');
+    expect(body).toMatch(/after an update/);
+    expect(body).toMatch(/later starts work offline/);
+  });
+
+  it.each([
+    ['Hermes API did not become healthy at http://127.0.0.1:8642/health within 300000ms', 'unfinished-update'],
+    ['Compose exited with code 1: dependency failed to start: container boundary-opencode is unhealthy', 'unfinished-update'],
+    ['Compose timed out after 10 minutes.\n\n--- opencode logs, last lines ---\nport is already allocated', 'unfinished-update'],
+    ['Compose exited with code 1: port is already allocated', 'port'],
+    ['dial tcp: lookup registry-1.docker.io: no such host', 'network'],
+  ])('reads %s on images from before the update as %s', (raw, kind) => {
+    expect(describeStartupError(`${UNFINISHED_UPDATE_NOTE}\n\n${raw}`).kind).toBe(kind);
   });
 
   it('handles a missing message', () => {

@@ -145,6 +145,20 @@ export function blockedMethodReason(
   return notFlatReason(method, params);
 }
 
+const DOWNLOAD_METHODS = new Set(['Browser.setDownloadBehavior', 'Page.setDownloadBehavior']);
+
+/**
+ * The params to forward for `method`. A client that names a download folder could have a page's
+ * download written anywhere Chrome can write, over a file already there. So the folder is dropped
+ * and anything but `deny` becomes `default`: Chrome's own download folder, which never overwrites.
+ * Rewritten, not refused, because Playwright fails to connect when this call fails.
+ */
+export function forwardedParams(method: string, params: Record<string, unknown>): Record<string, unknown> {
+  if (!DOWNLOAD_METHODS.has(method)) return params;
+  const { downloadPath: _dropped, behavior, ...rest } = params;
+  return { ...rest, behavior: behavior === 'deny' ? 'deny' : 'default' };
+}
+
 export interface SitePolicy {
   /** Domains (and their subdomains) the agent may not open. */
   blocked: string[];

@@ -6,15 +6,15 @@ import type {
   HermesProjectSourcesInspect,
 } from '../../../shared/types/hermesProjectTypes';
 import { formatShortcut } from '../../../shared/appCommands';
-import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
-import { MenuContent, MenuItem, MenuTrigger } from '../../components/ui/menu';
-import { Segmented } from '../../components/ui/segmented';
+import { Button } from '@boundaryapp/ui/button';
+import { Input } from '@boundaryapp/ui/input';
+import { MenuContent, MenuItem, MenuTrigger } from '@boundaryapp/ui/menu';
+import { Segmented } from '@boundaryapp/ui/segmented';
 import { TrashNotice } from '../TrashNotice';
 import { useBuiltinAgentName, useStoredAgents } from '../useBuiltinAgentName';
 import { isMacPlatform } from '../useAppShortcuts';
 import { StackCapabilityNote, useStackCapability } from '../stackCapabilities';
-import { RailChatRow } from './RailChatRow';
+import { RailChatList } from './RailChatList';
 import { CodingStatusCallouts } from './CodingStatusCallouts';
 import { FolderBrowser } from './FolderBrowser';
 import type { PreviewTarget } from './FilePreview';
@@ -26,9 +26,8 @@ import { folderKey, folderRowView } from './codingFolderView';
 import { queueCodingChange, useCodingFolders } from './codingFoldersStore';
 import { sharedFolderAt, useSharedFoldersOnMac } from './sharedFolderProject';
 import { chooseFilesView, noteOpenedFile, useFilesViewChoice, useOpenedFiles, type FilesView } from './openedFiles';
-import { findRunningTurn, useRunningTurns } from './runningTurns';
 import { ChevronIcon, FolderIcon, MoreIcon, PlusIcon } from './panelIcons';
-import { RAIL_HERMES_LIMIT } from './ChatRail';
+import { FILES_VIEW_LABELS, showFilesIn } from './chatLabels';
 import './projectPanel.css';
 import { FILE_MANAGER, TRASH } from '../thisHost';
 
@@ -81,8 +80,8 @@ export interface ProjectPanelProps {
 const NO_FILES: string[] = [];
 
 const VIEW_OPTIONS = [
-  { value: 'recent' as const, label: 'Recent' },
-  { value: 'all' as const, label: 'All files' },
+  { value: 'recent' as const, label: FILES_VIEW_LABELS.recent },
+  { value: 'all' as const, label: FILES_VIEW_LABELS.all },
 ];
 
 function SectionLabel({ children, end }: { children: React.ReactNode; end?: React.ReactNode }) {
@@ -97,8 +96,6 @@ function SectionLabel({ children, end }: { children: React.ReactNode; end?: Reac
 function ChatsSection({ project, chats }: { project: HermesProjectRecord; chats: ProjectPanelChats }) {
   const agents = useStoredAgents();
   const newChatKeys = formatShortcut('new-chat', isMacPlatform());
-  const runningTurns = useRunningTurns();
-  const shown = chats.chats.slice(0, RAIL_HERMES_LIMIT);
   return (
     <section className="wb-pp-sect" aria-label="Chats">
       <SectionLabel
@@ -123,7 +120,7 @@ function ChatsSection({ project, chats }: { project: HermesProjectRecord; chats:
       >
         Chats
       </SectionLabel>
-      {shown.length === 0 && !chats.loading ? (
+      {chats.chats.length === 0 && !chats.loading ? (
         <p className="wb-rail-empty">
           No chats in {project.name} yet.{' '}
           <button type="button" onClick={chats.onNewChat}>
@@ -131,26 +128,15 @@ function ChatsSection({ project, chats }: { project: HermesProjectRecord; chats:
           </button>
         </p>
       ) : null}
-      {shown.map((thread) => (
-        <RailChatRow
-          key={thread.id}
-          thread={thread}
-          agents={agents}
-          on={chats.sameChat(thread.id, chats.activeThreadId)}
-          turn={findRunningTurn(runningTurns, thread.id, chats.sameChat)}
-          onOpen={chats.onOpenThread}
-        />
-      ))}
-      {chats.chats.length > 0 ? (
-        <button
-          type="button"
-          className="wb-link-row is-tight"
-          title={`All chats in ${project.name}`}
-          onClick={chats.onOpenAllChats}
-        >
-          All chats in {project.name}…
-        </button>
-      ) : null}
+      <RailChatList
+        chats={chats.chats}
+        agents={agents}
+        openChatId={chats.activeThreadId}
+        sameChat={chats.sameChat}
+        scopeName={project.name}
+        onOpenThread={chats.onOpenThread}
+        onOpenAllChats={chats.onOpenAllChats}
+      />
     </section>
   );
 }
@@ -383,7 +369,7 @@ export const ProjectPanel: React.FC<ProjectPanelProps> = ({
                       <button
                         type="button"
                         className="wb-pp-file"
-                        title={`Show files in ${row.id}`}
+                        title={showFilesIn(row.id)}
                         onClick={() => browse(row.id)}
                       >
                         <FolderIcon />

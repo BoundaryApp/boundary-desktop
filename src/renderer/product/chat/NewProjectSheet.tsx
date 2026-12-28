@@ -2,17 +2,17 @@ import React, { useEffect, useId, useState } from 'react';
 import { abbreviateHome } from '../../../shared/utils/format';
 import type { CodingAgentBusy, CodingFolderInspect } from '../../../shared/types/codingFolders';
 import type { ProjectCreateStep, ProjectCreateWhenBusy } from '../../../shared/types/projectCreate';
-import { Callout } from '../../components/ui/alert';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { StepListRow } from '../../components/ui/step-list';
+import { Callout, FormError } from '@boundaryapp/ui/alert';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { StepListRow } from '@boundaryapp/ui/step-list';
 import { CodingBusyButtons, CodingBusyWarning } from './CodingBusyChoice';
 import { stepDetail, stepLook, WAITING_FOR_STACK, stepName, stepRight } from './useProjectCreateSteps';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Button } from '../../components/ui/button';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Switch } from '../../components/ui/switch';
-import { Input } from '../../components/ui/input';
-import { useCopyText } from '../../components/ui/ownerDocument';
+import { Button } from '@boundaryapp/ui/button';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Switch } from '@boundaryapp/ui/switch';
+import { Input } from '@boundaryapp/ui/input';
+import { useCopyText } from '@boundaryapp/ui/ownerDocument';
 import { CODING_COPY } from './codingCopy';
 
 /**
@@ -168,7 +168,7 @@ export const NewProjectSheet: React.FC<NewProjectSheetProps> = ({
         {failed ? (
           <p className="wb-sheet-help">The project wasn’t saved.</p>
         ) : null}
-        {failed && copyFailed ? <p className="wb-sheet-error">Couldn’t copy the details.</p> : null}
+        {failed && copyFailed ? <FormError>Couldn’t copy the details.</FormError> : null}
       </Sheet>
     );
   }

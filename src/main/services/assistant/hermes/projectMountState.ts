@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { errorText } from '../../../../shared/utils/errorText';
+import { createSerialQueue } from '../../../../shared/utils/serialQueue';
 
 /**
  * Host folders the running Hermes container was created with, or null when Boundary doesn't
@@ -33,7 +34,7 @@ export interface FolderRemountOutcome {
  * --force-recreate` runs never overlap on the same services. Each job writes the overlay
  * from the stores when its turn starts, so it mounts what is current then.
  */
-let remountTail: Promise<unknown> = Promise.resolve();
+let remounts = createSerialQueue();
 /** Remounts queued or running, including a held turn. */
 let unsettled = 0;
 
@@ -45,20 +46,17 @@ export function isFolderRemountBusy(): boolean {
 export function enqueueFolderRemount(
   job: () => Promise<FolderRemountOutcome>
 ): Promise<FolderRemountOutcome> {
-  const next = remountTail
-    .catch((): undefined => undefined)
-    .then(job)
-    .catch(
-      (error: unknown): FolderRemountOutcome => ({
-        success: false,
-        error: errorText(error),
-      })
-    );
+  const next = remounts(async (): Promise<FolderRemountOutcome> => {
+    try {
+      return await job();
+    } catch (error) {
+      return { success: false, error: errorText(error) };
+    }
+  });
   unsettled += 1;
   void next.then(() => {
     unsettled = Math.max(0, unsettled - 1);
   });
-  remountTail = next;
   return next;
 }
 
@@ -80,6 +78,6 @@ export function holdFolderRemounts(): Promise<() => void> {
 
 /** Test-only: drop any queued remount. */
 export function resetFolderRemountQueueForTests(): void {
-  remountTail = Promise.resolve();
+  remounts = createSerialQueue();
   unsettled = 0;
 }

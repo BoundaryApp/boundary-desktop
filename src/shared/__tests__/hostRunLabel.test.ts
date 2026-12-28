@@ -5,7 +5,6 @@ import {
   hostRunKeptLine,
   hostRunKeptOriginals,
   hostRunLabel,
-  splitCommandLine,
 } from '../hostRunLabel';
 
 describe('hostRunCommandOf', () => {
@@ -25,23 +24,6 @@ describe('hostRunCommandOf', () => {
     const two = { name: HOST_RUN_HERMES_NAME, arguments: { command: 'ls' } };
     expect(hostRunCommandOf('tool_call', { calls: [two, two] })).toBeNull();
     expect(hostRunCommandOf('tool_call', { calls: [{ name: 'mcp__other__host_run', arguments: { command: 'ls' } }] })).toBeNull();
-  });
-});
-
-describe('splitCommandLine', () => {
-  it('splits commands and stages outside quotes', () => {
-    expect(splitCommandLine(`log show --last 5m | grep -i 'a | b' && echo "x;y"; ls`)).toEqual([
-      [
-        ['log', 'show', '--last', '5m'],
-        ['grep', '-i', 'a | b'],
-      ],
-      [['echo', 'x;y']],
-      [['ls']],
-    ]);
-  });
-
-  it('keeps an unclosed quote to the end', () => {
-    expect(splitCommandLine(`grep 'oops`)).toEqual([[['grep', 'oops']]]);
   });
 });
 

@@ -1,13 +1,13 @@
 import React from 'react';
-import { cn } from '../../lib/utils';
-import { Field } from '../../components/ui/field';
-import { Input } from '../../components/ui/input';
+import { cn } from '@boundaryapp/ui/cn';
+import { Field } from '@boundaryapp/ui/field';
+import { Input } from '@boundaryapp/ui/input';
 import type { TwentyAccess } from '../../../shared/types/addons';
 import { ACCESS_LABEL, bytesGB } from './addonCopy';
-import { ChoiceGroup } from '../../components/ui/choice-group';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Checkbox } from '../../components/ui/checkbox';
-import { Radio } from '../../components/ui/radio';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
+import { Radio } from '@boundaryapp/ui/radio';
 import { THIS_HOST } from '../thisHost';
 
 // Form pieces the add-on sheets share.

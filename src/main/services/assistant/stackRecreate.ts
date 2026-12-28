@@ -14,6 +14,7 @@ import { getStoredAssistantPorts, getWebSearchMode, setWebSearchMode } from './A
 import { isLocalAssistantStackMode, stackMode } from './localStackMode';
 import { tryResolveAssistantRoot } from './resolveAssistantRoot';
 import { getStackEndpoints, stackFilesAt } from '../stackHost/activeStack';
+import { hasStackCapability } from '../stackHost/capabilities';
 import { persistDebugLog } from '../../persistDebugLog';
 import { notifyHermesReplaced, type HermesReplacedReason } from './hermesLifecycle';
 import {
@@ -47,6 +48,10 @@ export async function getWebSearchModeState(): Promise<WebSearchModeState> {
  * Replace a running hermes: `run` its compose commands, announce the replacement, then wait for
  * health. The start path and the settings restart don't use this: start announces after the
  * health wait, and the settings restart restarts rather than recreates.
+ *
+ * Once it succeeds, the coding folders the new hermes got are recorded, which ends their wait for
+ * a restart (`isHermesPending`). Project folders are the caller's to record: only a caller that
+ * wrote the overlay knows which ones it mounts.
  */
 async function replaceHermes(options: {
   reason: HermesReplacedReason;
@@ -56,6 +61,10 @@ async function replaceHermes(options: {
   /** Runs once hermes is healthy; a throw here fails the replace too. */
   afterHealthy?: (ports: AssistantStackPorts) => Promise<void>;
 }): Promise<IpcResult> {
+  // Read before the run, so a folder granted during the health wait stays pending. A local
+  // checkout and a stack on another computer don't get Boundary's coding folders.
+  const codingRoots =
+    !isLocalAssistantStackMode() && hasStackCapability('hostFolders') ? currentCodingRoots() : null;
   try {
     await options.run();
     // hermes is replaced once compose returns, whether or not it gets healthy.
@@ -64,6 +73,7 @@ async function replaceHermes(options: {
     const ports = getStoredAssistantPorts();
     await waitUntilAssistantHealthy(ports, ASSISTANT_STACK_HERMES_BOOT_TIMEOUT_MS);
     await options.afterHealthy?.(ports);
+    if (codingRoots) recordHermesCodingRoots(codingRoots);
     return { success: true };
   } catch (error) {
     return { success: false, error: errorText(error) };
@@ -175,10 +185,7 @@ export async function recreateHermesForProjectMounts(
     onHealthWait: options.onHealthWait,
     afterHealthy: async (ports) => {
       if (codingAgent) await waitUntilCodingAgentUp(ports);
-      if (!isLocalAssistantStackMode()) {
-        recordHermesCodingRoots(currentCodingRoots());
-        if (aliasesChanged || codingAgent) recordAppliedCodingAliases(aliases);
-      }
+      if (!isLocalAssistantStackMode() && (aliasesChanged || codingAgent)) recordAppliedCodingAliases(aliases);
     },
   });
 }

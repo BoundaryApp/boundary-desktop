@@ -283,6 +283,11 @@ describe('ModelPicker', () => {
     expect(screen.queryByText('New selection · not saved')).toBeNull();
   });
 
+  it('announces an error', () => {
+    render(<ModelPicker models={models} selectedModelId="" onSelect={vi.fn()} error="Unable to load models." />);
+    expect(screen.getByRole('alert').textContent).toBe('Unable to load models.');
+  });
+
   it('ties each label to its own control when two pickers share a page', () => {
     render(
       <div>

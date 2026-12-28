@@ -4,13 +4,13 @@ import type {
   HermesChatClarifyRequestEvent,
   HermesChatClarifyRespondPayload,
 } from '../../../shared/types/hermesChat';
-import { InterruptCard } from '../../components/ui/interrupt-card';
-import { ChoiceGroup } from '../../components/ui/choice-group';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Radio } from '../../components/ui/radio';
-import { Checkbox } from '../../components/ui/checkbox';
-import { Input } from '../../components/ui/input';
-import { Badge } from '../../components/ui/badge';
+import { InterruptCard } from '@boundaryapp/ui/interrupt-card';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Radio } from '@boundaryapp/ui/radio';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
+import { Input } from '@boundaryapp/ui/input';
+import { Badge } from '@boundaryapp/ui/badge';
 
 type Answers = NonNullable<HermesChatClarifyRespondPayload['answers']>;
 

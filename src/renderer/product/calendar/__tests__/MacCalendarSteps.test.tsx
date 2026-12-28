@@ -2,7 +2,8 @@ import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { MacCalendarSummary } from '../../../../shared/types/calendars';
-import { MacChooseStep } from '../MacCalendarSteps';
+import { stubElectronAPI } from '../../../__tests__/electronApiFake';
+import { MacAllowStep, MacChooseStep } from '../MacCalendarSteps';
 
 const calendars: MacCalendarSummary[] = [
   { id: 'a', title: 'Garden', color: '#336699', source: 'iCloud', kind: 'icloud', writable: true },
@@ -23,6 +24,20 @@ describe('MacCalendarSteps', () => {
     const expected = document.createElement('span');
     expected.style.background = '#993366';
     expect(swatch.style.background).toBe(expected.style.background);
+  });
+
+  it('announces that System Settings didn’t open, beside a callout that isn’t an alert', async () => {
+    stubElectronAPI({
+      calendars: {
+        macStatus: vi.fn(async () => ({ access: 'denied', calendars: [] })),
+        openPrivacySettings: vi.fn(async () => ({ success: false, error: 'No settings.' })),
+      },
+    });
+    render(<MacAllowStep titleId="t" onGranted={vi.fn()} />);
+    const open = await screen.findByRole('button', { name: 'Open Privacy Settings' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(open);
+    expect((await screen.findByRole('alert')).textContent).toBe('No settings.');
   });
 
   it('asks for at least one calendar when none is ticked', () => {

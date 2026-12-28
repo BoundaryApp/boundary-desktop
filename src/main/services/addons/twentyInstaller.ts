@@ -21,7 +21,7 @@ import type { StackFiles } from '../stackHost/types';
 import { installedAddonsHere, setAddonInstalledHere } from './addonComposeState';
 import { TWENTY_ENTRY } from './addonCatalog';
 import { readAddonPort } from './addonPort';
-import { ADDON_ENABLE_TIMEOUT_MS, outcomeText, pullByteTotals, runAddonScript, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
+import { ADDON_SCRIPT_TIMEOUT_MS, outcomeText, pullByteTotals, runAddonScript, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
 import { runExclusive } from './addonLock';
 import { makeRoomFor, releasePendingReservation } from './engineMakeRoom';
 import { createDefaultMakeRoomDeps } from './engineMakeRoomRuntime';
@@ -149,8 +149,6 @@ export function addonPython3Message(platform: NodeJS.Platform = process.platform
 
 const COMPOSE_TIMEOUT_MS = 300_000;
 const PS_TIMEOUT_MS = 30_000;
-const CONFIGURE_TIMEOUT_MS = 120_000;
-const DISABLE_TIMEOUT_MS = 600_000;
 const turnOffLine = (host: HostNoun): string => `Turn off ${host}’s Twenty: agents drop crm-main`;
 const removeLine = (host: HostNoun): string => `Remove ${host}’s Twenty: agents drop crm-main`;
 const TURN_OFF_TEXT = turnOffLine(THIS_HOST);
@@ -291,7 +289,7 @@ export function createTwentyInstaller(deps: TwentyInstallerDeps): TwentyInstalle
   async function setLocal(local: boolean, step: AddonStepId): Promise<void> {
     const outcome = await deps.addonScript(['configure', SCRIPT_ID], {
       input: { local },
-      timeoutMs: CONFIGURE_TIMEOUT_MS,
+      timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.configure,
     });
     if (configured(outcome)) return;
     throw new StepFailed(
@@ -311,7 +309,7 @@ export function createTwentyInstaller(deps: TwentyInstallerDeps): TwentyInstalle
     const hosted = await hasActiveHostedWorkspaces(deps.files);
     const outcome = await deps.addonScript([hosted ? 'enable' : 'disable', SCRIPT_ID, '--json'], {
       env: hosted ? await ownerEnv() : undefined,
-      timeoutMs: hosted ? ADDON_ENABLE_TIMEOUT_MS : DISABLE_TIMEOUT_MS,
+      timeoutMs: hosted ? ADDON_SCRIPT_TIMEOUT_MS.enable : undefined,
     });
     if (outcome.kind === 'done') return;
     throw new StepFailed(step, `${ENTRY.name} didn’t turn off: ${outcomeText(outcome)}`, outcome.logTail);
@@ -404,7 +402,7 @@ export function createTwentyInstaller(deps: TwentyInstallerDeps): TwentyInstalle
       const pullBytes = pullByteTotals();
       const outcome = await deps.addonScript(['enable', SCRIPT_ID, '--reinit', '--json'], {
         env: await ownerEnv(),
-        timeoutMs: ADDON_ENABLE_TIMEOUT_MS,
+        timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.enable,
         signal: scriptSignal,
         onLine: (line) => {
           // Lines that arrive while the script is stopping must not move steps past the fault.
@@ -639,7 +637,7 @@ export function createTwentyInstaller(deps: TwentyInstallerDeps): TwentyInstalle
         // `up -d --wait` inside enable returns once the services report healthy.
         const outcome = await deps.addonScript(['enable', SCRIPT_ID, '--json'], {
           env: await ownerEnv(),
-          timeoutMs: ADDON_ENABLE_TIMEOUT_MS,
+          timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.enable,
         });
         if (outcome.kind !== 'done') throw new Error(enableFailure(outcome));
         await reloadAndClear();

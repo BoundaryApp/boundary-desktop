@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ariaShortcut, formatShortcut } from '../../../shared/appCommands';
-import { useOwnerDocument } from '../../components/ui/ownerDocument';
+import { useOwnerDocument } from '@boundaryapp/ui/ownerDocument';
 import { rendererExperiments } from '../../experiments';
 import { useAgentActivity } from '../agentButton/agentActivity';
 import { useBuiltinAgentName } from '../useBuiltinAgentName';

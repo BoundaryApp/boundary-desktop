@@ -34,6 +34,10 @@ function managerLine(managers: string[]): string {
   return joinNames(managers);
 }
 
+/** The Folders row's tag for a shared folder, and for one whose Circle this user left. */
+export const sharedTag = (circleName: string): string => `Shared · ${circleName}`;
+export const NO_LONGER_SHARED = 'No longer shared';
+
 /**
  * The Folders row's tag and the line under it. `coding` is whether the coding agent may edit here;
  * `agentName` is the built-in agent's display name.
@@ -45,11 +49,11 @@ export function sharedRowView(
 ): { tag: string; line: string } {
   if (folder.ended !== null) {
     return {
-      tag: 'No longer shared',
+      tag: NO_LONGER_SHARED,
       line: `You left ${folder.circleName} on ${sameDay(folder.ended)}. Nothing syncs now; the files stay here.`,
     };
   }
-  const tag = `Shared · ${folder.circleName}`;
+  const tag = sharedTag(folder.circleName);
   if (folder.role === null) return { tag, line: `Shared with ${folder.circleName}. Connecting…` };
   if (folder.role === 'reader') {
     const who = managerLine(folder.managers);

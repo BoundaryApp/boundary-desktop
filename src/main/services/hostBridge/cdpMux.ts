@@ -2,6 +2,7 @@ import {
   blockedCookiesReason,
   blockedMethodReason,
   blockedUrlReason,
+  forwardedParams,
   CREDENTIAL_SESSION_METHODS,
   type CdpClientRole,
   type SitePolicy,
@@ -17,7 +18,7 @@ import {
  * - Browser-wide auto-attach and target discovery are emulated per client instead of forwarded:
  *   Chrome keeps one setting for the whole pipe, which clients would otherwise fight over.
  * - Policy: blocked methods are refused; navigations, new tabs, attaches and pages that change
- *   to a blocked URL are refused or closed.
+ *   to a blocked URL are refused or closed. Download calls lose the folder they name.
  * - Roles (ADR 0065): the agent's clients get the denylist; the credential client gets an
  *   allowlist, page methods only on sessions it attached, and cookie writes only for the page
  *   its session is on. Its label in the log says which it is.
@@ -216,7 +217,7 @@ export class CdpMux {
 
     const globalId = this.nextId++;
     this.pending.set(globalId, { state, clientId: id, method, params });
-    this.options.sendToChrome({ ...message, id: globalId, params });
+    this.options.sendToChrome({ ...message, id: globalId, params: forwardedParams(method, params) });
   }
 
   // ------------------------------------------------------------------ Chrome → clients

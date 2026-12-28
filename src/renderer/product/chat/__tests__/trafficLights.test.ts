@@ -7,7 +7,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const read = (rel: string): string => readFileSync(join(here, rel), 'utf8');
 
 const workbench = read('../workbench.css');
-const tokens = read('../../../styles/tokens.css');
+const tokens = read('../../../../../packages/ui/src/styles/tokens.css');
 const mainWindow = read('../../../../main/mainWindow.ts');
 
 /** The declarations of every rule whose selector list is exactly `selector`. */

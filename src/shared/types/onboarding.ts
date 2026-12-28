@@ -66,7 +66,6 @@ export interface InferenceProvidersStatus {
   /** Tried in order after the app default when it can't answer (ADR 0033). */
   appFallbacks?: import('./inferenceChain').InferenceChainEntry[];
   slots: Partial<Record<InferenceSlotId, LlmSlotStatus>>;
-  pending?: PendingProviderSetup;
   /** OpenRouter was disconnected and its key is kept for a reconnect. Nothing sends with it. */
   savedOpenRouterKey?: { preview?: string; modelId?: string };
 }
@@ -80,15 +79,6 @@ export function emptyInferenceProvidersStatus(
     appDefault: null,
     slots: {},
   };
-}
-
-/** A provider setup an experiment started and has not finished; status reports it until a slot is configured. */
-export interface PendingProviderSetup {
-  providerId: string;
-  providerName: string;
-  instanceId: string;
-  taskId: string;
-  startedAt: string;
 }
 
 export interface SaveLlmConnectionInput {

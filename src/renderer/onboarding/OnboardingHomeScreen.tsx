@@ -3,9 +3,9 @@ import type {
   DiscoveredLocalLlm,
   OAuthConnectionProviderSummary,
 } from '../../shared/types/onboarding';
-import { Button } from '../components/ui/button';
-import { Callout } from '../components/ui/alert';
-import { Pill } from '../components/ui/badge';
+import { Button } from '@boundaryapp/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Pill } from '@boundaryapp/ui/badge';
 import { ChoiceRow } from './ChoiceRow';
 import { LocalLlmDiscoveryCards } from './LocalLlmDiscoveryCards';
 import { cloudInferenceNotice } from '../product/cloudInferenceCopy';
@@ -23,8 +23,6 @@ interface OnboardingHomeScreenProps {
   localEndpoints: DiscoveredLocalLlm[];
   onUseLocalEndpoint: (endpoint: DiscoveredLocalLlm, modelId: string) => Promise<void>;
   onUseExisting: () => void;
-  /** Rows experiments add, shown after the custom endpoint row. */
-  extraRows?: React.ReactNode;
   onConnectLocalManual: () => void;
   /** A member of the user's Circle runs the model (ADR 0036). */
   onUseSharedModel: () => void;
@@ -43,7 +41,6 @@ export const OnboardingHomeScreen: React.FC<OnboardingHomeScreenProps> = ({
   localEndpoints,
   onUseLocalEndpoint,
   onUseExisting,
-  extraRows,
   onConnectLocalManual,
   onUseSharedModel,
 }) => {
@@ -116,7 +113,6 @@ export const OnboardingHomeScreen: React.FC<OnboardingHomeScreenProps> = ({
         description="Join with an invite and use a model a member shares"
         onSelect={onUseSharedModel}
       />
-      {extraRows}
       {!hasLocal && (
         <ChoiceRow
           title="Connect a local server manually"

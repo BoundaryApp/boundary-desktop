@@ -14,6 +14,7 @@ import type { StackFiles } from '../stackHost/types';
 import { accountState, parseIndexerLog, type AccountChange, type IndexerLog } from './emailIndexLog';
 import { emailStatusError, parseEmailStatus, type EmailStatus } from './emailStatus';
 import {
+  ADDON_SCRIPT_TIMEOUT_MS,
   enableAddon,
   findListEntry,
   flagOn,
@@ -36,8 +37,6 @@ import { isOneOf } from '../../../shared/utils/isOneOf';
 
 /** `run email mailboxes` builds the image on its first run. */
 const MAILBOXES_TIMEOUT_MS = 900_000;
-const CONFIGURE_TIMEOUT_MS = 120_000;
-const LIST_TIMEOUT_MS = 60_000;
 /** `run email status` starts a one-off email-indexer container; the image is already built while Email is on. */
 const STATUS_TIMEOUT_MS = 120_000;
 
@@ -276,7 +275,7 @@ export function createEmailService(deps: EmailServiceDeps): EmailService {
   }
 
   const readStored = async (): Promise<StoredEmail | null> => {
-    const outcome = await deps.plain(['list', '--json'], { timeoutMs: LIST_TIMEOUT_MS });
+    const outcome = await deps.plain(['list', '--json'], { timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.list });
     if (outcome.code !== 0) {
       readError = `addon.sh list exited with code ${outcome.code}`;
       return null;
@@ -335,7 +334,7 @@ export function createEmailService(deps: EmailServiceDeps): EmailService {
     args: string[],
     input?: Record<string, unknown>
   ): Promise<AddonScriptResult> => {
-    const outcome = await deps.plain(['configure', 'email', ...args], { input, timeoutMs: CONFIGURE_TIMEOUT_MS });
+    const outcome = await deps.plain(['configure', 'email', ...args], { input, timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.configure });
     deps.log(what, { code: outcome.code });
     if (outcome.code === 0) return { ok: true };
     const line = errorLine(outcome);

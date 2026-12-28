@@ -4,6 +4,7 @@ import type {
   HermesProjectFolderResult,
 } from '../../../shared/types/hermesProjectTypes';
 import { changedLabel, FolderIcon, ProjectFileRow } from './ProjectFileRow';
+import { HIDDEN_SHOWN, HIDDEN_TOGGLE, hiddenItems, showMore } from './chatLabels';
 import { FILE_MANAGER } from '../thisHost';
 
 /** Rows shown before **Show N more** (ADR 0078 §4). */
@@ -164,7 +165,7 @@ export function FolderBrowser({
 
       {entries.length > shown.length ? (
         <button type="button" className="wb-browse-more" onClick={() => setShowAll(true)}>
-          Show {entries.length - shown.length} more
+          {showMore(entries.length - shown.length)}
         </button>
       ) : null}
       {listing.state === 'ready' && listing.truncated && (showAll || entries.length <= FOLDER_ROWS_SHOWN) ? (
@@ -174,10 +175,10 @@ export function FolderBrowser({
       ) : null}
       {listing.state === 'ready' && (listing.hidden > 0 || includeHidden) ? (
         <p className="wb-browse-note">
-          {includeHidden ? 'Hidden items shown' : `${listing.hidden} hidden ${listing.hidden === 1 ? 'item' : 'items'}`}
+          {includeHidden ? HIDDEN_SHOWN : hiddenItems(listing.hidden)}
           {' · '}
           <button type="button" className="wb-link" onClick={() => setIncludeHidden(!includeHidden)}>
-            {includeHidden ? 'Hide' : 'Show'}
+            {includeHidden ? HIDDEN_TOGGLE.hide : HIDDEN_TOGGLE.show}
           </button>
         </p>
       ) : null}

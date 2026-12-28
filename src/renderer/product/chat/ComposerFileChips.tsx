@@ -1,7 +1,8 @@
 import React from 'react';
 import { useAui, useAuiState } from '@assistant-ui/store';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { fileReferencesIn, withoutFileReference } from './fileReferences';
+import { removeFromMessage } from './chatLabels';
 
 /**
  * The composer's `@file:` references as chips above the input (ADR 0078 §6). They are read
@@ -29,7 +30,7 @@ export const ComposerFileChips: React.FC = () => {
               type="button"
               variant="quiet"
               size="icon-xs"
-              aria-label={`Remove ${name} from the message`}
+              aria-label={removeFromMessage(name)}
               onClick={() => {
                 const text = aui.composer.getState().text;
                 const current = fileReferencesIn(text).find(

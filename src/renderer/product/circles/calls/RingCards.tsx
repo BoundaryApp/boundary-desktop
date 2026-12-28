@@ -5,7 +5,7 @@ import { setRingSound, type RingSoundState } from './ringSound';
 import { useCallEntry } from './useCallEntry';
 import { useCallNames, type CallNames } from './useCallNames';
 import { useCallService } from './useCallService';
-import { Button } from '../../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import './calls.css';
 
 /**

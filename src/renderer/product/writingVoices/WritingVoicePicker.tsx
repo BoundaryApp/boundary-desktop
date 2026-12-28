@@ -1,6 +1,6 @@
 import React, { useId } from 'react';
 import type { WritingVoiceView } from '../../../shared/types/writingVoices';
-import { NativeSelect } from '../../components/ui/native-select';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
 import { openSettings } from '../settingsNavigation';
 
 const HINT = {

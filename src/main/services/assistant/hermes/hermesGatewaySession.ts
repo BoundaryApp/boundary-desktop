@@ -1,6 +1,6 @@
 import { broadcastSessionsChanged, emitHermesSessionsChanged } from './hermesSessionsChanged';
 import type { GatewayEvent, JsonRpcGatewayClient } from './vendor';
-import type { PromptSubmitStatus } from './vendor/gateway-contract.generated';
+import type { PromptSubmitStatus, RpcMethods } from './vendor/gateway-contract.generated';
 import { BrowserWindow } from 'electron';
 import { broadcast } from '../../windows';
 import { getLoginSaves } from '../loginSaves/loginSavesRuntime';
@@ -26,6 +26,7 @@ import {
 } from './hermesServerRequests';
 import { SessionIdMap, type StoredIdArchive } from './hermesSessionIdMap';
 import { mapHistoryWindow, mapTranscriptMessages, type TranscriptRow } from './hermesTranscriptMap';
+import { errorIdentity } from '../../../../shared/utils/errorText';
 
 export { BOUNDARY_SESSION_SOURCE };
 export type { GatewayConnectionState, StoredIdArchive };
@@ -41,7 +42,7 @@ export type HermesVaultMethod =
   | 'vault.lock'
   | 'vault.take';
 
-/** MCP calls Boundary makes for the servers it writes into profiles (calendars). */
+/** MCP calls Boundary makes: calendar entries, tool reloads for calendars and the host bridge, and the test runs' server status. */
 export type HermesMcpMethod = 'reload.mcp' | 'mcp.servers.status' | 'mcp.servers.remove';
 
 /** How the gateway shows a running turn is alive. */
@@ -290,9 +291,20 @@ export class HermesGatewaySession {
   }
 
   /** MCP server calls. Params name servers and profiles only, never secrets. */
-  async requestMcp(method: HermesMcpMethod, params: Record<string, unknown>): Promise<unknown> {
+  async requestMcp<M extends HermesMcpMethod>(
+    method: M,
+    params: RpcMethods[M]['params']
+  ): Promise<RpcMethods[M]['result']> {
     const client = await this.ensureConnected();
-    return client.request(method, params);
+    return client.request<RpcMethods[M]['result']>(method, params as Record<string, unknown>);
+  }
+
+  /**
+   * Have Hermes connect to the MCP servers its config names now. Without `confirm` it can answer
+   * `confirm_required` and reload nothing.
+   */
+  async reloadMcp(): Promise<void> {
+    await this.requestMcp('reload.mcp', { confirm: true });
   }
 
   /** Stored sessions, newest first; `profile` lists an agent profile's own db instead. */
@@ -455,7 +467,7 @@ export class HermesGatewaySession {
       try {
         await client.request('session.close', { session_id: runtime });
       } catch (err) {
-        console.warn('[hermesGatewaySession] session.close before delete failed', err);
+        persistDebugLog('gateway', 'session.close before delete failed', { sessionId: stored, ...errorIdentity(err) });
       }
     }
     await client.request('session.delete', { session_id: stored, ...profileParam(opts?.profile) });

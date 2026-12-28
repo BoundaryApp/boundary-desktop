@@ -24,6 +24,7 @@ import {
 import type { HermesChatThreadSummary, SignupConnectOutcome } from '../../../shared/types/hermesChat';
 import type { SignupProfile } from '../../../shared/types/providerSignup';
 import { errorText } from '../../../shared/utils/errorText';
+import { createSerialQueue } from '../../../shared/utils/serialQueue';
 import { isRecord } from '../../../shared/utils/isRecord';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { persistDebugLog } from '../../persistDebugLog';
@@ -183,9 +184,11 @@ export function createSignupRunHost(options: {
   let expiryTimer: ReturnType<typeof setInterval> | null = null;
   let engine: Runs | null = null;
   /** The first index, which `start`, `connect` and `records` wait for. */
+  // eslint-disable-next-line no-restricted-syntax -- marks when the first index is done; nothing queues on it
   let indexed: Promise<void> = Promise.resolve();
   let built = false;
-  let indexing: Promise<void> = Promise.resolve();
+  /** Index rebuilds, one at a time. */
+  const indexing = createSerialQueue();
   const { suspended, suspendForQuit } = createQuitSuspension(log, () => {
     if (expiryTimer) clearInterval(expiryTimer);
     expiryTimer = null;
@@ -293,8 +296,9 @@ export function createSignupRunHost(options: {
   function reindex(): Promise<void> {
     const runs = engine;
     if (!runs) return Promise.resolve();
-    indexing = indexing.then(() => rebuild(runs)).catch((error: unknown) => log('run host error', { what: 'index', error: errorText(error) }));
-    return indexing;
+    return indexing(() =>
+      rebuild(runs).catch((error: unknown) => log('run host error', { what: 'index', error: errorText(error) }))
+    );
   }
 
   async function rebuild(runs: Runs): Promise<void> {

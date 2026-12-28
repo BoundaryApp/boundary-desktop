@@ -42,6 +42,17 @@ describe('extractProse', () => {
     ]);
   });
 
+  it('leaves out a code block past a fence-like line that does not close it', () => {
+    expect(blockTexts('Before.\n```md\n~~~\ndelve\n~~~\n```\nAfter.')).toEqual([
+      ['paragraph', 'Before.'],
+      ['paragraph', 'After.'],
+    ]);
+    expect(blockTexts('Before.\n````md\n```ts\none\n```\ndelve\n````\nAfter.')).toEqual([
+      ['paragraph', 'Before.'],
+      ['paragraph', 'After.'],
+    ]);
+  });
+
   it('drops inline code, URLs and emphasis markers but keeps link and image text', () => {
     expect(
       blockTexts('Run `delve()` on **bold** and _it_ via [the docs](https://x.test) ![alt](a.png) https://y.test now.')

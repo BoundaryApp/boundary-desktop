@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordDebugLog } from '../../../../__tests__/recordDebugLog';
 import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 
 const setSessionCwd = vi.fn().mockResolvedValue(undefined);
@@ -281,9 +282,17 @@ describe('chats belong to projects (ADR 0024)', () => {
     });
 
     it('keeps the turn going when the gateway cannot set a folder', async () => {
-      setSessionCwd.mockRejectedValueOnce(new Error('unknown method'));
+      const lines = recordDebugLog();
+      setSessionCwd.mockRejectedValueOnce(Object.assign(new Error('no such folder: /opt/projects/job'), { code: -32601 }));
       setSessionProjectIds({ s4: 'p-job' });
       await expect(applyConversationFolder('s4')).resolves.toBeUndefined();
+      expect(lines).toEqual([
+        {
+          area: 'projects',
+          message: 'session folder change failed',
+          data: { sessionId: 's4', projectId: 'p-job', errorName: 'Error', errorCode: -32601 },
+        },
+      ]);
     });
   });
 });

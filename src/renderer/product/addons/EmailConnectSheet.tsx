@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Chip } from '../../components/ui/chip';
-import { ChipGroup } from '../../components/ui/chip-group';
-import { Callout } from '../../components/ui/alert';
-import { Input } from '../../components/ui/input';
-import { NativeSelect } from '../../components/ui/native-select';
-import { Button } from '../../components/ui/button';
-import { Field } from '../../components/ui/field';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Chip } from '@boundaryapp/ui/chip';
+import { ChipGroup } from '@boundaryapp/ui/chip-group';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Input } from '@boundaryapp/ui/input';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
+import { Button } from '@boundaryapp/ui/button';
+import { Field } from '@boundaryapp/ui/field';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import {
   EMAIL_PROVIDERS,
   OTHER_DEFAULT_SLUG,
@@ -43,10 +43,10 @@ import {
 import { ADDON_SLUG_RULE } from './addonCopy';
 import { startEmailInstall } from './useAddons';
 import { listingErrorText, refreshEmail, useEmailOverview } from './useEmail';
-import { ChoiceGroup } from '../../components/ui/choice-group';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Checkbox } from '../../components/ui/checkbox';
-import { Radio } from '../../components/ui/radio';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
+import { Radio } from '@boundaryapp/ui/radio';
 import type { IpcResult } from '../../../shared/ipc/result';
 import { APP_NAME } from '../../../shared/buildIdentity';
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import type { CircleMemberView, CircleSnapshot } from '@boundary/circles/shared';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
 import { useAction } from './useCircles';
 import { THIS_HOST } from '../thisHost';
 import { APP_NAME } from '../../../shared/buildIdentity';

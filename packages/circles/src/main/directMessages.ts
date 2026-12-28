@@ -199,6 +199,16 @@ export interface DirectDeps {
   log(event: string, data: Record<string, unknown>): void;
 }
 
+/** Names one person in one Circle, for maps that hold every Circle's people. */
+const peerKey = (circleKey: string, peer: string): string => `${circleKey}/${peer}`;
+/** The person a `peerKey` names, or null when it is for another Circle. */
+const peerIn = (circleKey: string, key: string): string | null =>
+  key.startsWith(peerKey(circleKey, '')) ? key.slice(peerKey(circleKey, '').length) : null;
+
+/** The messages to `peer` still waiting for an acknowledgement, without edits and deletes. */
+const pendingMessages = (file: DirectFile, peer: string): OutboxItem[] =>
+  file.outbox.filter((item) => item.peer === peer && item.topic === DIRECT_TOPICS.message);
+
 const emptyFile = (): DirectFile => ({ version: 1, conversations: {}, outbox: [] });
 
 /**
@@ -245,9 +255,11 @@ export class DirectMessages {
   private readonly sentAt = new Map<string, number>();
   /** Outbox signals marked sent and waiting for that to be saved before they first go, by op. */
   private readonly firstSaving = new Set<string>();
-  /** Who was online at the last snapshot, by `circle/peer`. */
+  /** Who was online at the last snapshot, by `peerKey`. */
   private readonly online = new Set<string>();
+  /** Acknowledgements waiting to go, by `peerKey`. */
   private readonly acks = new Map<string, { ids: string[]; timer: ReturnType<typeof setTimeout> }>();
+  /** When this device last sent a typing signal, by `peerKey`. */
   private readonly lastTyping = new Map<string, number>();
   /**
    * Circles this user left or was removed from, with whether a snapshot has since shown them gone.
@@ -406,9 +418,7 @@ export class DirectMessages {
         const message = this.own(file, peer, id);
         const mine = (item: OutboxItem) => item.peer === peer && item.id === id;
         // A first send whose save is still running hasn't gone yet either.
-        const neverSent = file.outbox.some(
-          (item) => mine(item) && item.topic === DIRECT_TOPICS.message && (!item.sent || this.firstSaving.has(item.op))
-        );
+        const neverSent = pendingMessages(file, peer).some((item) => item.id === id && (!item.sent || this.firstSaving.has(item.op)));
         if (neverSent) {
           file.outbox = file.outbox.filter((item) => !mine(item));
           const conversation = file.conversations[peer]!;
@@ -452,7 +462,7 @@ export class DirectMessages {
 
   typing(circleKey: string, peer: string): void {
     if (!HEX_KEY_PATTERN.test(circleKey) || !HEX_KEY_PATTERN.test(peer)) return;
-    const key = `${circleKey}/${peer}`;
+    const key = peerKey(circleKey, peer);
     const now = this.deps.now();
     if (now - (this.lastTyping.get(key) ?? -Infinity) < TYPING_SEND_EVERY_MS) return;
     const person = this.deps.people(circleKey)?.find((p) => p.identity === peer);
@@ -553,42 +563,53 @@ export class DirectMessages {
     for (const [circleKey, file] of this.files) {
       const people = this.deps.people(circleKey);
       if (!people) continue;
-      const now = new Set(people.filter((p) => p.online).map((p) => `${circleKey}/${p.identity}`));
-      const members = new Set(people.map((p) => p.identity));
-      let changed = false;
-      for (const conversation of Object.values(file.conversations)) {
-        const person = people.find((p) => p.identity === conversation.peer);
-        if (person) conversation.name = person.name;
-        if (person && conversation.ended) {
-          // Back in the Circle with the same identity: the conversation carries on.
-          conversation.ended = false;
-          changed = true;
-          this.deps.emit({ kind: 'reopened', circleKey, peer: conversation.peer });
-        }
-        if (!members.has(conversation.peer) && !conversation.ended) {
-          conversation.ended = true;
-          file.outbox = file.outbox.filter((item) => item.peer !== conversation.peer);
-          changed = true;
-          this.deps.emit({ kind: 'ended', circleKey, peer: conversation.peer });
-        }
-      }
-      if (changed) void this.serial(circleKey, (): void => undefined, true);
-      for (const key of now) {
-        if (this.online.has(key)) continue;
-        const peer = key.slice(circleKey.length + 1);
-        // Everything for a device that has just connected goes again.
-        for (const item of file.outbox) if (item.peer === peer) this.sentAt.delete(item.op);
-        sending.push(this.flush(circleKey, file, peer));
-        this.emitDelivery(circleKey, file, peer);
-      }
-      for (const key of [...this.online]) {
-        if (!key.startsWith(`${circleKey}/`) || now.has(key)) continue;
-        this.online.delete(key);
-        this.emitDelivery(circleKey, file, key.slice(circleKey.length + 1));
-      }
-      for (const key of now) this.online.add(key);
+      this.syncEnded(circleKey, file, people);
+      sending.push(...this.diffOnline(circleKey, file, people));
     }
     return Promise.all(sending).then((): void => undefined);
+  }
+
+  /** End conversations with people who left the Circle, and reopen those with people who came back. */
+  private syncEnded(circleKey: string, file: DirectFile, people: DirectPerson[]): void {
+    let changed = false;
+    for (const conversation of Object.values(file.conversations)) {
+      const { peer } = conversation;
+      const person = people.find((p) => p.identity === peer);
+      if (person) conversation.name = person.name;
+      if (person && conversation.ended) {
+        // Back in the Circle with the same identity: the conversation carries on.
+        conversation.ended = false;
+        changed = true;
+        this.deps.emit({ kind: 'reopened', circleKey, peer });
+      } else if (!person && !conversation.ended) {
+        conversation.ended = true;
+        file.outbox = file.outbox.filter((item) => item.peer !== peer);
+        changed = true;
+        this.deps.emit({ kind: 'ended', circleKey, peer });
+      }
+    }
+    if (changed) void this.saveNow(circleKey);
+  }
+
+  /** Note who connected or went since the last snapshot. Returns what it is sending to those who connected. */
+  private diffOnline(circleKey: string, file: DirectFile, people: DirectPerson[]): Promise<void>[] {
+    const sending: Promise<void>[] = [];
+    const now = new Set(people.filter((p) => p.online).map((p) => p.identity));
+    for (const peer of now) {
+      if (this.online.has(peerKey(circleKey, peer))) continue;
+      // Everything for a device that has just connected goes again.
+      for (const item of file.outbox) if (item.peer === peer) this.sentAt.delete(item.op);
+      sending.push(this.flush(circleKey, file, peer));
+      this.emitDelivery(circleKey, file, peer);
+    }
+    for (const key of [...this.online]) {
+      const peer = peerIn(circleKey, key);
+      if (peer === null || now.has(peer)) continue;
+      this.online.delete(key);
+      this.emitDelivery(circleKey, file, peer);
+    }
+    for (const peer of now) this.online.add(peerKey(circleKey, peer));
+    return sending;
   }
 
   /** This user left the Circle, or was removed: its DMs leave this Mac. */
@@ -602,9 +623,9 @@ export class DirectMessages {
         this.firstSaving.delete(item.op);
       }
       this.files.delete(circleKey);
-      for (const key of [...this.online]) if (key.startsWith(`${circleKey}/`)) this.online.delete(key);
+      for (const key of [...this.online]) if (peerIn(circleKey, key) !== null) this.online.delete(key);
       for (const [key, pending] of this.acks) {
-        if (!key.startsWith(`${circleKey}/`)) continue;
+        if (peerIn(circleKey, key) === null) continue;
         clearTimeout(pending.timer);
         this.acks.delete(key);
       }
@@ -628,7 +649,7 @@ export class DirectMessages {
           if (!this.forgotten.has(circleKey)) {
             this.files.set(circleKey, file);
             // Saved, so a capped time stays put instead of moving to each launch's load time.
-            if (capped) void this.serial(circleKey, (): void => undefined, true).catch((): void => undefined);
+            if (capped) void this.saveNow(circleKey).catch((): void => undefined);
           }
         }
         const result = await work(file);
@@ -637,6 +658,11 @@ export class DirectMessages {
       });
     this.queues.set(circleKey, next);
     return next;
+  }
+
+  /** Save the Circle's file once the work queued before this is done. */
+  private saveNow(circleKey: string): Promise<void> {
+    return this.serial(circleKey, (): void => undefined, true);
   }
 
   private member(circleKey: string, peer: string): DirectPerson {
@@ -673,7 +699,7 @@ export class DirectMessages {
   private delivery(circleKey: string, file: DirectFile, peer: string, message: StoredDirectMessage): DirectDelivery | null {
     if (message.author !== this.deps.identity()) return null;
     if (message.delivered) return 'delivered';
-    const pending = file.outbox.some((item) => item.peer === peer && item.id === message.id && item.topic === DIRECT_TOPICS.message);
+    const pending = pendingMessages(file, peer).some((item) => item.id === message.id);
     // Dropped from the outbox unacknowledged: the conversation ended first.
     if (!pending) return 'undelivered';
     return this.isOnline(circleKey, peer) ? 'sending' : 'waiting';
@@ -690,9 +716,7 @@ export class DirectMessages {
       edited: message.edited,
       deleted: message.deleted,
       delivery: this.delivery(circleKey, file, peer, message),
-      neverSent: file.outbox.some(
-        (item) => item.peer === peer && item.id === message.id && item.topic === DIRECT_TOPICS.message && !item.sent
-      ),
+      neverSent: pendingMessages(file, peer).some((item) => item.id === message.id && !item.sent),
     };
   }
 
@@ -705,7 +729,7 @@ export class DirectMessages {
       online: !c.ended && this.isOnline(circleKey, c.peer),
       ended: c.ended,
       last: last ? { at: last.at, text: last.text, mine: last.author === me, deleted: last.deleted } : null,
-      waiting: file.outbox.filter((item) => item.peer === c.peer && item.topic === DIRECT_TOPICS.message).length,
+      waiting: pendingMessages(file, c.peer).length,
       unread: c.messages.slice(readIndex(c) + 1).filter((m) => m.author === c.peer && !m.deleted).length,
     };
   }
@@ -718,8 +742,7 @@ export class DirectMessages {
   private emitDelivery(circleKey: string, file: DirectFile, peer: string): void {
     const conversation = file.conversations[peer];
     if (!conversation) return;
-    for (const item of file.outbox) {
-      if (item.peer !== peer || item.topic !== DIRECT_TOPICS.message) continue;
+    for (const item of pendingMessages(file, peer)) {
       const message = conversation.messages.find((m) => m.id === item.id);
       if (message) this.changed(circleKey, file, peer, message);
     }
@@ -767,7 +790,7 @@ export class DirectMessages {
   /** Save `items` as sent, then send them; any that didn't go is marked unsent again. */
   private async sendFirst(circleKey: string, file: DirectFile, peer: string, items: OutboxItem[]): Promise<void> {
     let saved = true;
-    await this.serial(circleKey, (): void => undefined, true).catch(() => {
+    await this.saveNow(circleKey).catch(() => {
       saved = false;
     });
     try {
@@ -792,7 +815,7 @@ export class DirectMessages {
         if (sent > 0) this.deps.log('dm-sent', { circle: shortKey(circleKey), sent, outbox: file.outbox.length });
         return back;
       });
-      if (reverted) await this.serial(circleKey, (): void => undefined, true);
+      if (reverted) await this.saveNow(circleKey);
     } catch {
       this.deps.log('dm-save-failed', { circle: shortKey(circleKey) });
     }
@@ -836,7 +859,7 @@ export class DirectMessages {
   }
 
   private acknowledge(circleKey: string, to: string, op: string): void {
-    const key = `${circleKey}/${to}`;
+    const key = peerKey(circleKey, to);
     const send = () => {
       const pending = this.acks.get(key);
       if (!pending) return;

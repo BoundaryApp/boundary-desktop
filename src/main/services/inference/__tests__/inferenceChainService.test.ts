@@ -157,6 +157,56 @@ describe('a chain that starts with a shared model (ADR 0036)', () => {
     }
   });
 
+  describe('the context length while the shared model is away', () => {
+    const offerKey = `${PEER.circleId}/${PEER.providerId}`;
+    const sizedFor = async (model: string): Promise<number | undefined> => {
+      const plan = await planInferenceChain({ ...first, modelId: model }, [{ slot: 'openrouter' }]);
+      if (plan.kind !== 'routed') throw new Error(plan.kind);
+      return plan.chain.contextLength;
+    };
+
+    it('stays when the provider stops offering it, so the send that falls back restarts nothing', async () => {
+      expect(await sizedFor('qwen3-8b')).toBe(16_384);
+      circles.offers.clear();
+      expect(await sizedFor('qwen3-8b')).toBe(16_384);
+      circles.offers.set(offerKey, { other: { contextLength: 4_096 } });
+      expect(await sizedFor('qwen3-8b')).toBe(16_384);
+      // Inference shows the context replies are sized for.
+      appShared = shared();
+      appFallbacks = [{ slot: 'openrouter' }];
+      const stack = await describeAppStack();
+      expect(stack.contextLength).toBe(16_384);
+      expect(stack.entries[0].contextLength).toBeUndefined();
+    });
+
+    it('follows the offer once the model is back', async () => {
+      await sizedFor('qwen3-8b');
+      circles.offers.set(offerKey, { 'qwen3-8b': { contextLength: 32_768 } });
+      expect(await sizedFor('qwen3-8b')).toBe(32_768);
+      circles.offers.clear();
+      expect(await sizedFor('qwen3-8b')).toBe(32_768);
+      // An offer that no longer states a length leaves none to keep.
+      circles.offers.set(offerKey, { 'qwen3-8b': {} });
+      expect(await sizedFor('qwen3-8b')).toBe(65_536);
+      circles.offers.clear();
+      expect(await sizedFor('qwen3-8b')).toBe(65_536);
+    });
+
+    it('is let go when the user leaves the Circle or stops trusting the provider', async () => {
+      await sizedFor('qwen3-8b');
+      circles.trusted.clear();
+      expect(await sizedFor('qwen3-8b')).toBe(65_536);
+      circles.trusted.add(PEER.providerId);
+      circles.joined.clear();
+      expect(await sizedFor('qwen3-8b')).toBe(65_536);
+    });
+
+    it('is the others’ for a model never seen with one', async () => {
+      circles.offers.clear();
+      expect(await sizedFor('never-offered')).toBe(65_536);
+    });
+  });
+
   it('has no offline stop while a provider can answer instead, and skips the offline one', async () => {
     circles.offline = new Set([PEER.providerId]);
     const plan = await planInferenceChain(first, [{ slot: 'openrouter' }]);

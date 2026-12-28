@@ -2,14 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { remoteCommand, shellQuote, sshStackCommands, type SshExec } from '../sshStackCommands';
+import { remoteCommand, sshStackCommands, type SshExec } from '../sshStackCommands';
 import { shExec } from './sshTestDoubles';
 
-describe('shellQuote and remoteCommand', () => {
-  it('quotes words a shell would split or expand', () => {
-    expect(shellQuote('scripts/env.sh')).toBe('scripts/env.sh');
-    expect(shellQuote("it's $HOME")).toBe(`'it'\\''s $HOME'`);
-    expect(shellQuote('')).toBe("''");
+describe('remoteCommand', () => {
+  it('quotes the words the login shell would split or expand, and leaves the rest bare', () => {
+    expect(remoteCommand('/s', ['bash', 'scripts/env.sh', "it's $HOME"])).toMatch(/ \/s bash scripts\/env\.sh 'it'\\''s \$HOME'$/);
   });
 
   it('refuses an environment name the shell would read as a command', () => {

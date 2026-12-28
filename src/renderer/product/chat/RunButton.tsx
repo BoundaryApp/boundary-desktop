@@ -1,4 +1,5 @@
 import React from 'react';
+import { STOP_HELD_TIP } from './chatLabels';
 
 /**
  * Send ↑ while idle, Stop ■ while a run is in flight (run-control spec 1.1). One element
@@ -14,7 +15,7 @@ export const RunButton: React.FC<{
 }> = ({ running, held, canSend, onSend, onStop }) => {
   const tip = running
     ? held
-      ? 'Stop · denies the pending request · Esc'
+      ? STOP_HELD_TIP
       : 'Stop · Esc'
     : canSend
       ? 'Send · Enter'

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Button } from '../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { useAssistantStackLifecycle } from './assistantStack';
 
 /** A drop shorter than this never shows, so a reconnect that works at once doesn't flash. */

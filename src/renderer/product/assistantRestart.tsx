@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from '../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import type { RunningWorkItem } from '../../shared/types/updates';
 import { errorText } from '../../shared/utils/errorText';
 import type { IpcResult } from '../../shared/ipc/result';

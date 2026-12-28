@@ -1,5 +1,5 @@
-import { Callout } from '../components/ui/alert';
-import { Button } from '../components/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
 import { TRASH } from './thisHost';
 
 /** After a coding folder goes to the Trash: where it went, Show in Trash and a way to dismiss. */

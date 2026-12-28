@@ -63,6 +63,24 @@ describe('NewWritingVoiceSheet', () => {
     expect((screen.getByRole('button', { name: 'Create voice' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('shows a file dialog that failed, and clears it when the next one opens', async () => {
+    let answer!: (picked: { paths: string[] }) => void;
+    const pick = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('IPC channel closed'))
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    stubVoices({ pick, check: vi.fn().mockResolvedValue(summary) });
+    render(<NewWritingVoiceSheet open onClose={() => {}} onCreated={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Choose files…' }));
+    expect(await screen.findByText('IPC channel closed')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Choose files…' }));
+    expect(screen.queryByText('IPC channel closed')).toBeNull();
+    // The sheet isn't busy while the dialog is open.
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(false);
+    answer({ paths: ['/a.md'] });
+    expect(await screen.findByText('1 pieces')).toBeTruthy();
+  });
+
   it('shows a thrown sample check error', async () => {
     stubVoices({ check: vi.fn().mockRejectedValue(new Error('IPC channel closed')) });
     render(<NewWritingVoiceSheet open onClose={() => {}} onCreated={() => {}} />);

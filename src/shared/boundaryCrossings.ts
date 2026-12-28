@@ -1,13 +1,13 @@
 /**
  * Crossing lines (boundary zones study decisions 7 and 8): what one turn's tools sent past the
  * inside, as kinds, counts and hosts. Pure. The only thing read from a tool's arguments is the
- * host of its URL argument, through `toolZone`; nothing else from them reaches a crossing.
+ * host of its URL argument, through `crossingVerdict`; nothing else from them reaches a crossing.
  */
-import { isLowerZone, toolZone, type ToolKind, type Zone } from './boundaryZones';
+import { crossingVerdict, isLowerZone, mcpToolParts, type CrossingKind, type Zone } from './boundaryZones';
 
 /** One kind of data a turn sent out, or one unknown tool. */
 export interface ToolCrossing {
-  kind: Exclude<ToolKind, 'stack' | 'mac'> | 'unknown';
+  kind: CrossingKind;
   /** The tool's name, for an unknown tool only. */
   name?: string;
   zone: Exclude<Zone, 'inside'>;
@@ -29,8 +29,8 @@ const HOSTS_KEPT = 20;
 export function turnCrossings(calls: readonly TurnToolCall[]): ToolCrossing[] {
   const byKey = new Map<string, ToolCrossing>();
   for (const call of calls) {
-    const verdict = toolZone(call.name, call.args ?? undefined);
-    if (verdict.zone === 'inside' || verdict.kind === 'stack' || verdict.kind === 'mac') continue;
+    const verdict = crossingVerdict(call.name, call.args);
+    if (!verdict) continue;
     const key = verdict.kind === 'unknown' ? `unknown:${call.name}` : verdict.kind;
     const crossing =
       byKey.get(key) ??
@@ -51,7 +51,7 @@ export function turnCrossings(calls: readonly TurnToolCall[]): ToolCrossing[] {
   return [...byKey.values()];
 }
 
-const KIND_WORDS: Record<Exclude<ToolCrossing['kind'], 'unknown'>, [string, string]> = {
+const KIND_WORDS: Record<Exclude<CrossingKind, 'unknown'>, [string, string]> = {
   'web-search': ['web search', 'web searches'],
   'page-read': ['page read', 'page reads'],
   browser: ['browser action', 'browser actions'],
@@ -99,12 +99,12 @@ export function crossingGroups(crossings: readonly ToolCrossing[]): CrossingGrou
     let toolName: string | null = null;
     if (crossing.kind === 'unknown') {
       const name = crossing.name ?? 'tool';
-      const match = /^mcp__([^_].*?)__(.+)$/.exec(name);
-      if (match) {
-        key = `mcp:${match[1]}`;
-        label = match[1];
-        words = [`${match[1]} call`, `${match[1]} calls`];
-        toolName = match[2];
+      const mcp = mcpToolParts(name);
+      if (mcp) {
+        key = `mcp:${mcp.server}`;
+        label = mcp.server;
+        words = [`${mcp.server} call`, `${mcp.server} calls`];
+        toolName = mcp.tool;
       } else {
         key = OTHER_TOOLS;
         label = 'Tool calls';

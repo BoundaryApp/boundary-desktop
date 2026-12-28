@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Stepper } from '../components/ui/stepper';
-import { Button } from '../components/ui/button';
-import { cn } from '../lib/utils';
+import { Stepper } from '@boundaryapp/ui/stepper';
+import { Button } from '@boundaryapp/ui/button';
+import { cn } from '@boundaryapp/ui/cn';
 import { useOptionalSetup } from './SetupContext';
 import { setupSteps } from './steps';
 import { SetupBackgroundStatus } from './SetupBackgroundStatus';
@@ -58,7 +58,7 @@ export const SetupShell: React.FC<SetupShellProps> = ({
   const hasFooter = Boolean(onBack || actions || skippable);
 
   return (
-    <div className="workbench flex h-screen w-screen overflow-hidden">
+    <div className="workbench wb-page flex h-screen w-screen overflow-hidden">
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="wb-setup-head">
           {currentStep !== null && <Stepper steps={stepperSteps} currentId={currentStep} />}

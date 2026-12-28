@@ -1,6 +1,7 @@
 import type { TwentyWorkspace } from '../../../shared/types/addons';
 import { createIpcStore, followMain, useIpcStore } from '../../lib/ipcStore';
 import { errorText } from '../../../shared/utils/errorText';
+import { entryName } from './addonCopy';
 import { callIpc, lineFromIpc } from './addonPageActions';
 import type { IpcResult } from '../../../shared/ipc/result';
 
@@ -78,7 +79,7 @@ export function hideMoveSteps(): void {
 /** The hosted workspaces; each is a `crm-<slug>` of its own and nothing runs here for them. */
 export const hostedOf = (all: TwentyWorkspace[] | null): TwentyWorkspace[] => (all ?? []).filter((w) => !w.local);
 
-export const agentName = (workspace: Pick<TwentyWorkspace, 'slug'>): string => `crm-${workspace.slug}`;
+export const agentName = (workspace: Pick<TwentyWorkspace, 'slug'>): string => entryName('twenty', workspace.slug);
 
 /** Opens the local Twenty signed in as its owner. Resolves to a line to show, or null. */
 export async function openLocalTwenty(): Promise<string | null> {

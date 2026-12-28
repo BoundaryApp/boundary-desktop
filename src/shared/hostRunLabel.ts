@@ -6,7 +6,7 @@
  * bridge's server key is `boundary`. With tool search on, the call arrives wrapped in `tool_call`
  * as `{ calls: [{ name, arguments }] }` (`tools/tool_search.py`).
  */
-import { splitCommandLine as splitStrict, splitWordsLenient } from './shellWords';
+import { splitCommandLine, splitWordsLenient } from './shellWords';
 
 export const HOST_RUN_HERMES_NAME = 'mcp__boundary__host_run';
 
@@ -32,9 +32,6 @@ export function hostRunArgsOf(
 export function hostRunCommandOf(name: string, args: Record<string, unknown> | null | undefined): string | null {
   return hostRunArgsOf(name, args)?.command ?? null;
 }
-
-/** Lenient split for labels: unreadable syntax stays in the words (see `shellWords.ts`). */
-export const splitCommandLine = splitWordsLenient;
 
 const MAX_PART = 48;
 
@@ -293,7 +290,7 @@ function looseStage(raw: string[]): ReadStage {
  * won't read ahead falls back to the lenient split, where redirections are found by shape.
  */
 function readStages(command: string): ReadStage[][] {
-  const strict = splitStrict(command);
+  const strict = splitCommandLine(command);
   if (strict) {
     return strict
       .map((stages) =>
@@ -309,7 +306,7 @@ function readStages(command: string): ReadStage[][] {
       .filter((stages) => stages.length > 0);
   }
   // `>|` is a clobbering `>`; the lenient split would read its `|` as a pipe.
-  return splitCommandLine(command.replace(/>\|/g, '>'))
+  return splitWordsLenient(command.replace(/>\|/g, '>'))
     .map((stages) => stages.map(looseStage).filter((stage) => stage.words.length > 0 || stage.write))
     .filter((stages) => stages.length > 0);
 }

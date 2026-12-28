@@ -1,33 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import type { ConfidentialProviderView } from '../../../shared/types/confidentialState';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Callout } from '../../components/ui/alert';
+import { Callout } from '@boundaryapp/ui/alert';
 import { AddConfidentialProviderSheet } from './AddConfidentialProviderSheet';
 import { ConfidentialProviderSheet, WithdrawnProviderSheet } from './ConfidentialProviderSheet';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { ConfidentialSpendSheet } from './ConfidentialSpendSheet';
 import { CONFIDENTIAL_COPY, formatUsd, modelNames } from './confidentialCopy';
 import { LevelBadge } from './LevelBadge';
+import { providerStatus } from './providerStatus';
 import { PoolSettingsSheet } from './PoolSettingsSheet';
 import { PoolsHelpSheet } from './PoolsHelpSheet';
 import { useConfidentialSpend } from './useConfidentialSpend';
 import { useConfidentialState } from './useConfidentialState';
 
-/** Under this many dollars a ready provider shows Low balance. */
-const LOW_BALANCE_USD = 5;
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-function rowStatus(provider: ConfidentialProviderView): { label: string; tone: string } {
-  if (provider.problem) {
-    const problem = CONFIDENTIAL_COPY.problem(provider.problem, provider.name, provider.live?.rateLimitedUntil ?? null, provider.live?.unpinned);
-    return { label: problem.label, tone: problem.tone === 'bad' ? 'is-bad' : 'is-warn' };
-  }
-  // Every Boundary chat sends tools, so a provider whose tool test failed serves none of them.
-  if (provider.live?.toolsWork === false) return { label: 'No agent chats', tone: 'is-warn' };
-  const balance = provider.live?.balance;
-  if (balance !== null && balance !== undefined && balance < LOW_BALANCE_USD) return { label: 'Low balance', tone: 'is-warn' };
-  return { label: 'Ready', tone: 'is-ok' };
-}
 
 function staleTitle(publishedAt: string | null): string {
   const published = publishedAt ? Date.parse(publishedAt) : Number.NaN;
@@ -170,7 +156,7 @@ export const ConfidentialProviders: React.FC<{
       {none ? null : (
         <ul className="wb-conf-rows">
           {added.map((provider) => {
-            const status = rowStatus(provider);
+            const status = providerStatus(provider);
             const balance = provider.live?.balance;
             return (
               <li key={provider.id} className="wb-conf-row" aria-label={provider.name}>

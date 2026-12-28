@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { RestartChoices, useAssistantRestart, useRunningWork, type AssistantRestart } from '../assistantRestart';
-import { Button } from '../../components/ui/button';
-import { Callout } from '../../components/ui/alert';
-import { Progress } from '../../components/ui/progress';
-import { StepListRow, type StepLook } from '../../components/ui/step-list';
-import { useCopyText } from '../../components/ui/ownerDocument';
-import { cn } from '../../lib/utils';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Button } from '@boundaryapp/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Progress } from '@boundaryapp/ui/progress';
+import { StepListRow, type StepLook } from '@boundaryapp/ui/step-list';
+import { useCopyText } from '@boundaryapp/ui/ownerDocument';
+import { cn } from '@boundaryapp/ui/cn';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import {
   type AddonCatalogEntry,
   type AddonId,

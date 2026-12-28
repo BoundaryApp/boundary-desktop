@@ -1,4 +1,5 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { safeStorage } from 'electron';
 import Store from 'electron-store';
 
 const applyLlmConnectionToHermes = vi.hoisted(() => vi.fn(async () => ({ success: true })));
@@ -22,13 +23,15 @@ vi.mock('../../assistant/hermes/hermesProjects', () => ({
 }));
 
 import { registerOnboardingHandlers } from '../ipcHandlers';
+import { watchDebugLog } from '../../../persistDebugLog';
 import { captureIpcHandlers } from '../../__tests__/captureIpcHandlers';
 import {
   clearOpenAiConfig,
-  getSlotApiKey,
+  getSlotConnectionMaterial,
   saveLlmConnection,
   saveLocalLlmEndpoint,
   saveOAuthCredentials,
+  slotHasStoredKey,
   updateLlmModel,
 } from '../OpenAiOnboardingStore';
 import { getAppDefaultModel, getAppDefaultSlot } from '../../inference/appInferenceChoice';
@@ -100,7 +103,7 @@ describe('onboarding:save-llm-connection', () => {
 
     expect(fetchMock.mock.calls[0]?.[0]).toBe('https://other.example/v1/chat/completions');
     expect(authorizationOf(fetchMock)).toBeUndefined();
-    expect(await getSlotApiKey('infrastructure')).not.toBe('sk-or-secret');
+    expect(slotHasStoredKey('infrastructure')).toBe(false);
   });
 
   it('does not reuse a slot key when the blank-key save points the slot at another URL', async () => {
@@ -123,7 +126,7 @@ describe('onboarding:save-llm-connection', () => {
 
     expect(authorizationOf(fetchMock)).toBeUndefined();
     expect(result.success).toBe(false);
-    expect(await getSlotApiKey('infrastructure')).toBe('sk-first');
+    expect((await getSlotConnectionMaterial('infrastructure'))?.apiKey).toBe('sk-first');
   });
 
   it('reuses the slot key when the blank-key save keeps the slot URL', async () => {
@@ -165,7 +168,71 @@ describe('onboarding:save-llm-connection', () => {
 
     expect(authorizationOf(fetchMock)).toBeUndefined();
     expect(result.success).toBe(true);
-    expect(await getSlotApiKey('local')).not.toBe('sk-or-secret');
+    expect((await getSlotConnectionMaterial('local'))?.apiKey).toBe('local');
+  });
+});
+
+describe('onboarding:adopt-local-llm failures in the debug log', () => {
+  const ENDPOINT = 'http://127.0.0.1:1234/v1';
+  const pick = { runtime: 'lmstudio', endpointUrl: ENDPOINT, modelId: 'private-model' };
+  let lines: string[];
+  let stop: () => void;
+
+  /** LM Studio on its port with one model, answering a chat with `chat`. */
+  function lmStudio(chat: () => Response) {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).endsWith('/chat/completions')) return chat();
+      if (String(url) === `${ENDPOINT}/models`) return Response.json({ data: [{ id: 'private-model' }] });
+      throw new Error('refused');
+    }));
+  }
+  const answers = () => Response.json({ choices: [{ message: { content: 'ready' } }] });
+
+  /** The logged failures' data, after checking that no line names the endpoint or the model. */
+  function failures(): unknown[] {
+    const own = lines.filter((line) => line.includes('local model not adopted'));
+    expect(own.join('\n')).not.toMatch(/127\.0\.0\.1|private-model|private reply/);
+    return own.map((line) => JSON.parse(line).data);
+  }
+
+  beforeEach(async () => {
+    await clearOpenAiConfig();
+    lines = [];
+    stop = watchDebugLog((line) => lines.push(line));
+  });
+  afterEach(() => {
+    stop();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('names discovery when the server is gone', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('refused')));
+
+    expect(await handlerFor('onboarding:adopt-local-llm')(pick)).toMatchObject({ success: false });
+    expect(failures()).toEqual([{ stage: 'discovery' }]);
+  });
+
+  it('names verification, with the HTTP status and not the reply', async () => {
+    lmStudio(() => new Response('private reply about private-model', { status: 500 }));
+
+    expect(await handlerFor('onboarding:adopt-local-llm')(pick)).toMatchObject({ success: false });
+    expect(failures()).toEqual([{ stage: 'verification', httpStatus: 500 }]);
+  });
+
+  it('names save when the keychain is unavailable', async () => {
+    lmStudio(answers);
+    vi.spyOn(safeStorage, 'isAsyncEncryptionAvailable').mockResolvedValue(false);
+
+    expect(await handlerFor('onboarding:adopt-local-llm')(pick)).toMatchObject({ success: false });
+    expect(failures()).toEqual([{ stage: 'save', encryptionAvailable: false }]);
+  });
+
+  it('logs nothing when the model is adopted', async () => {
+    lmStudio(answers);
+
+    expect(await handlerFor('onboarding:adopt-local-llm')(pick)).toMatchObject({ success: true });
+    expect(failures()).toEqual([]);
   });
 });
 
@@ -321,7 +388,7 @@ describe('handlers that take a slot (ADR 0074 §3)', () => {
     });
     expect(result.success).toBe(true);
     expect(result.status?.slots['provider:huggingface']?.configured).toBe(true);
-    expect(await getSlotApiKey('provider:huggingface')).toBe('hf-secret');
+    expect((await getSlotConnectionMaterial('provider:huggingface'))?.apiKey).toBe('hf-secret');
   });
 
   it('saves a pasted catalog key without verifying it first, encrypted on disk', async () => {
@@ -338,7 +405,7 @@ describe('handlers that take a slot (ADR 0074 §3)', () => {
 
     expect(result.success).toBe(true);
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(await getSlotApiKey('provider:huggingface')).toBe('hf-secret');
+    expect((await getSlotConnectionMaterial('provider:huggingface'))?.apiKey).toBe('hf-secret');
     expect(rawDocument()).not.toContain('hf-secret');
     expect(getAppDefaultSlot()).toBe('openrouter');
   });
@@ -371,7 +438,7 @@ describe('handlers that take a slot (ADR 0074 §3)', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(result.success).toBe(false);
-    expect(await getSlotApiKey('infrastructure')).toBeNull();
+    expect(slotHasStoredKey('infrastructure')).toBe(false);
   });
 
   it('clears chats and pins on a cleared catalog slot and moves the default on', async () => {

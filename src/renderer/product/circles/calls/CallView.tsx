@@ -1,6 +1,6 @@
 import React, { useId, useState } from 'react';
-import { Button } from '../../../components/ui/button';
-import { Sheet } from '../../../components/ui/sheet';
+import { Button } from '@boundaryapp/ui/button';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import type { Call } from './callService';
 import { CallStage } from './CallStage';
 import { DevicePickers } from './DevicePickers';

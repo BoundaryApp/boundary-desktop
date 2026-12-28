@@ -1,7 +1,6 @@
 /**
  * Messages between main and the Circles network utilityProcess (ADR 0032 §1). The process runs
- * the user's Circles (`circles-*`), or, as the phase 0 debug spike, loads the Holepunch modules
- * and replicates one Hypercore.
+ * the user's Circles (`circles-*`) and the stack link (`stack-link-*`).
  */
 import type {
   CallCheckResult,
@@ -32,15 +31,6 @@ import type { ServiceRequest, ServiceUpstream } from './serviceGateway';
 import type { FolderDeviceIntro, FolderRole } from './folderOps';
 import type { FolderSummary } from './folderRuntime';
 import type { FolderSecrets } from './sharedFolders';
-
-/**
- * What the phase 0 spike does once its addons are loaded: nothing more (`load`), create a
- * Hypercore and serve it (`seed`), or fetch the Hypercore with this key (`replicate`).
- */
-export type NetworkSpikeMode =
-  | { kind: 'load' }
-  | { kind: 'seed' }
-  | { kind: 'replicate'; key: string };
 
 /** What main keeps for each Circle, encrypted with safeStorage. Hex strings. */
 export interface CircleSecrets {
@@ -191,13 +181,6 @@ export interface CallTunnelReply {
 
 export type MainToNetwork =
   | {
-      type: 'start';
-      storageDir: string;
-      mode: NetworkSpikeMode;
-      /** DHT bootstrap nodes as `host:port`; Hyperswarm's public ones when omitted. */
-      bootstrap?: string[];
-    }
-  | {
       /** Run Circles: the user's seeds (hex), name and the Circles this device belongs to. */
       type: 'circles-start';
       storageDir: string;
@@ -205,6 +188,7 @@ export type MainToNetwork =
       deviceSeed: string;
       name: string;
       circles: CircleSecrets[];
+      /** DHT bootstrap nodes as `host:port`; Hyperswarm's public ones when omitted. */
       bootstrap?: string[];
       /** What members have used today, so a restart doesn't refill their limits. */
       usage?: CircleDayUsage;
@@ -240,8 +224,6 @@ export interface SharedModelCall {
 export type ServiceCall = Omit<ServiceRequest, 'id' | 'circle'>;
 
 export type NetworkToMain =
-  /** Native addons the process has loaded, by package name, and the required ones it has not. */
-  | { type: 'addons'; loaded: string[]; missing: string[] }
   /** `addons` are the native addons that had loaded when it failed. */
   | { type: 'start-failed'; error: string; addons: string[] }
   | { type: 'stopped' }
@@ -266,8 +248,11 @@ export type NetworkToMain =
   | { type: 'log'; message: string; data?: Record<string, unknown> }
   /** A diagnostics event (metadata only); `at` is the process's wall clock in ms. */
   | { type: 'diag'; at: number; event: string; data: Record<string, unknown> }
-  /** A shared-model reply: one head, chunks, then one end. An end with no head means it never reached the provider. */
-  /** `headers`: reply headers a shared service's forward rules pass back, lower case. */
+  /**
+   * A shared-model reply: one head, chunks, then one end. An end with no head means it never
+   * reached the provider. `headers`: reply headers a shared service's forward rules pass back,
+   * lower case.
+   */
   | { type: 'shared-head'; id: number; status: number; contentType: string; headers?: Record<string, string> }
   | { type: 'shared-chunk'; id: number; data: Uint8Array }
   | { type: 'shared-end'; id: number; error?: string }

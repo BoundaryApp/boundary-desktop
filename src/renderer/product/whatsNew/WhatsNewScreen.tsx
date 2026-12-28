@@ -4,7 +4,7 @@ import { loadGuide } from './content';
 import { ReleaseShot } from './ReleaseShot';
 import { useWhatsNew } from './state';
 import './whatsNew.css';
-import { Switch } from '../../components/ui/switch';
+import { Switch } from '@boundaryapp/ui/switch';
 
 const shortVersion = (version: string) => version.replace(/^\d+\.\d+\.\d+-/, '');
 

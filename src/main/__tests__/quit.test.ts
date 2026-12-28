@@ -24,7 +24,6 @@ const h = vi.hoisted(() => {
       hostBridge: step('hostBridge'),
       calendarHelper: step('calendarHelper'),
       experiments: step('experiments'),
-      circlesNetwork: step('circlesNetwork'),
       addonRuns: vi.fn(() => void order.push('addonRuns')),
       stackInstallRuns: vi.fn(() => void order.push('stackInstallRuns')),
       engineCreateRuns: vi.fn(() => void order.push('engineCreateRuns')),
@@ -74,13 +73,12 @@ vi.mock('../services/assistant/hermes/workloadScheduler', () => ({ withdrawHeldT
 vi.mock('../services/hostBridge/hostBridgeService', () => ({ stopHostBridge: h.steps.hostBridge }));
 vi.mock('../services/assistant/calendar/macCalendarHelper', () => ({ stopMacCalendarHelper: h.steps.calendarHelper }));
 vi.mock('../experiments', () => ({ stopExperiments: h.steps.experiments, experimentQuitWarnings: () => h.warnings }));
-vi.mock('../../../packages/circles/src/main/networkSpike', () => ({ stopCirclesNetworkSpike: h.steps.circlesNetwork }));
 vi.mock('../../../packages/circles/src/main/usedServicesRuntime', () => ({
   getUsedServices: () => ({ closeAll: h.steps.usedServices }),
 }));
 vi.mock('../../../packages/circles/src/main/circlesService', () => ({ stopCircles: h.steps.circles }));
 // Production code imports Circles through its entry; expose the mocks above through it.
-vi.mock('@boundary/circles/main', async () => ({ ...(await import('../../../packages/circles/src/main/networkSpike')), ...(await import('../../../packages/circles/src/main/usedServicesRuntime')), ...(await import('../../../packages/circles/src/main/circlesService')) }));
+vi.mock('@boundary/circles/main', async () => ({ ...(await import('../../../packages/circles/src/main/usedServicesRuntime')), ...(await import('../../../packages/circles/src/main/circlesService')) }));
 vi.mock('../services/inference/inferenceRouterService', () => ({ stopInferenceRouter: h.steps.inferenceRouter }));
 vi.mock('../services/containerRuntime', () => ({ stopBundledMachineIfStarted: h.steps.bundledMachine }));
 vi.mock('../services/dockerService', () => ({ dockerService: { destroy: h.steps.dockerDestroy } }));
@@ -141,7 +139,6 @@ describe('runQuitTeardown', () => {
       'hostBridge',
       'calendarHelper',
       'experiments',
-      'circlesNetwork',
       'addonRuns',
       'stackInstallRuns',
       'engineCreateRuns',
@@ -155,7 +152,7 @@ describe('runQuitTeardown', () => {
       'bundledMachine',
       'dockerDestroy',
     ]);
-    expect(Object.keys(stepMs)).toHaveLength(14);
+    expect(Object.keys(stepMs)).toHaveLength(13);
   });
 
   it('suspends add-on runs before the stack stops', async () => {
@@ -257,6 +254,37 @@ describe('process error handlers (G15-11)', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(exitSpy).toHaveBeenCalledWith(1);
     expect(h.steps.dockerDestroy).toHaveBeenCalled();
+  });
+
+  it('logs a docker client that fails to close at the deadline, then exits', async () => {
+    await loadQuit();
+    h.steps.assistantStack.mockImplementationOnce(() => new Promise(() => undefined));
+    h.steps.dockerDestroy.mockImplementationOnce(() => {
+      throw new Error('socket gone');
+    });
+    h.processHandlers.uncaughtException(new Error('boom'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.persistDebugLog).toHaveBeenCalledWith('startup', 'docker client close failed', {
+      after: 'uncaughtException',
+      message: 'Error: socket gone',
+    });
+    expect(h.persistDebugLog.mock.invocationCallOrder.at(-1)).toBeLessThan(exitSpy.mock.invocationCallOrder[0]);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('logs a docker client that fails to close on a signal before ready, then exits', async () => {
+    await loadQuit();
+    h.appReady = false;
+    h.steps.dockerDestroy.mockImplementationOnce(() => {
+      throw new Error('socket gone');
+    });
+    h.processHandlers.SIGTERM();
+    expect(h.persistDebugLog).toHaveBeenCalledWith('startup', 'docker client close failed', {
+      after: 'SIGTERM',
+      message: 'Error: socket gone',
+    });
+    expect(exitSpy).toHaveBeenCalledWith(143);
   });
 
   it('stops writing to the console once the fatal exit has started', async () => {

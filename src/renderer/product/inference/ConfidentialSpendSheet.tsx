@@ -1,7 +1,8 @@
 import React from 'react';
-import { Button } from '../../components/ui/button';
+import { FormError } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
 import { formatTokenCount } from '../../../shared/utils/format';
-import { Sheet } from '../../components/ui/sheet';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import {
   CONFIDENTIAL_COPY,
   formatSpendCost,
@@ -15,7 +16,7 @@ export const ConfidentialSpendSheet: React.FC<{
   open: boolean;
   onClose: () => void;
 }> = ({ open, onClose }) => {
-  const { spend } = useConfidentialSpend(open);
+  const { spend, loading, failed } = useConfidentialSpend(open);
   const copy = CONFIDENTIAL_COPY.spend;
   if (!open) return null;
   const withoutCounts =
@@ -30,6 +31,9 @@ export const ConfidentialSpendSheet: React.FC<{
       title={copy.title}
       actions={<Button onClick={onClose}>Close</Button>}
     >
+      {loading ? <p>{copy.loading}</p> : null}
+      <FormError>{failed ? copy.failed : null}</FormError>
+      {!loading && !failed && !spend ? <p>{copy.noRecord}</p> : null}
       {/* Main gives every added provider a row, so no turns, not no rows, is the empty case. */}
       {spend && spend.totalTurns === 0 ? <p>{copy.empty}</p> : null}
       {spend && spend.totalTurns > 0 ? (

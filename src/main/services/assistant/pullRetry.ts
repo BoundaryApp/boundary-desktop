@@ -10,7 +10,7 @@ export const PULL_RETRY_DELAYS_MS = [5_000, 15_000] as const;
 
 // Failures of the connection itself, as Docker and Podman word them.
 const NETWORK_FAILURE =
-  /TLS handshake timeout|i\/o timeout|connection reset by peer|unexpected EOF|request canceled while waiting for connection|Client\.Timeout exceeded|no such host|Temporary failure in name resolution|network is unreachable|503 Service Unavailable|502 Bad Gateway|504 Gateway Timeout/i;
+  /TLS handshake timeout|i\/o timeout|connection reset by peer|unexpected EOF|request canceled while waiting for connection|Client\.Timeout exceeded|no such host|server misbehaving|Temporary failure in name resolution|network is unreachable|503 Service Unavailable|502 Bad Gateway|504 Gateway Timeout/i;
 
 // The failure came from talking to a registry, not from starting a container.
 const REGISTRY_REQUEST = /https?:\/\/|\bpull|\bregistry|\bblobs?\b|\bmanifests?\b|download failed/i;

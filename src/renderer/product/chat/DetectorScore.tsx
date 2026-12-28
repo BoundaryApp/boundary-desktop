@@ -9,7 +9,7 @@ import {
   type DetectorStatus,
 } from '../../../shared/types/writingCheck';
 import { DETECTED_SCORE } from './writingCheckView';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 
 /**
  * The detector add-on's score in the Check pane (writing check spec, phase 5). Shown only when

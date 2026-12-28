@@ -2,7 +2,7 @@ import { safeStorage } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   clearOpenAiConfig,
-  getSlotApiKey,
+  getSlotConnectionMaterial,
   saveLocalLlmEndpoint,
 } from '../onboarding/OpenAiOnboardingStore';
 import { decryptFromBase64, replaceCiphertext, tryDecryptFromBase64 } from '../secrets/osEncryption';
@@ -102,9 +102,9 @@ describe('stores keep the re-encrypted value', () => {
       modelId: 'qwen3:14b',
     });
     const decrypt = rotateKeyOnce('ollama-rotated');
-    expect(await getSlotApiKey('local')).toBe('ollama');
+    expect((await getSlotConnectionMaterial('local'))?.apiKey).toBe('ollama');
 
-    await getSlotApiKey('local');
+    await getSlotConnectionMaterial('local');
     expect(decrypt.mock.calls[1]?.[0].toString('utf-8')).toBe('ollama-rotated');
   });
 });

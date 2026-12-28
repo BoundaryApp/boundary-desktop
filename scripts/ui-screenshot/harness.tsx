@@ -6,13 +6,9 @@
  * The images are published, so the harness shows only what the public repository ships. The
  * built-in agent takes its name from the app, and nothing here names a private experiment.
  */
-import '@fontsource-variable/ibm-plex-sans/wght.css';
-import '@fontsource-variable/ibm-plex-sans/wght-italic.css';
-import '@fontsource/ibm-plex-serif/latin-400.css';
-import '@fontsource/ibm-plex-serif/latin-400-italic.css';
-import '@fontsource/ibm-plex-serif/latin-600.css';
-import '@fontsource/ibm-plex-mono/latin-400.css';
-import '@fontsource/ibm-plex-mono/latin-500.css';
+import '@boundaryapp/ui/fonts.css';
+// Before the components, as the app loads its stylesheet.
+import './harness.css';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ProjectAgentMembership } from '../../src/shared/projectAgents';
@@ -39,7 +35,6 @@ import { circleMember, circleSnapshot, runningCircles } from '../../src/renderer
 import { ProductReadyShell } from '../../src/renderer/product/ProductReadyShell';
 import type { ProductDestination } from '../../src/renderer/product/destinations';
 import { LAST_LINE, NOW } from '../lib/harnessConstants.mjs';
-import './harness.css';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') === 'light' ? 'light' : 'dark';
@@ -598,7 +593,6 @@ const sharedServicesView: SharedServicesView = {
 
 const withState = <T extends object>(value: T) => () => Promise.resolve({ success: true, state: circleState, ...value });
 
-/** Bridge namespaces whose calls need a real-looking reply; the rest are inert. */
 /** The Inference screen has a connected OpenRouter account; the models and prices are invented. */
 const inferenceShown = params.get('view') === 'inference';
 const cloudModel = (id: string, displayName: string, contextLength: number, prompt: number, completion: number): ListedModel => ({
@@ -614,6 +608,7 @@ const cloudModels = [
   cloudModel('example/willow-coder', 'Willow Coder', 262_144, 0.3, 1.2),
 ];
 
+/** Bridge namespaces whose calls need a real-looking reply; the rest are inert. */
 const bridge: Record<string, Record<string, unknown>> = {
   hermesChat: {
     listThreads: ok({ success: true, threads }),
@@ -665,6 +660,8 @@ const bridge: Record<string, Record<string, unknown>> = {
     list: ok({ success: true, channels, lastOpened: { kind: 'hermes', id: openChat } }),
   },
   projects: {
+    // No project create was running; the chat screen asks on mount.
+    createRunning: ok({ success: true, running: null }),
     list: ok({ success: true, projects, activeId: 'garden', rpcAvailable: true }),
     inspectRemove: ok(removeFacts),
     inspectSources: ok({
@@ -785,6 +782,8 @@ const bridge: Record<string, Record<string, unknown>> = {
   writingCheck: {
     detectorStatus: ok({ available: false }),
   },
+  // The Inference screen asks whether agent sign-up is switched on.
+  featureFlags: { get: ok({ flags: [] }) },
   // No agent sign-ups have run.
   providerSignup: { runs: ok([]) },
   onboarding: {

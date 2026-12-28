@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { SetupShell } from '../SetupShell';
 import { useOptionalSetup } from '../SetupContext';
 import { setupSteps } from './index';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { StartupScreen } from '../../product/startup/StartupScreen';
 import { StackLocationErrorActions } from '../../product/StackLocationErrorActions';
 import {
@@ -18,7 +18,7 @@ export const AssistantStackStep: React.FC<SetupStepProps> = ({ title, descriptio
   const setup = useOptionalSetup();
   const description = setup?.snapshot.onboardingStatus?.configured
     ? withModel
-    : `${APP_NAME} starts its assistant services on this machine. Connect a model in Settings to get replies.`;
+    : `${APP_NAME} starts its assistant services on this machine. Connect a model in Inference to get replies.`;
   const assistantStackStatus = useAssistantStackStatus();
   const lifecycle = useAssistantStackLifecycle();
   const { start, running, error } = useStackStart();

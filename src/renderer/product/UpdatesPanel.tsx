@@ -1,14 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { SOVEREIGN_AGENT_STACK_VERSION } from '../../shared/assistantStackConstants';
 import type { UpdateChannel } from '../../shared/types/updates';
-import { Segmented } from '../components/ui/segmented';
-import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
+import { Segmented } from '@boundaryapp/ui/segmented';
+import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
 import { UpdateTasks, runUpdateAction, useRestartToInstall, useUpdates } from './updates';
 import { describeUpdate, type UpdateDescription } from './updateModel';
 import { APP_NAME } from '../../shared/buildIdentity';
-import { Button } from '../components/ui/button';
-import { Switch } from '../components/ui/switch';
-import { Input } from '../components/ui/input';
+import { Button } from '@boundaryapp/ui/button';
+import { Switch } from '@boundaryapp/ui/switch';
+import { Input } from '@boundaryapp/ui/input';
 import type { LocalStackUpgradeResult } from '../../shared/types/assistantStack';
 import { LocalUpgradeCallout } from './stackLocationCallouts';
 import { CrashReportsSection } from './CrashReportsSection';
@@ -21,7 +21,6 @@ const HERO_ICON: Record<HeroTone, React.ReactNode> = {
   warn: <path d="M10 4v7M10 14.5v.5" />,
 };
 
-/** The personal key a gated feed needs. The field never shows the saved key. */
 /**
  * What the agent stack's upgrade hooks left after the last pin move, until dismissed. Read again
  * when the stack becomes ready, since the hooks run during that start.
@@ -66,6 +65,7 @@ function useLocalUpgradeResult(): [
   return [result, dismiss, resolve];
 }
 
+/** The personal key a gated feed needs. The field never shows the saved key. */
 const FeedKeyRow: React.FC<{ onSave: (key: string) => void }> = ({ onSave }) => {
   const [key, setKey] = useState('');
   return (

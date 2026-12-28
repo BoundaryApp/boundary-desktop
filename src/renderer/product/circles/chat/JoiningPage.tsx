@@ -1,6 +1,6 @@
 import React from 'react';
 import type { CircleJoinState } from '@boundary/circles/shared';
-import { Button } from '../../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { useAction } from '../useCircles';
 import './circleChat.css';
 

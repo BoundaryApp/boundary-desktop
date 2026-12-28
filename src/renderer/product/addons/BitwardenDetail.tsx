@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Button } from '../../components/ui/button';
-import { Callout } from '../../components/ui/alert';
-import { Pill } from '../../components/ui/badge';
+import { Button } from '@boundaryapp/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Pill } from '@boundaryapp/ui/badge';
 import {
   isAddonScriptFailure,
   type AddonId,

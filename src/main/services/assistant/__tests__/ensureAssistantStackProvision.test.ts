@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { recordDebugLog } from '../../../__tests__/recordDebugLog';
 import {
   __test,
   ensureAssistantStackAndApplyLlm,
@@ -17,7 +18,9 @@ import {
 } from '../hermes/projectMountState';
 import { __resetLlmProxyKeeperForTests } from '../llmProxyKeyKeeper';
 import { resetStackModeCacheForTests } from '../localStackMode';
+import { addCodingGrantRecord, isHermesPending, resetCodingGrantStoreForTests } from '../coding/codingGrantStore';
 import { onBeforeStackUp, onHermesReplaced } from '../hermesLifecycle';
+import { describeStartupError } from '../../../../shared/startupErrors';
 import type { AssistantStackLifecycleSnapshot } from '../../../../shared/types/assistantStack';
 
 const runComposeStreaming = vi.fn();
@@ -38,6 +41,8 @@ const ensureAddonMountSources = vi.fn(async (_root: string) => {});
 const httpOk = vi.fn();
 const removeIncompleteHermesProfiles = vi.fn();
 const writeProjectsOverlay = vi.fn();
+const overlay = vi.hoisted(() => ({ changed: false }));
+const syncOverlayAndRecreate = vi.hoisted(() => vi.fn());
 const n8n = vi.hoisted(() => ({ enabled: false }));
 /** The stored LightRAG setting; undefined until something writes it. */
 const rag = vi.hoisted(() => ({ setting: undefined as boolean | undefined }));
@@ -163,10 +168,15 @@ vi.mock('../hermes/hermesProjectsOverlay', async (importOriginal) => ({
   writeHermesProjectsOverlay: (...args: unknown[]) => writeProjectsOverlay(...args),
   rewriteHermesProjectsOverlay: async (...args: unknown[]) => {
     await writeProjectsOverlay(...args);
-    return { changed: false };
+    return { changed: overlay.changed };
   },
   ensureProjectMountPoints: () => {},
   removeProjectMountPoint: async () => {},
+}));
+
+vi.mock('../hermes/hermesProjects', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../hermes/hermesProjects')>()),
+  syncOverlayAndRecreate,
 }));
 
 vi.mock('../hermesWorkerKey', () => ({
@@ -381,6 +391,27 @@ describe('ensureAssistantStackRunning host setup gating', () => {
     }
   });
 
+  it('records the coding folders `up` was given, and keeps one granted during the health wait pending', async () => {
+    resetCodingGrantStoreForTests();
+    onTestFinished(resetCodingGrantStoreForTests);
+    const grant = (hostPath: string) =>
+      addCodingGrantRecord({ hostPath, projectId: null, origin: 'add', createdByBoundary: false });
+    grant('/Users/ada/Code');
+    isHostSetupComplete.mockReturnValue(true);
+    stackComesUpOnCompose();
+    __test.resetLifecycle();
+    onTestFinished(
+      onAssistantStackLifecycle(({ stage }) => {
+        if (stage === 'health') grant('/Users/ada/Later');
+      })
+    );
+
+    expect((await ensureAssistantStackRunning()).success).toBe(true);
+
+    expect(isHermesPending('/Users/ada/Code')).toBe(false);
+    expect(isHermesPending('/Users/ada/Later')).toBe(true);
+  });
+
   it('runs the before-up listeners before `up`', async () => {
     isHostSetupComplete.mockReturnValue(true);
     stackComesUpOnCompose();
@@ -515,6 +546,27 @@ describe('ensureAssistantStackRunning host setup gating', () => {
     expect(markComplete).toHaveBeenCalledTimes(1);
   });
 
+  it('logs a failed project remount on a running stack without its text, which can hold paths', async () => {
+    isHostSetupComplete.mockReturnValue(true);
+    __test.resetLifecycle();
+    const lines = recordDebugLog();
+    const remountLines = () => lines.filter((line) => line.message.startsWith('project remount'));
+    overlay.changed = true;
+    try {
+      syncOverlayAndRecreate.mockResolvedValueOnce({ success: false, error: 'no such folder: /Users/a/site' });
+      expect((await ensureAssistantStackRunning()).success).toBe(true);
+      await vi.waitFor(() =>
+        expect(remountLines()).toEqual([{ area: 'assistant-stack', message: 'project remount failed', data: {} }])
+      );
+      syncOverlayAndRecreate.mockRejectedValueOnce(new Error('no such folder: /Users/a/site'));
+      __test.resetLifecycle();
+      expect((await ensureAssistantStackRunning()).success).toBe(true);
+      await vi.waitFor(() => expect(remountLines().at(1)?.data).toEqual({ errorName: 'Error' }));
+    } finally {
+      overlay.changed = false;
+    }
+  });
+
   it('recreates a running proxy once when its key was still in .env', async () => {
     isHostSetupComplete.mockReturnValue(true);
     clearLlmKeysFromProjectEnv.mockResolvedValue(true);
@@ -615,16 +667,104 @@ describe('ensureAssistantStackRunning host setup gating', () => {
   });
 
   describe('after a pin change', () => {
-    it('rebuilds the local images once', async () => {
+    const OFFLINE =
+      'failed to solve: python:3.12-alpine: failed to resolve source metadata for docker.io/library/python:3.12-alpine: failed to do request: Head "https://registry-1.docker.io/v2/library/python/manifests/3.12-alpine": dial tcp: lookup registry-1.docker.io: no such host';
+    const streamed = (verb: 'build' | 'up') =>
+      runComposeStreaming.mock.calls.map(([, args]) => args as string[]).filter((args) => args.includes(verb));
+
+    /** Compose where each verb exits as given; Hermes answers only after an `up` when `healthy`. */
+    function compose(options: { build?: string; up?: string; healthy?: boolean }): void {
+      let up = false;
+      runComposeStreaming.mockImplementation(async (_runtime, args: string[]) => {
+        const failure = args.includes('build') ? options.build : options.up;
+        if (failure) return { stdout: '', stderr: failure, code: 1 };
+        if (args.includes('up')) up = options.healthy ?? true;
+        return { stdout: '', stderr: '', code: 0 };
+      });
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: up })) as unknown as typeof fetch);
+    }
+
+    /** Runs the start with time faked, so download retries and the health wait take no real time. */
+    async function startWithFakeTime(): ReturnType<typeof ensureAssistantStackRunning> {
       isHostSetupComplete.mockReturnValue(true);
       needsImageBuild.mockReturnValue(true);
-      stackComesUpOnCompose();
+      __test.resetLifecycle();
+      vi.useFakeTimers();
+      let settled = false;
+      const result = ensureAssistantStackRunning().finally(() => {
+        settled = true;
+      });
+      while (!settled) {
+        await vi.advanceTimersByTimeAsync(5_000);
+        await new Promise((resolve) => realSetImmediate(resolve));
+      }
+      return result;
+    }
+
+    it('rebuilds the local images once, before `up`', async () => {
+      isHostSetupComplete.mockReturnValue(true);
+      needsImageBuild.mockReturnValue(true);
+      const order: string[] = [];
+      stackComesUpOnCompose((args) => void order.push(args.includes('build') ? 'build' : 'up'));
+      markImagesBuilt.mockImplementation(async () => void order.push('recorded'));
       __test.resetLifecycle();
 
       const result = await ensureAssistantStackRunning();
       expect(result.success).toBe(true);
-      expect(upCall().args).toEqual(expect.arrayContaining(['up', '-d', '--build']));
+      expect(order).toEqual(['build', 'recorded', 'up']);
+      expect(upCall().args).not.toContain('--build');
+    });
+
+    it('keeps the finished build when the stack then fails its health check', async () => {
+      compose({ healthy: false });
+
+      const result = await startWithFakeTime();
+      expect(result.error).toMatch(/did not become healthy/);
       expect(markImagesBuilt).toHaveBeenCalledTimes(1);
+      expect(describeStartupError(result.error).kind).toBe('health');
+    });
+
+    it('starts on the images it has when the build can’t reach the registry, and still owes the build', async () => {
+      compose({ build: OFFLINE });
+
+      const result = await startWithFakeTime();
+      expect(result.success).toBe(true);
+      expect(streamed('up')).toHaveLength(1);
+      expect(streamed('up')[0]).not.toContain('--build');
+      expect(markImagesBuilt).not.toHaveBeenCalled();
+    });
+
+    it('asks for the internet when an image is missing too, without waiting through the retries again', async () => {
+      compose({ build: OFFLINE, up: OFFLINE });
+
+      const result = await startWithFakeTime();
+      expect(result.success).toBe(false);
+      expect(describeStartupError(result.error).kind).toBe('network');
+      expect(streamed('up')).toHaveLength(1);
+    });
+
+    it('says the update needs the internet when the older images don’t start', async () => {
+      compose({ build: OFFLINE, healthy: false });
+
+      const result = await startWithFakeTime();
+      expect(result.error).toMatch(/did not become healthy/);
+      expect(describeStartupError(result.error).kind).toBe('unfinished-update');
+    });
+
+    it('says the same when they time out with container logs attached', async () => {
+      compose({ build: OFFLINE, up: 'Compose timed out.\n\n--- opencode logs, last lines ---\nexit' });
+
+      const result = await startWithFakeTime();
+      expect(describeStartupError(result.error).kind).toBe('unfinished-update');
+    });
+
+    it('fails the start on a build error that isn’t the network', async () => {
+      compose({ build: 'failed to solve: process "/bin/sh -c false" did not complete successfully: exit code: 1' });
+
+      const result = await startWithFakeTime();
+      expect(result.success).toBe(false);
+      expect(streamed('up')).toHaveLength(0);
+      expect(markImagesBuilt).not.toHaveBeenCalled();
     });
 
     it('runs the upgrade hooks after setup.sh, before setup counts as done', async () => {

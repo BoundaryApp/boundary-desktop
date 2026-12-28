@@ -1,25 +1,27 @@
 <!doctype html>
-<!-- Source for social-preview.png (1280 x 640), the GitHub social preview for the public repo
-     (Settings > General > Social preview). It promotes Boundary Desktop: the app icon and product
-     name lead, and boundary.sh's mark and wordmark sit small in the corner. Background, wordmark
-     font and colours match boundary.sh's og.png.
+<!-- Source for boundary-desktop-social-preview.png (1280 x 640), the GitHub social preview for the
+     public repo (Settings > General > Social preview, uploaded by hand). It promotes Boundary Desktop:
+     the app icon and product name lead, and boundary.sh's mark and wordmark sit small in the corner.
+     The fonts load from Google Fonts, so rendering needs a network connection.
      Render with headless Chrome from this folder:
      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars --allow-file-access-from-files \
-       --window-size=1280,640 --virtual-time-budget=5000 --screenshot=social-preview.png social-preview.html -->
+       --window-size=1280,640 --virtual-time-budget=5000 --screenshot=boundary-desktop-social-preview.png social-preview.html -->
 <html><head><meta charset="utf-8">
-<link href="https://fonts.googleapis.com/css2?family=Darker+Grotesque:wght@700&family=IBM+Plex+Sans:wght@400&display=block" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Darker+Grotesque:wght@700&family=Atkinson+Hyperlegible+Next:wght@400&family=Atkinson+Hyperlegible&family=IBM+Plex+Mono:wght@400;500&display=block" rel="stylesheet">
 <style>
   html, body { margin: 0; width: 1280px; height: 640px; background: #15111E; overflow: hidden }
-  body { position: relative; display: flex; align-items: center; justify-content: center; gap: 44px;
-    padding-bottom: 24px; box-sizing: border-box }
+  body { position: relative; display: flex; align-items: center; gap: 56px;
+    padding: 0 0 64px 120px; box-sizing: border-box }
   .glow { position: absolute; inset: 0; pointer-events: none;
-    background: radial-gradient(460px 360px at 270px 300px, rgba(139,135,248,.14), rgba(139,135,248,0) 70%) }
-  /* icon.svg has a 100-unit margin on its 1024 grid; the negative margins trim it. */
-  img.icon { position: relative; width: 320px; height: 320px; margin: -31px -31px -31px -31px; display: block }
-  .text { position: relative; display: flex; flex-direction: column }
-  .name { font: 700 104px/1 'Darker Grotesque', sans-serif; color: #E9E5DB; letter-spacing: -.005em; margin-top: -18px }
-  .tag { font: 400 33px/1.25 'IBM Plex Sans', sans-serif; color: #A9A4B6; margin: 14px 0 0 4px }
-  .byline { position: absolute; left: 125px; bottom: 48px; display: flex; align-items: center; gap: 10px; opacity: .7 }
+    background: radial-gradient(circle 300px at 260px 320px, rgba(108,92,231,.175), rgba(108,92,231,0)) }
+  /* icon.svg has a 100-unit margin on its 1024 grid; the negative margins trim it to a 256px tile. */
+  img.icon { position: relative; width: 320px; height: 320px; margin: -32px; display: block }
+  .text { -webkit-font-smoothing: antialiased; position: relative; top: 6.5px; display: flex; flex-direction: column }
+  .name { font: 700 104px/1 'Darker Grotesque', sans-serif; color: #E9E5DB; letter-spacing: -.01em; margin-top: -18px }
+  .tag { font: 400 42px/1.25 'Atkinson Hyperlegible Next', sans-serif; color: #C9C6BD; margin-top: 7px }
+  .meta { font: 500 18px/1.25 'IBM Plex Mono', monospace; color: #8E8A99; letter-spacing: .08em; margin-top: 28px }
+  .meta i { font-style: normal; color: #D7B455 }
+  .byline { position: absolute; left: 127px; bottom: 48px; display: flex; align-items: center; gap: 10px; opacity: .7 }
   .byline svg { width: 30px; height: 30px; display: block }
   .byline span { font: 700 34px/1 'Darker Grotesque', sans-serif; color: #E9E5DB; margin-top: -6px }
 </style></head>
@@ -28,7 +30,8 @@
   <img class="icon" src="../../src/assets/icon.svg" alt="">
   <div class="text">
     <span class="name">Boundary Desktop</span>
-    <span class="tag">Your setup and data outlive your agent</span>
+    <span class="tag">Your setup outlives your agent.</span>
+    <span class="meta">OPEN SOURCE <i>·</i> MIT <i>·</i> POWERED BY HERMES</span>
   </div>
   <div class="byline">
     <svg viewBox="0 0 100 100">

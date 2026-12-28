@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../__tests__/electronApiFake';
 import { emptyInferenceProvidersStatus, type InferenceProvidersStatus } from '../../../shared/types/onboarding';
 import {
-  getInferenceStatus,
   refreshInferenceStatus,
   takeInferenceStatus,
   useInferenceStatus,
@@ -79,7 +78,7 @@ describe('inference status store', () => {
     const getStatus = vi.fn().mockResolvedValue(local);
     stubElectronAPI({ onboarding: { getStatus } });
     await takeInferenceStatus({});
-    expect(getInferenceStatus()).toBe(local);
+    expect(renderHook(() => useInferenceStatus()).result.current.status).toBe(local);
     expect(getStatus).toHaveBeenCalledTimes(1);
   });
 
@@ -90,7 +89,7 @@ describe('inference status store', () => {
     await takeInferenceStatus({ status: openrouter });
     slow.resolve(local);
     await pending;
-    expect(getInferenceStatus()).toBe(openrouter);
+    expect(renderHook(() => useInferenceStatus()).result.current.status).toBe(openrouter);
   });
 
   it('reports a failed fetch with an empty status', async () => {

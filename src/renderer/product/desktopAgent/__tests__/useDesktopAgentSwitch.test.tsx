@@ -11,8 +11,13 @@ function Reader({ label }: { label: string }) {
   return <span data-testid={label}>{`${on ? 'on' : 'off'} ${hidden ? 'hidden' : 'shown'} ${shortcut ?? 'none'}`}</span>;
 }
 
+interface Handlers {
+  changed?: (on: boolean) => void;
+  hidden?: (hidden: boolean) => void;
+}
+
 function stubSwitch() {
-  const handlers: { changed?: (on: boolean) => void; hidden?: (hidden: boolean) => void } = {};
+  const handlers: Handlers = {};
   const get = vi.fn().mockResolvedValue({ available: true, on: true, hidden: false, shortcut: 'Control+Alt+B' });
   stubElectronAPI({
     desktopAgent: {
@@ -63,5 +68,20 @@ describe('useDesktopAgentSwitch (ADR 0058)', () => {
     unmount();
     render(<Reader label="settings" />);
     expect(screen.getByTestId('settings').textContent).toBe('on shown none');
+  });
+
+  // Each event carries one field, so the rest still comes from the read.
+  it.each([
+    ['the button turned off', (h: Handlers) => h.changed?.(false), 'off shown Control+Alt+B'],
+    ['the button hidden', (h: Handlers) => h.hidden?.(true), 'on hidden Control+Alt+B'],
+    ['a shortcut saved', () => noteDesktopAgentShortcut(null), 'on shown none'],
+  ])('keeps %s during the first read', async (_change, happen, expected) => {
+    const { get, handlers } = stubSwitch();
+    let answer!: (value: unknown) => void;
+    get.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    render(<Reader label="shell" />);
+    act(() => happen(handlers));
+    await act(async () => answer({ available: true, on: true, hidden: false, shortcut: 'Control+Alt+B' }));
+    expect(screen.getByTestId('shell').textContent).toBe(expected);
   });
 });

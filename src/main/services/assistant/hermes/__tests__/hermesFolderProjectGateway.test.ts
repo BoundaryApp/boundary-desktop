@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { memoryStore } from 'durable-runs/memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordDebugLog } from '../../../../__tests__/recordDebugLog';
 import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 
 /**
@@ -108,7 +109,6 @@ beforeEach(() => {
   calls.length = 0;
   rows = [];
   deleteFails = false;
-  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
@@ -194,15 +194,17 @@ describe('Change folder between the library and an own path (ADR 0080 §1, §3)'
     const next = makeFolder(tmp, 'in-library');
     stored({ hostPath: old, containerPath: old, hermesProjectId: 'p_aaaaaaaa' });
     deleteFails = true;
+    const lines = recordDebugLog();
 
     const result = await changeHermesProjectFolder({ projectId: 'b1', hostPath: next });
 
     expect(result.success).toBe(true);
     expect(listStoredHermesProjects()[0].containerPath).toBe('/opt/projects/site');
-    expect(console.warn).toHaveBeenCalledWith(
-      '[projects] change folder: b1 projects.delete p_aaaaaaaa failed',
-      'database is locked'
-    );
+    expect(lines).toContainEqual({
+      area: 'projects',
+      message: 'change folder: projects.delete failed',
+      data: { projectId: 'b1', rowId: 'p_aaaaaaaa', errorName: 'Error' },
+    });
   });
 
   it('removes the library folder from a row projects.list hides when the project moves out', async () => {

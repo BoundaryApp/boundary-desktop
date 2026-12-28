@@ -17,6 +17,7 @@ import {
   readAppInferenceChoice,
   restoreAppInferenceChoice,
 } from '../inference/appInferenceChoice';
+import { errorIdentity } from '../../../shared/utils/errorText';
 
 /**
  * One change of the app default at a time, from Settings. The store changes first, then the stack
@@ -167,10 +168,11 @@ export async function applyAppDefaultToHermes(): Promise<{ deferred?: true }> {
     const { applyLlmConnectionToHermes, isAssistantStackReady } = await import('../assistant/AssistantStackService');
     if (await isAssistantStackReady()) {
       const applied = await applyLlmConnectionToHermes();
-      if (!applied.success) console.warn('[assistant-stack] Failed to sync LLM into Hermes:', applied.error);
+      // Not its error text, which can quote the endpoint and compose output.
+      if (!applied.success) persistDebugLog('assistant-stack', 'App default apply failed', { slot });
     }
   } catch (error) {
-    console.warn('[assistant-stack] LLM sync skipped:', error);
+    persistDebugLog('assistant-stack', 'App default apply failed', { slot, ...errorIdentity(error) });
   }
   return {};
 }

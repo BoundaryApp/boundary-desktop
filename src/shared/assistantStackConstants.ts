@@ -327,7 +327,7 @@ export function containerIdFromRuntimeName(name: string): string {
 export const HERMES_CONFIG_PROFILES = ['', 'api-server', 'browser'] as const;
 
 export const ASSISTANT_STACK_UP_TIMEOUT_MS = 600_000;
-/** `up --build` on a first install or pin change also pulls and builds every image. */
+/** For each of `build` and `up` on a first install or pin change, which build and pull every image. */
 export const ASSISTANT_STACK_BUILD_UP_TIMEOUT_MS = 1_800_000;
 export const ASSISTANT_STACK_HEALTH_TIMEOUT_MS = 300_000;
 /**

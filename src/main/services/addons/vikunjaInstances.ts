@@ -8,7 +8,7 @@ import { isRecord } from '../../../shared/utils/isRecord';
 import { THIS_HOST } from '../../thisHost';
 import { vikunjaSlugProblem, vikunjaUrlProblem, vikunjaWebAddress } from '../../../shared/vikunjaStores';
 import type { StackFiles } from '../stackHost/types';
-import { storedBeforeFailure, outcomeText, type AddonScriptOutcome, type PlainOutcome } from './addonScript';
+import { ADDON_SCRIPT_TIMEOUT_MS, storedBeforeFailure, outcomeText, type AddonScriptOutcome, type PlainOutcome } from './addonScript';
 import { readVikunjaEnabled, readVikunjaInstances } from './vikunjaAddon';
 import { isOneOf } from '../../../shared/utils/isOneOf';
 
@@ -17,9 +17,6 @@ import { isOneOf } from '../../../shared/utils/isOneOf';
 // `<url>/api/v2/mcp` (todo.sh connect), stores the instance and reloads Hermes, which registers
 // it as `todos-<slug>`. Tokens go to the script's stdin only; logs take slugs, codes and outcomes.
 
-/** The connect hook checks each token with a 20 s limit, then Hermes reloads. */
-const CONNECT_TIMEOUT_MS = 300_000;
-const CONFIGURE_TIMEOUT_MS = 60_000;
 const SECRET_KEYS = ['token_ro', 'token_rw'] as const;
 
 /** The stack's connect errors Boundary has its own line for. Others show the stack's message. */
@@ -120,7 +117,7 @@ export function connectVikunjaInstance(deps: VikunjaInstanceDeps, input: Vikunja
     const outcome = await deps.run('addon.sh', ['connect', 'vikunja', '--instance', input.slug, ...(input.replace ? ['--force'] : []), '--json'], {
       input: stdin,
       secretKeys: SECRET_KEYS,
-      timeoutMs: CONNECT_TIMEOUT_MS,
+      timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.connect,
     });
     deps.log('connect', {
       slug: input.slug,
@@ -134,7 +131,7 @@ export function connectVikunjaInstance(deps: VikunjaInstanceDeps, input: Vikunja
 
     /** Takes the store out again. True when it is gone (a store that was never there counts). */
     const undo = async (why: string): Promise<boolean> => {
-      const removed = await deps.run('addon.sh', disconnectArgs(input.slug), { timeoutMs: CONNECT_TIMEOUT_MS });
+      const removed = await deps.run('addon.sh', disconnectArgs(input.slug), { timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.disconnect });
       const gone = removed.kind === 'done' || (removed.kind === 'error' && removed.error === 'not_found');
       deps.log('connect undone', { slug: input.slug, why, outcome: removed.kind, error: removed.kind === 'error' ? removed.error : null, gone });
       return gone;
@@ -149,7 +146,7 @@ export function connectVikunjaInstance(deps: VikunjaInstanceDeps, input: Vikunja
     }
 
     if (!wasOn) {
-      const configured = await deps.plain(['configure', 'vikunja'], { input: { local: false }, secretKeys: [], timeoutMs: CONFIGURE_TIMEOUT_MS });
+      const configured = await deps.plain(['configure', 'vikunja'], { input: { local: false }, secretKeys: [], timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.configureInstance });
       deps.log('remote only configure', { code: configured.code });
       if (configured.code !== 0) {
         const saved = !(await undo('configure'));
@@ -177,7 +174,7 @@ export function connectVikunjaInstance(deps: VikunjaInstanceDeps, input: Vikunja
 /** Disconnects a list store, under the add-on lock. One that's already gone counts as done. */
 export function disconnectVikunjaInstance(deps: VikunjaInstanceDeps, slug: string): Promise<void> {
   return deps.exclusive(async () => {
-    const outcome = await deps.run('addon.sh', disconnectArgs(slug), { timeoutMs: CONNECT_TIMEOUT_MS });
+    const outcome = await deps.run('addon.sh', disconnectArgs(slug), { timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.disconnect });
     deps.log('disconnect', { slug, outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });
     if (outcome.kind !== 'done' && !(outcome.kind === 'error' && outcome.error === 'not_found')) {
       throw new Error(outcomeText(outcome));

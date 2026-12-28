@@ -1,8 +1,14 @@
 #!/usr/bin/env node
 // Writes resources/licenses/THIRD_PARTY_NOTICES.md: the licence text of every package in the
-// production dependency tree, read from node_modules. Run after changing dependencies:
+// production dependency tree and of SHIPPED_DEV_DEPENDENCIES below, read from node_modules. Run
+// after changing dependencies:
 //
 //   bun run notices
+//
+// `bun run check:notices` (`--check`) writes nothing and exits 1 when the file is out of date.
+//
+// Dependencies the packaged app leaves out (BUILD_ONLY_DEPENDENCIES in build/packageTree.ts) are
+// not followed.
 //
 // Packages limited to one OS or CPU (prebuilt binaries such as esbuild's) are left out so the
 // output is the same on every machine. Workspace packages (packages/* and any vendored workspace) are
@@ -14,6 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isRuntimeDependency } from '../build/packageTree.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outFile = path.join(root, 'resources/licenses/THIRD_PARTY_NOTICES.md');
@@ -29,6 +36,10 @@ const LICENSE_FILES = {
   '@premai/reticle': { license: 'MIT', file: 'premai-reticle.txt' },
   'privatemode-ai': { license: 'MIT AND BUSL-1.1', file: 'privatemode-ai.txt' }
 };
+
+// Development dependencies whose own code is in the built app. The compiled CSS includes
+// tailwindcss's preflight; its Vite plugin and compiler only run during the build.
+const SHIPPED_DEV_DEPENDENCIES = ['tailwindcss'];
 
 function findPackageJson(name, fromDir) {
   for (let dir = fromDir; ; dir = path.dirname(dir)) {
@@ -73,9 +84,11 @@ function walk(name, fromDir) {
       }
     : { id, license: licenseName(json), text: licenseText(dir) };
   packages.set(id, platformOnly || workspace ? null : entry);
-  for (const dep of Object.keys({ ...json.dependencies, ...json.optionalDependencies })) walk(dep, dir);
+  for (const dep of Object.keys({ ...json.dependencies, ...json.optionalDependencies })) {
+    if (isRuntimeDependency(json.name, dep)) walk(dep, dir);
+  }
 }
-for (const dep of Object.keys(pkg.dependencies ?? {})) walk(dep, root);
+for (const dep of [...Object.keys(pkg.dependencies ?? {}), ...SHIPPED_DEV_DEPENDENCIES]) walk(dep, root);
 
 const groups = new Map();
 for (const entry of packages.values()) {
@@ -94,6 +107,30 @@ let out = `# Third-party notices\n\nBoundary includes the following ${count} npm
 for (const { text, entries } of sections) {
   out += `\n---\n\n${entries.map((e) => `- ${e.id} (${e.license})`).join('\n')}\n\n\`\`\`text\n${text}\n\`\`\`\n`;
 }
-fs.mkdirSync(path.dirname(outFile), { recursive: true });
-fs.writeFileSync(outFile, out);
-console.log(`Wrote ${path.relative(root, outFile)}: ${count} packages in ${sections.length} licence groups`);
+
+const relativeOut = path.relative(root, outFile);
+if (process.argv.includes('--check')) {
+  const current = fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8') : '';
+  if (current === out) {
+    console.log(`${relativeOut} is up to date: ${count} packages`);
+  } else {
+    const listed = (text) => new Set(text.match(/^- \S+@\S+ \(.*\)$/gm));
+    const [before, after] = [listed(current), listed(out)];
+    const changes = [
+      ...[...after].filter((line) => !before.has(line)).map((line) => `  missing: ${line.slice(2)}`),
+      ...[...before].filter((line) => !after.has(line)).map((line) => `  no longer included: ${line.slice(2)}`),
+    ];
+    console.error(
+      [
+        `${relativeOut} is out of date.`,
+        ...(changes.length ? changes : ['  The packages match, but other text differs.']),
+        'Run `bun install`, then `bun run notices`, and commit the result.',
+      ].join('\n')
+    );
+    process.exitCode = 1;
+  }
+} else {
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
+  fs.writeFileSync(outFile, out);
+  console.log(`Wrote ${relativeOut}: ${count} packages in ${sections.length} licence groups`);
+}

@@ -5,16 +5,16 @@ import {
   type CallCheckMode,
   type CallCheckResult,
 } from '@boundary/circles/shared';
-import { Field } from '../../../components/ui/field';
-import { Sheet } from '../../../components/ui/sheet';
-import { useCopyText } from '../../../components/ui/ownerDocument';
+import { Field } from '@boundaryapp/ui/field';
+import { Sheet } from '@boundaryapp/ui/sheet';
+import { useCopyText } from '@boundaryapp/ui/ownerDocument';
 import { LONG_MS, LOAD_STREAMS, type CallCheck } from '../callCheck';
 import { CallStage } from '../calls/CallStage';
 import { getCallService } from '../calls/callService';
 import { useCircleCall } from '../calls/useCircleCall';
-import { Button } from '../../../components/ui/button';
-import { Input } from '../../../components/ui/input';
-import { NativeSelect } from '../../../components/ui/native-select';
+import { Button } from '@boundaryapp/ui/button';
+import { Input } from '@boundaryapp/ui/input';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
 import './circleChat.css';
 import { THIS_HOST, THIS_HOST_TITLE } from '../../thisHost';
 

@@ -14,7 +14,7 @@ Update the phase line and the AC list as work lands. Do not mark a phase done un
 
 | Phase | Status | Notes |
 | --- | --- | --- |
-| 1 Settings store | Done | Two slots + app default. Onboarding still picks one; the other is added in Settings. GPU deploy is hidden, not deprecated. |
+| 1 Settings store | Done | Two slots + app default. Onboarding still picks one; the other is added in Settings. GPU deploy was hidden, then removed on 26 Dec 2026 (ADR 0015 §3). |
 | 2 Chat chip | Done | Visible Hermes restart on connection change. Spike for same-connection model without restart not run; still restarts. |
 | 3 Project pin | Done | Pin on `HermesProjectRecord`, patch IPC, resolve chat → project → app. Privacy row disabled only. |
 | 4 Privacy, cost, restart reduction | In progress | Privacy lock enforced on chat sends. Cost and restart reduction not started. |

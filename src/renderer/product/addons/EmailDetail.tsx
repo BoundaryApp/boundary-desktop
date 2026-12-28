@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
-import { NativeSelect } from '../../components/ui/native-select';
-import { Callout } from '../../components/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Input } from '@boundaryapp/ui/input';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
+import { Callout } from '@boundaryapp/ui/alert';
 import { sinceFor, windowChoiceOf, type EmailWindowChoice } from '../../../shared/emailAccount';
 import {
   isAddonScriptFailure,
@@ -20,8 +20,8 @@ import { StoppedAddonCallout } from './AddonStoppedAlert';
 import { EMAIL_ATTACHMENTS_LABEL, EMAIL_CONSENT, EMAIL_EVERYTHING_HINT, EMAIL_OFF_ROW, EMAIL_WINDOW_LABEL } from './emailCopy';
 import { useAddonInstall, useAddonListing } from './useAddons';
 import { clockTime, listingErrorText, refreshEmail, rowMessage, useEmailOverview } from './useEmail';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Checkbox } from '../../components/ui/checkbox';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
 import { THIS_HOST } from '../thisHost';
 
 // Email's page (spec decisions 37 and 38): one row per account with the indexer's last word on

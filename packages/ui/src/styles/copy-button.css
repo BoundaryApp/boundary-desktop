@@ -1,0 +1,17 @@
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+/* CopyButton holds its place; a list hides it until the row is hovered or focused. */
+.wb-copy {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.wb-copy[data-outcome='copied'] > .wb-btn {
+  color: var(--ok);
+}
+
+.wb-copy[data-outcome='failed'] > .wb-btn {
+  color: var(--danger);
+}
+}

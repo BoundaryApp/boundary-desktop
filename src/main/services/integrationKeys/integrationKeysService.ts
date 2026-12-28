@@ -8,6 +8,7 @@ import { listStoredAgents } from '../assistant/hermes/hermesAgentStore';
 import { removeEnvValuesFromProfiles } from '../assistant/hermes/hermesProfilePaths';
 import { persistDebugLog } from '../../persistDebugLog';
 import { errorText } from '../../../shared/utils/errorText';
+import { createSerialQueue } from '../../../shared/utils/serialQueue';
 
 export { savedKeyFor, savedKeySummary } from './integrationKeyStore';
 
@@ -33,16 +34,14 @@ export function integrationKeysHere(): boolean {
   return hasStackCapability('hostFolders') && hasStackCapability('hostCallbacks');
 }
 
+const syncQueue = createSerialQueue();
+
 /** Rewrite `keys.env` with the bridge's current port and give the bridge every binding. */
 export function syncIntegrationKeys(): Promise<void> {
   // One sync at a time, each reading the store when its turn comes, so a sync that
   // started before a removal can't push the removed key after the removal's own sync.
-  const run = syncChain.then(syncNow);
-  syncChain = run.catch((): void => undefined);
-  return run;
+  return syncQueue(syncNow);
 }
-
-let syncChain: Promise<void> = Promise.resolve();
 
 async function syncNow(): Promise<void> {
   writeIntegrationKeysFile(getHostBridgePorts()?.mcp ?? null);

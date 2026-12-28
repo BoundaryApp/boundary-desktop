@@ -1,6 +1,7 @@
 import type { CalendarAccess, CalendarProgressStep } from '../../../../shared/types/calendars';
 import { builtinAgentDisplayName, listStoredAgents } from '../hermes/hermesAgentStore';
 import { getHermesGatewaySession } from '../hermes/hermesGatewaySession';
+import type { McpRuntimeStatus } from '../hermes/vendor/gateway-contract.generated';
 import {
   fenceCronAfterCalendarChanges,
   mcpReadToolsAvailable,
@@ -33,13 +34,6 @@ export function revoke(slug: string, agentSlug: string): Promise<void> {
   return removeCalendarEntry(agentSlug, slug, calendarPasswordEnvKey(slug));
 }
 
-interface McpStatusRow {
-  name?: string;
-  connected?: boolean;
-  status?: string;
-  tools?: number;
-}
-
 /**
  * Wait for the main agent's profile to report the entry connected with its tools. Agent profiles
  * with no open chat connect at their next session, so only the default profile is checked.
@@ -51,16 +45,15 @@ async function checkHermesSees(account: StoredCalendarAccount): Promise<string |
   const name = calendarServerName(account.slug);
   const want = account.provider === 'mac' ? macToolsForAccess(access).length : expectedToolCount(access);
   const deadline = Date.now() + CONNECT_CHECK_MS;
-  let last: McpStatusRow | undefined;
+  let status: McpRuntimeStatus | undefined;
   while (Date.now() < deadline) {
-    const result = (await getHermesGatewaySession().requestMcp('mcp.servers.status', {})) as {
-      servers?: McpStatusRow[];
-    };
-    last = result.servers?.find((s) => s.name === name);
-    if (last?.connected && (last.tools ?? 0) >= want) return null;
+    const { servers } = await getHermesGatewaySession().requestMcp('mcp.servers.status', {});
+    const row = servers.find((s) => s.name === name);
+    if (row?.connected && row.tools >= want) return null;
+    status = row?.status;
     await new Promise((resolve) => setTimeout(resolve, 1500));
   }
-  return last?.status === 'failed'
+  return status === 'failed'
     ? `${builtinAgentDisplayName()} couldn’t connect to ${account.name}. Open a new chat and ask about your calendar to retry.`
     : `${builtinAgentDisplayName()} hasn’t connected to ${account.name} yet. It will when you start a new chat.`;
 }

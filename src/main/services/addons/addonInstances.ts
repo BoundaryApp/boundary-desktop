@@ -9,7 +9,7 @@
  */
 import { isRecord } from '../../../shared/utils/isRecord';
 import type { StackCommands } from '../stackHost/types';
-import { findListEntry, outcomeText, runAddonScript, runAddonScriptPlain, runScriptJson } from './addonScript';
+import { ADDON_SCRIPT_TIMEOUT_MS, findListEntry, outcomeText, runAddonScript, runAddonScriptPlain, runScriptJson } from './addonScript';
 
 /** How to run the stack's scripts: the stack host's `runScript` and the scripts' environment. */
 export interface StackScripts {
@@ -47,7 +47,6 @@ export interface AddonInstance {
 }
 
 const INSTANCES_TIMEOUT_MS = 60_000;
-const LIST_TIMEOUT_MS = 60_000;
 const SECRET_TIMEOUT_MS = 30_000;
 
 /** The instance in one `instances --json` line, or null when the line isn't one. */
@@ -117,7 +116,7 @@ export async function addonListJson(stack: StackScripts): Promise<string> {
     script: 'addon.sh',
     args: ['list', '--json'],
     env: stack.env,
-    timeoutMs: LIST_TIMEOUT_MS,
+    timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.list,
   });
   if (outcome.code !== 0) throw new Error(`addon.sh list exited with code ${outcome.code}`);
   return outcome.stdout;
@@ -192,9 +191,6 @@ export interface EndpointCredentials {
  */
 export const SHARE_WRITE_BIND: Readonly<Record<string, InstanceLevel>> = { default: 'rw', browser: 'rw', 'api-server': 'ro' };
 
-const CONNECT_TIMEOUT_MS = 300_000;
-const CONFIGURE_TIMEOUT_MS = 60_000;
-
 /**
  * Registers instance `slug` of add-on `sid` as a share another machine serves at `endpoint`
  * (`addon.sh connect --endpoint`, CR 0044 R3). The stack stores the endpoint, access and trust,
@@ -216,7 +212,7 @@ export async function connectEndpointInstance(
     env: stack.env,
     input: { ...credentials },
     secretKeys: ['ro', 'rw'],
-    timeoutMs: CONNECT_TIMEOUT_MS,
+    timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.connect,
   });
   if (outcome.kind !== 'done') throw new Error(`addon.sh connect ${sid} --instance ${slug}: ${outcomeText(outcome)}`);
 }
@@ -232,7 +228,7 @@ export async function disconnectInstance(stack: StackScripts, sid: string, slug:
     script: 'addon.sh',
     args: ['disconnect', sid, '--instance', slug, '--json'],
     env: stack.env,
-    timeoutMs: CONNECT_TIMEOUT_MS,
+    timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.disconnect,
   });
   if (outcome.kind === 'done' || (outcome.kind === 'error' && outcome.error === 'not_found')) return;
   throw new Error(`addon.sh disconnect ${sid} --instance ${slug}: ${outcomeText(outcome)}`);
@@ -253,7 +249,7 @@ async function configureInstance(
     env: stack.env,
     input: fields,
     secretKeys,
-    timeoutMs: CONFIGURE_TIMEOUT_MS,
+    timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.configureInstance,
   });
   if (outcome.code === 0) return;
   const last = outcome.stderrTail.at(-1);

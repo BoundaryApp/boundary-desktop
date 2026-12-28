@@ -129,10 +129,9 @@ function fakeAddonSh(sh: FakeAddonSh) {
   });
 }
 
-/** Stand-ins for compose and `addon.sh`. */
 /**
- * `stackRoot` gives the test the real files under that folder, with `<root>/data` as both the
- * data and the user-content folder.
+ * Stand-ins for compose and `addon.sh`. `stackRoot` gives the test the real files under that
+ * folder, with `<root>/data` as both the data and the user-content folder.
  */
 export function fakeDeps({ stackRoot, ...overrides }: Partial<TwentyInstallerDeps> & { stackRoot?: string } = {}) {
   const calls: ComposeCall[] = [];

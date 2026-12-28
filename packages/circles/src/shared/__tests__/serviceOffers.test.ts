@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actualServiceId, parseServiceForward, serviceIdOf, parseServiceOffer, serviceCredential, serviceKindOf, TWENTY_FORWARD, twentyServiceId, twentySlugOf } from '../serviceOffers';
+import { parseServiceForward, serviceIdOf, parseServiceOffer, serviceCredential, serviceKindOf, TWENTY_FORWARD, twentyServiceId, twentySlugOf } from '../serviceOffers';
 
 const offer = { kind: 'twenty', name: 'Book club CRM', levels: ['read', 'write'], available: true, away: false };
 
@@ -40,7 +40,9 @@ describe('Twenty service ids (ADR 0072 §1)', () => {
   it('map to and from workspace slugs', () => {
     expect(twentyServiceId('acme')).toBe('twenty.acme');
     expect(twentySlugOf('twenty.acme')).toBe('acme');
+    expect(twentySlugOf('twenty.acme.eu')).toBe('acme.eu');
     expect(twentySlugOf('twenty.')).toBeNull();
+    expect(twentySlugOf('twenty')).toBeNull();
     expect(twentySlugOf('actual.home')).toBeNull();
   });
 
@@ -101,7 +103,7 @@ describe('an offer’s forward rules', () => {
 
 describe('Actual service ids and offers (actual sharing phase C)', () => {
   it('map an Actual budget slug to `actual.<slug>` and back', () => {
-    expect(actualServiceId('home')).toBe('actual.home');
+    expect(serviceIdOf('actual', 'home')).toBe('actual.home');
     expect(serviceKindOf('actual.home')).toEqual({ kind: 'actual', slug: 'home' });
     expect(serviceKindOf('twenty.acme')).toEqual({ kind: 'twenty', slug: 'acme' });
     expect(serviceKindOf('actual.')).toBeNull();

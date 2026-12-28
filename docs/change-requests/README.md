@@ -86,6 +86,9 @@ The stack developer updates **Status** in the table below and replies inline und
 | [0061](0061-addon-backup-only.md) | Back up and restore one add-on's data: `backup.sh --only`, where restore saved volumes, sizes in `--plan` | Add-on data | Sent · R1, R2 ([#70](https://github.com/kaxline/sovereign-agent-stack/issues/70)) and R3 ([#71](https://github.com/kaxline/sovereign-agent-stack/issues/71)) tracked by the stack, not built · R4 has no stack issue yet |
 | [0062](0062-host-python-tls.md) | Host Python: trust a CA bundle when it has none, and report a certificate failure as one | [shared services spec](../shared-services-ux-study/spec.md), [stack contract](../stack-contract.md) | R1, R2 released in v0.3.25 and adopted |
 | [0063](0063-session-list-last-active.md) | `session.list`: the last-activity time on each row | [stack contract](../stack-contract.md) | Sent, no reply yet |
+| [0064](0064-profile-ownership-uid.md) | `007-profile-ownership`: use the uid the container will run as | Hermes restart time, [0019](0019-faster-stack-start.md) R2 | Sent, no reply yet |
+| [0065](0065-terminal-approval-batching.md) | Terminal approvals: ask about a reply's commands together in Boundary's sessions | [stack contract](../stack-contract.md) | Sent, no reply yet |
+| [0066](0066-browser-download-folder.md) | `web-browser` gateway: the agent client doesn't choose where downloads go | [ADR 0027](../adr/0027-host-bridge.md) §5, [stack contract](../stack-contract.md) | Open |
 
 ## Stack notices without a change request
 

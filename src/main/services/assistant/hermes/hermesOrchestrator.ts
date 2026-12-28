@@ -3,6 +3,8 @@ import { createHermesAgent, updateHermesAgent } from './hermesAgents';
 import { getOrchestratorRecord, getStoredAgent, setOrchestratorRecord } from './hermesAgentStore';
 import { getHermesGatewaySession } from './hermesGatewaySession';
 import { broadcastSessionsChanged } from './hermesSessionsChanged';
+import { createFailureStreakLog } from '../../../failureStreakLog';
+import { errorIdentity } from '../../../../shared/utils/errorText';
 
 /**
  * The orchestrator: a personality with Hermes's kanban toolset, for long-running work. Hermes
@@ -53,6 +55,9 @@ function roleHash(role: string): string {
 const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 30 * 60_000;
 
+/** A chat-list refresh or a gateway open tries again, so each failure is logged once until it works. */
+const failureLog = createFailureStreakLog('orchestrator');
+
 let inflight: Promise<void> | null = null;
 let failures = 0;
 let nextAttemptAt = 0;
@@ -67,11 +72,12 @@ export function ensureOrchestratorAgent(): Promise<void> {
   if (Date.now() < nextAttemptAt) return Promise.resolve();
   inflight = provision()
     .catch((err) => {
-      console.warn('[hermesOrchestrator] setup did not finish', err);
+      failureLog.failed('setup', 'setup failed', errorIdentity(err));
       return false;
     })
     .then((done) => {
       if (done) {
+        failureLog.succeeded('setup');
         failures = 0;
         nextAttemptAt = 0;
       } else {
@@ -143,10 +149,12 @@ async function refreshOutdatedRole(slug: string): Promise<void> {
     handle: agent.handle,
     role: ORCHESTRATOR_ROLE,
   });
-  if (!result.success) console.warn('[hermesOrchestrator] role update did not finish', result.error);
+  if (result.success) failureLog.succeeded('role');
+  else failureLog.failed('role', 'role update failed', { slug });
 }
 
 export function resetOrchestratorForTests(): void {
+  failureLog.clear();
   inflight = null;
   failures = 0;
   nextAttemptAt = 0;

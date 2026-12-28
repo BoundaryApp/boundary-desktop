@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { attributes, ownAttributes, renderer, root, sources, ui } from './jsxScan';
+import { attributes, ownAttributes, renderer, root, sources } from './jsxScan';
 
 // A choice card, segment or chip written by hand as a `role="radio"` or `aria-pressed` element
-// instead of ChoiceRow with Radio, Segmented or Chip from components/ui (ADR 0066). No file has
+// instead of ChoiceRow with Radio, Segmented or Chip from @boundaryapp/ui (ADR 0066). No file has
 // any except those in EXEMPT, whose counts can only go down, and the illustrated controls in
 // ILLUSTRATED.
 
@@ -28,7 +28,7 @@ function countRaw(source: string): number {
 const EXEMPT: Record<string, { count: number; reason: string }> = {};
 
 /**
- * Choice controls drawn as part of an illustration, where a components/ui control would lose
+ * Choice controls drawn as part of an illustration, where a @boundaryapp/ui control would lose
  * the drawing. Each still follows the radio pattern (role="radio" on useRovingRadio). Kept apart
  * from EXEMPT: these are meant to stay.
  */
@@ -39,7 +39,7 @@ const ILLUSTRATED: Record<string, { count: number; reason: string }> = {
 const allowed = (file: string) => (EXEMPT[file]?.count ?? 0) + (ILLUSTRATED[file]?.count ?? 0);
 
 const counts = new Map(
-  sources(renderer, ui)
+  sources(renderer)
     .map((path) => [relative(root, path), countRaw(readFileSync(path, 'utf8'))] as const)
     .filter(([, count]) => count > 0),
 );
@@ -61,7 +61,7 @@ describe('raw choice buttons', () => {
     const found = [...counts].flatMap(([file, count]) => {
       const exempt = allowed(file);
       return count > exempt
-        ? [`${file}: ${count} hand-built choice buttons${exempt > 0 ? `, allowed ${exempt}` : ''}. Use ChoiceRow with Radio, Segmented or Chip from components/ui.`]
+        ? [`${file}: ${count} hand-built choice buttons${exempt > 0 ? `, allowed ${exempt}` : ''}. Use ChoiceRow with Radio, Segmented or Chip from @boundaryapp/ui.`]
         : [];
     });
     expect(found).toEqual([]);

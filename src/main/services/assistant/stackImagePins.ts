@@ -1,6 +1,6 @@
 import type { StackFiles } from '../stackHost/types';
 import type { ProjectEnv } from './projectEnv';
-import { parseEnv, removeEnvLines, upsertEnvLines } from './stackEnv';
+import { parseEnv } from './stackEnv';
 
 /**
  * setup.sh never rewrites an image key that is already in `.env`, and a Boundary install's
@@ -34,12 +34,6 @@ function imagePinChanges(
     set: Object.fromEntries([...wanted].filter(([key, value]) => current.get(key) !== value)),
     unset: [...current.keys()].filter((key) => !wanted.has(key)),
   };
-}
-
-/** `imagePinChanges` applied to dotenv contents. */
-export function syncImagePinsFromExample(envContents: string, exampleContents: string): string {
-  const { set, unset } = imagePinChanges(envContents, exampleContents);
-  return upsertEnvLines(removeEnvLines(envContents, unset), set);
 }
 
 /** Apply `imagePinChanges` to the project's `.env` through `env`. True when it changed. */

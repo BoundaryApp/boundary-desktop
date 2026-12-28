@@ -1,4 +1,5 @@
 import React, { Component } from 'react';
+import { reportRenderError } from '../crashReports';
 
 interface ErrorBoundaryProps {
   children?: React.ReactNode;
@@ -10,7 +11,7 @@ interface ErrorBoundaryState {
   errorInfo: React.ErrorInfo | null;
 }
 
-/** Error boundary to catch infinite re-renders */
+/** Shows a fallback for an error thrown while rendering, and reports it when crash reports are on. */
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
@@ -22,6 +23,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    reportRenderError(error);
     console.error('[ERROR BOUNDARY] Caught error:', error);
     console.error('[ERROR BOUNDARY] Error info:', errorInfo);
     this.setState({ error, errorInfo });

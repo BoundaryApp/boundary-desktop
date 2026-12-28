@@ -3,7 +3,7 @@
 - Date: 2026-09-28
 - Status: Accepted
 - Parent: [0003](0003-workbench-chrome.md)
-- Sources: [`docs/design-system/index.html`](../design-system/index.html), [`src/renderer/styles/tokens.css`](../../src/renderer/styles/tokens.css)
+- Sources: [`docs/design-system/index.html`](../design-system/index.html), [`packages/ui/src/styles/tokens.css`](../../packages/ui/src/styles/tokens.css)
 
 ## Context
 
@@ -23,6 +23,7 @@ The workbench (0003) had hand-tuned `--wb-*` tokens scoped to `.workbench`. Setu
 4. The primary action is the solid light button (`--solid-bg`), as in the workbench. Violet (`--brand`) marks selection, the active destination and a recommended path; it is not the default button color.
 5. `components/ui` primitives are the building blocks for product chrome: Button (`default`, `brand`, `outline`, `secondary`, `ghost`, `destructive`, `link`), Callout (`Alert`), Pill (`Badge`, with `dot`), Card, Input, Textarea, Label, Tabs, Progress, Select, Dialog, DropdownMenu, Toaster. New screens use them before writing new button or card CSS.
    - Amended 2026-11-18: Tabs is built. `components/ui/tabs.tsx` (`Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`) wraps Radix Tabs: arrow keys, Home and End move between tabs and select the one they land on, a click selects too, and each panel is named by its tab. `tabs.css` draws one look from tokens: `--text-faint` labels over a `--line` rule, the current tab in `--text` with a 2px `--brand` underline, 34px tall. `TabsList variant="bar"` puts the same tabs in a header bar that draws its own bottom edge. A ratchet (`rawTabs.test.ts`) allows no hand-built `tab`, `tablist` or `tabpanel` in product code.
+   - Amended 2026-12-27 by [0087](0087-ui-package.md): the primitives, `tokens.css` and the `@theme` block moved into the workspace package `@boundaryapp/ui`. `src/renderer/styles/tokens.css` is now `packages/ui/src/styles/tokens.css`, the theme is `theme.css` beside it, and `components/ui/<name>` is imported as `@boundaryapp/ui/<name>`. Paths in this and later ADRs name the old places.
 6. Workbench and Resources CSS use token names directly; the old `--wb-*` variables are removed.
 7. A light theme is defined under `:root[data-theme='light']` with the Quiet Hub paper values accepted in 0003. Settings → Appearance offers System / Light / Dark (default System). The main process stores the choice and sets `nativeTheme.themeSource`, so the title bar, menus, `prefers-color-scheme` and the pre-paint window background match; the renderer mirrors it in `localStorage` so first paint uses the right palette.
 

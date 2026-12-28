@@ -1,0 +1,24 @@
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+/* InlineConfirm (packages/ui/src/inline-confirm): a remove confirm under its row or card. */
+.wb-inline-confirm {
+  padding: var(--space-3) var(--space-4);
+  background: var(--danger-dim);
+  border-top: 1px solid var(--danger-line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.wb-inline-confirm p {
+  margin: 0;
+}
+
+.wb-inline-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+}

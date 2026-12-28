@@ -4,11 +4,11 @@
  * destination (a URL's host, a label from Boundary's tool table, or the provider that answered),
  * a kind, a zone, a count and a time; nothing from a message, a reply or a tool's other arguments.
  */
-import { toolZone, type ToolKind, type Zone } from './boundaryZones';
+import { crossingVerdict, mcpToolParts, type CrossingKind, type Zone } from './boundaryZones';
 import type { TurnToolCall } from './boundaryCrossings';
 import type { IpcOutcome } from './ipc/result';
 
-export type LedgerKind = Exclude<ToolKind, 'stack' | 'mac'> | 'unknown' | 'words' | 'words-fallback';
+export type LedgerKind = CrossingKind | 'words' | 'words-fallback';
 
 export interface LedgerEntry {
   destination: string;
@@ -40,23 +40,26 @@ export interface WordsServed {
 export const LEDGER_ENTRY_LIMIT = 200;
 
 const ZONES: ReadonlySet<string> = new Set(['edge', 'outside']);
-const KINDS: ReadonlySet<string> = new Set([
-  'web-search',
-  'page-read',
-  'browser',
-  'commands',
-  'image',
-  'speech',
-  'vision',
-  'unknown',
-  'words',
-  'words-fallback',
-]);
+/** Every kind the list holds, with its words. `KINDS` comes from these keys. */
+const KIND_LABEL: Record<LedgerKind, string> = {
+  words: 'Your words and replies',
+  'words-fallback': 'Your words and replies, as a fallback',
+  'web-search': 'Web searches',
+  'page-read': 'Page reads',
+  browser: 'Browser actions',
+  commands: 'Commands',
+  image: 'Image requests',
+  speech: 'Speech requests',
+  vision: 'Images sent to be read',
+  unknown: 'Tool calls',
+};
+
+const KINDS: ReadonlySet<string> = new Set(Object.keys(KIND_LABEL));
 
 /** An MCP tool as `server: tool`; any other name as it is. */
 function toolDisplayName(name: string): string {
-  const match = /^mcp__([^_].*?)__(.+)$/.exec(name);
-  return match ? `${match[1]}: ${match[2]}` : name;
+  const mcp = mcpToolParts(name);
+  return mcp ? `${mcp.server}: ${mcp.tool}` : name;
 }
 
 function keyOf(entry: Pick<LedgerEntry, 'destination' | 'kind'>): string {
@@ -117,13 +120,13 @@ function keep(entries: LedgerEntry[]): LedgerEntry[] {
 /**
  * Adds a turn's tool calls. Inside tools are left out. A call's destination is its URL host when
  * the table names a URL argument, else the table's destination; an unknown tool is named by its
- * own name. Nothing else is read from the arguments (through `toolZone`).
+ * own name. Nothing else is read from the arguments (through `crossingVerdict`).
  */
 export function addToolCalls(entries: readonly LedgerEntry[], calls: readonly TurnToolCall[], at: string): LedgerEntry[] {
   const adds: Array<Omit<LedgerEntry, 'lastAt'>> = [];
   for (const call of calls) {
-    const verdict = toolZone(call.name, call.args ?? undefined);
-    if (verdict.zone === 'inside' || verdict.kind === 'stack' || verdict.kind === 'mac') continue;
+    const verdict = crossingVerdict(call.name, call.args);
+    if (!verdict) continue;
     const destination =
       verdict.kind === 'unknown' ? `Unknown (${toolDisplayName(call.name)})` : (verdict.host ?? verdict.destination);
     adds.push({ destination, kind: verdict.kind, zone: verdict.zone, count: 1 });
@@ -173,19 +176,6 @@ export function ledgerEntriesOf(value: unknown): LedgerEntry[] {
   }
   return keep(out);
 }
-
-const KIND_LABEL: Record<LedgerKind, string> = {
-  words: 'Your words and replies',
-  'words-fallback': 'Your words and replies, as a fallback',
-  'web-search': 'Web searches',
-  'page-read': 'Page reads',
-  browser: 'Browser actions',
-  commands: 'Commands',
-  image: 'Image requests',
-  speech: 'Speech requests',
-  vision: 'Images sent to be read',
-  unknown: 'Tool calls',
-};
 
 /** One destination in the inspector's list. */
 export interface LedgerRow {

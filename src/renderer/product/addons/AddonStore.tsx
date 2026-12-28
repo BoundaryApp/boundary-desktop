@@ -1,18 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RestartChoices, useAssistantRestart, useRunningWork } from '../assistantRestart';
 import { Check, Compass, Network, Package, Search, Users, Wallet, Workflow, X } from 'lucide-react';
-import { Chip } from '../../components/ui/chip';
-import { ChipGroup } from '../../components/ui/chip-group';
-import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
-import { Callout } from '../../components/ui/alert';
-import { Pill } from '../../components/ui/badge';
-import { Sheet } from '../../components/ui/sheet';
-import { cn } from '../../lib/utils';
+import { Chip } from '@boundaryapp/ui/chip';
+import { ChipGroup } from '@boundaryapp/ui/chip-group';
+import { Button } from '@boundaryapp/ui/button';
+import { Input } from '@boundaryapp/ui/input';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Pill } from '@boundaryapp/ui/badge';
+import { Sheet } from '@boundaryapp/ui/sheet';
+import { cn } from '@boundaryapp/ui/cn';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import type { AddonId, AddonListing, TwentyAccess } from '../../../shared/types/addons';
 import { openSettings } from '../settingsNavigation';
-import { bytesGB, hereFacts, memGB, SETUP_WAYS } from './addonCopy';
+import { ADDON_STATE_TEXT, bytesGB, hereFacts, memGB, SETUP_WAYS } from './addonCopy';
 import { ADDON_CAPABILITIES, isTwoWay } from './addonCapabilities';
 import { AccessRadios, ChangeWayLink, SetupChoice, STILL_SHEET, type SetupWay } from './addonFormParts';
 import { AddonDetail, openAddon } from './AddonDetail';
@@ -106,7 +106,7 @@ const StoreAction: React.FC<{ item: StoreItem; handlers: Handlers }> = ({ item, 
     s.kind === 'get'
       ? 'Get'
       : s.kind === 'off-data'
-        ? 'Turn on'
+        ? ADDON_STATE_TEXT.turnOn
         : s.kind === 'restart'
           ? 'Restart'
           : s.kind === 'start'
@@ -139,11 +139,11 @@ function stateLine(item: StoreItem): { text: string; tone: string } {
     case 'start':
       return { text: 'Installed · not running', tone: 'text-warn' };
     case 'installing':
-      return { text: 'Installing', tone: 'text-brand' };
+      return { text: ADDON_STATE_TEXT.installing, tone: 'text-brand' };
     case 'removing':
       return { text: 'Removing', tone: 'text-brand' };
     case 'off-data':
-      return { text: 'Off · data kept', tone: 'text-fg-faint' };
+      return { text: ADDON_STATE_TEXT.offDataKept, tone: 'text-fg-faint' };
     case 'view':
       return {
         text: s.line,
@@ -301,7 +301,7 @@ const GetSheet: React.FC<{
       open
       onClose={onClose}
       titleId="store-get-title"
-      title={`${turnOn ? 'Turn on' : 'Install'} ${entry.name}?`}
+      title={`${turnOn ? ADDON_STATE_TEXT.turnOn : 'Install'} ${entry.name}?`}
       {...frame}
       kicker={
         twoWay ? (
@@ -318,7 +318,7 @@ const GetSheet: React.FC<{
             Cancel
           </Button>
           <Button type="button" onClick={install}>
-            {turnOn ? 'Turn on' : 'Install'}
+            {turnOn ? ADDON_STATE_TEXT.turnOn : 'Install'}
           </Button>
         </>
       }
@@ -454,9 +454,9 @@ const STATUS_PILL: Partial<Record<StoreItem['state']['kind'], { tone: 'ok' | 'wa
   on: { tone: 'ok', label: 'Running' },
   start: { tone: 'warn', label: 'Not running' },
   restart: { tone: 'brand', label: 'Waiting for restart' },
-  installing: { tone: 'brand', label: 'Installing' },
+  installing: { tone: 'brand', label: ADDON_STATE_TEXT.installing },
   removing: { tone: 'brand', label: 'Removing' },
-  'off-data': { tone: 'outline', label: 'Off · data kept' },
+  'off-data': { tone: 'outline', label: ADDON_STATE_TEXT.offDataKept },
 };
 
 const Installed: React.FC<PageProps> = ({ items, handlers, onOpen, go }) => {

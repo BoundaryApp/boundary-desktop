@@ -17,25 +17,31 @@ function fakeRealpath(links: Record<string, string>) {
 
 const root = '/repo/.claude/worktrees/w';
 const link = `${root}/node_modules/@boundary/circles`;
+/** This checkout, with its other workspace package linked as it should be. */
+const checkout = { [root]: root, [`${root}/node_modules/@boundaryapp/ui`]: `${root}/packages/ui` };
 
 describe('foreignWorkspaceLinks', () => {
   it('passes a link into this checkout', () => {
-    const realpath = fakeRealpath({ [root]: root, [link]: `${root}/packages/circles` });
+    const realpath = fakeRealpath({ ...checkout, [link]: `${root}/packages/circles` });
     expect(foreignWorkspaceLinks(root, realpath)).toEqual([]);
   });
 
   it('names a package with no link here, which Node would find in the root checkout', () => {
-    const realpath = fakeRealpath({ [root]: root });
+    const realpath = fakeRealpath({ ...checkout });
     expect(foreignWorkspaceLinks(root, realpath)).toEqual(['@boundary/circles']);
   });
 
   it('names a link that points into another checkout', () => {
-    const realpath = fakeRealpath({ [root]: root, [link]: '/repo/packages/circles' });
+    const realpath = fakeRealpath({ ...checkout, [link]: '/repo/packages/circles' });
     expect(foreignWorkspaceLinks(root, realpath)).toEqual(['@boundary/circles']);
   });
 
+  it('names every package with no link here', () => {
+    expect(foreignWorkspaceLinks(root, fakeRealpath({ [root]: root }))).toEqual(['@boundary/circles', '@boundaryapp/ui']);
+  });
+
   it('does not take a sibling folder sharing the prefix for this checkout', () => {
-    const realpath = fakeRealpath({ [root]: root, [link]: `${root}-other/packages/circles` });
+    const realpath = fakeRealpath({ ...checkout, [link]: `${root}-other/packages/circles` });
     expect(foreignWorkspaceLinks(root, realpath)).toEqual(['@boundary/circles']);
   });
 });

@@ -172,7 +172,7 @@ describe('Shared from this Mac', () => {
     };
     render(<Listener />);
     const panel = await mount({ ...NOT_SHARING, models: SHARED.models });
-    expect(await within(panel).findByText(/Connect a local model server in Settings/)).toBeTruthy();
+    expect(await within(panel).findByText(/Connect a local model server in Inference/)).toBeTruthy();
     fireEvent.click(within(panel).getByRole('button', { name: 'Open Inference' }));
     expect(commands).toEqual(['go-inference']);
   });

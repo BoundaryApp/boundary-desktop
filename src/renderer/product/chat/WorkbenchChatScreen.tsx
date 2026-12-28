@@ -25,7 +25,7 @@ import {
 } from './ChannelSheets';
 import { AllChatsPane } from './AllChatsPane';
 import { ConversationMark } from './ConversationMark';
-import { Tabs, TabsContent } from '../../components/ui/tabs';
+import { Tabs, TabsContent } from '@boundaryapp/ui/tabs';
 import { DmTabs, MentionsPane, type DmTab } from './MentionsPane';
 import { TaskPane, type TaskOrigin } from './TaskPane';
 import { TasksPane, type TasksView } from './TasksPane';

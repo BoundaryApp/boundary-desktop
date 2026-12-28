@@ -2,12 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { CalendarAccountView, MacCalendarSummary, MacStatusResult } from '../../../shared/types/calendars';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Callout } from '../../components/ui/alert';
-import { Button } from '../../components/ui/button';
-import { Sheet } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Callout, FormError } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Sheet } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { useMacStatus, type MacStatusState } from '../useCalendarAccounts';
-import { Checkbox } from '../../components/ui/checkbox';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
 
 /** Calendars on this Mac: the allow and choose steps of the connect sheet, the card body and Edit calendars. */
 
@@ -18,7 +18,8 @@ const REVOKED = `Calendar access was turned off in System Settings. Agents can�
 const RESTART_FAILED = 'Couldn’t restart the calendar helper.';
 const ASK_FAILED = 'Couldn’t ask for calendar access. Try again.';
 
-function OpenPrivacySettings() {
+/** `announce` is false inside a callout that is itself an alert. */
+function OpenPrivacySettings({ announce = true }: { announce?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const open = async () => {
     setError(null);
@@ -34,12 +35,12 @@ function OpenPrivacySettings() {
       <Button variant="secondary" onClick={() => void open()}>
         Open Privacy Settings
       </Button>
-      {error ? <p className="wb-sheet-error">{error}</p> : null}
+      <FormError announce={announce}>{error}</FormError>
     </>
   );
 }
 
-/** **Restart**: a fresh helper, then its status for the caller to show. */
+/** **Restart**: a fresh helper, then its status for the caller to show. Only drawn in callouts that are alerts. */
 function RestartHelper({ onRestarted }: { onRestarted: (status: MacStatusResult) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,7 +59,7 @@ function RestartHelper({ onRestarted }: { onRestarted: (status: MacStatusResult)
       <Button variant="secondary" disabled={busy} onClick={() => void restart()}>
         {busy ? 'Restarting…' : 'Restart'}
       </Button>
-      {error ? <p className="wb-sheet-error">{error}</p> : null}
+      <FormError announce={false}>{error}</FormError>
     </>
   );
 }
@@ -120,13 +121,13 @@ export function MacAllowStep({
       ) : null}
       {error ? (
         <>
-          <p className="wb-sheet-error">{error}</p>
+          <FormError>{error}</FormError>
           <Button variant="secondary" onClick={() => void refresh()}>
             Try again
           </Button>
         </>
       ) : null}
-      {askError ? <p className="wb-sheet-error">{askError}</p> : null}
+      <FormError>{askError}</FormError>
     </>
   );
 }
@@ -216,11 +217,11 @@ export function MacCalendarsSheet({
       {calendars && ticked ? (
         <MacChooseStep calendars={calendars} ticked={ticked} onChange={setTicked} disabled={save.busy} />
       ) : problem ? (
-        <p className="wb-sheet-error">{problem}</p>
+        <FormError>{problem}</FormError>
       ) : (
         <p className="wb-settings-hint">Loading calendars…</p>
       )}
-      {save.error ? <p className="wb-sheet-error">{save.error}</p> : null}
+      <FormError>{save.error}</FormError>
       <div className="wb-sheet-actions wb-vault-sheet-actions">
         <Button variant="secondary" block type="button" disabled={save.busy} onClick={onCancel}>
           Cancel
@@ -274,11 +275,11 @@ export function MacCardDetails({
       {trouble ? (
         <Callout variant="destructive" layout="stacked" size="sm" className="wb-inference-callout" role="alert">
           <p>{isDenied(trouble) ? REVOKED : macProblem(trouble)}</p>
-          {isDenied(trouble) ? <OpenPrivacySettings /> : null}
+          {isDenied(trouble) ? <OpenPrivacySettings announce={false} /> : null}
           {trouble === 'stopped' ? <RestartHelper onRestarted={apply} /> : null}
         </Callout>
       ) : null}
-      {error ? <p className="wb-sheet-error">{error}</p> : null}
+      <FormError>{error}</FormError>
       {status?.dropped?.length ? (
         <Callout variant="warn" layout="block" size="sm" className="wb-inference-callout" role={undefined}>
           <p>No longer on this Mac, so removed from the list: {status.dropped.join(', ')}.</p>

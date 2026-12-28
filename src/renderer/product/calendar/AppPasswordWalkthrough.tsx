@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { APP_PASSWORD_SLIDES } from './appPasswordSlides';
 import { APP_SPECIFIC, APP_SPECIFIC_FORMAT_WARNING } from './appSpecificPassword';
-import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
+import { Button } from '@boundaryapp/ui/button';
+import { Input } from '@boundaryapp/ui/input';
+import { layerTakesEscape } from '@boundaryapp/ui/use-dismiss';
 
 export interface AppPasswordWalkthroughProps {
   initialPassword?: string;
@@ -32,6 +33,7 @@ export function AppPasswordWalkthrough({ initialPassword = '', onDone, onClose, 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (layerTakesEscape()) return;
         // Consumed like the other popovers: the Sheet around us ignores a prevented Escape.
         event.preventDefault();
         onClose();

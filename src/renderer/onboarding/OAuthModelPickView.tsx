@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { ListedModel, OAuthPkceCredentialsBundle } from '../../shared/types/onboarding';
-import { Button } from '../components/ui/button';
-import { Callout } from '../components/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
 import { takeInferenceStatus } from './inferenceStatus';
 import { connectionFromCredentials } from './modelConnection';
 import { ModelPicker } from './ModelPicker';

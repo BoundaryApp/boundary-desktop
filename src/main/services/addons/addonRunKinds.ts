@@ -7,7 +7,7 @@
  * Kinds, step keys and inputs are journal format: changing them needs a new definition `version`.
  */
 import type { ReconcileAnswer, RunContext, RunDefinition, StepScope } from 'durable-runs';
-import { type ActualAccess, type AddonId, type AddonStepId, type TwentyAccess, installStepIds, removalStepIds } from '../../../shared/types/addons';
+import { type ActualAccess, type AddonStepId, type TwentyAccess, installStepIds, removalStepIds } from '../../../shared/types/addons';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import type { PlannedStep, RunProgressType, StepNote } from '../runs/runProgress';
 import type { ImagesToRemove } from './addonRemoval';
@@ -18,20 +18,24 @@ import {
   failureIn,
   guarded,
   isRecord,
+  kindDefinition,
   noHooks,
+  plannedSteps,
   runFailureIn,
-  underLock,
+  runRemoval,
   type AddonReport,
   type AddonRunFailure,
+  type AddonRunInput,
   type AddonRunOutput,
   type DefinitionHooks,
+  type RunnerLookup,
 } from './addonRunSteps';
 import { THIS_HOST } from '../../thisHost';
 
-export const TWENTY_INSTALL = 'addon.twenty.install';
-export const TWENTY_REMOVE = 'addon.twenty.remove';
-export const ACTUAL_INSTALL = 'addon.actual.install';
-export const ACTUAL_REMOVE = 'addon.actual.remove';
+const TWENTY_INSTALL = 'addon.twenty.install';
+const TWENTY_REMOVE = 'addon.twenty.remove';
+const ACTUAL_INSTALL = 'addon.actual.install';
+const ACTUAL_REMOVE = 'addon.actual.remove';
 
 /** Notes a step leaves on its view steps: a detail, the download's bytes, kept images. Journaled in its result. */
 export type StepNotes = Partial<Record<AddonStepId, StepNote>>;
@@ -88,8 +92,6 @@ export interface ActualRunner {
   refresh(): void;
 }
 
-type Input<I> = I & { addon: AddonId };
-
 function noted(hooks: DefinitionHooks, signal: AbortSignal, work: () => Promise<StepNotes | void>): Promise<AddonStepResult> {
   return guarded(hooks, signal, async (): Promise<AddonStepResult> => {
     const notes = await work();
@@ -97,35 +99,32 @@ function noted(hooks: DefinitionHooks, signal: AbortSignal, work: () => Promise<
   });
 }
 
-function kindDefinition<R extends { exclusive<T>(work: () => Promise<T>): Promise<T> }, I>(
-  kind: string,
-  lookup: () => R | undefined,
+/** `runRemoval` for a runner whose steps return notes and take the run's input. */
+function notedRemoval<I, P extends { steps: AddonStepId[] }>(
+  ctx: RunContext,
+  runner: {
+    planRemoval(input: I): Promise<P>;
+    removalStep(id: AddonStepId, input: I, plan: P, signal: AbortSignal, report: AddonReport): Promise<StepNotes | void>;
+  },
+  input: I,
   hooks: DefinitionHooks,
-  body: (ctx: RunContext, runner: R, input: Input<I>, report: (scope: StepScope) => AddonReport) => Promise<AddonRunOutput>
-): RunDefinition<Input<I>, AddonRunOutput> {
-  return {
-    kind,
-    version: 1,
-    run: async (ctx, input) => {
-      const runner = lookup();
-      if (!runner) {
-        hooks.log('run without a runner', { runId: ctx.runId, kind, addon: input.addon });
-        return { result: 'no-runner' };
-      }
-      hooks.began(ctx.runId, input.addon);
-      const report = (scope: StepScope): AddonReport => (r) => hooks.report(ctx.runId, scope, r);
-      return underLock(runner, hooks, hooks.holds(input.addon, kind), () => hooks.entered(ctx.runId), () =>
-        body(ctx, runner, input, report)
-      );
-    },
-  };
+  report: (scope: StepScope) => AddonReport,
+  runs?: (id: AddonStepId) => boolean
+): Promise<AddonRunOutput> {
+  return runRemoval(
+    ctx,
+    hooks,
+    () => runner.planRemoval(input),
+    (id, plan, s) => noted(hooks, s.signal, () => runner.removalStep(id, input, plan, s.signal, report(s))),
+    runs
+  );
 }
 
 /** Twenty's Get: wait for the stack, the fit check, then `enable`. The restart is the person's click, outside the run. */
 export function twentyInstallDefinition(
-  lookup: () => TwentyRunner | undefined,
+  lookup: RunnerLookup<TwentyRunner>,
   hooks: DefinitionHooks = noHooks
-): RunDefinition<Input<TwentyGetInput>, AddonRunOutput> {
+): RunDefinition<AddonRunInput<TwentyGetInput>, AddonRunOutput> {
   return kindDefinition<TwentyRunner, TwentyGetInput>(TWENTY_INSTALL, lookup, hooks, async (ctx, runner, input, report) => {
     // Outside the try: a park isn't the Get's end.
     await ctx.need('stack');
@@ -142,35 +141,13 @@ export function twentyInstallDefinition(
 
 /** Twenty's Remove: the plan, then one journal step per planned view step but the restart. */
 export function twentyRemoveDefinition(
-  lookup: () => TwentyRunner | undefined,
+  lookup: RunnerLookup<TwentyRunner>,
   hooks: DefinitionHooks = noHooks
-): RunDefinition<Input<TwentyRemoveInput>, AddonRunOutput> {
+): RunDefinition<AddonRunInput<TwentyRemoveInput>, AddonRunOutput> {
   // The restart is the person's click, outside the run.
   return kindDefinition<TwentyRunner, TwentyRemoveInput>(TWENTY_REMOVE, lookup, hooks, (ctx, runner, input, report) =>
-    runRemoval(ctx, runner, input, hooks, report, (id) => id !== 'restart')
+    notedRemoval(ctx, runner, input, hooks, report, (id) => id !== 'restart')
   );
-}
-
-/** A Remove's body: wait for the stack, journal the plan, then one journal step per planned view step `runs` keeps. */
-async function runRemoval<I, P extends { steps: AddonStepId[] }>(
-  ctx: RunContext,
-  runner: {
-    planRemoval(input: I): Promise<P>;
-    removalStep(id: AddonStepId, input: I, plan: P, signal: AbortSignal, report: AddonReport): Promise<StepNotes | void>;
-  },
-  input: I,
-  hooks: DefinitionHooks,
-  report: (scope: StepScope) => AddonReport,
-  runs: (id: AddonStepId) => boolean = () => true
-): Promise<AddonRunOutput> {
-  await ctx.need('stack');
-  const planned = await ctx.step('plan', REPEAT, (s) => guarded(hooks, s.signal, async () => ({ plan: await runner.planRemoval(input) })));
-  if ('failed' in planned) return FAILED;
-  for (const id of planned.plan.steps.filter(runs)) {
-    const done = await ctx.step(id, REPEAT, (s) => noted(hooks, s.signal, () => runner.removalStep(id, input, planned.plan, s.signal, report(s))));
-    if ('failed' in done) return FAILED;
-  }
-  return DONE;
 }
 
 /** Asks the runner whether a cut-off `connect` happened; a throw can't tell. */
@@ -187,9 +164,9 @@ async function reconcileConnect(runner: ActualRunner, input: ActualGetInput): Pr
 
 /** Actual's Get: the fit check, `enable`, then `connect`, which registers a budget once and is reconciled on resume. */
 export function actualInstallDefinition(
-  lookup: () => ActualRunner | undefined,
+  lookup: RunnerLookup<ActualRunner>,
   hooks: DefinitionHooks = noHooks
-): RunDefinition<Input<ActualGetInput>, AddonRunOutput> {
+): RunDefinition<AddonRunInput<ActualGetInput>, AddonRunOutput> {
   return kindDefinition<ActualRunner, ActualGetInput>(ACTUAL_INSTALL, lookup, hooks, async (ctx, runner, input, report) => {
     await ctx.need('stack');
     const check = await ctx.step('check', REPEAT, (s) => noted(hooks, s.signal, () => runner.check(input, s.signal, report(s))));
@@ -205,22 +182,16 @@ export function actualInstallDefinition(
 
 /** Actual's Remove: the plan, then one journal step per planned view step. */
 export function actualRemoveDefinition(
-  lookup: () => ActualRunner | undefined,
+  lookup: RunnerLookup<ActualRunner>,
   hooks: DefinitionHooks = noHooks
-): RunDefinition<Input<ActualRemoveInput>, AddonRunOutput> {
+): RunDefinition<AddonRunInput<ActualRemoveInput>, AddonRunOutput> {
   return kindDefinition<ActualRunner, ActualRemoveInput>(ACTUAL_REMOVE, lookup, hooks, (ctx, runner, input, report) =>
-    runRemoval(ctx, runner, input, hooks, report)
+    notedRemoval(ctx, runner, input, hooks, report)
   );
 }
 
 const notesIn = (_key: string, result: unknown): Record<string, StepNote> | undefined =>
   isRecord(result) && isRecord(result.notes) ? (result.notes as Record<string, StepNote>) : undefined;
-
-/** The plan step's view steps, or `fallback` until it has finished. */
-function plannedSteps(results: ReadonlyMap<string, unknown>, fallback: AddonStepId[]): AddonStepId[] {
-  const plan = results.get('plan');
-  return isRecord(plan) && isRecord(plan.plan) && Array.isArray(plan.plan.steps) ? (plan.plan.steps as AddonStepId[]) : fallback;
-}
 
 const shared = {
   notes: notesIn,
@@ -242,7 +213,7 @@ export const twentyRemoveProgress: RunProgressType = {
   kind: TWENTY_REMOVE,
   plan: (input, results) => {
     const { installed, deleteImages } = input as TwentyRemoveInput;
-    return plannedSteps(results, removalStepIds('twenty', { installed, deleteImages })).map((id) => ({ id, journal: id }));
+    return plannedSteps(results, removalStepIds('twenty', { installed, deleteImages }));
   },
   ...shared,
 };
@@ -272,10 +243,7 @@ export const actualRemoveProgress: RunProgressType = {
   kind: ACTUAL_REMOVE,
   plan: (input, results) => {
     const { deleteImages, disconnect } = input as ActualRemoveInput;
-    return plannedSteps(results, removalStepIds('actual', { deleteImages, disconnect: disconnect ?? false })).map((id) => ({
-      id,
-      journal: id,
-    }));
+    return plannedSteps(results, removalStepIds('actual', { deleteImages, disconnect: disconnect ?? false }));
   },
   ...shared,
 };

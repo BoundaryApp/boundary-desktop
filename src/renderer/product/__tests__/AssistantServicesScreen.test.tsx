@@ -7,7 +7,7 @@ import { loadOn } from '../../__tests__/loadOn';
 import { AssistantServicesScreen } from '../AssistantServicesScreen';
 import { lightragListing, listing, localWorkspace, n8nListing, stubAddons } from '../addons/__tests__/addonFixtures';
 import { buildAssistantUiServiceCards } from '../../../shared/assistantUiServices';
-import { openMenu } from '../../__tests__/openMenu';
+import { openMenu } from '@boundaryapp/ui/testing';
 import { openTwenty, resetAddonPageRequests } from '../addons/addonNavigation';
 
 /** n8n, LightRAG and Neo4j as main sends them in the status. */

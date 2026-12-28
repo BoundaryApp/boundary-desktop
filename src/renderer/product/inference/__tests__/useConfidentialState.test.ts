@@ -14,7 +14,6 @@ function installBridge(initial: ConfidentialState) {
     addProvider: vi.fn().mockResolvedValue({ added: true, checks: [] }),
     removeProvider: vi.fn().mockResolvedValue(initial),
     setSettings: vi.fn().mockResolvedValue(initial),
-    rank: vi.fn().mockResolvedValue(null),
     onState: (callback: Listener): (() => void) => {
       listener = callback;
       return () => undefined;
@@ -38,7 +37,7 @@ describe('useConfidentialState', () => {
     expect(result.current.state).toBe(next);
   });
 
-  it('passes addProvider, removeProvider, setSettings and rank to main', async () => {
+  it('passes addProvider, removeProvider and setSettings to main', async () => {
     const bridge = installBridge({ enabled: false });
     const { result } = renderHook(() => useConfidentialState());
     await waitFor(() => expect(result.current.state).not.toBeNull());
@@ -49,7 +48,5 @@ describe('useConfidentialState', () => {
     const settings = { order: 'cheapest' } as never;
     await result.current.setSettings(settings);
     expect(bridge.confidential.setSettings).toHaveBeenCalledWith(settings);
-    await result.current.rank('m1', { privateProject: false });
-    expect(bridge.confidential.rank).toHaveBeenCalledWith({ modelId: 'm1', privateProject: false });
   });
 });

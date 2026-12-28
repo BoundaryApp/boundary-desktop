@@ -38,7 +38,8 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  │    │         ├── 0063 One text field and select (proposed, amends 0018 §5)
  │    │         ├── 0064 One checkbox, radio and switch (proposed, amends 0018 §5)
  │    │         ├── 0066 Choice cards, chips and segments (proposed, amends 0018 §5 and 0064 §3)
- │    │         └── 0068 Menus and listboxes (proposed, amends 0018 §5 and 0066)
+ │    │         ├── 0068 Menus and listboxes (proposed, amends 0018 §5 and 0066)
+ │    │         └── 0087 The shared UI is a package, @boundaryapp/ui (proposed, amends 0018 §1, §3, §5, 0060 §1, §6, 0071 §1, §4)
  │    ├── 0004 Instrument composer (steal C)
  │    │    └── 0022 Run control in the composer
  │    ├── 0005 Folder-first create flow (D)
@@ -180,6 +181,7 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
 | [0084](0084-quiet-start-chat-screen.md) | Accepted · amends 0014 §1, 0023 §2–3, §6, 0024 §3–4, §7–8, 0069 §2–4, 0078 §4–7 | Quiet start: the chat screen says where you are and who is here |
 | [0085](0085-long-running-work-is-a-durable-run.md) | Accepted | Long-running work is a durable run that resumes after a relaunch |
 | [0086](0086-step-plans.md) | Proposed | Step plans: the app holds an agent's plan to the user's rules |
+| [0087](0087-ui-package.md) | Proposed | The shared UI is a package, @boundaryapp/ui |
 
 ## Host bridge research
 
@@ -237,7 +239,7 @@ These mocks are the visual record for [0015](0015-inference-provider-slots.md), 
 
 ## Design system
 
-The design system sheet loads `src/renderer/styles/tokens.css` directly and is the living sheet for [0018](0018-design-tokens-and-primitives.md).
+The design system sheet loads `packages/ui/src/styles/tokens.css` directly and is the living sheet for [0018](0018-design-tokens-and-primitives.md).
 
 | File | Role |
 | --- | --- |

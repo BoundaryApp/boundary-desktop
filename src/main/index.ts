@@ -69,7 +69,6 @@ import { setInferenceRouterPoolSender } from './services/inference/inferenceRout
 import { createPoolSender } from './services/inference/confidential/poolSender';
 import { SpendLog } from './services/inference/confidential/spendLog';
 import {
-  startCirclesNetworkSpike,
   startCirclesIfMember,
   startUsedServices,
   registerCirclesHandlers,
@@ -148,14 +147,19 @@ function boot(): void {
 
   // Packaged only, so a dev build can run beside an installed app.
   const runningSibling = app.isPackaged ? findRunningSibling() : null;
-
-  const isPrimaryInstance =
-    !runningSibling &&
-    claimSingleInstance(app, () => {
-      void showMainWindow().catch((error: unknown) => {
-        persistDebugLog('startup', 'second instance could not show the window', serializeError(error));
-      });
+  if (runningSibling) {
+    // No quit handlers either: they would stop the stack the running build may be using.
+    whenReady(() => refuseToStart(app, runningSibling));
+    return;
+  }
+  const isPrimaryInstance = claimSingleInstance(app, () => {
+    void showMainWindow().catch((error: unknown) => {
+      persistDebugLog('startup', 'second instance could not show the window', serializeError(error));
     });
+  });
+  if (!isPrimaryInstance) return;
+
+  // Only a process that will run gets here, so nothing below needs to check.
 
   const isDevelopment =
     process.env.NODE_ENV === 'development' ||
@@ -176,13 +180,11 @@ function boot(): void {
   // Before anything in Circles runs: the startup migrations below read Circles' store.
   configureCircleSharing();
 
+  // Off unless the person turned on Send crash reports; must start before app is ready.
+  initCrashReports(store);
   // Before the services below read the data these change.
-  if (isPrimaryInstance) {
-    // Off unless the person turned on Send crash reports; must start before app is ready.
-    initCrashReports(store);
-    runStartupMigrations();
-    recordDataVersion(store, app.getVersion());
-  }
+  runStartupMigrations();
+  recordDataVersion(store, app.getVersion());
 
   registerAppearanceHandlers(store);
   registerCrashReports();
@@ -207,30 +209,27 @@ function boot(): void {
   registerAssistantStackHandlers();
   registerStackLocationHandlers();
   registerResourceHandlers();
-  // A second instance opens no run host: the first one owns the shared journal. Quit suspends the
-  // hosts in the order they register here, the add-on host first.
-  registerAddonHandlers({ openRuns: isPrimaryInstance });
-  if (isPrimaryInstance) {
-    // Quit: the connection drop it causes mustn't end an SSH install's run.
-    const installRuns = getStackInstallRuns();
-    installRuns.open();
-    registerRunHost(installRuns);
-    // Opens its engine on the first runtime resolve, which supplies the Podman paths its run needs.
-    // Quit ends a `podman machine init` in flight; the next launch reconciles the half-made machine.
-    const engineCreateRuns = getEngineCreateRuns();
-    engineCreateRuns.enable();
-    registerRunHost(engineCreateRuns);
-    // Quit: a Connect waiting on its take gets its answer before the gateway goes away.
-    const signupRuns = getSignupRunHost();
-    signupRuns.open();
-    registerRunHost(signupRuns);
-    // Before the window and the stack start: its launch drop must be queued ahead of the stack start's hold.
-    // Quit: a create cut off by the stack stop records no failure and keeps its record, and one
-    // sent after it is refused.
-    const projectCreateRuns = getProjectCreateRuns();
-    projectCreateRuns.open();
-    registerRunHost(projectCreateRuns);
-  }
+  // Quit suspends the run hosts in the order they register here, the add-on host first.
+  registerAddonHandlers();
+  // Quit: the connection drop it causes mustn't end an SSH install's run.
+  const installRuns = getStackInstallRuns();
+  installRuns.open();
+  registerRunHost(installRuns);
+  // Opens its engine on the first runtime resolve, which supplies the Podman paths its run needs.
+  // Quit ends a `podman machine init` in flight; the next launch reconciles the half-made machine.
+  const engineCreateRuns = getEngineCreateRuns();
+  engineCreateRuns.enable();
+  registerRunHost(engineCreateRuns);
+  // Quit: a Connect waiting on its take gets its answer before the gateway goes away.
+  const signupRuns = getSignupRunHost();
+  signupRuns.open();
+  registerRunHost(signupRuns);
+  // Before the window and the stack start: its launch drop must be queued ahead of the stack start's hold.
+  // Quit: a create cut off by the stack stop records no failure and keeps its record, and one
+  // sent after it is refused.
+  const projectCreateRuns = getProjectCreateRuns();
+  projectCreateRuns.open();
+  registerRunHost(projectCreateRuns);
   // After every host has registered.
   registerRunHandlers();
   registerHermesChatHandlers();
@@ -282,8 +281,6 @@ function boot(): void {
   setMainWindowFactory(createWindow);
 
   async function onAppReady(): Promise<void> {
-    if (runningSibling) return refuseToStart(app, runningSibling);
-    if (!isPrimaryInstance) return;
     startLagProbe();
     persistDebugLog('startup', 'app ready entered', {
       isPackaged: app.isPackaged,
@@ -341,9 +338,10 @@ function boot(): void {
       // since the network that dropped it is usually back by then.
       powerMonitor.on('resume', reconnectStackHostNow);
       powerMonitor.on('unlock-screen', reconnectStackHostNow);
+      // Dates a timeout that ran across a sleep: timers and Hermes stop, and the clock doesn't.
+      powerMonitor.on('suspend', () => persistDebugLog('startup', 'computer going to sleep'));
+      powerMonitor.on('resume', () => persistDebugLog('startup', 'computer woke'));
 
-      // Circles plan phase 0: runs only when BOUNDARY_CIRCLES_SPIKE is set.
-      startCirclesNetworkSpike();
       // Circles start at launch only for someone who belongs to one (ADR 0032).
       startCirclesIfMember();
       // Listeners for services used from a Circle, so their workspaces answer, if only to say the
@@ -363,23 +361,25 @@ function boot(): void {
     }
   }
 
-  app.on('ready', () => {
-    onAppReady().catch((error: unknown) => {
-      persistDebugLog('startup', 'ready handler threw', serializeError(error));
-      console.error('Startup failed:', error);
-    });
-  });
+  whenReady(onAppReady);
 
   registerQuitHandlers({ isDevelopment, saveDisplay: () => saveDisplayForQuit(store) });
 
   app.on('activate', () => {
-    // Launching fires this too, and a refused start must not open a window.
-    if (!isPrimaryInstance) return;
     persistDebugLog('startup', 'activate', {
       windowCount: BrowserWindow.getAllWindows().length,
     });
     void showMainWindow().catch((error: unknown) => {
       persistDebugLog('startup', 'activate could not show the window', serializeError(error));
+    });
+  });
+}
+
+function whenReady(run: () => Promise<void>): void {
+  app.on('ready', () => {
+    run().catch((error: unknown) => {
+      persistDebugLog('startup', 'ready handler threw', serializeError(error));
+      console.error('Startup failed:', error);
     });
   });
 }

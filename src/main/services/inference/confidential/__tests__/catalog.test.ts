@@ -56,6 +56,26 @@ describe('parseCatalog', () => {
     expect(result.catalog.models).toHaveLength(2);
   });
 
+  it('reads a model’s aliases, and a catalog without them as before', () => {
+    const models = [{ id: 'qwen', name: 'Qwen', aliases: ['qwen/qwen3.8-27b', 'Qwen/Qwen3.8-27B'] }, { id: 'dsflash', name: 'DeepSeek' }];
+    const result = parseCatalog(catalogFixture({ models }));
+    expect(result.ok && result.catalog.models).toEqual(models);
+  });
+
+  it('leaves out an alias that can’t name one model, and keeps the rest', () => {
+    const models = (a: unknown, b: unknown) => {
+      const result = parseCatalog(
+        catalogFixture({ models: [{ id: 'qwen', name: 'Qwen', aliases: a }, { id: 'dsflash', name: 'DeepSeek', aliases: b }] })
+      );
+      if (result.ok === false) throw new Error(result.error);
+      return result.catalog.models.map((model) => model.aliases);
+    };
+    // Claimed by both models, another model's id, its own id, repeated, blank, padded or not text.
+    expect(models(['good', 'both', 'dsflash'], ['both', 'fine'])).toEqual([['good'], ['fine']]);
+    expect(models(['good', 'good', 'qwen', '', ' padded', 7, null], undefined)).toEqual([['good'], undefined]);
+    expect(models('good', [])).toEqual([undefined, undefined]);
+  });
+
   it('rejects a wrong format', () => {
     expect(parseCatalog(catalogFixture({ format: 2 })).ok).toBe(false);
   });

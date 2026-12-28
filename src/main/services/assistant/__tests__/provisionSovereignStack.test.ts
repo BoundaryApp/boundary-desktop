@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { recordDebugLog } from '../../../__tests__/recordDebugLog';
 import { resolveAssistantProjectRoot, resolveAssistantStackHome } from '../assistantPaths';
 import {
   __test,
@@ -205,6 +206,85 @@ describe('provisionSovereignStack', () => {
     expect(readStackUpgradeResult()).toBeNull();
   });
 
+  /** Makes the next write in place or to a temp file stop halfway, as a killed app would leave it. */
+  function stopNextWriteHalfway(): void {
+    const half = (data: unknown) => String(data).slice(0, String(data).length / 2);
+    const write = fs.promises.writeFile.bind(fs.promises);
+    const writeSync = fs.writeFileSync.bind(fs);
+    const spies = [
+      vi.spyOn(fs.promises, 'writeFile').mockImplementationOnce(async (file, data) => {
+        await write(file, half(data));
+        throw new Error('stopped halfway');
+      }),
+      vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((file, data) => {
+        writeSync(file, half(data));
+        throw new Error('stopped halfway');
+      }),
+    ];
+    onTestFinished(() => spies.forEach((spy) => spy.mockRestore()));
+  }
+
+  it('keeps the marker and its pending upgrade when a write stops halfway', async () => {
+    await resetStackHome();
+    await writeProvisionMarker({ projectRef: 'new', upgradeFrom: { ref: 'old', version: 'v0.3.18' } });
+    const before = readProvisionMarker();
+    stopNextWriteHalfway();
+    await expect(markHostSetupComplete()).rejects.toThrow('stopped halfway');
+    expect(readProvisionMarker()).toEqual(before);
+    expect(pendingStackUpgrade()?.from).toEqual({ ref: 'old', version: 'v0.3.18' });
+  });
+
+  it('keeps the upgrade result when a write stops halfway', async () => {
+    await resetStackHome();
+    const result = {
+      from: 'v0.3.17',
+      to: 'v0.3.18',
+      at: 'x',
+      needsUser: [
+        { id: 'one', message: 'm', version: 'v0.3.18' },
+        { id: 'two', message: 'm', version: 'v0.3.18' },
+      ],
+      notices: [] as Array<{ message: string; version: string }>,
+    };
+    writeStackUpgradeResult(result);
+    stopNextWriteHalfway();
+    expect(() => removeStackUpgradeNeed('one')).toThrow('stopped halfway');
+    expect(readStackUpgradeResult()).toEqual(result);
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps the permissions the marker and the result already have', async () => {
+    await resetStackHome();
+    const result = { from: 'a', to: 'b', at: 'x', needsUser: [] as never[], notices: [] as never[] };
+    await writeProvisionMarker({ projectRef: 'old' });
+    writeStackUpgradeResult(result);
+    const files = ['.provision.json', '.upgrade-result.json'].map((name) => path.join(resolveAssistantStackHome(), name));
+    for (const file of files) fs.chmodSync(file, 0o600);
+    await markHostSetupComplete();
+    writeStackUpgradeResult(result);
+    expect(files.map((file) => fs.statSync(file).mode & 0o777)).toEqual([0o600, 0o600]);
+  });
+
+  it('logs a marker that doesn’t parse, without its content, and nothing for a first install', async () => {
+    await resetStackHome();
+    const log = recordDebugLog();
+    expect(readProvisionMarker()).toBeNull();
+    expect(log).toEqual([]);
+
+    const file = path.join(resolveAssistantStackHome(), '.provision.json');
+    for (const [contents, reason] of [
+      ['{"projectRef":"abc123", "hostSe', 'not_json'],
+      ['{"hostSetupComplete":true,"provisionedAt":"abc123"}', 'no_project_ref'],
+    ]) {
+      fs.writeFileSync(file, contents);
+      log.length = 0;
+      expect(readProvisionMarker()).toBeNull();
+      expect(log).toEqual([
+        { area: 'assistant-stack', message: 'provision marker unusable', data: { reason, bytes: contents.length } },
+      ]);
+      expect(JSON.stringify(log)).not.toContain('abc123');
+    }
+  });
+
   it('gives a result saved without ids the Twenty id when its message names make crm-init', async () => {
     await resetStackHome();
     fs.writeFileSync(
@@ -216,11 +296,23 @@ describe('provisionSovereignStack', () => {
         needsUser: [
           { message: 'Once it is up, run make crm-init ROTATE=1, then make hermes-reload.', version: 'v0.3.18' },
           { message: 'Something else.', version: 'v0.3.18' },
+          // Saved with an id, though an empty one, so the message decides nothing.
+          { id: '', message: 'Run make crm-init.', version: 'v0.3.18' },
+          'not an entry',
+          { id: 'kept', message: 7 },
         ],
-        notices: [],
+        notices: [{ message: 'A notice.' }, null],
       })
     );
-    expect(readStackUpgradeResult()?.needsUser.map((n) => n.id)).toEqual(['twenty-crm-init', '']);
+    expect(readStackUpgradeResult()).toMatchObject({
+      needsUser: [
+        { id: 'twenty-crm-init' },
+        { id: '', message: 'Something else.' },
+        { id: '', message: 'Run make crm-init.' },
+        { id: 'kept', message: '', version: '' },
+      ],
+      notices: [{ message: 'A notice.', version: '' }],
+    });
   });
 
   it('drops one needs-you entry, and the whole result once nothing is left', async () => {

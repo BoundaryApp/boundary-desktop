@@ -6,16 +6,16 @@ import type {
   ConfidentialProviderView,
 } from '../../../shared/types/confidentialState';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Callout } from '../../components/ui/alert';
-import { Input } from '../../components/ui/input';
-import { Button } from '../../components/ui/button';
-import { ChoiceGroup } from '../../components/ui/choice-group';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Radio } from '../../components/ui/radio';
-import { Field } from '../../components/ui/field';
-import { Sheet } from '../../components/ui/sheet';
-import { StepListRow, type StepLook } from '../../components/ui/step-list';
-import { Stepper } from '../../components/ui/stepper';
+import { Callout, FormError } from '@boundaryapp/ui/alert';
+import { Input } from '@boundaryapp/ui/input';
+import { Button } from '@boundaryapp/ui/button';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Radio } from '@boundaryapp/ui/radio';
+import { Field } from '@boundaryapp/ui/field';
+import { Sheet } from '@boundaryapp/ui/sheet';
+import { StepListRow, type StepLook } from '@boundaryapp/ui/step-list';
+import { Stepper } from '@boundaryapp/ui/stepper';
 import { CONFIDENTIAL_COPY, formatTurnCost } from './confidentialCopy';
 import { LevelBadge } from './LevelBadge';
 import { HOST_KEYCHAIN, THIS_HOST } from '../thisHost';
@@ -219,11 +219,7 @@ export const AddConfidentialProviderSheet: React.FC<AddConfidentialProviderSheet
           , and add some balance there. {APP_NAME} stores the key on {THIS_HOST} with {HOST_KEYCHAIN} and never sends it
           anywhere but {chosen.name}.
         </p>
-        <Field
-          label="API key"
-          htmlFor="confidential-api-key"
-          hint={keyError ? <span className="text-danger">{keyError}</span> : undefined}
-        >
+        <Field label="API key" htmlFor="confidential-api-key">
           <Input
             id="confidential-api-key"
             type="password"
@@ -236,6 +232,7 @@ export const AddConfidentialProviderSheet: React.FC<AddConfidentialProviderSheet
             onChange={(event) => setApiKey(event.target.value)}
           />
         </Field>
+        <FormError>{keyError}</FormError>
         {chosen.note ? (
           <Callout variant="info" size="sm" role={undefined}>
             <p>{chosen.note}</p>

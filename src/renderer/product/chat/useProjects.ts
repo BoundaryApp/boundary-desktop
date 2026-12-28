@@ -11,7 +11,7 @@ import type { CodingAgentBusy, CodingFolderInspect } from '../../../shared/types
 import type { NewProjectInput } from './NewProjectSheet';
 import { useProjectCreateSteps } from './useProjectCreateSteps';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { errorText } from '../../../shared/utils/errorText';
 import { useOptionalSetup } from '../../setup/SetupContext';
 import type { ChatScreenSnapshot } from './chatScreenCache';

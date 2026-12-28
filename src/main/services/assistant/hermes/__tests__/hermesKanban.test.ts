@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { recordDebugLog } from '../../../../__tests__/recordDebugLog';
 import type { KanbanSnapshot } from '../../../../../shared/types/hermesKanban';
 import {
   ensureKanbanFeed,
@@ -384,7 +385,7 @@ describe('the feed', () => {
   });
 
   it('shows the board\'s own reason when it refuses a change, and keeps it out of the log', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const lines = recordDebugLog();
     fetchMock.mockImplementation(async (url: string) =>
       url.endsWith('/board')
         ? json(board([task({ status: 'blocked' })]))
@@ -397,8 +398,43 @@ describe('the feed', () => {
       success: false,
       error: "Cannot move to 'ready': blocked by parent(s) not done — 'Audit' (t_0)",
     });
-    expect(JSON.stringify(warn.mock.calls)).not.toContain('Audit');
-    warn.mockRestore();
+    expect(lines).toEqual([
+      {
+        area: 'kanban',
+        message: 'task action failed',
+        data: { action: 'resume', taskId: 't_1', name: 'KanbanHttpError', message: 'kanban /tasks/t_1 answered 409' },
+      },
+    ]);
+  });
+
+  it('logs an outage once while the feed keeps retrying, and the next one after it recovers', async () => {
+    const lines = recordDebugLog();
+    let up = false;
+    fetchMock.mockImplementation(async () => {
+      if (!up) throw Object.assign(new TypeError('fetch failed http://host.example'), { code: 'ECONNREFUSED' });
+      return json(board([task()]));
+    });
+    const boardLines = () => lines.filter((line) => line.message === 'board read failed');
+    /** Drop the feed's socket and let it reconnect, which reads the board again. */
+    const reconnect = async () => {
+      const reads = fetchMock.mock.calls.length;
+      sockets.at(-1)?.onclose?.({});
+      await vi.advanceTimersByTimeAsync(61_000);
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(reads);
+    };
+    ensureKanbanFeed();
+    await vi.advanceTimersByTimeAsync(0);
+    await reconnect();
+    await reconnect();
+    expect(boardLines()).toEqual([
+      { area: 'kanban', message: 'board read failed', data: { errorName: 'TypeError', errorCode: 'ECONNREFUSED' } },
+    ]);
+
+    up = true;
+    await reconnect();
+    up = false;
+    await reconnect();
+    expect(boardLines()).toHaveLength(2);
   });
 
   it('notifies in the background when a task comes to need you, once', async () => {

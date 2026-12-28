@@ -14,7 +14,7 @@ describe('Circle message text', () => {
   });
 });
 
-const tokens = readFileSync(join(here, '../../../../styles/tokens.css'), 'utf8');
+const tokens = readFileSync(join(here, '../../../../../../packages/ui/src/styles/tokens.css'), 'utf8');
 
 /** A token's value inside the dark (`:root`) or light (`data-theme='light'`) block. */
 function token(theme: 'dark' | 'light', name: string): string {

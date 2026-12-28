@@ -1,8 +1,8 @@
 import { EmojiPicker } from 'frimousse';
 import React from 'react';
-import { Sheet } from '../../../components/ui/sheet';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { resolveEmojiData } from './emojiData';
-import { Button } from '../../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 
 /**
  * The full emoji picker in a sheet. The emoji data comes from `resolveEmojiData`, bundled with

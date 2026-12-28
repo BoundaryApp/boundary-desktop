@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CatalogOffer, ModelPrice } from '../../../../../shared/types/confidential';
-import { costOfCounts, effectivePrice, observedTurn, turnCost, usageCounts } from '../prices';
+import { costOfCounts, effectivePrice, turnCost, usageCounts } from '../prices';
 
 const near: ModelPrice = { inputPerM: 0.04, cachedInputPerM: null, outputPerM: 1.35 };
 const prem: ModelPrice = { inputPerM: 0.3, cachedInputPerM: 0, outputPerM: 2.4 };
@@ -50,21 +50,6 @@ describe('effectivePrice', () => {
 
   it('returns null with no price anywhere', () => {
     expect(effectivePrice(offer({ price: null }), undefined, now)).toBeNull();
-  });
-});
-
-describe('observedTurn', () => {
-  it('reads a turn from usage', () => {
-    expect(
-      observedTurn({ prompt_tokens: 40_000, completion_tokens: 1_000, prompt_tokens_details: { cached_tokens: 30_000 } })
-    ).toEqual({ inputTokens: 40_000, cachedShare: 0.75, outputTokens: 1_000 });
-    expect(observedTurn({ prompt_tokens: 40_000, completion_tokens: 1_000 })).toEqual({
-      inputTokens: 40_000,
-      cachedShare: 0,
-      outputTokens: 1_000,
-    });
-    expect(observedTurn({ completion_tokens: 10 })).toBeNull();
-    expect(observedTurn({ prompt_tokens: 0, completion_tokens: 10 })).toBeNull();
   });
 });
 

@@ -392,7 +392,10 @@ describe('ConfidentialProviders', () => {
     await mount(enabled([privatemode]), [{ added: false, checks: [{ step: 'key', ok: false, detail }] }]);
     await walkToKey('Privatemode');
     await submitKey('bad');
-    expect(within(dialog()).getByText(detail)).toBeTruthy();
+    const alert = within(dialog()).getByRole('alert');
+    expect(alert.textContent).toBe(detail);
+    // Beside the field, not inside its hint, which is a paragraph already.
+    expect(alert.closest('.wb-field')).toBeNull();
     expect((within(dialog()).getByLabelText('API key') as HTMLInputElement).value).toBe('bad');
     expect(within(dialog()).getByRole('button', { name: 'Check and add' })).toBeTruthy();
   });

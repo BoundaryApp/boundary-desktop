@@ -413,6 +413,34 @@ describe('DirectMessages', () => {
     h.dms.stop();
   });
 
+  it('reports each Circle’s ended and reopened conversations, then who connected or went, apart from the other’s', async () => {
+    const other = 'ee'.repeat(32);
+    const maya = { identity: MAYA, name: 'Maya', online: false };
+    const sam = { identity: SAM, name: 'Sam', online: false };
+    const h = harness([maya, sam]);
+    await h.dms.start();
+    await h.dms.send(KEY, SAM, 'one');
+    await h.dms.send(KEY, MAYA, 'two');
+    await h.dms.send(other, SAM, 'three');
+    const seen = () =>
+      h.events.splice(0).map((e) => [e.circleKey === KEY ? 'first' : 'other', e.peer === MAYA ? 'maya' : 'sam', e.kind === 'change' ? e.message.delivery : e.kind].join(' '));
+    seen();
+
+    await h.setPeople([{ ...sam, online: true }]);
+    expect(seen()).toEqual(['first maya ended', 'first sam sending', 'other sam sending']);
+    // The ended conversation is saved first, so the first Circle's message goes after the other's.
+    expect(h.sent.map(({ payload }) => payload.text)).toEqual(['three', 'one']);
+    await h.setPeople([sam]);
+    expect(seen()).toEqual(['first sam waiting', 'other sam waiting']);
+    await h.setPeople([maya, { ...sam, online: true }]);
+    expect(seen()).toEqual(['first maya reopened', 'first sam sending', 'other sam sending']);
+
+    await h.dms.forget(KEY);
+    await h.setPeople([maya, sam]);
+    expect(seen()).toEqual(['other sam waiting']);
+    h.dms.stop();
+  });
+
   it('stores and acknowledges nothing for a Circle that isn’t open', async () => {
     const h = harness();
     await h.dms.start();

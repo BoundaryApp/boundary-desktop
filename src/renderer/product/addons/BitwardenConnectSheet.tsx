@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Callout } from '../../components/ui/alert';
-import { Input } from '../../components/ui/input';
-import { Field } from '../../components/ui/field';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Input } from '@boundaryapp/ui/input';
+import { Field } from '@boundaryapp/ui/field';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import {
   BITWARDEN_COLLECTION,
   bitwardenServerUrl,
@@ -14,9 +14,9 @@ import { isAddonScriptFailure, type BitwardenConnectInput, type BitwardenServer,
 import { hostOf } from '../../../shared/utils/endpointUrl';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { UNLOCK_LABEL, connectErrorText } from './useBitwarden';
-import { ChoiceGroup } from '../../components/ui/choice-group';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Radio } from '../../components/ui/radio';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Radio } from '@boundaryapp/ui/radio';
 import { ADDON_SLUG_RULE } from './addonCopy';
 
 // Connect a Bitwarden account (spec decisions 28 and 29). The sheet asks for the server, the

@@ -127,7 +127,7 @@ export function createScriptAddonOps<S extends { enable(): Promise<AddonScriptOu
     throwOutcome(outcome, fallback, stepOf, (step) => Boolean(deps.runs.snapshot(id)?.steps.some((s) => s.id === step)), signal);
 
   const disable = async (step: AddonStepId): Promise<void> =>
-    check(await deps.run('addon.sh', ['disable', id, '--json'], { timeoutMs: 600_000, onLine }), step);
+    check(await deps.run('addon.sh', ['disable', id, '--json'], { onLine }), step);
 
   /** Throws when a run outside the progress view didn't end with `done`. */
   const expectDone = (outcome: AddonScriptOutcome, what: string): void => {
@@ -165,7 +165,7 @@ export function createScriptAddonOps<S extends { enable(): Promise<AddonScriptOu
       deps.exclusive(async () => {
         await deps.runs.giveUpWaiting(id);
         const outcome =
-          (await options.turnOffWork?.()) ?? (await deps.run('addon.sh', ['disable', id, '--json'], { timeoutMs: 600_000 }));
+          (await options.turnOffWork?.()) ?? (await deps.run('addon.sh', ['disable', id, '--json']));
         deps.log('disable', { outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });
         expectDone(outcome, 'didn’t turn off');
         if (deps.runs.snapshot(id)?.done) deps.runs.clear(id);
@@ -226,7 +226,7 @@ export function createEnableRemoveInstaller<S extends { enable(o?: { onLine?: (l
           if (await isEnabled()) await ops.disable('stop');
         } else if (step === 'delete-data') {
           ops.check(
-            await deps.run('addon.sh', ['remove', id, '--delete-data', '--json'], { timeoutMs: 600_000, onLine: ops.onLine }),
+            await deps.run('addon.sh', ['remove', id, '--delete-data', '--json'], { onLine: ops.onLine }),
             'delete-data'
           );
           await afterDisable();

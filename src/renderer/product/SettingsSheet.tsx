@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sheet } from '../components/ui/sheet';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { useInferenceStatus } from '../onboarding/inferenceStatus';
 import { appCloudProvider } from './cloudInferenceCopy';
 import { SETTINGS_PANELS } from './settingsPanels';

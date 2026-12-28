@@ -58,7 +58,6 @@ export interface AddonScriptRun {
 
 const DEFAULT_TIMEOUT_MS = 600_000;
 const LOG_TAIL_LINES = 20;
-export const ADDON_SCRIPT_TIMED_OUT = SCRIPT_TIMED_OUT;
 
 /**
  * The string values of `input` (only those under `keys`, when given), which never appear in a
@@ -186,7 +185,7 @@ export function pullByteTotals(): (line: AddonScriptLine) => { done: number; tot
 export function outcomeText(outcome: AddonScriptOutcome): string {
   if (outcome.kind === 'done') return 'done';
   if (outcome.kind === 'error') return outcome.message ? `${outcome.error}: ${outcome.message}` : outcome.error;
-  if (outcome.code === ADDON_SCRIPT_TIMED_OUT) return 'the script ran past its time limit';
+  if (outcome.code === SCRIPT_TIMED_OUT) return 'the script ran past its time limit';
   if (outcome.code === SCRIPT_NOT_STARTED) return 'bash couldn’t start the script';
   if (outcome.code === SCRIPT_CANCELLED) return 'cancelled';
   const last = outcome.logTail.at(-1);
@@ -273,8 +272,24 @@ export async function readStackFile(files: StackFiles, relPath: string): Promise
 /** Whether a dotenv value turns a flag on. */
 export const flagOn = (value: string | undefined): boolean => /^(1|true|yes|on)$/i.test((value ?? '').trim());
 
-/** `addon.sh enable` pulls an add-on's images on a first Get, so it gets the download's limit. */
-export const ADDON_ENABLE_TIMEOUT_MS = 1_800_000;
+/**
+ * How long each `addon.sh` subcommand may run. One that isn't here, such as `disable` or `remove`,
+ * gets `DEFAULT_TIMEOUT_MS`.
+ */
+export const ADDON_SCRIPT_TIMEOUT_MS = {
+  /** Pulls an add-on's images on a first Get, so it gets the download's limit. */
+  enable: 1_800_000,
+  /** The add-on's own checks, up to a broker restart and sign-in, then Hermes reloads. */
+  connect: 300_000,
+  /** Twenty's connect and `crm.sh add`, which check up to two keys, each with a 20 s curl. */
+  connectTwenty: 120_000,
+  disconnect: 300_000,
+  /** Actual, Twenty and Email. */
+  configure: 120_000,
+  /** Todo lists, and `configure --instance` for any add-on. */
+  configureInstance: 60_000,
+  list: 60_000,
+} as const;
 
 /** `addon.sh enable <id> --json`, logging its outcome (the error's name only). */
 export async function enableAddon(
@@ -285,7 +300,7 @@ export async function enableAddon(
   id: string,
   options: { onLine?: (l: AddonScriptLine) => void; timeoutMs?: number } = {}
 ): Promise<AddonScriptOutcome> {
-  const outcome = await deps.run('addon.sh', ['enable', id, '--json'], { timeoutMs: ADDON_ENABLE_TIMEOUT_MS, ...options });
+  const outcome = await deps.run('addon.sh', ['enable', id, '--json'], { timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.enable, ...options });
   deps.log('enable', { outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });
   return outcome;
 }

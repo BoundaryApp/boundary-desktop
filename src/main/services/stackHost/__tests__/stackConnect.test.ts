@@ -31,7 +31,7 @@ describe('connectConfirmed', () => {
     expect(link.destroyed).toBe(true);
   });
 
-  it('names a refused sign-in, a changed host key and a missing key', async () => {
+  it('names a refused sign-in, a changed or unconfirmed host key, an unreachable host and a missing key', async () => {
     const base = {
       agentSocket: () => '/tmp/agent.sock',
       readKeyFile: async () => 'KEY',
@@ -51,7 +51,20 @@ describe('connectConfirmed', () => {
         if (!(await check('SHA256:other'))) throw new Error('Host denied (verification failed)');
       },
     } as unknown as SshStackSelectionDeps;
-    await expect(connectConfirmed(location, otherKey)).rejects.toMatchObject({ reason: 'host_key_changed' });
+    // The install job shows ssh2's own message.
+    await expect(connectConfirmed(location, otherKey)).rejects.toMatchObject({
+      reason: 'host_key_changed',
+      message: 'Host denied (verification failed)',
+    });
+    const unconfirmed: SshStackHostLocation = { ...location, hostKeyFingerprint: undefined };
+    await expect(connectConfirmed(unconfirmed, otherKey)).rejects.toMatchObject({ reason: 'host_key_unconfirmed' });
+    const unreachable = {
+      ...base,
+      connect: async () => {
+        throw new Error('connect ECONNREFUSED');
+      },
+    } as unknown as SshStackSelectionDeps;
+    await expect(connectConfirmed(location, unreachable)).rejects.toMatchObject({ reason: 'connect_failed' });
     const noAgent = { ...base, agentSocket: (): undefined => undefined } as unknown as SshStackSelectionDeps;
     await expect(connectConfirmed(location, noAgent)).rejects.toMatchObject({ reason: 'key_unavailable' });
   });

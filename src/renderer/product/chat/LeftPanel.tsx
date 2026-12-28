@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { ariaShortcut, formatShortcut } from '../../../shared/appCommands';
 import { isMacPlatform, useAppCommand } from '../useAppShortcuts';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
+import { layerTakesEscape } from '@boundaryapp/ui/use-dismiss';
 import { settleLeftPanel, useLeftPanelPinned } from './leftPanelPref';
 import { SearchButtonIcon } from './SearchPalette';
+import { HIDE_SIDEBAR, KEEP_SIDEBAR_OPEN } from './chatLabels';
 
 /** How a hidden panel was shown: a hover hides again when the pointer leaves. */
 type Peek = 'hover' | 'asked' | null;
@@ -81,7 +83,7 @@ export const LeftPanel: React.FC<{
   useEffect(() => {
     if (!peek) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) setPeek(null);
+      if (event.key === 'Escape' && !event.defaultPrevented && !layerTakesEscape()) setPeek(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -114,9 +116,9 @@ export const LeftPanel: React.FC<{
           size="icon-sm"
           type="button"
           className="wb-left-toggle"
-          aria-label="Hide sidebar"
+          aria-label={HIDE_SIDEBAR}
           aria-keyshortcuts={keys}
-          title={`Hide sidebar  ${shortcut}`}
+          title={`${HIDE_SIDEBAR}  ${shortcut}`}
           onClick={() => setPinned(false)}
         >
           <SidebarIcon />
@@ -127,8 +129,8 @@ export const LeftPanel: React.FC<{
           size="icon-sm"
           type="button"
           className="wb-left-toggle"
-          aria-label="Keep sidebar open"
-          title="Keep sidebar open"
+          aria-label={KEEP_SIDEBAR_OPEN}
+          title={KEEP_SIDEBAR_OPEN}
           onClick={() => {
             setPeek(null);
             setPinned(true);

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordDebugLog } from '../../../../__tests__/recordDebugLog';
 import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 
 const recreate = vi.fn();
@@ -68,6 +69,7 @@ import { fakeCodingDeps, makeFolder, resetCodingDepsForTests, type CodingDepCall
 import {
   inspectHermesProjectForRemove,
   REMOTE_HOST_REFUSAL,
+  removeHermesFolderProjects,
   removeHermesProject,
   setProjectRemoveDepsForTests,
 } from '../hermesProjectRemove';
@@ -197,14 +199,17 @@ describe('removing a folder project (ADR 0067 §2)', () => {
   it('still succeeds when projects.delete throws', async () => {
     upsertStoredHermesProject(hostProject());
     deleteProject.mockRejectedValue(new Error('gateway gone'));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const lines = recordDebugLog();
 
     const result = await removeHermesProject({ projectId: 'garden-id' });
 
     expect(result.success).toBe(true);
     expect(result.removed).toBe(true);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[projects] remove:'), 'gateway gone');
-    warn.mockRestore();
+    expect(lines).toContainEqual({
+      area: 'projects',
+      message: 'remove: projects.delete failed',
+      data: { projectId: 'garden-id', errorName: 'Error' },
+    });
   });
 
   it('drops the project’s extra source folders from CONTEXT_EXTRA_ROOTS', async () => {
@@ -270,14 +275,17 @@ describe('removing a folder project (ADR 0067 §2)', () => {
     upsertStoredHermesProject(hostProject());
     fs.mkdirSync(placeholder(), { recursive: true });
     fs.writeFileSync(path.join(placeholder(), 'stray.txt'), 'x');
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const lines = recordDebugLog();
 
     const result = await removeHermesProject({ projectId: 'garden-id' });
 
     expect(result.success).toBe(true);
     expect(fs.existsSync(path.join(placeholder(), 'stray.txt'))).toBe(true);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('placeholder not empty, left garden'));
-    warn.mockRestore();
+    expect(lines).toContainEqual({
+      area: 'projects',
+      message: 'project placeholder left: not empty',
+      data: { projectId: 'garden-id' },
+    });
   });
 
   it('rolls back when the recreate fails', async () => {
@@ -369,6 +377,70 @@ describe('removing a folder project (ADR 0067 §2)', () => {
   });
 });
 
+
+describe('removing several folder projects at once', () => {
+  const shed = (partial: Partial<HermesProjectRecord> = {}): HermesProjectRecord =>
+    hostProject({ id: 'shed-id', name: 'Shed', hostPath: dir('shed'), containerPath: '/opt/projects/shed', slug: 'shed', hermesProjectId: 'p_shed', ...partial });
+  const attic = (): HermesProjectRecord =>
+    hostProject({ id: 'attic-id', name: 'Attic', hostPath: dir('attic'), containerPath: '/opt/projects/attic', slug: 'attic', hermesProjectId: 'p_attic' });
+
+  it('drops every bind in one recreate, clears the active one and deletes each row', async () => {
+    for (const project of [hostProject(), shed({ codingEnabled: true }), attic()]) upsertStoredHermesProject(project);
+    setActiveHermesProjectId('shed-id');
+
+    const result = await removeHermesFolderProjects(['garden-id', 'shed-id']);
+
+    expect(result).toMatchObject({ success: true, removed: true });
+    expect(recreate).toHaveBeenCalledTimes(1);
+    expect(recreate.mock.calls[0][0]).toMatchObject({ codingAgent: true });
+    expect(lastOverlayProjects().map((p) => p.id)).toEqual(['attic-id']);
+    expect(listStoredHermesProjects().map((p) => p.id)).toEqual(['attic-id']);
+    expect(getActiveHermesProjectId()).toBeNull();
+    expect(setActiveProject.mock.calls).toEqual([[null]]);
+    expect(deleteProject.mock.calls).toEqual([['p_garden'], ['p_shed']]);
+    expect(coding.audit).toHaveLength(1);
+  });
+
+  it('puts every record and the active project back when the recreate fails', async () => {
+    for (const project of [hostProject(), shed()]) upsertStoredHermesProject(project);
+    setActiveHermesProjectId('shed-id');
+    recreate.mockResolvedValue({ success: false, error: 'boom' });
+
+    const result = await removeHermesFolderProjects(['garden-id', 'shed-id']);
+
+    expect(result.success).toBe(false);
+    expect(listStoredHermesProjects().map((p) => p.id).sort()).toEqual(['garden-id', 'shed-id']);
+    expect(getActiveHermesProjectId()).toBe('shed-id');
+    expect(deleteProject).not.toHaveBeenCalled();
+  });
+
+  it('removes none of them when one has a reply running', async () => {
+    for (const project of [hostProject(), shed()]) upsertStoredHermesProject(project);
+    runningTurns.mockReturnValue([{ sessionIds: ['garden-chat'] }]);
+
+    expect((await removeHermesFolderProjects(['shed-id', 'garden-id'])).success).toBe(false);
+
+    expect(listStoredHermesProjects()).toHaveLength(2);
+    expect(recreate).not.toHaveBeenCalled();
+  });
+
+  it('refuses a Boundary-made project, whose folder would go to the Trash', async () => {
+    for (const project of [hostProject(), shed({ kind: 'empty' })]) upsertStoredHermesProject(project);
+
+    expect(await removeHermesFolderProjects(['garden-id', 'shed-id'])).toMatchObject({ success: false, error: 'Shed isn’t a folder project.' });
+
+    expect(trash).not.toHaveBeenCalled();
+    expect(recreate).not.toHaveBeenCalled();
+  });
+
+  it('skips an id that is already gone, and refuses when none is left', async () => {
+    upsertStoredHermesProject(hostProject());
+
+    expect((await removeHermesFolderProjects(['missing', 'garden-id'])).success).toBe(true);
+    expect((await removeHermesFolderProjects(['missing'])).error).toBe('Project not found.');
+    expect(recreate).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('removing a Boundary-made project (ADR 0067 §3)', () => {
   function madeProject(partial: Partial<HermesProjectRecord> = {}): HermesProjectRecord {
@@ -503,7 +575,7 @@ describe('removing a Boundary-made project (ADR 0067 §3)', () => {
     upsertStoredHermesProject(project);
     setActiveHermesProjectId(project.id);
     ensureConnected.mockRejectedValue(new Error('stack stopped'));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const lines = recordDebugLog();
 
     const result = await removeHermesProject({ projectId: project.id, confirmName: 'Sketches' });
 
@@ -511,7 +583,11 @@ describe('removing a Boundary-made project (ADR 0067 §3)', () => {
     expect(result.trashed).toBe(true);
     expect(listStoredHermesProjects()).toEqual([]);
     expect(getActiveHermesProjectId()).toBeNull();
-    warn.mockRestore();
+    expect(lines).toContainEqual({
+      area: 'projects',
+      message: 'remove: gateway not reachable, projects.delete skipped',
+      data: { projectId: project.id, errorName: 'Error' },
+    });
   });
 
   it('is refused on a remote stack host', async () => {

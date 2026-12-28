@@ -1,7 +1,7 @@
 import React from 'react';
 import type { CircleMessage } from '@boundary/circles/shared';
 import { replyQuoteText } from './quoteText';
-import { Button } from '../../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { keyHue } from '../CircleControls';
 
 /** What a quote needs of its original: a Circle message, or a direct message with the other person's name. */

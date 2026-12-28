@@ -11,10 +11,12 @@
 
 | Phase | Status | Depends on |
 | --- | --- | --- |
-| 1 No Session tab; browse a folder one level at a time | Built; in-app check pending | — |
-| 2 Preview in the panel, Add to chat, Files line links | Built; in-app check pending | 1 |
-| 3 Recent, name search and ⌘P | Built; in-app check pending | 1, 2 |
-| 4 Inference as a footer | Built; in-app check pending | 1 |
+| 1 No Session tab; browse a folder one level at a time | Built; checked in the app | — |
+| 2 Preview in the panel, Add to chat, Files line links | Built; checked in the app except **Open** on a `.command` file from its preview | 1 |
+| 3 Recent, name search and ⌘P | Built; checked in the app except after a restart and Escape on an empty search | 1, 2 |
+| 4 Inference as a footer | Built; checks pending for a project with its own stack, scrolling search results and the private warning | 1 |
+
+[ADR 0084](../adr/0084-quiet-start-chat-screen.md) moved Files and the Inference footer from the inspector to the left panel. Previews open in the right panel. Where this spec says the Project tab or the inspector, the checks were made there.
 
 ## Goal
 
@@ -37,13 +39,13 @@ The main process lists one level per call and refuses any path that leaves the f
 
 Acceptance:
 
-- [ ] No Session tab in any conversation; Marlow chats open on Project
-- [ ] A folder opens to its top level; subfolders open in place; breadcrumbs go back
-- [ ] Hidden entries are counted, and Show lists them
-- [ ] A 214-entry folder shows 40 rows and **Show 174 more**
-- [ ] A file opens in its default app, and **Show in Finder** reveals it
-- [ ] A `.command` file or an executable isn't opened, and the panel says why
-- [ ] `..`, absolute paths and symbolic links out of the folder are refused
+- [x] In a project, the left panel shows Files beside a Marlow chat, and the right panel has no tabs (reworded for ADR 0084; was "No Session tab in any conversation; Marlow chats open on Project")
+- [x] A folder opens to its top level; subfolders open in place; breadcrumbs go back
+- [x] Hidden entries are counted, and Show lists them
+- [x] A 214-entry folder shows 40 rows and **Show 174 more**
+- [x] A file opens in its default app, and **Show in Finder** reveals it
+- [x] A `.command` file or an executable isn't opened, and the panel says why
+- [x] `..`, absolute paths and symbolic links out of the folder are refused
 
 ### 2. Preview in the panel, Add to chat, Files line links
 
@@ -62,14 +64,14 @@ The main process reads one file per call, inside the folder as in phase 1, and r
 
 Acceptance:
 
-- [ ] A Markdown file renders in the panel; an image shows; a CSV shows as text; a PDF shows its name, size and kind
-- [ ] **Back** and Escape return to the folder level the file was opened from
-- [ ] **Add to chat** puts a chip in the composer, and the sent message gives the agent the file
-- [ ] Removing the chip takes the reference out of the message
-- [ ] An added folder's files have no **Add to chat**
+- [x] A Markdown file renders in the panel; an image shows; a CSV shows as text; a PDF shows its name, size and kind
+- [x] **Back** and Escape return to the folder level the file was opened from
+- [x] **Add to chat** puts a chip in the composer, and the sent message gives the agent the file
+- [x] Removing the chip takes the reference out of the message
+- [x] An added folder's files have no **Add to chat**
 - [ ] **Open** on a `.command` file is refused with the reason; **Show in Finder** reveals the file
-- [ ] A Files line name opens the inspector on Project with the preview and **Changed in this chat**, including when the inspector was closed
-- [ ] A file over 1 MB of text shows its size and "Too large to preview"
+- [x] A Files line name opens the inspector on Project with the preview and **Changed in this chat**, including when the inspector was closed
+- [x] A file over 1 MB of text shows its size and "Too large to preview"
 
 ### 3. Recent, name search and ⌘P
 
@@ -88,16 +90,16 @@ The main process walks each folder breadth first, stops after 20,000 entries per
 
 Acceptance:
 
-- [ ] A chat whose replies wrote files opens the tab on Recent, with those files newest first and tagged Changed
+- [x] A chat whose replies wrote files opens the tab on Recent, with those files newest first and tagged Changed
 - [ ] The same list shows after the app restarts
-- [ ] A chat that changed nothing, in a project with nothing opened, opens on All files
-- [ ] Eleven changed files show eight rows and **Show 3 more**
-- [ ] Files previewed or added to chat from the panel appear under You opened, newest first, at most five
-- [ ] A file this chat changed, opened from All files or search, shows **Changed in this chat**
-- [ ] Typing a name lists matches from every folder with their folder; contents don't match
-- [ ] ⌘P opens the inspector on Project with the search focused, from a closed inspector and from a preview
+- [x] A chat that changed nothing, in a project with nothing opened, opens on All files
+- [x] Eleven changed files show eight rows and **Show 3 more**
+- [x] Files previewed or added to chat from the panel appear under You opened, newest first, at most five
+- [x] A file this chat changed, opened from All files or search, shows **Changed in this chat**
+- [x] Typing a name lists matches from every folder with their folder; contents don't match
+- [x] ⌘P opens the inspector on Project with the search focused, from a closed inspector and from a preview
 - [ ] Escape clears the search; with it empty, Escape closes an overlay inspector
-- [ ] The view picked for a project is still picked after the inspector closes and opens
+- [x] The view picked for a project is still picked after the inspector closes and opens
 
 ### 4. Inference as a footer
 
@@ -106,6 +108,6 @@ ADR 0078 §8. The Project tab ends with a one-line **Inference** footer naming t
 Acceptance:
 
 - [ ] The footer names the project's first model, and the Chat stack's first model for a project that inherits it
-- [ ] Clicking it opens the stack and its actions in place; clicking again closes it
+- [x] Clicking it opens the stack and its actions in place; clicking again closes it
 - [ ] It stays visible at the bottom while a long file list scrolls, inside a folder and while searching
 - [ ] A private project that can't send shows its warning with the footer closed

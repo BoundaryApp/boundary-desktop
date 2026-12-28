@@ -72,6 +72,23 @@ describe('CalendarsPanel', () => {
     await waitFor(() => expect(calendarsApi.prepare).toHaveBeenCalledTimes(1));
   });
 
+  it('announces a calendar service that didn’t start once, even after the test repeats it', async () => {
+    calendarsApi.prepare.mockResolvedValue({ success: false, error: 'The service is down.' });
+    await openSignIn();
+    expect((await screen.findByRole('alert')).textContent).toBe('The service is down.');
+    fireEvent.change(screen.getByLabelText('App-specific password'), { target: { value: 'abcd-efgh-ijkl-mnop' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Test sign-in' }));
+    await waitFor(() => expect(screen.getAllByText('The service is down.')).toHaveLength(2));
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('doesn’t announce a hint about the password while it’s typed', async () => {
+    await openSignIn();
+    fireEvent.change(screen.getByLabelText('App-specific password'), { target: { value: 'a b' } });
+    expect(screen.getByText(/can’t pass on a password with spaces/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('warns about an Apple Account password before testing it', async () => {
     await openSignIn();
     fireEvent.change(screen.getByLabelText('App-specific password'), { target: { value: 'MyAppleIdPassword1' } });

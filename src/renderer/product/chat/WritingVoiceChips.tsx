@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Pin, X } from 'lucide-react';
 import type { WritingVoiceView } from '../../../shared/types/writingVoices';
 import { openSettings } from '../settingsNavigation';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import {
   Menu,
   MenuContent,
@@ -12,7 +12,7 @@ import {
   MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
-} from '../../components/ui/menu';
+} from '@boundaryapp/ui/menu';
 
 /** A voice on the message being written (ADR 0056 §6): it covers that message's reply. */
 export const MessageVoiceChip: React.FC<{

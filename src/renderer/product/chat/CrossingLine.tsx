@@ -8,7 +8,7 @@ import {
 } from '../../../shared/boundaryCrossings';
 import type { Zone } from '../../../shared/boundaryZones';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@boundaryapp/ui/popover';
 import { zoneName } from './composerZones';
 import { useMessageCustom } from './messageCustom';
 import { ZoneRing } from './ZoneRing';

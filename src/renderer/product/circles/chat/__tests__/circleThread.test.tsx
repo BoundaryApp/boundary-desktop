@@ -14,7 +14,8 @@ import { ME, circleMember, circleSnapshot } from '../../../../__tests__/circleFi
 import { installElectronAPI, stubElectronAPI } from '../../../../__tests__/electronApiFake';
 import { CircleThread } from '../CircleThread';
 import { resetRememberedForTests } from '../threadParts';
-import { flushMenu, openMenu } from '../../../../__tests__/openMenu';
+import { pressEscapeUnderLayer } from '../../../../__tests__/escapeUnderLayer';
+import { flushMenu, openMenu } from '@boundaryapp/ui/testing';
 import { applyChatUpdate, mergeTail, useCircleChat, type CircleChatView } from '../../useCircleChat';
 
 // The real picker needs layout (ResizeObserver, row heights) that jsdom lacks. Its data and Frimousse
@@ -683,6 +684,8 @@ describe('CircleThread select mode', () => {
   it('leaves select mode on Cancel and on Escape', () => {
     const stop = select(admin(), chatOf([message('Hers')]));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(stop).toHaveBeenCalledTimes(1);
+    pressEscapeUnderLayer();
     expect(stop).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(stop).toHaveBeenCalledTimes(2);

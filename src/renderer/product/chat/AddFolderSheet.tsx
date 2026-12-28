@@ -1,17 +1,18 @@
 import React, { useEffect, useId, useState } from 'react';
 import { abbreviateHome } from '../../../shared/utils/format';
 import type { CodingFolderInspect } from '../../../shared/types/codingFolders';
-import { Sheet } from '../../components/ui/sheet';
+import { FormError } from '@boundaryapp/ui/alert';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { NewFolderForm, type FolderAccess, type NewFolderInput } from './NewFolderForm';
 import type { CodingChangeMode } from './codingFoldersStore';
 import { useCodingGrant } from './useCodingGrant';
 import { CodingBusyButtons, CodingBusyWarning } from './CodingBusyChoice';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { useBuiltinAgentName } from '../useBuiltinAgentName';
-import { Button } from '../../components/ui/button';
-import { ChoiceGroup } from '../../components/ui/choice-group';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Radio } from '../../components/ui/radio';
+import { Button } from '@boundaryapp/ui/button';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Radio } from '@boundaryapp/ui/radio';
 import { StackCapabilityNote, useStackCapability } from '../stackCapabilities';
 import { CODING_COPY, codingHermesAsksLine } from './codingCopy';
 import { THIS_HOST } from '../thisHost';
@@ -147,7 +148,7 @@ export const AddFolderSheet: React.FC<AddFolderSheetProps> = ({
             You choose what agents can do with it next. Starting something new? Create an
             empty folder, ready for a repo.
           </p>
-          {pickError ? <p className="wb-sheet-error">{pickError}</p> : null}
+          <FormError>{pickError}</FormError>
           {hostFolders ? null : <StackCapabilityNote capability="hostFolders" />}
           <div className="wb-sheet-actions">
             <Button
@@ -245,7 +246,7 @@ export const AddFolderSheet: React.FC<AddFolderSheetProps> = ({
               aside={<span className="wb-src-pill ok">Read-only</span>}
             />
           </ChoiceGroup>
-          {error ? <p className="wb-sheet-error">{error}</p> : null}
+          <FormError>{error}</FormError>
           <div className="wb-sheet-actions">
             <Button
               variant="secondary"

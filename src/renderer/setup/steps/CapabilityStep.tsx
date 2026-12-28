@@ -3,11 +3,11 @@ import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { ASSISTANT_STACK_ALREADY_RUNNING_ADVANCE_MS } from '../../../shared/assistantStackRequirements';
 import { formatLocalLlmNames } from '../../../shared/localLlm';
 import { SetupShell, SetupSpinner } from '../SetupShell';
-import { Callout } from '../../components/ui/alert';
-import { Button } from '../../components/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
 import { useSetup } from '../SetupContext';
 import type { SetupStepProps } from '../types';
-import { DebugLogCopy } from '../../components/settings/DebugLogCopy';
+import { DebugLogCopy } from '../DebugLogCopy';
 import { errorText } from '../../../shared/utils/errorText';
 import { THIS_HOST, THIS_HOST_TITLE } from '../../product/thisHost';
 

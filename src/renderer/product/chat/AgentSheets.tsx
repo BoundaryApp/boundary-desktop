@@ -1,16 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { agentSlugFromDisplayName, type AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
 import { AgentMark } from './ConversationMark';
-import { InfoTip } from '../../components/ui/info-tip';
+import { InfoTip } from '@boundaryapp/ui/info-tip';
 import type { AgentWritingVoices } from '../../../shared/types/writingVoices';
 import { WritingVoicePicker } from '../writingVoices/WritingVoicePicker';
 import { useWritingVoiceOptions } from '../writingVoices/useWritingVoiceOptions';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { NameSlugFields, useNameSlug } from './NameSlugFields';
-import { Textarea } from '../../components/ui/textarea';
-import { Field } from '../../components/ui/field';
+import { Textarea } from '@boundaryapp/ui/textarea';
+import { Field } from '@boundaryapp/ui/field';
 import { formatShortcut } from '../../../shared/appCommands';
 import { isMacPlatform } from '../useAppShortcuts';
 

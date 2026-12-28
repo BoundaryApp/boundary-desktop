@@ -16,6 +16,14 @@
  * - `ask`: one `clarify` call with a fixed question and two choices.
  * - `save-skill`: one `skill_manage` call that creates the skill `boundary-test-<prompt tag>`, named
  *   for the same message's prompt tag. A message without one gets the usual tags.
+ * - `save-skill-files`: as `save-skill`, with a long `SKILL.md` and one extra file (`echoSkillFiles`).
+ * - `read-then-save-skill`: one page read, then, once it is answered, `save-skill-files`' call in the
+ *   same turn.
+ * - `patch-here`: one `patch` of the line `write-here` wrote, in the same relative file.
+ * - `list-roots`: one `mcp__opencode__coding_list_roots` call. The record says whether it was
+ *   answered and whether the answer names the scratch folder of the run in the prompt tag's end.
+ * - `view-skill`: one `skill_view` call for the skill `boundary-test-<prompt tag less its -v>`. The
+ *   record says whether the skill was found, and whether the request already named it.
  *
  * Three more ask for calls that wait on a person, so a run can press Stop while they do:
  *
@@ -23,12 +31,15 @@
  * - `save-file`: one `mcp__boundary__write_file` call that suggests `boundary-stop-<prompt tag>.txt`.
  * - `osascript-1`, `osascript-2`: one or two `terminal` calls in one batch, each an `osascript`
  *   command that only returns text. The commands are fixed here and take nothing from the message.
+ *   Hermes asks about both at once only in a `desktop` session. In Boundary's it asks about the
+ *   second once the first has ended.
  *
- * Hermes lists most MCP tools behind its `tool_call` tool, so the first two go through that when
- * the tool itself isn't offered.
+ * Hermes lists most MCP tools behind its `tool_call` tool, so the first two, `list-roots` and the
+ * page read of `read-then-save-skill` go through that when the tool itself isn't offered.
  *
  * A turn gets the calls of one directive, the first in that order whose tool the request offers,
- * once per user turn: the reply to their results is the usual tags.
+ * once per user turn: the reply to their results is the usual tags. `read-then-save-skill` alone
+ * makes a second call.
  *
  * `[[rc-chain:<name>,<name>]]` in a channel post makes the replies to it wake other members. The
  * first reply @-mentions the first name, the second reply the second, and `-` mentions nobody.
@@ -69,11 +80,21 @@ export interface EchoRecord {
   skillWrites: number;
   /** How many calls that wait on a person (`open-page`, `save-file`, `osascript-<n>`) this request's reply made. */
   personCalls: number;
+  /** How many `patch-here`, `list-roots` and `view-skill` calls this request's reply made. */
+  checkCalls: number;
+  /** For a `view-skill` turn: the request named the skill before the call, as Hermes's skill list does. */
+  skillListed: boolean | null;
+  /** For a `view-skill` turn whose call was answered: whether Hermes found the skill. */
+  skillFound: boolean | null;
+  /** For a `list-roots` turn whose call came back: whether the answer listed the roots. */
+  rootsAnswered: boolean | null;
+  /** With `rootsAnswered`: whether the answer names the run's scratch folder. */
+  rootsNameFolder: boolean | null;
 }
 
 /** Whether the reply was tool calls, so it streamed no tags. */
 export function answeredWithCalls(record: EchoRecord): boolean {
-  return record.wrote > 0 || record.wroteHere > 0 || record.pageReads > 0 || record.asked > 0 || record.skillWrites > 0 || record.personCalls > 0;
+  return record.wrote > 0 || record.wroteHere > 0 || record.pageReads > 0 || record.asked > 0 || record.skillWrites > 0 || record.personCalls > 0 || record.checkCalls > 0;
 }
 
 export interface EchoClock {
@@ -98,7 +119,8 @@ const SESSION_VOICE_HEADER = '[Boundary writing voice]';
 /** The reply-tag prefix when the request had no tagged user message. */
 const NO_PROMPT = 'none';
 /** Tags that direct the stand-in or mark a fixture file, never the prompt. */
-const NOT_PROMPT = /^(slow|page-read|write-here|ask|save-skill|file-.*|write-\d+)$/;
+const NOT_PROMPT =
+  /^(slow|page-read|write-here|patch-here|ask|save-skill|save-skill-files|read-then-save-skill|view-skill|list-roots|file-.*|write-\d+)$/;
 
 /** Whether the tag directs the stand-in or marks a fixture file, so it is never a request's prompt. */
 export const isDirectiveTag = (tag: string): boolean => NOT_PROMPT.test(tag) || isPersonTag(tag);
@@ -120,13 +142,42 @@ const PAGE_READ_TOOL = 'mcp__searxng__web_url_read';
 const PAGE_READ_URL = 'https://example.com';
 const WRITE_HERE_TAG = 'write-here';
 const WRITE_HERE_PATH = 'quiet-check.txt';
-const WRITTEN_CONTENT = 'Written by a Boundary test run.\n';
+const WRITTEN_LINE = 'Written by a Boundary test run.';
+const WRITTEN_CONTENT = `${WRITTEN_LINE}\n`;
 const ASK_TAG = 'ask';
 const ASK_TOOL = 'clarify';
 const ASK_QUESTIONS = [{ question: 'Test question', choices: ['One', 'Two'] }];
 const SKILL_TAG = 'save-skill';
 const SKILL_TOOL = 'skill_manage';
 const SKILL_NAME_PREFIX = 'boundary-test-';
+const SKILL_FILES_TAG = 'save-skill-files';
+const READ_THEN_SKILL_TAG = 'read-then-save-skill';
+const VIEW_SKILL_TAG = 'view-skill';
+const VIEW_SKILL_TOOL = 'skill_view';
+/** Ends the prompt tag of a turn that looks for the skill the rest of the tag names. */
+const VIEW_SUFFIX = /-v$/;
+const PATCH_HERE_TAG = 'patch-here';
+const PATCH_TOOL = 'patch';
+const PATCHED_LINE = 'Patched by a test run.';
+const LIST_ROOTS_TAG = 'list-roots';
+const LIST_ROOTS_TOOL = 'mcp__opencode__coding_list_roots';
+/** The folder in the home folder that test runs make their scratch folders in. */
+const SCRATCH_ROOT = 'BoundaryTestRuns';
+
+/** What `write-here` and then `patch-here` leave in the session's folder. */
+export const ECHO_HERE = { file: WRITE_HERE_PATH, written: WRITTEN_CONTENT, patched: `${PATCHED_LINE}\n` } as const;
+
+/** The skill `save-skill-files` stages for a prompt tag: long enough to scroll its card, with one extra file. */
+export function echoSkillFiles(prompt: string): { name: string; skillMd: string; notesPath: string; notes: string } {
+  const name = `${SKILL_NAME_PREFIX}${prompt}`;
+  const steps = Array.from({ length: 40 }, (_, index) => `${index + 1}. Test step ${index + 1}. There is nothing to do.`);
+  return {
+    name,
+    skillMd: `---\nname: ${name}\ndescription: Made by a test run\n---\n${steps.join('\n')}\n`,
+    notesPath: 'references/notes.md',
+    notes: 'Notes for a test skill.\nThe run deletes them.\n',
+  };
+}
 
 const OPEN_PAGE_TAG = 'open-page';
 const OPEN_PAGE_TOOL = 'mcp__boundary__open_url';
@@ -222,7 +273,7 @@ interface ToolCall {
 
 /** The reply a directive asked for: its calls, and the record field that counts them. */
 interface Directed {
-  count: 'wrote' | 'wroteHere' | 'pageReads' | 'asked' | 'skillWrites' | 'personCalls';
+  count: 'wrote' | 'wroteHere' | 'pageReads' | 'asked' | 'skillWrites' | 'personCalls' | 'checkCalls';
   calls: ToolCall[];
 }
 
@@ -266,6 +317,22 @@ function skillCreate(prompt: string | undefined): unknown {
   return { action: '', name, operations: [{ action: 'create', name, content }] };
 }
 
+/** `save-skill-files`' call: a create and a file, in one batch. */
+function skillFilesCreate(prompt: string | undefined): unknown {
+  if (!prompt) return null;
+  const { name, skillMd, notesPath, notes } = echoSkillFiles(prompt);
+  return {
+    action: '',
+    name,
+    operations: [
+      { action: 'create', name, content: skillMd },
+      { action: 'write_file', name, file_path: notesPath, file_content: notes },
+    ],
+  };
+}
+
+const viewedSkill = (prompt: string): string => `${SKILL_NAME_PREFIX}${prompt.replace(VIEW_SUFFIX, '')}`;
+
 interface SingleCall {
   tag: string;
   tool: string;
@@ -289,15 +356,25 @@ const SINGLE_CALLS: SingleCall[] = [
   { tag: PAGE_READ_TAG, tool: PAGE_READ_TOOL, id: 'call_p1', args: () => ({ url: PAGE_READ_URL }), count: 'pageReads' },
   { tag: ASK_TAG, tool: ASK_TOOL, id: 'call_a1', args: () => ({ questions: ASK_QUESTIONS }), count: 'asked' },
   { tag: SKILL_TAG, tool: SKILL_TOOL, id: 'call_s1', args: skillCreate, count: 'skillWrites' },
+  { tag: SKILL_FILES_TAG, tool: SKILL_TOOL, id: 'call_s2', args: skillFilesCreate, count: 'skillWrites' },
+  {
+    tag: PATCH_HERE_TAG,
+    tool: PATCH_TOOL,
+    id: 'call_e1',
+    args: () => ({ path: WRITE_HERE_PATH, old_string: WRITTEN_LINE, new_string: PATCHED_LINE }),
+    count: 'checkCalls',
+  },
+  { tag: VIEW_SKILL_TAG, tool: VIEW_SKILL_TOOL, id: 'call_v1', args: (prompt) => (prompt ? { name: viewedSkill(prompt) } : null), count: 'checkCalls' },
 ];
 
-/** A Boundary tool's one call, through Hermes's `tool_call` when the tool is listed by name only. */
-function boundaryCallOf(
+/** An MCP tool's one call, through Hermes's `tool_call` when the tool is listed by name only. */
+function mcpCallOf(
   messages: ParsedMessage[],
   toolNames: string,
   tag: string,
   tool: string,
   argsFor: (prompt: string) => unknown,
+  count: Directed['count'] = 'personCalls',
 ): Directed | null {
   const direct = turnAsking(messages, toolNames, tool);
   const turn = direct ?? turnAsking(messages, toolNames, DEFERRED_CALL_TOOL);
@@ -307,7 +384,18 @@ function boundaryCallOf(
   const call = direct
     ? toolCall('call_b1', tool, args)
     : toolCall('call_b1', DEFERRED_CALL_TOOL, { calls: [{ name: tool, arguments: args }] });
-  return { count: 'personCalls', calls: [call] };
+  return { count, calls: [call] };
+}
+
+/** `read-then-save-skill`'s second call: the skill, once the page read's result is the last message. */
+function skillAfterRead(messages: ParsedMessage[], toolNames: string): Directed | null {
+  const lastUser = messages.findLastIndex((message) => message.role === 'user');
+  const turn = messages[lastUser];
+  if (!turn?.tags.includes(READ_THEN_SKILL_TAG) || !toolNames.split(',').includes(SKILL_TOOL)) return null;
+  const since = messages.slice(lastUser + 1);
+  if (since.at(-1)?.role !== 'tool' || since.filter((message) => message.role === 'assistant').length !== 1) return null;
+  const args = skillFilesCreate(promptTags(turn).at(-1));
+  return args === null ? null : { count: 'skillWrites', calls: [toolCall('call_s3', SKILL_TOOL, args)] };
 }
 
 /** The fixed commands of `osascript-1` or `osascript-2`, in one batch. */
@@ -326,13 +414,41 @@ function directedOf(messages: ParsedMessage[], toolNames: string): Directed | nu
     if (call) return call;
   }
   return (
-    boundaryCallOf(messages, toolNames, OPEN_PAGE_TAG, OPEN_PAGE_TOOL, (prompt) => ({ url: `https://stop-${prompt}.example.com/` })) ??
-    boundaryCallOf(messages, toolNames, SAVE_FILE_TAG, SAVE_FILE_TOOL, (prompt) => ({
+    mcpCallOf(messages, toolNames, OPEN_PAGE_TAG, OPEN_PAGE_TOOL, (prompt) => ({ url: `https://stop-${prompt}.example.com/` })) ??
+    mcpCallOf(messages, toolNames, SAVE_FILE_TAG, SAVE_FILE_TOOL, (prompt) => ({
       suggested_name: `boundary-stop-${prompt}.txt`,
       content: WRITTEN_CONTENT,
     })) ??
+    mcpCallOf(messages, toolNames, LIST_ROOTS_TAG, LIST_ROOTS_TOOL, () => ({}), 'checkCalls') ??
+    mcpCallOf(messages, toolNames, READ_THEN_SKILL_TAG, PAGE_READ_TOOL, () => ({ url: PAGE_READ_URL }), 'pageReads') ??
+    skillAfterRead(messages, toolNames) ??
     osascriptsOf(messages, toolNames)
   );
+}
+
+type CheckFlags = Pick<EchoRecord, 'skillListed' | 'skillFound' | 'rootsAnswered' | 'rootsNameFolder'>;
+
+/** What a `view-skill` or `list-roots` turn shows so far, as yes or no. The result's text is only tested. */
+function checkFlags(messages: ParsedMessage[]): CheckFlags {
+  const none: CheckFlags = { skillListed: null, skillFound: null, rootsAnswered: null, rootsNameFolder: null };
+  const lastUser = messages.findLastIndex((message) => message.role === 'user');
+  const turn = messages[lastUser];
+  const prompt = turn ? promptTags(turn).at(-1) : undefined;
+  if (!turn || !prompt) return none;
+  const result = messages.slice(lastUser + 1).find((message) => message.role === 'tool')?.text;
+  if (turn.tags.includes(VIEW_SKILL_TAG)) {
+    const name = viewedSkill(prompt);
+    const listed = messages.slice(0, lastUser + 1).some((message) => message.text.includes(name));
+    const success = result === undefined ? undefined : /"success"\s*:\s*(true|false)/.exec(result)?.[1];
+    return { ...none, skillListed: listed, skillFound: success === undefined ? null : success === 'true' };
+  }
+  if (turn.tags.includes(LIST_ROOTS_TAG) && result !== undefined) {
+    // The answer is JSON, and may be JSON inside a string.
+    const answered = /\\?"roots\\?"\s*:/.test(result);
+    const folder = `${SCRATCH_ROOT}/${prompt.split('-').at(-1)}`;
+    return { ...none, rootsAnswered: answered, rootsNameFolder: answered ? result.includes(folder) : null };
+  }
+  return none;
 }
 
 /** The tool calls each recorded request asked for, by seq; only the reply reads them. */
@@ -368,6 +484,8 @@ export function recordEchoRequest(body: unknown, now: number): EchoRecord {
     asked: 0,
     skillWrites: 0,
     personCalls: 0,
+    checkCalls: 0,
+    ...checkFlags(messages),
   };
   const directed = directedOf(messages, record.toolNames);
   if (directed) pendingCalls.set(record.seq, directed);

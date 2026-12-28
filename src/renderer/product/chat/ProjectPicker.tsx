@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { abbreviateHome } from '../../../shared/utils/format';
 import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { newestFirst } from '../../../shared/utils/sort';
-import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@boundaryapp/ui/popover';
 import { ProjectGlyph } from './ProjectGlyph';
 import { StackCapabilityNote, useStackCapability } from '../stackCapabilities';
-import { Input } from '../../components/ui/input';
-import { Listbox, ListboxOption } from '../../components/ui/listbox';
-import { useListNavigation } from '../../components/ui/use-list-navigation';
+import { Input } from '@boundaryapp/ui/input';
+import { Listbox, ListboxOption } from '@boundaryapp/ui/listbox';
+import { useListNavigation } from '@boundaryapp/ui/use-list-navigation';
 import { WaitingDot } from './waitingMarks';
 
 const SEARCH_THRESHOLD = 8;

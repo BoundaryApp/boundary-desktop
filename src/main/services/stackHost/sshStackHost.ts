@@ -82,8 +82,6 @@ export type SshStackHostErrorCode =
   | 'port_not_forwarded'
   /** The host's sshd refuses forwarding (`AllowTcpForwarding no`, or `no-port-forwarding` on the key). */
   | 'forwarding_refused'
-  /** The host's sshd refuses forwards back to this computer (`AllowTcpForwarding local`, `PermitListen`). */
-  | 'remote_forwarding_refused'
   /** The stack has no folder on this computer. */
   | 'not_local';
 

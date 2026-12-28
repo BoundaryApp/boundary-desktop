@@ -9,10 +9,10 @@ import {
 } from '../../../shared/providerSignupProfile';
 import type { SignupProfile } from '../../../shared/types/providerSignup';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Button } from '../../components/ui/button';
-import { Field } from '../../components/ui/field';
-import { Input } from '../../components/ui/input';
-import { Sheet } from '../../components/ui/sheet';
+import { Button } from '@boundaryapp/ui/button';
+import { Field } from '@boundaryapp/ui/field';
+import { Input } from '@boundaryapp/ui/input';
+import { Sheet } from '@boundaryapp/ui/sheet';
 
 const UNTRIED =
   `This sign-up hasn't been run yet, so the agent may stop at a step ${APP_NAME} doesn't know about.`;
@@ -113,7 +113,7 @@ export const SignupStartSheet: React.FC<{
       busy={busy}
       titleId={titleId}
       title={`Sign up for ${name}`}
-      error={shownError ? <p role="alert">{shownError}</p> : undefined}
+      error={shownError}
       actions={
         <>
           <Button variant="primary" type="button" disabled={busy} onClick={start}>

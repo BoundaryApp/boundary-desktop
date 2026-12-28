@@ -1,16 +1,16 @@
 import React, { useEffect, useId, useState } from 'react';
-import { abbreviateHome } from '../../../../shared/utils/format';
+import { abbreviateHome, pathBasename } from '../../../../shared/utils/format';
 import { MAX_NAME_LENGTH, type CircleSnapshot, type FolderScan, type SharedFolderProblem } from '@boundary/circles/shared';
-import { Callout } from '../../../components/ui/alert';
-import { Field } from '../../../components/ui/field';
-import { Sheet } from '../../../components/ui/sheet';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Field } from '@boundaryapp/ui/field';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { quorumLine, sizeLine, unsharedReason } from './sharedFolderView';
-import { Button } from '../../../components/ui/button';
-import { Checkbox } from '../../../components/ui/checkbox';
-import { ChoiceGroup } from '../../../components/ui/choice-group';
-import { ChoiceRow } from '../../../components/ui/choice-row';
-import { Radio } from '../../../components/ui/radio';
-import { Input } from '../../../components/ui/input';
+import { Button } from '@boundaryapp/ui/button';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Radio } from '@boundaryapp/ui/radio';
+import { Input } from '@boundaryapp/ui/input';
 import { useAction } from '../useCircles';
 import { THIS_HOST } from '../../thisHost';
 
@@ -28,8 +28,6 @@ interface Picked {
 }
 
 const STEP_NUMBER: Record<Step, string> = { how: '1 of 3', review: '2 of 3', people: '3 of 3' };
-
-const basename = (hostPath: string): string => hostPath.replace(/\/+$/, '').split('/').pop() || hostPath;
 
 const Choice: React.FC<{ name: string; on: boolean; title: string; detail: React.ReactNode; onPick: () => void }> = ({
   name,
@@ -118,7 +116,7 @@ export const ShareFolderSheet: React.FC<{
       const hostPath = chosen.hostPath;
       const { problem } = await api().folderCheck({ path: hostPath });
       const scan = problem && problem.kind !== 'sync-tool' ? null : await api().folderScan({ path: hostPath });
-      setPicked({ path: hostPath, name: basename(hostPath), problem, scan: scan ?? { files: 0, bytes: 0, unshared: [], unsharedCount: 0, partial: false } });
+      setPicked({ path: hostPath, name: pathBasename(hostPath), problem, scan: scan ?? { files: 0, bytes: 0, unshared: [], unsharedCount: 0, partial: false } });
       setStep('review');
       return chosen;
     }, 'Couldn’t open the folder picker.');

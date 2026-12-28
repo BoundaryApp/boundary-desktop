@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { CodingDeleteInspect } from '../../../shared/types/codingFolders';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { pathBasename } from '../../../shared/utils/format';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { formatWhen, unsharedCommits } from './folderContents';
 import { FolderFacts, UnsharedCommitsRisk } from './FolderFacts';
 import { runCodingChange } from './codingFoldersStore';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Callout } from '../../components/ui/alert';
-import { Button } from '../../components/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
 import { TypedNameField } from './TypedNameField';
 import { FILE_MANAGER, TRASH } from '../thisHost';
 
@@ -69,7 +70,7 @@ export const DeleteFolderSheet: React.FC<DeleteFolderSheetProps> = ({
 
   if (!hostPath) return null;
 
-  const name = facts?.name ?? hostPath.split('/').filter(Boolean).pop() ?? hostPath;
+  const name = facts?.name ?? pathBasename(hostPath);
   const busy = Boolean(facts?.busy?.busy);
   const nameOk = !facts?.requiresTypedName || typed.trim() === name;
   const canDelete = Boolean(facts?.success) && !busy && nameOk && !deleting;

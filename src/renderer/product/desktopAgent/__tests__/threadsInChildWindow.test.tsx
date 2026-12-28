@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CircleMessage, CircleSnapshot } from '../../../../../packages/circles/src/shared/types';
 import { ME, circleMember, circleSnapshot } from '../../../__tests__/circleFixtures';
 import { installElectronAPI } from '../../../__tests__/electronApiFake';
-import { flushMenu, openMenu } from '../../../__tests__/openMenu';
-import { OwnerDocumentProvider } from '../../../components/ui/ownerDocument';
+import { flushMenu, openMenu } from '@boundaryapp/ui/testing';
+import { OwnerDocumentProvider } from '@boundaryapp/ui/ownerDocument';
 import { CircleThread } from '../../circles/chat/CircleThread';
 import type { CircleChatView } from '../../circles/useCircleChat';
 

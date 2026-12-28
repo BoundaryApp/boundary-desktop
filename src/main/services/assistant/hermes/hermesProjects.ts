@@ -79,7 +79,7 @@ import { pickPaths } from '../../openDialog';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import { stackCapabilityRefusal } from '../../stackHost/capabilities';
 import { hostFolderProject } from './hostFolderProject';
-import { errorText } from '../../../../shared/utils/errorText';
+import { errorIdentity, errorText } from '../../../../shared/utils/errorText';
 import type { IpcOutcome, IpcResult } from '../../../../shared/ipc/result';
 
 let connecting = false;
@@ -269,7 +269,7 @@ async function ensureRowOnGateway(
     const previousPaths = new Map(previousPath ? [[project.id, previousPath]] : []);
     await ensureFolderProjectRows(gateway, listed.projects, [project], previousPaths);
   } catch (error) {
-    console.warn(`[projects] row: ${project.id} gateway not reachable`, errorText(error));
+    persistDebugLog('projects', 'project row failed: gateway not reachable', { projectId: project.id, ...errorIdentity(error) });
   }
   return getStoredHermesProject(project.id) ?? project;
 }
@@ -878,7 +878,7 @@ async function deleteOwnPathRow(previous: HermesProjectRecord, project: HermesPr
   try {
     await getHermesGatewaySession().deleteProject(id);
   } catch (error) {
-    console.warn(`[projects] change folder: ${project.id} projects.delete ${id} failed`, errorText(error));
+    persistDebugLog('projects', 'change folder: projects.delete failed', { projectId: project.id, rowId: id, ...errorIdentity(error) });
   }
 }
 
@@ -940,7 +940,7 @@ export async function changeHermesProjectFolder(
   const before: HermesProjectRecord | null = previous;
   if (before && before.containerPath !== project.containerPath) {
     // An empty placeholder left in the library would come back as a project.
-    await removeProjectMountPoint(before.containerPath);
+    await removeProjectMountPoint(before.containerPath, before.id);
   }
 
   if (before) await deleteOwnPathRow(before, project);

@@ -6,6 +6,7 @@ import {
   markLeftPanelNewInstall,
   resetLeftPanelPrefForTests,
 } from '../leftPanelPref';
+import { pressEscapeUnderLayer } from '../../../__tests__/escapeUnderLayer';
 import { renderScreen, setUpScreen, tearDownScreen } from './workbenchChatScreenHarness';
 
 vi.mock('../HermesChatRuntimeProvider', () => import('./workbenchChatScreenMocks'));
@@ -68,6 +69,8 @@ describe('The left panel tucks, peeks and pins (ADR 0084 §1)', () => {
     expect(within(peek()!).getByRole('button', { name: 'Keep sidebar open' })).toBeTruthy();
     expect(peek()!.contains(rail())).toBe(true);
 
+    pressEscapeUnderLayer();
+    expect(peek()).toBeTruthy();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(peek()).toBeNull();
 

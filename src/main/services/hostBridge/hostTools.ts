@@ -3,6 +3,7 @@ import type { HostBridgeApprovalEvent, HostChangeEntry } from '../../../shared/t
 import type { RouteCheck } from './agentAppAccess';
 import type { ApprovalOutcome, HostBridgeStopWatch } from './approvals';
 import type { AuditEntry } from './auditLog';
+import { APPROVAL_TIMEOUT_MS, HOST_CALL_BUDGET_MS } from './callTimeouts';
 import type { ToolCallResult } from './mcpProtocol';
 import type { RecentProblem } from './recentProblems';
 import type { HostRunRequest, HostRunResult } from './hostRunner';
@@ -77,7 +78,7 @@ export interface HostChangeDeps {
 export interface HostToolDeps {
   hasGrant(capability: string, resource?: string): boolean;
   addGrant(capability: string, resource?: string, expiresAt?: string | null): void;
-  /** `timeoutMs` shortens the card's 120 s when the call needs time left to run afterwards. */
+  /** `timeoutMs` shortens the card's `APPROVAL_TIMEOUT_MS` when the call needs time left to run afterwards. */
   requestApproval(
     request: Omit<HostBridgeApprovalEvent, 'id' | 'expiresAt' | 'choices'>,
     timeoutMs?: number
@@ -166,7 +167,7 @@ function invalid(tool: Tool, args: Record<string, unknown>, error: string, deps:
 
 const DECLINED_TEXT = {
   deny: `The user declined this in ${APP_NAME}. Do not retry it.`,
-  timeout: `Nobody answered the approval in ${APP_NAME} within 2 minutes, so nothing was done.`,
+  timeout: `Nobody answered the approval in ${APP_NAME} within ${APPROVAL_TIMEOUT_MS / 60_000} minutes, so nothing was done.`,
   stopped: `The user stopped this turn in ${APP_NAME} before answering, so nothing was done. Do not retry it.`,
 } as const;
 
@@ -523,7 +524,7 @@ async function writeFile(args: Record<string, unknown>, deps: HostToolDeps): Pro
     if (stop.stopped()) return stoppedDialog(deps, tool, read, 'nothing was saved');
     if (!target) {
       deps.audit({ tool, decision: 'denied', args: read, outcome: 'cancelled' });
-      return text("The user cancelled the Save dialog, so nothing was saved.");
+      return text('The user cancelled the Save dialog, so nothing was saved. Do not retry it unless they ask.');
     }
     const entryId = recording ? await keepOriginal(deps, target, owner) : null;
     try {
@@ -809,12 +810,6 @@ type HostRunCall = {
   startedAt: number;
 };
 
-/**
- * What a `host_run` call may spend from arrival to answer: under the bridge's 150 s call timeout
- * (`bridgeProcess.ts`), so the agent hears the result rather than "did not answer in time".
- */
-const HOST_CALL_BUDGET_MS = 145_000;
-const APPROVAL_TIMEOUT_MS = 120_000;
 /** The shortest a consequence card stays up, even when the run's own time limit eats the budget. */
 const LASTING_CARD_MIN_MS = 30_000;
 

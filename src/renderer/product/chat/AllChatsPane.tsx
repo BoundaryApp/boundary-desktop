@@ -25,12 +25,12 @@ import { findRunningTurn, useRunningTurns } from './runningTurns';
 import { RunningTurnDot } from './WorkingDot';
 import { conversationAgent, conversationMeta, conversationTitle } from './conversationKinds';
 import { groupThreadsByRecency } from './groupThreadsByRecency';
-import { Button } from '../../components/ui/button';
-import { Checkbox } from '../../components/ui/checkbox';
-import { Chip } from '../../components/ui/chip';
-import { ChipGroup } from '../../components/ui/chip-group';
-import { Input } from '../../components/ui/input';
-import { NativeSelect } from '../../components/ui/native-select';
+import { Button } from '@boundaryapp/ui/button';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
+import { Chip } from '@boundaryapp/ui/chip';
+import { ChipGroup } from '@boundaryapp/ui/chip-group';
+import { Input } from '@boundaryapp/ui/input';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
 import { InspectorToggle } from './InspectorToggle';
 
 interface AllChatsPaneProps {

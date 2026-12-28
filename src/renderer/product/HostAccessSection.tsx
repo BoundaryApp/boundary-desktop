@@ -1,10 +1,10 @@
 import React, { useCallback, useState } from 'react';
 import type { HostAccessLevel } from '../../shared/types/hostBridge';
 import { errorText } from '../../shared/utils/errorText';
-import { Callout } from '../components/ui/alert';
-import { Button } from '../components/ui/button';
-import { Segmented } from '../components/ui/segmented';
-import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Segmented } from '@boundaryapp/ui/segmented';
+import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
 import { useBuiltinAgentName } from './useBuiltinAgentName';
 import { THIS_HOST } from './thisHost';
 import { FULL_ACCESS_WAITING, fullAccessWaiting, HOST_ACCESS_LEVELS, useHostAccess } from './useHostAccess';

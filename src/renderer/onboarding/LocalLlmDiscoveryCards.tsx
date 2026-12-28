@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import type { DiscoveredLocalLlm, DiscoveredLocalLlmModel } from '../../shared/types/onboarding';
 import { localLlmLoadingNotice, preferredLocalLlmModelId } from '../../shared/localLlm';
-import { Button } from '../components/ui/button';
-import { Pill } from '../components/ui/badge';
+import { Button } from '@boundaryapp/ui/button';
+import { Pill } from '@boundaryapp/ui/badge';
 import { ChoiceRow } from './ChoiceRow';
 import { ModelPicker } from './ModelPicker';
 import { THIS_HOST } from '../product/thisHost';

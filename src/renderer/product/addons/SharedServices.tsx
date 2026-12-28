@@ -7,16 +7,16 @@ import {
   type SharingCircle,
 } from '@boundary/circles/shared';
 import type { TwentyAccess } from '../../../shared/types/addons';
-import { Callout } from '../../components/ui/alert';
-import { Pill } from '../../components/ui/badge';
-import { Button } from '../../components/ui/button';
-import { NativeSelect } from '../../components/ui/native-select';
-import { Field } from '../../components/ui/field';
-import { Input } from '../../components/ui/input';
-import { PasswordField } from '../../components/ui/password-field';
-import { Segmented } from '../../components/ui/segmented';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Pill } from '@boundaryapp/ui/badge';
+import { Button } from '@boundaryapp/ui/button';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
+import { Field } from '@boundaryapp/ui/field';
+import { Input } from '@boundaryapp/ui/input';
+import { PasswordField } from '@boundaryapp/ui/password-field';
+import { Segmented } from '@boundaryapp/ui/segmented';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { Panel } from './AddonPanel';
 import { ACCESS_LABEL } from './addonCopy';
 import { reloadSharedServices, useSharedServices } from './useSharedServices';
@@ -27,8 +27,8 @@ import { clearShareRequest, sharedRowId, useAddonPageRequest, useRequestedRow } 
 /** What a Circles call shows when it fails without saying why. */
 const CIRCLES_FALLBACK = 'That didn’t work.';
 import { reloadTwenty } from './useTwenty';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Checkbox } from '../../components/ui/checkbox';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
 import { STACK_CAPABILITY_MISSING_TEXT } from '../../../shared/stackCapabilities';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { useStackCapability } from '../stackCapabilities';

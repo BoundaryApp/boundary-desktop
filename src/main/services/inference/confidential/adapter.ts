@@ -22,9 +22,9 @@ export type AdapterFailure =
   /**
    * `contextOverflow`: a request error whose body says the request is longer than the model's
    * context. `detail`: a fixed label for a request error an adapter recognises, such as NEAR's
-   * `e2ee-replay`.
+   * `e2ee-replay`. `refusedHere`: Boundary refused to send the request, so the provider never saw it.
    */
-  | { kind: 'server'; status: number; contextOverflow?: true; detail?: string }
+  | { kind: 'server'; status: number; contextOverflow?: true; detail?: string; refusedHere?: true }
   /** The reply had started streaming. Never retried elsewhere. */
   | { kind: 'mid-stream'; detail?: string };
 

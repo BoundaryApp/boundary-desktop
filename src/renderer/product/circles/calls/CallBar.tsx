@@ -1,16 +1,10 @@
 import React from 'react';
-import type { Missed } from './callService';
 import { openCallView, openCallViewOnJoin } from './callViewState';
 import { useCallService } from './useCallService';
 import { useElapsed } from './useElapsed';
-import { Button } from '../../../components/ui/button';
+import { MISSED_TEXT, callingText } from './callBarText';
+import { Button } from '@boundaryapp/ui/button';
 import './calls.css';
-
-const MISSED_TEXT: Record<Missed['reason'], (name: string) => string> = {
-  'no-answer': () => 'No answer',
-  busy: (name) => `${name} is in another call`,
-  declined: (name) => `${name} declined`,
-};
 
 /**
  * The strip for this window's call: who it is with, how it is going and the controls that
@@ -27,7 +21,7 @@ export const CallBar: React.FC<{
 
   if (call) {
     const who = call.with ? names(call.circleKey, call.with) : 'Call';
-    const status = call.dial === 'calling' ? `Calling ${who}…` : (elapsed ?? '');
+    const status = call.dial === 'calling' ? callingText(who) : (elapsed ?? '');
     return (
       <div className={cls} role="region" aria-label="Call">
         <button type="button" className="wb-callbar-name" title="Open the call" onClick={openCallView}>

@@ -3,16 +3,11 @@
  * `.vite/build/circlesNetwork.js`. Hyperswarm, Corestore and Autobase stay external: their native
  * addons resolve prebuilds next to their own package folders, which a bundle would lose.
  *
- * `circles-start` runs the user's Circles (circleNetwork.ts). `start` is the phase 0 packaging
- * spike: it reports which native addons loaded, and in `seed` or `replicate` mode joins one
- * Hypercore's topic and replicates it.
+ * `circles-start` runs the user's Circles (circleNetwork.ts).
  */
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import Autobase from 'autobase';
-import Corestore, { type Hypercore } from 'corestore';
 import HyperDHT from 'hyperdht';
-import Hyperswarm from 'hyperswarm';
 import { CircleNetwork } from './circleNetwork';
 import type { SharedModelResponse } from './inferenceChannel';
 import { FolderRuntime, handleFolderRequest } from './folderRuntime';
@@ -22,22 +17,14 @@ import type {
   FolderReply,
   FolderRequest,
   MainToNetwork,
-  NetworkSpikeMode,
   NetworkToMain,
 } from './networkMessages';
 import { reportFatalErrors } from './networkFatal';
 import { processHealth } from './processHealth';
-import { shortKey, type LinkPort } from '../shared';
+import type { LinkPort } from '../shared';
 import { createStackLinkMode } from './stackLinkMode';
-import { runUnorderedProbe } from './unorderedProbe';
-
-/** The addons ADR 0032 names; the process is no use without any of them. */
-const REQUIRED_ADDONS = ['sodium-native', 'udx-native', 'rocksdb-native'];
 
 const port = process.parentPort;
-let store: Corestore | null = null;
-let swarm: Hyperswarm | null = null;
-let base: Autobase | null = null;
 let circles: CircleNetwork | null = null;
 let folderRuntime: FolderRuntime | null = null;
 /** Folders whose change main hasn't been told about yet; sent once per turn of the loop. */
@@ -94,78 +81,6 @@ function errorMessage(err: unknown): string {
 function loadedAddons(): { names: string[]; files: string[] } {
   const files = Object.keys(createRequire(import.meta.url).cache).filter((file) => file.endsWith('.node'));
   return { names: files.map((file) => path.basename(file, '.node')).sort(), files };
-}
-
-/** Opening the store opens RocksDB, its keys use sodium, and the swarm's DHT binds UDX sockets. */
-async function openNetwork(storageDir: string, bootstrap: string[] | undefined, probe: boolean): Promise<void> {
-  store = new Corestore(path.join(storageDir, 'corestore'));
-  await store.ready();
-  swarm = new Hyperswarm(bootstrap ? { bootstrap } : {});
-  swarm.on('connection', (connection, peer) => {
-    store?.replicate(connection);
-    log('peer connected', { peer: shortKey(peer.publicKey.toString('hex')), peers: swarm?.connections.size });
-    connection.once('close', () => log('peer disconnected', { peers: swarm?.connections.size }));
-    connection.on('error', (err: unknown) => log('peer connection error', { error: errorMessage(err) }));
-    if (probe) runUnorderedProbe(connection, (summary) => log('unordered probe', { ...summary }));
-  });
-  // A local single-writer Autobase, to show the module runs here too; nothing replicates it.
-  base = new Autobase(store.namespace('autobase-spike'), null, {
-    open: (viewStore) => viewStore.get({ name: 'view' }),
-    apply: async (nodes, view) => {
-      for (const node of nodes) await view.append(JSON.stringify(node.value));
-    },
-    valueEncoding: 'json',
-  });
-  await base.ready();
-  log('autobase ready', { writable: base.writable, isIndexer: base.isIndexer });
-}
-
-async function logBlocks(core: Hypercore, from: number): Promise<number> {
-  for (let index = from; index < core.length; index++) {
-    const block = await core.get(index);
-    log('block', { index, text: block?.toString('utf8') ?? null });
-  }
-  return core.length;
-}
-
-async function seed(): Promise<void> {
-  const core = store!.get({ name: 'circles-spike' });
-  await core.ready();
-  await core.append(`Boundary circles spike block ${core.length}, written ${new Date().toISOString()}`);
-  log('seeding hypercore', { key: core.key.toString('hex'), length: core.length });
-  await swarm!.join(core.discoveryKey, { server: true, client: true }).flushed();
-  log('announced on topic', { discoveryKey: core.discoveryKey.toString('hex') });
-}
-
-async function replicate(keyHex: string): Promise<void> {
-  const core = store!.get({ key: Buffer.from(keyHex, 'hex') });
-  await core.ready();
-  swarm!.join(core.discoveryKey, { server: true, client: true });
-  // update() waits for peers while a search is running, so the first update sees the seed's length.
-  const searched = core.findingPeers();
-  void swarm!.flush().then(searched);
-  log('looking for peers', { discoveryKey: core.discoveryKey.toString('hex') });
-  await core.update();
-  let logged = await logBlocks(core, 0);
-  log('replicated', { length: core.length });
-  core.on('append', () => {
-    void logBlocks(core, logged).then((length) => {
-      logged = length;
-      log('replicated', { length });
-    });
-  });
-}
-
-async function start(storageDir: string, mode: NetworkSpikeMode, bootstrap: string[] | undefined): Promise<void> {
-  // Seed and replicate also measure unordered messages on each connection (unorderedProbe.ts).
-  await openNetwork(storageDir, bootstrap, mode.kind !== 'load');
-  const addons = loadedAddons();
-  const missing = REQUIRED_ADDONS.filter((name) => !addons.names.includes(name));
-  log('native addons loaded', { addons: addons.names, files: addons.files });
-  post({ type: 'addons', loaded: addons.names, missing });
-  if (missing.length > 0) return;
-  if (mode.kind === 'seed') await seed();
-  if (mode.kind === 'replicate') await replicate(mode.key);
 }
 
 async function startCircles(message: Extract<MainToNetwork, { type: 'circles-start' }>): Promise<void> {
@@ -372,9 +287,8 @@ async function stop(): Promise<void> {
   await stackLinks.stop();
   if (heartbeat) clearInterval(heartbeat);
   if (circles) diag('net.stopping', circles.diagnostics());
-  // In order: the Autobase closes its sessions on the store, which fails once the store is closed.
   const errors: string[] = [];
-  for (const close of [() => folderRuntime?.close(), () => circles?.close(), () => swarm?.destroy(), () => base?.close(), () => store?.close()]) {
+  for (const close of [() => folderRuntime?.close(), () => circles?.close()]) {
     try {
       await close();
     } catch (err) {
@@ -383,21 +297,15 @@ async function stop(): Promise<void> {
   }
   if (errors.length > 0) log('close failed', { errors });
   post({ type: 'stopped' });
-  // The parent port keeps the process alive; leave once the swarm and store are closed.
+  // The parent port keeps the process alive; leave once Circles are closed.
   setImmediate(() => process.exit(0));
 }
 
 port.on('message', (event: { data: MainToNetwork; ports?: unknown[] }) => {
   const message = event.data;
   switch (message.type) {
-    case 'start':
-      if (store) return;
-      start(message.storageDir, message.mode, message.bootstrap).catch((err: unknown) => {
-        post({ type: 'start-failed', error: errorMessage(err), addons: loadedAddons().names });
-      });
-      return;
     case 'circles-start':
-      if (circles || store) return;
+      if (circles) return;
       startCircles(message).catch((err: unknown) => {
         post({ type: 'start-failed', error: errorMessage(err), addons: loadedAddons().names });
       });

@@ -7,9 +7,9 @@ import {
   type CircleChannel,
   type CircleSnapshot,
 } from '@boundary/circles/shared';
-import { Sheet, SheetConfirmActions } from '../../../components/ui/sheet';
-import { NativeSelect } from '../../../components/ui/native-select';
-import { Textarea } from '../../../components/ui/textarea';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
+import { Textarea } from '@boundaryapp/ui/textarea';
 import { useAction } from '../useCircles';
 import './circleChat.css';
 import { THIS_HOST } from '../../thisHost';

@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { abbreviateHome } from '../../../shared/utils/format';
+import { abbreviateHome, pathBasename } from '../../../shared/utils/format';
 import { useBuiltinAgentName } from '../useBuiltinAgentName';
 import type {
   CodingAccessRequestEvent,
   CodingFoldersResult,
 } from '../../../shared/types/codingFolders';
-import { InterruptCard } from '../../components/ui/interrupt-card';
+import { InterruptCard } from '@boundaryapp/ui/interrupt-card';
 import {
   createAndList,
   grantAndList,
@@ -15,7 +15,7 @@ import {
 import { useCodingGrant } from './useCodingGrant';
 import { CodingBusyButtons, CodingBusyWarning } from './CodingBusyChoice';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Checkbox } from '../../components/ui/checkbox';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
 import { CODING_COPY } from './codingCopy';
 import { THIS_HOST } from '../thisHost';
 
@@ -67,7 +67,7 @@ export const CodingAccessInterrupt: React.FC<CodingAccessInterruptProps> = ({
     };
   }, []);
   const create = !request.exists;
-  const name = target.split('/').filter(Boolean).pop() ?? target;
+  const name = pathBasename(target);
 
   useEffect(() => {
     setTarget(request.hostPath);

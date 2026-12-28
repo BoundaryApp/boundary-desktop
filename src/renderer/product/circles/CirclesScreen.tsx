@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { CirclePlace } from './chat/CirclePlace';
 import { JoiningPage } from './chat/JoiningPage';
 import { StartJoinSheets, type StartJoinSheet } from './chat/StartJoinSheets';

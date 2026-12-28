@@ -39,7 +39,6 @@ import {
   type FolderWriter,
 } from './folderOps';
 
-/** What a device keeps to reopen a folder. Hex strings. */
 /** One version of a file, as its put sits in the view's history. */
 export interface FolderChange extends FolderFile {
   /** Its block in the view, newest highest. */
@@ -53,6 +52,7 @@ const HISTORY_SCAN_LIMIT = 20_000;
 /** Text compared in the conflict sheet; larger files are compared by size and time only. */
 const COMPARE_MAX_BYTES = 512 * 1024;
 
+/** What a device keeps to reopen a folder. Hex strings. */
 export interface FolderSecrets {
   key: string;
   encryptionKey: string;

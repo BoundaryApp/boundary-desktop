@@ -156,6 +156,9 @@ export type ToolKind =
   | 'speech'
   | 'vision';
 
+/** The kinds that can reach past the inside: every tool kind but the stack's and this computer's. */
+export type CrossingKind = Exclude<ToolKind, 'stack' | 'mac'> | 'unknown';
+
 interface ToolEntry {
   kind: ToolKind;
   zone: Zone;
@@ -347,6 +350,28 @@ export function toolZone(
     reason: entry.kind === 'mac' ? hostToolReason(host) : entry.reason,
     host: hostFrom(args, entry.urlArg),
   };
+}
+
+export interface CrossingVerdict extends ToolVerdict {
+  kind: CrossingKind;
+  zone: Exclude<Zone, 'inside'>;
+}
+
+/** The verdict of a call that reached past the inside; null for one that stayed in. */
+export function crossingVerdict(
+  name: string,
+  args?: Readonly<Record<string, unknown>> | null
+): CrossingVerdict | null {
+  const verdict = toolZone(name, args ?? undefined);
+  const { kind, zone } = verdict;
+  if (zone === 'inside' || kind === 'stack' || kind === 'mac') return null;
+  return { ...verdict, kind, zone };
+}
+
+/** The server and tool in an MCP tool's name, `mcp__<server>__<tool>`; null for any other name. */
+export function mcpToolParts(name: string): { server: string; tool: string } | null {
+  const match = /^mcp__([^_].*?)__(.+)$/.exec(name);
+  return match ? { server: match[1], tool: match[2] } : null;
 }
 
 /** Whether the table has this exact name, so it is one Boundary wrote down and not one a person chose. */

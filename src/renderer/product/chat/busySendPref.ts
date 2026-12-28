@@ -16,10 +16,6 @@ const busySend = createStoredValue<BusySendPref>(
   RAW_STRING_CODEC
 );
 
-export function readBusySendPref(): BusySendPref {
-  return busySend.get();
-}
-
 /** The current choice and a setter that stores it and updates every mounted control. */
 export function useBusySendPref(): [BusySendPref, (next: BusySendPref) => void] {
   return [busySend.use(), busySend.set];

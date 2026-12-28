@@ -462,9 +462,9 @@ describe('chat', () => {
   it('returns 400 and sends nothing for content it won’t send', async () => {
     const t = fakeTinfoil();
     const result = await adapterFor(t).chat(chatBody({ messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'x' } }] }] }), signal());
-    expect(result).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
+    expect(result).toEqual({ ok: false, failure: { kind: 'server', status: 400, refusedHere: true } });
     expect(t.chats).toHaveLength(0);
-    expect(await adapterFor(t).chat('not json', signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
+    expect(await adapterFor(t).chat('not json', signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400, refusedHere: true } });
   });
 
   it('passes a non-streamed reply through the reply allowlist', async () => {

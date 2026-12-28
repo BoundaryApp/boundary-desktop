@@ -526,7 +526,7 @@ describe('chat', () => {
       model: MODEL,
       messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }] }],
     });
-    expect(await adapter.chat(image, signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
+    expect(await adapter.chat(image, signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400, refusedHere: true } });
     expect(attest).not.toHaveBeenCalled();
     expect(prem.order).toEqual([]);
 
@@ -558,14 +558,22 @@ describe('chat', () => {
 
   it.each([
     ['stop', { stop: ['END'] }],
-    ['a json_schema response format', { response_format: { type: 'json_schema', json_schema: { name: 'x', schema: {} } } }],
+    ['an unknown response format', { response_format: { type: 'grammar', grammar: 'x' } }],
     ['functions', { functions: [{ name: 'f' }] }],
     ['prediction', { prediction: { type: 'content', content: 'x' } }],
     ['a tool that isn’t a function', { tools: [{ type: 'web_search' }] }],
   ])('returns 400 for %s, before any hardware check', async (_name, extra) => {
     const prem = fakePrem();
-    expect(await adapterFor(prem).chat(chatBody(extra), signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400 } });
+    expect(await adapterFor(prem).chat(chatBody(extra), signal())).toEqual({ ok: false, failure: { kind: 'server', status: 400, refusedHere: true } });
     expect(prem.order).toEqual([]);
+  });
+
+  it('asks for json_object in place of a json_schema and seals no schema text', async () => {
+    const prem = fakePrem();
+    const body = chatBody({ response_format: { type: 'json_schema', json_schema: { name: 'secret_name', strict: true, schema: { type: 'object', properties: { title: { type: 'string', description: 'secret' } } } } } });
+    expect((await adapterFor(prem).chat(body, signal())).ok).toBe(true);
+    expect(prem.chats[0].request.response_format).toEqual({ type: 'json_object' });
+    expect(JSON.stringify(prem.chats[0].request)).not.toContain('secret');
   });
 
   it('drops top-level fields outside the list the other providers get', async () => {

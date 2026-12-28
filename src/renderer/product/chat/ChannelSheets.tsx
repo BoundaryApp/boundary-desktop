@@ -2,11 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import { channelSlugFromTitle, type ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
-import { Chip } from '../../components/ui/chip';
-import { ChipGroup } from '../../components/ui/chip-group';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { InfoTip } from '../../components/ui/info-tip';
-import { Button } from '../../components/ui/button';
+import { Chip } from '@boundaryapp/ui/chip';
+import { ChipGroup } from '@boundaryapp/ui/chip-group';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { InfoTip } from '@boundaryapp/ui/info-tip';
+import { Button } from '@boundaryapp/ui/button';
 import { NameSlugFields, useNameSlug } from './NameSlugFields';
 
 interface ChannelCreateSheetProps {

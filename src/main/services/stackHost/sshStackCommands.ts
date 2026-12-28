@@ -1,4 +1,5 @@
 import { errorText } from '../../../shared/utils/errorText';
+import { shellQuote } from '../../../shared/utils/shellQuote';
 import { SCRIPT_CANCELLED, SCRIPT_NOT_STARTED, SCRIPT_TIMED_OUT } from './localScript';
 import type { StackCommands } from './types';
 
@@ -18,11 +19,6 @@ export type SshExec = (
     onStderr(chunk: Buffer): void;
   }
 ) => Promise<{ exitCode: number | null }>;
-
-/** `value` as one POSIX shell word. */
-export function shellQuote(value: string): string {
-  return /^[A-Za-z0-9_./:=@%+,-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
-}
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 

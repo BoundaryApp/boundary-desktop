@@ -51,6 +51,16 @@ describe('markdownToPlainText', () => {
     );
   });
 
+  it('keeps a code block open past a line of the other marker', () => {
+    expect(markdownToPlainText('```md\n~~~\n**a**\n~~~\n```\n\n**Done.**')).toBe('~~~\n**a**\n~~~\n\nDone.');
+  });
+
+  it('keeps a four-backtick block open past the ``` lines inside it', () => {
+    expect(markdownToPlainText('````md\n```sh\n**a**\n```\n**b**\n````\n\n**Done.**')).toBe(
+      '```sh\n**a**\n```\n**b**\n\nDone.'
+    );
+  });
+
   it('leaves underscores inside words and escaped characters alone', () => {
     expect(markdownToPlainText('Set snake_case_name and 2 \\* 3')).toBe(
       'Set snake_case_name and 2 * 3'
@@ -108,6 +118,14 @@ describe('escapeUnknownTags', () => {
     expect(escapeUnknownTags('Use `<action>` in code')).toBe('Use `<action>` in code');
     const fenced = '```xml\n<action>run</action>\n```';
     expect(escapeUnknownTags(fenced)).toBe(fenced);
+  });
+
+  it('leaves tags alone past a fence-like line that does not close the block', () => {
+    const mixed = '```md\n~~~\n<action>\n```';
+    expect(escapeUnknownTags(mixed)).toBe(mixed);
+    const longer = '````md\n```xml\n<action>\n```\n<result>\n````';
+    expect(escapeUnknownTags(longer)).toBe(longer);
+    expect(escapeUnknownTags(`${longer}\n<action>`)).toBe(`${longer}\n\\<action>`);
   });
 
   it('leaves comparisons and arrows alone', () => {

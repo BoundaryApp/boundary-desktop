@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { Callout } from '../../components/ui/alert';
-import { Input } from '../../components/ui/input';
-import { Field } from '../../components/ui/field';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Input } from '@boundaryapp/ui/input';
+import { Field } from '@boundaryapp/ui/field';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import type { TwentyAccess, TwentyConnectInput, TwentyConnectResult } from '../../../shared/types/addons';
-import { ADDON_SLUG_RULE, TWENTY_CONNECT_ACCESS_HELP } from './addonCopy';
+import { ADDON_SLUG_RULE, TWENTY_CONNECT_ACCESS_HELP, entryName } from './addonCopy';
 import { AccessRadios, connectSheetFrame } from './addonFormParts';
 import { reloadTwenty } from './useTwenty';
 import { ADDON_SLUG } from '../../../shared/utils/slug';
@@ -138,7 +138,7 @@ const ConnectForm: React.FC<{ existing: string[]; replacing?: ReplacingWorkspace
       onClose={onClose}
       busy={checking}
       titleId="twenty-connect-title"
-      title={replacing ? `Connect crm-${replacing.slug} again` : 'Connect a hosted Twenty workspace'}
+      title={replacing ? `Connect ${entryName('twenty', replacing.slug)} again` : 'Connect a hosted Twenty workspace'}
       {...connectSheetFrame(onChangeWay, checking)}
       actions={
         <SheetConfirmActions
@@ -180,7 +180,7 @@ const ConnectForm: React.FC<{ existing: string[]; replacing?: ReplacingWorkspace
             <span className="text-danger">{ADDON_SLUG_RULE}</span>
           ) : exists ? (
             <span className="text-danger">
-              {`crm-${slug} already exists. `}
+              {`${entryName('twenty', slug)} already exists. `}
               {replace ? null : (
                 <button type="button" className="cursor-pointer text-brand hover:underline" onClick={() => setReplace(true)}>
                   Replace it
@@ -188,7 +188,7 @@ const ConnectForm: React.FC<{ existing: string[]; replacing?: ReplacingWorkspace
               )}
             </span>
           ) : (
-            `Agents see this workspace as crm-${slug || '…'}.`
+            `Agents see this workspace as ${entryName('twenty', slug || '…')}.`
           )
         }
       >

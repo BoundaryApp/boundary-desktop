@@ -164,7 +164,7 @@ import { AREA_MIN_PX, DOCK_DEFAULT_PX, DOCK_MIN_PX, ROW_PX } from '../dockHeight
 import { openCircle, resetCirclesOpenForTests, showJoiningPage } from '../circlesNavigation';
 import { dispatchAppCommand, useAppCommand } from '../../useAppShortcuts';
 import { useCircleNotificationClicks } from '../useCircleViewing';
-import { flushMenu, openMenu } from '../../../__tests__/openMenu';
+import { flushMenu, openMenu } from '@boundaryapp/ui/testing';
 import { resetCallCheckForTests } from '../useCallCheck';
 
 function emit(update: Partial<CircleChatUpdate>) {

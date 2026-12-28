@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { errorText } from '../../../shared/utils/errorText';
 import type { WritingVoiceUser, WritingVoiceView } from '../../../shared/types/writingVoices';
 import { TRASH } from '../thisHost';

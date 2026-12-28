@@ -112,7 +112,7 @@ const NUMBER_FIELDS = ['temperature', 'top_p', 'max_tokens', 'max_completion_tok
 const BOOLEAN_FIELDS = ['stream', 'parallel_tool_calls'];
 /** An effort level such as `high`: one lowercase word, so free text can't pass as one. */
 const EFFORT_RE = /^[a-z]{1,16}$/;
-/** `response_format` types that carry no text. `json_schema` would send its schema plain. */
+/** `response_format` types that carry no text, so they go out as asked. */
 const PLAIN_RESPONSE_FORMATS = new Set(['text', 'json_object']);
 /** String `tool_choice` values. Any other string is dropped. */
 export const TOOL_CHOICE_MODES = new Set(['auto', 'none', 'required']);
@@ -132,14 +132,26 @@ function primitiveFlags(value: unknown): Record<string, boolean | number> | unde
 }
 
 /**
- * The top-level fields a provider gets besides `messages`, `tools` and `tool_choice`. NEAR
- * encrypts none of them, so only values that can't carry text pass: listed numbers and booleans, a
+ * The `response_format` a provider gets. A `json_schema` goes out as `json_object`: a schema's
+ * names and descriptions can hold text, so it stays on this computer, and the reply is JSON
+ * without the shape enforced. Any other format, or a malformed one, throws `UnsupportedContent`.
+ */
+function plainResponseFormat(format: unknown): { type: string } {
+  if (!isRecord(format) || typeof format.type !== 'string') throw new UnsupportedContent();
+  if (format.type === 'json_schema' && isRecord(format.json_schema)) return { type: 'json_object' };
+  if (!PLAIN_RESPONSE_FORMATS.has(format.type)) throw new UnsupportedContent();
+  return { type: format.type };
+}
+
+/**
+ * The top-level fields a provider gets besides `messages`, `tools` and `tool_choice`.
+ * Only values that can't carry text pass: listed numbers and booleans, a
  * one-word `reasoning_effort`, `stream_options.include_usage`, `reasoning` as `enabled` and
- * `effort`, the boolean and number entries of `chat_template_kwargs`, and a `response_format`
- * of `text` or `json_object`. Everything else is dropped, so an unexpected field from Hermes
- * doesn't fail the turn. `stop` and any other `response_format` throw `UnsupportedContent`,
- * since dropping them would change the reply without saying so. Every other provider gets the
- * same list, so they all see the same request.
+ * `effort`, the boolean and number entries of `chat_template_kwargs`, and `response_format`
+ * through `plainResponseFormat`. Everything else is dropped, so an unexpected field from Hermes
+ * doesn't fail the turn. `stop` and a `response_format` other than `text`, `json_object` or
+ * `json_schema` throw `UnsupportedContent`, since dropping them would change the reply without
+ * saying so. Every other provider gets the same list, so they all see the same request.
  */
 function plainTopLevel(body: Record<string, unknown>): Record<string, unknown> {
   if (typeof body.model !== 'string') throw new UnsupportedContent();
@@ -163,13 +175,7 @@ function plainTopLevel(body: Record<string, unknown>): Record<string, unknown> {
   }
   const templateFlags = primitiveFlags(body.chat_template_kwargs);
   if (templateFlags) out.chat_template_kwargs = templateFlags;
-  if (isPresent(body.response_format)) {
-    const format = body.response_format;
-    if (!isRecord(format) || typeof format.type !== 'string' || !PLAIN_RESPONSE_FORMATS.has(format.type)) {
-      throw new UnsupportedContent();
-    }
-    out.response_format = { type: format.type };
-  }
+  if (isPresent(body.response_format)) out.response_format = plainResponseFormat(body.response_format);
   return out;
 }
 
@@ -704,6 +710,9 @@ export async function receiveReply(
   return { reply: read.reply };
 }
 
+/** A chat Boundary refuses to send. Nothing reached the provider. */
+export const REFUSED_HERE: { ok: false; failure: AdapterFailure } = { ok: false, failure: { kind: 'server', status: 400, refusedHere: true } };
+
 /** A chat body's JSON object and model id, or null when it isn't an object with a non-empty string `model`. */
 function chatRequestOf(body: string): { request: Record<string, unknown>; model: string } | null {
   const request = parseJson(body);
@@ -713,7 +722,7 @@ function chatRequestOf(body: string): { request: Record<string, unknown>; model:
 
 /**
  * A chat body through `plainChatRequest`, with `extra` fields added and its model id. A
- * body that isn't a chat request or holds content Boundary won't send is a 400 failure, and
+ * body that isn't a chat request or holds content Boundary won't send is `REFUSED_HERE`, and
  * nothing is sent.
  */
 export function plainChatOf(
@@ -725,7 +734,7 @@ export function plainChatOf(
     if (parsed === null) throw new UnsupportedContent();
     return { ok: true, request: { ...plainChatRequest(parsed.request), ...extra }, model: parsed.model };
   } catch {
-    return { ok: false, failure: { kind: 'server', status: 400 } };
+    return REFUSED_HERE;
   }
 }
 
@@ -938,7 +947,7 @@ export function modelKeyCache(opts: {
   /** `perModelCache`'s `get`. */
   keyFor: (model: string, signal: AbortSignal) => Promise<ModelKeyResult>;
   getUnlessRecent: (model: string, signal: AbortSignal) => Promise<ModelKeyResult>;
-  /** A request that couldn't be sealed: a 400 for content Boundary won't send, else the key failed (`model-key`). */
+  /** A request that couldn't be sealed: `REFUSED_HERE` for content Boundary won't send, else the key failed (`model-key`). */
   failSeal: (model: string, err: unknown, signal: AbortSignal) => AdapterChatResult;
   /**
    * The rest of a chat once `postChat` ran: a refusal with a detail is logged, a stream is wrapped
@@ -1007,7 +1016,7 @@ export function modelKeyCache(opts: {
     keyFor: (model, signal) => keyResult(keys.get(model, signal)),
     getUnlessRecent: (model, signal) => keyResult(keys.getUnlessRecent(model, signal)),
     failSeal(model, err, signal) {
-      if (err instanceof UnsupportedContent) return { ok: false, failure: { kind: 'server', status: 400 } };
+      if (err instanceof UnsupportedContent) return REFUSED_HERE;
       return failChat(model, { kind: 'attestation-failed', detail: 'model-key' }, signal);
     },
     async settleChat(model, sent, chat) {

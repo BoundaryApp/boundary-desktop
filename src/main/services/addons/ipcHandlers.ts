@@ -88,8 +88,10 @@ async function listAddons(): Promise<AddonListing[]> {
   }
 }
 
+const VOLUME_INSPECT_TIMEOUT_MS = 15_000;
+
 async function inspectVolume(volume: string): Promise<void> {
-  await cliOnStack(['volume', 'inspect', volume], { timeoutMs: 15_000 });
+  await cliOnStack(['volume', 'inspect', volume], { timeoutMs: VOLUME_INSPECT_TIMEOUT_MS });
 }
 
 export async function readListings(root: string, localStack: boolean): Promise<AddonListing[]> {

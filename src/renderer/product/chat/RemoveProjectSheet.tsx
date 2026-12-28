@@ -6,9 +6,9 @@ import type {
   HermesProjectRemoveResult,
 } from '../../../shared/types/hermesProjectTypes';
 import type { CodingAgentBusy } from '../../../shared/types/codingFolders';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
-import { Callout } from '../../components/ui/alert';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
+import { Callout } from '@boundaryapp/ui/alert';
 import { TypedNameField } from './TypedNameField';
 import { unsharedCommits } from './folderContents';
 import { FolderFacts, UnsharedCommitsRisk } from './FolderFacts';

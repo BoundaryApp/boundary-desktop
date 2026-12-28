@@ -94,6 +94,15 @@ export function toMessage(entry: HyperbeeEntry, reader: ChatReader): CircleMessa
   };
 }
 
+/** The view's entry for a message, valued `CircleMessageRecord`, or null when this view doesn't hold it. */
+async function findChatRecord(bee: Hyperbee, channel: string, ref: CircleMessageRef): Promise<HyperbeeEntry | null> {
+  const position = (await bee.get(chatIndexKey(channel, ref.author, ref.id)))?.value;
+  if (typeof position !== 'number') return null;
+  const key = chatMessageKey(channel, position);
+  for await (const entry of bee.createReadStream({ gte: key, lte: key })) return entry;
+  return null;
+}
+
 /** One message by `author/id`, or null when this view doesn't hold it. */
 export async function findChatMessage(
   bee: Hyperbee,
@@ -101,11 +110,8 @@ export async function findChatMessage(
   ref: CircleMessageRef,
   reader: ChatReader
 ): Promise<CircleMessage | null> {
-  const position = (await bee.get(chatIndexKey(channel, ref.author, ref.id)))?.value;
-  if (typeof position !== 'number') return null;
-  const key = chatMessageKey(channel, position);
-  for await (const entry of bee.createReadStream({ gte: key, lte: key })) return toMessage(entry, reader);
-  return null;
+  const entry = await findChatRecord(bee, channel, ref);
+  return entry && toMessage(entry, reader);
 }
 
 /** The newest `limit` messages of a channel, or those before `before`, oldest first. */
@@ -184,12 +190,10 @@ async function unreadReactions(
   now: number
 ): Promise<number> {
   if (read?.reactionsAt === undefined) return 0;
-  // Only the record's deleted flag is read, so the reader's other fields are placeholders.
-  const reader: ChatReader = { circleKey: '', me, signedLength: 0, reactions, members: new Set() };
   let total = 0;
   for (const { ref, count } of unreadReactionCandidates(reactions, channel, me, read.reactionsAt, now)) {
-    const message = await findChatMessage(bee, channel, ref, reader);
-    if (message && !message.deleted) total += count;
+    const entry = await findChatRecord(bee, channel, ref);
+    if (entry && !(entry.value as CircleMessageRecord).deleted) total += count;
   }
   return total;
 }

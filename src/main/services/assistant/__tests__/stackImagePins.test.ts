@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { localStackFiles } from '../../stackHost/localStackHost';
 import { projectEnvViaFiles } from '../projectEnv';
-import { readImagePins, syncImagePinsFromExample, syncStackImagePins } from '../stackImagePins';
+import { readImagePins, syncStackImagePins } from '../stackImagePins';
 
 // Shaped like the stack's .env at v0.3.1 and .env.example at v0.3.3.
 const OLD_ENV = [
@@ -40,6 +40,19 @@ describe('stackImagePins', () => {
     dir = null;
   });
 
+  /** A project holding these files: `sync` runs the sync on it, and `env` reads its `.env`. */
+  function project(envContents: string, exampleContents: string) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stack-pins-'));
+    dir = root;
+    fs.writeFileSync(path.join(root, '.env'), envContents);
+    fs.writeFileSync(path.join(root, '.env.example'), exampleContents);
+    const files = localStackFiles({ stackRoot: root, userContentRoot: () => root });
+    return {
+      sync: () => syncStackImagePins(files, projectEnvViaFiles(files)),
+      env: () => fs.readFileSync(path.join(root, '.env'), 'utf8'),
+    };
+  }
+
   it('reads only set image keys', () => {
     expect([...readImagePins(NEW_EXAMPLE).keys()]).toEqual([
       'N8N_IMAGE',
@@ -51,8 +64,10 @@ describe('stackImagePins', () => {
     ]);
   });
 
-  it('moves every image pin to the example and drops retired ones', () => {
-    const next = syncImagePinsFromExample(OLD_ENV, NEW_EXAMPLE);
+  it('moves every image pin to the example and drops retired ones, and reports whether it changed', async () => {
+    const { sync, env } = project(OLD_ENV, NEW_EXAMPLE);
+    expect(await sync()).toBe(true);
+    const next = env();
     const pins = readImagePins(next);
     expect(pins.get('N8N_IMAGE')).toBe('n8nio/n8n:2.43.7');
     expect(pins.get('LIGHTRAG_IMAGE')).toBe('ghcr.io/hkuds/lightrag:v1.5.7');
@@ -64,20 +79,13 @@ describe('stackImagePins', () => {
     // Secrets and other settings are left alone.
     expect(next).toContain('NEO4J_PASSWORD=secret\n');
     expect(next).toContain('HERMES_TERMINAL_BACKEND=ssh\n');
-    expect(syncImagePinsFromExample(next, NEW_EXAMPLE)).toBe(next);
+    expect(await sync()).toBe(false);
+    expect(env()).toBe(next);
   });
 
-  it('changes nothing when the example has no image pins', () => {
-    expect(syncImagePinsFromExample(OLD_ENV, 'NEO4J_PASSWORD=x\n')).toBe(OLD_ENV);
-  });
-
-  it('rewrites the project .env and reports whether it changed', async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stack-pins-'));
-    fs.writeFileSync(path.join(dir, '.env'), OLD_ENV);
-    fs.writeFileSync(path.join(dir, '.env.example'), NEW_EXAMPLE);
-    const files = localStackFiles({ stackRoot: dir, userContentRoot: () => dir });
-    expect(await syncStackImagePins(files, projectEnvViaFiles(files))).toBe(true);
-    expect(fs.readFileSync(path.join(dir, '.env'), 'utf8')).toContain('HERMES_AGENT_IMAGE_TAG=v0.22.2');
-    expect(await syncStackImagePins(files, projectEnvViaFiles(files))).toBe(false);
+  it('changes nothing when the example has no image pins', async () => {
+    const { sync, env } = project(OLD_ENV, 'NEO4J_PASSWORD=x\n');
+    expect(await sync()).toBe(false);
+    expect(env()).toBe(OLD_ENV);
   });
 });

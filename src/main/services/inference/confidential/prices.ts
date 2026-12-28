@@ -1,4 +1,4 @@
-import type { CatalogOffer, ModelPrice, TurnProfile } from '../../../../shared/types/confidential';
+import type { CatalogOffer, ModelPrice } from '../../../../shared/types/confidential';
 import type { SpendCounts } from '../../../../shared/types/confidentialState';
 
 /**
@@ -24,19 +24,6 @@ export function effectivePrice(offer: CatalogOffer, live: ModelPrice | undefined
 }
 
 export { turnCost } from '../../../../shared/turnCost';
-
-/** A turn as one reply's OpenAI-style `usage` reports it; null when the counts are missing. */
-export function observedTurn(usage: {
-  prompt_tokens?: number;
-  completion_tokens?: number;
-  prompt_tokens_details?: { cached_tokens?: number };
-}): TurnProfile | null {
-  const input = usage.prompt_tokens;
-  const output = usage.completion_tokens;
-  if (!input || !output) return null;
-  const cached = Math.min(usage.prompt_tokens_details?.cached_tokens ?? 0, input);
-  return { inputTokens: input, cachedShare: cached / input, outputTokens: output };
-}
 
 function count(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : null;

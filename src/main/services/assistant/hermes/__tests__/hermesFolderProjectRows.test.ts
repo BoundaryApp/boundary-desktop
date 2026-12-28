@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordDebugLog } from '../../../../__tests__/recordDebugLog';
 import type { HermesProjectRecord } from '../../../../../shared/types/hermesProjectTypes';
 import { ensureFolderProjectRows, type FolderProjectRowGateway } from '../hermesFolderProjectRows';
 import type { GatewayProjectInfo } from '../hermesProjectsMerge';
@@ -56,7 +57,6 @@ function stored(projects: HermesProjectRecord[]): HermesProjectRecord[] {
 beforeEach(() => {
   resetHermesProjectsStoreForTests();
   calls = [];
-  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 
 describe('ensureFolderProjectRows (ADR 0080 §3, §8)', () => {
@@ -92,12 +92,15 @@ describe('ensureFolderProjectRows (ADR 0080 §3, §8)', () => {
     resetHermesProjectsStoreForTests();
     calls = [];
     const again = stored([record()]);
+    const lines = recordDebugLog();
     const renameProject = vi.fn(async () => {
       throw new Error('database is locked');
     });
     await ensureFolderProjectRows(gateway({ renameProject }), [stale], again);
     expect(listStoredHermesProjects()[0].hermesProjectId).toBe('p_aaaaaaaa');
-    expect(console.warn).toHaveBeenCalledWith('[projects] row: b1', 'database is locked');
+    expect(lines).toEqual([
+      { area: 'projects', message: 'project row rename failed', data: { projectId: 'b1', errorName: 'Error' } },
+    ]);
   });
 
   it('removes the folder the project had before Change folder from a row missing from the list', async () => {
@@ -187,8 +190,30 @@ describe('ensureFolderProjectRows (ADR 0080 §3, §8)', () => {
       if (p.slug === 'one') throw new Error('database is locked');
       return 'p_00000002';
     });
+    const lines = recordDebugLog();
     await ensureFolderProjectRows(gateway({ createProject }), [], projects);
-    expect(console.warn).toHaveBeenCalledWith('[projects] row: one', 'database is locked');
+    expect(lines).toEqual([
+      { area: 'projects', message: 'project row failed', data: { projectId: 'one', errorName: 'Error' } },
+    ]);
     expect(listStoredHermesProjects().find((p) => p.id === 'two')?.hermesProjectId).toBe('p_00000002');
+  });
+
+  it('logs a project that keeps failing once, and again after it worked', async () => {
+    let broken = true;
+    const createProject = vi.fn(async () => {
+      if (broken) throw new Error('database is locked');
+      return 'p_00000009';
+    });
+    const lines = recordDebugLog();
+    const list = () => ensureFolderProjectRows(gateway({ createProject }), [], [record({ id: 'streak' })]);
+    await list();
+    await list();
+    expect(lines).toHaveLength(1);
+
+    broken = false;
+    await list();
+    broken = true;
+    await list();
+    expect(lines).toHaveLength(2);
   });
 });

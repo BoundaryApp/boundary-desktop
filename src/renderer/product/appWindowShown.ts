@@ -1,5 +1,5 @@
 import { createIpcStore, useIpcStore } from '../lib/ipcStore';
-import { useOwnerDocument } from '../components/ui/ownerDocument';
+import { useOwnerDocument } from '@boundaryapp/ui/ownerDocument';
 
 /**
  * Whether Boundary's window is showing (ADR 0058, Consequences). With the desktop button on,

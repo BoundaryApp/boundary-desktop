@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { openMenu } from '../../../__tests__/openMenu';
+import { openMenu } from '@boundaryapp/ui/testing';
 import { setStackCapabilitiesForTests } from '../../stackCapabilities';
 import {
   countProjectSources,

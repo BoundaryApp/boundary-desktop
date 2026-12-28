@@ -9,6 +9,7 @@ import { findRunningTurn, useRunningTurns } from './runningTurns';
 import { formatElapsed, useNowSeconds } from '../../lib/time';
 import { WorkingDot } from './WorkingDot';
 import { useMessageCustom } from './messageCustom';
+import { RETRY_REPLY } from './chatLabels';
 
 // What the transcript says when a reply is not there: a turn still running on Hermes
 // after its chat was reopened, or a turn that ended without any reply. Hermes saves
@@ -81,7 +82,7 @@ const NoReplyLine: React.FC<{
     {onRetry ? (
       <button type="button" className="wb-ending-act" onClick={onRetry}>
         <RetryIcon />
-        Retry
+        {RETRY_REPLY}
       </button>
     ) : null}
   </p>

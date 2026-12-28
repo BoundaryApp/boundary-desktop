@@ -2,6 +2,7 @@
  * Bringing the stack up: attaching to a remote or live local stack, or provisioning and starting the managed one, single-flight.
  */
 import { APP_NAME } from '../../../shared/buildIdentity';
+import { UNFINISHED_UPDATE_NOTE } from '../../../shared/startupErrors';
 import {
   ASSISTANT_STACK_DOWN_TIMEOUT_MS,
   ASSISTANT_STACK_HEALTH_INTERVAL_MS,
@@ -83,7 +84,7 @@ import { persistDebugLog } from '../../persistDebugLog';
 import { notifyHermesReplaced, runBeforeStackUp } from './hermesLifecycle';
 import { upWithStaleNetworkRetry } from './staleNetworkRetry';
 import { isAddressPoolsExhausted, listUnusedNetworkProjects, withUnusedNetworkProjects } from './addressPools';
-import { withPullRetry } from './pullRetry';
+import { isTransientPullError, withPullRetry } from './pullRetry';
 import { ensureHermesWebuiSyncToInsights } from './hermes/hermesWebuiSync';
 import { recordAppliedCodingAliases, recordHermesCodingRoots } from './coding/codingGrantStore';
 import { currentCodingPathAliases, currentCodingRoots } from './coding/codingMounts';
@@ -94,7 +95,7 @@ import {
 } from './hermes/hermesProjectsOverlay';
 import { ContainerRuntimeUnavailableError } from '../containerRuntime/types';
 import { holdFolderRemounts, recordMountedProjectFolders } from './hermes/projectMountState';
-import { errorText, errorName } from '../../../shared/utils/errorText';
+import { errorIdentity, errorName, errorText } from '../../../shared/utils/errorText';
 import {
   beginStartRun,
   currentOrSeededServices,
@@ -373,19 +374,24 @@ async function ensureAssistantStackRunningImpl(): Promise<EnsureAssistantStackRe
 
     await prepareForUp(dataRoot, managed);
 
-    // After a pin change, rebuild the stack's local images once (stack CHANGELOG upgrade
-    // steps). Unchanged images come from the build cache.
-    const buildImages = managed && needsImageBuild();
-    if (buildImages) emitProgress('Building the agent stack’s local images for this version…');
+    const buildDue = managed && needsImageBuild();
 
     currentStartTimer()?.setKind(await startKindBeforeUp());
     currentStartTimer()?.reach('prepared');
     emitStage('compose', startMessage);
-    await composeUp({ buildImages, openCodeConfigFile, workspaceRoot });
-
-    emitStage('health', 'Waiting for Hermes health check…');
-    await waitUntilAssistantHealthy(ports);
-    await recordStartedStack({ overlayHostPaths, buildImages });
+    // Read before `up`, so a folder granted during the health wait still waits for a restart.
+    const codingRoots = currentCodingRoots();
+    const composePaths = { openCodeConfigFile, workspaceRoot };
+    const unfinishedUpdate = buildDue && !(await buildLocalImages(composePaths));
+    try {
+      await composeUp({ ...composePaths, buildDue, retryPulls: !unfinishedUpdate });
+      emitStage('health', 'Waiting for Hermes health check…');
+      await waitUntilAssistantHealthy(ports);
+    } catch (error) {
+      if (!unfinishedUpdate) throw error;
+      throw new Error(`${UNFINISHED_UPDATE_NOTE}\n\n${errorText(error)}`, { cause: error });
+    }
+    await recordStartedStack({ overlayHostPaths, codingRoots });
 
     const baseServices = await currentOrSeededServices();
     setLifecycle(readySnapshot('Assistant stack is ready.', baseServices));
@@ -464,7 +470,7 @@ async function writeProjectMountOverlay(root: string): Promise<{ hostPaths: stri
   await ensureProjectMountPoints(projects, files);
   // A moved project's empty library placeholder would be listed again as a project (ADR 0080 §8).
   for (const project of projects) {
-    if (project.legacyContainerPath) await removeProjectMountPoint(project.legacyContainerPath, files);
+    if (project.legacyContainerPath) await removeProjectMountPoint(project.legacyContainerPath, project.id, files);
   }
   return {
     hostPaths: projects.filter((project) => project.kind === 'host-folder').map((project) => project.hostPath),
@@ -541,13 +547,14 @@ async function finishOnHealthyStack(
     // The running containers still have the old project binds, for instance after folder
     // projects moved to their own path (ADR 0080 §8). Queued behind the start's hold on
     // remounts; imported on use, since hermesProjects reaches back into AssistantStackService.
-    console.log('[stackStart] project overlay changed on a running stack; recreating Hermes');
+    persistDebugLog('assistant-stack', 'project overlay changed on a running stack; recreating Hermes');
     void import('./hermes/hermesProjects')
       .then(({ syncOverlayAndRecreate }) => syncOverlayAndRecreate({ mountLabel: 'project folders' }))
       .then((result) => {
-        if (!result.success) console.warn('[stackStart] project remount failed', result.error);
+        // Not its error text, which can quote compose output and folder paths.
+        if (!result.success) persistDebugLog('assistant-stack', 'project remount failed');
       })
-      .catch((error: unknown) => console.warn('[stackStart] project remount failed', errorText(error)));
+      .catch((error: unknown) => persistDebugLog('assistant-stack', 'project remount failed', errorIdentity(error)));
   }
   return { success: true, status: buildAssistantStackStatus({ ready: true }) };
 }
@@ -566,33 +573,72 @@ async function prepareForUp(dataRoot: string, managed: boolean): Promise<void> {
   if (managed) await removeIncompleteHermesProfiles(dataRoot);
 }
 
-/**
- * `compose up -d` with progress, rebuilding local images when asked. Retried once on a stale
- * network, and up to twice when an image download drops (pullRetry.ts). When the engine has no
- * network addresses left, the error names the projects holding unused networks (addressPools.ts).
- */
-async function composeUp(options: {
-  buildImages: boolean;
+interface ComposePaths {
   openCodeConfigFile: string;
   workspaceRoot: string;
-}): Promise<void> {
-  const { buildImages, openCodeConfigFile, workspaceRoot } = options;
+}
+
+/**
+ * After a pin change, rebuilds the stack's local images once (stack CHANGELOG upgrade steps).
+ * Unchanged images come from the build cache, but BuildKit still asks the registry about their
+ * base images. Its own step, not `up --build`, so a finished build is recorded even when the
+ * start then fails, and the next start doesn't need the internet for it again.
+ *
+ * Resolves false when the registry can't be reached. `up` then runs the images already here and
+ * the build stays owed; an image that is missing makes `up` fail with the registry's error.
+ */
+async function buildLocalImages(paths: ComposePaths): Promise<boolean> {
+  emitProgress('Building the agent stack’s local images for this version…');
+  try {
+    await withPullRetry(
+      async () =>
+        runBoundaryComposeWithProgress([...(await boundaryComposeProfileArgs()), 'build'], {
+          ...paths,
+          timeout: ASSISTANT_STACK_BUILD_UP_TIMEOUT_MS,
+        }),
+      reportPullRetry
+    );
+  } catch (error) {
+    if (!isTransientPullError(error)) throw error;
+    persistDebugLog('assistant-stack', 'image build put off: registry not reachable', {
+      error: errorText(error).slice(-300),
+    });
+    emitProgress('Couldn’t reach the internet to finish updating. Starting with the versions already here…');
+    return false;
+  }
+  await markImagesBuilt();
+  return true;
+}
+
+/**
+ * `compose up -d` with progress. Retried once on a stale network, and with `retryPulls` up to
+ * twice when an image download drops (pullRetry.ts). When the engine has no network addresses
+ * left, the error names the projects holding unused networks (addressPools.ts).
+ */
+async function composeUp(
+  options: ComposePaths & {
+    /** A first install or pin change, whose `up` also pulls every new image. */
+    buildDue: boolean;
+    retryPulls: boolean;
+  }
+): Promise<void> {
+  const { buildDue, retryPulls, openCodeConfigFile, workspaceRoot } = options;
   // An upgrade hook asked for `reload_hermes`: both bootstraps run in full on this `up`
   // (docker-compose.yml passes HERMES_BOOTSTRAP_FORCE to each), and hermes is new after a pin
   // move, so its overlays apply.
   const forceBootstrap = needsHermesBootstrapForce();
   const up = async (extraArgs: string[]) =>
     runBoundaryComposeWithProgress(
-      [...(await boundaryComposeProfileArgs()), 'up', '-d', ...(buildImages ? ['--build'] : []), ...extraArgs],
+      [...(await boundaryComposeProfileArgs()), 'up', '-d', ...extraArgs],
       {
-        timeout: buildImages ? ASSISTANT_STACK_BUILD_UP_TIMEOUT_MS : ASSISTANT_STACK_UP_TIMEOUT_MS,
+        timeout: buildDue ? ASSISTANT_STACK_BUILD_UP_TIMEOUT_MS : ASSISTANT_STACK_UP_TIMEOUT_MS,
         openCodeConfigFile,
         workspaceRoot,
         ...(forceBootstrap ? { env: { HERMES_BOOTSTRAP_FORCE: '1' } } : {}),
       }
     );
   try {
-    await upWithRetries(up);
+    await upWithRetries(up, retryPulls);
   } catch (error) {
     if (!isAddressPoolsExhausted(error)) throw error;
     const projects = await listUnusedNetworkProjects(
@@ -605,35 +651,38 @@ async function composeUp(options: {
   }
 }
 
-/** `up`, retried once on a stale network and up to twice when an image download drops. */
-async function upWithRetries(up: (extraArgs: string[]) => Promise<unknown>): Promise<void> {
-  await withPullRetry(
-    () =>
-      upWithStaleNetworkRetry(up, () => {
-        persistDebugLog('assistant-stack', 'stale network: recreating containers', {});
-        emitProgress('Reconnecting containers to the stack’s network…');
-      }),
-    (error, attempt, delayMs) => {
-      persistDebugLog('assistant-stack', 'image download interrupted: retrying up', {
-        attempt,
-        delayMs,
-        error: errorText(error).slice(-300),
-      });
-      emitProgress(`Download interrupted. Trying again in ${Math.round(delayMs / 1000)} seconds…`);
-    }
-  );
+/** `up`, retried once on a stale network and, with `retryPulls`, when an image download drops. */
+async function upWithRetries(up: (extraArgs: string[]) => Promise<unknown>, retryPulls: boolean): Promise<void> {
+  const run = () =>
+    upWithStaleNetworkRetry(up, () => {
+      persistDebugLog('assistant-stack', 'stale network: recreating containers', {});
+      emitProgress('Reconnecting containers to the stack’s network…');
+    });
+  await (retryPulls ? withPullRetry(run, reportPullRetry) : run());
+}
+
+function reportPullRetry(error: unknown, attempt: number, delayMs: number): void {
+  persistDebugLog('assistant-stack', 'image download interrupted: retrying', {
+    attempt,
+    delayMs,
+    error: errorText(error).slice(-300),
+  });
+  emitProgress(`Download interrupted. Trying again in ${Math.round(delayMs / 1000)} seconds…`);
 }
 
 /** After a healthy `up`: tell Hermes listeners, and record what the containers now hold. */
-async function recordStartedStack(options: { overlayHostPaths: string[] | null; buildImages: boolean }): Promise<void> {
+async function recordStartedStack(options: {
+  overlayHostPaths: string[] | null;
+  /** The coding roots `up` was given. */
+  codingRoots: readonly string[];
+}): Promise<void> {
   // After the health wait, unlike the recreates: the 'start' listener runs `vault.sh up-hook`
   // first, which asks the running gateway to reload its plugins.
   notifyHermesReplaced('start');
   // `up` recreates hermes and opencode-mcp whenever their coding variables changed.
-  recordHermesCodingRoots(currentCodingRoots());
+  recordHermesCodingRoots(options.codingRoots);
   if (options.overlayHostPaths) recordMountedProjectFolders(options.overlayHostPaths);
   recordAppliedCodingAliases(currentCodingPathAliases());
-  if (options.buildImages) await markImagesBuilt();
   await clearHermesBootstrapForce();
   finishStartTimer();
 }

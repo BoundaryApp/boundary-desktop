@@ -1922,10 +1922,6 @@ function withStoredId(result: HermesChatStartResult): HermesChatStartResult {
 }
 
 /**
- * Resolves the session, returns immediately with it, then
- * streams in the background.
- */
-/**
  * After a send's turn task, whatever its outcome: free its model-server slot, stop listing it,
  * end its inference window and note what served it, then record the reply's writing voices.
  */
@@ -2153,6 +2149,10 @@ async function resolveSendSession(ctx: {
   }
 }
 
+/**
+ * Resolves the session, returns immediately with it, then
+ * streams in the background.
+ */
 async function startChatTurn(
   sender: WebContents,
   payload: HermesChatStartPayload

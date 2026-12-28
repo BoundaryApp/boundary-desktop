@@ -1,0 +1,75 @@
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+/* The root of a page: its type, colors, and the look of plain buttons, links and inputs in it. */
+.wb-page {
+  background: var(--surface-0);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--size-ui);
+  line-height: var(--leading-ui);
+  -webkit-font-smoothing: antialiased;
+  font-kerning: normal;
+}
+
+.wb-page .mono {
+  font-family: var(--font-mono);
+}
+
+/* Motion and focus (ADR 0018) --------------------------------------------- */
+/* Every control eases its color changes and draws the shared focus ring for
+   keyboard users. Durations collapse to 0 under prefers-reduced-motion. */
+.wb-page :is(button, a, summary, [role='button'], [role='tab'], [role='option'], input, textarea, select) {
+  transition:
+    background-color var(--dur-fast) var(--ease),
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
+    opacity var(--dur-fast) var(--ease);
+}
+
+.wb-page :is(button, a, summary, [role='button'], [role='tab'], [role='option']):focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Bare inputs only: Checkbox, Radio and the other @boundaryapp/ui controls draw their own focus
+   (ADR 0064). The range slider, the composer and experiments still rely on this one. */
+.wb-page :is(input, textarea, select):not(:where([data-slot])):focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--brand) 60%, var(--line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent);
+}
+
+@keyframes wb-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes wb-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Settings-sized text, for a panel read rather than worked in. */
+.wb-reading {
+  /* Reading scale: everything inside that uses the chrome sizes picks these up. */
+  --size-2xs: var(--size-meta);
+  --size-xs: var(--size-small);
+  --size-ui: var(--size-body);
+  --size-title: var(--size-section);
+  --size-heading: var(--size-page);
+  --leading-ui: var(--leading-body);
+  font-size: var(--size-body);
+  line-height: var(--leading-body);
+}
+}
+
+@layer utilities {
+.wb-reading .text-xs {
+  font-size: var(--size-small);
+}
+}

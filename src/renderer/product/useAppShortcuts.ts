@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { createAppEvent } from '../lib/appEvent';
-import { useOwnerWindow } from '../components/ui/ownerDocument';
+import { useOwnerWindow } from '@boundaryapp/ui/ownerDocument';
 import { APP_COMMANDS, type AppCommand } from '../../shared/appCommands';
 
 const commandEvent = createAppEvent<AppCommand>('boundary:command');

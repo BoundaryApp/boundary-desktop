@@ -5,57 +5,11 @@
 
 @layer components {
 
-.workbench {
-  background: var(--surface-0);
-  color: var(--text);
-  font-family: var(--font-ui);
-  font-size: var(--size-ui);
-  line-height: var(--leading-ui);
-  -webkit-font-smoothing: antialiased;
-  font-kerning: normal;
-  --wb-hermes: var(--brand);
-}
-
-.workbench .mono {
-  font-family: var(--font-mono);
-}
-
-/* Motion and focus (ADR 0018) --------------------------------------------- */
-/* Every control eases its color changes and draws the shared focus ring for
-   keyboard users. Durations collapse to 0 under prefers-reduced-motion. */
-
-.workbench :is(button, a, summary, [role='button'], [role='tab'], [role='option'], input, textarea, select) {
-  transition:
-    background-color var(--dur-fast) var(--ease),
-    border-color var(--dur-fast) var(--ease),
-    color var(--dur-fast) var(--ease),
-    box-shadow var(--dur-fast) var(--ease),
-    opacity var(--dur-fast) var(--ease);
-}
-
-.workbench :is(button, a, summary, [role='button'], [role='tab'], [role='option']):focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
 /* Popovers drop in, sheets rise in; both over --dur-panel. */
 @keyframes wb-pop-in {
   from {
     opacity: 0;
     transform: translateY(-4px);
-  }
-}
-
-@keyframes wb-rise-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-
-@keyframes wb-fade-in {
-  from {
-    opacity: 0;
   }
 }
 
@@ -68,26 +22,10 @@
   animation: wb-rise-in var(--dur-panel) var(--ease);
 }
 
-.wb-sheet-backdrop {
-  animation: wb-fade-in var(--dur-panel) var(--ease);
-}
-
-.wb-sheet {
-  animation: wb-rise-in var(--dur-panel) var(--ease);
-}
-
 /* A later step of a sheet already open (store Get): it changes in place instead of rising in again. */
 .wb-sheet-backdrop.wb-sheet-still,
 .wb-sheet.wb-sheet-still {
   animation: none;
-}
-
-/* Bare inputs only: Checkbox, Radio and the other components/ui controls draw their own focus
-   (ADR 0064). The range slider, the composer and experiments still rely on this one. */
-.workbench :is(input, textarea, select):not(:where([data-slot])):focus-visible {
-  outline: none;
-  border-color: color-mix(in srgb, var(--brand) 60%, var(--line));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent);
 }
 
 /* Icon rail -------------------------------------------------------------- */
@@ -252,69 +190,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   }
 }
 
-/* InfoTip (explainer-text study) ----------------------------------------- */
-/* Reference text one hover or click away. The popover renders in a portal, so it
-   sets its own type instead of inheriting .workbench's. */
-
-.wb-infotip {
-  display: inline-grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 14px;
-  height: 14px;
-  margin-left: var(--space-1-5);
-  padding: 0;
-  border: 1px solid currentColor;
-  border-radius: var(--radius-full);
-  background: none;
-  color: var(--text-faint);
-  font-family: var(--font-ui);
-  font-size: 9px;
-  font-weight: var(--weight-strong);
-  font-style: normal;
-  letter-spacing: 0;
-  text-transform: none;
-  line-height: 1;
-  vertical-align: middle;
-  cursor: pointer;
-  -webkit-app-region: no-drag;
-}
-
-.wb-infotip:hover,
-.wb-infotip[data-state='open'] {
-  color: var(--text);
-}
-
-.wb-infotip:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-.wb-infotip-pop {
-  z-index: 60;
-  max-width: 280px;
-  padding: var(--space-2-5) var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface-2);
-  box-shadow: var(--shadow-popover);
-  color: var(--text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--size-xs);
-  font-weight: var(--weight-regular);
-  line-height: 1.5;
-  outline: none;
-  animation: wb-fade-in var(--dur-fast) var(--ease);
-}
-
-.wb-infotip-pop p {
-  margin: 0;
-}
-
-.wb-infotip-pop p + p {
-  margin-top: var(--space-1-5);
-}
-
 /* Skeleton pulse: loading placeholders in the rails and inspector. */
 
 @keyframes wb-skel-pulse {
@@ -323,7 +198,7 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   }
 }
 
-/* Buttons: components/ui/button.css. */
+/* Buttons: packages/ui/src/styles/button.css. */
 
 /* Left rail -------------------------------------------------------------- */
 /* Rail is ground: titles sit on --text-muted and lift to --text on
@@ -381,7 +256,7 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   border: 1px solid var(--line);
 }
 
-/* Placed by Radix Popover (components/ui/popover). */
+/* Placed by Radix Popover (packages/ui/src/popover). */
 .wb-proj-menu {
   width: var(--radix-popover-trigger-width);
   z-index: 40;
@@ -1707,7 +1582,7 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   min-width: 0;
 }
 
-/* Placed by Radix Popover (components/ui/popover). */
+/* Placed by Radix Popover (packages/ui/src/popover). */
 .wb-inf-menu {
   z-index: 8;
   min-width: 280px;
@@ -2214,18 +2089,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   opacity: 0.55;
 }
 
-.wb-approve-host {
-  position: relative;
-  z-index: 2;
-}
-
-.wb-approve {
-  border-top: 1px solid var(--tool-line);
-  background: var(--tool-bg);
-  padding: var(--space-3) var(--chat-inline) 14px;
-  position: relative;
-}
-
 /* After a login is saved from chat — docs/passwords-logins-study scene 8 */
 .wb-saved-login {
   display: flex;
@@ -2265,280 +2128,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   color: var(--brand);
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-.wb-approve.is-stack::before {
-  content: "";
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  top: -7px;
-  height: 10px;
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  background: var(--surface-1);
-  border: 1px solid var(--tool-line);
-  border-bottom: 0;
-  opacity: 0.7;
-}
-
-.wb-approve .kicker {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
-  font-size: var(--size-2xs);
-  font-weight: var(--weight-strong);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ok);
-}
-
-.wb-approve .kicker.is-warn {
-  color: var(--warn);
-}
-
-.wb-approve .kicker > :first-child {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wb-approve .kicker .count {
-  flex-shrink: 0;
-  white-space: nowrap;
-  color: var(--text-faint);
-  letter-spacing: 0.04em;
-}
-
-.wb-approve .why {
-  margin: var(--space-2) 0 0;
-  font-size: var(--size-ui);
-  line-height: 1.5;
-  max-width: 62ch;
-}
-
-/* Calendar writes — docs/calendar-ux-study scene 8 */
-.wb-approve-event {
-  margin: var(--space-2) 0 0;
-  max-width: 62ch;
-}
-
-.wb-approve-event .title {
-  margin: 0;
-  font-size: var(--size-ui);
-  font-weight: var(--weight-strong);
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.wb-approve-event dl {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 3px var(--space-3);
-  margin: var(--space-1-5) 0 0;
-  font-size: var(--size-xs);
-  line-height: 1.45;
-}
-
-.wb-approve-event dt {
-  color: var(--text-faint);
-}
-
-.wb-approve-event dd {
-  margin: 0;
-  color: var(--text-muted);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.wb-approve .cmd-toggle {
-  margin: var(--space-2-5) 0 0;
-  color: var(--text-muted);
-  font-size: var(--size-xs);
-  font-weight: var(--weight-medium);
-  background: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-  font: inherit;
-}
-
-.wb-approve .cmd-toggle:hover {
-  color: var(--text);
-}
-
-.wb-approve .cmd {
-  margin: var(--space-2) 0 0;
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  background: var(--surface-0);
-  border: 1px solid var(--line);
-  color: var(--text-muted);
-  font-size: var(--size-xs);
-  line-height: 1.45;
-  overflow-x: auto;
-  white-space: pre-wrap;
-}
-
-.wb-approve-items {
-  margin: var(--space-2) 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--size-xs);
-  color: var(--text-muted);
-}
-
-.wb-approve-items li {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.wb-approve-items .size {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-
-.wb-approve-dontask {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  margin-left: auto;
-  font-size: var(--size-xs);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.wb-approve-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}
-
-.wb-approve-actions .run {
-  background: var(--text);
-  color: var(--solid-fg);
-  font-weight: var(--weight-medium);
-  border-radius: var(--radius-md);
-  padding: var(--space-1-5) var(--space-3);
-  border: 0;
-  font: inherit;
-  cursor: pointer;
-}
-
-.wb-approve-actions .run:disabled,
-.wb-approve-actions .reject:disabled,
-.wb-approve-actions .more:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.wb-approve-actions .run kbd {
-  margin-left: var(--space-1-5);
-  font-family: var(--font-mono);
-  font-size: var(--size-2xs);
-  font-weight: var(--weight-medium);
-  opacity: 0.55;
-}
-
-.wb-approve-actions .reject {
-  border: 1px solid var(--danger-line);
-  color: var(--danger);
-  background: transparent;
-  border-radius: var(--radius-md);
-  padding: var(--space-1-5) var(--space-2-5);
-  font: inherit;
-  cursor: pointer;
-}
-
-.wb-approve-actions .reject:hover:not(:disabled) {
-  background: var(--danger-dim);
-}
-
-.wb-approve-actions .more {
-  margin-left: auto;
-  border: 1px solid var(--line);
-  color: var(--text-muted);
-  background: transparent;
-  border-radius: var(--radius-md);
-  padding: var(--space-1-5) var(--space-2-5);
-  font: inherit;
-  cursor: pointer;
-}
-
-.wb-approve-actions .more:hover:not(:disabled) {
-  color: var(--text);
-  background: var(--surface-hover);
-}
-
-.wb-approve-confirm {
-  position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: 16px;
-  border: 1px solid var(--line);
-  background: var(--surface-1);
-  border-radius: var(--radius-lg);
-  padding: 14px var(--space-4) var(--space-4);
-  box-shadow: var(--shadow-overlay);
-  z-index: 6;
-}
-
-.wb-approve-confirm h3 {
-  margin: 0;
-  font-size: var(--size-title);
-  font-weight: var(--weight-strong);
-  letter-spacing: -0.02em;
-}
-
-.wb-approve-confirm p {
-  margin: var(--space-2) 0 0;
-  color: var(--text-muted);
-  font-size: var(--size-ui);
-  line-height: 1.5;
-}
-
-.wb-approve-confirm .cmd {
-  margin: var(--space-2-5) 0 0;
-  padding: var(--space-2) var(--space-2-5);
-  border-radius: var(--radius-md);
-  background: var(--surface-0);
-  border: 1px solid var(--line);
-  color: var(--text-muted);
-  font-size: var(--size-xs);
-  line-height: 1.45;
-  white-space: pre-wrap;
-}
-
-.wb-approve-confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  margin-top: 14px;
-}
-
-.wb-approve-confirm-actions .ghost {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  padding: var(--space-1-5) var(--space-2-5);
-  color: var(--text-muted);
-  background: none;
-  font: inherit;
-  cursor: pointer;
-}
-
-.wb-approve-confirm-actions .danger {
-  background: var(--danger-dim);
-  border: 1px solid var(--danger-line);
-  color: var(--danger);
-  border-radius: var(--radius-md);
-  padding: var(--space-1-5) var(--space-2-5);
-  font-weight: var(--weight-medium);
-  font: inherit;
-  cursor: pointer;
 }
 
 /* ADR 0084 §4: the right panel's header, Who's here or ‹ Who's here above details. */
@@ -2745,24 +2334,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
 
 .wb-insp-callout {
   margin: var(--space-1-5) var(--inspector-gutter) var(--space-2-5);
-}
-
-/* Callout (components/ui/alert) takes its look from Tailwind; these are the parts its
-   children share. */
-.wb-callout > b {
-  font-weight: var(--weight-strong);
-}
-
-/* Full-width buttons size to their label inside a callout. */
-.wb-callout :is(.wb-btn-solid, .wb-btn-ghost) {
-  width: auto;
-  white-space: nowrap;
-}
-
-.wb-callout-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
 }
 
 /* A callout on a Settings or Inference page keeps to the reading column. */
@@ -3401,30 +2972,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   line-height: 1.45;
 }
 
-.wb-sheet-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 40;
-  /* Over a drag area (the start-up screen, a title bar) Electron would send clicks to moving
-     the window instead of to the sheet. */
-  -webkit-app-region: no-drag;
-  background: color-mix(in srgb, var(--surface-0) 72%, transparent);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 48px var(--space-6);
-  overflow: auto;
-}
-
-.wb-sheet {
-  width: min(480px, 100%);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface-1);
-  padding: var(--space-5) 22px 22px;
-  color: var(--text);
-}
-
 .wb-sheet-wide {
   width: min(640px, 100%);
 }
@@ -3450,22 +2997,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   width: min(960px, 100%);
 }
 
-.wb-sheet-kicker {
-  font-size: var(--size-2xs);
-  font-weight: var(--weight-strong);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  margin-bottom: var(--space-2);
-}
-
-.wb-sheet h2 {
-  margin: 0 0 var(--space-2);
-  font-size: var(--size-heading);
-  font-weight: var(--weight-medium);
-  letter-spacing: -0.02em;
-}
-
 .wb-sheet-lede {
   color: var(--text-muted);
   line-height: 1.5;
@@ -3473,48 +3004,11 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   font-size: var(--size-ui);
 }
 
-.wb-field {
-  display: block;
-  margin-bottom: 14px;
-}
-
-/* Field (components/ui/field) uses .wb-field-label; older fields put a caption span directly
-   inside the label. Only that direct span is a caption: a span deeper in the field, such as a
-   red error in the hint or a name inside the caption, keeps its own style. */
-.wb-field > span,
-.wb-field-label {
-  display: block;
-  font-size: var(--size-2xs);
-  font-weight: var(--weight-strong);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  margin-bottom: var(--space-1-5);
-}
-
-/* Fields side by side, sharing the row. */
-.wb-fields-inline {
-  display: flex;
-  gap: var(--space-3);
-}
-
-.wb-fields-inline > .wb-field {
-  flex: 1;
-  min-width: 0;
-}
-
 /* Content wider than its sheet or panel, like a table, scrolls sideways here instead of
    spilling past the edge. */
 .wb-scroll-x {
   max-width: 100%;
   overflow-x: auto;
-}
-
-.wb-field-hint {
-  margin: var(--space-1-5) 0 0;
-  font-size: var(--size-xs);
-  line-height: 1.45;
-  color: var(--text-muted);
 }
 
 .wb-sheet-help {
@@ -3530,24 +3024,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   margin: 0 0 var(--space-2-5);
 }
 
-.wb-sheet-error {
-  color: var(--overhead);
-  font-size: var(--size-ui);
-  margin: 0 0 var(--space-2-5);
-}
-
-/* macOS order: Cancel or Back sits left of the primary, which ends the row. The top margin
-   keeps the row off the content above; it collapses into that content's own bottom margin. */
-.wb-sheet-actions {
-  margin-top: var(--space-4);
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: center;
-  justify-content: flex-end;
-}
-
-.wb-sheet-actions > :is(.wb-btn-solid, .wb-btn-ghost),
 .wb-popover-actions > :is(.wb-btn-solid, .wb-btn-ghost) {
   width: auto;
   padding-inline: var(--space-3);
@@ -3555,14 +3031,8 @@ html[data-platform='darwin'] .wb-icon-rail::after {
 }
 
 /* Same height as the bordered buttons beside it. */
-.wb-sheet-actions > .wb-btn-solid,
 .wb-popover-actions > .wb-btn-solid {
   border: 1px solid transparent;
-}
-
-/* A secondary action that starts the row, like New folder… in a file picker. */
-.wb-sheet-actions > .is-start {
-  margin-right: auto;
 }
 
 .wb-agent-list {
@@ -3731,19 +3201,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   color: var(--text-muted);
 }
 
-/* Inference Settings — docs/inference-ux-study/01-settings.html */
-.wb-reading {
-  /* Reading scale: everything inside that uses the chrome sizes picks these up. */
-  --size-2xs: var(--size-meta);
-  --size-xs: var(--size-small);
-  --size-ui: var(--size-body);
-  --size-title: var(--size-section);
-  --size-heading: var(--size-page);
-  --leading-ui: var(--leading-body);
-  font-size: var(--size-body);
-  line-height: var(--leading-body);
-}
-
 .wb-inference {
   flex: 1;
   min-height: 0;
@@ -3751,156 +3208,10 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   padding: var(--space-8) var(--space-10) 56px;
 }
 
-/* A Settings panel over the current screen. Above the screen's own sheets; the panel's
-   sheets anchor to .wb-settings-sheet, so they aren't clipped by the scrolling body. */
-.wb-settings-sheet-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  background: color-mix(in srgb, var(--surface-0) 56%, transparent);
-  animation: wb-fade-in var(--dur-panel) var(--ease);
-  -webkit-app-region: no-drag;
-}
-
-.wb-settings-sheet {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  flex-direction: column;
-  width: min(var(--settings-sheet-width), 100%);
-  border-left: 1px solid var(--line);
-  background: var(--surface-1);
-  box-shadow: var(--shadow-overlay);
-  animation: wb-rise-in var(--dur-panel) var(--ease);
-  outline: none;
-}
-
-.wb-settings-sheet-head {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-5) var(--space-6) var(--space-3);
-}
-
-/* The sheet's head already spaces the first section; later sections keep their margin. */
-.wb-settings-sheet-body > .wb-settings-section:first-child > h2:first-child {
-  margin-top: 0;
-}
-
-.wb-settings-sheet-head h1 {
-  margin: 0;
-  font-size: var(--size-section);
-  font-weight: var(--weight-strong);
-}
-
-/* A title with something beside it (titleAside), e.g. a copy button. */
-.wb-settings-sheet-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-/* CopyButton holds its place; a list hides it until the row is hovered or focused. */
-.wb-copy {
-  display: inline-flex;
-  flex-shrink: 0;
-}
-
-.wb-copy[data-outcome='copied'] > .wb-btn {
-  color: var(--ok);
-}
-
-.wb-copy[data-outcome='failed'] > .wb-btn {
-  color: var(--danger);
-}
-
-/* Without a title, the close sits on the right. */
-.wb-settings-sheet-head > :only-child {
-  margin-left: auto;
-}
-
-.wb-settings-sheet-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 0 var(--space-6) var(--space-8);
-}
-
 .wb-inference h1 {
   margin: 0 0 var(--space-1-5);
   font-size: var(--size-heading);
   letter-spacing: -0.03em;
-}
-
-/* Section headings sit --space-6 below the content above; rows in a section are
-   --space-2 apart (SettingsSection in components/settings). */
-.wb-settings-section > h2 {
-  margin: var(--space-6) 0 var(--space-2);
-  font-size: var(--size-title);
-  font-weight: var(--weight-medium);
-}
-
-.wb-settings-section {
-  max-width: var(--reading-column);
-}
-
-.wb-settings-rows {
-  display: grid;
-  gap: var(--space-2);
-}
-
-/* The gap spaces everything in a section's stack; its children's own margins don't. */
-.wb-settings-section .wb-settings-rows > * {
-  margin-block: 0;
-}
-
-/* A sub-heading opens a group inside the section. */
-.wb-settings-section .wb-settings-rows > h3 {
-  margin-top: var(--space-4);
-}
-
-.wb-settings-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  min-height: var(--row-min-height);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface-1);
-}
-
-.wb-settings-label {
-  margin: 0;
-  font-weight: var(--weight-medium);
-}
-
-.wb-settings-hint {
-  margin: var(--space-0-5) 0 0;
-  font-size: var(--size-xs);
-  color: var(--text-muted);
-}
-
-/* A row's copy takes the space; its button never gets pushed out. */
-.wb-settings-row > :first-child {
-  flex: 1;
-  min-width: 0;
-}
-
-.wb-settings-row > button {
-  flex-shrink: 0;
-}
-
-/* Buttons in a row size to their label; outside rows they fill their column. */
-.wb-settings-row :is(.wb-btn-solid, .wb-btn-ghost) {
-  width: auto;
-  white-space: nowrap;
 }
 
 /* A stacked row puts its controls on their own line under the label (SettingsRow stacked). */
@@ -3941,29 +3252,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--surface-0);
-}
-
-.wb-settings-row.is-stacked {
-  flex-wrap: wrap;
-}
-
-.wb-settings-row.is-stacked > .wb-settings-copy {
-  flex-basis: 100%;
-}
-
-.wb-settings-field {
-  display: flex;
-  flex: 1 1 100%;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.wb-settings-hint.is-warn {
-  color: var(--warn);
-}
-
-.wb-settings-hint.mono {
-  overflow-wrap: anywhere;
 }
 
 .wb-computer-access-list {
@@ -4322,50 +3610,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   margin: 0;
 }
 
-/* PasswordField (components/ui/password-field): the show/hide button sits inside the input. */
-.wb-password-field {
-  position: relative;
-}
-
-.wb-password-field > button {
-  position: absolute;
-  right: 4px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: grid;
-  padding: 5px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text-faint);
-  cursor: pointer;
-}
-
-.wb-password-field > button:hover {
-  color: var(--text);
-}
-
-/* InlineConfirm (components/ui/inline-confirm): a remove confirm under its row or card. */
-.wb-inline-confirm {
-  padding: var(--space-3) var(--space-4);
-  background: var(--danger-dim);
-  border-top: 1px solid var(--danger-line);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.wb-inline-confirm p {
-  margin: 0;
-}
-
-.wb-inline-confirm-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  justify-content: flex-end;
-}
-
 .wb-vault-sheet-actions {
   justify-content: flex-end;
 }
@@ -4563,7 +3807,7 @@ html[data-platform='darwin'] .wb-icon-rail::after {
 
 /* The bubble and the face are drawn in the brand colour with no square behind them. */
 .wb-kind-mark.is-hermes {
-  color: var(--wb-hermes);
+  color: var(--brand);
 }
 
 .wb-kind-mark.is-hermes svg {
@@ -5798,21 +5042,16 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   margin-left: 0;
 }
 
-/* The select box is a Checkbox (components/ui); these rules only place it and reveal it. */
-.wb-all-check,
+/* The select box is a Checkbox (@boundaryapp/ui); these rules only place it and reveal it. */
 .wb-all-check-gap {
   flex-shrink: 0;
   margin: 0 var(--space-1) 0 var(--space-3);
-}
-
-.wb-all-check-gap {
   width: var(--choice-size);
   height: var(--choice-size);
 }
 
 .wb-all-check {
   opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease);
 }
 
 .wb-all-line:hover .wb-all-check,
@@ -6318,10 +5557,6 @@ html[data-platform='darwin'] .wb-icon-rail::after {
   font-size: var(--size-xs);
   line-height: 1.45;
   max-width: 62ch;
-}
-
-.wb-approve .why.is-warn {
-  color: var(--overhead);
 }
 
 /* Working now: kanban tasks running or waiting on you, top of the chat rail
@@ -6986,10 +6221,6 @@ button.wb-task-card:hover {
   padding: 14px var(--space-4);
 }
 
-.wb-approve-actions .more.is-plain {
-  margin-left: 0;
-}
-
 .wb-task-error {
   margin: var(--space-2) 0 0;
   color: var(--danger);
@@ -7573,9 +6804,6 @@ button.wb-task-card:hover {
 /* Reading pages bump Tailwind's text-xs to the reading scale. It overrides a utility class, so
    it sits in the utilities layer, where its extra class outranks `.text-xs`. */
 @layer utilities {
-  .wb-reading .text-xs {
-    font-size: var(--size-small);
-  }
 
   /* Rules that change a Button's own box, colour, opacity or transition sit here, since
      Button's look is in this layer (button.css) and outranks anything in components. */

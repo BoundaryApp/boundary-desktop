@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { CircleNotifyGlobal } from '@boundary/circles/shared';
-import { SettingsRow, SettingsSection } from '../../components/settings/SettingsSection';
-import { Switch } from '../../components/ui/switch';
+import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
+import { Switch } from '@boundaryapp/ui/switch';
 import { NOTIFICATIONS_KEPT } from '../thisHost';
 
 const api = () => window.electronAPI.circles;

@@ -7,7 +7,7 @@ import type {
   ProjectCreateStepId,
   ProjectCreateStepStatus,
 } from '../../../shared/types/projectCreate';
-import type { StepLook } from '../../components/ui/step-list';
+import type { StepLook } from '@boundaryapp/ui/step-list';
 
 /**
  * The steps shown the moment Create is clicked, before main's first event. Main's list

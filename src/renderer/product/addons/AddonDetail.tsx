@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button } from '../../components/ui/button';
-import { Callout } from '../../components/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
 import type { AddonId, AddonListing, TwentyAccess, TwentyWorkspace } from '../../../shared/types/addons';
 import { addonPill, engineDown, inProgress, LEFTOVER_TITLE } from './addonCopy';
 import { ActualDetail } from './ActualDetail';

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Streamdown } from 'streamdown';
-import { Segmented } from '../components/ui/segmented';
-import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
+import { Segmented } from '@boundaryapp/ui/segmented';
+import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
 import { useReplyText } from '../replyText';
 import {
   DEFAULT_REPLY_TEXT,
@@ -10,7 +10,7 @@ import {
   type ReplyTextFace,
   type ReplyTextPreference,
 } from '../../shared/replyText';
-import { Button } from '../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 
 type SliderKey = keyof typeof REPLY_TEXT_RANGES;
 

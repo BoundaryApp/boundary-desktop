@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
-import { abbreviateHome } from '../../shared/utils/format';
+import { abbreviateHome, pathBasename } from '../../shared/utils/format';
 import type { CodingGrantRow } from '../../shared/types/codingFolders';
 import type { HermesProjectRecord } from '../../shared/types/hermesProjectTypes';
-import { Sheet } from '../components/ui/sheet';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { ProjectGlyph } from './chat/ProjectGlyph';
 import { DeleteFolderSheet } from './chat/DeleteFolderSheet';
 import {
@@ -13,16 +13,16 @@ import {
   useCodingFolders,
 } from './chat/codingFoldersStore';
 import { folderKey } from './chat/codingFolderView';
-import { InfoTip } from '../components/ui/info-tip';
+import { InfoTip } from '@boundaryapp/ui/info-tip';
 import { APP_NAME } from '../../shared/buildIdentity';
-import { Callout } from '../components/ui/alert';
+import { Callout } from '@boundaryapp/ui/alert';
 import { TrashNotice } from './TrashNotice';
-import { Button } from '../components/ui/button';
-import { ChoiceGroup } from '../components/ui/choice-group';
-import { ChoiceRow } from '../components/ui/choice-row';
-import { Radio } from '../components/ui/radio';
+import { Button } from '@boundaryapp/ui/button';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Radio } from '@boundaryapp/ui/radio';
 import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
-import { SettingsSection } from '../components/settings/SettingsSection';
+import { SettingsSection } from '@boundaryapp/ui/settings-section';
 import { useBuiltinAgentName } from './useBuiltinAgentName';
 import { THIS_HOST, TRASH } from './thisHost';
 
@@ -76,7 +76,7 @@ const RemoveSheet: React.FC<RemoveSheetProps> = ({
     setChoice(grant?.projectId ? 'reference' : 'none');
   }, [grant]);
   if (!grant) return null;
-  const name = grant.resource.split('/').filter(Boolean).pop() ?? grant.resource;
+  const name = pathBasename(grant.resource);
   const project = projectName ?? 'its project';
 
   const option = (value: RemoveChoice, title: string, sub: string, disabled = false) => (

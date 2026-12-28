@@ -41,7 +41,7 @@ vi.mock('../InferenceChip', () => ({ InferenceChip: (): null => null }));
 vi.mock('../ProjectPicker', () => ({ ProjectPicker: (): null => null }));
 
 import { WorkbenchThread } from '../WorkbenchThread';
-import { openMenu } from '../../../__tests__/openMenu';
+import { openMenu } from '@boundaryapp/ui/testing';
 import { setValue } from '../../../__tests__/formInput';
 
 const project = {

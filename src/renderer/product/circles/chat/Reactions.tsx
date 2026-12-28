@@ -6,11 +6,11 @@ import {
   type CircleReaction,
 } from '@boundary/circles/shared';
 import { Icon } from '../../chat/MessageActions';
-import { Chip } from '../../../components/ui/chip';
-import { ChipGroup } from '../../../components/ui/chip-group';
-import { Button } from '../../../components/ui/button';
+import { Chip } from '@boundaryapp/ui/chip';
+import { ChipGroup } from '@boundaryapp/ui/chip-group';
+import { Button } from '@boundaryapp/ui/button';
 import { joinNames } from '../../../../shared/utils/format';
-import { Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuNote, MenuTrigger } from '../../../components/ui/menu';
+import { Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuNote, MenuTrigger } from '@boundaryapp/ui/menu';
 
 /**
  * The pill's people, the user first as main orders them. A reactor who is still a member shows

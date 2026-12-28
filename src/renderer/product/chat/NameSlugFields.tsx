@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Input } from '../../components/ui/input';
+import { Input } from '@boundaryapp/ui/input';
 
 /** A name and the slug made from it, as the channel and agent sheets edit them. */
 export interface NameSlug {

@@ -2,12 +2,13 @@
  * The compact Circle thread from fixture data, for check.mjs. `?theme=light` picks the light
  * palette; the default is dark, as tokens.css has it.
  */
+// First, as the app loads its stylesheet before any component's.
+import '../lib/harness.css';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import type { CircleMessage, CircleSnapshot } from '@boundary/circles/shared';
 import type { CircleChatView } from '../../src/renderer/product/circles/useCircleChat';
 import { CircleThread } from '../../src/renderer/product/circles/chat/CircleThread';
-import '../lib/harness.css';
 import 'streamdown/styles.css';
 import '../../src/renderer/product/chat/workbench.css';
 import '../../src/renderer/product/circles/circles.css';
@@ -110,7 +111,7 @@ const channels = [
 ];
 
 createRoot(document.getElementById('root')!).render(
-  <div className="workbench" style={{ display: 'flex', height: '100vh', width: '100vw', background: 'var(--surface-0, var(--bg))' }}>
+  <div className="workbench wb-page" style={{ display: 'flex', height: '100vh', width: '100vw', background: 'var(--surface-0, var(--bg))' }}>
     <CircleThread
       compact
       circle={circle}

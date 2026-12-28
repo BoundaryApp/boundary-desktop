@@ -3,8 +3,8 @@ import type { SshStackHostLocation } from '../../../shared/types/stackHostLocati
 import { defaultSelectionDeps } from './activeStack';
 import type { SshConnection } from './sshConnection';
 import {
+  classifyConnectFailure,
   connectTarget,
-  isAuthFailure,
   sshTargetFor,
   type SshStackSelectionDeps,
   type SshStackSelectionFailure,
@@ -42,10 +42,6 @@ export async function connectConfirmed(
       selection
     );
   } catch (error) {
-    const message = errorText(error);
-    if (offered !== null && offered !== location.hostKeyFingerprint) {
-      throw new StackConnectError(location.hostKeyFingerprint ? 'host_key_changed' : 'host_key_unconfirmed', message);
-    }
-    throw new StackConnectError(isAuthFailure(error) ? 'auth_failed' : 'connect_failed', message);
+    throw new StackConnectError(classifyConnectFailure(error, offered, location).reason, errorText(error));
   }
 }

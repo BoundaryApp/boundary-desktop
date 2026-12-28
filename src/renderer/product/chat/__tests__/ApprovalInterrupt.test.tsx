@@ -2,7 +2,7 @@ import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { HermesChatApprovalEvent } from '../../../../shared/types/hermesChat';
-import { flushMenu, openMenu } from '../../../__tests__/openMenu';
+import { flushMenu, openMenu } from '@boundaryapp/ui/testing';
 import { ApprovalInterrupt } from '../ApprovalInterrupt';
 
 function event(

@@ -1,8 +1,8 @@
 import React, { Children, useId, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
-import { Button } from '../../components/ui/button';
-import { Menu, MenuContent, MenuItem, MenuNote, MenuSeparator, MenuTrigger } from '../../components/ui/menu';
-import { cn } from '../../lib/utils';
+import { Button } from '@boundaryapp/ui/button';
+import { Menu, MenuContent, MenuItem, MenuNote, MenuSeparator, MenuTrigger } from '@boundaryapp/ui/menu';
+import { cn } from '@boundaryapp/ui/cn';
 
 export type TileTone = 'faint' | 'ok' | 'warn' | 'danger' | 'brand';
 

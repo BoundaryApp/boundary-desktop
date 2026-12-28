@@ -31,8 +31,9 @@ import { codingFolderDeps } from './codingFolderDeps';
 import { codingGrantRefuseMessage, folderFacts, refuseCodingGrantReason } from './codingGrantRules';
 import { findCodingGrant, removeCodingGrantRecord } from './codingGrantStore';
 import { APP_NAME } from '../../../../shared/buildIdentity';
-import { errorText } from '../../../../shared/utils/errorText';
+import { errorIdentity, errorText } from '../../../../shared/utils/errorText';
 import { TRASH } from '../../../thisHost';
+import { persistDebugLog } from '../../../persistDebugLog';
 
 /**
  * Removing and deleting coding folders (ADR 0028 §10, §11). Removing never touches files.
@@ -348,7 +349,7 @@ export async function showTrash(platform: NodeJS.Platform = process.platform): P
   if (platform === 'win32') {
     const program = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe');
     const explorer = spawn(program, ['shell:RecycleBinFolder'], { detached: true, stdio: 'ignore' });
-    explorer.on('error', (error) => console.warn(`[coding] Couldn’t open the Recycle Bin: ${errorText(error)}`));
+    explorer.on('error', (error) => persistDebugLog('coding', 'opening the Recycle Bin failed', errorIdentity(error)));
     explorer.unref();
     return;
   }

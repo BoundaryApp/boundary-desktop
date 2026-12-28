@@ -18,6 +18,8 @@ export { NotificationsSettingsSection } from './NotificationsSettingsSection';
 export { PersonModels, ProviderClaims, personEntries } from './PersonPanel';
 export { PlacedCallBar } from './calls/PlacedCallBar';
 export { RingCards } from './calls/RingCards';
+// Test runs read the call bar's status through these.
+export { MISSED_TEXT, callingText } from './calls/callBarText';
 export { getCallService, type Call } from './calls/callService';
 export { useCircleCall } from './calls/useCircleCall';
 export {

@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { localRunScript } from '../../stackHost/localScript';
-import { ADDON_SCRIPT_TIMED_OUT, outcomeText, runAddonScript, runAddonScriptPlain, runScriptJson } from '../addonScript';
+import { localRunScript, SCRIPT_TIMED_OUT } from '../../stackHost/localScript';
+import { outcomeText, runAddonScript, runAddonScriptPlain, runScriptJson } from '../addonScript';
 
 // A stand-in `scripts/budget.sh` and `scripts/addon.sh` in a temp folder, printing the lines the
 // stack's scripts print (CR 0026 round 4; budget.sh `emit_error`, addon.sh `ev_done`/`ev_error`).
@@ -171,7 +171,7 @@ describe('runAddonScript', () => {
       const pending = run('slow', { timeoutMs: 60_000 });
       vi.advanceTimersByTime(60_000);
       const outcome = await pending;
-      expect(outcome).toMatchObject({ kind: 'exited', code: ADDON_SCRIPT_TIMED_OUT });
+      expect(outcome).toMatchObject({ kind: 'exited', code: SCRIPT_TIMED_OUT });
       expect(outcomeText(outcome)).toBe('the script ran past its time limit');
     } finally {
       vi.useRealTimers();

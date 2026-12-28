@@ -1,0 +1,21 @@
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+/* Callout (packages/ui/src/alert) takes its look from Tailwind; these are the parts its
+   children share. */
+.wb-callout > b {
+  font-weight: var(--weight-strong);
+}
+
+/* Full-width buttons size to their label inside a callout. */
+.wb-callout :is(.wb-btn-solid, .wb-btn-ghost) {
+  width: auto;
+  white-space: nowrap;
+}
+
+.wb-callout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1-5);
+}
+}

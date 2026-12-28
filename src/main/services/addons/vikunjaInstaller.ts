@@ -1,6 +1,6 @@
 import type { AddonStepId } from '../../../shared/types/addons';
 import { VIKUNJA_ENTRY } from './addonCatalog';
-import type { AddonScriptOutcome, PlainOutcome } from './addonScript';
+import { ADDON_SCRIPT_TIMEOUT_MS, type AddonScriptOutcome, type PlainOutcome } from './addonScript';
 import { readVikunjaEnabled, readVikunjaInstances, vikunjaInstancesSupported, type VikunjaService } from './vikunjaAddon';
 import { SCRIPT_STEP_OF, createEnableRemoveInstaller, type EnableRemoveInstaller, type ScriptAddonDeps } from './scriptAddonInstaller';
 import { stackFilesAt } from '../stackHost/activeStack';
@@ -18,8 +18,6 @@ import { stackFilesAt } from '../stackHost/activeStack';
 
 /** The hooks `enable vikunja` runs, on top of the shared steps. */
 const VIKUNJA_STEP_OF: Record<string, AddonStepId> = { ...SCRIPT_STEP_OF, prepare: 'start', init: 'setup', stop: 'start' };
-
-const CONFIGURE_TIMEOUT_MS = 60_000;
 
 export interface VikunjaInstallerDeps extends ScriptAddonDeps<VikunjaService> {
   /** After `enable` worked: give agents' profiles what the new `todos` entry needs. Never throws. */
@@ -39,7 +37,7 @@ export function createVikunjaInstaller(deps: VikunjaInstallerDeps): VikunjaInsta
 
   /** `configure vikunja` with this Mac's server switch; an error outcome when it fails. */
   const setLocal = async (local: boolean): Promise<AddonScriptOutcome | null> => {
-    const outcome = await deps.plain(['configure', 'vikunja'], { input: { local }, secretKeys: [], timeoutMs: CONFIGURE_TIMEOUT_MS });
+    const outcome = await deps.plain(['configure', 'vikunja'], { input: { local }, secretKeys: [], timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.configureInstance });
     deps.log('configure local', { local, code: outcome.code });
     if (outcome.code === 0) return null;
     const last = outcome.stderrTail.at(-1);

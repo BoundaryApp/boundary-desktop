@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { attributes, ownAttributes, renderer, root, sources, ui } from './jsxScan';
+import { attributes, ownAttributes, renderer, root, sources } from './jsxScan';
 
-// A tab, tablist or tabpanel written by hand instead of Tabs from components/ui (ADR 0018 §5).
+// A tab, tablist or tabpanel written by hand instead of Tabs from @boundaryapp/ui (ADR 0018 §5).
 
 const TAB_ROLE = /(?:^|\s)role=(?:"tab(?:list|panel)?"|'tab(?:list|panel)?'|\{\s*["']tab(?:list|panel)?["']\s*\})/;
 
@@ -17,7 +17,7 @@ function countRaw(source: string): number {
 }
 
 const counts = new Map(
-  sources(renderer, ui)
+  sources(renderer)
     .map((path) => [relative(root, path), countRaw(readFileSync(path, 'utf8'))] as const)
     .filter(([, count]) => count > 0),
 );
@@ -32,7 +32,7 @@ describe('raw tabs', () => {
   });
 
   it('no file has hand-built tab parts', () => {
-    const found = [...counts].map(([file, count]) => `${file}: ${count} hand-built tab parts. Use Tabs from components/ui.`);
+    const found = [...counts].map(([file, count]) => `${file}: ${count} hand-built tab parts. Use Tabs from @boundaryapp/ui.`);
     expect(found).toEqual([]);
   });
 });

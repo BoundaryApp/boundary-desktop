@@ -2,6 +2,8 @@
  * The Circles rail from fixture data, for check.mjs. `?theme=light` picks the light palette.
  * The check drives it through `window.__rail`, so no control changes the layout being measured.
  */
+// First, as the app loads its stylesheet before any component's.
+import '../lib/harness.css';
 import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -11,7 +13,6 @@ import { CirclesDock } from '../../src/renderer/product/circles/CirclesDock';
 import { CirclesRail } from '../../src/renderer/product/circles/CirclesRail';
 import { AREA_MIN_PX, DOCK_MIN_PX, ROW_PX, saveDockHeight } from '../../src/renderer/product/circles/dockHeight';
 import { useScrollToTopOn } from '../../src/renderer/product/circles/useScrollToTopOn';
-import '../../src/index.css';
 import '../../src/renderer/product/chat/workbench.css';
 import '../../src/renderer/product/circles/circles.css';
 import '../../src/renderer/product/circles/chat/circleChat.css';
@@ -143,7 +144,7 @@ const App: React.FC = () => {
   });
 
   return (
-    <div className="workbench" style={{ display: 'flex', height: height ?? '100vh', width: '100vw', background: 'var(--surface-0, var(--bg))' }}>
+    <div className="workbench wb-page" style={{ display: 'flex', height: height ?? '100vh', width: '100vw', background: 'var(--surface-0, var(--bg))' }}>
       <CirclesRail
         key={railKey}
         area={

@@ -4,7 +4,6 @@ import {
   applyPrivacyLock,
   chainContextLength,
   describeInferenceChain,
-  pickInferenceChain,
   type InferenceChainFacts,
 } from '../resolveChain';
 import type { PoolStatus } from '../../confidential/confidentialService';
@@ -29,23 +28,6 @@ const chain: InferenceChain = [
   { slot: 'local', modelId: 'qwen3:14b' },
   { slot: 'openrouter', modelId: 'anthropic/claude-sonnet-5-5' },
 ];
-
-describe('pickInferenceChain', () => {
-  it('takes the first level that has a chain, without merging', () => {
-    const project: InferenceChain = [{ slot: 'local' }];
-    const app: InferenceChain = [{ slot: 'openrouter' }];
-    expect(pickInferenceChain({ chat: chain, project, app })).toEqual({
-      chain,
-      provenance: 'chat-override',
-    });
-    expect(pickInferenceChain({ chat: [], project, app })).toEqual({
-      chain: project,
-      provenance: 'project-default',
-    });
-    expect(pickInferenceChain({ chat: null, app })?.provenance).toBe('app-default');
-    expect(pickInferenceChain({})).toBeNull();
-  });
-});
 
 describe('describeInferenceChain', () => {
   it('marks privacy and context for each entry', () => {

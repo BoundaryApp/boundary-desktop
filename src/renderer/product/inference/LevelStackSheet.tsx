@@ -1,18 +1,18 @@
 import React, { useState } from 'react';
 import type { TrustLevel } from '../../../shared/types/confidential';
 import type { InferenceChainEntry } from '../../../shared/types/inferenceChain';
-import { Sheet } from '../../components/ui/sheet';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { useInferenceStatus } from '../../onboarding/inferenceStatus';
 import { useCirclesState } from '../circles';
 import { entryKey, type ChainContext } from './entries';
 import { openInference } from './inferenceNavigation';
 import { describeStackHere, levelRefuses, removeEntry, replaceEntry } from './stack';
-import { alsoAvailable, modelOptions, switchRefusal, type ModelFilter } from './models';
+import { alsoAvailable, findModel, modelOptions, switchRefusal, type ModelFilter } from './models';
 import { ModelPanel, ModelsTab } from './ModelsTab';
 import { buildRungs, EntryDetails, StackList } from './StackList';
 import { EVERY_SLOT, useListedModels } from './useListedModels';
 import { poolContext, usePoolPrivacy, usePoolRankings, useConfidentialState } from './useConfidentialState';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { errorText } from '../../../shared/utils/errorText';
 
 export interface LevelStackSheetProps {
@@ -116,7 +116,7 @@ export const LevelStackSheet: React.FC<LevelStackSheetProps> = ({
   // level's pool floor (inference stack spec decisions 7, 8 and 14).
   const models = modelOptions(list, ctx);
   const chosenIndex = chosen ? list.indexOf(chosen.entry) : -1;
-  const chosenModel = models.find((model) => model.id === selectedModel) ?? null;
+  const chosenModel = findModel(models, selectedModel);
   const stopAdding = () => {
     setAdding(false);
     setSelectedModel(null);
@@ -148,12 +148,12 @@ export const LevelStackSheet: React.FC<LevelStackSheetProps> = ({
             query={modelQuery}
             onFilter={setModelFilter}
             onQuery={setModelQuery}
-            selected={selectedModel}
+            selected={chosenModel?.id ?? null}
             onSelect={setSelectedModel}
           />
           {chosenModel ? (
             <ModelPanel
-              key={chosenModel.id}
+              key={selectedModel}
               model={chosenModel}
               locked={busy}
               onAdd={(entry) => {

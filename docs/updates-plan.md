@@ -2,51 +2,55 @@
 
 | | |
 | --- | --- |
-| Status | Prompt-first app updates decided 30 Oct 2026; later phases proposed |
-| Stack requests | [0013 Stack releases Boundary can install unattended](change-requests/0017-stack-releases.md) |
+| Status | App updates released with 0.0.1 on 4 Dec 2026; add-on updates (phase 9) are next; phases 5 to 8 proposed |
+| Stack requests | [0017 Stack releases Boundary can install unattended](change-requests/0017-stack-releases.md), [0020 R7 An add-on's pin can move without a stack release](change-requests/0020-ui-installable-addons.md), [0061 Back up and restore one add-on's data](change-requests/0061-addon-backup-only.md) |
 | User experience | [updates UX study](updates-ux-study/README.md) |
-| Started | 26 Oct 2026 |
+| Started | 26 Oct 2026; revised 28 Dec 2026 |
 
 ## Progress
 
 | Phase | Status | Depends on |
 | --- | --- | --- |
-| 1 Release workflow publishes update feeds | Running on the beta channel | — |
-| 2 Boundary asks, downloads and restarts | Built; signed local rehearsal passed, except the update from a build before the electron-updater switch, which rc.13 to rc.14 covers | 1 |
-| 3 Release candidates prove the update path | In progress | 2 |
-| 4 0.0.1 is released | Not started | 3 |
-| 5 The stack version comes from a signed channel file | Not started | 4 |
+| 1 Release workflow publishes update feeds | Done; beta and stable channels | — |
+| 2 Boundary asks, downloads and restarts | Done | 1 |
+| 3 Release candidates prove the update path | Done | 2 |
+| 4 0.0.1 is released | Done, 4 Dec 2026; the update from 0.0.1 to a 0.0.2 release candidate over the beta feed still needs its check | 3 |
+| 5 The stack version comes from the signed channel file | Not started | 4, 9 |
 | 6 Going back to the previous stack | Not started | 5 |
 | 7 Container engine follows the app | Not started | 2 |
 | 8 Signed images and prebuilt stack images | Not started | 5, 0017 R4–R6 |
+| 9 Add-ons update on their own | Not started; next | 4; 0061 R1–R2 for versions that migrate data |
 
-## First release: ask, download, restart
+Phase 9 comes before phase 5. It publishes the first channel file, which lists only add-ons, and phase 5 adds app and stack releases to the same file. The phases keep their numbers because other documents refer to them.
 
-The first Boundary with an updater never downloads anything without the user's say-so:
+## How app updates work
+
+Boundary never downloads an app update without the user's say-so:
 
 1. At launch and every 24 hours, Boundary fetches the feed for its channel. The fetch sends no ID.
 2. If the feed names a newer version that the user hasn't skipped, a button appears above Settings on the icon rail and a card opens from it once, with **Download** and **Later** ([ADR 0037](adr/0037-update-rail-button.md)). The button stays until the update installs or the version is skipped.
 3. **Download** fetches the zip and shows the percent received, with no cancel. Squirrel then checks the update, which the card shows as **Checking**.
 4. When the download finishes, the card says the update installs on quit and offers **Restart to update**. Boundary runs the running-work check (decision 6), stops the stack, and installs.
 
-The stack needs no updater of its own in this release. Its ref is compiled into each build, so the first launch of a new app runs the existing provisioning path. That means stack changes reach users only with an app release, and that launch is slow. It also moves one-way data with no automatic rollback, so `db` joins the backup now rather than in phase 6.
+The stack has no updater of its own yet. Its ref is compiled into each build, so stack changes reach users only with an app release, and the first launch of that release is slow. The launch also migrates data one way, with a backup but no automatic rollback until phase 6.
 
-The first release includes decisions 4, 6 and 11, the `db` backup from decision 7, and the `dataVersion` write from decision 7. A version that was never recorded can't be checked later. It leaves out the channel file, rollouts, background stack staging, going back and most of change request 0017. Bundled Podman stays on its current major and minor version until phase 7.
-
-Until phase 5 the feed is unsigned. Squirrel still installs only a bundle that satisfies the running app's designated requirement, so a tampered feed can offer only something Boundary's Developer ID signed, and Boundary's version check blocks older ones. A compromised release workflow could ship a newer signed build, which is the case the channel file's separate key closes.
+Until phase 5 the app's feed is unsigned. Squirrel still installs only a bundle that satisfies the running app's designated requirement, so a tampered feed can offer only something Boundary's Developer ID signed, and Boundary's version check blocks older ones. A compromised release workflow could ship a newer signed build, which is the case the channel file's separate key closes.
 
 ## What gets updated
 
-Four things change on a user's Mac, on three schedules.
+Five things change on a user's computer.
 
-| Part | Released by | How it reaches the Mac today | How it changes today |
+| Part | Released by | How it arrives | How it changes today |
 | --- | --- | --- | --- |
-| Boundary (the signed `.app`) | Boundary | DMG from GitHub Releases | The user downloads a new DMG |
+| Boundary (the signed `.app`) | Boundary | DMG from GitHub Releases | Electron-updater, from the feed for the user's channel (decision 4) |
 | The stack's tree (compose files, patches, `setup.sh`) | sovereign-agent-stack tags | Source zip of a pinned commit, unpacked into `userData/assistant-stack/project` | A new Boundary build changes `SOVEREIGN_AGENT_STACK_REF` |
-| The stack's images | Upstream projects (Hermes, Hermes WebUI, n8n, Neo4j, Postgres) by tag; the rest built locally by `up --build` | Pulled or built on first start | `syncStackImagePins` copies tags from the new tree's `.env.example` |
+| The stack's own images | Upstream projects (Hermes, Hermes WebUI, Neo4j, Postgres) by tag; the rest built locally by `compose build` | Pulled or built on first start | `syncStackImagePins` copies tags from the new tree's `.env.example` |
+| Add-ons (Twenty, Actual Budget, n8n, LightRAG, Vikunja and others) | Upstream projects by tag, or built locally from the stack's tree | Pulled or built when the user installs the add-on | Only with the stack |
 | The container engine | Podman and Compose releases, pinned in `scripts/fetch-container-runtime.sh` | Bundled in the app; the Podman machine's OS image is downloaded by `podman machine init` | Binaries change with the app; the machine's OS never changes |
 
-Boundary already has a careful stack upgrade path; it only runs when a new Boundary build moves the pin. `ensureSovereignProjectProvisioned` (`src/main/services/assistant/provisionSovereignStack.ts`) downloads the archive into a staging directory, checks its SHA-256, stops the containers, copies four data directories to `assistant-stack/backups/` with APFS clones, swaps the tree under a journal (`projectTreeSwap.ts`) that survives a crash, keeps the old tree as `project.previous`, and re-runs `setup.sh`. Nothing checks for a new stack release at runtime, and Boundary cannot update itself: there is no `autoUpdater`, no Forge publisher and no update feed. The release workflow uploads a ZIP described as the "auto-update companion", but nothing reads it.
+Boundary already has a careful stack upgrade path; it only runs when a new Boundary build moves the pin. `ensureSovereignProjectProvisioned` (`src/main/services/assistant/provisionSovereignStack.ts`) downloads the archive into a staging directory, checks its SHA-256, stops the containers, copies the data directories in `UPGRADE_BACKUP_DATA_DIRS` (Hermes, n8n, LightRAG, Neo4j, `db` and OpenCode) to `assistant-stack/backups/` with APFS clones, swaps the tree under a journal (`projectTreeSwap.ts`) that survives a crash, keeps the old tree as `project.previous`, and re-runs `setup.sh`. It then moves the image pins and runs the stack's own upgrade steps for every release crossed (`scripts/upgrade.sh`, `stackUpgradeHooks.ts`), which can leave something for the user to do. Nothing checks for a new stack release at runtime.
+
+On a [remote stack](adr/0062-the-stack-runs-on-a-stack-host.md) the stack's installer does the install and upgrade, at the version Boundary pins. Decisions 5, 7 and 8 describe a stack on this computer; how they apply to a remote one is an open question.
 
 ## What is different about Boundary
 
@@ -54,11 +58,11 @@ Boundary already has a careful stack upgrade path; it only runs when a new Bound
 
 **The stack's lifetime is the app's lifetime.** Quit runs `compose stop`, and launch runs `compose up`, which restarts the same containers unless their config changed. A stack update therefore costs no extra downtime if it is applied during a launch, and an app update and a stack update can share one restart. Updating the stack while Boundary keeps running would be a new kind of interruption that Boundary does not have today.
 
-**The stack holds state that only migrates forward.** Hermes, n8n and the Postgres services migrate their own data on start. Rolling back means restoring the data copy taken before the update, not running old code on migrated data. The current backup leaves out `data/db`, the shared Postgres cluster, and it keeps only the copy from the most recent update.
+**The stack holds state that only migrates forward.** Hermes, n8n and the Postgres services migrate their own data on start. Rolling back means restoring the data copy taken before the update, not running old code on migrated data. The current backup keeps only the copy from the most recent update.
 
 **An update can interrupt work the user didn't start.** Agent turns, kanban tasks, coding jobs and n8n workflows run in the stack. A restart prompted by an update must check for running work first. Boundary can see active Hermes sessions and kanban tasks. It cannot see n8n executions.
 
-**Updates are large and slow, mostly because of images.** The stack tree is a few megabytes. The images are gigabytes, and `up --build` builds several of them (llm-proxy, the OpenCode images, caldav-mcp, the Hermes worker) on the user's Mac. Downloading and building can happen while the old stack is still running, because pulling and building do not touch running containers. Only the swap needs the stack stopped.
+**Updates are large and slow, mostly because of images.** The stack tree is a few megabytes. The images are gigabytes, and `compose build` builds several of them (llm-proxy, the OpenCode images, caldav-mcp, the Hermes worker) on the user's Mac. Downloading and building can happen while the old stack is still running, because pulling and building do not touch running containers. Only the swap needs the stack stopped.
 
 **Sovereignty constrains how checks work.** The product promise is that the user's machine and data stay theirs. An update check should reveal no more than a static file fetch does (IP address and user agent to GitHub). The check sends no install ID, and nothing reports back after an update. The user can turn checks off, stay on a version, and see what changes before applying it. Boundary keeps working with no network and with an unreachable update feed.
 
@@ -70,11 +74,13 @@ Boundary already has a careful stack upgrade path; it only runs when a new Bound
 
 ## Decisions
 
-Decisions 1 to 3, 5, 8 and 10, and the rollback half of 7, arrive after 0.0.1.
+Decisions 4, 6 and 11, the `db` backup in decision 7 and the `dataVersion` record shipped with 0.0.1. Decision 12 and the parts of decision 1 it needs come next, in phase 9. The rest arrive with phases 5 to 8.
 
 ### 1. One signed channel file describes every release
 
-Boundary publishes one JSON file per channel (`stable`, `beta`), modelled on Home Assistant's `home-assistant/version` files. It names the current app version, every stack release Boundary has tested, and which app versions each stack release works with. Boundary reads only this file to decide what to offer.
+Boundary publishes one JSON file per channel (`stable`, `beta`), modelled on Home Assistant's `home-assistant/version` files. It names the current app version, every stack release Boundary has tested, which app versions each stack release works with, and the add-on versions tested against each stack release. Once phase 5 ships, Boundary reads only this file to decide what to offer.
+
+Phase 9 publishes the file with `addons` and no `app` or `stack`. An app that finds a section missing offers nothing from it, and ignores sections it doesn't know, so phase 5 can add the other two without a new file.
 
 ```json
 {
@@ -108,15 +114,32 @@ Boundary publishes one JSON file per channel (`stable`, `beta`), modelled on Hom
       "notes": "https://github.com/kaxline/sovereign-agent-stack/blob/v0.3.5/CHANGELOG.md",
       "backup": ["hermes", "n8n", "rag_storage", "neo4j", "db"]
     }
+  ],
+  "addons": [
+    {
+      "id": "lightrag",
+      "version": "1.5.9",
+      "images": { "LIGHTRAG_IMAGE": "ghcr.io/hkuds/lightrag:v1.5.9@sha256:<hex>" },
+      "stack": ["v0.3.25"],
+      "migrates": false,
+      "summary": ["Plain-language lines shown before the update."],
+      "notes": "https://…"
+    }
   ]
 }
 ```
 
-`stable.json.minisig` sits next to it, an Ed25519 signature in minisign format. Boundary embeds two public keys so the signing key can rotate. Boundary rejects the file if:
+The published file is an envelope: the exact bytes of this JSON in base64, and an Ed25519 signature of them. One file means an app never sees a new body beside an old signature. The confidential provider catalog already uses this format (`catalogEnvelope.ts`), and the channel file shares its code. Boundary embeds two public keys so the signing key can rotate.
+
+The channel file has its own key pairs, separate from the catalog's (decided 28 Dec 2026). The envelope doesn't say what kind of file it holds, and a leaked catalog key must not be able to offer add-on versions. A maintainer holds both private keys: the active one in the macOS login keychain, which asks before every read, and the second in a password manager. Neither is stored in GitHub or used by a workflow.
+
+Boundary rejects the file if:
 
 - the signature does not verify against either embedded key;
 - `serial` is lower than the last serial it accepted, which stops a replay of an older file;
 - `expires` has passed.
+
+A file expires 90 days after it is signed, so a maintainer signs it again before then even when nothing changed.
 
 When the file is rejected or can't be fetched, Boundary offers nothing and keeps running what it has. HTTPS and a GitHub account are not enough on their own. With the signing key held outside the workflow that builds releases, a compromised workflow or account cannot ship to users.
 
@@ -148,9 +171,9 @@ Each app version supports the stack version it was certified with and the one be
 
 [ADR 0041](adr/0041-electron-updater.md) replaced Electron's built-in `autoUpdater` with electron-updater, which still installs through Squirrel.Mac. `update.electronjs.org` is ruled out because it has no channels.
 
-With `autoDownload` off, `checkForUpdates()` only reads the channel file and compares versions by semver. `downloadUpdate()` runs after the user chooses **Download** (or, once phase 5 ships, after the channel file verifies and the rollout includes this install).
+With `autoDownload` off, `checkForUpdates()` only reads the feed file and compares versions by semver. `downloadUpdate()` runs after the user chooses **Download** (or, once phase 5 ships, after the channel file verifies and the rollout includes this install).
 
-**Channel file.** One file per channel and architecture, read without credentials. It is JSON, which electron-updater parses as YAML, named `<channel>-darwin-<arch>-mac.yml`:
+**Feed file.** This is electron-updater's own file, separate from the signed channel file. There is one per channel and architecture, read without credentials. It is JSON, which electron-updater parses as YAML, named `<channel>-darwin-<arch>-mac.yml`:
 
 ```json
 {
@@ -174,19 +197,19 @@ electron-updater discards a download that doesn't match `sha512`.
 
 **Hosting.** Feeds are assets on one fixed prerelease, `update-feed`, in the public repository: `beta-darwin-arm64-mac.yml` and `stable-darwin-arm64-mac.yml`. Zips stay on their tagged releases. `/releases/latest/download` won't work, because GitHub leaves prereleases out of it. A step in the release workflow writes the files. Replacing an asset can leave a short gap where the feed returns 404, which Boundary treats as an unreachable feed.
 
-The feed's base URL is the build setting `BOUNDARY_UPDATE_FEED_URL`. Builds without it have updates off. Only `darwin-arm64` is built today, so other architectures get no updates.
+The feed's base URL is the build setting `BOUNDARY_UPDATE_FEED_URL`. Builds without it have updates off. The only Mac builds are `darwin-arm64`.
 
 A build of Boundary for a private group can set `BOUNDARY_UPDATE_KEY_REQUIRED=1`. **Updates** then asks for a personal key, stored with `safeStorage` and sent as a bearer token on feed requests, so its checks identify the person. Boundary clears the key before the zip request, so such a feed must give each client a URL that needs no credentials. Public builds send no key. `BOUNDARY_APP_ID`, `BOUNDARY_APP_NAME` and `BOUNDARY_INSTANCE` give a build its own identity, so it installs beside Boundary with separate data, logs, Podman machine and Compose project. `BOUNDARY_APP_ICON` sets its icon.
 
-**Builds before the switch.** `0.0.1-rc.13` and earlier read `beta-darwin-arm64.json` and `stable-darwin-arm64.json`, Squirrel's JSON format, so the workflows keep writing those until nobody runs such a build. In that format Squirrel compares the running version with `currentRelease` using `NSNumericSearch`, which puts `0.0.1-rc.9` after `0.0.1`, so an RC would refuse its own final release. The beta JSON feed therefore carries a final release under the label `<version>-rc.999999`, while `updateTo` names the real version. The channel file needs no label, because semver orders an RC before its final release.
+**Builds before the switch.** `0.0.1-rc.13` and earlier read `beta-darwin-arm64.json` and `stable-darwin-arm64.json`, Squirrel's JSON format, so the workflows keep writing those until nobody runs such a build. In that format Squirrel compares the running version with `currentRelease` using `NSNumericSearch`, which puts `0.0.1-rc.9` after `0.0.1`, so an RC would refuse its own final release. The beta JSON feed therefore carries a final release under the label `<version>-rc.999999`, while `updateTo` names the real version. The feed file needs no label, because semver orders an RC before its final release.
 
-**Restart.** Electron's `quitAndInstall()` closes windows before `before-quit` fires, so the quit screen and `runQuitTeardown()` in `src/main/quit.ts` would not run first. **Restart to update** shows the quit screen, runs the teardown, sets the flag that lets `before-quit` pass, and then calls `quitAndInstall()`. That call waits for every window to close, so the window stops holding itself open for the quit screen at that point. If Squirrel hasn't taken over after 30 seconds, Boundary exits, and the update installs then. Choosing **Quit** with a downloaded update keeps the normal path, which ends in `app.exit(0)`. Step 0 checks that the update still installs that way.
+**Restart.** Electron's `quitAndInstall()` closes windows before `before-quit` fires, so the quit screen and `runQuitTeardown()` in `src/main/quit.ts` would not run first. **Restart to update** shows the quit screen, runs the teardown, sets the flag that lets `before-quit` pass, and then calls `quitAndInstall()`. That call waits for every window to close, so the window stops holding itself open for the quit screen at that point. If Squirrel hasn't taken over after 30 seconds, Boundary exits, and the update installs then. Choosing **Quit** with a downloaded update keeps the normal path, which ends in `app.exit(0)`.
 
 Squirrel.Mac cannot update an app that runs from the DMG or from a translocated path. On first run Boundary checks `app.isInApplicationsFolder()` and offers `app.moveToApplicationsFolder()`.
 
 The release workflow also adds a build provenance attestation (`actions/attest-build-provenance`), so anyone can check a download with `gh attestation verify`. The app does not check attestations at runtime. Code signing and the channel file already cover integrity there.
 
-Windows and Linux are out of scope while the bundled engine is macOS-only. When they come: MSIX (Forge v8 replaces the AppX maker with `@electron-forge/maker-msix`) and Azure Artifact Signing on Windows, and the distribution's package manager on Linux.
+The updater also has a Windows path, which reads the JSON feed and installs through Squirrel.Windows (`windowsUpdater.ts`). Updates for public Windows and Linux builds are phase 5 of the [Windows and Linux plan](windows-linux-plan.md).
 
 ### 5. Stack updates download in the background and apply on the next launch
 
@@ -196,7 +219,7 @@ A stack update has two parts. Staging runs while the stack is up. The apply step
 
 1. Download the archive, check its SHA-256 against the channel file, and unpack it into `assistant-stack/staging/<ref>`. `ensureSovereignProjectProvisioned` already does this; it moves out of the launch path.
 2. Pull the new tree's images with `compose pull` against the staged tree, using the running stack's project name and environment. Running containers are not touched.
-3. Build the locally built images from the staged tree, tagged with the new ref so they do not replace the running stack's `:local` tags. This needs the stack to accept an image tag variable (0013 R6). Until then, building stays in the apply step, as today.
+3. Build the locally built images from the staged tree, tagged with the new ref so they do not replace the running stack's `:local` tags. This needs the stack to accept an image tag variable (0017 R6). Until then, building stays in the apply step, as today.
 4. Write `staged.json` with the ref, the image digests pulled, and when staging finished. The Updates page shows the update as ready.
 
 If a staged release disappears from the channel file, or its `rollout` drops to 0, before it is applied, Boundary deletes the staged tree and its `staged.json`. A withdrawn release is never installed.
@@ -206,8 +229,8 @@ If a staged release disappears from the channel file, or its `rollout` drops to 
 1. The start-up screen shows an **Updating your tools** stage (ADR 0029 decision 5 copy style).
 2. Back up every directory in the entry's `backup` list, including `db` (decision 7).
 3. Check the current tree for local changes (decision 8).
-4. Swap the trees with the existing journal, re-run `setup.sh`, run `syncStackImagePins`, and run `compose up`. Because the stack is already down after quit, no stop is needed.
-5. Health gate: Hermes `/health` within the existing 300-second limit. Then the gateway handshake, then `gateway.capabilities` naming the expected stack version (0013 R3).
+4. Swap the trees with the existing journal, re-run `setup.sh`, move the image pins (keeping newer add-on versions, decision 12), run the stack's upgrade steps, and run `compose up`. Because the stack is already down after quit, no stop is needed.
+5. Health gate: Hermes `/health` within the existing 300-second limit. Then the gateway handshake, then `gateway.capabilities` naming the expected stack version (0017 R3).
 6. On a pass, record the new version as installed and start the backup's retention clock. On a failure, roll back automatically (decision 7) and record the version as failed. Boundary does not offer that version again until a newer one comes out or the user retries from the Updates page.
 
 Applying on launch keeps the update inside the downtime the user already has. It also means an app update and a stack update can apply in one restart: Squirrel replaces the bundle on quit, and the new app applies the staged stack as it starts.
@@ -220,7 +243,7 @@ Before **Restart to update**, **Update now** or a `minimumSupported` prompt rest
 
 ### 7. Back up before every stack update, and roll back the pair
 
-The backup in `stackDataBackup.ts` gains `db` in the first release. The containers are stopped and Postgres shut down cleanly, so an APFS clone of the cluster directory is consistent. 0013 R7 asks the stack to confirm this or provide a dump hook. The `backup` list comes from the channel entry, so a release that adds stateful data can extend it without an app update. Boundary keeps the backup and `project.previous` for 14 days after a healthy update, or until the next update, whichever is later. Resources shows how much space they hold.
+The backup in `stackDataBackup.ts` includes `db`. The containers are stopped and Postgres shut down cleanly, so an APFS clone of the cluster directory is consistent. 0017 R7 asks the stack to confirm this or provide a dump hook. The `backup` list comes from the channel entry, so a release that adds stateful data can extend it without an app update. Boundary keeps the backup and `project.previous` for 14 days after a healthy update, or until the next update, whichever is later. Resources shows how much space they hold.
 
 Rolling back restores both halves: the previous tree and the data copy, and with them the previous image pins. Data written after the update is lost. An automatic rollback after a failed health gate loses nothing, because the new stack never became healthy. A manual rollback from the Updates page says what will be lost before it runs, and marks the version skipped, so automatic updates do not reinstall it on the next launch. Images built locally for the previous ref are kept until the backup is pruned, so a rollback needs no rebuild once phase 8's ref-tagged builds exist.
 
@@ -228,7 +251,7 @@ Squirrel.Mac never installs an older app. A user can install an older DMG by han
 
 ### 8. Local changes to the stack tree are kept, not overwritten
 
-Advanced users edit stack files. Right after unpacking a release, Boundary records a SHA-256 for every file in the tree in `.provision.json`. Before a swap, it compares the tree against that list. Changed or added files that are not preserved paths or files Boundary writes itself are copied to `assistant-stack/backups/local-changes-<ref>`. The update summary lists them. This needs nothing from the stack. In the longer term, the stack's release metadata (0013 R2) supplies the preserved paths instead of Boundary's hard-coded `PRESERVED_PROJECT_PATHS`.
+Advanced users edit stack files. Right after unpacking a release, Boundary records a SHA-256 for every file in the tree in `.provision.json`. Before a swap, it compares the tree against that list. Changed or added files that are not preserved paths or files Boundary writes itself are copied to `assistant-stack/backups/local-changes-<ref>`. The update summary lists them. This needs nothing from the stack. In the longer term, the stack's release metadata (0017 R2) supplies the preserved paths instead of Boundary's hard-coded `PRESERVED_PROJECT_PATHS`.
 
 ### 9. Boundary's own data migrates forward with a version
 
@@ -242,7 +265,7 @@ The Podman binaries change only with an app update. When an update changes the b
 
 Settings gets an **Updates** page:
 
-- the running versions of Boundary, the stack, and the engine;
+- the running versions of Boundary, the stack, and the engine, and from phase 9 the installed add-ons;
 - the channel (Stable or Beta);
 - **Update automatically** (off by default), which downloads in the background and installs at the next start, and **Check now**;
 - skipping a version;
@@ -252,33 +275,58 @@ Asking first is the default because nothing leaves or lands on the user's Mac wi
 
 A fresh install picks its channel from its own version: a prerelease version starts on Beta, any other on Stable. The choice is stored, so it survives updates, and a tester stays on Beta after moving to a final release until they change it.
 
-Local stack mode (`BOUNDARY_LOCAL_STACK=1`) and a `BOUNDARY_ASSISTANT_ROOT` override turn stack updates off. They still read the attached stack's version (0013 R3) and warn when it is outside the running app's range.
+Local stack mode (`BOUNDARY_LOCAL_STACK=1`) and a `BOUNDARY_ASSISTANT_ROOT` override turn stack updates off. They still read the attached stack's version (0017 R3) and warn when it is outside the running app's range.
+
+### 12. An add-on can update without a stack release
+
+An `addons` entry offers one add-on version for the stack releases it names. The stack already lets a client change these images: compose reads each from an `.env` key such as `TWENTY_IMAGE`, and `scripts/env.sh` accepts `*_IMAGE` keys.
+
+**What it covers.** Add-on images pulled by tag: Twenty, Actual's server, n8n, LightRAG and Vikunja. GPT Researcher's image belongs to n8n's services and Boundary has no page for it, so it changes with the stack. Bitwarden, Email, Email aliases, OpenCode, the text detector and the MCP servers for Actual and LightRAG are built from the stack's tree, so they still change only with the stack. So does anything that needs a new compose file, manifest or script.
+
+**What Boundary accepts.** `stack` lists exact releases, because each app pins one and that pair is what was tested. Boundary ignores an entry unless every key in `images` is one it knows for that add-on, every image comes from the same repository as the stack's default, and every reference has a digest. A signed file can then move an add-on's version but can't swap in a different program.
+
+**Certification.** Before an entry is published, a maintainer installs the add-on fresh at that version, updates it from the stack's version with data in it, and makes one MCP tool call where the add-on has tools. `migrates` is set per version, from whether the new version changed the stored data in a way the old one can't read. When that isn't known, it is `true`.
+
+**Applying.** An update asks first and runs as a [durable run](adr/0085-long-running-work-is-a-durable-run.md):
+
+1. Pull the new images while the old containers keep running.
+2. Back up the add-on's data, if the version migrates it.
+3. Set the image keys and recreate the add-on's own containers. The rest of the stack keeps running.
+4. Wait for the containers' health checks.
+5. If they fail, put back the old image keys, and the backup if there was one, and start the old version. Record the version as failed and don't offer it again. Its page keeps a **Try again** button, because the cause can be the computer, such as low memory.
+
+An entry with `migrates: true` is not offered until the stack can back up and restore one add-on (0061 R1 and R2). Phase 9 ships without it, for versions that don't migrate data.
+
+A new install of an add-on uses the newest version offered for the installed stack, or the stack's own when the channel file has none or can't be read.
+
+**Stack upgrades must not move an add-on back.** `syncStackImagePins` takes every image key from the new tree and unsets the ones the new tree leaves to compose, which would start an older program on newer data. Boundary records each add-on version it installs from the channel file. On a stack upgrade it keeps the recorded version when that is newer than the new tree's, and otherwise takes the tree's. Before Boundary pins a new stack release, a maintainer tests it with every published add-on version newer than the release's own.
+
+**The version shown is the one installed.** The add-on page reads it from the image the stack reports, not from a number compiled into Boundary's catalog.
+
+Phase 9 is done when:
+
+- [ ] An add-on update published in the channel file is offered, installs, and shows its new version, with no new Boundary or stack release.
+- [ ] A bad signature, an older `serial`, an expired file, an unknown image key, a different repository or a missing digest offers nothing.
+- [ ] A new version whose health check fails leaves the old one running with its data.
+- [ ] A stack upgrade keeps an add-on version newer than the new tree's.
+- [ ] No entry that migrates data is offered without a single add-on backup.
+- [ ] Every add-on page shows the version that is installed.
 
 ## Release flow
 
 Every Boundary release is built once. Promotion changes which feed names it and never rebuilds it, so the bundle that was tested is the bundle that ships.
 
 1. A version bump on the public repository's `main` builds, signs and notarizes the app. The workflow publishes the DMG and ZIP as a GitHub prerelease, attests them and writes the beta feed. This holds for final versions as well as RCs.
-2. Testers on Beta are offered it. A final version on the beta feed uses the label from decision 4.
+2. Testers on Beta are offered it. A final version in the beta JSON feed uses the label from decision 4.
 3. **Promote to stable**, a manual workflow that takes a version, marks the release as Latest and non-prerelease, and writes the stable feed from the assets already on that release.
 
 A bad release can be taken out of a feed, but Squirrel never installs an older app, so anyone who has it needs a newer one. From phase 5 the channel file adds rollout percentages and blocked versions.
 
-## Testing before 0.0.1
+Add-on versions don't follow app releases. A maintainer adds a certified entry to the beta channel file, then to stable, and signs each file.
 
-Each step must pass before the next. Step 0 uses no public release. Version numbers assume rc.8 is still the newest public release.
+## Update failure checks
 
-| Step | Build | What it proves |
-| --- | --- | --- |
-| 0 Local rehearsal | Three local builds signed with the Developer ID certificate, not notarized: `0.0.1-rc.900`, `0.0.1-rc.901` and `0.0.1`. `BOUNDARY_UPDATE_FEED_URL` points at a static server on `127.0.0.1` | electron-updater reads the channel file and Squirrel accepts the zip. Both restart paths work. `rc.901` moves to `0.0.1`, and `0.0.1` isn't offered it again. A build from before the switch updates from the JSON feed to a build after it. The failure cases below |
-| 1 rc.9 | First public build with the updater and the feed setting. Installed from the DMG, because rc.8 and earlier can't update themselves | The release workflow's feed step, and a real install from a notarized DMG |
-| 2 rc.10 | A small visible change | The whole flow from the card to the restart, over GitHub, on a Mac with a running stack and real work in progress |
-| 3 rc.11 | Moves `SOVEREIGN_AGENT_STACK_REF` to the next stack tag | An app update moves the stack on first launch, and the backup includes `db` |
-| 4 0.0.1 candidate | Final version, published as a prerelease and on the beta feed only. It isn't Latest, and nobody on Stable sees it | The labelled feed over GitHub, and that the signed, notarized 0.0.1 bundle runs |
-| 5 0.0.2-rc.1 | Version bump only, on the beta feed | The 0.0.1 bundle can update itself. A Mac on 0.0.1 still has Beta stored, so it gets this build. Without this step, the first proof would be a real release |
-| 6 Promote 0.0.1 | **Promote to stable** on the bundle from step 4 | A fresh DMG on a clean Mac starts on Stable, finds nothing newer, and never sees 0.0.2-rc.1 |
-
-Steps 0 and 2 also cover these cases. In each, Boundary keeps running the version it has.
+Unless the update installs, Boundary keeps running the version it has.
 
 | Case | Expected |
 | --- | --- |
@@ -300,15 +348,18 @@ Steps 0 and 2 also cover these cases. In each, Boundary keeps running the versio
 | Archive download or SHA-256 mismatch | Staging stops and deletes the staged tree. Nothing installed changes. |
 | Image pull or build during staging | Staging stops, the update stays available, and **Try again** restarts from the failed step. |
 | Disk space below what staging needs | Staging doesn't start; the page says how much space is needed. |
-| Health gate after applying | Automatic rollback to the previous tree and data, then a normal start. The version is marked failed and the start-up screen says the update was undone. |
+| Health gate after a stack update | Automatic rollback to the previous tree and data, then a normal start. The version is marked failed and the start-up screen says the update was undone. |
+| Health check after an add-on update | The old version starts again with its data, and the add-on's page says the update was undone. |
 | Crash or power loss mid-swap | The existing `.upgrade.json` journal finishes or reverses the swap on the next launch. |
 | Rollback itself fails | The start-up error screen keeps the backup path and the debug log under **Show details**. Boundary never deletes a backup it could not restore. |
 
 ## Open questions
 
 - **Certification runs.** GitHub's macOS runners may not run a Podman machine, which needs nested virtualization. Certification may need a self-hosted Mac or a Linux runner with Docker, which would leave the bundled engine untested.
-- **Signing key custody.** Who holds the channel signing key, and how is the second key stored for rotation?
+- **Stack updates on a remote stack.** Which parts of decisions 5, 7 and 8 (staging, backup and rollback, local changes) belong to the stack's own installer, and which to Boundary?
+- **Add-on updates on a remote stack.** The stack's own upgrade keeps an image key it doesn't recognise, so an add-on updated there could stay behind the stack's version. Phase 9 covers a stack on this computer until that is settled.
+- **Undoing an add-on update after it succeeds.** Phase 9 rolls back only a failed health check. Should a user be able to go back later, as phase 6 allows for the stack?
 - **Automatic patch releases.** Once **Update automatically** exists, should stack patch releases apply without asking, or should every stack update ask once?
 - **n8n executions.** Boundary cannot see running n8n workflows. Is n8n's REST API reachable from Boundary with the stack's credentials, or should the stack expose a count?
 - **Security fixes with checks off.** With checks off, `minimumSupported` and `blocked` never reach the user. Boundary could still fetch the channel file for those two fields alone.
-- **Long launches before 0013 R6.** Until locally built images can be built during staging, the first launch after a stack update builds them, which can take minutes. The start-up screen could offer **Start without updating** before the swap begins.
+- **Long launches before 0017 R6.** Until locally built images can be built during staging, the first launch after a stack update builds them, which can take minutes. The start-up screen could offer **Start without updating** before the swap begins.

@@ -22,6 +22,7 @@ import { linkFailureReason, StackLinkError } from '../link/linkErrors';
 import { portDuplex } from '../link/portDuplex';
 import { fakePortPair } from './fakePortPair';
 import { projectEnvVia } from '../../assistant/projectEnv';
+import { persistDebugLog } from '../../../persistDebugLog';
 import { connectSsh, type HostKeyCheck, type SshConnection, type SshTarget } from '../sshConnection';
 import {
   closeStackHost,
@@ -50,6 +51,12 @@ vi.mock('../../assistant/AssistantStackStore', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../assistant/AssistantStackStore')>()),
   getStoredStackHostLocation: () => stored.location,
 }));
+
+// Still writes the log; the spy lets a test read the host error code, which only the log carries.
+vi.mock('../../../persistDebugLog', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../persistDebugLog')>();
+  return { ...real, persistDebugLog: vi.fn(real.persistDebugLog) };
+});
 
 const SSHD = ['/usr/sbin/sshd', '/usr/bin/sshd'].find((p) => fs.existsSync(p));
 const SFTP_SERVER = ['/usr/libexec/sftp-server', '/usr/lib/openssh/sftp-server', '/usr/libexec/openssh/sftp-server'].find((p) =>
@@ -84,6 +91,26 @@ function freePort(): Promise<number> {
       server.close(() => resolve(port));
     });
   });
+}
+
+/**
+ * Listens on `port` of this computer's loopback once whatever holds it lets go. sshd's session
+ * process keeps a dropped connection's forwarded port until it notices the drop, usually a few
+ * milliseconds after the client does. Rejects with EADDRINUSE when the port is still held after
+ * `deadlineMs`, and at once with any other error.
+ */
+async function listenOnceFree(port: number, deadlineMs = 10_000): Promise<net.Server> {
+  const deadline = Date.now() + deadlineMs;
+  for (;;) {
+    const server = net.createServer();
+    try {
+      await new Promise<void>((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve));
+      return server;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE' || Date.now() >= deadline) throw error;
+    }
+    await new Promise((r) => setTimeout(r, 10));
+  }
 }
 
 /** The next link state `match` accepts. */
@@ -640,8 +667,8 @@ describe.skipIf(!enabled)('SSH stack host against a real sshd', () => {
         await first.conn.closed;
         reverse.detach();
         // Something else takes the port in the gap, as the host's own LM Studio could.
-        squatter = net.createServer();
-        await new Promise<void>((resolve, reject) => squatter!.once('error', reject).listen(echo.remote, '127.0.0.1', resolve));
+        squatter = await listenOnceFree(echo.remote);
+        expect(squatter.address()).toMatchObject({ address: '127.0.0.1', port: echo.remote });
         const seen: unknown[] = [];
         reverse.onChange((changes) => seen.push(changes));
         const changes = await reverse.attach(second.conn);
@@ -806,11 +833,13 @@ describe.skipIf(!enabled)('SSH stack host against a real sshd', () => {
       });
       // What v0.3.17's status.sh prints with the engine down (CR 0037 R7).
       writeStack(closedPort, 'unknown', false);
+      vi.mocked(persistDebugLog).mockClear();
       expect(await checkStackLocation(draft(), hostFingerprint, checkDeps(null, 600))).toMatchObject({
         kind: 'failed',
         reason: 'host_failed',
-        hostError: 'engine_down',
       });
+      // The code goes to the debug log, not into the check the page gets.
+      expect(persistDebugLog).toHaveBeenCalledWith('stack-location', 'check', expect.objectContaining({ hostError: 'engine_down' }));
     });
 
     it("reports a changed host key against the stored location's fingerprint", async () => {

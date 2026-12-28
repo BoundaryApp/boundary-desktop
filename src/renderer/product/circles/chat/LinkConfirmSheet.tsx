@@ -1,9 +1,9 @@
 import React, { useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { LinkSafetyConfig, LinkSafetyModalProps } from 'streamdown';
-import { Sheet } from '../../../components/ui/sheet';
-import { useCopyText, useOwnerDocument } from '../../../components/ui/ownerDocument';
-import { Button } from '../../../components/ui/button';
+import { Sheet } from '@boundaryapp/ui/sheet';
+import { useCopyText, useOwnerDocument } from '@boundaryapp/ui/ownerDocument';
+import { Button } from '@boundaryapp/ui/button';
 import { useAction } from '../useCircles';
 
 /** How long Copy URL reads "Copied" after a copy. */

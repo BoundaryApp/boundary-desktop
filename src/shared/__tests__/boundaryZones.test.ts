@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  crossingVerdict,
+  mcpToolParts,
   isLowerZone,
   knownToolNames,
   lowerZoneFallback,
@@ -221,5 +223,29 @@ describe('toolZone', () => {
         'secret'
       );
     });
+  });
+});
+
+describe('mcpToolParts', () => {
+  it('splits an MCP tool name into its server and tool', () => {
+    expect(mcpToolParts('mcp__my_notes__sync__all')).toEqual({ server: 'my_notes', tool: 'sync__all' });
+  });
+
+  it.each(['terminal', 'mcp__notes', 'mcp__notes__', 'mcp____sync'])('reads no server from %s', (name) => {
+    expect(mcpToolParts(name)).toBeNull();
+  });
+});
+
+describe('crossingVerdict', () => {
+  it.each(['read_file', 'mcp__boundary__clipboard_read'])('gives none for %s, which stays inside', (name) => {
+    expect(crossingVerdict(name)).toBeNull();
+  });
+
+  it('gives the verdict of a tool that reached past the inside, known or not', () => {
+    const args = { url: 'https://example.com/a' };
+    expect(crossingVerdict('mcp__searxng__web_url_read', args)).toEqual(
+      toolZone('mcp__searxng__web_url_read', args)
+    );
+    expect(crossingVerdict('notes_sync', null)).toEqual(toolZone('notes_sync'));
   });
 });

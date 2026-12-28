@@ -99,7 +99,6 @@ type EventArgs<C extends EventChannel> = [CirclesEventChannels[C]] extends [void
   ? []
   : [payload: CirclesEventChannels[C]];
 
-/** The app Circles runs in. Each function has the app's own signature, on Circles' channels. */
 /** A workspace this Mac can share with a Circle. */
 export interface ShareableService {
   service: string;
@@ -109,6 +108,7 @@ export interface ShareableService {
   handout?: boolean;
 }
 
+/** The app Circles runs in. Each function has the app's own signature, on Circles' channels. */
 export interface CirclesHost {
   /** The app's name as people see it. */
   appName: string;

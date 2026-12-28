@@ -17,15 +17,19 @@ import { scanCss, stylesheets } from './css-spacing.mjs';
 
 /** @type {Record<string, { spacing: number; duplicates: number }>} */
 const allow = {
+  'packages/ui/src/styles/field.css': { spacing: 1, duplicates: 0 },
+  'packages/ui/src/styles/interrupt-card.css': { spacing: 4, duplicates: 0 },
+  'packages/ui/src/styles/password-field.css': { spacing: 1, duplicates: 0 },
+  'packages/ui/src/styles/sheet.css': { spacing: 2, duplicates: 0 },
   'src/renderer/product/circles/chat/circleChat.css': { spacing: 8, duplicates: 0 },
-  'src/renderer/product/chat/workbench.css': { spacing: 92, duplicates: 8 },
-  'src/renderer/product/inference/inference.css': { spacing: 20, duplicates: 0 },
+  'src/renderer/product/chat/workbench.css': { spacing: 84, duplicates: 6 },
+  'src/renderer/product/inference/inference.css': { spacing: 19, duplicates: 0 },
   'src/renderer/product/resources.css': { spacing: 9, duplicates: 0 },
   'src/renderer/product/startup/startup.css': { spacing: 1, duplicates: 0 },
 };
 
 /** Tokens are where raw values belong. */
-const skip = new Set(['src/renderer/styles/tokens.css']);
+const skip = new Set(['packages/ui/src/styles/tokens.css']);
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -48,7 +52,7 @@ const problems = [];
 let spacingTotal = 0;
 let duplicateTotal = 0;
 const seen = new Set();
-for (const file of stylesheets(root, join(root, 'src')).sort()) {
+for (const file of ['src', 'packages/ui/src'].flatMap((dir) => stylesheets(root, join(root, dir))).sort()) {
   if (skip.has(file)) continue;
   seen.add(file);
   const { spacing, duplicates } = scanCss(readFileSync(join(root, file), 'utf8'));

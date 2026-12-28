@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { AgentWritingVoices } from '../../../shared/types/writingVoices';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import type { ChatLists } from './useChatLists';
 
 export type AgentFields = {

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useMemo } from 'react';
 import { abbreviateHome } from '../../../shared/utils/format';
 import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { HomeIcon, ProjectGlyph } from './ProjectGlyph';
 import { ProjectPicker } from './ProjectPicker';
 import { WaitingDot, useWaiting } from './waitingMarks';

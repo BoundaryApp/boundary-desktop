@@ -7,22 +7,24 @@ import { errorText } from '../../shared/utils/errorText';
 // Set while Cancel is on its way to main: a stage already sent mustn't bring the target back.
 let cancelling = false;
 
+const NOT_HEARD: AppSwitchEvent = { appSwitch: null };
+
 /**
  * The app default change running in main, if any. Main owns it and pushes each stage; a change
- * outlives the Settings screen, so coming back to Settings shows it still running.
+ * outlives the Inference screen, so coming back to Inference shows it still running.
  */
 const store = createIpcStore<AppSwitchEvent>({
-  initial: { appSwitch: null },
+  initial: NOT_HEARD,
   start: (self) => {
     window.electronAPI.onboarding.onAppSwitch((event) => {
       if (!(cancelling && event.appSwitch?.phase === 'switching')) self.set(event);
     });
-    // Not `followMain`: the read must also give way to a switch this window began itself
-    // (`beginAppSwitch`), which no event announces.
+    // Not `followMain`: the read must also give way to a switch this window began or ended itself,
+    // which no event announces. Any of those replaces the initial value.
     void window.electronAPI.onboarding
       .getAppSwitch()
       .then((event) => {
-        if (!self.get().appSwitch) self.set(event);
+        if (self.get() === NOT_HEARD) self.set(event);
       })
       .catch((): void => undefined);
   },

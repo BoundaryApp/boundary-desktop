@@ -1,7 +1,7 @@
 import React from 'react';
 import type { UndoConflict } from '../../../shared/types/hostBridge';
 import { abbreviateHome } from '../../../shared/utils/format';
-import { InlineConfirm } from '../../components/ui/inline-confirm';
+import { InlineConfirm } from '@boundaryapp/ui/inline-confirm';
 
 /**
  * Asks about one path Undo left alone, under the turn's Undo line or a Recent changes row. For

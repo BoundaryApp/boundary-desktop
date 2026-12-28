@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import { conflictOriginal, type CircleSnapshot, type SharedFolderChange, type SharedFolderConflict, type SharedFolderListing } from '@boundary/circles/shared';
 import { formatBytes } from '../../../../shared/utils/format';
-import { Sheet } from '../../../components/ui/sheet';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { Avatar } from '../CircleControls';
 import { ClockIcon } from './FolderView';
 import { useFolderReload } from './useSharedFolders';
 import { changedLines, personName, whenLine } from './sharedFolderView';
-import { Button } from '../../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { useAction } from '../useCircles';
 import { FILE_MANAGER, THIS_HOST, THIS_HOST_TITLE } from '../../thisHost';
 

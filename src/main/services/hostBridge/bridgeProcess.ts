@@ -6,6 +6,7 @@
 import { startBridgeServers, type BridgeServers } from './bridgeServer';
 import type { BridgeToMain, HostToolListing, MainToBridge } from './bridgeMessages';
 import { BrowserRelay } from './browserRelay';
+import { BRIDGE_CALL_TIMEOUT_MS } from './callTimeouts';
 import { LiveHermesSessions } from './hermesSessions';
 import type { ToolCallResult } from './mcpProtocol';
 import { listedHostTools, type HostToolDefinition } from './toolCatalog';
@@ -37,12 +38,6 @@ function log(message: string, data?: Record<string, unknown>): void {
   post({ type: 'log', message, data });
 }
 
-/**
- * Above main's 120 s approval timeout, so an unanswered approval reaches Hermes as main's own
- * answer, and under Hermes's 180 s call timeout, so a lost reply still gets one.
- */
-const TOOL_CALL_TIMEOUT_MS = 150_000;
-
 /** Send a call to main and wait for its `tool-result`. */
 function askMain(message: (id: number) => BridgeToMain): Promise<ToolCallResult> {
   const id = nextCallId++;
@@ -50,7 +45,7 @@ function askMain(message: (id: number) => BridgeToMain): Promise<ToolCallResult>
     const timer = setTimeout(() => {
       pendingCalls.delete(id);
       resolve({ content: [{ type: 'text', text: `${APP_NAME} did not answer this call in time.` }], isError: true });
-    }, TOOL_CALL_TIMEOUT_MS);
+    }, BRIDGE_CALL_TIMEOUT_MS);
     pendingCalls.set(id, (result) => {
       clearTimeout(timer);
       resolve(result);
@@ -74,7 +69,7 @@ function listCalendarTools(agent: string): Promise<HostToolDefinition[]> {
     const timer = setTimeout(() => {
       pendingCalendarLists.delete(id);
       resolve([]);
-    }, TOOL_CALL_TIMEOUT_MS);
+    }, BRIDGE_CALL_TIMEOUT_MS);
     pendingCalendarLists.set(id, (tools) => {
       clearTimeout(timer);
       resolve(tools);

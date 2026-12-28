@@ -16,8 +16,8 @@ import {
 import { formatElapsed, useNowSeconds } from '../../lib/time';
 import { TasksBoard } from './TasksBoard';
 import { WorkingDot } from './WorkingDot';
-import { Button } from '../../components/ui/button';
-import { Segmented } from '../../components/ui/segmented';
+import { Button } from '@boundaryapp/ui/button';
+import { Segmented } from '@boundaryapp/ui/segmented';
 import { InspectorToggle } from './InspectorToggle';
 
 const GROUP_ORDER: TaskGroupKey[] = ['needs', 'running', 'next', 'done'];

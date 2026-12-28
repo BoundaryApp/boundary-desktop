@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import type { RepliesAtOnce } from '../../../shared/types/hermesChat';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { Input } from '../../components/ui/input';
-import { Button } from '../../components/ui/button';
+import { Input } from '@boundaryapp/ui/input';
+import { Button } from '@boundaryapp/ui/button';
 
 /**
  * **Replies at once** on the local model (workload plan Phase 1a, step 1): how many chats the

@@ -3,10 +3,10 @@ import { MANUAL_LLM_CAPABILITIES } from '../../../shared/llmConnectionDefaults';
 import { catalogSlotId, type CatalogEntry } from '../../../shared/providerCatalog';
 import type { LlmSlotHealth, LlmSlotStatus } from '../../../shared/types/onboarding';
 import type { SignupProfile } from '../../../shared/types/providerSignup';
-import { Callout } from '../../components/ui/alert';
-import { Button } from '../../components/ui/button';
-import { Field } from '../../components/ui/field';
-import { PasswordField } from '../../components/ui/password-field';
+import { Callout, FormError } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Field } from '@boundaryapp/ui/field';
+import { PasswordField } from '@boundaryapp/ui/password-field';
 import { takeInferenceStatus } from '../../onboarding/inferenceStatus';
 import { SIGNUP_START_GRACE_MS, signupRunView, type SignupRunRecord } from '../../../shared/providerSignupRuns';
 import { cloudInferenceNotice } from '../cloudInferenceCopy';
@@ -426,11 +426,7 @@ export const CatalogProviderCard: React.FC<{
         </div>
       )}
       {signupSheet}
-      {error && (
-        <p role="alert" className="wb-inference-note is-bad">
-          {error}
-        </p>
-      )}
+      <FormError className="mt-3 mb-0">{error}</FormError>
     </article>
   );
 };

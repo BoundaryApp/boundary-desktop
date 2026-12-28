@@ -15,8 +15,9 @@ import {
   type FolderState,
 } from './sharedFolderView';
 import { useFolderReload } from './useSharedFolders';
-import { Button } from '../../../components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../../components/ui/tabs';
+import { FormError } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@boundaryapp/ui/tabs';
 import { FILE_MANAGER, THIS_HOST, THIS_HOST_TITLE } from '../../thisHost';
 import { machineWord } from '../../../../shared/hostRunLabel';
 
@@ -397,11 +398,7 @@ export const FolderView: React.FC<{
         {local ? (
           <div className="wb-folder-col">
             <Strip folder={folder} circle={circle} state={state} onShowUnshared={showUnshared} onResolve={onResolve} />
-            {revealError ? (
-              <p className="wb-sheet-error" role="alert">
-                {revealError}
-              </p>
-            ) : null}
+            <FormError>{revealError}</FormError>
             <p className="wb-folder-where mono" title={local.root}>
               {abbreviateHome(local.root)}
               {local.summary ? ` · ${sizeLine(local.summary.files, local.summary.bytes)}` : ''}

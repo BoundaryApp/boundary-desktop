@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import type { Zone } from '../../../shared/boundaryZones';
-import { Popover, PopoverContent, PopoverTrigger } from '../../components/ui/popover';
+import { Popover, PopoverContent, PopoverTrigger } from '@boundaryapp/ui/popover';
 import { ZoneRing } from './ZoneRing';
 import { ZonesHelpSheet } from './ZonesHelpSheet';
 import { useChatCrossings, WhatLeftList, type ChatCrossings } from './WhatLeftList';

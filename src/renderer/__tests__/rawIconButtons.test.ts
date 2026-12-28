@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { attributes, children, renderer, root, sources, ui } from './jsxScan';
+import { attributes, children, renderer, root, sources } from './jsxScan';
 
 // An icon button written by hand as a `<button>` whose children are only an icon or a glyph,
 // instead of Button with size="icon", "icon-sm" or "icon-xs" (ADR 0061). Only the files in
@@ -111,7 +111,7 @@ function primitivesWithoutAsChild(source: string): string[] {
 }
 
 const counts = new Map(
-  sources(renderer, ui)
+  sources(renderer)
     .map((path) => [relative(root, path), countRaw(readFileSync(path, 'utf8'))] as const)
     .filter(([, count]) => count > 0),
 );
@@ -150,7 +150,7 @@ describe('raw icon buttons', () => {
   });
 
   it("assistant-ui's buttons wrap a Button with asChild", () => {
-    const found = sources(renderer, ui).flatMap((path) =>
+    const found = sources(renderer).flatMap((path) =>
       primitivesWithoutAsChild(readFileSync(path, 'utf8')).map(
         (name) => `${relative(root, path)}: <${name}> renders its own unstyled button. Add asChild and wrap a Button.`,
       ),

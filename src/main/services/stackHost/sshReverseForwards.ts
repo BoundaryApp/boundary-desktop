@@ -22,7 +22,7 @@ export type ReverseForwardErrorCode =
   /** No SSH connection is attached. */
   | 'not_connected';
 
-class ReverseForwardError extends Error {
+export class ReverseForwardError extends Error {
   readonly code: ReverseForwardErrorCode;
   constructor(code: ReverseForwardErrorCode, message: string) {
     super(message);

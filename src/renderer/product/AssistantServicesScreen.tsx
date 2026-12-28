@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BookOpen, CalendarDays, Code, Compass, Globe, MessageSquare, Plus, Search } from 'lucide-react';
-import { Button } from '../components/ui/button';
-import { Callout } from '../components/ui/alert';
-import { Pill } from '../components/ui/badge';
+import { Button } from '@boundaryapp/ui/button';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Pill } from '@boundaryapp/ui/badge';
 import { refreshAssistantStackStatus, useAssistantStackStatus } from './assistantStack';
 import type { AssistantUiServiceCard } from '../../shared/types/assistantStack';
 import type { AddonId, AddonListing } from '../../shared/types/addons';
@@ -15,7 +15,7 @@ import type { CalendarAccountView, MacStatusResult } from '../../shared/types/ca
 import { APP_NAME } from '../../shared/buildIdentity';
 import { AddonStore, type StorePage } from './addons/AddonStore';
 import { openAddon } from './addons/AddonDetail';
-import { memGB } from './addons/addonCopy';
+import { ADDON_STATE_TEXT, memGB } from './addons/addonCopy';
 import { Ring, StoreTile } from './addons/StoreTile';
 import { onServicesHome, type StoreItem } from './addons/storeItems';
 import { startStoppedAddon } from './addons/useAddons';
@@ -24,7 +24,7 @@ import { pendingStorePage, takeStorePage, useStoreRequest } from './addons/store
 import { addonPagePending, takeAddonPage, useAddonPageRequest } from './addons/addonNavigation';
 import { ServiceTile, TileGrid, type TileMenuItem, type TileTone } from './services/ServiceTile';
 import { useStackCapability } from './stackCapabilities';
-import { useCopyText } from '../components/ui/ownerDocument';
+import { useCopyText } from '@boundaryapp/ui/ownerDocument';
 
 // The Services screen as a home screen (store spec decision 13): the services that ship with
 // Boundary in one row, everything installed from the store in the next, and the store itself a
@@ -154,7 +154,7 @@ function addonStatus(item: StoreItem): { text: React.ReactNode; tone: TileTone }
     case 'removing':
       return { text: 'Removing…', tone: 'brand' };
     case 'off-data':
-      return { text: 'Off · data kept', tone: 'faint' };
+      return { text: ADDON_STATE_TEXT.offDataKept, tone: 'faint' };
     case 'view':
       return { text: s.line, tone: s.tone === 'muted' ? 'faint' : s.tone };
     case 'get':

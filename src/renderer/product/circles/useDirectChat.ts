@@ -168,7 +168,6 @@ export function useDirectChat(circleKey: string, peer: string): DirectChatView {
   };
 }
 
-/** A Circle's direct conversations, most recent first, read again after DM events. */
 /**
  * Unread direct messages in each Circle, by Circle key, read again after DM events once a burst
  * has passed. Only pass Circles the user belongs to.

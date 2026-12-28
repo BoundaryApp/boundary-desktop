@@ -117,6 +117,13 @@ describe('readsWeb', () => {
     expect(readsWeb('browser_exec')).toBe(true);
     expect(readsWeb('terminal')).toBe(false);
   });
+
+  // The stack turns Hermes's own web tools off, so these are the names a turn reports.
+  it('names the stack’s SearXNG tools', () => {
+    expect(readsWeb('mcp__searxng__searxng_web_search')).toBe(true);
+    expect(readsWeb('mcp__searxng__web_url_read')).toBe(true);
+    expect(readsWeb('mcp__boundary__write_file')).toBe(false);
+  });
 });
 
 describe('skillWriteOutcome', () => {

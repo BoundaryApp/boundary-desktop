@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseAgentDraft, parseSoulDraft, stripAgentDraftFence, stripDraftFences } from '../agentDraft';
+import { parseAgentDraft, parseSoulDraft, stripDraftFences } from '../agentDraft';
 
 describe('parseAgentDraft', () => {
   it('returns null without a fence', () => {
@@ -30,7 +30,7 @@ describe('parseAgentDraft', () => {
   });
 });
 
-describe('stripAgentDraftFence', () => {
+describe('stripDraftFences', () => {
   it('leaves the prose around the fence', () => {
     const text = [
       'Here is a draft.',
@@ -43,7 +43,7 @@ describe('stripAgentDraftFence', () => {
       '',
       'Create it when ready.',
     ].join('\n');
-    expect(stripAgentDraftFence(text)).toBe('Here is a draft.\n\nCreate it when ready.');
+    expect(stripDraftFences(text)).toBe('Here is a draft.\n\nCreate it when ready.');
   });
 });
 
@@ -125,7 +125,6 @@ describe('souls in draft blocks (ADR 0075 §5, §6)', () => {
   it('stripDraftFences removes both kinds and keeps the prose', () => {
     const text = 'One.\n\n```agent-draft\ndisplayName: A\nrole: B\n```\n\nTwo.\n\n```soul-draft\nsoul:\nx\n```\n\nThree.';
     expect(stripDraftFences(text)).toBe('One.\n\nTwo.\n\nThree.');
-    expect(stripAgentDraftFence(text)).toBe('One.\n\nTwo.\n\nThree.');
   });
 });
 

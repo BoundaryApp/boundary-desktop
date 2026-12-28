@@ -9,12 +9,12 @@ import type {
 import { errorText } from '../../shared/utils/errorText';
 import { joinNames } from '../../shared/utils/format';
 import { APP_NAME } from '../../shared/buildIdentity';
-import { Callout } from '../components/ui/alert';
-import { Button } from '../components/ui/button';
-import { Checkbox } from '../components/ui/checkbox';
-import { ChoiceRow } from '../components/ui/choice-row';
-import { Sheet } from '../components/ui/sheet';
-import { SettingsRow, SettingsSection } from '../components/settings/SettingsSection';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Sheet } from '@boundaryapp/ui/sheet';
+import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
 import { FILE_MANAGER, THIS_HOST } from './thisHost';
 
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;

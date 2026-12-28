@@ -20,6 +20,8 @@ That caused bugs found by hand. The Test runs role picker sat in a sheet field w
 6. Shared interaction styles that a component's own utilities would otherwise outrank are utilities in `index.css`: `control-transition` and `field-focus`, with the same values as the shell's rules in `workbench.css`.
 7. A test (`src/renderer/__tests__/formControls.test.ts`) fails when a stylesheet has a rule outside a layer or lacks the order statement.
 
+Amended 2026-12-27 by [0087](0087-ui-package.md): `control-transition` and `field-focus` moved from `index.css` to `packages/ui/src/styles/theme.css`, and the shell's rules they match from `workbench.css` to `page.css` beside it. `src/index.css` imports the package's stylesheet, so component rules load before every app rule in `components`, and an app rule of equal specificity wins.
+
 ## Consequences
 
 - Tailwind classes in JSX now do what they say. A class that loses to an app rule is no longer a silent failure.

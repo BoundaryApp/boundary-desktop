@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { CallParticipant } from '@boundary/circles/shared';
-import { Button } from '../../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { Avatar } from '../CircleControls';
 import { watchLevel } from './audioLevel';
 import type { Call } from './callService';

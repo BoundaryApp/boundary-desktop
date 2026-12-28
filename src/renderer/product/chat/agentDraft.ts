@@ -144,6 +144,3 @@ export function stripDraftFences(text: string, kinds: readonly DraftKind[] = ALL
   }
   return out.replace(/\n{3,}/g, '\n\n').trim();
 }
-
-/** @deprecated Use {@link stripDraftFences}. */
-export const stripAgentDraftFence = (text: string): string => stripDraftFences(text);

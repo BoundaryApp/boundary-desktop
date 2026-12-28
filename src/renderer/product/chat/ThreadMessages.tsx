@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActionBarPrimitive, ErrorPrimitive, MessagePrimitive } from '@assistant-ui/react';
 import { useAuiState } from '@assistant-ui/store';
-import { useOwnerDocument } from '../../components/ui/ownerDocument';
+import { useOwnerDocument } from '@boundaryapp/ui/ownerDocument';
 import { Streamdown } from 'streamdown';
 import type { AgentDraftProposal, AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import { BUILTIN_AGENT_FALLBACK } from '../../../shared/hermesAgentIdentity';
@@ -25,7 +25,8 @@ import { type DraftKind, parseAgentDraft, parseSoulDraft, stripDraftFences } fro
 import type { SpeakerSegment } from './speakerSegments';
 import { messageCustom, useMessageCustom } from './messageCustom';
 import { usePacedText } from './usePacedText';
-import { Button } from '../../components/ui/button';
+import { RETRY_REPLY, replyVoiceLine } from './chatLabels';
+import { Button } from '@boundaryapp/ui/button';
 
 // The transcript's message components. They must keep a stable identity:
 // ThreadPrimitive.Messages compares them by reference and remounts every message when they change.
@@ -436,7 +437,7 @@ const WhoLine: React.FC<{ name: string; agent: AgentProfile | null; voiceName?: 
         <AgentMark agent={agent} size={14} />
       ) : null}
       {name}
-      {voiceName ? <span className="wb-reply-voice">In {voiceName} voice</span> : null}
+      {voiceName ? <span className="wb-reply-voice">{replyVoiceLine(voiceName)}</span> : null}
     </div>
   );
 };
@@ -506,7 +507,7 @@ const AssistantMessage: React.FC = () => {
         {/* The send never reached Hermes (stack unreachable, decision D3): run it again. */}
         <ActionBarPrimitive.Reload asChild>
           <Button type="button" variant="quiet" size="sm">
-            Retry
+            {RETRY_REPLY}
           </Button>
         </ActionBarPrimitive.Reload>
       </MessagePrimitive.Error>

@@ -1,5 +1,5 @@
 /**
- * Call tunnels (the call tunnel spike): UDP endpoints on `127.0.0.1` whose packets cross a peer's
+ * Call tunnels: UDP endpoints on `127.0.0.1` whose packets cross a peer's
  * Hyperswarm connection as unordered messages. The renderer gives its peer connection this
  * Mac's endpoint as a remote candidate, so WebRTC reaches the other Mac wherever the Circles
  * connection does. WebRTC's own DTLS-SRTP still encrypts the media inside.

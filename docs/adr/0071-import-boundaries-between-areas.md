@@ -24,6 +24,8 @@ Splitting an area out later, as a package or a separate app, depends on knowing 
 10. An experiment may be entry-only (`entryOnly` in that allowances file). It then imports only host files, shared code, `src/renderer/components`, declared entries and at most three named file exceptions, each with a one-line reason. Each exception allows its area edge and, when it names a core file, counts as that file's host exception, so it is listed once. Host files need no exception. A fourth exception fails the check: it means the host API is missing something, and that gets decided instead.
 11. A workspace package under `packages/<name>/` is closed. Its files import only each other and npm modules, and code outside it imports it only by its package name, through the files its `package.json` `exports` names, never by a relative path; tests are exempt and may reach a package file by path. Its `src/main` and `src/shared` folders are the areas `main:<name>` and `shared:<name>`, so the rules above apply to them. The Circles package (`@boundary/circles`) is the first. It was a host client under point 8 until it moved; as a package it imports nothing from the app and reads the host through the object the app passes to `configureCircles`.
 
+Amended 2026-12-27 by [0087](0087-ui-package.md): `src/renderer/components` became the package `packages/ui`, so point 11 applies to it. Its files are still the area `ui:components`, and renderer code importing it still needs no entry (point 4). It imports nothing from the app; the app's debug-log button, which did, moved to `src/renderer/setup`.
+
 ## Consequences
 
 - Adding an import across areas is a visible decision in the diff. `node scripts/check-imports.mjs --list '<a> -> <b>'` prints the imports behind one edge.

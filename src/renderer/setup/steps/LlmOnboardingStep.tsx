@@ -11,22 +11,15 @@ import type {
   OAuthConnectionProviderId,
   OAuthConnectionProviderSummary,
   OAuthPkceCredentialsBundle,
-  PendingProviderSetup,
 } from '../../../shared/types/onboarding';
 import { SetupShell, SetupSpinner } from '../SetupShell';
 import { useSetup } from '../SetupContext';
-import { Callout } from '../../components/ui/alert';
+import { Callout } from '@boundaryapp/ui/alert';
 import type { SetupStepProps } from '../types';
 import { useAssistantStackLifecycle } from '../../product/assistantStack';
-import { rendererExperiments } from '../../experiments';
 import { APP_NAME } from '../../../shared/buildIdentity';
 
-// Read when called, not at load: an experiment can import setup modules that import this one.
-const providerSetupView = () =>
-  rendererExperiments.find((e) => e.ProviderSetupView)?.ProviderSetupView;
-const homeRows = () => rendererExperiments.flatMap((e) => (e.HomeRow ? [e.HomeRow] : []));
-
-type OnboardingView = 'home' | 'oauth-model' | 'existing' | 'provider-setup' | 'shared-model';
+type OnboardingView = 'home' | 'oauth-model' | 'existing' | 'shared-model';
 
 type ExistingVariant = 'custom' | 'local';
 
@@ -57,12 +50,11 @@ function pendingOAuthCredentialsFromStatus(
 
 export const LlmOnboardingStep: React.FC<Partial<SetupStepProps>> = ({
   title = 'Choose a model',
-  description = 'Pick where replies come from. You can add or switch models later in Settings.',
+  description = 'Pick where replies come from. You can add or switch models later in Inference.',
 }) => {
   const { loading, error, status } = useInferenceStatus();
   const [view, setView] = useState<OnboardingView>('home');
   const [existingVariant, setExistingVariant] = useState<ExistingVariant>('custom');
-  const [pendingSetup, setPendingSetup] = useState<PendingProviderSetup | null>(null);
   const { localLlms, discoverLocalLlms } = useSetup();
   const [localLlmError, setLocalLlmError] = useState<string | null>(null);
   const [oauthProviders, setOauthProviders] = useState<OAuthConnectionProviderSummary[]>([]);
@@ -98,18 +90,12 @@ export const LlmOnboardingStep: React.FC<Partial<SetupStepProps>> = ({
       stackLifecycle.stage !== undefined);
 
   useEffect(() => {
-    if (status?.pending && providerSetupView()) {
-      setPendingSetup(status.pending);
-      setView('provider-setup');
-      return;
-    }
-
     if (didAutoResumeOauth.current) return;
     if (!pendingOauth) return;
     didAutoResumeOauth.current = true;
     setOauthCredentials(pendingOauth);
     setView('oauth-model');
-  }, [pendingOauth, status?.pending]);
+  }, [pendingOauth]);
 
   const continuePendingOauth = () => {
     if (!pendingOauth) return;
@@ -228,11 +214,6 @@ export const LlmOnboardingStep: React.FC<Partial<SetupStepProps>> = ({
     );
   }
 
-  const ProviderSetupView = providerSetupView();
-  if (view === 'provider-setup' && ProviderSetupView) {
-    return <ProviderSetupView pending={pendingSetup} onHome={goHome} />;
-  }
-
   return (
     <SetupShell title={title} description={description}>
       {error && <Callout variant="destructive">{error}</Callout>}
@@ -261,15 +242,6 @@ export const LlmOnboardingStep: React.FC<Partial<SetupStepProps>> = ({
           setView('existing');
         }}
         onUseSharedModel={() => setView('shared-model')}
-        extraRows={homeRows().map((HomeRow, index) => (
-          <HomeRow
-            key={index}
-            onSelect={() => {
-              setPendingSetup(null);
-              setView('provider-setup');
-            }}
-          />
-        ))}
       />
       {stackPreparingInBackground && (
         <p className="flex items-center gap-2 text-xs text-fg-faint" role="status">

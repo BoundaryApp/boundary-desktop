@@ -11,8 +11,8 @@ import {
   MenuSubContent,
   MenuSubTrigger,
   MenuTrigger,
-} from '../../components/ui/menu';
-import { Button } from '../../components/ui/button';
+} from '@boundaryapp/ui/menu';
+import { Button } from '@boundaryapp/ui/button';
 import { isAlone } from './CircleConfirmSheet';
 import { NOTIFY_LEVELS, useCircleNotifyPrefs } from './CircleNotifySection';
 import type { CircleAction } from './circlesNavigation';

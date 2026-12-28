@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import type { LoginSaveOptions } from '../../../shared/types/loginSaves';
-import { Checkbox } from '../../components/ui/checkbox';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { NativeSelect } from '../../components/ui/native-select';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { NativeSelect } from '@boundaryapp/ui/native-select';
 
 /** The new-login card's Bitwarden choice: what main offers, and what the person has picked. */
 export interface LoginSavePick {

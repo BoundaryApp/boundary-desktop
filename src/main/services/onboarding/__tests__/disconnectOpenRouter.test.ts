@@ -5,12 +5,12 @@ import {
   clearOpenAiConfig,
   forgetSavedOpenRouterKey,
   getOpenAiOnboardingStatus,
-  getSlotApiKey,
   getSlotLlmConnection,
   reconnectSavedOpenRouterKey,
   saveLlmConnection,
   saveLocalLlmEndpoint,
   saveOAuthCredentials,
+  slotHasStoredKey,
 } from '../OpenAiOnboardingStore';
 import { getAppDefaultSlot } from '../../inference/appInferenceChoice';
 
@@ -42,7 +42,7 @@ describe('disconnecting OpenRouter', () => {
     expect(status?.savedOpenRouterKey?.modelId).toBe(MODEL);
     expect(status?.savedOpenRouterKey?.preview).not.toContain('first-key');
     expect(await getSlotLlmConnection('openrouter')).toBeNull();
-    expect(await getSlotApiKey('openrouter')).toBeNull();
+    expect(slotHasStoredKey('openrouter')).toBe(false);
   });
 
   it('reconnects the same key and model, and takes the default when none is set', async () => {
@@ -53,8 +53,7 @@ describe('disconnecting OpenRouter', () => {
     expect(status?.configured).toBe(true);
     expect(status?.savedOpenRouterKey).toBeUndefined();
     expect(getAppDefaultSlot()).toBe('openrouter');
-    expect(await getSlotApiKey('openrouter')).toBe('sk-or-first-key');
-    expect((await getSlotLlmConnection('openrouter'))?.modelId).toBe(MODEL);
+    expect(await getSlotLlmConnection('openrouter')).toMatchObject({ apiKey: 'sk-or-first-key', modelId: MODEL });
   });
 
   it('leaves another default in place on reconnect', async () => {
@@ -92,7 +91,6 @@ describe('disconnecting OpenRouter', () => {
 
     const status = await getOpenAiOnboardingStatus();
     expect(status.savedOpenRouterKey).toBeUndefined();
-    expect(await getSlotApiKey('openrouter')).toBe('sk-or-second-key');
-    expect((await getSlotLlmConnection('openrouter'))?.modelId).toBe(MODEL);
+    expect(await getSlotLlmConnection('openrouter')).toMatchObject({ apiKey: 'sk-or-second-key', modelId: MODEL });
   });
 });

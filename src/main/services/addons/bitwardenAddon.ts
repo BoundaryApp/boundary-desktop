@@ -13,7 +13,7 @@ import { SCRIPT_NOT_STARTED } from '../stackHost/localScript';
 import { bitwardenServerUrl, isBitwardenScope, isBitwardenSlug } from '../../../shared/bitwardenSlug';
 import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
-import { enableAddon, flagOn, readStackFile, scriptFailure, type AddonScript, type AddonScriptLine, type AddonScriptOutcome, type ScriptJsonOutcome } from './addonScript';
+import { ADDON_SCRIPT_TIMEOUT_MS, enableAddon, flagOn, readStackFile, scriptFailure, type AddonScript, type AddonScriptLine, type AddonScriptOutcome, type ScriptJsonOutcome } from './addonScript';
 import { isRecord, recordOf } from '../../../shared/utils/isRecord';
 import { textOr } from '../../../shared/utils/coerce';
 import { errorName, errorText } from '../../../shared/utils/errorText';
@@ -27,8 +27,6 @@ import { isOneOf } from '../../../shared/utils/isOneOf';
 
 const STATES: readonly BitwardenAccountState[] = ['unlocked', 'locked', 'offline', 'error', 'refused'];
 
-/** Connect writes the files, restarts the broker and waits for its sign-in. */
-const CONNECT_TIMEOUT_MS = 300_000;
 const UNLOCK_TIMEOUT_MS = 120_000;
 const READ_TIMEOUT_MS = 120_000;
 /** The broker gives a save 120 seconds; the read of the local vault before it is quick. */
@@ -418,7 +416,7 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
 
   const disconnectUnlocked = async (slug: string): Promise<AddonScriptResult<{ message: string }>> => {
     const outcome = await deps.run('addon.sh', ['disconnect', 'bitwarden', '--instance', slug, '--json'], {
-      timeoutMs: CONNECT_TIMEOUT_MS,
+      timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.disconnect,
     });
     deps.log('disconnect', { outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });
     await readStatus();
@@ -466,7 +464,8 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
         if (input.replace) args.push('--force');
         const outcome = await deps.run('addon.sh', args, {
           input: connectStdin(input),
-          timeoutMs: CONNECT_TIMEOUT_MS,
+          // Connect writes the files, restarts the broker and waits for its sign-in.
+          timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.connect,
         });
         deps.log('connect', {
           server: input.server.kind,

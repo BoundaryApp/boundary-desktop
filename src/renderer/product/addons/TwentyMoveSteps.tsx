@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
-import { Button } from '../../components/ui/button';
-import { cn } from '../../lib/utils';
+import { Button } from '@boundaryapp/ui/button';
+import { cn } from '@boundaryapp/ui/cn';
 import type { TwentyWorkspace } from '../../../shared/types/addons';
 import { Panel } from './AddonPanel';
 import { memGB } from './addonCopy';
 import { agentName, hideMoveSteps, openLocalTwenty } from './useTwenty';
 import { lineFromIpc } from './addonPageActions';
-import { ChoiceRow } from '../../components/ui/choice-row';
-import { Checkbox } from '../../components/ui/checkbox';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Checkbox } from '@boundaryapp/ui/checkbox';
 import { THIS_HOST } from '../thisHost';
 
 const Step: React.FC<{

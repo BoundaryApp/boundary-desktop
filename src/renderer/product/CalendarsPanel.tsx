@@ -17,7 +17,7 @@ import {
 } from '../../shared/types/calendars';
 import { cloudInferenceNotice } from './cloudInferenceCopy';
 import { useCalendarAccountList, useMacStatus } from './useCalendarAccounts';
-import { Sheet } from '../components/ui/sheet';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { AppPasswordWalkthrough } from './calendar/AppPasswordWalkthrough';
 import { accountHealth } from './calendar/accountHealth';
 import {
@@ -28,21 +28,21 @@ import {
   macCardState,
 } from './calendar/MacCalendarSteps';
 import { APP_SPECIFIC, APP_SPECIFIC_FORMAT_WARNING } from './calendar/appSpecificPassword';
-import { useSheetAction } from '../components/ui/use-sheet-action';
-import { InfoTip } from '../components/ui/info-tip';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
+import { InfoTip } from '@boundaryapp/ui/info-tip';
 import { APP_NAME } from '../../shared/buildIdentity';
-import { Callout, RetryCallout } from '../components/ui/alert';
-import { Button } from '../components/ui/button';
-import { ChoiceGroup } from '../components/ui/choice-group';
-import { ChoiceRow } from '../components/ui/choice-row';
-import { Radio } from '../components/ui/radio';
-import { Segmented } from '../components/ui/segmented';
-import { Switch } from '../components/ui/switch';
-import { Field } from '../components/ui/field';
-import { InlineConfirm } from '../components/ui/inline-confirm';
-import { PasswordField } from '../components/ui/password-field';
+import { Callout, FormError, RetryCallout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { ChoiceGroup } from '@boundaryapp/ui/choice-group';
+import { ChoiceRow } from '@boundaryapp/ui/choice-row';
+import { Radio } from '@boundaryapp/ui/radio';
+import { Segmented } from '@boundaryapp/ui/segmented';
+import { Switch } from '@boundaryapp/ui/switch';
+import { Field } from '@boundaryapp/ui/field';
+import { InlineConfirm } from '@boundaryapp/ui/inline-confirm';
+import { PasswordField } from '@boundaryapp/ui/password-field';
 import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
-import { Input } from '../components/ui/input';
+import { Input } from '@boundaryapp/ui/input';
 import { HAS_MAC_CALENDARS, THIS_HOST } from './thisHost';
 
 /** Settings → Calendars (docs/calendar-ux-study/spec.md, Phases 1 and 2). */
@@ -450,7 +450,7 @@ function AccountCard({
       )}
 
       {note ? <p className="wb-inference-note">{note}</p> : null}
-      {error ? <p className="wb-sheet-error">{error}</p> : null}
+      <FormError>{error}</FormError>
 
       {confirming ? (
         <InlineConfirm
@@ -979,9 +979,12 @@ function ConnectSheet({
             The password stays on {THIS_HOST} and goes only to {option.label}. The model never sees it;
             agents reach your calendar through calendar tools.
           </p>
-          {service.kind === 'failed' ? <p className="wb-sheet-error">{service.error}</p> : null}
+          {service.kind === 'failed' ? (
+            // The failed test repeats this error in its own alert.
+            <FormError announce={test?.status !== 'error'}>{service.error}</FormError>
+          ) : null}
           {replacing && busy && working ? <ProgressList step={working} /> : null}
-          {replacing && error ? <p className="wb-sheet-error">{error}</p> : null}
+          {replacing && error ? <FormError>{error}</FormError> : null}
           <div className="wb-sheet-actions wb-vault-sheet-actions">
             <Button
               type="button"
@@ -1062,7 +1065,7 @@ function ConnectSheet({
             </Callout>
           ) : null}
           {busy && working ? <ProgressList step={working} /> : null}
-          {error ? <p className="wb-sheet-error">{error}</p> : null}
+          <FormError>{error}</FormError>
         </>
       ) : null}
 

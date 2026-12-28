@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Callout } from '../../components/ui/alert';
-import { Button } from '../../components/ui/button';
-import { Pill } from '../../components/ui/badge';
-import { Segmented } from '../../components/ui/segmented';
-import { Sheet, SheetConfirmActions } from '../../components/ui/sheet';
-import { useSheetAction } from '../../components/ui/use-sheet-action';
+import { Callout } from '@boundaryapp/ui/alert';
+import { Button } from '@boundaryapp/ui/button';
+import { Pill } from '@boundaryapp/ui/badge';
+import { Segmented } from '@boundaryapp/ui/segmented';
+import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
+import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import type { AddonListing, TwentyAccess, TwentyWorkspace } from '../../../shared/types/addons';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { Panel } from './AddonPanel';

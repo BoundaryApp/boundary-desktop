@@ -87,6 +87,12 @@ export interface CatalogProvider {
 export interface CanonicalModel {
   id: string;
   name: string;
+  /**
+   * Ids other routes (OpenRouter, a catalog slot, a local runtime, a member) use for the same
+   * weights, matched exactly (ADR 0083 decision 4). They only group routes in Inference: rankings,
+   * exclusions and stored stacks use `id`.
+   */
+  aliases?: string[];
 }
 
 export interface ConfidentialCatalog {

@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { LAST_CALL_SECONDS, type RunningWorkItem, type UpdateSnapshot } from '../../shared/types/updates';
-import { Sheet } from '../components/ui/sheet';
+import { Sheet } from '@boundaryapp/ui/sheet';
 import { WorkingDot } from './chat/WorkingDot';
 import { APP_NAME } from '../../shared/buildIdentity';
 import { errorText } from '../../shared/utils/errorText';
-import { Button } from '../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { describeUpdate, remainingTasks, type UpdateActionId, type UpdateStage } from './updateModel';
 import { cardOpenedStore, updatesStore, useCardOpened, useUpdates } from './updatesStore';
 

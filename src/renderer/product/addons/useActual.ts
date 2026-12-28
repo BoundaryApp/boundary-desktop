@@ -2,7 +2,7 @@ import type { ActualBudget, ActualBudgetState, ActualOverview } from '../../../s
 import { hostOf } from '../../../shared/utils/endpointUrl';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { createOverviewStore, lineFromIpc } from './addonPageActions';
-import { ADDON_SLUG_RULE } from './addonCopy';
+import { ADDON_SLUG_RULE, entryName } from './addonCopy';
 import { THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
 
 // Actual Budget's connected budgets, shared by the detail page, the store card and the Services
@@ -21,7 +21,7 @@ export const refreshActual = overview.refresh;
 
 export const useActualOverview = overview.useOverview;
 
-export const budgetName = (b: Pick<ActualBudget, 'slug'>): string => `budget-${b.slug}`;
+export const budgetName = (b: Pick<ActualBudget, 'slug'>): string => entryName('actual', b.slug);
 
 /** States that need the person: everything but `ok`, not yet checked, and this Mac's server turned off on purpose. */
 export function needsAttention(b: ActualBudget): boolean {
@@ -74,7 +74,7 @@ export function connectErrorText(error: string, slug: string, server: string): s
     case 'bad_slug':
       return ADDON_SLUG_RULE;
     case 'exists':
-      return `budget-${slug} is already connected. Choose another name, or replace it.`;
+      return `${entryName('actual', slug)} is already connected. Choose another name, or replace it.`;
     case 'login_refused':
       return 'The server didn’t accept that password.';
     case 'token_expired':

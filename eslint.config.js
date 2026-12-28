@@ -6,8 +6,11 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 import importX from 'eslint-plugin-import-x';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
+import addonScriptTimeouts from './scripts/eslint/addon-script-timeouts.mjs';
 import noAppNameLiteral from './scripts/eslint/no-app-name-literal.mjs';
+import noConsoleOnlyLog from './scripts/eslint/no-console-only-log.mjs';
 import noHandBusyState from './scripts/eslint/no-hand-busy-state.mjs';
+import noStackedDocComments from './scripts/eslint/no-stacked-doc-comments.mjs';
 
 /** Files tsconfig.json leaves out, so type-aware rules can't run on them. Tests are exempt anyway. */
 const testFiles = [
@@ -67,13 +70,13 @@ const resultShapeFiles = ['src/shared/ipc/result.ts', 'packages/circles/src/shar
 /**
  * The message or class of a thrown value written out inline. `errorText` and `errorName` live in
  * src/shared/utils/errorText.ts; packages/circles can't import src/shared and has its own in
- * src/main/errorKind.ts. Spread with the result-shape list wherever a block sets its own
+ * src/main/errorKind.ts, and packages/ui its own in src/lib/error-text.ts. Spread with the result-shape list wherever a block sets its own
  * `no-restricted-syntax`. A ternary on `e instanceof Error` (alone or before `&&`) that reads
  * `e.message`, calls a method on it or reads `e.name` is a copy, whatever the other branch is:
  * errorText's fallback argument covers a sentence there. `(e as Error).message` is one too.
  */
 const errorTextMessage =
-  'Use errorText(error) from src/shared/utils/errorText.ts (in packages/circles, from src/main/errorKind.ts); pass a fallback sentence as its second argument. For a log that must not carry the message, use errorName(error).';
+  'Use errorText(error) from src/shared/utils/errorText.ts (in packages/circles, from src/main/errorKind.ts; in packages/ui, from src/lib/error-text.ts); pass a fallback sentence as its second argument. For a log that must not carry the message, use errorName(error).';
 const errorNameMessage =
   'Use errorName(error) from src/shared/utils/errorText.ts (in packages/circles, from src/main/errorKind.ts).';
 /** `e instanceof Error`, alone or as the left side of `&&`, as a ConditionalExpression's test. */
@@ -98,7 +101,11 @@ const errorSyntax = [
     message: errorTextMessage,
   },
 ];
-const errorHelperFiles = ['src/shared/utils/errorText.ts', 'packages/circles/src/main/errorKind.ts'];
+const errorHelperFiles = [
+  'src/shared/utils/errorText.ts',
+  'packages/circles/src/main/errorKind.ts',
+  'packages/ui/src/lib/error-text.ts',
+];
 
 /**
  * A plain-object check or a cast to `Record<string, unknown>` written by hand. `isRecord` and
@@ -219,6 +226,22 @@ const scalarSyntax = [
   message:
     'Use textOr(value, fallback), filledText(value) or finiteNumber(value) from src/shared/utils/coerce.ts.',
 }));
+
+/**
+ * A promise seeded with `Promise.resolve()` and chained onto by hand to run work one at a time.
+ * `createSerialQueue` lives in src/shared/utils/serialQueue.ts, and in src/shared/utils.ts of
+ * packages/circles. Spread with the lists above wherever a block sets its own
+ * `no-restricted-syntax`.
+ */
+const resolvedSeed = (at) =>
+  `[${at}.callee.object.name='Promise'][${at}.callee.property.name='resolve'][${at}.arguments.length=0]`;
+const serialQueueSyntax = [`VariableDeclarator${resolvedSeed('init')}`, `PropertyDefinition${resolvedSeed('value')}`].map(
+  (selector) => ({
+    selector,
+    message:
+      'Run work one at a time with createSerialQueue from src/shared/utils/serialQueue.ts (in packages/circles, from src/shared/utils.ts). A promise others wait on until something is ready is not a queue: disable this line and say what it marks.',
+  })
+);
 
 /** src/shared holds the cross-process types, whose results are keyed on `success`, not `ok`. */
 const okShapeSyntax = [
@@ -374,6 +397,18 @@ const noRawRendererSend = {
   },
 };
 
+/** The repository's own rules, one object because ESLint refuses two for one plugin name. */
+const boundary = {
+  rules: {
+    'addon-script-timeouts': addonScriptTimeouts,
+    'no-raw-renderer-send': noRawRendererSend,
+    'no-app-name-literal': noAppNameLiteral,
+    'no-hand-busy-state': noHandBusyState,
+    'no-console-only-log': noConsoleOnlyLog,
+    'no-stacked-doc-comments': noStackedDocComments,
+  },
+};
+
 /**
  * Experiments may add folders for lint to skip, under `eslint` in their allowances file. Absent
  * from the public repository, where the list is empty.
@@ -493,15 +528,7 @@ export default defineConfig([
   {
     files: ['src/**/*.{ts,tsx}', 'packages/*/src/**/*.{ts,tsx}'],
     ignores: [...testFiles, ...ipcHelperFiles, ...rawIpcAllowed],
-    plugins: {
-      boundary: {
-        rules: {
-          'no-raw-renderer-send': noRawRendererSend,
-          'no-app-name-literal': noAppNameLiteral,
-          'no-hand-busy-state': noHandBusyState,
-        },
-      },
-    },
+    plugins: { boundary },
     rules: {
       'no-restricted-imports': [
         'error',
@@ -523,6 +550,18 @@ export default defineConfig([
   },
   {
     files: ['src/**/*.{ts,tsx}', 'packages/*/src/**/*.{ts,tsx}'],
+    ignores: ['src/main/services/assistant/hermes/vendor/**'],
+    plugins: { boundary },
+    rules: { 'boundary/no-stacked-doc-comments': 'error' },
+  },
+  {
+    files: ['src/main/services/addons/**/*.{ts,tsx}'],
+    ignores: [...testFiles, 'src/main/services/addons/addonScript.ts'],
+    plugins: { boundary },
+    rules: { 'boundary/addon-script-timeouts': 'error' },
+  },
+  {
+    files: ['src/**/*.{ts,tsx}', 'packages/*/src/**/*.{ts,tsx}'],
     ignores: [
       ...testFiles,
       ...resultShapeFiles,
@@ -538,6 +577,7 @@ export default defineConfig([
         ...membershipSyntax,
         ...atomicWriteSyntax,
         ...scalarSyntax,
+        ...serialQueueSyntax,
       ],
     },
   },
@@ -545,7 +585,7 @@ export default defineConfig([
     files: ['src/shared/**/*.{ts,tsx}'],
     ignores: [...testFiles, ...resultShapeFiles, ...errorHelperFiles],
     rules: {
-      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...okShapeSyntax, ...errorSyntax, ...recordSyntax, ...membershipSyntax, ...scalarSyntax],
+      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...okShapeSyntax, ...errorSyntax, ...recordSyntax, ...membershipSyntax, ...scalarSyntax, ...serialQueueSyntax],
     },
   },
   {
@@ -559,6 +599,7 @@ export default defineConfig([
         ...recordSyntax,
         ...membershipSyntax,
         ...shortKeySyntax,
+        ...serialQueueSyntax,
       ],
     },
   },
@@ -567,27 +608,33 @@ export default defineConfig([
     // and two of them name helpers it can't import.
     files: [shortKeyFile],
     rules: {
-      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...errorSyntax, ...recordSyntax, ...membershipSyntax],
+      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...errorSyntax, ...recordSyntax, ...membershipSyntax, ...serialQueueSyntax],
     },
   },
   {
     // The files resultShapeSyntax and errorSyntax skip hold those helpers, not key slices.
     files: ['packages/circles/src/shared/channels.ts', 'packages/circles/src/main/errorKind.ts'],
-    rules: { 'no-restricted-syntax': ['error', ...shortKeySyntax] },
+    rules: { 'no-restricted-syntax': ['error', ...shortKeySyntax, ...serialQueueSyntax] },
   },
   {
     // The helpers' own bodies are the checks recordSyntax refuses elsewhere.
     files: recordHelperFiles,
     rules: {
-      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...errorSyntax, ...membershipSyntax],
+      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...errorSyntax, ...membershipSyntax, ...serialQueueSyntax],
     },
   },
   {
     // The same options for the circles helper, which the block above would leave without shortKeySyntax.
     files: ['packages/circles/src/shared/utils.ts'],
     rules: {
-      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...errorSyntax, ...membershipSyntax, ...shortKeySyntax],
+      'no-restricted-syntax': ['error', ...resultShapeSyntax, ...errorSyntax, ...membershipSyntax, ...shortKeySyntax, ...serialQueueSyntax],
     },
+  },
+  {
+    files: ['src/main/**/*.{ts,tsx}'],
+    ignores: [...testFiles, 'src/main/services/assistant/hermes/vendor/**'],
+    plugins: { boundary },
+    rules: { 'boundary/no-console-only-log': 'error' },
   },
   {
     files: ['src/main/**/*.{ts,tsx}', 'packages/circles/src/main/**/*.{ts,tsx}'],
@@ -627,6 +674,7 @@ export default defineConfig([
         ...membershipSyntax,
         ...atomicWriteSyntax,
         ...scalarSyntax,
+        ...serialQueueSyntax,
       ],
     },
   },

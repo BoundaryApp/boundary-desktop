@@ -7,7 +7,7 @@ import {
   type CircleSnapshot,
   type SharedServicesView,
 } from '@boundary/circles/shared';
-import { Callout } from '../../../components/ui/alert';
+import { Callout } from '@boundaryapp/ui/alert';
 import { openInference } from '../../inference/inferenceNavigation';
 import { openAddonPage, openTwenty, sharedRowId } from '../../addons/addonNavigation';
 import type { ShareWords } from '../../addons/SharedServices';

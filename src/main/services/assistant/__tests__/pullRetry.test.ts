@@ -13,6 +13,7 @@ describe('isTransientPullError', () => {
     'Error response from daemon: Get "https://registry-1.docker.io/v2/": net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers)',
     'failed to copy: httpReadSeeker: failed open: unexpected status code https://ghcr.io/v2/x/y/blobs/sha256:abc: 503 Service Unavailable',
     'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp: lookup registry-1.docker.io: no such host',
+    'failed to do request: Head "https://registry-1.docker.io/v2/library/python/manifests/3.12-alpine": dial tcp: lookup registry-1.docker.io on 127.0.0.11:53: server misbehaving',
     'error pulling image configuration: download failed after attempts=6: unexpected EOF',
   ])('matches a registry network failure: %s', (message) => {
     expect(isTransientPullError(new Error(message))).toBe(true);

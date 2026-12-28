@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 
 /** Chromium's "navigation aborted", which the board's own redirects and guards cause. */
 const ERR_ABORTED = -3;

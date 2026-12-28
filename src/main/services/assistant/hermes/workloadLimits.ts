@@ -5,7 +5,7 @@ import { modelServerJsonGetter } from '../hermesProfileLimits';
 import { getSlotLlmConnection } from '../../onboarding/OpenAiOnboardingStore';
 
 // How many turns a local model server runs at once (workload plan Phase 1a, step 1). The
-// server's own count where it reports one, else 1; **Replies at once** in Settings → Inference
+// server's own count where it reports one, else 1; **Replies at once** in Inference
 // replaces it per server. Checked against the servers' sources (see the plan's open question):
 //   LM Studio  GET /api/v1/models → models[].loaded_instances[].config.parallel (per loaded model)
 //   llama.cpp  GET /props → total_slots (needs the API key when the server has one)

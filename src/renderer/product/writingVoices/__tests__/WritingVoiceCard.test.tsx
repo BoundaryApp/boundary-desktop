@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import type { WritingVoiceView } from '../../../../shared/types/writingVoices';
+import { FILE_MANAGER } from '../../thisHost';
 import { WritingVoiceCard } from '../WritingVoiceCard';
 
 const api = {
@@ -71,7 +72,8 @@ describe('WritingVoiceCard', () => {
   it('offers Try again after a failed calibration', () => {
     show(view({ status: 'not-calibrated', style: null, calibratedAt: null, lastError: 'Start the assistant first.' }));
     expect(screen.getByText('Not calibrated')).toBeTruthy();
-    expect(screen.getByText('Start the assistant first.')).toBeTruthy();
+    // A lasting state, not an answer to something just pressed, so it isn't announced.
+    expect(screen.getByText('Start the assistant first.').getAttribute('role')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(api.calibrate).toHaveBeenCalledWith('ops');
     expect(screen.queryByRole('button', { name: 'Open STYLE.md' })).toBeNull();
@@ -186,6 +188,20 @@ describe('WritingVoiceCard', () => {
     show(view());
     fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
     expect(await screen.findByText("1 chat that kept this voice goes back to its agent's voice.")).toBeTruthy();
+  });
+
+  it.each([
+    ['Open STYLE.md', api.openStyle],
+    [`Show in ${FILE_MANAGER}`, api.reveal],
+  ])('says why %s did nothing, and clears it when a retry works', async (name, call) => {
+    call.mockResolvedValueOnce({ success: false, error: 'That file is not there any more.' });
+    show(view());
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect((await screen.findByRole('alert')).textContent).toBe('That file is not there any more.');
+    expect(call).toHaveBeenCalledWith('ops');
+    call.mockResolvedValueOnce({ success: true });
+    fireEvent.click(screen.getByRole('button', { name }));
+    await waitFor(() => expect(screen.queryByText('That file is not there any more.')).toBeNull());
   });
 
   it('shows a thrown save error and is no longer busy', async () => {

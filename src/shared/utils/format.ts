@@ -44,6 +44,15 @@ export function abbreviateHome(path: string): string {
   return match ? `~${match[1] ?? ''}` : path;
 }
 
+/**
+ * The last part of a host path, with POSIX or Windows separators and any trailing ones ignored:
+ * "C:\code\app\" reads "app". A path with no named part ("/") comes back unchanged. For container
+ * and project-relative paths split on "/" instead: a backslash can be part of a name there.
+ */
+export function pathBasename(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
+
 /** One decimal below 10 with a trailing ".0" dropped; whole numbers from 10 up. */
 function roundForDisplay(value: number): string {
   if (value >= 10) return String(Math.round(value));

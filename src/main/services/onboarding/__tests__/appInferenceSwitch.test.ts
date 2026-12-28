@@ -21,11 +21,11 @@ vi.mock('../../assistant/AssistantStackService', () => ({
     new Promise((finish) => stack.calls.push({ options, finish })),
   isAssistantStackReady: async () => stack.ready,
 }));
-vi.mock('../../assistant/AssistantStackStore', () => ({ getLastAppliedLlm }));
+vi.mock('../../assistant/AssistantStackStore', () => ({ getLastAppliedLlm, llmFingerprintsMatch: () => true }));
 vi.mock('../../assistant/hermes/hermesRunningTurns', () => ({ listRunningTurns }));
 vi.mock('../../windows', () => ({ broadcast }));
 
-import { cancelAppSwitch, currentAppSwitch, switchAppInference } from '../appInferenceSwitch';
+import { applyAppDefaultToHermes, cancelAppSwitch, currentAppSwitch, switchAppInference } from '../appInferenceSwitch';
 import {
   clearOpenAiConfig,
   getOpenAiOnboardingStatus,
@@ -291,5 +291,19 @@ describe('cancelling a switch', () => {
   it('does nothing when no switch is running', async () => {
     expect(await cancelAppSwitch()).toMatchObject({ success: true, status: { appDefault: 'local' } });
     expect(published()).toEqual([]);
+  });
+});
+
+describe('applyAppDefaultToHermes', () => {
+  it('logs a failed apply without its text, which can quote the endpoint', async () => {
+    const lines = recordDebugLog();
+    const asked = stack.calls.length;
+    const applying = applyAppDefaultToHermes();
+    await vi.waitFor(() => expect(stack.calls.length).toBe(asked + 1));
+    stack.calls[asked].finish({ success: false, error: 'http://models.example/v1 refused the key' });
+    expect(await applying).toEqual({});
+    expect(lines.filter((line) => line.message.startsWith('App default apply'))).toEqual([
+      { area: 'assistant-stack', message: 'App default apply failed', data: { slot: getAppDefaultSlot() } },
+    ]);
   });
 });

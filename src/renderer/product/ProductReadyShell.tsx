@@ -199,7 +199,7 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
   // Agent chats live in the host, not in a screen, so a chat can be open in two views.
   return (
     <ChatRuntimeHost>
-      <div className="workbench flex h-screen w-screen overflow-hidden">
+      <div className="workbench wb-page flex h-screen w-screen overflow-hidden">
         <ProductIconRail active={view} onNavigate={onNavigate} inert={Boolean(sheetRequest)} />
         {/* Keep this a flex column: screens scroll by taking `flex: 1; min-height: 0` here.
             As a plain block they grow to their content and the overflow is clipped. */}

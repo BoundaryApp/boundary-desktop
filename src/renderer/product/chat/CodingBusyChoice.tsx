@@ -1,6 +1,6 @@
 import React from 'react';
 import type { CodingAgentBusy } from '../../../shared/types/codingFolders';
-import { Callout } from '../../components/ui/alert';
+import { Callout } from '@boundaryapp/ui/alert';
 
 /**
  * The wait-or-stop choice every coding-grant entry point offers when a coding task is running:

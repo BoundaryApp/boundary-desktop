@@ -13,11 +13,12 @@ import type { ModelRouteOption } from './models';
 import { PoolDetails } from './PoolDetails';
 import { describeStackRow, TURN_ESTIMATE_NOTE, type RoutePill, type StackRowView } from './stackRow';
 import { entryState, moveEntry, skipReason, type DryRunStep } from './stack';
-import { Button } from '../../components/ui/button';
+import { Button } from '@boundaryapp/ui/button';
 import { testSlot } from '../../onboarding/modelConnection';
 import './inference.css';
 import { errorText } from '../../../shared/utils/errorText';
 import { THIS_HOST_TITLE } from '../thisHost';
+import { CONFIDENTIAL_COPY } from './confidentialCopy';
 
 /** Who stands behind an entry, for "Trust Maya" and the skip reasons. */
 function providerName(entry: InferenceChainEntry, circles: CirclesState): string {
@@ -139,7 +140,7 @@ const OUTCOME_CLASS: Record<DryRunStep['outcome'], string> = {
 function stepLine(step: DryRunStep): string {
   if (step.outcome === 'answers') return 'Answers now';
   if (step.outcome === 'skipped') return step.reason;
-  if (step.outcome === 'private') return 'A private project stops before this';
+  if (step.outcome === 'private') return CONFIDENTIAL_COPY.privateStopsHere;
   return 'If the one above fails';
 }
 

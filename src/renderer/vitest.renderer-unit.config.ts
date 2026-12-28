@@ -3,6 +3,8 @@ import { resolve } from 'path';
 
 /** Experiments sit beside renderer/ and are absent from the public repository. */
 const experimentsDir = resolve(import.meta.dirname, '../experiments');
+/** The UI package's component tests run with the renderer's. */
+const uiDir = resolve(import.meta.dirname, '../../packages/ui/src');
 
 /** Renderer unit tests that mock window.electronAPI (no Electron harness). */
 export default defineConfig({
@@ -12,6 +14,7 @@ export default defineConfig({
     environment: 'happy-dom',
     include: [
       'src/renderer/**/__tests__/**/*.test.{ts,tsx}',
+      `${uiDir}/__tests__/**/*.test.{ts,tsx}`,
       `${experimentsDir}/*/renderer/**/__tests__/**/*.test.{ts,tsx}`,
     ],
     exclude: ['node_modules', 'dist', 'out'],
