@@ -1,7 +1,7 @@
 {
   "name": "boundary-desktop",
   "productName": "Boundary",
-  "version": "0.0.1",
+  "version": "0.0.2-rc.2",
   "description": "Boundary",
   "main": ".vite/build/index.js",
   "type": "module",
