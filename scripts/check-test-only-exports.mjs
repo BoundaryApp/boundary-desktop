@@ -65,7 +65,6 @@ function withoutExperiments() {
     { file: 'src/main/services/assistant/hermes/hermesAgentStore.ts', symbol: 'listProjectCrossings', reason },
     { file: 'src/main/services/assistant/hermes/hermesProjectRemove.ts', symbol: 'removeHermesFolderProjects', reason },
     { file: 'src/main/services/assistant/hermes/hermesSessionDelete.ts', symbol: 'deleteHermesSession', reason },
-    { file: 'src/main/services/assistant/hermes/hermesSessionIds.ts', symbol: 'screenIdsFor', reason },
     { file: 'src/main/services/assistant/hermes/hermesTurnWaiter.ts', symbol: 'waitForTurnOutcome', reason },
     { file: 'src/main/services/inference/confidential/appConfidentialService.ts', symbol: 'getAppConfidentialService', reason },
     { file: 'src/main/services/inference/confidential/devEcho.ts', symbol: 'answeredWithCalls', reason },
@@ -76,6 +75,16 @@ function withoutExperiments() {
     { file: 'src/renderer/product/chat/newChatDraft.ts', symbol: 'startNewChatWithDraft', reason },
     { file: 'src/shared/skillWrites.ts', symbol: 'isSkillApprovalOff', reason },
     { file: 'src/shared/skillWrites.ts', symbol: 'parseSkillApproval', reason },
+    { file: 'src/main/services/assistant/hermes/kanbanTestTasks.ts', symbol: 'fileTestTask', reason },
+    { file: 'src/main/services/assistant/hermes/kanbanTestTasks.ts', symbol: 'removeTestTask', reason },
+    { file: 'src/main/services/assistant/hermes/kanbanTestTasks.ts', symbol: 'commentOnTestTask', reason },
+    { file: 'src/main/services/assistant/hermes/kanbanTestTasks.ts', symbol: 'othersThatCouldStart', reason },
+    { file: 'src/main/services/assistant/stackStartActivity.ts', symbol: 'isStackStartRunning', reason },
+    { file: 'src/main/services/hostBridge/hostBridgeService.ts', symbol: 'pauseHostBridge', reason },
+    { file: 'src/main/services/hostBridge/hostBridgeService.ts', symbol: 'resumeHostBridge', reason },
+    { file: 'src/main/services/inference/confidential/devEcho.ts', symbol: 'setEchoOtherStep', reason },
+    { file: 'src/main/services/inference/confidential/devEcho.ts', symbol: 'setEchoCalendar', reason },
+    { file: 'src/main/services/inference/confidential/devEchoTasks.ts', symbol: 'cueEchoTask', reason },
   ];
 }
 

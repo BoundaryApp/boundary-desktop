@@ -37,20 +37,22 @@ const allow: Allowance[] = [
 function withoutExperiments(): Allowance[] {
   const reason = 'Used only by experiments, which this tree does not have.';
   return [
-    { type: 'exports', file: 'src/main/services/inference/askChatModelOnce.ts', symbol: 'askChatModelOnce', reason },
     { type: 'exports', file: 'src/main/services/inference/askChatModelOnce.ts', symbol: 'chatModelReady', reason },
     { type: 'exports', file: 'src/main/services/assistant/hermes/builtinAgentName.ts', symbol: 'notifyBuiltinAgentNameChanged', reason },
     { type: 'exports', file: 'src/main/services/addons/ipcHandlers.ts', symbol: 'readListings', reason },
     { type: 'exports', file: 'src/main/services/assistant/hermes/workloadLimits.ts', symbol: 'getRepliesAtOnceOverride', reason },
     { type: 'exports', file: 'src/main/services/hostBridge/auditLog.ts', symbol: 'getAuditLogPath', reason },
     { type: 'exports', file: 'src/main/services/inference/confidential/devEcho.ts', symbol: 'ECHO_RING_SIZE', reason },
-    { type: 'exports', file: 'src/main/services/inference/confidential/devEcho.ts', symbol: 'isDirectiveTag', reason },
-    { type: 'exports', file: 'src/main/services/inference/confidential/devEcho.ts', symbol: 'isPersonTag', reason },
     { type: 'exports', file: 'src/main/services/runs/runJournal.ts', symbol: 'setJournalObserver', reason },
     { type: 'exports', file: 'src/renderer/product/chat/__tests__/workbenchChatScreenHarness.tsx', symbol: 'createChannel', reason },
     { type: 'exports', file: 'src/renderer/product/chat/sharedFolderProject.ts', symbol: 'sharedTag', reason },
     { type: 'exports', file: 'src/renderer/product/chat/sharedFolderProject.ts', symbol: 'NO_LONGER_SHARED', reason },
     { type: 'exports', file: 'src/renderer/product/chat/whosHerePref.ts', symbol: 'setWhosHereOpen', reason },
+    { type: 'exports', file: 'src/main/services/assistant/hermes/hermesAgents.ts', symbol: 'REGISTRY_REL', reason },
+    { type: 'exports', file: 'src/main/services/assistant/hermes/hermesKanban.ts', symbol: 'KanbanMissingError', reason },
+    { type: 'exports', file: 'src/main/services/assistant/writingVoices/writingVoicesIpc.ts', symbol: 'trashWritingVoice', reason },
+    { type: 'exports', file: 'src/main/services/inference/confidential/devEcho.ts', symbol: 'isCodeTag', reason },
+    { type: 'exports', file: 'src/main/services/inference/confidential/devEcho.ts', symbol: 'ECHO_PLAN', reason },
     { type: 'exports', file: 'src/shared/utils/nonPublicRanges.ts', symbol: 'IPV4_MAPPED_V6', reason },
   ];
 }
