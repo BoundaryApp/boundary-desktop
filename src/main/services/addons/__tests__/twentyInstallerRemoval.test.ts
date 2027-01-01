@@ -270,6 +270,7 @@ describe('addon removal', () => {
     expect(deps.setInstalled).toHaveBeenCalledWith(false);
     expect(deps.setInstalled).not.toHaveBeenCalledWith(true);
     expect(fs.existsSync(path.join(dataRoot, 'twenty'))).toBe(true);
+    expect(deps.forgetVersion).not.toHaveBeenCalled();
 
     fs.chmodSync(dataRoot, 0o755);
     const composeCalls = calls.length;
@@ -286,6 +287,7 @@ describe('addon removal', () => {
       restart: 'waiting',
     });
     expect(fs.existsSync(path.join(dataRoot, 'twenty'))).toBe(false);
+    expect(deps.forgetVersion).toHaveBeenCalledTimes(1);
   });
 
   it('refuses in local stack mode before any step runs', async () => {

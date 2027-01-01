@@ -31,7 +31,11 @@ vi.mock('../../onboarding/inferenceStatus', () => ({
   useInferenceStatus: (): Partial<InferenceStatusState> => ({ status: null, error: null }),
 }));
 vi.mock('../PasswordsLoginsPanel', () => ({
-  PasswordsLoginsPanel: ({ initialAgentSlug }: { initialAgentSlug?: string }) => <p>{`logins:${initialAgentSlug}`}</p>,
+  // Reads the agent once, as the real panel does.
+  PasswordsLoginsPanel: ({ initialAgentSlug }: { initialAgentSlug?: string }) => {
+    const [slug] = useState(initialAgentSlug);
+    return <p>{`logins:${slug}`}</p>;
+  },
 }));
 vi.mock('../CodingFoldersPanel', () => ({ CodingFoldersPanel: (): null => null }));
 vi.mock('../AgentBrowserPanel', () => ({ AgentBrowserPanel: (): null => null }));
@@ -158,6 +162,13 @@ describe('Settings panels over the current screen', () => {
     expect(mounts.chat).toBe(1);
   });
 
+  it('follows a second request for the panel that is open', () => {
+    render(<ProductReadyShell view="settings" onNavigate={vi.fn()} />);
+    act(() => openSettings({ tab: 'passwords', agentSlug: 'researcher' }));
+    act(() => openSettings({ tab: 'passwords', agentSlug: 'editor' }));
+    expect(screen.getByText('logins:editor')).toBeTruthy();
+  });
+
   it('closes when the destination changes', () => {
     const onNavigate = vi.fn();
     const { rerender } = render(<ProductReadyShell view="chat" onNavigate={onNavigate} />);
@@ -179,7 +190,7 @@ describe('Settings panels over the current screen', () => {
   it('leaves the heading to panels that have their own', () => {
     render(<ProductReadyShell view="chat" onNavigate={vi.fn()} />);
     act(() => openSettings({ tab: 'coding' }));
-    const dialog = screen.getByRole('dialog', { name: 'Coding agent' });
+    const dialog = screen.getByRole('dialog', { name: 'Coding folders' });
     expect(dialog.querySelector('h1')).toBeNull();
     fireEvent.keyDown(window, { key: 'Escape' });
     act(() => openSettings({ tab: 'updates' }));

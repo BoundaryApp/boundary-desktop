@@ -146,13 +146,14 @@ function quietTaskIds(): Set<string> {
   return out;
 }
 
-class NotAvailableError extends Error {}
+/** The stack has no kanban plugin. */
+export class KanbanMissingError extends Error {}
 
 /**
  * A refused board call. `detail` is the plugin's own explanation (it can name tasks), so it
  * goes to the owner's screen only, never into the message that logs see.
  */
-class KanbanHttpError extends Error {
+export class KanbanHttpError extends Error {
   constructor(
     path: string,
     readonly status: number,
@@ -285,7 +286,7 @@ async function api(
       continue;
     }
     if (res.status === 404 && path.startsWith('/board')) {
-      throw new NotAvailableError('kanban plugin not found');
+      throw new KanbanMissingError('kanban plugin not found');
     }
     if (!res.ok) {
       let detail: string | null = null;
@@ -300,6 +301,9 @@ async function api(
   }
   throw new Error('kanban: dashboard login was refused');
 }
+
+/** `api` for kanbanTestTasks.ts, which files and removes a test run's own tasks. Nothing else uses it. */
+export { api as kanbanApi };
 
 function publish(next: KanbanSnapshot): void {
   snapshot = next;
@@ -402,7 +406,7 @@ function refresh(): Promise<void> {
   refreshing = readBoard()
     .then(() => feedFailures.succeeded('board'))
     .catch((err) => {
-      if (err instanceof NotAvailableError) throw err;
+      if (err instanceof KanbanMissingError) throw err;
       feedFailures.failed('board', 'board read failed', loggedError(err));
     })
     .finally(() => {
@@ -490,7 +494,7 @@ async function connect(): Promise<void> {
     await openEvents();
     feedFailures.succeeded('feed');
   } catch (err) {
-    if (err instanceof NotAvailableError) {
+    if (err instanceof KanbanMissingError) {
       if (snapshot.available) publish({ ...EMPTY, checkedAt: snapshot.checkedAt });
       scheduleReconnect(UNAVAILABLE_RETRY_MS);
       return;

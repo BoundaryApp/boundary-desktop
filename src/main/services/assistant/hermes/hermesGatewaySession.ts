@@ -1,6 +1,6 @@
 import { broadcastSessionsChanged, emitHermesSessionsChanged } from './hermesSessionsChanged';
 import type { GatewayEvent, JsonRpcGatewayClient } from './vendor';
-import type { PromptSubmitStatus, RpcMethods } from './vendor/gateway-contract.generated';
+import type { CliExecResult, PromptSubmitStatus, RpcMethods } from './vendor/gateway-contract.generated';
 import { BrowserWindow } from 'electron';
 import { broadcast } from '../../windows';
 import { getLoginSaves } from '../loginSaves/loginSavesRuntime';
@@ -24,11 +24,18 @@ import {
   type CredentialRequestNotifier,
   type PendingApprovalAnswer,
 } from './hermesServerRequests';
+import { JsonRpcGatewayError } from './vendor/json-rpc-channel';
 import { SessionIdMap, type StoredIdArchive } from './hermesSessionIdMap';
 import { mapHistoryWindow, mapTranscriptMessages, type TranscriptRow } from './hermesTranscriptMap';
 import { errorIdentity } from '../../../../shared/utils/errorText';
 
 export { BOUNDARY_SESSION_SOURCE };
+/** How long Hermes gives a profile delete, in seconds. It took about 9 s with the gateway running. */
+const PROFILE_DELETE_TIMEOUT_S = 120;
+
+/** Hermes's code for a session it has no record of. */
+const SESSION_NOT_FOUND = 4007;
+
 export type { GatewayConnectionState, StoredIdArchive };
 
 type EventHandler = (event: GatewayEvent) => void;
@@ -49,6 +56,35 @@ export type HermesMcpMethod = 'reload.mcp' | 'mcp.servers.status' | 'mcp.servers
 export interface TurnLiveness {
   /** Seconds between `turn.heartbeat` events while a turn runs; null when none are sent. */
   heartbeatS: number | null;
+}
+
+/** A session's stored transcript, and what Hermes is doing with the session. */
+export interface SessionTranscript {
+  /** The live session's id, which its approvals are asked for by. */
+  runtimeId: string;
+  rows: TranscriptRow[];
+  /** A turn runs, or Hermes is building the agent that will run one. */
+  running: boolean;
+  /** When a resume last answered that Hermes would continue the turn its crash cut off; null when none did. */
+  continuedAt: number | null;
+  /**
+   * The session was live before this process first resumed it. A resume by an earlier Boundary may
+   * have had Hermes continue a turn, and that is answered once only.
+   */
+  liveBefore: boolean;
+}
+
+/** The parts of a `session.resume` answer read here. */
+interface ResumeReply {
+  session_id?: string;
+  stored_session_id?: string | null;
+  messages?: TranscriptRow[];
+  messages_omitted?: boolean | null;
+  running?: boolean | null;
+  status?: string | null;
+  /** Only the answer for a session that was already live has the key. */
+  turn_started_at?: number | null;
+  auto_continue?: { attempt: number } | null;
 }
 
 /**
@@ -76,6 +112,10 @@ export class HermesGatewaySession {
     closed: () => this.requests.clearDropped(),
   });
   private readonly sessionIds = new SessionIdMap();
+  /** When a resume of each stored session last answered `auto_continue`. */
+  private readonly continuedAt = new Map<string, number>();
+  /** Stored sessions this process created, or opened with its first resume. */
+  private readonly openedHere = new Set<string>();
   private readonly requests = new GatewayServerRequests({
     connection: this.connection,
     // Looked up on each call, so a test's stand-in for `ensureConnected` reaches these requests too.
@@ -109,8 +149,11 @@ export class HermesGatewaySession {
     this.requests.setApprovalNotifier(notifier, cleared);
   }
 
-  setCredentialRequestNotifier(notifier: CredentialRequestNotifier | null): void {
-    this.requests.setCredentialRequestNotifier(notifier);
+  setCredentialRequestNotifier(
+    notifier: CredentialRequestNotifier | null,
+    cleared: ((rpcRequestId: string) => void) | null = null
+  ): void {
+    this.requests.setCredentialRequestNotifier(notifier, cleared);
   }
 
   /** `notifier` returns false when no window can show the questions. */
@@ -196,12 +239,18 @@ export class HermesGatewaySession {
       throw new Error('session.create returned no session id');
     }
     if (result.stored_session_id) this.sessionIds.link(id, result.stored_session_id);
+    this.openedHere.add(result.stored_session_id || id);
     return id;
   }
 
   /** The stored id for a runtime id this client (or an earlier run) created or resumed; otherwise the id itself. */
   storedSessionId(sessionId: string): string {
     return this.sessionIds.stored(sessionId);
+  }
+
+  /** `toId`'s session takes over from `fromId`'s, which Hermes never stored: the old ids lead to it. */
+  replaceSession(fromId: string, toId: string): void {
+    this.sessionIds.replace(fromId, toId);
   }
 
   /** The latest runtime id this connection opened for a stored id, if any. */
@@ -234,6 +283,23 @@ export class HermesGatewaySession {
       mirror_exclude: ['BOUNDARY_CALENDAR_*'],
       clone_from: null,
     });
+  }
+
+  /**
+   * Runs `hermes profile delete <name> --yes`: Hermes stops the profile's gateway and removes its
+   * folder. Only the exit code is answered, since the output holds paths. The code doesn't settle
+   * whether the profile is gone (it is non-zero when only routing cleanup is left), so read the
+   * folder after. Throws when Hermes won't run the command.
+   */
+  async deleteProfile(name: string): Promise<{ code: number }> {
+    const client = await this.ensureConnected();
+    const { blocked, code } = await client.request<CliExecResult>(
+      'cli.exec',
+      { argv: ['profile', 'delete', name, '--yes'], timeout: PROFILE_DELETE_TIMEOUT_S },
+      (PROFILE_DELETE_TIMEOUT_S + 10) * 1000
+    );
+    if (blocked) throw new JsonRpcGatewayError('profile delete is blocked');
+    return { code };
   }
 
   /** Update a profile's soul and/or description; Hermes reports each section it applied. */
@@ -380,6 +446,10 @@ export class HermesGatewaySession {
   ): Promise<{
     sessionId: string;
     messages: HermesChatMessage[];
+    /** A turn is running on the live session. */
+    running: boolean;
+    /** Set on a cold resume when Hermes is about to continue a turn its own crash cut off. */
+    autoContinue: { attempt: number } | null;
   }> {
     const client = await this.ensureConnected();
     const params: Record<string, unknown> = {
@@ -390,19 +460,60 @@ export class HermesGatewaySession {
     Object.assign(params, profileParam(opts?.profile));
     if (opts?.omitMessages) params.omit_messages = true;
     if (opts && opts.context !== undefined) params.context = opts.context;
-    const result = (await client.request('session.resume', params)) as {
-      session_id?: string;
-      stored_session_id?: string | null;
-      messages?: TranscriptRow[];
-      messages_omitted?: boolean | null;
-    };
-    const runtimeId = result.session_id ?? sessionId;
-    this.sessionIds.link(runtimeId, result.stored_session_id || sessionId);
+    const result = (await client.request('session.resume', params)) as ResumeReply;
+    const { runtimeId } = this.noteResumed(sessionId, result);
     const messages =
       result.messages_omitted === true
         ? []
         : mapTranscriptMessages(result.messages ?? []);
-    return { sessionId: runtimeId, messages };
+    const attempt = result.auto_continue?.attempt;
+    return {
+      sessionId: runtimeId,
+      messages,
+      running: result.running === true,
+      autoContinue: typeof attempt === 'number' ? { attempt } : null,
+    };
+  }
+
+  /**
+   * Links a resumed session's ids. `auto_continue` is answered once, to whichever resume opened the
+   * session, so it is kept for a caller that asks about the turn later.
+   */
+  private noteResumed(askedId: string, reply: ResumeReply): { runtimeId: string; storedId: string } {
+    const runtimeId = reply.session_id ?? askedId;
+    const storedId = reply.stored_session_id || askedId;
+    this.sessionIds.link(runtimeId, storedId);
+    if (!('turn_started_at' in reply)) this.openedHere.add(storedId);
+    if (typeof reply.auto_continue?.attempt === 'number') this.continuedAt.set(storedId, Date.now());
+    return { runtimeId, storedId };
+  }
+
+  /**
+   * A stored session's transcript as Hermes sends it, tool rows included, resumed under the id
+   * Hermes stores it by. Null when Hermes has no such session, as before its first prompt.
+   */
+  async readTranscript(sessionId: string, opts?: { profile?: string | null }): Promise<SessionTranscript | null> {
+    const client = await this.ensureConnected();
+    const asked = this.storedSessionId(sessionId);
+    let reply: ResumeReply;
+    try {
+      reply = (await client.request('session.resume', {
+        session_id: asked,
+        source: BOUNDARY_SESSION_SOURCE,
+        ...profileParam(opts?.profile),
+      })) as ResumeReply;
+    } catch (error) {
+      if (error instanceof JsonRpcGatewayError && error.code === SESSION_NOT_FOUND) return null;
+      throw error;
+    }
+    const { runtimeId, storedId } = this.noteResumed(asked, reply);
+    return {
+      runtimeId,
+      rows: reply.messages ?? [],
+      running: reply.running === true || reply.status === 'starting',
+      continuedAt: this.continuedAt.get(storedId) ?? null,
+      liveBefore: !this.openedHere.has(storedId),
+    };
   }
 
   async getSessionHistory(sessionId: string): Promise<HermesChatMessage[]> {
@@ -462,16 +573,22 @@ export class HermesGatewaySession {
   async deleteSession(sessionId: string, opts?: { profile?: string | null }): Promise<void> {
     const client = await this.ensureConnected();
     const stored = this.storedSessionId(sessionId);
-    const runtime = this.runtimeSessionId(stored);
-    if (runtime) {
-      try {
-        await client.request('session.close', { session_id: runtime });
-      } catch (err) {
-        persistDebugLog('gateway', 'session.close before delete failed', { sessionId: stored, ...errorIdentity(err) });
-      }
-    }
+    await this.closeLiveSession(stored);
     await client.request('session.delete', { session_id: stored, ...profileParam(opts?.profile) });
     this.sessionIds.forgetStored(stored);
+  }
+
+  /** Closes the session's live copy, if this connection opened one. A failure is logged. */
+  async closeLiveSession(sessionId: string): Promise<void> {
+    const stored = this.storedSessionId(sessionId);
+    const runtime = this.runtimeSessionId(stored);
+    if (!runtime) return;
+    try {
+      const client = await this.ensureConnected();
+      await client.request('session.close', { session_id: runtime });
+    } catch (err) {
+      persistDebugLog('gateway', 'session.close before delete failed', { sessionId: stored, ...errorIdentity(err) });
+    }
   }
 
   /** Delete the project's database row. Its folder and files stay (ADR 0067 §2.5). */
@@ -564,10 +681,8 @@ export class HermesGatewaySession {
       source: BOUNDARY_SESSION_SOURCE,
       omit_messages: true,
       ...profileParam(profile),
-    })) as { session_id?: string; stored_session_id?: string | null };
-    const runtimeId = resumed.session_id ?? stored;
-    this.sessionIds.link(runtimeId, resumed.stored_session_id || stored);
-    return run(runtimeId);
+    })) as ResumeReply;
+    return run(this.noteResumed(stored, resumed).runtimeId);
   }
 
   /** The folder a session works in when it has no project (ADR 0024 §2). */
@@ -763,6 +878,11 @@ export class HermesGatewaySession {
     return result.status ?? (result.running ? 'working' : 'idle');
   }
 
+  /** `cancelPrompt` for a turn that must stop: dials, and rejects when Hermes doesn't take it. Runtime ids only. */
+  interruptTurn(runtimeId: string): Promise<void> {
+    return this.requests.interruptTurn(runtimeId);
+  }
+
   /** Stop a session's turn and deny its parked approvals. Never dials. */
   cancelPrompt(sessionId: string): Promise<void> {
     return this.requests.cancelPrompt(sessionId);
@@ -793,11 +913,14 @@ export function getHermesGatewaySession(): HermesGatewaySession {
         broadcast('hermes-chat:approval-cleared', { rpcRequestId });
       }
     );
-    sharedGateway.setCredentialRequestNotifier((event) => {
-      if (!BrowserWindow.getAllWindows().some((win) => !win.isDestroyed())) return false;
-      broadcast('hermes-chat:credential-request', event);
-      return true;
-    });
+    sharedGateway.setCredentialRequestNotifier(
+      (event) => {
+        if (!BrowserWindow.getAllWindows().some((win) => !win.isDestroyed())) return false;
+        broadcast('hermes-chat:credential-request', event);
+        return true;
+      },
+      (rpcRequestId) => broadcast('hermes-chat:credential-cleared', { rpcRequestId })
+    );
     sharedGateway.setClarifyRequestNotifier(
       (event) => {
         if (!BrowserWindow.getAllWindows().some((win) => !win.isDestroyed())) return false;

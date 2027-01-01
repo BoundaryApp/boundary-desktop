@@ -23,6 +23,7 @@ export {
 export {
   ensureAssistantStackAndApplyLlm,
   ensureAssistantStackOnLaunch,
+  ensureAssistantStackRunningAndResume,
 } from './stackLaunch';
 export {
   type ProjectMountRecreateOptions,

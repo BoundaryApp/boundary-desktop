@@ -4,6 +4,7 @@ import { useSharingAttention, CirclesScreen, AtMark, useCirclesUnread } from './
 import { AddonAttentionDot } from './addons/AddonStoppedAlert';
 import { AssistantServicesScreen } from './AssistantServicesScreen';
 import { ResourcesScreen } from './ResourcesScreen';
+import type { InferenceTab } from './inference/inferenceNavigation';
 import { InferenceScreen } from './inference/InferenceScreen';
 import { WorkbenchChatScreen } from './chat/WorkbenchChatScreen';
 import { useKanbanSnapshot } from './chat/kanbanActivity';
@@ -25,8 +26,8 @@ export type DestinationId = 'chat' | 'circles' | 'inference' | 'services' | 'res
 
 /** Shell state a destination's screen reads. */
 export interface DestinationScreenState {
-  /** A link about a model: Inference, at that person's row when one is named (ADR 0043 §6). */
-  inferencePerson: { person?: string; seq: number };
+  /** A link about a model: Inference, at that person's row or on that tab when one is named (ADR 0043 §6). */
+  inferenceFocus: { person?: string; tab?: InferenceTab; seq: number };
   /** Counts up for each request to open Inference's add-provider sheet. */
   addProviderRequest: number;
 }
@@ -166,8 +167,8 @@ export const DESTINATIONS: readonly Destination[] = [
     label: 'Inference',
     command: 'go-inference',
     Icon: InferenceIcon,
-    render: ({ inferencePerson, addProviderRequest }) => (
-      <InferenceScreen focusPerson={inferencePerson} addProviderRequest={addProviderRequest} />
+    render: ({ inferenceFocus, addProviderRequest }) => (
+      <InferenceScreen focusPerson={inferenceFocus} addProviderRequest={addProviderRequest} />
     ),
     reportName: 'Inference',
   },

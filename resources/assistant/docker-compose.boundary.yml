@@ -130,6 +130,11 @@ services:
       interval: 5s
       retries: 18
     working_dir: ${BOUNDARY_OPENCODE_WORKSPACE}
+    environment:
+      # Only the `local` provider, which is llm-proxy. Without it, an OpenCode that can't read its
+      # config file uses its own hosted models, which need no sign-in. OpenCode applies this over
+      # its config file and a project's; with no usable model a task fails instead.
+      - OPENCODE_CONFIG_CONTENT={"enabled_providers":["local"]}
     # From stack v0.3.19 OpenCode runs as HERMES_UID with HOME=/home/opencode. These targets
     # replace the stack's named volumes there. Its entrypoint chowns them to that uid on the first
     # start, which Docker Desktop keeps as an ownership xattr, so the host files stay as they are.

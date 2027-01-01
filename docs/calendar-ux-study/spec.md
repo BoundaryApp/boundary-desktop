@@ -52,7 +52,7 @@ Someone with an iCloud, Fastmail or Nextcloud calendar connects it from Boundary
 | Moment | Surface | Scene |
 | --- | --- | --- |
 | Asks about the calendar with none connected | Hermes says it can't see one and shows a **Connect a calendar** card | 1 |
-| Manages calendars | **Settings → Calendars**, a new tab after Passwords & Logins | 2, 7 |
+| Manages calendars | **Settings → Calendars**, a new tab after Passwords & Logins. Since the [settings spec](../settings-ux-study/spec.md)'s Phase 4, the **Calendar** tile in Services, in a sheet | 2, 7 |
 | Connects | A three-step sheet: provider, sign in (with a test), access per agent | 3–5 |
 | Waits | A checklist on the account card while Boundary registers the calendar | 6 |
 | Uses it | Reads show a tool chip naming the account and day. Changes raise an approval card | 8 |
@@ -112,7 +112,7 @@ No UI. Run each check against the running stack with a throwaway Radicale accoun
 - new `src/renderer/product/CalendarsPanel.tsx`, `ConnectCalendarSheet.tsx`
 - `src/main/services/assistant/hermes/hermesAgents.ts` and `hermesGatewaySession.ts` (`mirror_exclude` on new agents)
 
-1. **Settings → Calendars:** the empty state, the account card (status dot and pill, provider and URL, account, masked password, calendars, access, the "In chat" line), **Test**, **Change access** and **Remove** with an inline confirm.
+1. **Services → Calendar:** the empty state, the account card (status dot and pill, provider and URL, account, masked password, calendars, access, the "In chat" line), **Test**, **Change access** and **Remove** with an inline confirm.
 2. **Connect sheet** (decisions 3, 4, 5, 8, 9): provider, sign in with the probe, access. Read and Off only in this phase; Read and change appears in Phase 2.
 3. **Connecting** checklist: saved the sign-in, gave access, checked Hermes can read it (`mcp.servers.status` shows the entry connected with 8 tools). The calendar service is already running by then (decision 4).
 4. **New agents:** `profiles.create` gets `mirror_exclude: ["BOUNDARY_CALENDAR_*"]` (sent since the pin move), so `mirror_credentials` copies the model credentials without calendar passwords. Granting a new agent access writes its password into that agent's `.env`.
@@ -130,7 +130,7 @@ No UI. Run each check against the running stack with a throwaway Radicale accoun
 1. **Read and change** in the access step, mapped to all 14 tools with `trust: untrusted` (decision 6).
 2. **Approval card** for calendar writes (`mcp.server` starts with `calendar-`): the verb from `mcp.tool` ("add an event", "move an event", "delete an event", "invite someone"), the title, time and calendar from `mcp.arguments`, and the account from the server name. The buttons are **Add event** (or the matching verb) for `once` and **Don't add** for `deny`. An argument the card doesn't recognise falls back to the generic approval layout.
 3. **Broken sign-in:** when the daily probe or the tab-open probe gets a 401, the card turns red with the date it last worked, the likely cause for that provider, and **Replace password** first.
-4. **Replace password** reuses the sign-in step (with the test) and re-provisions every profile with access.
+4. **Replace password** reuses the sign-in step (with the test) and re-provisions every profile with access, then recreates caldav-mcp, which would otherwise go on using the old password for up to an hour. Removing a calendar recreates it too when another CalDAV calendar stays, so connecting it again uses the new password.
 
 **Acceptance**
 - [ ] 2.1 Asking Hermes to add an event raises one approval. Declining leaves the calendar unchanged and Hermes says it didn't add it.
@@ -140,8 +140,8 @@ No UI. Run each check against the running stack with a throwaway Radicale accoun
 
 ## Phase 3 · Chat entry point, Services
 
-1. **`offer_setup`** on the host bridge (decision 7), rendered as the **Connect a calendar** card. **Connect calendar** opens the sheet over Settings → Calendars, and closing it returns to the chat.
-2. **Services** lists Calendar: "Starts when you connect a calendar" when off, its status when on, and a link to Settings → Calendars.
+1. **`offer_setup`** on the host bridge (decision 7), rendered as the **Connect a calendar** card. **Connect calendar** opens the sheet over the chat, on Calendars, and closing it returns to the chat.
+2. **Services** lists Calendar: "Starts when you connect a calendar" when off, its status when on, and opens the calendars sheet.
 3. **Read-only replies:** an agent with Read that's asked to change an event says it can't and links to the access settings. This comes from the agent's tool list, so it needs no code beyond checking the wording in its SOUL.
 
 **Acceptance**
@@ -171,7 +171,7 @@ iCloud only accepts an app-specific password over CalDAV, and getting one is mos
 | Picks a provider | Calendars on this Mac first; iCloud, Google and Microsoft 365 rows point to it |
 | Connects the Mac's calendars | Three steps in the connect sheet: allow, choose calendars, access per agent |
 | Gets an app-specific password | **Show me how** on the iCloud sign-in step, and on **Replace password** for an iCloud card |
-| Manages it | A **This Mac** card in Settings → Calendars with the ticked calendars, access, **Edit calendars** and **Remove** |
+| Manages it | A **This Mac** card in Services → Calendar with the ticked calendars, access, **Edit calendars** and **Remove** |
 | Access revoked in System Settings | The card turns red with **Open Privacy Settings** |
 
 ### Phase 4 · Spike: the Mac's calendars

@@ -119,6 +119,38 @@ describe('evaluateHostCapability', () => {
     });
   });
 
+  describe('Docker Engine floor', () => {
+    const evaluate = (dockerEngine: string) =>
+      evaluateHostCapability({
+        runtimeRunning: true,
+        composeVersion: '2.38.2',
+        totalMemoryBytes: gib(16),
+        cpuCores: 8,
+        freeDiskBytes: gib(40),
+        runtime: {
+          kind: 'docker',
+          origin: 'system',
+          cliPath: 'docker',
+          composeArgv: ['compose'],
+          env: {},
+          apiEndpoint: 'unix:///var/run/docker.sock',
+          version: { cli: '27.0.0', compose: '2.38.2', dockerEngine },
+        },
+      });
+
+    it('fails below 25 and says what to do', () => {
+      const assessment = evaluate('24.0.7');
+      const check = assessment.checks.find((c) => c.id === 'runtime');
+      expect(assessment.passed).toBe(false);
+      expect(check).toMatchObject({ passed: false, required: 'Docker Engine ≥ v25.0.0', actual: 'v24.0.7' });
+      expect(check?.detail).toMatch(/Update Docker and retry/);
+    });
+
+    it('passes 25', () => {
+      expect(evaluate('25.0.0').checks.find((c) => c.id === 'runtime')).toMatchObject({ passed: true, actual: 'Running' });
+    });
+  });
+
   describe('engine detail line', () => {
     const runtime = (partial: Partial<ContainerRuntime>): ContainerRuntime => ({
       kind: 'docker',

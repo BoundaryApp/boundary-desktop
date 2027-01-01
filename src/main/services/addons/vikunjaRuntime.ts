@@ -5,6 +5,8 @@ import { listStoreEnvRefs } from '../assistant/hermesAgentMcpServers';
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
 import { VIKUNJA_ENTRY } from './addonCatalog';
 import { checkAddonFit } from './addonFitCheck';
+import { installAtOfferedVersion } from './addonUpdateRuntime';
+import { forgetAddonVersionHere } from './addonVersionRuntime';
 import { runExclusive } from './addonLock';
 import { getAddonRuns } from './addonRuns';
 import { addPendingChange, removePendingChanges } from './pendingRestart';
@@ -70,6 +72,8 @@ export function createDefaultVikunjaInstallerDeps(): VikunjaInstallerDeps {
     },
     plain: (args, options) => runPlainOnStack('addon.sh', args, options),
     afterChange: syncAfterStoreChange,
+    forgetVersion: () => forgetAddonVersionHere('vikunja'),
+    atOfferedVersion: (work) => installAtOfferedVersion('vikunja', work),
     afterDisable: async () => {
       try {
         const { changed } = await dropAgentMcpEnv([TODOS_TOKEN_ENV], listStoreEnvRefs);

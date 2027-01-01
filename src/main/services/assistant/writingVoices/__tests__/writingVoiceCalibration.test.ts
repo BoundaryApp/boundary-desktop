@@ -53,7 +53,13 @@ function fakeGateway(over: Partial<CalibrationGateway> = {}) {
     cancelled: [] as string[],
     created: 0,
     ready: vi.fn(async () => true),
-    gate: vi.fn(async () => ({ ok: true as const })),
+    released: 0,
+    gate: vi.fn<CalibrationGateway['gate']>(async () => ({
+      ok: true,
+      release: (): void => {
+        gateway.released += 1;
+      },
+    })),
     createSession: vi.fn(async () => {
       gateway.created += 1;
       n += 1;
@@ -190,6 +196,39 @@ describe('calibrateWritingVoice', () => {
       lastError: 'Pick a model first.',
     });
     expect(gateway.submitted).toEqual([]);
+  });
+
+  it('counts as a running turn until it ends, however it ends', async () => {
+    makeVoice();
+    const gateway = fakeGateway();
+    const done = calibrateWritingVoice('v', { gateway, contentRoot: root });
+    await gateway.untilSubmitted(1);
+    expect(gateway.released).toBe(0);
+    gateway.emit('message.complete', 'rt-1', { status: 'error' });
+    await done;
+    expect(gateway.released).toBe(1);
+
+    const failing = fakeGateway({ submit: async () => Promise.reject(new Error('gone')) });
+    await calibrateWritingVoice('v', { gateway: failing, contentRoot: root });
+    expect(failing.released).toBe(1);
+  });
+
+  it('runs in the session the gate opened when Hermes was restarted meanwhile', async () => {
+    makeVoice();
+    const gateway = fakeGateway({
+      gate: async () => ({
+        ok: true,
+        release: (): void => undefined,
+        session: { id: 'rt-new', storedId: 'st-new' },
+      }),
+    });
+    const done = calibrateWritingVoice('v', { gateway, contentRoot: root });
+    await gateway.untilSubmitted(1);
+    expect(gateway.submitted[0].id).toBe('rt-new');
+    writeStyle();
+    gateway.emit('message.complete', 'rt-new', { status: 'complete' });
+    expect((await done).status).toBe('ready');
+    expect(stored().calibrationSessionIds).toEqual(['st-1', 'st-new']);
   });
 
   it('treats a quiet idle session as finished', async () => {

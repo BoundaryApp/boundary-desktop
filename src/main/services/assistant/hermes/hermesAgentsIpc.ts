@@ -1,6 +1,7 @@
 import { handleResult } from '../../../ipc';
 import type {
   HermesAgentCreatePayload,
+  HermesAgentDeletePayload,
   HermesProjectAgentAddPayload,
   HermesProjectAgentPayload,
   HermesAgentSaveSoulPayload,
@@ -16,6 +17,7 @@ import {
   saveAgentSoul,
   updateHermesAgent,
 } from './hermesAgents';
+import { deleteHermesAgent } from './hermesAgentDelete';
 import { addAgentToProject, removeAgentFromProject } from './hermesProjectAgents';
 import { ensureOrchestratorAgent, retryOrchestratorOnGatewayOpen } from './hermesOrchestrator';
 import type { AgentWritingVoices } from '../../../../shared/types/writingVoices';
@@ -35,6 +37,10 @@ export function registerAgentHandlers(): void {
 
   handleResult('hermes-agents:update', async (_event, payload: HermesAgentUpdatePayload) =>
     updateHermesAgent(payload)
+  );
+
+  handleResult('hermes-agents:delete', async (_event, payload: HermesAgentDeletePayload) =>
+    deleteHermesAgent(payload)
   );
 
   handleResult('hermes-agents:soul', async (_event, payload: HermesAgentSoulPayload) =>

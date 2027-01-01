@@ -4,7 +4,8 @@ import { isAssistantStackReady } from '../assistant/AssistantStackService';
 import { getLastAppliedLlm } from '../assistant/AssistantStackStore';
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
 import { sharedModelFacts } from '@boundary/circles/main';
-import { inferenceRouterChain } from '../inference/inferenceRouterService';
+import { activeRouterChains, inferenceRouterChain } from '../inference/inferenceRouterService';
+import type { RouterChain } from '../inference/router/chainRouter';
 import { getSlotLlmConnection } from '../onboarding/OpenAiOnboardingStore';
 import { redactSecrets } from '../secrets/redact';
 import { currentUpdateSnapshot } from '../updates/ipcHandlers';
@@ -26,8 +27,9 @@ export function noteAppScreen(next: { view: unknown; sheet: unknown }): void {
 }
 
 /**
- * The models that could serve the stack's next call. A chat send can change the router's chain
- * without an apply, so a routed stack reads the chain itself.
+ * The models that could serve the stack's next call. A chat send can change the router's chains
+ * without an apply, so a routed stack reads the chains themselves. A call can't be tied to the
+ * chat that makes it, so every chat's chain counts, for as long as the router would serve it.
  */
 async function appliedRoute(): Promise<RouteEntry[] | null> {
   const applied = getLastAppliedLlm();
@@ -35,8 +37,13 @@ async function appliedRoute(): Promise<RouteEntry[] | null> {
   if (!applied.routed) {
     return [{ slot: applied.slot, modelId: applied.modelId, endpoint: applied.endpointUrl }];
   }
-  const chain = inferenceRouterChain();
-  if (!chain) return null;
+  if (!inferenceRouterChain()) return null;
+  const route = (await Promise.all(activeRouterChains().map(chainRoute))).flat();
+  // Most chats use the same few models.
+  return [...new Map(route.map((entry) => [JSON.stringify(entry), entry])).values()];
+}
+
+async function chainRoute(chain: RouterChain): Promise<RouteEntry[]> {
   const serving = chain.entries.filter((state) => !state.stale || state.stale === 'provider-offline');
   return Promise.all(
     serving.map(async ({ entry, key }): Promise<RouteEntry> => {

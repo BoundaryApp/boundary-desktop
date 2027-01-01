@@ -12,9 +12,9 @@
 | Phase | Status | Depends on |
 | --- | --- | --- |
 | 1 Type scale and copy pass | Built; live check pending | — |
-| 2 Sheets over the current screen | Built; live check pending | — |
+| 2 Sheets over the current screen | Done | — |
 | 3 Inference destination | Built; live check pending | 2 |
-| 4 Move panels to where they act | Not started | 2 |
+| 4 Move panels to where they act | Built; live check pending | 2 |
 | 5 A stack per request type | Not started | 3, stack change request, ADR |
 
 ## Goal
@@ -29,7 +29,7 @@ A user changes a setting from the place it has an effect and sees the effect wit
 4. **Try a request is a dry run.** It walks the stack with main's chain planning and sends nothing to any model. Each entry reports why it answered or was skipped, in the words the chat's provenance line uses.
 5. **One stack per request type, chosen by source.** Tabs: Chat, Coding, Research, Indexing. A type uses the Chat stack until the user gives it its own. As with chat, project and app levels, stacks aren't merged. Type is decided by which service made the request, never by inspecting each request, because switching models between a turn's tool calls breaks the turn (ADR 0033 §7). Per-entry rules ("only for images") in a single list were rejected: order and filters together are hard to predict, and a user would need the dry run to read their own configuration.
 6. **Capability skips stay automatic.** Context size and image support are checks an entry passes or fails, like being online. They aren't routes.
-7. **Settings panels become sheets.** A panel opened from another screen renders in a sheet over that screen, which stays mounted and takes no input until the sheet closes. `openSettings()` keeps its signature. On the Settings screen it still switches tabs, and General, which is several sections, still navigates. `connectFromChat` now only starts Calendars on its connect step; closing that step closes the panel.
+7. **Settings panels become sheets.** A panel opened from another screen renders in a sheet over that screen, which stays mounted and takes no input until the sheet closes. `openSettings()` keeps its signature. Settings is one page with no tabs (Phase 4): a panel opens in the same sheet over it, and `general` opens the page. A panel can name a screen to open over, as search does for Calendars over Services. `connectFromChat` now only starts Calendars on its connect step; closing that step closes the panel.
 8. **Saves are immediate with Undo.** No **Save model** button. The toast says when a change applies. It names a restart only when one happens (ADR 0033 §9).
 9. **A fix sits on the row with the problem.** **Trust Maya** and **Sign in again** are buttons on the stack entry, with the consequence text beside the switch in the details panel.
 
@@ -47,8 +47,8 @@ A user changes a setting from the place it has an effect and sees the effect wit
 | Calendars | Settings tab | Services card, sheet over chat from the setup offer | Settings search |
 | Logins | Settings tab | Sheet from a chat's saved-login note; Settings row | Settings row |
 | Always-allowed grants | Settings tab | Undo on the approval; Settings row | Settings row |
-| Boundary's browser | Settings tab | Services card; Settings row | Settings row |
-| Coding folders | Settings tab | Project inspector; Settings row | Settings row |
+| Boundary's browser | Settings tab | Settings row (the browser runs on this computer, and Services lists what runs in the stack) | Settings row |
+| Coding folders | Settings tab | **Folders** in the project's left panel; Settings row | Settings row |
 | Stop agents, replace tokens | Settings tab | Settings, always one click from the page | Settings row |
 | Theme | General | Settings | — |
 | Reply text | — | Settings tab, with a row under Appearance | Appearance row |
@@ -107,7 +107,7 @@ Confirm each against source when its phase starts, as the stack contract require
 
 **3 Inference destination.** Rail entry, stack view on the existing chain IPC, details panel, dry run, inline trust and sign-in, and the Circles screen's Sharing sections with per-person trust (ADR 0043 §2). Replaces the two cards, the default radio and `ChainEditor`'s list. The composer chip and project inspector take the same list.
 
-**4 Move panels.** Calendars to Services, a sharing status line on the Local entry ([Circles spec](../circles-ux-study/spec.md) decision 8), folders to the project inspector, the slimmed Settings page with search.
+**4 Move panels.** Calendars to Services, a sharing status line on the Local entry ([Circles spec](../circles-ux-study/spec.md) decision 8), folders to the project's left panel, the slimmed Settings page with search.
 
 **5 A stack per request type.** Behind the change request and ADR amendment above.
 
@@ -119,4 +119,4 @@ Confirm each against source when its phase starts, as the stack contract require
 - [ ] Moving a private entry moves the **Private projects stop here** line in the same render.
 - [ ] No text in Settings, Inference or sheets is below 12.5px.
 - [x] Every string in the copy audit is gone.
-- [ ] Every setting in the table is reachable from Settings search.
+- [x] Every setting in the table is reachable from Settings search.

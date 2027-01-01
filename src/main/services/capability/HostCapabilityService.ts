@@ -7,6 +7,7 @@ import {
   LOCAL_ASSISTANT_STACK_RUNNING_CONTAINERS,
 } from '../../../shared/assistantStackRequirements';
 import { runtimeContainerName } from '../../../shared/assistantStackConstants';
+import { versionAtLeast } from '../../../shared/utils/versions';
 import { formatBytes } from '../../../shared/utils/format';
 import type {
   CapabilityAssessment,
@@ -53,21 +54,6 @@ export function engineLabelForRuntime(runtime: ContainerRuntime): string {
   return runtime.kind === 'podman' ? 'Podman' : 'Docker';
 }
 
-/**
- * True when `version` (e.g. `2.38.2`, `v2.30.0-desktop.1`) is at least `min`. A version that
- * doesn't parse passes: the check only refuses a Compose it knows is too old.
- */
-function composeVersionAtLeast(version: string, min: string): boolean {
-  const parse = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)/i.exec(v.trim())?.slice(1).map(Number);
-  const have = parse(version);
-  const need = parse(min);
-  if (!have || !need) return true;
-  for (let i = 0; i < 3; i += 1) {
-    if (have[i] !== need[i]) return have[i] > need[i];
-  }
-  return true;
-}
-
 function composeDetail(composeVersion: string | null, lastError: string | null): string | undefined {
   const min = ASSISTANT_STACK_REQUIREMENTS.minComposeVersion;
   if (!composeVersion) {
@@ -75,7 +61,7 @@ function composeDetail(composeVersion: string | null, lastError: string | null):
       ? `Compose is bundled with the container engine. Engine resolve failed: ${lastError}`
       : 'Install Compose v2 (docker compose) and retry.';
   }
-  if (!composeVersionAtLeast(composeVersion, min)) {
+  if (!versionAtLeast(composeVersion, min)) {
     return (
       `Compose v${composeVersion.replace(/^v/i, '')} is older than v${min}, the first ` +
       `release that reports download progress the way ${APP_NAME} reads it. Update Docker ` +
@@ -83,6 +69,12 @@ function composeDetail(composeVersion: string | null, lastError: string | null):
     );
   }
   return undefined;
+}
+
+/** Whether this is the user's own Docker and older than the stack needs. */
+function oldDockerEngine(runtime: ContainerRuntime | null | undefined): boolean {
+  const version = runtime?.version.dockerEngine;
+  return Boolean(version) && !versionAtLeast(version ?? '', ASSISTANT_STACK_REQUIREMENTS.minDockerEngineVersion);
 }
 
 function runtimeDetail(
@@ -96,6 +88,9 @@ function runtimeDetail(
     return lastError ? `${generic} Last error: ${lastError}` : generic;
   }
   if (!runtime) return undefined;
+  if (oldDockerEngine(runtime)) {
+    return `Docker Engine ${runtime.version.dockerEngine} can’t run the health checks your assistant’s tools use. Update Docker and retry.`;
+  }
   return `Using ${engineLabelForRuntime(runtime)}.`;
 }
 
@@ -227,13 +222,18 @@ export function evaluateHostCapability(
   const req = ASSISTANT_STACK_REQUIREMENTS;
   const stackAlreadyRunning = Boolean(probes.stackAlreadyRunning);
   const lastRuntimeError = probes.lastRuntimeError ?? null;
+  const oldEngine = probes.runtimeRunning && oldDockerEngine(probes.runtime);
   const checks: CapabilityCheckResult[] = [
     {
       id: 'runtime',
       label: 'Container runtime',
-      passed: probes.runtimeRunning,
-      required: 'Running',
-      actual: probes.runtimeRunning ? 'Running' : 'Not running',
+      passed: probes.runtimeRunning && !oldEngine,
+      required: oldEngine ? `Docker Engine ≥ v${req.minDockerEngineVersion}` : 'Running',
+      actual: oldEngine
+        ? `v${probes.runtime?.version.dockerEngine}`
+        : probes.runtimeRunning
+          ? 'Running'
+          : 'Not running',
       detail: runtimeDetail(probes.runtime ?? null, probes.runtimeRunning, lastRuntimeError),
     },
     {
@@ -241,7 +241,7 @@ export function evaluateHostCapability(
       label: 'Compose v2',
       passed:
         Boolean(probes.composeVersion) &&
-        composeVersionAtLeast(probes.composeVersion ?? '', req.minComposeVersion),
+        versionAtLeast(probes.composeVersion ?? '', req.minComposeVersion),
       required: `≥ v${req.minComposeVersion}`,
       actual: probes.composeVersion ? `v${probes.composeVersion.replace(/^v/i, '')}` : 'Not found',
       detail: composeDetail(probes.composeVersion, lastRuntimeError),

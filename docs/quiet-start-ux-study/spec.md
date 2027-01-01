@@ -14,12 +14,12 @@
 | ------------------------------------------------------------------------- | ----------- | ---------- |
 | 0 Prototypes: six rounds                                                  | Done        | —          |
 | 1 One column on first launch: the left panel tucks, peeks and pins        | Built; in-app check pending | —          |
-| 2 Boundary ring in the top bar; the What left tab goes                    | Built; in-app check pending | — |
+| 2 Boundary ring in the top bar; the What left tab goes                    | Done                        | — |
 | 3 Scope header, switcher and scope chip                                   | Built; in-app check pending | 1 |
-| 4 Search and Go to; the All chats, Mentions and Tasks rows go             | Built; in-app check pending | 3          |
-| 5 The project's panel on the left; the Project tab goes                   | Built; in-app check pending | 3 |
+| 4 Search and Go to; the All chats, Mentions and Tasks rows go             | Done                        | 3          |
+| 5 The project's panel on the left; the Project tab goes                   | Done                        | 3 |
 | 6 Who's here: agents and the channel dock on the right                    | Built; in-app check pending | 3          |
-| 7 Details one level deep: channel, agent, check, file                     | Built; in-app check pending | 5, 6       |
+| 7 Details one level deep: channel, agent, check, file                     | Done                        | 5, 6       |
 | 8 Agents added to projects                                                | Done                        | 6          |
 | 9 One thread per agent per scope                                          | Built; in-app check pending | 8          |
 | 10 Waiting marks across scopes                                            | Built; in-app check pending | 3, 6       |

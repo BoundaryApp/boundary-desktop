@@ -14,7 +14,7 @@ import { stopCircles, getUsedServices } from '@boundary/circles/main';
 import { stopInferenceRouter } from './services/inference/inferenceRouterService';
 import { quitAndInstallUpdate } from './services/updates/ipcHandlers';
 import { getMainWindow } from './services/windows';
-import { isQuitting, quitWarnings, setQuitting, setQuitWarnings } from './quitState';
+import { isQuitting, quitWarnings, setQuitting, setQuitWarnings, setTearingDown } from './quitState';
 
 /** How long Squirrel gets to take over before Boundary exits; the update then installs on exit. */
 const UPDATE_INSTALL_DEADLINE_MS = 30_000;
@@ -44,6 +44,8 @@ export const isInstallingUpdate = (): boolean => installingUpdate;
  */
 export function runQuitTeardown(): Promise<Record<string, number>> {
   quitTeardown ??= (async () => {
+    // First, so work the steps below cut off isn't taken for work that failed.
+    setTearingDown();
     // Milliseconds per quit step, logged on exit so a slow quit names its step.
     const stepMs: Record<string, number> = {};
     const logFailed = (step: string, error: unknown) => persistDebugLog('startup', 'quit step failed', { step, ...serializeError(error) });
@@ -59,7 +61,7 @@ export function runQuitTeardown(): Promise<Record<string, number>> {
       }
     };
     await timed('saveDisplay', saveDisplay);
-    // Before the stack stops, so a held send is kept as an unsent message.
+    // Before the stack stops, so a held send stays stored for the next launch and doesn't fail.
     await timed('heldTurns', withdrawHeldTurnsForQuit);
     await timed('hostBridge', stopHostBridge);
     await timed('calendarHelper', stopMacCalendarHelper);

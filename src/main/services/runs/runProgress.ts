@@ -35,6 +35,11 @@ export interface FailureValue {
   logTail: string[];
   /** Facts the screen reads beside the message, passed to the view's `error.extra`. */
   extra?: Record<string, unknown>;
+  /**
+   * A later journal step cleans up after this failure. The step shows it at once; the view's
+   * `error` waits until the run has ended, and is the later step's own when that fails too.
+   */
+  continues?: boolean;
 }
 
 /** What a finished journal step's result says about one of the view steps in its group. */
@@ -45,6 +50,8 @@ export interface RunProgressType {
   kind: string;
   /** The view steps in order. `results` holds the results of the journal steps that finished. */
   plan(input: unknown, results: ReadonlyMap<string, unknown>): PlannedStep[];
+  /** Facts from the run's input the screen reads, such as an update's version. */
+  facts?(input: unknown): Record<string, unknown>;
   /** A finished journal step's note, shown on the last view step in it. */
   detail?(journalKey: string, result: unknown): string | undefined;
   /** Notes by view step id from a finished journal step's result, for any view step in its group. */
@@ -225,6 +232,7 @@ export function createRunProgress(options: { runs: RunsForProgress; types: RunPr
     const rowOf = new Map(summaries.map((s) => [s.key, s]));
     const keys = [...new Set(planned.map((p) => p.journal))];
     let error: ProgressFailure | undefined;
+    let cleaningUp = false;
     const runFailure = view.status === 'completed' ? (type.runFailure?.(view.output) ?? null) : null;
 
     const at = (id: string | null | undefined): number => (id ? planned.findIndex((p) => p.id === id) : -1);
@@ -264,7 +272,9 @@ export function createRunProgress(options: { runs: RunsForProgress; types: RunPr
         const failure = type.stepFailure?.(key, result) ?? null;
         if (failure) {
           fail(failure, group, current);
-          break;
+          if (!failure.continues) break;
+          cleaningUp = live;
+          continue;
         }
         for (const i of group) steps[i] = { id: planned[i]!.id, status: 'done' };
         const detail = type.detail?.(key, result);
@@ -289,6 +299,8 @@ export function createRunProgress(options: { runs: RunsForProgress; types: RunPr
       const detail = report && (report.step === undefined || at(report.step) === current) ? report.detail : undefined;
       mark(group, current, { id: planned[current]!.id, status: 'running', ...(detail === undefined ? {} : { detail }) });
     }
+
+    if (cleaningUp) error = undefined;
 
     // Live bytes ride on any step that has started; a completed step's notes win.
     for (const key of keys) {
@@ -357,6 +369,7 @@ export function createRunProgress(options: { runs: RunsForProgress; types: RunPr
       runId: view.id,
       kind: view.kind,
       subjects: view.subjects,
+      ...(type.facts ? { facts: type.facts(view.input) } : {}),
       status: view.status,
       waitingFor: view.waitingFor ?? null,
       steps,

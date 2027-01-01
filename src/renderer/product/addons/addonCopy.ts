@@ -16,7 +16,7 @@ import type { TwoWayAddon } from './addonCapabilities';
 import { THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
 
 /** An add-on's state and the button that brings it back, said the same on every screen. */
-export const ADDON_STATE_TEXT = { installing: 'Installing', offDataKept: 'Off · data kept', turnOn: 'Turn on' } as const;
+export const ADDON_STATE_TEXT = { installing: 'Installing', updating: 'Updating', updateAvailable: 'Update available', offDataKept: 'Off · data kept', turnOn: 'Turn on' } as const;
 
 // Words and figures for the Add-ons screens (docs/addons-ux-study/prototype.html). Memory is
 // in GiB, as the engine's size is set; downloads and disk are decimal GB, as Finder shows them.
@@ -112,10 +112,10 @@ export const ADDON_FACTS: Record<AddonId, AddonFacts> = {
   },
   vikunja: {
     shortName: 'Todo lists',
-    // ../assistant docs/todo.md, "Two tokens, enforced by Vikunja" (Vikunja 2.8.0).
+    // ../assistant docs/todo.md, "Two tokens, enforced by Vikunja" (Vikunja 2.9.1).
     tools: {
-      lead: '28 tools on the default and browser profiles to read and change lists, tasks, labels and comments. Unattended runs get the 12 read-only ones.',
-      names: ['tasks_list', 'tasks_create', 'tasks_update', 'projects_list', '24 more'],
+      lead: '30 tools on the default and browser profiles to read and change lists, tasks, labels and comments. Unattended runs get the 14 read-only ones.',
+      names: ['tasks_list', 'tasks_create', 'tasks_update', 'projects_list', '26 more'],
     },
     setupDetail: 'The database schema, the account and the agents’ two tokens',
     tryAsking: 'Add “renew passport” to my todo list, due Friday.',
@@ -208,9 +208,45 @@ export const LEFTOVER_TITLE = 'Install didn’t finish';
 
 export type PillTone = 'default' | 'brand' | 'ok' | 'warn' | 'destructive' | 'outline';
 
-/** True while an install has started and not finished: running, failed or waiting to restart. */
+/**
+ * True while an install or removal has started and not finished: running, failed or waiting to
+ * restart. A failed update has finished: the add-on is there to use, or its page says it isn't.
+ */
 export const inProgress = (s: AddonInstallSnapshot | null): s is AddonInstallSnapshot =>
-  Boolean(s && !s.done);
+  Boolean(s && !s.done && !(s.kind === 'update' && s.error));
+
+/** A run that's working or waits for its restart. One that failed holds nothing up. */
+export const isRunning = (s: AddonInstallSnapshot | null): boolean => inProgress(s) && !s.error;
+
+/**
+ * How a failed update left the add-on. `undone`: the earlier version was put back. `stuck`: it
+ * wasn't, or didn't start. `unfinished`: the update ended before anything had to be put back.
+ * Null for any other run.
+ */
+export function updateFailure(s: AddonInstallSnapshot | null): 'undone' | 'stuck' | 'unfinished' | null {
+  if (s?.kind !== 'update' || !s.error) return null;
+  const restore = s.steps.find((step) => step.id === 'restore');
+  if (!restore) return 'unfinished';
+  return restore.status === 'done' ? 'undone' : 'stuck';
+}
+
+/** The sentence for an update that was undone. `running` is false while the add-on is stopped. */
+export function undoneText(id: AddonId, version: string, from: string | null, running: boolean): string {
+  const earlier = from ? `version ${from}` : 'the earlier version';
+  return `The update to ${version} was undone. ${ADDON_FACTS[id].shortName} didn’t start with it, so ${earlier} is ${running ? 'running again' : 'back'} with your data.`;
+}
+
+/** The sentence for an add-on whose earlier version didn't start again. */
+export function stuckText(id: AddonId, version: string, from: string | null): string {
+  return `${ADDON_FACTS[id].shortName} couldn’t start again after the update to ${version} failed. Quit and reopen ${APP_NAME} to start ${from ? `version ${from}` : 'the earlier version'}.`;
+}
+
+/** What stops while an add-on updates. */
+export function pauseText(id: AddonId): string {
+  if (id === 'n8n') return 'n8n stops for about a minute. Workflows that are running end, and scheduled ones wait.';
+  if (id === 'vikunja') return 'Todo lists stop for about a minute. Agents can’t use them until they’re back.';
+  return `${ADDON_FACTS[id].shortName} stops for about a minute. Agents can’t use it until it’s back.`;
+}
 
 const restartStep = (s: AddonInstallSnapshot) => s.steps.find((step) => step.id === 'restart');
 
@@ -227,12 +263,13 @@ export function addonPill(
   install: AddonInstallSnapshot | null,
   hostedCount = 0
 ): { tone: PillTone; label: string; dot?: boolean } {
+  if (updateFailure(install) === 'stuck') return { tone: 'destructive', label: 'Update failed' };
   if (inProgress(install)) {
     const removal = install.kind === 'remove';
     if (install.error) return { tone: 'destructive', label: removal ? 'Removal failed' : 'Install failed' };
     if (waitingForRestart(install)) return { tone: 'warn', label: 'Restart to finish', dot: true };
     if (install.cancelling) return { tone: 'brand', label: removal ? 'Stopping' : 'Cancelling', dot: true };
-    return { tone: 'brand', label: removal ? 'Removing' : 'Installing', dot: true };
+    return { tone: 'brand', label: removal ? 'Removing' : install.kind === 'update' ? ADDON_STATE_TEXT.updating : ADDON_STATE_TEXT.installing, dot: true };
   }
   if (listing.installed && listing.stopped) return { tone: 'warn', label: NOT_RUNNING_LABEL };
   if (listing.installed) return { tone: 'ok', label: 'On', dot: true };
@@ -278,20 +315,39 @@ export function stepName(entry: AddonCatalogEntry, id: AddonStepId): string {
       return 'Removing the owner sign-in and agent keys';
     case 'delete-images':
       return 'Deleting the downloaded images';
+    case 'update':
+      return `Updating ${entry.name}`;
+    case 'restore':
+      return 'Putting the earlier version back';
   }
 }
+
+/** Whether main can start `version` again: it is on offer, or failed here and is still published. */
+export const canRetryUpdate = ({ offer, updateUndone }: AddonListing, version: string): boolean =>
+  offer?.version === version || updateUndone?.version === version;
 
 /** The port the add-on publishes on: the one the fit check read from the stack's `.env`, else the catalog default. */
 export function listingPort(listing: AddonListing): number | null {
   return listing.facts.port ?? listing.entry.port?.default ?? null;
 }
 
+function updateStepDetail(short: string, step: AddonStep, { version, from }: NonNullable<AddonInstallSnapshot['update']>): string {
+  const details: Partial<Record<AddonStep['id'], string>> = {
+    check: 'The version, and room to download it',
+    download: `${short} ${version}`,
+    update: `${short} stops, then starts as ${version}`,
+    restore: from ? `${short} ${from}` : short,
+  };
+  return details[step.id] ?? '';
+}
+
 export function stepDetail(
   listing: AddonListing,
   step: AddonStep,
-  kind: AddonInstallSnapshot['kind'] = 'install'
+  { kind, update }: Pick<AddonInstallSnapshot, 'kind' | 'update'>
 ): string {
   if (step.status === 'running' && step.detail) return step.detail;
+  if (update) return updateStepDetail(ADDON_FACTS[listing.entry.id].shortName, step, update);
   const { entry } = listing;
   const port = listingPort(listing);
   switch (step.id) {
@@ -319,6 +375,8 @@ export function stepDetail(
     case 'delete-keys':
       return 'The crm-main workspace file and the owner sign-in';
     case 'delete-images':
+    case 'update':
+    case 'restore':
       return step.detail ?? '';
   }
 }
@@ -338,6 +396,8 @@ const STEP_WEIGHT: Record<AddonStepId, number> = {
   'delete-data': 40,
   'delete-keys': 10,
   'delete-images': 20,
+  update: 30,
+  restore: 10,
 };
 
 export function overallPercent(s: AddonInstallSnapshot): number {

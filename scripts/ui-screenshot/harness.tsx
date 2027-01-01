@@ -13,6 +13,9 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ProjectAgentMembership } from '../../src/shared/projectAgents';
 import type { ListedModel } from '../../src/shared/types/onboarding';
+import { DEFAULT_POOL_SETTINGS } from '../../src/shared/types/confidential';
+import type { ConfidentialState } from '../../src/shared/types/confidentialState';
+import type { StagedSkillWrite } from '../../src/shared/skillWrites';
 import type { AddonCatalogEntry, AddonListing, BitwardenOverview } from '../../src/shared/types/addons';
 import type { AssistantStackStatus } from '../../src/shared/types/assistantStack';
 import type {
@@ -23,7 +26,9 @@ import type {
   DirectConversation,
   DirectMessage,
 } from '@boundary/circles/shared';
-import type { HermesChatMessage, HermesChatThreadSummary } from '../../src/shared/types/hermesChat';
+import type { HermesChatMessage, HermesChatThreadSummary, HermesRunningTurn } from '../../src/shared/types/hermesChat';
+import type { CodingProgressEvent } from '../../src/shared/types/codingProgress';
+import type { PlanProposal, PlanView } from '../../src/shared/stepPlans';
 import { type AgentProfile, BUILTIN_ASSISTANT_SLUG } from '../../src/shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../src/shared/types/hermesChannelTypes';
 import type {
@@ -82,13 +87,25 @@ const chat = (id: string, title: string, minutes: number, projectId: string | nu
  */
 const BUILTIN_DM = 'dm-builtin';
 const builtinDmShown = params.get('chat') === BUILTIN_DM;
+/**
+ * Chats that open only for their own scene: `?turn=coding` has a coding task running, `?turn=held`
+ * a message waiting for the local model, and `?plan=1` a step plan part way through its run.
+ */
+const FORM_CHAT = 'chat-form';
+const SOIL_CHAT = 'chat-soil';
+const OPEN_DAY_CHAT = 'chat-open-day';
+const codingShown = params.get('turn') === 'coding';
+const heldShown = params.get('turn') === 'held';
+const planShown = params.get('plan') === '1';
 const threads: HermesChatThreadSummary[] = [
+  ...(codingShown ? [chat(FORM_CHAT, 'Fix the volunteer sign-up form', 1, 'garden')] : []),
+  ...(planShown ? [chat(OPEN_DAY_CHAT, 'Plan the open day', 1, 'garden')] : []),
   ...(builtinDmShown
     ? [{ ...chat(BUILTIN_DM, BUILTIN_AGENT_FALLBACK.displayName, 2, 'garden'), kind: 'dm' as const }]
     : []),
   chat(OPEN_CHAT, 'Plan the watering rota', 4, 'garden'),
   chat('chat-grant', 'Draft the seed grant letter', 90, 'garden'),
-  chat('chat-soil', 'Compare soil test results', 60 * 26, 'garden'),
+  chat(SOIL_CHAT, 'Compare soil test results', heldShown ? 1 : 60 * 26, 'garden'),
   chat('chat-lit', 'Summarise the reading list', 60 * 50, 'thesis'),
   chat('chat-trip', 'Weekend trip packing list', 60 * 72, null),
   { ...chat('dm-researcher', 'Researcher', 60 * 3, 'garden'), kind: 'dm', agentSlug: 'researcher' },
@@ -132,9 +149,14 @@ const ROTA_PATH = '/workspace/garden/rota.md';
  */
 const demo = params.get('scene') === 'demo';
 (window as unknown as { uiShotQuestion: string }).uiShotQuestion = QUESTION;
+/**
+ * `?reach=1` answers what Settings and the Get started list read about an agent's reach: one saved
+ * login, one always-allowed grant, its browser and no calendar. It includes `?access=1`.
+ */
+const reachShown = params.get('reach') === '1';
 /** `?desktop=1` turns the desktop agent button on, and `?access=1` commands on this computer. */
 const desktopShown = params.get('desktop') === '1';
-const hostAccess = params.get('access') === '1';
+const hostAccess = reachShown || params.get('access') === '1';
 
 const history: HermesChatMessage[] = demo
   ? []
@@ -167,7 +189,123 @@ const grantHistory: HermesChatMessage[] = [
   { role: 'user', content: GRANT_QUESTION, timestamp: agoSeconds(92) },
   { role: 'assistant', agentSlug: BUILTIN_ASSISTANT_SLUG, timestamp: agoSeconds(90), content: GRANT_REPLY },
 ];
-const openChat = params.get('chat') === GRANT_CHAT ? GRANT_CHAT : builtinDmShown ? BUILTIN_DM : OPEN_CHAT;
+
+/** The turn that `?turn=coding` follows. */
+const CODING_TURN = { requestId: 'r-coding', sessionId: FORM_CHAT };
+const CODING_TOOL = 'tool-coding';
+const minutesAgo = (minutes: number) => NOW - minutes * 60_000;
+const codingTask: CodingProgressEvent = {
+  ...CODING_TURN,
+  taskId: 'task-1',
+  toolId: CODING_TOOL,
+  startedAt: minutesAgo(3.4),
+  lastActivityAt: NOW - 4_000,
+  state: 'working',
+  step: { tool: 'bash', detail: 'npm test -- signup-form' },
+  stepRunning: true,
+  output: [
+    'The form drops the phone number because the field is named "tel" and the handler reads "phone".',
+    '',
+    'I renamed the field in signup-form.html and added a test that submits a number and reads it back.',
+    '',
+    'Running the tests now.',
+  ].join('\n'),
+  openCodeSessionId: 'ses_sample',
+};
+
+const runningTurn = (requestId: string, chatId: string, minutes: number): HermesRunningTurn => ({
+  requestId,
+  sessionIds: [chatId],
+  agentSlug: BUILTIN_ASSISTANT_SLUG,
+  startedAt: ago(minutes),
+});
+const runningTurns: HermesRunningTurn[] = codingShown
+  ? [runningTurn(CODING_TURN.requestId, FORM_CHAT, 4)]
+  : heldShown
+    ? [
+        runningTurn('r-rota', OPEN_CHAT, 2),
+        {
+          ...runningTurn('r-soil', SOIL_CHAT, 1),
+          admission: 'held',
+          held: { waitingFor: 'server', position: 1, ahead: 1, limit: 1, runningSessionIds: [OPEN_CHAT] },
+        },
+      ]
+    : [];
+
+const openDayPlan: PlanProposal = {
+  title: 'Garden open day',
+  steps: [
+    { title: 'Pick a date', detail: 'Check the watering rota and the school calendar for a free Saturday in May.' },
+    { title: 'Write the invitation', detail: 'One page for neighbours and the school, with the date and how to get here.' },
+    { title: 'Make the task list', detail: 'Who brings what, and who looks after each bed on the day.' },
+  ],
+};
+const openDayView: PlanView = {
+  state: 'ok',
+  plan: {
+    format: 2,
+    title: openDayPlan.title,
+    nodes: [
+      { type: 'step', id: 's1', ...openDayPlan.steps[0], rules: [] },
+      { type: 'step', id: 's2', ...openDayPlan.steps[1], rules: [{ point: 'after_finish', kind: 'show_result' }] },
+      { type: 'step', id: 's3', ...openDayPlan.steps[2], rules: [{ point: 'before_start', kind: 'tell_me' }] },
+    ],
+    run: {
+      id: 'openday1',
+      status: 'held',
+      sessionId: 'chat-open-day-run',
+      chatSummary: '',
+      steps: {
+        s1: { state: 'done', summary: 'Saturday 15 May is free on both calendars.' },
+        s2: { state: 'done' },
+        s3: { state: 'waiting' },
+      },
+      hold: {
+        id: 'h1',
+        stepId: 's2',
+        kind: 'after_step',
+        nextAttempt: 1,
+        text: 'The invitation is in invitation.md. It gives the date, the Hill Street gate and a phone number for questions.',
+      },
+    },
+  },
+};
+
+/** What each scene's own chat holds; any other chat opens with the finished exchange. */
+const sceneHistory: Record<string, HermesChatMessage[]> = {
+  [GRANT_CHAT]: grantHistory,
+  ...(codingShown
+    ? { [FORM_CHAT]: [{ role: 'user', content: 'The sign-up form on the garden site loses people’s phone numbers. Can you fix it?', timestamp: agoSeconds(4) }] }
+    : {}),
+  ...(heldShown
+    ? { [SOIL_CHAT]: [{ role: 'user', content: 'Which bed needs lime most, going by last week’s results?', timestamp: agoSeconds(1) }] }
+    : {}),
+  ...(planShown
+    ? {
+        [OPEN_DAY_CHAT]: [
+          { role: 'user', content: 'Plan an open day for the garden this spring.', timestamp: agoSeconds(9) },
+          {
+            role: 'assistant',
+            agentSlug: BUILTIN_ASSISTANT_SLUG,
+            timestamp: agoSeconds(8),
+            content: 'Here’s a plan in three steps.',
+            plansProposed: [{ callId: 'plan-1', proposal: openDayPlan }],
+          },
+        ],
+      }
+    : {}),
+};
+const openChat = codingShown
+  ? FORM_CHAT
+  : heldShown
+    ? SOIL_CHAT
+    : planShown
+      ? OPEN_DAY_CHAT
+      : params.get('chat') === GRANT_CHAT
+        ? GRANT_CHAT
+        : builtinDmShown
+          ? BUILTIN_DM
+          : OPEN_CHAT;
 
 /** Listeners the app registers through hermesChat.on*, so the demo turn can call them. */
 const listeners = new Map<string, Set<(event: unknown) => void>>();
@@ -202,6 +340,15 @@ function playTurn(requestId: string): void {
   steps.push([end, () => emit('onChatPhase', { ...base, phase: 'done' })]);
   steps.push([end, () => emit('onChatEnd', { ...base, finishReason: 'stop' })]);
   for (const [at, step] of steps) setTimeout(step, at);
+}
+
+// Main repeats a running tool's phase every second, so a chat opened meanwhile picks it up.
+if (codingShown) {
+  setInterval(() => {
+    emit('onChatPhase', { ...CODING_TURN, phase: 'tool', toolName: 'mcp__opencode__coding_wait_for_task', toolTurn: 2, maxTurns: 30 });
+    emit('onChatTool', { ...CODING_TURN, toolId: CODING_TOOL, name: 'mcp__opencode__coding_wait_for_task', status: 'running', args: { task_id: 'task-1' }, turn: 2, maxTurns: 30 });
+    emit('onCodingProgress', codingTask);
+  }, 1000);
 }
 
 /** Lets a check send the page an event as main would, such as an approval request. */
@@ -281,7 +428,6 @@ const addon = (
   verdict: 'ok' | 'tight' = 'ok'
 ): AddonListing => ({
   entry: {
-    version: '1.0.0',
     profile: entry.id,
     flags: [],
     services: [entry.id],
@@ -293,7 +439,11 @@ const addon = (
     account: null,
     ...entry,
   } as AddonCatalogEntry,
+  version: '1.0.0',
   installed,
+  updatable: entry.id !== 'bitwarden' && entry.id !== 'email',
+  offer: null,
+  updateUndone: null,
   canRemoveData: true,
   leftover: false,
   stopped: false,
@@ -608,6 +758,62 @@ const cloudModels = [
   cloudModel('example/willow-coder', 'Willow Coder', 262_144, 0.3, 1.2),
 ];
 
+/** `?local=refused`: no local model is set up, a scan finds LM Studio, and using its model fails. */
+const localRefused = params.get('local') === 'refused';
+
+/**
+ * `?pools=1` turns confidential providers on, with one that offers Orchard 70B under another id
+ * than OpenRouter's. The provider and its prices are invented.
+ */
+const poolsShown = params.get('pools') === '1';
+const orchardPrice = { inputPerM: 0.5, cachedInputPerM: 0, outputPerM: 0.9 };
+const confidentialState: ConfidentialState = {
+  enabled: true,
+  catalog: { available: true, publishedAt: ago(60 * 24), stale: false, signatureFailed: false },
+  models: [{ id: 'orchard-70b', name: 'Orchard 70B', aliases: ['example/orchard-70b'] }],
+  providers: [
+    {
+      id: 'hedgerow',
+      name: 'Hedgerow Cloud',
+      level: 'B',
+      catalogLevel: 'B',
+      levelReason: 'Encrypts on this computer to the enclave.',
+      keyUrl: 'https://hedgerow.example.com/keys',
+      billing: 'Prepaid by card',
+      models: ['orchard-70b'],
+      offers: [{ modelId: 'orchard-70b', precision: null, price: orchardPrice, turnCost: 0.041 }],
+      added: true,
+      keyPreview: { configured: true, preview: 'sk-…4f2a' },
+      live: null,
+      problem: null,
+    },
+  ],
+  withdrawn: [],
+  settings: DEFAULT_POOL_SETTINGS,
+};
+
+/** `?skill=web`: the open chat's agent wants to save a skill, in a turn that read a web page. */
+const skillWrites: StagedSkillWrite[] =
+  params.get('skill') === 'web'
+    ? [
+        {
+          pendingId: 'skill-1',
+          sessionId: OPEN_CHAT,
+          requestId: 'r-skill',
+          readWeb: true,
+          unreadableOps: 0,
+          stagedAt: NOW - 60_000,
+          ops: [
+            {
+              action: 'create',
+              name: 'watering-rota',
+              content: '# Watering rota\n\nAsk for the volunteers and the beds, then give each person a shift every fourth day.\nSave the rota to `rota.md` in the project folder.\n',
+            },
+          ],
+        },
+      ]
+    : [];
+
 /** Bridge namespaces whose calls need a real-looking reply; the rest are inert. */
 const bridge: Record<string, Record<string, unknown>> = {
   hermesChat: {
@@ -618,8 +824,8 @@ const bridge: Record<string, Record<string, unknown>> = {
     listTools: ok({ success: true, tools: ['read_file', 'write_file', 'mcp__searxng__searxng_web_search', 'mcp__searxng__web_url_read'] }),
     getHistory: ({ sessionId }: { sessionId: string }) =>
       Promise.resolve(
-        sessionId === GRANT_CHAT
-          ? { success: true, sessionId: GRANT_CHAT, messages: grantHistory }
+        sceneHistory[sessionId]
+          ? { success: true, sessionId, messages: sceneHistory[sessionId] }
           : { success: true, sessionId: OPEN_CHAT, messages: history }
       ),
     listMentions: ok({ success: true, mentions: [] }),
@@ -631,6 +837,7 @@ const bridge: Record<string, Record<string, unknown>> = {
       marks: [],
     }),
     listPendingApprovals: ok([]),
+    listStagedSkillWrites: ok(skillWrites),
     listPendingCredentialRequests: ok([]),
     getLoginSaveOptions: ok(null),
     listLoginSaves: ok([]),
@@ -639,6 +846,8 @@ const bridge: Record<string, Record<string, unknown>> = {
       playTurn(payload.requestId);
       return Promise.resolve({ success: true, requestId: payload.requestId, sessionId: OPEN_CHAT, storedSessionId: OPEN_CHAT });
     },
+    ...(runningTurns.length > 0 ? { listRunningTurns: ok(runningTurns) } : {}),
+    onCodingProgress: listen('onCodingProgress'),
     onChatPhase: listen('onChatPhase'),
     onChatTool: listen('onChatTool'),
     onChatChunk: listen('onChatChunk'),
@@ -720,8 +929,27 @@ const bridge: Record<string, Record<string, unknown>> = {
             unavailableReason: null,
             hidden: [],
           }),
+          ...(reachShown
+            ? {
+                agentStopped: ok({ stopped: false }),
+                listGrants: ok([{}]),
+                getBrowserState: ok({ chromeInstalled: true, settings: { enabled: true } }),
+              }
+            : {}),
         },
       }
+    : {}),
+  ...(reachShown
+    ? {
+        hermesVault: {
+          listLogins: ({ agentSlug }: { agentSlug: string }) =>
+            Promise.resolve({ success: true, logins: agentSlug === BUILTIN_ASSISTANT_SLUG ? [{}] : [] }),
+        },
+        calendars: { list: ok({ success: true, accounts: [] }) },
+      }
+    : {}),
+  ...(planShown
+    ? { stepPlans: { isOn: ok(true), open: ok({ success: true, view: openDayView }) } }
     : {}),
   codingFolders: {
     list: ok({ success: true, managed: true, grants: [] }),
@@ -782,6 +1010,25 @@ const bridge: Record<string, Record<string, unknown>> = {
   writingCheck: {
     detectorStatus: ok({ available: false }),
   },
+  ...(poolsShown
+    ? {
+        confidential: {
+          getState: ok(confidentialState),
+          rank: ok({
+            floor: 'B',
+            serving: [
+              {
+                providerId: 'hedgerow',
+                offer: { providerModelId: 'orchard-70b', precision: null, contextLength: 131_072, inputTypes: ['text'], price: orchardPrice },
+                price: orchardPrice,
+                cost: 0.041,
+              },
+            ],
+            excluded: [],
+          }),
+        },
+      }
+    : {}),
   // The Inference screen asks whether agent sign-up is switched on.
   featureFlags: { get: ok({ flags: [] }) },
   // No agent sign-ups have run.
@@ -793,10 +1040,21 @@ const bridge: Record<string, Record<string, unknown>> = {
       encryptionAvailable: true,
       appDefault: 'local',
       slots: {
-        local: { configured: true, modelId: 'qwen3:14b', health: 'reachable', endpointUrl: 'http://127.0.0.1:11434/v1' },
+        ...(localRefused ? {} : { local: { configured: true, modelId: 'qwen3:14b', health: 'reachable', endpointUrl: 'http://127.0.0.1:11434/v1' } }),
         ...(inferenceShown ? { openrouter: { configured: true, modelId: cloudModels[0].id, health: 'reachable', endpointUrl: 'https://openrouter.ai/api/v1' } } : {}),
       },
     }),
+    ...(localRefused
+      ? {
+          discoverLocalLlms: ok({
+            success: true,
+            endpoints: [
+              { runtime: 'lmstudio', displayName: 'LM Studio', baseUrl: 'http://127.0.0.1:1234/v1', models: [{ id: 'qwen3-14b', loaded: true }, { id: 'gemma-3-12b', loaded: false }] },
+            ],
+          }),
+          adoptLocalLlm: ok({ success: false, error: 'LM Studio is no longer reachable.' }),
+        }
+      : {}),
     ...(inferenceShown
       ? {
           getAppSwitch: ok({ appSwitch: null }),

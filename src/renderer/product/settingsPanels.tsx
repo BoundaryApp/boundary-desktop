@@ -19,11 +19,11 @@ export interface SettingsPanelContext {
   request: OpenSettingsRequest;
   /** Calendars: the cloud provider the app's model runs on, if any. */
   cloudProvider: string | null;
-  /** Set when the panel is in a sheet: closes the sheet. */
-  onClose?: () => void;
+  /** Closes the sheet. */
+  onClose: () => void;
 }
 
-/** What each panel tab renders, for both the Settings screen and the sheet. */
+/** What each panel renders in the sheet. */
 export const SETTINGS_PANELS: Record<SettingsPanelTab, (context: SettingsPanelContext) => React.ReactNode> = {
   assistant: () => (
     <>

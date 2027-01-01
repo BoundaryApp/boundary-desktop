@@ -9,7 +9,7 @@ import {
   findListEntry,
   flagOn,
   readStackFile,
-  type AddonScriptLine,
+  type EnableOptions,
   type AddonScriptOutcome,
   type PlainOutcome,
 } from './addonScript';
@@ -233,7 +233,7 @@ export interface VikunjaServiceDeps extends Pick<ScriptAddonDeps<unknown>, 'path
 
 export interface VikunjaService {
   /** `addon.sh enable vikunja --json`, under the caller's lock. */
-  enable(options?: { onLine?: (l: AddonScriptLine) => void }): Promise<AddonScriptOutcome>;
+  enable(options?: EnableOptions): Promise<AddonScriptOutcome>;
   /** Whether it's on, from the stack's `.env`. */
   refresh(): Promise<{ enabled: boolean }>;
   /** The web app's URL to open, or the line to show instead. */
@@ -242,7 +242,7 @@ export interface VikunjaService {
 
 export function createVikunjaService(deps: VikunjaServiceDeps): VikunjaService {
   return {
-    enable: (options = {}) => enableAddon(deps, 'vikunja', { onLine: options.onLine }),
+    enable: (options) => enableAddon(deps, 'vikunja', options),
     refresh: async () => ({ enabled: await readVikunjaEnabled(stackFilesAt(deps.paths().root)) }),
     webUrl: async () => {
       const outcome = await deps.plain(['list', '--json'], { timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.list });

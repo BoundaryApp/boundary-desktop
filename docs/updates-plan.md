@@ -14,10 +14,10 @@
 | 1 Release workflow publishes update feeds | Done; beta and stable channels | — |
 | 2 Boundary asks, downloads and restarts | Done | 1 |
 | 3 Release candidates prove the update path | Done | 2 |
-| 4 0.0.1 is released | Done, 4 Dec 2026; the update from 0.0.1 to a 0.0.2 release candidate over the beta feed still needs its check | 3 |
+| 4 0.0.1 is released | Done, 4 Dec 2026; the update from 0.0.1 to 0.0.2-rc.2 over the beta feed passed | 3 |
 | 5 The stack version comes from the signed channel file | Not started | 4, 9 |
 | 6 Going back to the previous stack | Not started | 5 |
-| 7 Container engine follows the app | Not started | 2 |
+| 7 Container engine follows the app | Built; the check on a packaged build with a newer Podman is still to run | 2 |
 | 8 Signed images and prebuilt stack images | Not started | 5, 0017 R4–R6 |
 | 9 Add-ons update on their own | Not started; next | 4; 0061 R1–R2 for versions that migrate data |
 
@@ -46,7 +46,7 @@ Five things change on a user's computer.
 | The stack's tree (compose files, patches, `setup.sh`) | sovereign-agent-stack tags | Source zip of a pinned commit, unpacked into `userData/assistant-stack/project` | A new Boundary build changes `SOVEREIGN_AGENT_STACK_REF` |
 | The stack's own images | Upstream projects (Hermes, Hermes WebUI, Neo4j, Postgres) by tag; the rest built locally by `compose build` | Pulled or built on first start | `syncStackImagePins` copies tags from the new tree's `.env.example` |
 | Add-ons (Twenty, Actual Budget, n8n, LightRAG, Vikunja and others) | Upstream projects by tag, or built locally from the stack's tree | Pulled or built when the user installs the add-on | Only with the stack |
-| The container engine | Podman and Compose releases, pinned in `scripts/fetch-container-runtime.sh` | Bundled in the app; the Podman machine's OS image is downloaded by `podman machine init` | Binaries change with the app; the machine's OS never changes |
+| The container engine | Podman and Compose releases, pinned in `scripts/fetch-container-runtime.sh` | Bundled in the app; the Podman machine's OS image is downloaded by `podman machine init` | Binaries change with the app; the first launch after a new major or minor version upgrades the machine's OS |
 
 Boundary already has a careful stack upgrade path; it only runs when a new Boundary build moves the pin. `ensureSovereignProjectProvisioned` (`src/main/services/assistant/provisionSovereignStack.ts`) downloads the archive into a staging directory, checks its SHA-256, stops the containers, copies the data directories in `UPGRADE_BACKUP_DATA_DIRS` (Hermes, n8n, LightRAG, Neo4j, `db` and OpenCode) to `assistant-stack/backups/` with APFS clones, swaps the tree under a journal (`projectTreeSwap.ts`) that survives a crash, keeps the old tree as `project.previous`, and re-runs `setup.sh`. It then moves the image pins and runs the stack's own upgrade steps for every release crossed (`scripts/upgrade.sh`, `stackUpgradeHooks.ts`), which can leave something for the user to do. Nothing checks for a new stack release at runtime.
 
@@ -129,19 +129,20 @@ Phase 9 publishes the file with `addons` and no `app` or `stack`. An app that fi
 }
 ```
 
-The published file is an envelope: the exact bytes of this JSON in base64, and an Ed25519 signature of them. One file means an app never sees a new body beside an old signature. The confidential provider catalog already uses this format (`catalogEnvelope.ts`), and the channel file shares its code. Boundary embeds two public keys so the signing key can rotate.
+The published file is an envelope: the exact bytes of this JSON in base64, and an Ed25519 signature of them. One file means an app never sees a new body beside an old signature. The confidential provider catalog already uses this format (`signedEnvelope.ts`), and the channel file shares its code. Boundary embeds two public keys so the signing key can rotate.
 
 The channel file has its own key pairs, separate from the catalog's (decided 28 Dec 2026). The envelope doesn't say what kind of file it holds, and a leaked catalog key must not be able to offer add-on versions. A maintainer holds both private keys: the active one in the macOS login keychain, which asks before every read, and the second in a password manager. Neither is stored in GitHub or used by a workflow.
 
 Boundary rejects the file if:
 
 - the signature does not verify against either embedded key;
-- `serial` is lower than the last serial it accepted, which stops a replay of an older file;
+- `serial` is lower than the last serial it accepted, which stops a replay of an older file, or is that serial with other contents;
+- `issued` is more than a day ahead of the computer's clock;
 - `expires` has passed.
 
 A file expires 90 days after it is signed, so a maintainer signs it again before then even when nothing changed.
 
-When the file is rejected or can't be fetched, Boundary offers nothing and keeps running what it has. HTTPS and a GitHub account are not enough on their own. With the signing key held outside the workflow that builds releases, a compromised workflow or account cannot ship to users.
+When a new file is rejected or can't be fetched, Boundary keeps the last one it accepted until that expires. With none, it offers nothing and keeps running what it has. HTTPS and a GitHub account are not enough on their own. With the signing key held outside the workflow that builds releases, a compromised workflow or account cannot ship to users.
 
 The constants in `src/shared/assistantStackConstants.ts` remain as the stack version that ships with each build. First run uses them when the channel file is unreachable, and any launch falls back to them when no channel file has ever verified.
 
@@ -259,7 +260,13 @@ Boundary's stores need the same discipline when the app updates. Each electron-s
 
 ### 10. The bundled engine follows the app
 
-The Podman binaries change only with an app update. When an update changes the bundled Podman's major or minor version, the first launch after it runs `podman machine os upgrade` on the `boundary` machine before starting the stack. That command moves the machine's OS to the client's major.minor, and refuses a downgrade. It appears as its own start-up stage. Docker Desktop users update their own engine. The channel file can name a minimum Docker Engine and Compose version, and Boundary shows a warning when the running engine is older.
+The Podman binaries change only with an app update. When an update changes the bundled Podman's major or minor version, the first launch after it runs `podman machine os upgrade` on the `boundary` machine before starting the stack. That command moves the machine's OS to the client's major.minor, and refuses a downgrade. It appears as its own start-up stage, **Updating the container engine**.
+
+The upgrade changes the machine in place. It never recreates it, because browser profiles, email drafts and other add-on data are in volumes that exist only on the machine's disk. While it runs, Boundary keeps an APFS clone of that disk. If the new system doesn't start, or a volume is missing, Boundary puts the clone back, and that app version doesn't try again. The disk it replaces is kept beside it, as `<disk>.replaced`, until the next upgrade. The clone is deleted before the stack starts, so nothing written afterwards can be lost to it. The download is about 900 MB. After a minute the start-up screen offers **Start without updating**.
+
+An upgrade that can't run doesn't stop the start. The stack comes up on the engine as it was, a notice says why, and the next launch tries again. An engine newer than the app, after going back to an older Boundary, is used as it is.
+
+Docker Desktop users update their own engine. The stack needs Docker Engine 25 and Boundary needs Compose 2.29.1. Boundary warns when either is older, in setup's check and once the stack is up. The app holds both numbers until the channel file can name them (phase 5).
 
 ### 11. The user stays in control
 
@@ -343,13 +350,18 @@ Unless the update installs, Boundary keeps running the version it has.
 
 | What fails | What Boundary does |
 | --- | --- |
-| Feed or channel file unreachable, signature bad, serial older, or expired | Offers nothing, keeps running the installed versions, and notes it in the debug log. The Updates page says when it last checked successfully. |
+| Feed or channel file unreachable, signature bad, serial older, or expired | Offers nothing new, keeps running the installed versions, and notes it in the debug log. The last channel file Boundary accepted stays in use until it expires. The Updates page says when it last checked successfully. |
 | App update download or signature check | electron-updater or Squirrel reports an error; the Updates page shows it with **Try again**. The running app is unaffected. |
 | Archive download or SHA-256 mismatch | Staging stops and deletes the staged tree. Nothing installed changes. |
 | Image pull or build during staging | Staging stops, the update stays available, and **Try again** restarts from the failed step. |
 | Disk space below what staging needs | Staging doesn't start; the page says how much space is needed. |
 | Health gate after a stack update | Automatic rollback to the previous tree and data, then a normal start. The version is marked failed and the start-up screen says the update was undone. |
 | Health check after an add-on update | The old version starts again with its data, and the add-on's page says the update was undone. |
+| Engine upgrade: no network, a failed command, or more than 30 minutes | The stack starts on the engine as it was, with a notice. The next launch tries again. |
+| Engine upgrade: less than 8 GB free, or a disk that can't be cloned | The engine isn't upgraded, and a notice says so. |
+| The upgraded engine doesn't start, or a volume is missing | The disk from before the upgrade goes back and the stack starts on it. The notice says the update was undone. |
+| Quit or power loss during an engine upgrade | The clone stays. The next launch restarts the engine and checks it, then starts over if it is still behind, or puts the earlier disk back if it doesn't start or answer. |
+| An existing engine doesn't start | Boundary leaves it and its data alone and shows a start-up error with **Try again**. |
 | Crash or power loss mid-swap | The existing `.upgrade.json` journal finishes or reverses the swap on the next launch. |
 | Rollback itself fails | The start-up error screen keeps the backup path and the debug log under **Show details**. Boundary never deletes a backup it could not restore. |
 

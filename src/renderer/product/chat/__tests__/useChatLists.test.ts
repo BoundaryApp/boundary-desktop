@@ -167,6 +167,55 @@ describe('useChatLists', () => {
     expect(listMentions).toHaveBeenCalledTimes(1);
   });
 
+  it('reads the lists again when a channel was made while they were loading', async () => {
+    const { result } = renderLists();
+    await flush();
+    const room = {
+      id: 'c-new',
+      slug: 'new-room',
+      title: 'New room',
+      sessionId: 's-new',
+      memberSlugs: ['assistant'],
+      createdAt: '2026-10-01T00:00:00.000Z',
+      updatedAt: '2026-10-01T00:00:00.000Z',
+    };
+    const roomChat = { ...chat('s-new'), kind: 'channel' as const, channelId: 'c-new' };
+    // Main answers the channels at once, before the new one exists; the chats take Hermes a while.
+    let answerThreads: (value: unknown) => void = () => undefined;
+    listThreads.mockImplementationOnce(() => new Promise((resolve) => (answerThreads = resolve)));
+    act(() => {
+      for (const cb of sessionsChanged) cb();
+    });
+    await flush(500);
+    expect(listChannels).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      result.current.lists.setChannels((prev) => [room, ...prev]);
+      result.current.lists.setThreads((prev) => [roomChat, ...prev]);
+    });
+    listChannels.mockResolvedValue({ success: true, channels: [room], lastOpened: null });
+    listThreads.mockResolvedValue({ success: true, threads: [roomChat, chat('t1')] });
+    await act(async () => answerThreads({ success: true, threads: [chat('t1')] }));
+    await flush();
+
+    expect(result.current.lists.channels.map((c) => c.id)).toEqual(['c-new']);
+    expect(result.current.lists.threads.map((t) => t.id)).toEqual(['s-new', 't1']);
+    expect(listChannels).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps a chat made while the fallback poll was listing', async () => {
+    const { result } = renderLists();
+    await flush();
+    let answerThreads: (value: unknown) => void = () => undefined;
+    listThreads.mockImplementationOnce(() => new Promise((resolve) => (answerThreads = resolve)));
+    await flush(CHAT_LIST_FALLBACK_POLL_MS);
+    act(() => result.current.lists.setThreads((prev) => [chat('t-new'), ...prev]));
+    listThreads.mockResolvedValue({ success: true, threads: [chat('t-new'), chat('t1')] });
+    await act(async () => answerThreads({ success: true, threads: [chat('t1')] }));
+    await flush();
+    expect(result.current.lists.threads.map((t) => t.id)).toEqual(['t-new', 't1']);
+  });
+
   it('clears the rail count when Mentions is opened, even if main cannot store that', async () => {
     vi.setSystemTime(new Date('2026-10-02T00:00:00.000Z'));
     listMentions.mockResolvedValue({

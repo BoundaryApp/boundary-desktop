@@ -41,7 +41,7 @@ A member of a Circle shares a folder, and every other member can add it to their
 
 **On This Mac.** The project's Folders list marks the folder **Shared · Studio** and says who gets what's written there. Coding access starts off and says the coding agent's changes would sync too. A Hermes chat in the project shows a **Shared with Studio** tag on a tool row that wrote to the folder, and the composer hint says files written there reach the Circle.
 
-**Removing and leaving.** **Remove from this Mac…** stops syncing and asks whether to keep the files (the default) or move them to the Trash. The project stays. After the member leaves the Circle, the project's Folders row says **No longer shared**, with the date, and nothing is deleted.
+**Removing and leaving.** **Remove from this Mac…** stops syncing and asks whether to keep the files (the default) or move them to the Trash. The project stays. After the member leaves or deletes the Circle, the project's Folders row says **No longer shared**, with the date, and nothing is deleted.
 
 **Links in chat.** A Circle message can link a file in one of the Circle's folders. The chip names the file and folder, and opens the file's history for anyone who added the folder.
 

@@ -6,6 +6,7 @@ import type {
   TwentyAccess,
   TwentyConnectInput,
 } from '../../../shared/types/addons';
+import { isUpdatableAddonId, type UpdatableAddonId } from '../../../shared/types/addonUpdates';
 import { handle, handleResult } from '../../ipc';
 import { persistDebugLog } from '../../persistDebugLog';
 import { broadcast } from '../windows';
@@ -15,10 +16,15 @@ import type { StackFiles } from '../stackHost/types';
 import { tryResolveAssistantRoot } from '../assistant/resolveAssistantRoot';
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
 import { runningWork } from '../runningWork';
-import { availableAddons, TWENTY_ENTRY } from './addonCatalog';
+import type { AddonUpdateInput } from './addonUpdate';
+import { ADDON_ENTRIES, availableAddons, TWENTY_ENTRY } from './addonCatalog';
 import { installedAddonsAt } from './addonComposeState';
 import { checkAddonFit } from './addonFitCheck';
+import { installedAddonVersion, isNewerImage } from './addonImages';
+import { currentOffer, type AddonOffer } from './addonOffers';
 import { getAddonInstaller } from './addonRouter';
+import { readAddonVersions } from './addonVersionStore';
+import { installedStackVersion } from '../assistant/provisionSovereignStack';
 import { runExclusive } from './addonLock';
 import { applyPendingChanges, onPendingChanges, pendingChanges } from './pendingRestart';
 import { copyOwnerPassword, twentyLoginLink } from './twentySignIn';
@@ -51,9 +57,8 @@ import { readAliasAccounts } from './emailAliasAddon';
 import { aliasConnectInput, changeAlias, connectAliasAccount, disconnectAliasAccount, listAliases } from './emailAliases';
 import { getAliasDeps } from './emailAliasRuntime';
 import { readAddonEntryName } from './addonShare';
-import { n8nDataLeft } from './builtinAddons';
-import { cliOnStack, runPlainOnStack } from './stackScripts';
-import { BOUNDARY_ASSISTANT_PROJECT_NAME } from '../../../shared/assistantStackConstants';
+import { n8nDataLeft } from './n8nData';
+import { runPlainOnStack } from './stackScripts';
 import type { IpcResult } from '../../../shared/ipc/result';
 import { errorText } from '../../../shared/utils/errorText';
 import { getAddonRuns } from './addonRuns';
@@ -81,6 +86,8 @@ async function listAddons(): Promise<AddonListing[]> {
       ids: listings.map((l) => l.entry.id),
       installed: listings.filter((l) => l.installed).map((l) => l.entry.id),
     });
+    const offers = listings.flatMap(({ entry, offer }) => (offer ? [`${entry.id} ${offer.version}`] : []));
+    if (offers.length > 0) persistDebugLog('addons', 'updates offered', { offers });
     return listings;
   } catch (error) {
     log('list failed', { error: errorText(error) });
@@ -88,10 +95,30 @@ async function listAddons(): Promise<AddonListing[]> {
   }
 }
 
-const VOLUME_INSPECT_TIMEOUT_MS = 15_000;
+type ListedUpdates = Pick<AddonListing, 'offer' | 'updateUndone'>;
+const NO_UPDATES: ListedUpdates = { offer: null, updateUndone: null };
 
-async function inspectVolume(volume: string): Promise<void> {
-  await cliOnStack(['volume', 'inspect', volume], { timeoutMs: VOLUME_INSPECT_TIMEOUT_MS });
+/** The version on offer, and the one that failed here last while main can still start it again. */
+async function updatesFor(root: string, id: UpdatableAddonId): Promise<{ offer: AddonOffer | null; failed: AddonOffer | null }> {
+  const failedRef = readAddonVersions(root).failed.findLast((failure) => failure.id === id)?.ref;
+  const [offer, failed] = await Promise.all([currentOffer(id), failedRef === undefined ? null : currentOffer(id, failedRef)]);
+  return { offer, failed };
+}
+
+/** An installed add-on's offer and undone update. A failure to read them is logged, and lists neither. */
+async function listedUpdates(root: string, id: UpdatableAddonId): Promise<ListedUpdates> {
+  try {
+    const { offer, failed } = await updatesFor(root, id);
+    // A newer version on offer replaces the one that failed.
+    const undone = failed && !(offer && isNewerImage(offer.ref, failed.ref)) ? failed : null;
+    return {
+      offer: offer && { version: offer.version, summary: offer.summary, notes: offer.notes },
+      updateUndone: undone && { version: undone.version },
+    };
+  } catch (error) {
+    persistDebugLog('addons', 'offers not read', { id, error: errorText(error).slice(0, 300) });
+    return NO_UPDATES;
+  }
 }
 
 export async function readListings(root: string, localStack: boolean): Promise<AddonListing[]> {
@@ -103,7 +130,13 @@ export async function readListings(root: string, localStack: boolean): Promise<A
   return Promise.all(
     (await availableAddons(files)).map(async (entry) => {
       // The installer's check uses the same function, so Try again sees the same fit.
-      const { fit, facts, leftover, stopped } = await checkAddonFit(entry, { installed });
+      const on = installed.includes(entry.id);
+      const updatable = !localStack && isUpdatableAddonId(entry.id);
+      const [{ fit, facts, leftover, stopped }, version, updates] = await Promise.all([
+        checkAddonFit(entry, { installed }),
+        installedAddonVersion(files, entry.id),
+        updatable && on ? listedUpdates(root, entry.id as UpdatableAddonId) : NO_UPDATES,
+      ]);
       const dataLeft =
         entry.id === 'vikunja'
           ? {
@@ -113,11 +146,11 @@ export async function readListings(root: string, localStack: boolean): Promise<A
             }
           : entry.id === 'email-alias' && !installed.includes('email-alias')
             ? { dataLeft: (await readAliasAccounts(files)).length > 0 }
-            : // A local stack's volume belongs to its own project; there is no Remove there anyway.
+            : // A local stack's data is its own; there is no Remove there anyway.
               entry.id === 'n8n' && !localStack && !installed.includes('n8n')
-              ? { dataLeft: await n8nDataLeft(inspectVolume, BOUNDARY_ASSISTANT_PROJECT_NAME) }
+              ? { dataLeft: await n8nDataLeft(files) }
               : {};
-      return { entry, installed: installed.includes(entry.id), canRemoveData, leftover, stopped, ...dataLeft, fit, facts };
+      return { entry, version, installed: on, updatable, ...updates, canRemoveData, leftover, stopped, ...dataLeft, fit, facts };
     })
   );
 }
@@ -127,6 +160,25 @@ async function knownId(id: unknown): Promise<AddonId> {
   const { root } = tryResolveAssistantRoot();
   if (root && (await availableAddons(stackFilesAt(root))).some((entry) => entry.id === id)) return id as AddonId;
   throw new Error(`This stack has no add-on called ${String(id)}.`);
+}
+
+/**
+ * The update run's input for the version on offer, or for `retry`, the version to try again. That
+ * one failed here and isn't offered any more, or was undone before its containers were judged and
+ * still is. The renderer names no image.
+ */
+async function updateInput(id: AddonId, retry: string | null): Promise<AddonUpdateInput> {
+  const { root } = tryResolveAssistantRoot();
+  const stack = installedStackVersion();
+  if (root && stack !== null && isUpdatableAddonId(id)) {
+    const { offer: offered, failed } = await updatesFor(root, id);
+    const offer = retry === null ? offered : [offered, failed].find((candidate) => candidate?.version === retry);
+    if (offer) {
+      const from = await installedAddonVersion(stackFilesAt(root), id);
+      return { addon: id, version: offer.version, key: offer.key, ref: offer.ref, stack, from };
+    }
+  }
+  throw new Error(`There’s no update for ${ADDON_ENTRIES[id].name} now.`);
 }
 
 const OPEN_FAILED = 'Couldn’t open Twenty.';
@@ -477,11 +529,21 @@ export function registerAddonHandlers(options: { openRuns?: boolean } = {}): voi
     return { success: true };
   });
   handleResult('addons:start', async (_event, id) => {
-    await installer.start(await knownId(id));
+    const addon = await knownId(id);
+    await installer.start(addon);
+    // It runs now, so an update whose restore couldn't start it is over.
+    const run = runs.snapshot(addon);
+    if (run?.kind === 'update' && run.error) runs.clear(addon);
     return { success: true };
   });
   handleResult('addons:turn-off', async (_event, id) => {
     await installer.turnOff(await knownId(id));
+    return { success: true };
+  });
+  handleResult('addons:update', async (_event, id, options) => {
+    const { retry } = recordOf(options);
+    const input = await updateInput(await knownId(id), typeof retry === 'string' ? retry : null);
+    await runs.update(input.addon, input);
     return { success: true };
   });
   handleResult('addons:remove', async (_event, id, opts) => {

@@ -5,7 +5,7 @@ import { stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { poolBridge } from '../../../__tests__/confidentialFixtures';
 import { resetIpcStoresForTests } from '../../../lib/ipcStore';
 import type { LoginSaveNote } from '../../../../shared/types/loginSaves';
-import type { HermesChatBreakdownResult } from '../../../../shared/types/hermesChat';
+import type { HermesChatBreakdownResult, HermesConversationKind } from '../../../../shared/types/hermesChat';
 import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import type { PoolServedTurn, TurnWindow } from '../../../../shared/types/inference';
 import type { PoolStop } from '../../../../shared/types/confidentialState';
@@ -75,6 +75,8 @@ stubElectronAPI({
 // The chip is not mounted: the thread's marks, reply lines, offline prompt and send gate come
 // from what main resolves, not from the chip.
 vi.mock('../InferenceChip', () => ({ InferenceChip: (): null => null }));
+// Its own test covers what it shows; here only where it mounts.
+vi.mock('../GetStartedList', () => ({ GetStartedList: () => <p>get started</p> }));
 vi.mock('../ProjectPicker', () => ({ ProjectPicker: (): null => null }));
 
 // A leftover afterRefresh makes main answer Local unreachable, which holds every send.
@@ -113,13 +115,16 @@ const Harness: React.FC<{
   project?: HermesProjectRecord | null;
   onProjectsUpdated?: (projects: HermesProjectRecord[]) => void;
   sessionId?: string;
-}> = ({ initialMessages, chatAdapter = adapter, connecting = false, source = null, project = null, onProjectsUpdated, sessionId = 's1' }) => {
+  kind?: HermesConversationKind | null;
+}> = ({ kind = null, initialMessages, chatAdapter = adapter, connecting = false, source = null, project = null, onProjectsUpdated, sessionId = 's1' }) => {
   const runtime = useLocalRuntime(chatAdapter, { initialMessages });
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <WorkbenchThread
         sessionId={sessionId}
         threadTitle="Assistant"
+        kind={kind}
+        onAddCodingFolder={() => undefined}
         connecting={connecting}
         source={source}
         activeProject={project}
@@ -218,6 +223,17 @@ describe('WorkbenchThread empty chat (ADR 0084 §1)', () => {
     const after = container.querySelector('.wb-empty-after')!;
     expect(composer.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole('list', { name: 'Starter prompts' }).closest('.wb-empty-after')).toBe(after);
+  });
+
+  it('shows Get started under the starters in an empty Hermes chat only', () => {
+    const { container, unmount } = render(<Harness kind="hermes" />);
+    expect(container.querySelector('.wb-empty-after')!.textContent).toMatch(/get started$/);
+    unmount();
+    render(<Harness kind="dm" />);
+    expect(screen.queryByText('get started')).toBeNull();
+    cleanup();
+    render(<Harness kind="hermes" initialMessages={[{ role: 'user', content: 'Hello' }]} />);
+    expect(screen.queryByText('get started')).toBeNull();
   });
 
   it('keeps the composer at the bottom once the chat has messages', () => {
@@ -1157,6 +1173,27 @@ describe('WorkbenchThread credential prompt', () => {
     expect(screen.queryByText('New login · app.example.com')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByPlaceholderText('Answer the prompt above to continue…')).toBeNull();
+    // The answer went nowhere, so the chat says so until it is dismissed.
+    const note = /no longer waiting for that, so your answer was not sent/;
+    expect(screen.getByText(note)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByText(note)).toBeNull();
+  });
+
+  it('says nothing when a card Hermes already timed out is declined', async () => {
+    vi.mocked(window.electronAPI.hermesChat.listPendingCredentialRequests).mockResolvedValueOnce([createLogin]);
+    vi.mocked(window.electronAPI.hermesChat.respondCredentialRequest).mockResolvedValueOnce({
+      success: false,
+      error: 'No pending credential request for that id',
+      errorCode: 'not-pending',
+    });
+    render(<Harness />);
+    await screen.findByText('New login · app.example.com');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    });
+    expect(screen.queryByText('New login · app.example.com')).toBeNull();
+    expect(screen.queryByText(/your answer was not sent/)).toBeNull();
   });
 });
 

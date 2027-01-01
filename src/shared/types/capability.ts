@@ -21,10 +21,11 @@ export type CapabilityAssessment = {
 
 /**
  * Where resolving the container runtime has got to, in order: look for system Docker, then
- * for the bundled Podman machine configure, create (first run only), start and connect.
+ * for the bundled Podman machine configure, create (first run only), start, upgrade (the first
+ * launch after its Podman moved to a new version) and connect.
  * `ready` means a runtime answered, whichever one it was.
  */
-export type RuntimeProvisionStage = 'docker' | 'configure' | 'create' | 'start' | 'connect' | 'ready';
+export type RuntimeProvisionStage = 'docker' | 'configure' | 'create' | 'start' | 'upgrade' | 'connect' | 'ready';
 
 export type RuntimeProvisionSnapshot = {
   stage: RuntimeProvisionStage;

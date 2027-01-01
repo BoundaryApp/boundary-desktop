@@ -21,7 +21,7 @@ import { YOUR_HOST } from '../thisHost';
 /**
  * The one thing above the composer that waits on the user, most urgent first: a credential
  * prompt, a Hermes approval, the agent's questions, a host bridge approval, coding-folder
- * access, a skill the agent wants to save; else the saved-skill, saved-login, Bitwarden-save or host-tools note.
+ * access, a skill the agent wants to save; else the unsent-answer, saved-skill, saved-login, Bitwarden-save or host-tools note.
  */
 export const ThreadInterrupts: React.FC<{
   interrupts: ChatInterrupts;
@@ -160,6 +160,22 @@ export const ThreadInterrupts: React.FC<{
         error={interrupts.skillWriteError}
         onRespond={(choice) => void interrupts.respondSkillWrite(choice)}
       />
+    );
+  }
+  if (interrupts.credentialUnsent) {
+    return (
+      <div className="wb-saved-login" role="status">
+        <span>The agent was no longer waiting for that, so your answer was not sent.</span>
+        <Button
+          type="button"
+          variant="quiet"
+          size="icon-xs"
+          aria-label="Dismiss"
+          onClick={interrupts.dismissCredentialUnsent}
+        >
+          ×
+        </Button>
+      </div>
     );
   }
   if (skillWriteNote) {

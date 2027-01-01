@@ -157,6 +157,7 @@ export type StartupVariant = 'first-run' | 'launch';
 
 const STAGE_COPY: Partial<Record<AssistantStackLifecycleStage, string>> = {
   provision: 'Downloading your tools',
+  engineUpgrade: `This update comes with a newer engine for your tools. It downloads about 900 MB, once, and your data stays on ${THIS_HOST}.`,
   hostSetup: `Setting things up on ${THIS_HOST}`,
   hermesInit: 'Preparing your assistant',
   compose: 'Starting your tools',
@@ -180,7 +181,9 @@ export const SLOW_STAGE_MS = 60_000;
 export function slowStageHint(stage: AssistantStackLifecycleStage | undefined): string {
   return stage === 'provision' || stage === 'compose'
     ? 'Still going. Downloads take longer on slower connections.'
-    : 'Still going. This step can take a minute.';
+    : stage === 'engineUpgrade'
+      ? 'Still going. The download can take ten minutes or more on a slow connection.'
+      : 'Still going. This step can take a minute.';
 }
 
 /**

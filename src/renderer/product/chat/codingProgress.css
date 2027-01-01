@@ -1,0 +1,49 @@
+/* What OpenCode is doing, under its tool card (coding task progress plan, phase 2). */
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+.wb-coding-line {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-1);
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-coding-step {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-coding-activity[data-quiet],
+.wb-coding[data-state="waiting-permission"] .wb-coding-step,
+.wb-coding[data-state="waiting-answer"] .wb-coding-step,
+.wb-coding[data-state="retrying"] .wb-coding-step {
+  color: var(--warn);
+}
+
+.wb-coding-acts {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
+}
+
+.wb-coding-output {
+  max-height: 200px;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
+  overflow-y: auto;
+  border: 1px solid var(--tool-line);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+}

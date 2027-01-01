@@ -71,7 +71,8 @@ import {
   LLM_PROXY_PUSH_RETRY,
 } from '../AssistantStackService';
 import { __resetLlmProxyKeeperForTests } from '../llmProxyKeyKeeper';
-import { getLastAppliedLlm } from '../AssistantStackStore';
+import { clearLastAppliedLlm, getLastAppliedLlm } from '../AssistantStackStore';
+import { buildBoundaryComposeContext } from '../stackCompose';
 import {
   inferenceRouterPushed,
   stopInferenceRouter,
@@ -175,7 +176,7 @@ beforeEach(() => {
   });
   fs.rmSync(path.join(dataRoot, 'hermes'), { recursive: true, force: true });
   for (const profile of ['', 'api-server', 'browser', 'orchestrator']) writeProfileConfig(profile, '');
-  applyLlmConnectionToProjectFiles.mockReset().mockResolvedValue(undefined);
+  applyLlmConnectionToProjectFiles.mockReset().mockResolvedValue({ openCodeConfigChanged: false });
   writeStackEnv('LLM_PROXY_ADMIN_TOKEN=admin-token\n');
   fetchMock.mockClear();
   vi.stubGlobal('fetch', fetchMock);
@@ -276,7 +277,7 @@ describe('applyLlmConnectionToHermes through llm-proxy', () => {
       .flat()
       .flatMap((p) => p.entries.map(([key, value]) => [p.profile, key, value]))
       .filter(([, key]) => String(key).startsWith('mcp_servers.'));
-    expect(mcpWrites).toEqual([['orchestrator', 'mcp_servers.opencode', { url: 'http://opencode-mcp:8000/sse' }]]);
+    expect(mcpWrites).toEqual([['orchestrator', 'mcp_servers.opencode', { url: 'http://opencode-mcp:8000/sse', keepalive_interval: 5 }]]);
     expect(composeText()).not.toContain('mcp_servers.mail');
   });
 
@@ -499,6 +500,29 @@ describe('applyLlmConnectionToHermes through llm-proxy', () => {
           ['api-server', header],
         ])
       );
+    });
+
+    it('gives the next start the timeout it wrote, so the bootstrap writes the same one', async () => {
+      clearLastAppliedLlm();
+      expect((await buildBoundaryComposeContext()).env).not.toHaveProperty('HERMES_PROXY_STALE_TIMEOUT');
+
+      await applyLlmConnectionToHermes({ ...connection, plan: routedPlan });
+      expect(configSets('')).toContainEqual(['agent.local_stream_stale_timeout', '300']);
+      expect((await buildBoundaryComposeContext()).env.HERMES_PROXY_STALE_TIMEOUT).toBe('300');
+
+      await applyLlmConnectionToHermes(connection);
+      expect((await buildBoundaryComposeContext()).env.HERMES_PROXY_STALE_TIMEOUT).toBe('180');
+    });
+
+    it('leaves a timeout set in the stack .env to Compose, and writes that one', async () => {
+      writeStackEnv('LLM_PROXY_ADMIN_TOKEN=admin-token\nHERMES_PROXY_STALE_TIMEOUT=600\n');
+      await applyLlmConnectionToHermes({ ...connection, plan: routedPlan });
+      expect(configSets('')).toContainEqual(['agent.local_stream_stale_timeout', '600']);
+      expect((await buildBoundaryComposeContext()).env).not.toHaveProperty('HERMES_PROXY_STALE_TIMEOUT');
+
+      // Taken out again: the size of the chain, not the old override.
+      writeStackEnv('LLM_PROXY_ADMIN_TOKEN=admin-token\n');
+      expect((await buildBoundaryComposeContext()).env.HERMES_PROXY_STALE_TIMEOUT).toBe('300');
     });
 
     it('turns the header off where an earlier chain left it, and touches nothing else', async () => {

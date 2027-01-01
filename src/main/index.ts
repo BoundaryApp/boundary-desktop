@@ -26,14 +26,19 @@ import { registerSetupHandlers } from './services/setup/ipcHandlers';
 import { registerStackLocationHandlers } from './services/assistant/stackLocationIpc';
 import { registerAssistantStackHandlers } from './services/assistant/ipcHandlers';
 import { registerAddonHandlers } from './services/addons/ipcHandlers';
+import { registerGiveBackHandlers } from './services/addons/engineGiveBackRuntime';
 import { registerRunHandlers } from './services/runs/ipcHandlers';
 import { registerRunHost } from './services/runs/runHosts';
 import { getProjectCreateRuns } from './services/assistant/hermes/hermesProjects';
 import { getStackInstallRuns } from './services/stackHost/stackInstallRuns';
 import { getEngineCreateRuns } from './services/containerRuntime/engineCreateRuns';
+import { getEngineOsUpgrade } from './services/containerRuntime/engineOsUpgrade';
 import { registerResourceHandlers } from './services/resources/ipcHandlers';
 import { getSignupRunHost } from './services/providerSignup/signupRunHost';
 import { registerSignupHandlers } from './services/providerSignup/signupIpc';
+import { getPlanRuns } from './services/assistant/hermes/planRunsApp';
+import { setStepReporter } from './services/hostBridge/hostToolDeps';
+import { registerStepPlanHandlers } from './services/assistant/hermes/stepPlanIpc';
 import { registerHermesChatHandlers } from './services/assistant/hermes/hermesChatIpc';
 import { registerKanbanHandlers } from './services/assistant/hermes/hermesKanbanIpc';
 import { registerAgentHandlers } from './services/assistant/hermes/hermesAgentsIpc';
@@ -209,6 +214,8 @@ function boot(): void {
   registerAssistantStackHandlers();
   registerStackLocationHandlers();
   registerResourceHandlers();
+  // Before the add-on runs open, so one resumed at launch is seen to end.
+  registerGiveBackHandlers();
   // Quit suspends the run hosts in the order they register here, the add-on host first.
   registerAddonHandlers();
   // Quit: the connection drop it causes mustn't end an SSH install's run.
@@ -220,6 +227,8 @@ function boot(): void {
   const engineCreateRuns = getEngineCreateRuns();
   engineCreateRuns.enable();
   registerRunHost(engineCreateRuns);
+  // Not a durable run, but quit ends its download the same way; the next launch reads what is left.
+  registerRunHost(getEngineOsUpgrade());
   // Quit: a Connect waiting on its take gets its answer before the gateway goes away.
   const signupRuns = getSignupRunHost();
   signupRuns.open();
@@ -230,9 +239,15 @@ function boot(): void {
   const projectCreateRuns = getProjectCreateRuns();
   projectCreateRuns.open();
   registerRunHost(projectCreateRuns);
+  // Quit: notes the plan step whose turn the stack stop cuts off, so the next launch sends it again.
+  const planRuns = getPlanRuns();
+  planRuns.open();
+  registerRunHost(planRuns);
+  setStepReporter((report) => planRuns.report(report));
   // After every host has registered.
   registerRunHandlers();
   registerHermesChatHandlers();
+  registerStepPlanHandlers();
   registerSignupHandlers();
   registerKanbanHandlers();
   registerAgentHandlers();

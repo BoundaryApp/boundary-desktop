@@ -38,6 +38,7 @@ import {
   setHostAccessLevel,
 } from '../hostAccess';
 import { getHostAccessLevel, readHostAccessLevel } from '../hostBridgeStore';
+import { hostRunDenyPathsFor } from '../hostChangeServices';
 
 const base = {
   platform: 'darwin' as NodeJS.Platform,
@@ -187,7 +188,12 @@ describe('buildHostAccessView', () => {
       expect.stringMatching(/own data and the agent stack’s settings$/),
     ]);
     expect(view.hidden.flatMap((group) => group.paths).every((entry) => entry.startsWith('~/'))).toBe(true);
-    expect(view.hidden.at(-1)?.paths).toEqual(['~/Library/Application Support/Boundary', '~/stack/.env', '~/stack/data']);
+    expect(view.hidden.at(-1)?.paths).toEqual([
+      '~/Library/Application Support/Boundary',
+      '~/stack/.env',
+      '~/stack/data',
+      '~/.local/share/boundary/infra',
+    ]);
   });
 
   it('lists the Linux groups and adds rootless Podman storage to the floor on Linux', () => {
@@ -201,7 +207,19 @@ describe('buildHostAccessView', () => {
     expect(view.available).toBe(true);
     expect(view.hidden.flatMap((group) => group.paths)).toContain('~/.local/share/keyrings');
     expect(view.hidden.flatMap((group) => group.paths)).not.toContain('~/Library/Keychains');
-    expect(view.hidden.at(-1)?.paths).toEqual(['~/.config/Boundary', '~/stack/.env', '~/stack/data', '~/.local/share/containers']);
+    expect(view.hidden.at(-1)?.paths).toEqual([
+      '~/.config/Boundary',
+      '~/stack/.env',
+      '~/stack/data',
+      '~/.local/share/boundary/infra',
+      '~/.local/share/containers',
+    ]);
+  });
+
+  it.each(['darwin', 'linux'] as const)('hides the Boundary CLI’s cloud tokens on %s', (platform) => {
+    const paths = buildHostAccessView({ ...base, platform }).hidden.flatMap((group) => group.paths);
+    expect(paths).toContain('~/.config/boundary');
+    expect(paths).toContain('~/.local/share/boundary');
   });
 
   it('says why Standard can’t run on a Linux system without the sandbox', () => {
@@ -244,7 +262,9 @@ describe('buildHostAccessView', () => {
       stack: { root: '/home/me/stack', dataRoot: '/home/me/stack/data' },
     });
     expect(view).toMatchObject({ effective: 'full', fullDiskAccess: null });
-    expect(view.hidden.map((group) => group.paths)).toEqual([['~/.config/Boundary', '~/stack/.env', '~/stack/data', '~/.local/share/containers']]);
+    expect(view.hidden.map((group) => group.paths)).toEqual([
+      ['~/.config/Boundary', '~/stack/.env', '~/stack/data', '~/.local/share/boundary/infra', '~/.local/share/containers'],
+    ]);
   });
 
   it('says why Full can’t run with the stack on another computer', () => {
@@ -254,6 +274,16 @@ describe('buildHostAccessView', () => {
   it('says why Standard can’t run with the stack on another computer', () => {
     expect(buildHostAccessView({ ...base, stack: null }).unavailableReason).toMatch(/agent stack runs on this computer/);
     expect(buildHostAccessView({ ...base, stack: null, level: 'off' }).unavailableReason).toBeNull();
+  });
+});
+
+describe('hostRunDenyPathsFor', () => {
+  it('denies the shared infrastructure data at Full access', () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      const paths = hostRunDenyPathsFor({ effective: 'full', home: '/home/me', userData: '/data', stack: null, platform });
+      expect(paths).toContain('/home/me/.local/share/boundary/infra');
+      expect(paths).not.toContain('/home/me/.local/share/boundary');
+    }
   });
 });
 

@@ -10,6 +10,8 @@ import type {
 } from '../../../shared/types/hermesChat';
 import { formatTurnStatsLine, type ProjectMountPaths } from '../../../shared/hermesToolPaths';
 import { isOwnedRunningTurn, useRunningTurns } from './runningTurns';
+import type { CodingProgressEvent } from '../../../shared/types/codingProgress';
+import { useCodingTasks } from './codingProgress';
 import { clearSetupOffer, recordSetupOffer, setupOfferKind } from './setupOffers';
 import { withContextFiles, withToolEvent, type ToolCardState } from './ToolCards';
 import { useOnChatSwitch } from './useOnChatSwitch';
@@ -34,6 +36,8 @@ export interface LiveTurn {
   /** The cards to draw now: the live turn's, while it runs past preparing. */
   visibleToolCards: ToolCardState[];
   toggleToolCard: (toolId: string) => void;
+  /** The live turn's coding tasks, kept apart from the cards, which a chat switch or `preparing` clears. */
+  codingTasks: CodingProgressEvent[];
   /** The finished turn's token stats, up to four rows. */
   statsRows: ReturnType<typeof formatTurnStatsLine>;
   /** The agent speaking in the live turn (rooms), or null. */
@@ -230,6 +234,8 @@ export function useLiveTurn({
     return () => unsub();
   }, [activeRequestId]);
 
+  const codingTasks = useCodingTasks().filter((task) => isThisChatsTurn.current(task));
+
   const phase: HermesChatPhase = phaseEvent?.phase ?? 'idle';
   const livePhase =
     phase === 'held' ||
@@ -269,6 +275,7 @@ export function useLiveTurn({
     usage,
     visibleToolCards,
     toggleToolCard,
+    codingTasks,
     statsRows,
     liveSpeakerSlug,
     historyWindow,

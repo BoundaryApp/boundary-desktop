@@ -34,6 +34,7 @@ export const AssistantStackStartingScreen: React.FC<AssistantStackStartingScreen
       error={error}
       onRetry={isError ? () => void start() : undefined}
       retrying={running}
+      onSkipEngineUpgrade={() => void window.electronAPI.assistantStack.skipEngineUpgrade()}
       errorActions={isError ? <StackLocationErrorActions errorKind={lifecycle.errorKind} /> : undefined}
     />
   );

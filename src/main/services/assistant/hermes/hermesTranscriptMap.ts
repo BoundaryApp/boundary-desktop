@@ -1,5 +1,6 @@
 import { turnCrossings, type TurnToolCall } from '../../../../shared/boundaryCrossings';
 import { filedTaskOf } from '../../../../shared/hermesKanbanFiled';
+import { proposalOf, type ProposedPlan } from '../../../../shared/stepPlans';
 import { uniquePreserveOrder, writtenPathsOf } from '../../../../shared/hermesToolPaths';
 import { toUnixSeconds } from '../../../../shared/messageTime';
 import type { HermesChatMessage, HermesHistoryWindow } from '../../../../shared/types/hermesChat';
@@ -16,6 +17,8 @@ export type TranscriptRow = {
   /** Tool rows: the tool name and its full args. */
   name?: string | null;
   args?: Record<string, unknown> | null;
+  /** Tool rows: the call's id, the `tool_id` its live events carried. */
+  tool_call_id?: string | null;
   /**
    * `kanban_create` rows that filed a task: `{task_id}` (stack v0.3.19, CR 0005 R3,
    * `tui_gateway/history_task_ids.py`). No other tool row has it.
@@ -23,13 +26,16 @@ export type TranscriptRow = {
   result?: { task_id?: unknown } | null;
   /** `hidden` rows are off-screen sends (Continue) that no client renders. */
   display_kind?: string | null;
+  /** `interrupted` marks the last row of a reply that was cut off. */
+  display_metadata?: { interrupted?: unknown } | null;
 };
 
 /**
  * Gateway transcript rows → chat messages, keeping the stored time and durable row id.
  * Tool rows are not messages, but the files their write tools touched are attached to
  * the turn's next assistant reply (the Files line under a reply, spec Phase 4), and so are
- * the kanban tasks it filed (task cards, docs/kanban-activity-ux-study Phase 2). What the turn's
+ * the kanban tasks it filed (task cards, docs/kanban-activity-ux-study Phase 2) and the plans it
+ * proposed (plan cards, ADR 0086). What the turn's
  * tools sent past the inside goes on the turn's last reply (boundary zones decision 7).
  */
 export function mapTranscriptMessages(messages: TranscriptRow[]): HermesChatMessage[] {
@@ -51,12 +57,19 @@ export function mapTranscriptMessages(messages: TranscriptRow[]): HermesChatMess
   let pendingTasks: KanbanFiledTask[] = [];
   // Tasks filed after a turn's last reply text go on that reply rather than being lost.
   let turnReply: HermesChatMessage | null = null;
+  let turnUser: HermesChatMessage | null = null;
+  let turnPlans: ProposedPlan[] = [];
   let turnCalls: TurnToolCall[] = [];
   const settleTasks = () => {
     if (pendingTasks.length > 0 && turnReply) {
       turnReply.tasksFiled = [...(turnReply.tasksFiled ?? []), ...pendingTasks];
     }
     pendingTasks = [];
+    // A small model can end its turn on the call, with no reply to hang the card on. An added empty
+    // reply would throw off the counts that tie a room's replies to its posts.
+    const planHolder = turnReply ?? turnUser;
+    if (turnPlans.length > 0 && planHolder) planHolder.plansProposed = turnPlans;
+    turnPlans = [];
     const crossings = turnCrossings(turnCalls);
     if (crossings.length > 0 && turnReply) turnReply.crossings = crossings;
     turnCalls = [];
@@ -66,6 +79,8 @@ export function mapTranscriptMessages(messages: TranscriptRow[]): HermesChatMess
       if (m.role === 'tool') {
         if (m.name) turnCalls.push({ name: m.name, args: m.args });
         pendingFiles.push(...writtenPathsOf(m.name, m.args));
+        const proposal = m.tool_call_id ? proposalOf(m.name, m.args) : null;
+        if (m.tool_call_id && proposal) turnPlans.push({ callId: m.tool_call_id, proposal });
         const filed = filedTaskOf(m.name, m.args);
         if (filed) {
           const taskId = m.result?.task_id;
@@ -79,6 +94,7 @@ export function mapTranscriptMessages(messages: TranscriptRow[]): HermesChatMess
         pendingFiles = [];
         settleTasks();
         turnReply = null;
+        turnUser = null;
       }
       const role =
         m.role === 'assistant' || m.role === 'system' || m.role === 'user'
@@ -104,6 +120,7 @@ export function mapTranscriptMessages(messages: TranscriptRow[]): HermesChatMess
         out.toolCount = toolsInTurn[turnOf[index]];
         turnReply = out;
       }
+      if (role === 'user') turnUser = out;
       const timestamp = toUnixSeconds(m.timestamp);
       if (timestamp != null) out.timestamp = timestamp;
       if (typeof m.row_id === 'number' && Number.isFinite(m.row_id)) out.rowId = m.row_id;

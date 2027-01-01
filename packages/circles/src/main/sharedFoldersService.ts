@@ -29,7 +29,7 @@ import {
   setCircleRecord,
   unwrapCirclesResult,
 } from './circlesService';
-import { forgetSharedFolder, loadSharedFolders, saveSharedFolder } from './circlesStore';
+import { forgetSharedFolder, loadSharedFolders, saveSharedFolder, storedCircleKeys } from './circlesStore';
 import { scanFolder } from './folderScan';
 import { circlesHost, circlesSharing } from './circlesHost';
 import type { FolderRole } from './folderOps';
@@ -39,6 +39,7 @@ import { THIS_HOST } from './thisHost';
 const manager = new SharedFolderManager({
   request: folderRequest,
   circles: () => getCirclesState().snapshot.circles,
+  keptCircles: () => storedCircleKeys().kept,
   identity: () => getCirclesState().snapshot.identity,
   setRecord: async (circle, app, record, value, keep) => {
     await unwrapCirclesResult(setCircleRecord(circle, app, 'member', record, value, { keep }));

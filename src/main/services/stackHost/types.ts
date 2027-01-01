@@ -73,6 +73,12 @@ export interface StackCommands {
 export interface WriteTextOptions {
   /** Mode for a file that doesn't exist yet, such as `0o600` for secrets. */
   mode?: number;
+  /**
+   * Write into the existing file instead of replacing it. For a file a container mounts on its
+   * own: the mount follows the file, not its name, so after a replace the container can't open it
+   * until it restarts. A reader can see part of the new text. A missing file is created as usual.
+   */
+  inPlace?: boolean;
 }
 
 export interface StackFileStat {
@@ -87,8 +93,8 @@ export interface StackFiles {
   /** The file's text, or null when it doesn't exist. */
   readText(location: StackLocation, relPath: string): Promise<string | null>;
   /**
-   * Replaces the file in one step, creating its folder. An existing file keeps its mode; a new
-   * one gets `options.mode` when given.
+   * Replaces the file in one step, creating its folder, unless `options.inPlace` is set. An
+   * existing file keeps its mode; a new one gets `options.mode` when given.
    */
   writeText(location: StackLocation, relPath: string, contents: string, options?: WriteTextOptions): Promise<void>;
   /** Like `writeText`, for bytes, such as a sample file copied from this machine. */

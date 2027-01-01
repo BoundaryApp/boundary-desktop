@@ -41,10 +41,10 @@ describe('a shared folder in a project', () => {
     );
   });
 
-  it('says a folder from a Circle this Mac left is no longer shared', () => {
+  it('says an ended folder is no longer shared, in words that fit a left and a deleted Circle', () => {
     const view = sharedRowView(folder({ ended: Date.UTC(2026, 10, 9, 12) }), false);
     expect(view.tag).toBe('No longer shared');
-    expect(view.line).toMatch(/^You left Studio on .*9.*\. Nothing syncs now; the files stay here\.$/);
+    expect(view.line).toMatch(/^Shared with Studio until .*9.*\. Nothing syncs now; the files stay here\.$/);
   });
 
   it('hints in the composer only for folders this person can change', () => {

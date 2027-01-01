@@ -45,6 +45,13 @@ export const FEATURE_FLAGS = [
       `Adds Commands on ${host} to Settings → Computer access, where you can let the agent run commands without asking. When a command changes files, the originals are kept for 7 days so you can undo it; a card asks before a change that can’t be undone. Network access stays blocked, and so do private folders such as mail and keychains unless you choose Full access.`,
     restart: false,
   },
+  {
+    name: 'BOUNDARY_STEP_PLANS',
+    label: 'Step plans',
+    description:
+      'When you ask the agent to plan a job, shows its plan in the chat as a card of steps, where you set what happens as each step starts and finishes. Run plan then works through it one step at a time in a chat of its own.',
+    restart: false,
+  },
 ] as const satisfies readonly FeatureFlagSource[];
 
 /** A flag as `FEATURE_FLAGS` holds it, whose description may name the computer the app runs on. */

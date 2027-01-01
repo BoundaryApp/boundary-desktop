@@ -39,7 +39,8 @@ export const EMAIL_WINDOW_LABEL: Record<EmailWindowChoice | 'date', string> = {
 
 export const EMAIL_EVERYTHING_HINT = 'The first pass can take hours on a large mailbox.';
 
-export const EMAIL_ATTACHMENTS_LABEL = 'Include attachment text';
+/** The stack's `attachments` setting: it never reads what is inside an attachment. */
+export const EMAIL_ATTACHMENTS_LABEL = 'Include attachment names, types and sizes';
 
 /** Each account row's line while Email is off: the indexer is stopped, so no pass result applies. */
 export const EMAIL_OFF_ROW = 'Email is off.';

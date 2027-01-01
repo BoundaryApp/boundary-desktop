@@ -1,5 +1,5 @@
 import { EMAIL_ALIAS_ENTRY } from './addonCatalog';
-import { enableAddon, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
+import { enableAddon, type AddonScriptOutcome, type EnableOptions } from './addonScript';
 import { readEmailAliasEnabled } from './emailAliasAddon';
 import { SCRIPT_STEP_OF, createEnableRemoveInstaller, type EnableRemoveInstaller, type ScriptAddonDeps } from './scriptAddonInstaller';
 import { stackFilesAt } from '../stackHost/activeStack';
@@ -10,13 +10,13 @@ import { stackFilesAt } from '../stackHost/activeStack';
 
 export interface EmailAliasService {
   /** `addon.sh enable email-alias --json`, under the caller's lock. */
-  enable(options?: { onLine?: (l: AddonScriptLine) => void }): Promise<AddonScriptOutcome>;
+  enable(options?: EnableOptions): Promise<AddonScriptOutcome>;
   refresh(): Promise<{ enabled: boolean }>;
 }
 
 export function createEmailAliasService(deps: Pick<ScriptAddonDeps<unknown>, 'paths' | 'run' | 'log'>): EmailAliasService {
   return {
-    enable: (options = {}) => enableAddon(deps, 'email-alias', { onLine: options.onLine }),
+    enable: (options) => enableAddon(deps, 'email-alias', options),
     refresh: async () => ({ enabled: await readEmailAliasEnabled(stackFilesAt(deps.paths().root)) }),
   };
 }

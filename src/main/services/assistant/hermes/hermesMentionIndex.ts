@@ -1,5 +1,5 @@
 import type { HermesChatMessage } from '../../../../shared/types/hermesChat';
-import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import type { AgentProfile, DeletedAgent } from '../../../../shared/types/hermesAgentTypes';
 import type {
   ChannelPostRecord,
   ChannelRecord,
@@ -13,6 +13,7 @@ import {
   getMentionsSeenAt,
   getSessionSpeakers,
   listChannelPosts,
+  listDeletedAgents,
   listStoredAgents,
   listStoredChannels,
   setMentionsSeenAt,
@@ -26,7 +27,8 @@ type RoomMention = Omit<HermesMentionRecord, 'unseen'>;
  * order as `mergeChannelTranscript` does: a woken post owns the next `assistantCount`
  * replies, and the room's speaker records say who gave each one. A mention counts when the
  * agent answered it, or when the agent is still a member (so it could yet answer). Replies
- * from agents woken by another agent are never yours.
+ * from agents woken by another agent are never yours. A deleted agent keeps the @s it answered,
+ * and a new agent of the same name isn't taken to have been asked them.
  */
 export function buildRoomMentions(input: {
   channel: ChannelRecord;
@@ -36,8 +38,9 @@ export function buildRoomMentions(input: {
   /** Who spoke each assistant turn, by ordinal. */
   speakers: ReadonlyArray<{ ordinal: number; agentSlug: string }>;
   agents: readonly AgentProfile[];
+  deletedAgents?: readonly DeletedAgent[];
 }): RoomMention[] {
-  const { channel, posts, assistants, speakers, agents } = input;
+  const { channel, posts, assistants, speakers, agents, deletedAgents = [] } = input;
   const speakerAt = new Map(speakers.map((s) => [s.ordinal, s.agentSlug] as const));
   const out: RoomMention[] = [];
   let assistantIndex = 0;
@@ -50,7 +53,9 @@ export function buildRoomMentions(input: {
       replies.push({ slug: speakerAt.get(assistantIndex), message: assistants[assistantIndex] });
       assistantIndex += 1;
     }
-    for (const agentSlug of parseMemberMentions(post.content, [...agents])) {
+    // First, so a name both have is the one that answered.
+    const answeredSince = deletedAgents.filter((a) => replies.some((r) => r.slug === a.slug));
+    for (const agentSlug of parseMemberMentions(post.content, [...answeredSince, ...agents])) {
       const reply = replies.find((r) => r.slug === agentSlug);
       if (!reply && !channel.memberSlugs.includes(agentSlug)) continue;
       const replyAt =
@@ -107,7 +112,7 @@ export function clearMentionCacheForTests(): void {
   cache.clear();
 }
 
-async function roomMentions(channel: ChannelRecord, agents: AgentProfile[]): Promise<RoomMention[]> {
+async function roomMentions(channel: ChannelRecord, agents: AgentProfile[], deletedAgents: DeletedAgent[]): Promise<RoomMention[]> {
   const posts = listChannelPosts(channel.sessionId);
   if (!posts.some((p) => p.delivery === 'woke')) return [];
   const speakers = getSessionSpeakers(channel.sessionId);
@@ -122,7 +127,7 @@ async function roomMentions(channel: ChannelRecord, agents: AgentProfile[]): Pro
   const hit = cache.get(channel.id);
   if (hit && hit.key === key) return hit.mentions;
   const assistants = await readRoomAssistants(channel.sessionId);
-  const mentions = buildRoomMentions({ channel, posts, assistants, speakers, agents });
+  const mentions = buildRoomMentions({ channel, posts, assistants, speakers, agents, deletedAgents });
   cache.set(channel.id, { key, mentions });
   return mentions;
 }
@@ -142,9 +147,10 @@ const isUnseen = (m: RoomMention, seenAt: string) =>
 export async function listHermesMentions(): Promise<HermesMentionsListResult> {
   try {
     const agents = listStoredAgents();
+    const deletedAgents = listDeletedAgents();
     const channels = listStoredChannels();
     const seenAt = seenWatermark();
-    const all = (await Promise.all(channels.map((c) => roomMentions(c, agents)))).flat();
+    const all = (await Promise.all(channels.map((c) => roomMentions(c, agents, deletedAgents)))).flat();
     const mentions = all
       .map((m) => ({ ...m, unseen: isUnseen(m, seenAt) }))
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));

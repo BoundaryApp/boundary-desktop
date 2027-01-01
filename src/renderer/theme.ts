@@ -48,7 +48,9 @@ export function initTheme(): void {
   });
 }
 
-function setThemePreference(next: ThemePreference): void {
+export const getThemePreference = (): ThemePreference => theme.get();
+
+export function setThemePreference(next: ThemePreference): void {
   theme.set(next);
   void window.electronAPI.appearance.setTheme(next).catch(() => {
     // Applied locally already; the main-process store catches up next launch.

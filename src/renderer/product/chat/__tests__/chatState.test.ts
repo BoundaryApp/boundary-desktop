@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   chatLoadedState,
+  chatMountKey,
   initialChatState,
   nextChatState,
   reloadChatState,
@@ -20,7 +21,8 @@ const readyA: ChatState = {
   status: 'ready',
   history: A,
   refreshed: null,
-  mountKey: 'a',
+  mountId: 'a',
+  composer: 0,
   load: 1,
 };
 const refreshingA: ChatState = { ...readyA, status: 'refreshing', load: 2 };
@@ -42,28 +44,28 @@ describe('nextChatState', () => {
       prev: { ...readyA, refreshed: B },
       nextId: 'b',
       adoption: null,
-      expected: { chatId: 'b', status: 'loading', history: undefined, refreshed: null, mountKey: 'a', load: 2 },
+      expected: { chatId: 'b', status: 'loading', history: undefined, refreshed: null, mountId: 'a', composer: 0, load: 2 },
     },
     {
       name: 'switch away while loading starts a new load',
       prev: loadingA,
       nextId: 'b',
       adoption: null,
-      expected: { chatId: 'b', status: 'loading', history: undefined, refreshed: null, mountKey: 'a', load: 2 },
+      expected: { chatId: 'b', status: 'loading', history: undefined, refreshed: null, mountId: 'a', composer: 0, load: 2 },
     },
     {
       name: 'switch to a new chat drops history and in-place reloads',
       prev: { ...refreshingA, refreshed: B },
       nextId: null,
       adoption: null,
-      expected: { chatId: null, status: 'ready', history: undefined, refreshed: null, mountKey: 'none', load: 2 },
+      expected: { chatId: null, status: 'ready', history: undefined, refreshed: null, mountId: null, composer: 1, load: 2 },
     },
     {
       name: 'switch to a new chat while loading drops the load',
       prev: loadingA,
       nextId: null,
       adoption: null,
-      expected: { chatId: null, status: 'ready', history: undefined, refreshed: null, mountKey: 'none', load: 1 },
+      expected: { chatId: null, status: 'ready', history: undefined, refreshed: null, mountId: null, composer: 1, load: 1 },
     },
     {
       name: 'a new chat adopting its id keeps the mounted runtime',
@@ -91,21 +93,21 @@ describe('nextChatState', () => {
       prev: readyA,
       nextId: 'b',
       adoption: { from: 'a', to: 'a2' },
-      expected: { chatId: 'b', status: 'loading', history: undefined, refreshed: null, mountKey: 'a', load: 2 },
+      expected: { chatId: 'b', status: 'loading', history: undefined, refreshed: null, mountId: 'a', composer: 0, load: 2 },
     },
     {
       name: 'adoption from another chat is a switch',
       prev: readyA,
       nextId: 'a2',
       adoption: { from: 'x', to: 'a2' },
-      expected: { chatId: 'a2', status: 'loading', history: undefined, refreshed: null, mountKey: 'a', load: 2 },
+      expected: { chatId: 'a2', status: 'loading', history: undefined, refreshed: null, mountId: 'a', composer: 0, load: 2 },
     },
     {
       name: 'adoption of a chat still loading is a switch',
       prev: loadingA,
       nextId: 'a2',
       adoption: { from: 'a', to: 'a2' },
-      expected: { chatId: 'a2', status: 'loading', history: undefined, refreshed: null, mountKey: 'a', load: 2 },
+      expected: { chatId: 'a2', status: 'loading', history: undefined, refreshed: null, mountId: 'a', composer: 0, load: 2 },
     },
   ];
 
@@ -113,6 +115,16 @@ describe('nextChatState', () => {
     const next = nextChatState(prev, nextId, adoption);
     if (expected === 'same') expect(next).toBe(prev);
     else expect(next).toEqual(expected);
+  });
+});
+
+describe('chatMountKey', () => {
+  it('stays through an adoption and changes for the next empty composer', () => {
+    const adopted = nextChatState(newChat, 'n1', { from: null, to: 'n1' });
+    expect(chatMountKey(adopted)).toBe(chatMountKey(newChat));
+    const next = nextChatState(adopted, null, null);
+    expect(chatMountKey(next)).not.toBe(chatMountKey(newChat));
+    expect(next.mountId).toBeNull();
   });
 });
 
@@ -136,13 +148,13 @@ describe('chatLoadedState', () => {
       name: 'first load mounts with its history',
       prev: loadingA,
       messages: A,
-      expected: { ...loadingA, status: 'ready', history: A, mountKey: 'a' },
+      expected: { ...loadingA, status: 'ready', history: A, mountId: 'a' },
     },
     {
       name: 'failed first load shows an empty chat',
       prev: loadingA,
       messages: null,
-      expected: { ...loadingA, status: 'ready', history: [], mountKey: 'a' },
+      expected: { ...loadingA, status: 'ready', history: [], mountId: 'a' },
     },
     {
       name: 'reload applies in place',
@@ -161,7 +173,7 @@ describe('chatLoadedState', () => {
       prev: { ...refreshingA, chatId: 'a2' },
       messages: B,
       chatId: 'a2',
-      expected: { ...refreshingA, chatId: 'a2', status: 'ready', refreshed: B, mountKey: 'a2' },
+      expected: { ...refreshingA, chatId: 'a2', status: 'ready', refreshed: B, mountId: 'a2' },
     },
   ])('$name', ({ prev, messages, expected, chatId }) => {
     expect(chatLoadedState(prev, chatId ?? 'a', prev.load, messages)).toEqual(expected);

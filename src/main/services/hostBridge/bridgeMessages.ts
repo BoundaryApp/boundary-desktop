@@ -11,6 +11,8 @@ export interface HostToolListing {
   agentAppAccess: boolean;
   /** `host_run`: the feature flag is on and the Computer access level isn't Off (ADR 0077 phase 1). */
   hostRun: boolean;
+  /** `propose_plan` and `finish_step`: step plans are switched on (ADR 0086). */
+  stepPlans: boolean;
 }
 
 /**

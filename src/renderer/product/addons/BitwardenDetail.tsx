@@ -9,7 +9,7 @@ import {
   type BitwardenRequest,
 } from '../../../shared/types/addons';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { AddonPageColumns, AddonPageTop, AddonSwitchPanel, ConfirmSheet, RemoveDataSheet } from './AddonDetailParts';
+import { AddonPageColumns, AddonPageTop, AddonSwitchPanel, ConfirmSheet, GetPanel, RemoveDataSheet } from './AddonDetailParts';
 import { addonPageState, callIpc, switchAddon, useAddonActions, useRefreshOnOpen } from './addonPageActions';
 import { Panel } from './AddonPanel';
 import { BitwardenConnectSheet } from './BitwardenConnectSheet';
@@ -28,11 +28,8 @@ import {
   statePill,
   useBitwardenOverview,
 } from './useBitwarden';
-import {
-  startAddonInstall,
-  useAddonInstall,
-  useAddonListing,
-} from './useAddons';
+import { useAddonInstall, useAddonListing } from './useAddons';
+import { useAddonGet, WaitingForWork } from './useAddonGet';
 import { THIS_HOST } from '../thisHost';
 
 // Bitwarden's page (spec decisions 26–32): one row per account from `vault.sh status`, the
@@ -158,6 +155,9 @@ export const BitwardenDetail: React.FC<{
   const [syncLine, setSyncLine] = useState<string | null>(null);
   // Get opens the connect sheet once the broker is on (decision 26).
   const [sheetAfterGet, setSheetAfterGet] = useState(false);
+  // Making room puts the start-up screen over this page, which loses the sheet, so that Get and
+  // Turn on show the install's progress instead.
+  const get = useAddonGet('bitwarden', (madeRoom) => (madeRoom ? onInstallStarted() : setSheetAfterGet(true)));
 
   // Decision 27: read the state when the page opens, and again after a run ends.
   useRefreshOnOpen(install, refreshBitwarden, (run) => {
@@ -166,20 +166,15 @@ export const BitwardenDetail: React.FC<{
   });
 
   if (!listing) return null;
-  const { entry } = listing;
+  const { entry, version } = listing;
   const accounts = overview?.accounts ?? [];
   const requests = overview?.requests ?? [];
-  const { running, down, on, canGet, pill } = addonPageState(listing, install);
+  const { running, down, on, pill } = addonPageState(listing, install);
   const brokerDown = on && accounts.length > 0 && accounts.every((a) => a.error === 'broker_down');
   const unlocked = accounts.filter((a) => a.unlock === 'manual' && a.state === 'unlocked' && a.slug).map((a) => a.slug!);
   const folderOf = (slug: string) => {
     const scope = accounts.find((a) => a.slug === slug)?.scope;
     return scope?.startsWith('collection:') ? 'its collection' : scope?.startsWith('folder:') ? `the ${scope.slice(7)} folder` : 'its folder';
-  };
-
-  const get = () => {
-    setSheetAfterGet(true);
-    startAddonInstall('bitwarden');
   };
 
   const turnOff = () =>
@@ -228,26 +223,30 @@ export const BitwardenDetail: React.FC<{
 
   return (
     <div className="flex flex-col gap-5">
-      <AddonPageTop {...{ entry, pill, running, onBack, onServices, error, note }} onShowProgress={onInstallStarted} />
+      <AddonPageTop {...{ entry, version, pill, running, onBack, onServices, error, note }} onShowProgress={onInstallStarted} />
       {overview?.statusError ? <Callout variant="warn">{`Couldn’t read the accounts: ${overview.statusError}`}</Callout> : null}
       {brokerDown ? <Callout variant="warn">Bitwarden isn’t running, so every account is offline. Turn it on again, or restart the assistant.</Callout> : null}
 
       {showGet ? (
-        <Panel title="Sign in with your Bitwarden logins" lead={`Connect a bitwarden.com account or your own server. ${WHERE_IT_WORKS}`}>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={!canGet} onClick={get}>
-              Get
-            </Button>
-          </div>
-          <p className="text-xs text-fg-muted">Get turns Bitwarden on, then asks for the account’s API key and a folder.</p>
-        </Panel>
+        <GetPanel
+          get={get}
+          title="Sign in with your Bitwarden logins"
+          lead={`Connect a bitwarden.com account or your own server. ${WHERE_IT_WORKS}`}
+          disabled={false}
+        >
+          <p className="text-xs text-fg-muted">
+            {get.makesRoom
+              ? 'This turns Bitwarden on. Then connect an account from this page, with its API key and a folder.'
+              : 'Get turns Bitwarden on, then asks for the account’s API key and a folder.'}
+          </p>
+        </GetPanel>
       ) : null}
 
       <AddonPageColumns
-        listing={listing}
-        down={down}
+        {...{ listing, down }}
+        onShowProgress={onInstallStarted}
         showStopped={on && listing.stopped && !running}
-        showFit={!on && !accounts.length && !running}
+        showFit={!on && !running && (!accounts.length || listing.fit.verdict === 'over')}
       >
 
           {requests.length ? (
@@ -321,7 +320,8 @@ export const BitwardenDetail: React.FC<{
                   : 'Off. Its accounts are still connected.'
               }
               locked={busy || running}
-              canTurnOn={canGet}
+              canTurnOn={get.canGet}
+              turnOnLabel={get.label('Turn on')}
               offOpen={dialog?.kind === 'off'}
               busy={busy}
               offTitleId="bitwarden-off-title"
@@ -329,8 +329,10 @@ export const BitwardenDetail: React.FC<{
               offText="The broker stops and chats you start afterwards don’t get the logins. Chats already open keep their tools until they end. Accounts stay connected."
               onDialog={(kind) => setDialog(kind && { kind })}
               onTurnOff={() => void turnOff()}
-              onTurnOn={() => void turnOn()}
-            />
+              onTurnOn={() => (get.makesRoom ? get.get() : void turnOn())}
+            >
+              <WaitingForWork get={get} />
+            </AddonSwitchPanel>
           ) : null}
 
       </AddonPageColumns>

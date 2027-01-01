@@ -46,12 +46,13 @@ export function upstreamIsLocal(url: string): boolean {
   );
 }
 
-/**
- * Seconds for `agent.local_stream_stale_timeout`. `override` is HERMES_PROXY_STALE_TIMEOUT
- * from the stack .env, which wins when it is a positive number, as in the bootstrap.
- */
-export function hermesStaleTimeoutFor(upstreamUrl: string, override?: string): number {
-  const forced = Number(override?.trim());
-  if (override?.trim() && Number.isFinite(forced) && forced > 0) return forced;
+/** HERMES_PROXY_STALE_TIMEOUT from the stack .env, or null when it isn't a positive number. */
+export function staleTimeoutOverride(value: string | undefined): number | null {
+  const seconds = Number(value?.trim());
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+/** Seconds for `agent.local_stream_stale_timeout`, unless {@link staleTimeoutOverride} has a value. */
+export function hermesStaleTimeoutFor(upstreamUrl: string): number {
   return upstreamIsLocal(upstreamUrl) ? HERMES_STALE_TIMEOUT_LOCAL_S : HERMES_STALE_TIMEOUT_CLOUD_S;
 }

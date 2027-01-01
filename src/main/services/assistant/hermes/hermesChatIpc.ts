@@ -39,7 +39,9 @@ import {
 import { listParkedCredentialRequests, loginSaveOptionsFor, respondToCredentialRequest } from './hermesCredentialRequests';
 import { getLoginSaves } from '../loginSaves/loginSavesRuntime';
 import { listParkedClarifyRequests, respondToClarifyRequest } from './hermesClarifyRequests';
-import { listRunningTurns } from './hermesRunningTurns';
+import { listWindowTurns } from './hermesRunningTurns';
+import { cancelHeldSend } from './heldSends';
+import { setTurnLimit } from './workloadScheduler';
 import type {
   HermesChatClarifyRespondPayload,
   HermesChatApprovalAckPayload,
@@ -93,7 +95,7 @@ export function registerHermesChatHandlers(): void {
 
   handleResult('hermes-chat:mark-mentions-seen', async () => markHermesMentionsSeen());
 
-  handle('hermes-chat:running-list', async () => listRunningTurns());
+  handle('hermes-chat:running-list', async () => listWindowTurns());
 
   handleResult(
     'hermes-chat:open-agent-dm',
@@ -177,6 +179,12 @@ export function registerHermesChatHandlers(): void {
 
   handleResult('hermes-chat:run-now', async (_event, payload: { requestId: string }) => runHermesHeldTurnNow(payload));
 
+  // Not handleResult: null means "too late", which the screen says.
+  handle('hermes-chat:cancel-held', async (_event, payload: { requestId: string }) => {
+    if (typeof payload?.requestId !== 'string' || !payload.requestId) throw new Error('requestId is required');
+    return cancelHeldSend(payload.requestId);
+  });
+
   // Replies at once for the local model server (workload plan Phase 1a); null with no local model.
   handle('workload:replies-at-once', async () => {
     const llm = await getSlotLlmConnection('local');
@@ -187,7 +195,9 @@ export function registerHermesChatHandlers(): void {
     const llm = await getSlotLlmConnection('local');
     if (!llm) return null;
     setRepliesAtOnceOverride(serverOrigin(llm.endpointUrl), payload.value);
-    return resolveRepliesAtOnce(llm);
+    const replies = await resolveRepliesAtOnce(llm);
+    setTurnLimit(replies.server, replies.limit);
+    return replies;
   });
 
   handleResult(

@@ -303,6 +303,25 @@ describe('CalendarsPanel', () => {
     expect(await screen.findByText('Removed Personal')).toBeTruthy();
   });
 
+  it('keeps a removal’s warning above the calendars that are left, until the next change', async () => {
+    const work = { ...personal, slug: 'work', name: 'Work' };
+    const warning = 'Personal is removed, but the calendar service didn’t restart.';
+    calendarsApi.list.mockResolvedValue({ success: true, accounts: [personal, work] });
+    calendarsApi.recheckAll.mockResolvedValue({ success: true, accounts: [personal, work] });
+    calendarsApi.remove.mockResolvedValue({ success: true, error: warning });
+    calendarsApi.recheck.mockResolvedValue({ success: true, account: work });
+    render(<CalendarsPanel />);
+    const card = await screen.findByRole('article', { name: 'Personal' });
+    fireEvent.click(within(card).getByRole('button', { name: 'Remove' }));
+    calendarsApi.list.mockResolvedValue({ success: true, accounts: [work] });
+    fireEvent.click(within(card).getByRole('button', { name: 'Remove Personal' }));
+    expect(await screen.findByText(warning)).toBeTruthy();
+    expect(screen.getByText('Removed Personal')).toBeTruthy();
+
+    fireEvent.click(within(screen.getByRole('article', { name: 'Work' })).getByRole('button', { name: 'Test' }));
+    await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+  });
+
   it('closes the remove confirm on Escape, but not while a sheet is open over it', async () => {
     calendarsApi.list.mockResolvedValue({ success: true, accounts: [personal] });
     render(<CalendarsPanel />);

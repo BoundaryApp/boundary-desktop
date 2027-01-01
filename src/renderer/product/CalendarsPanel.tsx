@@ -45,7 +45,7 @@ import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
 import { Input } from '@boundaryapp/ui/input';
 import { HAS_MAC_CALENDARS, THIS_HOST } from './thisHost';
 
-/** Settings → Calendars (docs/calendar-ux-study/spec.md, Phases 1 and 2). */
+/** Services → Calendar (docs/calendar-ux-study/spec.md, Phases 1 and 2). */
 
 interface ProviderOption {
   id: CalendarProvider;
@@ -153,7 +153,7 @@ function checkedAgo(at: string | undefined): string {
 }
 
 type SheetState =
-  /** `fromChat`: opened by the chat's Connect a calendar card; closing it goes back there. */
+  /** `fromChat`: opened by the chat's Connect a calendar card or an empty Calendar tile; closing it goes back there. */
   | { mode: 'connect'; fromChat?: boolean }
   | { mode: 'access'; account: CalendarAccountView }
   | { mode: 'password'; account: CalendarAccountView }
@@ -184,6 +184,8 @@ export const CalendarsPanel: React.FC<{
   /** A connect or access change in flight: the slug and its last step. */
   const [working, setWorking] = useState<{ slug: string; step: CalendarProgressStep } | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  /** What a removal has to say once its card is gone. Stays until the next change or test. */
+  const [removedNote, setRemovedNote] = useState('');
 
   // Test every sign-in when the tab opens (spec Phase 2, item 3), once the stored list has
   // answered so it can't overwrite the result. Cards show the stored result until then.
@@ -215,6 +217,7 @@ export const CalendarsPanel: React.FC<{
     setSheet(null);
     setWorking(null);
     if (account) setNotes((prev) => ({ ...prev, [account.slug]: note ?? '' }));
+    setRemovedNote('');
     setToast(message);
     void refresh();
   };
@@ -244,6 +247,7 @@ export const CalendarsPanel: React.FC<{
         ) : null}
       </div>
 
+      {removedNote ? <p className="wb-inference-note">{removedNote}</p> : null}
       {loadError ? (
         <RetryCallout message={loadError} onRetry={() => void refresh()} />
       ) : loading ? (
@@ -269,7 +273,8 @@ export const CalendarsPanel: React.FC<{
               onChangeAccess={() => setSheet({ mode: 'access', account })}
               onReplacePassword={() => setSheet({ mode: 'password', account })}
               onEditCalendars={() => setSheet({ mode: 'calendars', account })}
-              onChanged={(message) => {
+              onChanged={(message, note) => {
+                setRemovedNote(note ?? '');
                 setToast(message);
                 void refresh();
               }}
@@ -330,7 +335,7 @@ function AccountCard({
   onChangeAccess: () => void;
   onReplacePassword: () => void;
   onEditCalendars: () => void;
-  onChanged: (message: string) => void;
+  onChanged: (message: string, note?: string) => void;
 }) {
   const [busy, setBusy] = useState<'test' | 'remove' | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -383,7 +388,7 @@ function AccountCard({
       setError(result.error ?? 'Couldn’t remove that calendar.');
       return;
     }
-    onChanged(`Removed ${account.name}`);
+    onChanged(`Removed ${account.name}`, result.error);
   };
 
   return (

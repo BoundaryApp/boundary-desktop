@@ -18,6 +18,7 @@ import {
   restoreAppInferenceChoice,
 } from '../inference/appInferenceChoice';
 import { errorIdentity } from '../../../shared/utils/errorText';
+import { holdLineForApply, type LineHold, turnApplyEnded } from '../assistant/hermes/workloadScheduler';
 
 /**
  * One change of the app default at a time, from Settings. The store changes first, then the stack
@@ -76,7 +77,8 @@ export function currentAppSwitch(): AppSwitchEvent {
 /**
  * Store a new app default with `write`, then move the stack to it. A running reply keeps the stack
  * as it is, since a restart or a new proxy upstream would cut it off; the next send applies the
- * default, as `ensureResolvedInferenceReady` does for any change.
+ * default, as `ensureResolvedInferenceReady` does for any change. A turn that only waits doesn't
+ * put it off, since it checks its model again before it starts.
  */
 export async function switchAppInference(
   target: InferenceChainEntry,
@@ -104,6 +106,7 @@ export async function switchAppInference(
   active = mine;
   publish({ appSwitch: mine.state });
   const { signal } = mine.controller;
+  let hold: LineHold | null = null;
   const cancelled = async (): Promise<AppSwitchResult> => ({
     success: true,
     cancelled: true,
@@ -121,8 +124,8 @@ export async function switchAppInference(
       finish(mine);
       return result;
     }
-    const { listRunningTurns } = await import('../assistant/hermes/hermesRunningTurns');
-    if (listRunningTurns().length > 0) {
+    hold = holdLineForApply();
+    if (!hold) {
       finish(mine);
       return { ...result, deferred: true };
     }
@@ -134,6 +137,7 @@ export async function switchAppInference(
     const applied = await applyLlmConnectionToHermes(undefined, {
       signal,
       onStage: (stage: AppSwitchStage) => {
+        if (stage === 'restarting') hold?.restarting();
         if (active === mine && mine.state.phase === 'switching') update(mine, { ...mine.state, stage });
       },
     });
@@ -143,6 +147,9 @@ export async function switchAppInference(
   } catch (error) {
     if (active === mine) finish(mine);
     throw error;
+  } finally {
+    // After a cancel, the way back has its own hold already.
+    hold?.release();
   }
 }
 
@@ -158,35 +165,48 @@ export async function applyAppDefaultToHermes(): Promise<{ deferred?: true }> {
   const slot = getAppDefaultSlot();
   const llm = slot ? await getLlmConnection() : null;
   if (!slot || !llm) return {};
-  const { listRunningTurns } = await import('../assistant/hermes/hermesRunningTurns');
+  // A turn may be moving Hermes now; what this has to do depends on where that ends.
+  await turnApplyEnded();
   const moves = !llmFingerprintsMatch(getLastAppliedLlm(), { slot, endpointUrl: llm.endpointUrl, modelId: llm.modelId });
-  if (moves && listRunningTurns().length > 0) {
+  const hold = holdLineForApply({ always: !moves });
+  if (!hold) {
     persistDebugLog('assistant-stack', 'App default apply deferred: a reply is running', { slot });
     return { deferred: true };
   }
   try {
     const { applyLlmConnectionToHermes, isAssistantStackReady } = await import('../assistant/AssistantStackService');
     if (await isAssistantStackReady()) {
-      const applied = await applyLlmConnectionToHermes();
+      const applied = await applyLlmConnectionToHermes(undefined, { onRestart: hold.restarting });
       // Not its error text, which can quote the endpoint and compose output.
       if (!applied.success) persistDebugLog('assistant-stack', 'App default apply failed', { slot });
     }
   } catch (error) {
     persistDebugLog('assistant-stack', 'App default apply failed', { slot, ...errorIdentity(error) });
+  } finally {
+    hold.release();
   }
   return {};
 }
 
 async function revert(mine: ActiveSwitch): Promise<void> {
-  const { applyLlmConnectionToHermes } = await import('../assistant/AssistantStackService');
-  const applied = await applyLlmConnectionToHermes(undefined, {
-    restoresRunningHermes: mine.priorIsApplied,
-    onStage: (stage) => update(mine, { ...mine.state, stage }),
-  });
-  finish(
-    mine,
-    applied.success ? undefined : `The previous model is saved, but the assistant didn’t go back to it: ${applied.error}`
-  );
+  // Taken before the switch's own hold ends, so no turn starts between the two.
+  const hold = holdLineForApply({ always: true });
+  try {
+    const { applyLlmConnectionToHermes } = await import('../assistant/AssistantStackService');
+    const applied = await applyLlmConnectionToHermes(undefined, {
+      restoresRunningHermes: mine.priorIsApplied,
+      onStage: (stage) => {
+        if (stage === 'restarting') hold?.restarting();
+        update(mine, { ...mine.state, stage });
+      },
+    });
+    finish(
+      mine,
+      applied.success ? undefined : `The previous model is saved, but the assistant didn’t go back to it: ${applied.error}`
+    );
+  } finally {
+    hold?.release();
+  }
   broadcast('onboarding:status', await getOpenAiOnboardingStatus());
 }
 

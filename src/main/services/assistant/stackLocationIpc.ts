@@ -13,7 +13,7 @@ import { checkStackLocation, getStackLocationState } from '../stackHost/stackLoc
 import { getStackInstallRuns } from '../stackHost/stackInstallRuns';
 import { readStackHostLocation, stackLocationFixedByEnv } from '../stackHost/stackHostLocation';
 import {
-  ensureAssistantStackRunning,
+  ensureAssistantStackRunningAndResume,
   getAssistantStackLifecycle,
   stopAssistantStack,
 } from './AssistantStackService';
@@ -30,7 +30,7 @@ const switchDeps: StackLocationSwitchDeps = {
   stopEngine: () => stopBundledMachineIfStarted(),
   store: setStoredStackHostLocation,
   closeHost: closeStackHost,
-  startFlow: () => void ensureAssistantStackRunning(),
+  startFlow: () => void ensureAssistantStackRunningAndResume(),
   reloadWindows: () => {
     for (const window of BrowserWindow.getAllWindows()) {
       if (!window.isDestroyed()) window.webContents.reload();

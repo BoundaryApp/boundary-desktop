@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ADDON_IMAGES } from '../../addons/addonImages';
 import { localRunScript } from '../../stackHost/localScript';
 import { localStackFiles } from '../../stackHost/localStackHost';
 import { isClientWritableEnvKey, projectEnvVia } from '../projectEnv';
@@ -49,6 +50,18 @@ describe.skipIf(!hasScript)(
       await env.set(Object.fromEntries(keys.map((key) => [key, 'v'])));
       const text = fs.readFileSync(path.join(tmp, '.env'), 'utf8');
       for (const key of keys) expect(text).toContain(`${key}=v\n`);
+    });
+
+    it('sets and unsets each add-on image key, with a tag and a digest', async () => {
+      const env = envAt();
+      const ref = `example.test/x/y:v1.2.3@sha256:${'a'.repeat(64)}`;
+      const keys = Object.values(ADDON_IMAGES).map((image) => image.key);
+      expect(await env.set(Object.fromEntries(keys.map((key) => [key, ref])))).toBe(true);
+      const text = fs.readFileSync(path.join(tmp, '.env'), 'utf8');
+      for (const key of keys) expect(text).toContain(`${key}=${ref}\n`);
+      expect(await env.unset(keys)).toBe(true);
+      expect(await env.unset(keys)).toBe(false);
+      expect(fs.readFileSync(path.join(tmp, '.env'), 'utf8')).toBe('LLM_MODEL=old\nKEEP=1\nOLD_IMAGE=x\n');
     });
 
     it('fails with busy while another client holds the config lock', async () => {

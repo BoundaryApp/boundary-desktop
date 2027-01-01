@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const persistDebugLog = vi.hoisted(() => vi.fn());
 vi.mock('../persistDebugLog', () => ({ persistDebugLog }));
 
-import { handle, handleResult, sendEvent, watchIpcPayloads } from '../ipc';
+import { fanOut, handle, handleResult, sendEvent, watchIpcPayloads } from '../ipc';
 
 type Registered = (event: unknown, ...args: unknown[]) => unknown;
 
@@ -159,5 +159,15 @@ describe('watchIpcPayloads', () => {
     sendEvent(live as unknown as WebContents, 'addons:progress', { id: 'x' } as never);
     expect(live.send).toHaveBeenCalled();
     stop();
+  });
+});
+
+describe('fanOut', () => {
+  it('sends to each page that is still there', () => {
+    const page = (destroyed: boolean) => ({ isDestroyed: () => destroyed, send: vi.fn() });
+    const [open, gone] = [page(false), page(true)];
+    fanOut(() => [gone, open]).send('a-channel', 1);
+    expect(open.send).toHaveBeenCalledWith('a-channel', 1);
+    expect(gone.send).not.toHaveBeenCalled();
   });
 });

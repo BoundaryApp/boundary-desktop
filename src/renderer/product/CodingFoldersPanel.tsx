@@ -27,7 +27,7 @@ import { useBuiltinAgentName } from './useBuiltinAgentName';
 import { THIS_HOST, TRASH } from './thisHost';
 
 /**
- * Settings › Coding agent (ADR 0028 §2, mock flow 4): every folder the coding agent can reach,
+ * Settings › Coding folders (ADR 0028 §2, mock flow 4): every folder the coding agent can reach,
  * machine-wide, with where each came from. Folders are granted per project but mounted for
  * every project, so this is the one place that shows the real picture.
  */

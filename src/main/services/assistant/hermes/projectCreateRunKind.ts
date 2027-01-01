@@ -12,6 +12,7 @@ import type { ProjectInferencePin } from '../../../../shared/types/inference';
 import type { ProjectCreateWhenBusy } from '../../../../shared/types/projectCreate';
 import type { ProgressReport } from '../../../../shared/types/runs';
 import { isRecord } from '../../../../shared/utils/isRecord';
+import { guardedBy } from '../../runs/runHostKit';
 import type { FailureValue, PlannedStep, RunProgressType } from '../../runs/runProgress';
 
 export const PROJECT_CREATE = 'project.folder-create';
@@ -70,26 +71,11 @@ export interface ProjectCreateRunDeps {
 
 const REPEAT = { onResume: 'repeat' } as const;
 
-/** What a step body returns once quit has suspended the host: nothing more is journaled. */
-const never = new Promise<never>(() => undefined);
-
 type MountStepResult = { slug: string } | { failed: FailureValue };
 type CheckStepResult = { codingError: string | null };
 
 export function projectCreateDefinition(deps: ProjectCreateRunDeps): RunDefinition<ProjectCreateRunInput, ProjectCreateOutput> {
-  /** Runs `body`, and never settles when quit suspended the host before it started or by the time it returned or threw. */
-  async function guarded<T>(body: () => Promise<T>): Promise<T> {
-    if (deps.suspended()) return never;
-    let value: T;
-    try {
-      value = await body();
-    } catch (error) {
-      if (deps.suspended()) return never;
-      throw error;
-    }
-    if (deps.suspended()) return never;
-    return value;
-  }
+  const guarded = guardedBy(deps.suspended);
 
   return {
     kind: PROJECT_CREATE,

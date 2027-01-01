@@ -29,7 +29,8 @@ vi.mock('../localStackMode', async (importOriginal) => ({
 }));
 
 import { ASSISTANT_STACK_HERMES_BOOT_TIMEOUT_MS } from '../../../../shared/assistantStackConstants';
-import { recreateHermesForProjectMounts } from '../AssistantStackService';
+import { recreateCodingAgentForMounts, recreateHermesForProjectMounts } from '../AssistantStackService';
+import { CODING_TOOLS_KEEPALIVE_S } from '../hermesAgentMcpServers';
 import { resetHermesProjectsStoreForTests, upsertStoredHermesProject } from '../hermes/hermesProjectStore';
 import { onHermesReplaced } from '../hermesLifecycle';
 import { composeCalls, dockerRuntime } from './stackServiceMocks';
@@ -43,6 +44,38 @@ function upServices(): string[] {
   expect(up.command[0]).toBe('up');
   return up.command.slice(1).filter((arg) => !arg.startsWith('-'));
 }
+
+describe('recreateCodingAgentForMounts', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    isLocalAssistantStackMode.mockReturnValue(false);
+    checkout.root = fs.mkdtempSync(path.join(os.tmpdir(), 'bd-recreate-'));
+    runCompose.mockReset().mockResolvedValue({ stdout: '', stderr: '' });
+    getContainerRuntime.mockResolvedValue(dockerRuntime());
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true })) as unknown as typeof fetch);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    fs.rmSync(checkout.root, { recursive: true, force: true });
+    vi.unstubAllGlobals();
+  });
+
+  it('isn’t done until Hermes has had time to connect to the new coding tools', async () => {
+    const done = vi.fn();
+    const recreated = recreateCodingAgentForMounts().then(done);
+    await vi.advanceTimersByTimeAsync(CODING_TOOLS_KEEPALIVE_S * 1_000);
+    expect(upServices()).toEqual(['opencode', 'opencode-mcp', 'hermes-worker']);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(3_000);
+    await recreated;
+    expect(done).toHaveBeenCalledWith({ success: true });
+  });
+
+  it('says so at once when compose fails', async () => {
+    runCompose.mockRejectedValue(new Error('no engine'));
+    expect(await recreateCodingAgentForMounts()).toMatchObject({ success: false });
+  });
+});
 
 describe('recreateHermesForProjectMounts', () => {
   beforeEach(() => {

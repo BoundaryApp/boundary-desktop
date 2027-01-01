@@ -34,7 +34,7 @@ function addonInstallEnv(entry: AddonCatalogEntry): Record<string, string> {
 }
 
 /** Rows of `compose ps --format json`: one object per line (Compose 2.21+) or one array. */
-function parseComposePsRows(stdout: string): Array<Record<string, unknown>> {
+export function parseComposePsRows(stdout: string): Array<Record<string, unknown>> {
   const trimmed = stdout.trim();
   if (!trimmed) return [];
   if (trimmed.startsWith('[')) {
@@ -57,7 +57,7 @@ function parseComposePsRows(stdout: string): Array<Record<string, unknown>> {
   return rows;
 }
 
-const psRowService = (row: Record<string, unknown>): unknown => row.Service ?? row.service;
+export const psRowService = (row: Record<string, unknown>): unknown => row.Service ?? row.service;
 
 /** Services of the add-on that this project's `compose ps` lists as running. */
 async function runningServices(

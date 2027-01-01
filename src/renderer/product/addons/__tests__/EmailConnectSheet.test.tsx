@@ -145,7 +145,7 @@ describe('EmailConnectSheet', () => {
     expect(sheet.checkbox(/Projects\/Alpha/).checked).toBe(false);
     expect(within(sheet.dialog).getByText('1,204')).toBeTruthy();
     expect((within(sheet.dialog).getByRole('radio', { name: 'Last 90 days' }) as HTMLInputElement).checked).toBe(true);
-    expect(sheet.checkbox(/Include attachment text/).checked).toBe(false);
+    expect(sheet.checkbox(/Include attachment names, types and sizes/).checked).toBe(false);
   });
 
   it('Everything stores 1970-01-01 and Connect starts the install with the account', async () => {

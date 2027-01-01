@@ -22,6 +22,8 @@ export type ShownDetails =
       onRemove?: () => void;
       /** The project Remove takes it out of. */
       scopeName: string;
+      /** Opens the delete sheet; absent for the built-in agent and the orchestrator. */
+      onDelete?: () => void;
     }
   | { kind: 'check'; check: WritingCheckRequest }
   | { kind: 'file'; preview: Omit<FilePreviewProps, 'onBack'> };
@@ -131,6 +133,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         onMessage={details.onMessage}
         onRemove={details.onRemove}
         scopeName={details.scopeName}
+        onDelete={details.onDelete}
         onAddToChannel={() => onAddToChannel(details.agent)}
         onEdit={onEditAgent && !details.agent.builtIn ? () => onEditAgent(details.agent) : undefined}
         onEditSoul={onEditSoul ? () => onEditSoul(details.agent) : undefined}

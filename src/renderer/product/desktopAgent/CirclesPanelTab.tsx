@@ -104,10 +104,7 @@ export const CirclesPanelTab: React.FC = () => {
       {problem ? (
         <CirclesProblem
           problem={problem}
-          onOpenProfile={() => {
-            openSettings({ tab: 'general' });
-            leavePanelForWindow();
-          }}
+          onOpenProfile={() => openSettings({ tab: 'general' })}
         />
       ) : null}
       {circles.length ? (

@@ -2,7 +2,8 @@
  * Stack contract: n8n and LightRAG as built-in add-ons (CR 0020 R10, stack 0.3.13).
  *
  * Read-only. Runs `addon.sh list --json` and checks that both entries are listed, that `enabled`
- * follows the `.env` flag Boundary reads, and that n8n's `data.volumes` is what Remove deletes.
+ * follows the `.env` flag Boundary reads, and that n8n's `data` is the two volumes the overlay
+ * binds folders over, which Boundary's Remove empties itself (n8nData.ts).
  * Only those fields leave `readEntries`. Not covered: `enable`, `disable` and `remove` against a
  * running stack, which change containers and data.
  */
@@ -23,6 +24,7 @@ const note = probe.ok && !ready ? ' (skipped: the stack tree has no built-in n8n
 interface Entry {
   enabled: unknown;
   volumes: unknown;
+  paths: unknown;
 }
 
 async function readEntries(): Promise<Record<BuiltinAddonId, Entry>> {
@@ -38,7 +40,7 @@ async function readEntries(): Promise<Record<BuiltinAddonId, Entry>> {
     const found = Array.isArray(list) ? list.find((e) => isRecord(e) && e.shortId === id) : undefined;
     if (!isRecord(found)) throw new Error(`addon.sh list has no ${id} entry`);
     const data = isRecord(found.data) ? found.data : {};
-    return { enabled: found.enabled, volumes: data.volumes };
+    return { enabled: found.enabled, volumes: data.volumes, paths: data.paths ?? [] };
   };
   return { n8n: entry('n8n'), lightrag: entry('lightrag') };
 }
@@ -55,7 +57,8 @@ describe.skipIf(!ready)(`n8n and LightRAG add-ons${note}`, () => {
     expect(entries.lightrag.enabled).toBe(await readBuiltinEnabled(rootFiles, 'lightrag'));
   });
 
-  it('names n8n_storage among the volumes n8n’s Remove deletes', () => {
-    expect(entries.n8n.volumes).toEqual(expect.arrayContaining(['n8n_storage']));
+  it('declares as n8n’s data only the volumes Boundary’s overlay replaces', () => {
+    expect([...(entries.n8n.volumes as string[])].sort()).toEqual(['gptr_outputs', 'n8n_storage']);
+    expect(entries.n8n.paths).toEqual([]);
   });
 });

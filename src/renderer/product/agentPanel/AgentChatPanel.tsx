@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
 import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
-import { HermesChatRuntimeProvider } from '../chat/HermesChatRuntimeProvider';
+import { HermesChatRuntimeProvider, type SentElsewhere } from '../chat/HermesChatRuntimeProvider';
 import { WorkbenchThread } from '../chat/WorkbenchThread';
 import { useChatListRefresh } from '../chat/chatListRefresh';
 import { conversationTitle } from '../chat/conversationKinds';
@@ -118,17 +118,32 @@ export const AgentChatPanel: React.FC<{
   const [lists, addThread] = usePanelLists();
   const chatId = usePanelChat();
   const [error, setError] = useState<string | null>(null);
+  // The stored chat this panel last showed or set. Closing the panel leaves it as it was, while a
+  // reopened panel moves the store on.
+  const shownRef = useRef(chatId);
+  shownRef.current = chatId;
+  const showChat = useCallback((id: string | null) => {
+    shownRef.current = id;
+    setPanelChat(id);
+  }, []);
   // Hermes can run a chat under another id than the one lists give. The panel stores the
   // listed id, and hands the runtime the id it runs under so a streaming turn isn't remounted.
-  const { openId: sessionId, sameChat, adoptResolvedId, toolsEnabled, setToolsEnabled } = useOpenChatIds({
+  const { openId: sessionId, openIdRef, sameChat, adoptResolvedId, toolsEnabled, setToolsEnabled } = useOpenChatIds({
     id: chatId,
-    set: setPanelChat,
+    set: showChat,
     keeps: 'listed',
   });
-  // The panel's picker lists threads as they are; there is no row to rename.
+  // The panel's picker lists threads as they are; there is no row to rename. A send can be
+  // answered after this panel closed, so the store says whether its chat is still the open one.
   const onSessionResolved = useCallback(
-    (resolvedId: string, storedId?: string) => adoptResolvedId(resolvedId, noop, storedId),
-    [adoptResolvedId]
+    (resolvedId: string, storedId?: string, elsewhere?: SentElsewhere) =>
+      adoptResolvedId(
+        resolvedId,
+        noop,
+        storedId,
+        elsewhere ?? (panelChatNow() === shownRef.current ? undefined : { from: openIdRef.current })
+      ),
+    [adoptResolvedId, openIdRef]
   );
 
   // The first list lands the panel: the chat it last showed while it is still one of the

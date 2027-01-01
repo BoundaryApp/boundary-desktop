@@ -46,6 +46,8 @@ function WorkIcon({ kind }: { kind: RunningWorkItem['kind'] }) {
           <path d="M2.5 10.5v-7A1.5 1.5 0 0 1 4 2h6a1.5 1.5 0 0 1 1.5 1.5v4A1.5 1.5 0 0 1 10 9H6l-3.5 2.5z" />
         ) : kind === 'task' ? (
           <path d="M3 2.5v7M7 2.5v4M11 2.5v9" />
+        ) : kind === 'call' ? (
+          <path d="M2 7V6a5 5 0 0 1 10 0v1M2 7h2v4H3a1 1 0 0 1-1-1zM12 7h-2v4h1a1 1 0 0 0 1-1z" />
         ) : (
           <path d="M9.5 10.5 13 7 9.5 3.5M4.5 3.5 1 7l3.5 3.5" />
         )}

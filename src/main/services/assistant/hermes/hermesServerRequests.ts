@@ -60,6 +60,7 @@ interface Notifiers {
   approval?: ApprovalNotifier | null;
   approvalCleared?: ApprovalClearedNotifier | null;
   credential?: CredentialRequestNotifier | null;
+  credentialCleared?: ((rpcRequestId: string) => void) | null;
   clarify?: ClarifyRequestNotifier | null;
   clarifyCleared?: ((rpcRequestId: string) => void) | null;
 }
@@ -163,6 +164,7 @@ export class GatewayServerRequests {
       drop: dropParkedCredentialRequest,
       clear: clearParkedCredentialRequests,
       replays: true,
+      cleared: (rpcRequestId) => this.notifiers.credentialCleared?.(rpcRequestId),
     }),
     requestKind({
       handles: (method) => method === CLARIFY_METHOD,
@@ -210,8 +212,13 @@ export class GatewayServerRequests {
     this.notifiers.approvalCleared = cleared;
   }
 
-  setCredentialRequestNotifier(notifier: CredentialRequestNotifier | null): void {
+  /** `cleared` hears of each request Hermes withdrew (it timed out) or a dropped socket took. */
+  setCredentialRequestNotifier(
+    notifier: CredentialRequestNotifier | null,
+    cleared: ((rpcRequestId: string) => void) | null = null
+  ): void {
     this.notifiers.credential = notifier;
+    this.notifiers.credentialCleared = cleared;
   }
 
   /** `notifier` returns false when no window can show the questions. */
@@ -346,6 +353,13 @@ export class GatewayServerRequests {
       .catch((): void => undefined /* best-effort */);
     await this.denyParkedApprovals(sessionId);
     await interrupted;
+  }
+
+  /** Stops a live session's turn. Rejects when Hermes couldn't be told, or has no such live session. */
+  async interruptTurn(runtimeId: string): Promise<void> {
+    const client = await this.deps.ensureConnected();
+    await client.request('session.interrupt', { session_id: runtimeId });
+    await this.denyParkedApprovals(runtimeId);
   }
 
   private async denyParkedApprovals(sessionId: string): Promise<void> {

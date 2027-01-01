@@ -1,5 +1,6 @@
 import React from 'react';
 import type { HermesRunningTurn } from '../../../shared/types/hermesChat';
+import { HELD_MARK } from './chatLabels';
 
 /**
  * How the dot reads: `live` pulses in the brand color; `quiet` pulses amber (alive but silent
@@ -9,10 +10,20 @@ import type { HermesRunningTurn } from '../../../shared/types/hermesChat';
 export type WorkingDotTone = 'live' | 'quiet' | 'needs' | 'stalled' | 'held';
 
 /** The working dot for a chat's running turn, hollow while the turn waits for its local model. */
-export const RunningTurnDot: React.FC<{ turn: HermesRunningTurn | null; label: string }> = ({ turn, label }) => {
+export const RunningTurnDot: React.FC<{
+  turn: HermesRunningTurn | null;
+  label: string;
+  /** Say **Held** beside the hollow dot, as chat rows do. */
+  marked?: boolean;
+}> = ({ turn, label, marked = false }) => {
   if (!turn) return null;
-  if (turn.admission === 'held') return <WorkingDot label="Waiting for the local model" tone="held" />;
-  return <WorkingDot label={label} />;
+  if (turn.admission !== 'held') return <WorkingDot label={label} />;
+  return (
+    <>
+      {marked ? <span className="wb-source">{HELD_MARK}</span> : null}
+      <WorkingDot label="Waiting for the local model" tone="held" />
+    </>
+  );
 };
 
 /**

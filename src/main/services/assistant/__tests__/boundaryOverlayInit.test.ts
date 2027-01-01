@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { load } from 'js-yaml';
 
-type Overlay = { services: Record<string, { init?: boolean } | null> };
+type Overlay = { services: Record<string, { init?: boolean; environment?: string[] } | null> };
 
 // Compose's `!override` and `!reset` tags aren't YAML js-yaml knows; the values under them parse
 // the same without the tag.
@@ -21,5 +21,10 @@ const IGNORES_SIGTERM_AS_PID_1 = ['llm-proxy', 'search-gate', 'gptr-mcp', 'openc
 describe('docker-compose.boundary.yml', () => {
   it.each(IGNORES_SIGTERM_AS_PID_1)('runs %s under the engine’s init so it stops on SIGTERM', (service) => {
     expect(overlay.services[service]?.init).toBe(true);
+  });
+
+  it('lets OpenCode use only the local provider, whether or not it can read its config file', () => {
+    const line = overlay.services.opencode?.environment?.find((entry) => entry.startsWith('OPENCODE_CONFIG_CONTENT='));
+    expect(JSON.parse(line?.slice('OPENCODE_CONFIG_CONTENT='.length) ?? 'null')).toEqual({ enabled_providers: ['local'] });
   });
 });

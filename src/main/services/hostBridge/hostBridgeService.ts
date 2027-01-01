@@ -83,6 +83,8 @@ let ready: Promise<HostBridgeEndpoints> | null = null;
 let stopping = false;
 /** Set for good once Boundary starts quitting: nothing may start the bridge after that. */
 let quitting = false;
+/** While a test run has the bridge down on purpose; see `pauseHostBridge`. */
+let paused = false;
 let restarts = 0;
 
 /** Calendar token → agent slug, kept here so a restarted bridge gets it too. */
@@ -275,6 +277,7 @@ function hostToolListing(): HostToolListing {
     providerSignup: isFeatureFlagOn('BOUNDARY_PROVIDER_SIGNUP'),
     agentAppAccess: agentAppAccessEnabled(process.env, app.isPackaged),
     hostRun: isHostRunListed(),
+    stepPlans: isFeatureFlagOn('BOUNDARY_STEP_PLANS'),
   };
 }
 
@@ -289,7 +292,7 @@ export function syncHostToolListing(): void {
 let signupFlagWatched = false;
 
 /**
- * Once per process: a change to the sign-up flag, or to the host access level or its feature flag,
+ * Once per process: a change to the sign-up or step plans flag, or to the host access level or its feature flag,
  * updates the listing, and reloads Hermes's tools if it is connected.
  */
 function ensureSignupFlagWatched(): void {
@@ -297,6 +300,7 @@ function ensureSignupFlagWatched(): void {
   signupFlagWatched = true;
   const watched = [
     { isOn: () => isFeatureFlagOn('BOUNDARY_PROVIDER_SIGNUP'), onChange: (listener: () => void) => appFeatureFlags().onChange(listener), label: 'sign-up tool' },
+    { isOn: () => isFeatureFlagOn('BOUNDARY_STEP_PLANS'), onChange: (listener: () => void) => appFeatureFlags().onChange(listener), label: 'step plan tools' },
     { isOn: isHostRunListed, onChange: onHostAccessChange, label: 'host_run' },
   ];
   for (const { isOn, onChange, label } of watched) {
@@ -315,6 +319,7 @@ function ensureSignupFlagWatched(): void {
 /** Start the bridge once; later calls share the same startup. */
 export function ensureHostBridgeStarted(): Promise<HostBridgeEndpoints> {
   if (quitting) return Promise.reject(new Error(`${APP_NAME} is quitting.`));
+  if (paused) return Promise.reject(new Error('The host bridge is paused.'));
   // Containers on a host without callbacks can't reach a bridge on this machine.
   if (!hasStackCapability('hostCallbacks')) return Promise.reject(new StackCapabilityMissing('hostCallbacks'));
   if (isHostBridgeAgentStopped()) return Promise.reject(new Error(AGENT_STOPPED_MESSAGE));
@@ -335,6 +340,21 @@ export function ensureHostBridgeStarted(): Promise<HostBridgeEndpoints> {
 export async function stopHostBridge(): Promise<void> {
   quitting = true;
   await shutDown();
+}
+
+/**
+ * Take the bridge down as a closed Boundary would, and keep it down until `resumeHostBridge`. Unlike
+ * Stop agent it keeps the tokens and ports, stores nothing and leaves Hermes alone. For test runs.
+ */
+export async function pauseHostBridge(): Promise<void> {
+  paused = true;
+  await shutDown();
+}
+
+/** End a pause; the bridge comes back with the tokens and ports it had. */
+export function resumeHostBridge(): Promise<HostBridgeEndpoints> {
+  paused = false;
+  return ensureHostBridgeStarted();
 }
 
 /** End the running bridge and keep it from restarting itself. */

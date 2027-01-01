@@ -13,7 +13,7 @@ import { SCRIPT_NOT_STARTED } from '../stackHost/localScript';
 import { bitwardenServerUrl, isBitwardenScope, isBitwardenSlug } from '../../../shared/bitwardenSlug';
 import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
-import { ADDON_SCRIPT_TIMEOUT_MS, enableAddon, flagOn, readStackFile, scriptFailure, type AddonScript, type AddonScriptLine, type AddonScriptOutcome, type ScriptJsonOutcome } from './addonScript';
+import { ADDON_SCRIPT_TIMEOUT_MS, enableAddon, flagOn, readStackFile, scriptFailure, type AddonRunOptions, type AddonScript, type AddonScriptOutcome, type EnableOptions, type ScriptJsonOutcome } from './addonScript';
 import { isRecord, recordOf } from '../../../shared/utils/isRecord';
 import { textOr } from '../../../shared/utils/coerce';
 import { errorName, errorText } from '../../../shared/utils/errorText';
@@ -244,13 +244,11 @@ export type SaveLoginResult =
   /** `error` is the stack's code, or `no_result` when the script ended without one. */
   | { ok: false; error: string; handle: string | null };
 
-type RunOptions = { input?: Record<string, unknown>; timeoutMs?: number; onLine?: (line: AddonScriptLine) => void };
-
 export interface BitwardenServiceDeps {
   /** The stack's files: its `.env` and the add-on's store. */
   files: StackFiles;
   /** Runs a stack script that prints `phase` lines, with the stack's script environment. */
-  run(script: AddonScript, args: string[], options?: RunOptions): Promise<AddonScriptOutcome>;
+  run(script: AddonScript, args: string[], options?: AddonRunOptions): Promise<AddonScriptOutcome>;
   /** Runs a `vault.sh` command that prints plain JSON objects. */
   runJson(script: AddonScript, args: string[], options?: { timeoutMs?: number }): Promise<ScriptJsonOutcome>;
   /** The add-on lock every install, removal and connect shares. */
@@ -293,7 +291,7 @@ export interface BitwardenService {
   /** `vault.sh sync --json`, then `requests --json` so a granted request clears. */
   sync(): Promise<BitwardenSyncResult>;
   /** `addon.sh enable bitwarden --json`, under the caller's lock. */
-  enable(options?: { onLine?: (line: AddonScriptLine) => void }): Promise<AddonScriptOutcome>;
+  enable(options?: EnableOptions): Promise<AddonScriptOutcome>;
   /** Each new overview, for the renderer. */
   onChange(cb: (overview: BitwardenOverview) => void): () => void;
 }
@@ -411,7 +409,7 @@ export function createBitwardenService(deps: BitwardenServiceDeps): BitwardenSer
         lines: [],
       };
     }
-    return enableAddon(deps, 'bitwarden', { onLine: options.onLine });
+    return enableAddon(deps, 'bitwarden', options);
   };
 
   const disconnectUnlocked = async (slug: string): Promise<AddonScriptResult<{ message: string }>> => {

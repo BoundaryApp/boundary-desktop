@@ -66,13 +66,13 @@ export function assessAddonFit(entry: AddonCatalogEntry, facts: AddonHostFacts):
 
   // The engine size with this add-on on (ADR 0055 §1), or what the stack uses now plus the add-on
   // and 1 GiB, whichever is larger, within what the Mac can spare. Null when that isn't larger
-  // than the engine already is.
+  // than the engine already is, or when the add-on still wouldn't fit after the restart.
   let suggestedEngineMiB: number | null = null;
   if (memory === 'over' && facts.engineResizable) {
     const fromUsage = Math.ceil((facts.usedMiB + entry.reserveMiB + 1024) / 1024) * 1024;
     const wanted = Math.max(engineSizeMiB(facts.hostMiB, (facts.reservedMiB ?? 0) + entry.reserveMiB), fromUsage);
     const target = Math.min(engineCeilingMiB(facts.hostMiB), wanted);
-    if (target > facts.engineMiB) suggestedEngineMiB = target;
+    if (target > facts.engineMiB && facts.usedMiB + entry.reserveMiB <= target) suggestedEngineMiB = target;
   }
 
   return { verdict, memory, disk, port, freeMiB, suggestedEngineMiB };

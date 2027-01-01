@@ -2,10 +2,11 @@ import { throwOutcome } from './addonRunSteps';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { expandHome } from '../../expandHome';
-import type { AddonFit } from '../../../shared/addonFit';
 import { type ActualAccess, type ActualConnectInput, type AddonInstallSnapshot, type AddonStepId, ADDON_LOCAL_REMOVE_MESSAGE, isAddonScriptFailure, removalStepIds } from '../../../shared/types/addons';
 import { ACTUAL_ENTRY } from './addonCatalog';
+import { checkFitMakingRoom, type AddonFitStepDeps } from './addonFitStep';
 import { readAddonPort } from './addonPort';
+import { releasePendingReservation } from './engineMakeRoom';
 import { slugFromName } from '../../../shared/actualSlug';
 import { ADDON_SLUG } from '../../../shared/utils/slug';
 import { APP_NAME } from '../../../shared/buildIdentity';
@@ -39,19 +40,22 @@ const STEP_OF: Record<string, AddonStepId> = {
   delete: 'delete-data',
 };
 
-export interface ActualInstallerDeps {
+export interface ActualInstallerDeps extends AddonFitStepDeps {
   service: ActualService;
   run: ActualServiceDeps['run'];
   paths(): { root: string; dataRoot: string };
   /** The stack's files: its `.env` and the add-on's store. */
   files: StackFiles;
-  checkFit(): Promise<AddonFit>;
   isLocalStack(): boolean;
   /** `compose config --format json` over Actual's profiles: its stdout. */
   composeConfig(): Promise<string>;
   removeImages(images: string[]): Promise<{ removed: string[]; kept: string[] }>;
   /** Deletes a folder and everything in it; a missing folder is not an error. */
   deleteDir(dir: string): Promise<void>;
+  /** After the data was deleted: forget the version Boundary installed. Never throws. */
+  forgetVersion(): Promise<void>;
+  /** Runs Get's work with the version Boundary offers named in `.env`, when there is one (addonUpdate.ts). */
+  atOfferedVersion<T>(work: () => Promise<T>): Promise<T>;
   exclusive<T>(work: () => Promise<T>): Promise<T>;
   log(message: string, data: Record<string, unknown>): void;
   /** The durable host Get and Remove run on (addonRuns.ts). */
@@ -64,7 +68,7 @@ export interface ActualInstaller {
    * connects a budget on another server: the install turns Actual on without this Mac's server
    * and connects that budget, so the progress view shows the slow first `enable`.
    */
-  install(options?: { access?: ActualAccess; remote?: ActualConnectInput }): Promise<void>;
+  install(options?: { access?: ActualAccess; remote?: ActualConnectInput; makeRoom?: boolean }): Promise<void>;
   cancel(): void;
   /** After a failed Get: `addon.sh disable`, which stops what the run started. Data stays. */
   undo(): Promise<void>;
@@ -198,9 +202,8 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
   const runner: ActualRunner = {
     exclusive: (work) => deps.exclusive(work),
 
-    check: async (input, signal) => {
-      const fit = await deps.checkFit();
-      if (signal.aborted) throw new Cancelled();
+    check: async (input, signal, report) => {
+      const fit = await checkFitMakingRoom(ACTUAL_ENTRY, deps, input, signal, report);
       if (input.remote) {
         // This Mac's server stays off, so its port doesn't matter; the MCP containers still need room.
         if (fit.memory === 'over' || fit.disk === 'over') {
@@ -221,11 +224,13 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
         check(await deps.service.enable({ onLine: lines.onLine }), 'start', signal);
         return lines.notes();
       }
-      await setLocal(true, 'start');
-      // --reinit: init --server-only is safe to run again, and an add-on enabled for remote budgets
-      // first recorded an init that did nothing (the server was off).
-      check(await deps.service.enable({ reinit: true, onLine: lines.onLine }), 'start', signal);
-      return lines.notes();
+      return deps.atOfferedVersion(async () => {
+        await setLocal(true, 'start');
+        // --reinit: init --server-only is safe to run again, and an add-on enabled for remote budgets
+        // first recorded an init that did nothing (the server was off).
+        check(await deps.service.enable({ reinit: true, onLine: lines.onLine }), 'start', signal);
+        return lines.notes();
+      });
     },
 
     connect: (input, signal) => (input.remote ? connectRemote(input.remote, signal) : connectLocal(input, signal)),
@@ -277,11 +282,13 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
         } else {
           check(await deps.run('addon.sh', ['remove', 'actual', '--delete-data', '--json']), 'delete-data', signal);
         }
+        await deps.forgetVersion();
       } else if (id === 'delete-images') {
         return deleteImagesStep(name, plan.images, deps.removeImages);
       }
     },
 
+    getEnded: () => releasePendingReservation('actual'),
     refresh: () => undefined,
   };
   deps.runs.register('actual', runner);
@@ -304,7 +311,10 @@ export function createActualInstaller(deps: ActualInstallerDeps): ActualInstalle
       if (!options.remote && !options.access && (await deps.runs.retryAnswer('actual'))) return;
       const { remote } = options;
       if (!remote) {
-        await deps.runs.install('actual', { access: options.access ?? 'read' });
+        await deps.runs.install('actual', {
+          access: options.access ?? 'read',
+          ...(options.makeRoom ? { makeRoom: true } : {}),
+        });
         return;
       }
       const secretRef = randomUUID();

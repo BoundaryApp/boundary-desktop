@@ -3,7 +3,7 @@
  * (ADR 0031 §1). Runs only under `bun run test:stack`.
  *
  * Endpoints are called through Boundary's own functions where they run outside Electron
- * (loginToDashboard, mintDashboardWsTicket, wakeHermesBridgeServer, currentBoardSlug), with the
+ * (loginToDashboard, mintDashboardWsTicket, wakeHermesMcpServer, currentBoardSlug), with the
  * URLs and credentials Boundary's resolvers give for the stack under test. Session endpoints
  * (the WebUI's) are left out: they return chat content.
  */
@@ -16,7 +16,7 @@ import {
   resolveHermesStackEndpoints,
 } from '../hermes/hermesEndpoints';
 import { currentBoardSlug, overlongUncappedRuns, tasksFromBoard } from '../hermes/hermesKanban';
-import { wakeHermesBridgeServer } from '../../hostBridge/hermesWake';
+import { wakeHermesMcpServer } from '../../hostBridge/hermesWake';
 import { localStackFiles } from '../../stackHost/localStackHost';
 import { readLlmProxyAdminToken, readLlmProxyStatus } from '../llmProxyAdmin';
 import { probeStack, skipNote } from './stackHarness';
@@ -62,7 +62,7 @@ describe.skipIf(!probe.ok)(`stack HTTP endpoints${skipNote(probe)}`, () => {
   it('POST /v1/mcp/servers/{name}/reconnect answers 202 or 404, and 404 names a missing server', async () => {
     const { apiBaseUrl } = resolveHermesStackEndpoints();
     const apiKey = await resolveApiServerKey();
-    const woken = await wakeHermesBridgeServer({ apiBaseUrl, apiKey });
+    const woken = await wakeHermesMcpServer({ apiBaseUrl, apiKey, server: 'boundary' });
     expect(['woken', 'unsupported']).toContain(woken.outcome);
 
     // The route exists: a server no profile lists gets the route's own 404, not a missing route.

@@ -36,11 +36,12 @@ export interface ExperimentDestination {
   useAttention?: () => boolean | 'live';
 }
 
-/** A tab of its own in Settings, after the app's tabs. */
+/** A panel of its own in Settings: a row in the app's section, which opens it in a sheet. */
 export interface ExperimentSettingsTab {
-  /** Unique across experiments. The tab's value is `experiment:<id>`. */
+  /** Unique across experiments. `openSettings` opens it as `experiment:<id>`. */
   id: string;
   label: string;
+  /** Opens with its own heading; the sheet adds none. */
   Panel: ComponentType;
 }
 
@@ -65,9 +66,9 @@ export interface RendererExperiment {
    * start-up face, so the agent and its chats get different marks. The first one wins.
    */
   BuiltinAgentPortrait?: ComponentType<BuiltinAgentPortraitProps>;
-  /** A section in Settings → General, after Appearance. */
+  /** A section on the Settings page, after Notifications. */
   SettingsSection?: ComponentType;
-  /** Tabs in Settings, after the app's own. */
+  /** Panels in Settings, after the app's own. */
   settingsTabs?: ExperimentSettingsTab[];
   /** Drawn over every screen, beside the update card, for cards an experiment must show wherever the user is. */
   Overlay?: ComponentType;

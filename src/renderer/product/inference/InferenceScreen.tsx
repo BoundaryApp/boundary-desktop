@@ -10,9 +10,11 @@ import {
   CircleSharingPanel,
   personEntries,
   ProviderClaims,
+  useSharingText,
   YourUsage,
 } from '../circles';
 import { entryKey, type ChainContext } from './entries';
+import type { InferenceTab } from './inferenceNavigation';
 import { ModelConnections } from './ModelConnections';
 import { alsoAvailable, findModel, modelOptions, switchRefusal, type ModelFilter } from './models';
 import { ModelPanel, ModelsTab } from './ModelsTab';
@@ -28,14 +30,11 @@ import './inference.css';
 import { Checkbox } from '@boundaryapp/ui/checkbox';
 import { THIS_HOST } from '../thisHost';
 
-/** The tabs of Inference (inference stack spec decision 1). */
-export type InferenceTab = 'stack' | 'models' | 'connections' | 'sharing';
-
-/** The tab a link asks for: the add sheet lives on Connections, a person on Sharing. */
-function requestedTab(person: string | undefined, addProviderRequest: number): InferenceTab | null {
+/** The tab a link asks for by name or by what it shows: the add sheet lives on Connections, a person on Sharing. */
+function requestedTab(request: { person?: string; tab?: InferenceTab } | undefined, addProviderRequest: number): InferenceTab | null {
   if (addProviderRequest > 0) return 'connections';
-  if (person) return 'sharing';
-  return null;
+  if (request?.person) return 'sharing';
+  return request?.tab ?? null;
 }
 
 /**
@@ -115,8 +114,8 @@ function FromYourCircles({
  * stack row's or a model's details open in the inspector.
  */
 export const InferenceScreen: React.FC<{
-  /** A link asked for this person's row; `seq` changes on each request, even for the same person. */
-  focusPerson?: { person?: string; seq: number };
+  /** What a link asked for: a person's row or a tab. `seq` changes on each request, even for the same one. */
+  focusPerson?: { person?: string; tab?: InferenceTab; seq: number };
   /** Counts requests to open the Confidential providers add sheet; a new value opens it. */
   addProviderRequest?: number;
 }> = ({ focusPerson, addProviderRequest = 0 }) => {
@@ -133,15 +132,15 @@ export const InferenceScreen: React.FC<{
   const [privateProject, setPrivateProject] = useState(false);
   // What Run was asked, not its verdict: the verdict follows the rows as main's description arrives.
   const [asked, setAsked] = useState<Parameters<typeof dryRun>[1] | null>(null);
-  const focused = focusPerson?.person;
-  const [tab, setTab] = useState<InferenceTab>(() => requestedTab(focused, addProviderRequest) ?? 'stack');
+  const { person: focused, tab: asksTab } = focusPerson ?? {};
+  const [tab, setTab] = useState<InferenceTab>(() => requestedTab(focusPerson, addProviderRequest) ?? 'stack');
   // A link that arrives while Inference is open moves to its tab; one seen already doesn't.
   const seen = useRef({ seq: focusPerson?.seq ?? 0, add: addProviderRequest });
   useEffect(() => {
     const was = seen.current;
     seen.current = { seq: focusPerson?.seq ?? 0, add: addProviderRequest };
     const next = requestedTab(
-      focusPerson?.seq !== was.seq ? focused : undefined,
+      focusPerson?.seq !== was.seq ? { person: focused, tab: asksTab } : undefined,
       addProviderRequest > was.add ? addProviderRequest : 0
     );
     if (next) {
@@ -149,7 +148,7 @@ export const InferenceScreen: React.FC<{
       setSelected(null);
       setSelectedModel(null);
     }
-  }, [focusPerson?.seq, focused, addProviderRequest]);
+  }, [focusPerson?.seq, focused, asksTab, addProviderRequest]);
   const go = (next: string) => {
     setTab(next as InferenceTab);
     // The inspector holds a stack row's or a model's details, which belong to their tab.
@@ -160,6 +159,7 @@ export const InferenceScreen: React.FC<{
 
   const ready = circles.status === 'running';
   const inCircle = ready && circles.snapshot.circles.length > 0;
+  const sharing = useSharingText(circles);
   // A link to a person can land before Circles have loaded: Sharing shows once they have.
   const shownTab: InferenceTab = tab === 'sharing' && !inCircle ? 'stack' : tab;
   useEffect(() => {
@@ -270,6 +270,7 @@ export const InferenceScreen: React.FC<{
                     onAdd={() => go('models')}
                     addRow={false}
                     showSources={showSources}
+                    localNote={sharing.short}
                     steps={run?.steps}
                     afterRung={(index) =>
                       appSwitch && index === 0 ? <AppSwitchProgress appSwitch={appSwitch} /> : null
@@ -343,6 +344,7 @@ export const InferenceScreen: React.FC<{
           }}
           onClose={() => setSelected(null)}
           showSources={showSources}
+          sharing={{ line: sharing.line, onChange: inCircle ? () => go('sharing') : null }}
           also={{
             // A switch's target drawn first isn't in the stored list yet, so it has nothing to swap.
             routes: chosenIndex < 0 ? [] : alsoAvailable(models, chosen.entry, ctx),

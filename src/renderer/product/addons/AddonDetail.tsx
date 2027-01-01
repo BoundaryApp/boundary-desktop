@@ -9,7 +9,7 @@ import { EmailDetail } from './EmailDetail';
 import { EmailAliasDetail } from './EmailAliasDetail';
 import { VikunjaDetail, openVikunja } from './VikunjaDetail';
 import { BuiltinAddonDetail } from './BuiltinAddonDetail';
-import { ADDON_CAPABILITIES, canMakeRoom } from './addonCapabilities';
+import { ADDON_CAPABILITIES } from './addonCapabilities';
 import { openBuiltinAddon } from './useStoreItems';
 import {
   AddonHeading,
@@ -30,8 +30,8 @@ import { TwentySetupPaths } from './TwentySetupPaths';
 import { TwentyFromYourCircles, TwentyWorkspaces } from './TwentyWorkspaces';
 import { useRereadSharedServices } from './useSharedServices';
 import { clearAddonPageRequest } from './addonNavigation';
-import { startAddonInstall, useAddonInstall, useAddonListing } from './useAddons';
-import { useRestartWhenIdle } from '../assistantRestart';
+import { useAddonInstall, useAddonListing } from './useAddons';
+import { useAddonGet, WaitingForWork } from './useAddonGet';
 import {
   agentName,
   hostedOf,
@@ -116,14 +116,7 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
   const [replacing, setReplacing] = useState<{ slug: string; url: string; access: TwentyAccess } | null>(null);
   const [makingKey, setMakingKey] = useState<TwentyWorkspace | null>(null);
   const [runHere, setRunHere] = useState(false);
-  // An install that makes room, waiting for agent work to finish (ADR 0055 §3).
-  const [queued, setQueued] = useState<{ access?: TwentyAccess } | null>(null);
-  useRestartWhenIdle(queued !== null, true, () => {
-    const access = queued?.access;
-    setQueued(null);
-    startAddonInstall(id, access, true);
-    onInstallStarted();
-  });
+  const get = useAddonGet(id, onInstallStarted);
 
   // Turning Twenty on or off renames the local workspace file, so read the files again.
   const installed = listing?.installed;
@@ -136,32 +129,18 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
 
   if (!listing) return null;
 
-  const { entry, fit } = listing;
+  const { entry, version, fit } = listing;
   const down = engineDown(listing);
   const running = inProgress(installSnapshot);
   const hosted = hostedOf(workspaces);
   const local = workspaces?.find((w) => w.local);
   const pill = addonPill(listing, installSnapshot, hosted.length);
-  const makeRoom = canMakeRoom(listing);
-  const canInstall = !down && (fit.verdict !== 'over' || makeRoom) && queued === null;
-  const installLabel = makeRoom ? 'Make room and install' : 'Install';
+  const canInstall = get.canGet;
+  const install = get.get;
+  const installLabel = get.label('Install');
   const leftover = listing.leftover && !listing.installed && !running;
   const hasWorkspaces = listing.installed || Boolean(workspaces?.length);
   const loaded = listing.installed || workspaces !== null || readError !== null;
-
-  const start = (access?: TwentyAccess) => {
-    startAddonInstall(id, access, makeRoom);
-    onInstallStarted();
-  };
-
-  // Making room restarts the assistant, so it waits for agent work, as the restart bar does.
-  const install = (access?: TwentyAccess) => {
-    if (!makeRoom) return start(access);
-    void window.electronAPI.addons
-      .runningWork()
-      .then((work) => (work.length ? setQueued({ access }) : start(access)))
-      .catch(() => start(access));
-  };
 
   const removeLeftover = () =>
     act(async () => {
@@ -175,6 +154,7 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
     <div className="flex flex-col gap-5">
       <AddonHeading
         entry={entry}
+        version={version}
         pill={pill}
         running={running}
         onShowProgress={onInstallStarted}
@@ -184,7 +164,7 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
         {leftover ? (
           <>
             <Button type="button" disabled={!canInstall || busy} onClick={() => install()}>
-              Try again
+              {get.label('Try again')}
             </Button>
             <Button type="button" variant="secondary" disabled={busy} onClick={() => void removeLeftover()}>
               {busy ? 'Removing…' : 'Remove leftover containers'}
@@ -197,16 +177,7 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
       {readError ? <Callout variant="destructive">{`Couldn’t read Twenty’s workspaces: ${readError}`}</Callout> : null}
 
       {!running ? <PendingRestartBar /> : null}
-      {queued ? (
-        <Callout>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <span>Agent work is running. {entry.name} installs when it finishes, after the container engine restarts.</span>
-            <Button type="button" variant="secondary" size="sm" onClick={() => setQueued(null)}>
-              Don’t wait
-            </Button>
-          </div>
-        </Callout>
-      ) : null}
+      <WaitingForWork get={get} />
       {showPaths ? (
         <TwentySetupPaths
           listing={listing}
@@ -228,6 +199,8 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
                 workspaces={workspaces ?? []}
                 onConnect={() => setConnecting(true)}
                 onTurnOn={() => install()}
+                canTurnOn={canInstall}
+                turnOnLabel={get.label('Turn on')}
                 onRunHere={() => setRunHere(true)}
                 onAddKey={(workspace) => {
                   setReplacing({ slug: workspace.slug, url: workspace.url, access: workspace.access });
@@ -265,6 +238,7 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
                   onTurnOff={() => void act(switchAddon(id, entry.name, false, () => undefined))}
                 />
               ) : null}
+              {!listing.installed && local && !running && fit.verdict === 'over' ? <FitOrStackDown listing={listing} down={down} /> : null}
               {!listing.installed && !local && runHere ? (
                 <>
                   <TwentySetupPaths
@@ -294,7 +268,7 @@ const TwentyDetail: React.FC<DetailProps> = ({ id, onBack, onServices, onInstall
           ) : (
             <WhatItRuns listing={listing} />
           )}
-          <ToolsAndUpdates entry={entry} />
+          <ToolsAndUpdates listing={listing} onShowProgress={onInstallStarted} />
         </div>
       </div>
 

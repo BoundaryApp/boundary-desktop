@@ -1,14 +1,21 @@
 import { app, BrowserWindow } from 'electron';
 import type { IpcEventChannel } from '../../shared/ipc/channels';
-import { sendEvent, type IpcEventArgs } from '../ipc';
+import { fanOut, sendEvent, type EventContents, type IpcEventArgs } from '../ipc';
 import { isDesktopAgentWindow } from './desktopAgent/desktopAgentWindows';
+
+function eventWindows(): BrowserWindow[] {
+  // The desktop button and panel are drawn by the main window's page and have none of their own.
+  return BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed() && !isDesktopAgentWindow(win));
+}
 
 /** Send one event to every open window, skipping destroyed ones. */
 export function broadcast<C extends IpcEventChannel>(channel: C, ...args: IpcEventArgs<C>): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    // The desktop button and panel are drawn by the main window's page and have none of their own.
-    if (!win.isDestroyed() && !isDesktopAgentWindow(win)) sendEvent(win.webContents, channel, ...args);
-  }
+  for (const win of eventWindows()) sendEvent(win.webContents, channel, ...args);
+}
+
+/** Every open window as one target. Not `broadcast`, which would tell the payload watches twice. */
+export function everyWindow(): EventContents {
+  return fanOut(() => eventWindows().map((win) => win.webContents));
 }
 
 declare global {

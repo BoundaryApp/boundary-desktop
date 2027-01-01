@@ -56,6 +56,25 @@ export function createQuitSuspension(log: Log, onSuspend?: () => void): QuitSusp
   };
 }
 
+/** What a step body returns once quit began: nothing more is journaled, and the step runs again on the next launch. */
+const never = new Promise<never>(() => undefined);
+
+/** Wraps a step body so it never settles when quit began before it started or by the time it returned or threw. */
+export function guardedBy(suspended: () => boolean): <T>(body: () => Promise<T> | T) => Promise<T> {
+  return async (body) => {
+    if (suspended()) return never;
+    let value: Awaited<ReturnType<typeof body>>;
+    try {
+      value = await body();
+    } catch (error) {
+      if (suspended()) return never;
+      throw error;
+    }
+    if (suspended()) return never;
+    return value;
+  };
+}
+
 /** Logs `run event`, and for a failed run (whose `run.finished` carries no error) the row's step and error. */
 export function logRunEvent(event: RunEvent, engine: Runs | null, work: HostWork, log: Log): void {
   log('run event', {

@@ -52,6 +52,7 @@ const CANNED: Record<string, unknown> = {
   'session.create': { session_id: 'rec-session' },
   'session.resume': { session_id: 'rec-session' },
   'projects.for_cwd': { cwd: '/rec' },
+  'cli.exec': { blocked: false, code: 0 },
   'tools.configure': { enabled_toolsets: ['rec-toolset'] },
 };
 
@@ -81,6 +82,7 @@ async function recordSessionCalls(): Promise<Call[]> {
     });
     await session.describeProfile('rec-profile');
     await session.createProfile({ name: 'rec-profile', description: 'd', soul: 's' });
+    await session.deleteProfile('rec-profile');
     await session.configureProfile('rec-profile', { soul: 's', description: 'd' });
     await session.enableProfileToolsets('rec-other', ['rec-toolset'], 'rec-profile');
     await session.listSessions({ profile: 'rec-profile' });
@@ -120,6 +122,7 @@ const RECORDED_METHODS = [
   'session.create',
   'profiles.describe',
   'profiles.create',
+  'cli.exec',
   'profiles.configure',
   'session.resume',
   'tools.configure',
@@ -149,6 +152,8 @@ const PASS_THROUGH_CALLS: Call[] = [
   { method: 'session.events.since', keys: ['session_id', 'last_seen'] },
   // HermesGatewaySession.cancelPrompt (returns early without an open socket, so not recorded).
   { method: 'session.interrupt', keys: ['session_id'] },
+  // HermesGatewaySession.closeLiveSession (sent only for a session this connection opened).
+  { method: 'session.close', keys: ['session_id'] },
   // hermesVault.ts through requestVault; `profile` from its profileParams.
   { method: 'vault.list', keys: ['profile'] },
   { method: 'vault.sources', keys: ['profile'] },

@@ -52,7 +52,12 @@ export function useRestartWhenIdle(queued: boolean, waiting: boolean, fire: () =
   }, [queued, waiting]);
 }
 
-const KIND_NOUN: Record<RunningWorkItem['kind'], string> = { coding: 'coding task', task: 'task', chat: 'chat' };
+const KIND_NOUN: Record<RunningWorkItem['kind'], string> = {
+  coding: 'coding task',
+  task: 'task',
+  chat: 'chat',
+  call: 'call',
+};
 
 /** What a restart would stop, in the mock's words. */
 export const RunningNotice: React.FC<{ work: RunningWorkItem[] }> = ({ work }) => {

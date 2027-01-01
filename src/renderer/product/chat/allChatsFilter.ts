@@ -2,10 +2,10 @@ import type {
   HermesChatThreadSummary,
   HermesConversationKind,
 } from '../../../shared/types/hermesChat';
-import { type AgentProfile, BUILTIN_ASSISTANT_SLUG } from '../../../shared/types/hermesAgentTypes';
+import { type AgentProfile, BUILTIN_ASSISTANT_SLUG, type DeletedAgent } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import { hermesSessionSourceLabel } from '../../../shared/types/hermesSessionSource';
-import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
+import { builtinAgentName, nameOfAgent } from '../../../shared/hermesAgentIdentity';
 import { conversationAgent, conversationTitle } from './conversationKinds';
 
 /** The scope filter's value for Home; null means any scope. */
@@ -55,7 +55,8 @@ export function isFiltered(filter: AllChatsFilter): boolean {
 export function emptyFilterMessage(
   filter: AllChatsFilter,
   agents: readonly AgentProfile[],
-  projectName?: (id: string) => string | undefined
+  projectName?: (id: string) => string | undefined,
+  deletedAgents?: readonly DeletedAgent[]
 ): string {
   const kindWords: Record<AllChatsFilter['kind'], string> = {
     all: 'chats',
@@ -66,7 +67,7 @@ export function emptyFilterMessage(
   };
   const parts = [`No ${kindWords[filter.kind]}`];
   if (filter.agentSlug) {
-    parts.push(`with ${agents.find((a) => a.slug === filter.agentSlug)?.displayName ?? filter.agentSlug}`);
+    parts.push(`with ${nameOfAgent(filter.agentSlug, agents, deletedAgents) ?? filter.agentSlug}`);
   }
   if (filter.source) parts.push(`from ${filter.source}`);
   if (filter.project === NO_PROJECT_FILTER) parts.push('at Home');

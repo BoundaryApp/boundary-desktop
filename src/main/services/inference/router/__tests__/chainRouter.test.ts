@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { APP_NAME } from '../../../../../shared/buildIdentity';
 import type { InferenceChainEntryState } from '../../../../../shared/types/inferenceChain';
 import { meterUsage } from '../../confidential/usageMeter';
+import type { LocalFetch } from '../localFetch';
 import { ROUTER_ERROR_TYPE, ROUTER_SESSION_HEADER } from '../routerWire';
 import {
   ROUTER_SERVED_HEADER,
@@ -56,7 +57,9 @@ afterEach(async () => {
 });
 
 async function start(options: Partial<Parameters<typeof startChainRouter>[0]> = {}) {
-  router = await startChainRouter({ token: TOKEN, getChain: () => chain, ...options });
+  // A cloud model alone in its chain is called through localFetch.
+  const localFetchImpl = options.fetchImpl as LocalFetch | undefined;
+  router = await startChainRouter({ token: TOKEN, getChain: () => chain, localFetchImpl, ...options });
   return router;
 }
 
@@ -75,13 +78,13 @@ const userTurn = [{ role: 'user', content: 'hi' }];
 const toolStep = [...userTurn, { role: 'assistant' }, { role: 'tool', content: 'result' }];
 
 describe('chain router', () => {
-  it('answers 413 to a body over 32 MiB without calling an upstream', async () => {
+  it('answers 413 to a body over 64 MiB without calling an upstream', async () => {
     const fake = upstreams({});
     await start({ fetchImpl: fake.fetchImpl });
     const response = await fetch(`http://127.0.0.1:${router!.port}/v1/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
-      body: Buffer.alloc(33 * 1024 * 1024, 'a'),
+      body: Buffer.alloc(65 * 1024 * 1024, 'a'),
     });
     expect(response.status).toBe(413);
     expect(await response.json()).toMatchObject({ error: { message: 'Request body is too large.' } });
@@ -105,7 +108,7 @@ describe('chain router', () => {
     const fake = upstreams({ 'baseten.test': ok('from baseten') });
     await start({ fetchImpl: fake.fetchImpl, getChain: () => baseten });
     await post(userTurn);
-    expect(fake.calls[0].init.headers).toMatchObject({ Authorization: 'Api-Key bt-key', 'X-Team': 'blue' });
+    expect(fake.calls[0].init.headers).toMatchObject({ authorization: 'Api-Key bt-key', 'x-team': 'blue' });
   });
 
   it('sends a catalog provider its bearer key and the slot’s model', async () => {
@@ -125,7 +128,7 @@ describe('chain router', () => {
     await start({ fetchImpl: fake.fetchImpl, getChain: () => huggingFace });
     const res = await post(userTurn);
     expect(res.status).toBe(200);
-    expect(fake.calls[0].init.headers).toMatchObject({ Authorization: 'Bearer hf-key' });
+    expect(fake.calls[0].init.headers).toMatchObject({ authorization: 'Bearer hf-key' });
     expect(fake.calls[0].body.model).toBe('hf/model');
   });
 

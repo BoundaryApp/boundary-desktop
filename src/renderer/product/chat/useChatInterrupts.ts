@@ -7,7 +7,6 @@ import type {
   HermesChatClarifyRespondPayload,
   HermesChatCredentialRequestEvent,
   HermesChatCredentialRespondPayload,
-  SignupConnectOutcome,
 } from '../../../shared/types/hermesChat';
 import { isOwnedRunningTurn, useRunningTurns } from './runningTurns';
 import { useHostBridgeApprovals } from './useHostBridgeApprovals';
@@ -19,6 +18,7 @@ import { catalogSlotId } from '../../../shared/providerCatalog';
 import { leftMain, usePendingQueue } from './usePendingQueue';
 import { useLoginSaveNotes } from './loginSaves';
 import { refreshPendingClarify } from './pendingClarify';
+import { addSignupOutcome, dismissSignupOutcomes, updateSignupOutcome, useSignupOutcome } from './signupOutcomes';
 import {
   skillWriteName,
   type SkillWriteChoice,
@@ -93,7 +93,17 @@ export function useChatInterrupts({
   const approvals = approvalQueue.items;
   const ackedApprovalRef = useRef<string | null>(null);
   const credentialQueue = usePendingQueue({
-    subscribe: ({ add }) => window.electronAPI.hermesChat.onChatCredentialRequest(add),
+    subscribe: ({ add, clear }) => {
+      const offRequest = window.electronAPI.hermesChat.onChatCredentialRequest(add);
+      // The agent stopped waiting, or the socket that asked dropped: the card goes with it.
+      const offCleared = window.electronAPI.hermesChat.onChatCredentialCleared(({ rpcRequestId }) =>
+        clear(rpcRequestId)
+      );
+      return () => {
+        offRequest();
+        offCleared();
+      };
+    },
     // A credential prompt blocks the agent until answered, so it outlives a chat switch: main
     // keeps it parked, and each mount or switch shows whatever is still waiting. The list holds
     // every prompt, so one it leaves out has gone from main.
@@ -157,20 +167,10 @@ export function useChatInterrupts({
   // The queue has one error; it belongs to the write last answered, not to whatever card shows.
   const [answeredWrite, setAnsweredWrite] = useState<string | null>(null);
   const [savedLogin, setSavedLogin] = useState<SavedLogin | null>(null);
-  // Connect outcomes by the chat that was open when the answer was sent. A failure has to be
-  // shown even if the person left the chat while it ran, so a switch keeps them; each one shows
-  // only in its own chat.
-  const [signupOutcomes, setSignupOutcomes] = useState<{ chat: string | null; outcome: SignupConnectOutcome }[]>([]);
-  const [shownChat, setShownChat] = useState<string | null>(sessionId);
+  // What was entered on a credential card went nowhere: main no longer held the request.
+  const [credentialUnsent, setCredentialUnsent] = useState(false);
   const shownChatRef = useRef<string | null>(sessionId);
-  shownChatRef.current = shownChat;
-  const signupConnect = signupOutcomes.find((entry) => entry.chat === shownChat)?.outcome ?? null;
-  const putSignupOutcome = useCallback((chat: string | null, outcome: SignupConnectOutcome | null) => {
-    setSignupOutcomes((list) => {
-      const rest = list.filter((entry) => entry.chat !== chat);
-      return outcome ? [...rest, { chat, outcome }] : rest;
-    });
-  }, []);
+  const signupOutcome = useSignupOutcome(sessionId, sameChat);
   const [makeDefaultError, setMakeDefaultError] = useState<string | null>(null);
   // Bumped when the thread shows another chat, so an answer still in flight can't leave its
   // notice in the new one.
@@ -235,10 +235,12 @@ export function useChatInterrupts({
         answer.bitwarden ? { ...answer, bitwarden: { ...answer.bitwarden, chat } } : answer
       );
       if (result.signupConnect) {
-        putSignupOutcome(chat, result.signupConnect);
+        addSignupOutcome({ chat, askedBy: credentialRequest.sessionId, outcome: result.signupConnect });
         if (epoch === chatEpochRef.current) setMakeDefaultError(null);
       }
       if (epoch !== chatEpochRef.current) return;
+      // A skip or decline has nothing to lose, so only an answer that carried something is mentioned.
+      setCredentialUnsent(result.errorCode === 'not-pending' && Object.keys(answer).length > 0);
       if (result.success && credentialRequest.kind === 'vault.save_login' && answer.login) {
         setSavedLogin({
           site: credentialRequest.site ?? credentialRequest.origin ?? 'this site',
@@ -246,7 +248,7 @@ export function useChatInterrupts({
         });
       }
     },
-    [credentialRequest, respondToCredential, speakerSlug, putSignupOutcome]
+    [credentialRequest, respondToCredential, speakerSlug]
   );
 
   const { respond: respondToClarify } = clarifyQueue;
@@ -291,8 +293,9 @@ export function useChatInterrupts({
     credentialQueue.clearError();
     if (shownSavedRef.current) void window.electronAPI.hermesChat.dismissLoginSave(shownSavedRef.current);
     setSavedLogin(null);
+    setCredentialUnsent(false);
     setSkillWriteNote(null);
-    setShownChat(sessionId);
+    shownChatRef.current = sessionId;
     setMakeDefaultError(null);
   });
 
@@ -303,31 +306,31 @@ export function useChatInterrupts({
   }, [savedId]);
 
   const dismissSavedLogin = useCallback(() => setSavedLogin(null), []);
+  const dismissCredentialUnsent = useCallback(() => setCredentialUnsent(false), []);
 
   const dismissSignupConnect = useCallback(() => {
-    putSignupOutcome(shownChatRef.current, null);
+    dismissSignupOutcomes(sessionId, sameChat);
     setMakeDefaultError(null);
-  }, [putSignupOutcome]);
+  }, [sessionId, sameChat]);
 
   const makeSignupDefault = useCallback(async () => {
-    if (!signupConnect?.ok) return;
+    if (!signupOutcome?.outcome.ok) return;
+    const { outcome } = signupOutcome;
     const epoch = chatEpochRef.current;
-    const chat = shownChatRef.current;
     setMakeDefaultError(null);
     let failure: string | null = null;
     try {
       const result = await window.electronAPI.onboarding.setAppDefault({
-        slot: catalogSlotId(signupConnect.catalogId),
+        slot: catalogSlotId(outcome.catalogId),
       });
       if (result.success) await takeInferenceStatus(result);
       else failure = result.error ?? 'Unable to make this the default.';
     } catch {
       failure = 'Unable to make this the default.';
     }
-    if (epoch !== chatEpochRef.current) return;
-    if (failure) setMakeDefaultError(failure);
-    else putSignupOutcome(chat, { ...signupConnect, isDefault: true });
-  }, [signupConnect, putSignupOutcome]);
+    if (!failure) updateSignupOutcome(signupOutcome, { ...outcome, isDefault: true });
+    else if (epoch === chatEpochRef.current) setMakeDefaultError(failure);
+  }, [signupOutcome]);
 
   return {
     approval,
@@ -340,6 +343,8 @@ export function useChatInterrupts({
     credentialBusy: credentialQueue.busy,
     credentialError: credentialQueue.error,
     respondCredential,
+    credentialUnsent,
+    dismissCredentialUnsent,
     clarifyRequest,
     chatClarifyRequests,
     clarifyBusy: clarifyQueue.busy,
@@ -348,7 +353,7 @@ export function useChatInterrupts({
     savedLogin,
     dismissSavedLogin,
     loginSave,
-    signupConnect,
+    signupConnect: signupOutcome?.outcome ?? null,
     makeDefaultError,
     dismissSignupConnect,
     makeSignupDefault,

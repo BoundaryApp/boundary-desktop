@@ -69,4 +69,16 @@ describe('SessionIdMap', () => {
     expect(ids.stored('r1')).toBe('s1');
     expect(ids.runtime('s3')).toBe('r3');
   });
+
+  it('leads every id of a replaced session to the new one, whose own runtime id stays the live one', () => {
+    const aliases = new Map<string, string>();
+    const map = new SessionIdMap();
+    map.setArchive({ get: (id) => aliases.get(id) ?? null, set: (id, stored) => void aliases.set(id, stored) });
+    map.link('run-1', 'stored-1');
+    map.link('run-2', 'stored-2');
+    map.replace('run-1', 'run-2');
+    expect(['run-1', 'stored-1', 'run-2'].map((id) => map.stored(id))).toEqual(['stored-2', 'stored-2', 'stored-2']);
+    expect(map.runtime('stored-2')).toBe('run-2');
+    expect(aliases.get('run-1')).toBe('stored-2');
+  });
 });

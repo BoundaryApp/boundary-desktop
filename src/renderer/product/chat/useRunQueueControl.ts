@@ -24,7 +24,7 @@ import { BUSY_SEND_CHOICES, BUSY_SEND_DEFAULT_INDEX, type BusySendChoice } from 
  * now and draining.
  */
 export function useRunQueueControl({
-  sessionId,
+  queueKey: key,
   sameChat,
   stoppable,
   running,
@@ -37,7 +37,8 @@ export function useRunQueueControl({
   takeVoiceChip,
   restoreVoiceChip,
 }: {
-  sessionId: string | null;
+  /** The chat's id, or its `unnamedQueueKey` until it has one. */
+  queueKey: string;
   sameChat?: (a: string, b: string) => boolean;
   /** A reply is running on this chat: streamed here, or a turn left running in Hermes. */
   stoppable: boolean;
@@ -59,7 +60,6 @@ export function useRunQueueControl({
   restoreVoiceChip?: (voiceId: string | null) => void;
 }) {
   const aui = useAui();
-  const key = sessionId ?? '';
   const queue = useRunQueue(key);
   const [pref, setPref] = useBusySendPref();
   const alwaysQueue = pref === 'queue';
@@ -73,14 +73,13 @@ export function useRunQueueControl({
     voiceId: string | null;
   } | null>(null);
 
-  // A new chat queues under '' until its first send names it; a runtime id that gives way to
-  // its stored id keeps the queue too.
+  // A runtime id that gives way to its stored id keeps the queue. The host moves a new chat's
+  // queue as its first send names it.
   const keyRef = useRef(key);
   useEffect(() => {
     const prev = keyRef.current;
     keyRef.current = key;
-    if (prev === key || !key) return;
-    if (prev === '' || (sameChat?.(prev, key) ?? false)) rekeyRunQueue(prev, key);
+    if (prev !== key && (sameChat?.(prev, key) ?? false)) rekeyRunQueue(prev, key);
   }, [key, sameChat]);
 
   // append starts its run a tick later, so until the run shows, nothing else may send.

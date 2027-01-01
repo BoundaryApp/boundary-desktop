@@ -45,6 +45,7 @@ vi.mock('../sessionInference', () => ({
   noteWordsCrossing: vi.fn(async () => false),
   noteTurnStarted: vi.fn(),
   noteTurnEnded: vi.fn(),
+  moveSentChain: vi.fn(),
   setSessionInferenceOverride: vi.fn().mockResolvedValue({ success: true }),
 }));
 vi.mock('../../writingVoices/writingVoiceStore', () => ({

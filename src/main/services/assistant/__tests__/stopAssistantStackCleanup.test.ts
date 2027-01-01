@@ -14,6 +14,12 @@ const fakes = await vi.hoisted(async () => (await import('./stackServiceMocks'))
 
 const installedAddons = vi.hoisted(() => ({ ids: [] as string[] }));
 
+const { stopFolderContainers } = vi.hoisted(() => ({ stopFolderContainers: vi.fn(async (): Promise<void> => undefined) }));
+vi.mock('../coding/folderContainersRuntime', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  stopFolderContainers,
+}));
+
 const { isLocalAssistantStackMode } = vi.hoisted(() => ({
   isLocalAssistantStackMode: vi.fn(() => false),
 }));
@@ -76,6 +82,7 @@ const { runCompose, runComposeStreaming, runCli, getContainerRuntime } = fakes;
 
 describe('stopAssistantStack cleanup', () => {
   beforeEach(() => {
+    stopFolderContainers.mockClear();
     __test.resetModuleStateForTests();
     installedAddons.ids = [];
     isLocalAssistantStackMode.mockReset();
@@ -111,6 +118,18 @@ describe('stopAssistantStack cleanup', () => {
     expect(runCli).not.toHaveBeenCalled();
 
     expect(__test.getLifecycleSnapshot().phase).toBe('stopped');
+  });
+
+  it('removes the folder containers before the stack stops, and none on a stack that is not its own', async () => {
+    __test.resetLifecycle();
+    await stopAssistantStack();
+    expect(stopFolderContainers).toHaveBeenCalledTimes(1);
+    expect(stopFolderContainers.mock.invocationCallOrder[0]).toBeLessThan(
+      runComposeStreaming.mock.invocationCallOrder[0]
+    );
+    isLocalAssistantStackMode.mockReturnValue(true);
+    await stopAssistantStack();
+    expect(stopFolderContainers).toHaveBeenCalledTimes(1);
   });
 
   it('stop passes --profile crm when Twenty is installed', async () => {

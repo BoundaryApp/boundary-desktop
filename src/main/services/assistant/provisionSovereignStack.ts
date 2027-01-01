@@ -174,6 +174,12 @@ export async function markImagesBuilt(): Promise<void> {
   await writeProvisionMarker({ projectRef: marker.projectRef, imagesBuiltRef: marker.projectRef });
 }
 
+/** The release of the stack tree on this computer, or null when there is none or it isn't known. */
+export function installedStackVersion(): string | null {
+  const marker = readProvisionMarker();
+  return marker ? (marker.projectVersion ?? stackVersionForRef(marker.projectRef)) : null;
+}
+
 /** The tree a pin move left the upgrade hooks to run for, or null when none are owed. */
 export function pendingStackUpgrade(): { from: { ref: string; version: string | null }; to: { ref: string; version: string | null } } | null {
   const marker = readProvisionMarker();

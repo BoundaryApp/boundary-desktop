@@ -19,8 +19,8 @@ vi.mock('electron-store', () => ({
     get(key: string): unknown {
       return this.data[key];
     }
-    set(key: string, value: unknown): void {
-      this.data[key] = value;
+    set(key: string | Record<string, unknown>, value?: unknown): void {
+      Object.assign(this.data, typeof key === 'string' ? { [key]: value } : key);
     }
   },
 }));
@@ -41,7 +41,7 @@ vi.mock('../hermesWebuiSessions', async (importOriginal) => ({
 
 import { deleteHermesSession } from '../hermesSessionDelete';
 import { createHermesChat, listHermesChatThreads, resetHermesChatSessionsForTests } from '../hermesChatSessions';
-import { setSessionAgentSlug, upsertStoredChannel } from '../hermesAgentStore';
+import { removeStoredAgent, setSessionAgentSlug, upsertStoredChannel } from '../hermesAgentStore';
 import type { ChannelRecord } from '../../../../../shared/types/hermesChannelTypes';
 
 type Reply = unknown | JsonRpcGatewayError;
@@ -178,6 +178,14 @@ describe('deleteHermesSession profile', () => {
     ]);
   });
 
+  it('counts a chat that went with its deleted agent as deleted', async () => {
+    setSessionAgentSlug('st', 'gone');
+    removeStoredAgent('gone', new Date());
+    const { sent } = gatewayWith({ 'session.delete': new JsonRpcGatewayError('session not found', { code: 4007 }) });
+    expect(await deleteHermesSession('st')).toEqual({ deleted: true });
+    expect(sent.map((s) => s.params)).toEqual([{ session_id: 'st' }]);
+  });
+
   it('finds the agent recorded under the stored id from the runtime id', async () => {
     const { session, sent } = gatewayWith(deleted);
     link(session, 'by-rt', 'by-st');
@@ -194,7 +202,7 @@ describe('deleteHermesSession profile', () => {
       'room-st',
       () => {
         setSessionAgentSlug('room-st', 'quiet-check-a');
-        upsertStoredChannel({ id: 'room', sessionId: 'room-st' } as ChannelRecord);
+        upsertStoredChannel({ memberSlugs: [], id: 'room', sessionId: 'room-st' } as ChannelRecord);
       },
     ],
   ])('names no profile for %s', async (_name, id, record) => {

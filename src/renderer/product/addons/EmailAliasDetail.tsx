@@ -45,7 +45,7 @@ export const EmailAliasDetail: React.FC<{
   useRefreshOnOpen(install, refresh);
 
   if (!listing) return null;
-  const { entry } = listing;
+  const { entry, version } = listing;
   const { pill, running, down, on, canGet } = addonPageState(listing, install);
   const stored = Boolean(accounts?.length) || Boolean(listing.dataLeft);
   const locked = busy || running;
@@ -63,7 +63,7 @@ export const EmailAliasDetail: React.FC<{
   return (
     <div className="flex flex-col gap-5">
       <AddonPageTop
-        {...{ entry, pill, running, onBack, onServices, note }}
+        {...{ entry, version, pill, running, onBack, onServices, note }}
         error={error ?? readError}
         onShowProgress={onInstallStarted}
       />
@@ -84,6 +84,7 @@ export const EmailAliasDetail: React.FC<{
       <AddonPageColumns
         listing={listing}
         down={down}
+        onShowProgress={onInstallStarted}
         showStopped={on && listing.stopped && !running}
         showFit={!on && !stored && !running}
       >

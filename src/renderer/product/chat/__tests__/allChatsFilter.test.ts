@@ -83,6 +83,10 @@ describe('allChatsFilter (ADR 0023)', () => {
     };
     expect(isFiltered(filter)).toBe(true);
     expect(emptyFilterMessage(filter, agents)).toBe('No DMs with Ana from Telegram matching “price”.');
+    const deleted = [{ slug: 'gone', displayName: 'Cleo', handle: 'Cleo', deletedAt: 'd' }];
+    expect(emptyFilterMessage({ ...EMPTY_ALL_CHATS_FILTER, agentSlug: 'gone' }, agents, undefined, deleted)).toBe(
+      'No chats with Cleo (deleted).'
+    );
     expect(emptyFilterMessage({ ...EMPTY_ALL_CHATS_FILTER, kind: 'hermes' }, agents)).toBe(
       'No Hermes chats.'
     );

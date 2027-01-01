@@ -53,6 +53,21 @@ export function useAgentSheets({
   const [soulTarget, setSoulTarget] = useState<{ slug: string; initialText?: string } | null>(null);
   /** Bumped when a soul is saved, so views showing its excerpt reload. */
   const [soulSeq, setSoulSeq] = useState(0);
+  const deleteSheet = useSheetAction();
+  const [deleting, setDeleting] = useState<AgentProfile | null>(null);
+
+  const removeAgent = useCallback(async () => {
+    if (!deleting) return;
+    await deleteSheet.run(async () => {
+      const result = await window.electronAPI.agents.delete({ slug: deleting.slug });
+      if (!result.success) {
+        deleteSheet.setError(result.error ?? 'Could not delete the agent.');
+        return;
+      }
+      await refreshAgents();
+      setDeleting(null);
+    });
+  }, [deleting, deleteSheet, refreshAgents]);
 
   // Main answers once the agent is stored and its profile is starting; the DM opens here.
   const createAgent = useCallback(
@@ -187,6 +202,17 @@ export function useAgentSheets({
       },
       /** A soul written another way (a card's Apply). */
       changed: () => setSoulSeq((n) => n + 1),
+    },
+    remove: {
+      agent: deleting,
+      busy: deleteSheet.busy,
+      error: deleteSheet.error,
+      show: (agent: AgentProfile) => {
+        deleteSheet.setError(null);
+        setDeleting(agent);
+      },
+      cancel: () => deleteSheet.dismiss(() => setDeleting(null)),
+      submit: (): void => void removeAgent(),
     },
     createFromDraft: (payload: AgentFields): void => void createFromDraft(payload),
     editDraft: (payload: AgentFields) => {

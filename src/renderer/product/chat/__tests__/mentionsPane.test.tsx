@@ -73,6 +73,20 @@ describe('MentionsPane (ADR 0023 §6)', () => {
     expect(document.querySelector('.wb-mention-at')?.textContent).toBe('@Ana');
   });
 
+  it('names a deleted agent, without its mark or a way to message it', () => {
+    renderPane({
+      agents: [hermes],
+      deletedAgents: [{ slug: 'ana', displayName: 'Ana', handle: 'Ana', deletedAt: 'd' }],
+      mentions: [mentions[0]],
+    });
+    const card = screen.getByRole('listitem', { name: 'Ana (deleted) in #research' });
+    expect(within(card).getByText('Ana (deleted) in')).toBeTruthy();
+    expect(card.querySelector('.wb-kind-mark')).toBeNull();
+    expect(card.querySelector('.wb-mention-at')?.textContent).toBe('@Ana');
+    expect(within(card).queryByRole('button', { name: /Continue in/ })).toBeNull();
+    expect(within(card).getByRole('button', { name: 'Open in #research' })).toBeTruthy();
+  });
+
   // The highlighter once tried names in a fixed order, so "@UI/UX Designer" lit up only "@UI".
   it('highlights the longest name the parser reads', () => {
     const designer: AgentProfile = { ...hermes, slug: 'designer', displayName: 'UI', handle: 'UI/UX Designer', builtIn: false };

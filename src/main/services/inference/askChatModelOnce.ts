@@ -7,16 +7,24 @@ import { resolveAppDefault } from '../assistant/hermes/resolveSessionInference';
 import { llmRequestHeaders } from '../onboarding/llmEndpoint';
 import { getSlotLlmConnection, type LlmConnection } from '../onboarding/OpenAiOnboardingStore';
 import { planAppInferenceChain, type ChainPlan } from './inferenceChainService';
-import { ensureInferenceRouter, routeOnce, type InferenceRouterEndpoint } from './inferenceRouterService';
-import { ROUTER_SERVED_HEADER, type RouterChain } from './router/chainRouter';
+import {
+  ensureInferenceRouter,
+  latestInferenceRouterServed,
+  routeOnce,
+  type InferenceRouterEndpoint,
+} from './inferenceRouterService';
+import { isLoneLocal } from './localGate';
+import { ROUTER_SERVED_HEADER, type RouterChain, type RouterServed } from './router/chainRouter';
 import { ONCE_SESSION_PREFIX, ROUTER_ERROR_TYPE, ROUTER_SESSION_HEADER } from './router/routerWire';
 
 /**
  * One streamed OpenAI-compatible chat request to the app's default chat model and its fallbacks,
  * for main-process features that aren't a chat. It ignores chat overrides and project pins, and
- * plans the way a chat with no privacy lock is planned: a lone model is called directly, a chain
- * goes through the inference router under its own session key, so the chain chats use is left
- * alone. It doesn't take part in the local turn hold and doesn't need the agent stack.
+ * plans the way a chat with no privacy lock is planned: a lone cloud model is called directly; a
+ * chain or a local model goes through the inference router under its own session key, so the
+ * chain chats use is left alone. There a request to a local model waits at the model gate with
+ * the chats' (ADR 0035), though it isn't a turn and takes no part in the turn hold. It doesn't
+ * need the agent stack.
  *
  * Nothing here logs: callers log metadata (slot, milliseconds, tokens), never the text.
  */
@@ -58,6 +66,8 @@ export interface OnceDeps {
   router: {
     ensure: () => Promise<InferenceRouterEndpoint>;
     routeOnce: (sessionKey: string, chain: RouterChain) => () => void;
+    /** Who answered the key's request, until it is released. */
+    served: (sessionKey: string) => Pick<RouterServed, 'entryKey'> | null;
   };
   fetch: typeof fetch;
   now: () => number;
@@ -73,6 +83,8 @@ function fail(reason: Failure['reason'], problem: string): Failure {
 
 const NO_MODEL = 'No chat model is set up. Pick one in Inference.';
 
+const UNREACHABLE = 'The model couldn’t be reached.';
+
 /** Where the request goes, or why it can't go anywhere. */
 interface Target {
   url: string;
@@ -80,6 +92,8 @@ interface Target {
   model: string;
   slot: InferenceChainSlot;
   chain?: RouterChain;
+  /** The chain entry the router served from, read before `release`. */
+  served?: () => string | undefined;
   release?: () => void;
 }
 
@@ -100,6 +114,7 @@ async function planTarget(deps: OnceDeps, resolved: ResolvedSessionInference): P
       model: plan.chain.modelId,
       slot: resolved.slot,
       chain: plan.chain,
+      served: () => deps.router.served(sessionKey)?.entryKey,
       release: deps.router.routeOnce(sessionKey, plan.chain),
     };
   }
@@ -118,18 +133,37 @@ async function planTarget(deps: OnceDeps, resolved: ResolvedSessionInference): P
   };
 }
 
-/** The router's own error sentence, which names no secret; any other body is the provider's. */
-async function statusProblem(response: Response): Promise<string> {
-  const fallback = `The model answered with an error (HTTP ${response.status}).`;
+interface ErrorBody {
+  message?: unknown;
+  type?: unknown;
+  code?: unknown;
+}
+
+/** The router's own error sentence, which names no secret; any other text is the provider's. */
+function errorSentence(error: ErrorBody | undefined, status: unknown): string {
+  if (error?.type === ROUTER_ERROR_TYPE && typeof error.message === 'string') return error.message;
+  const http = typeof status === 'number' ? ` (HTTP ${status})` : '';
+  return `The model answered with an error${http}.`;
+}
+
+/**
+ * The model's error, or the router's. The router answers 503 itself when no entry was reached; for
+ * a lone local model that means its server is off, as a refused connection does without a router.
+ */
+function answeredWithError(target: Target, error: ErrorBody | undefined, status: unknown): Failure {
+  const loneLocal = target.chain !== undefined && isLoneLocal(target.chain.entries);
+  if (loneLocal && status === 503 && error?.type === ROUTER_ERROR_TYPE) return fail('unreachable', UNREACHABLE);
+  return fail('status', errorSentence(error, status));
+}
+
+async function errorOf(response: Response): Promise<ErrorBody | undefined> {
+  let error: ErrorBody | undefined;
   try {
-    const body = (await response.json()) as { error?: { message?: unknown; type?: unknown } };
-    if (body.error?.type === ROUTER_ERROR_TYPE && typeof body.error.message === 'string') {
-      return body.error.message;
-    }
+    error = ((await response.json()) as { error?: ErrorBody }).error;
   } catch {
     // Not JSON: the status is all there is to say.
   }
-  return fallback;
+  return error;
 }
 
 interface StreamChunk {
@@ -138,12 +172,15 @@ interface StreamChunk {
     finish_reason?: unknown;
   }>;
   usage?: { completion_tokens?: unknown } | null;
+  /** How the router reports a failure once it has sent its 200, after a wait at the model gate. */
+  error?: ErrorBody | null;
 }
 
 interface ReadReply {
   text: string;
   finishReason: string | null;
   tokens: number | null;
+  error?: ErrorBody;
 }
 
 /** Reads an SSE chat completion to its end, or until the reader is cancelled. */
@@ -165,6 +202,7 @@ async function readStream(
     } catch {
       return;
     }
+    if (chunk.error) reply.error = chunk.error;
     const choice = chunk.choices?.[0];
     const delta = choice?.delta;
     const content = typeof delta?.content === 'string' ? delta.content : '';
@@ -204,7 +242,7 @@ export function createAskChatModelOnce(deps: OnceDeps) {
       target = await planTarget(deps, resolved);
     } catch {
       // Reading the settings or starting the router failed; nothing was sent.
-      return fail('unreachable', 'The model couldn’t be reached.');
+      return fail('unreachable', UNREACHABLE);
     }
     if ('ok' in target) return target;
 
@@ -249,14 +287,12 @@ export function createAskChatModelOnce(deps: OnceDeps) {
           signal: controller.signal,
         });
       } catch {
-        return stopped() ?? fail('unreachable', 'The model couldn’t be reached.');
+        return stopped() ?? fail('unreachable', UNREACHABLE);
       }
       if (!response.ok) {
-        const problem = await statusProblem(response);
-        return stopped() ?? fail('status', problem);
+        const error = await errorOf(response);
+        return stopped() ?? answeredWithError(target, error, response.status);
       }
-      const servedKey = response.headers.get(ROUTER_SERVED_HEADER);
-      const servedSlot = target.chain?.entries.find((state) => state.key === servedKey)?.entry.slot;
       if (!response.body) return stopped() ?? fail('unreachable', 'The model sent no reply.');
       reader = response.body.getReader();
       // Aborted between the answer's head and here: nothing will cancel the read otherwise.
@@ -269,6 +305,10 @@ export function createAskChatModelOnce(deps: OnceDeps) {
       }
       const halted = stopped();
       if (halted) return halted;
+      if (reply.error) return answeredWithError(target, reply.error, reply.error.code);
+      // A reply the router held open at the gate has no served header.
+      const servedKey = response.headers.get(ROUTER_SERVED_HEADER) ?? target.served?.();
+      const servedSlot = target.chain?.entries.find((state) => state.key === servedKey)?.entry.slot;
       return {
         ok: true,
         text: reply.text,
@@ -293,9 +333,10 @@ export async function chatModelReady(): Promise<boolean> {
 /** The helper with the app's own settings, router and network. */
 export const askChatModelOnce = createAskChatModelOnce({
   resolve: resolveAppDefault,
-  plan: planAppInferenceChain,
+  // The request leaves from this computer, so no container has to reach the router.
+  plan: () => planAppInferenceChain({ gateLocal: true }),
   connection: getSlotLlmConnection,
-  router: { ensure: ensureInferenceRouter, routeOnce },
+  router: { ensure: ensureInferenceRouter, routeOnce, served: latestInferenceRouterServed },
   fetch: (input, init) => fetch(input, init),
   now: () => Date.now(),
 });

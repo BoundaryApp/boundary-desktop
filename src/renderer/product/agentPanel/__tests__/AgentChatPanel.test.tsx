@@ -12,7 +12,7 @@ import {
   type FakeHermesChat,
 } from '../../../__tests__/fakeBridge';
 import type { HermesChatThreadSummary } from '../../../../shared/types/hermesChat';
-import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
+import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 
 /**
@@ -32,7 +32,7 @@ import { setRunningTurnsForTests } from '../../chat/runningTurns';
 import { CHAT_LIST_FALLBACK_POLL_MS, SESSIONS_CHANGED_DEBOUNCE_MS } from '../../chat/chatListRefresh';
 
 const hob: AgentProfile = {
-  slug: 'hermes',
+  slug: BUILTIN_ASSISTANT_SLUG,
   displayName: 'Marlow',
   handle: 'Marlow',
   role: 'Assistant',
@@ -56,7 +56,7 @@ const thread = (id: string, title: string, updatedAt: string, extra: Partial<Her
   title,
   updatedAt,
   kind: 'hermes' as const,
-  agentSlug: 'hermes',
+  agentSlug: BUILTIN_ASSISTANT_SLUG,
   projectId: null,
   ...extra,
 });
@@ -270,5 +270,128 @@ describe('AgentChatPanel (ADR 0058 §7)', () => {
     await act(async () => vi.advanceTimersByTime(CHAT_LIST_FALLBACK_POLL_MS));
     await settle();
     expect(listThreads).toHaveBeenCalledTimes(2);
+  });
+
+  describe('closed with a send unanswered', () => {
+    let answerSend: () => void;
+    let view: ReturnType<typeof render>;
+
+    const app = (shown: boolean) => (
+      <ChatRuntimeHost>
+        {shown ? <AgentChatPanel onExpand={onExpand} /> : null}
+        <PanelChat />
+      </ChatRuntimeHost>
+    );
+    /** `settle()` waits for every call to main, and the send is one that waits. */
+    const flush = () =>
+      act(async () => {
+        for (let i = 0; i < 100; i += 1) await Promise.resolve();
+      });
+    const reopen = async () => {
+      view.rerender(app(false));
+      await flush();
+      view.rerender(app(true));
+      await flush();
+    };
+    const pick = async (id: string) => {
+      await act(async () => fireEvent.change(picker(), { target: { value: id } }));
+      await flush();
+    };
+    const answer = async () => {
+      await act(async () => answerSend());
+      await settle();
+    };
+    const transcript = () => [...document.querySelectorAll('.wb-msg')].map((el) => el.textContent).join('|');
+
+    /** Sends from the open chat; main holds the answer until `answer()`. */
+    const sendHeld = async (text: string) => {
+      const startChat = chat.startChat.getMockImplementation()!;
+      chat.startChat.mockImplementationOnce(async (payload) => {
+        const result = await startChat(payload);
+        await new Promise<void>((resolve) => (answerSend = resolve));
+        return result;
+      });
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(composer(), text);
+        fireEvent.input(composer());
+      });
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send message' })));
+      await flush();
+      expect(chat.startChat).toHaveBeenCalledTimes(1);
+    };
+
+    beforeEach(async () => {
+      view = render(app(true));
+      await settle();
+      expect(panelChat()).toBe('s-launch');
+    });
+
+    it.each([
+      ['the same id', null],
+      ['another runtime id', { sessionId: 'rt-2' }],
+      ['another stored id', { sessionId: 'rt-2', storedSessionId: 's-launch-2' }],
+    ])('keeps the chat picked since when the send returns %s', async (_name, nextStart) => {
+      chat.nextStart = nextStart;
+      await sendHeld('first words');
+      await reopen();
+      await pick('s-resume');
+      await answer();
+      await chat.stream('Here is the reply.');
+      expect(panelChat()).toBe('s-resume');
+      expect(picker().value).toBe('s-resume');
+      expect(transcript()).not.toMatch(/first words|Here is the reply/);
+      await chat.finish();
+    });
+
+    it('keeps the chat picked since when the running turn moves to another session', async () => {
+      await sendHeld('first words');
+      await answer();
+      await reopen();
+      await pick('s-resume');
+      await bridge.emit('hermes-chat:phase', { requestId: chat.requestId(), sessionId: 'rt-3', phase: 'preparing' });
+      await settle();
+      expect(panelChat()).toBe('s-resume');
+      await chat.finish();
+    });
+
+    it.each([
+      ['the same id', null, 's-launch'],
+      ['another runtime id', { sessionId: 'rt-2' }, 's-launch'],
+      ['another stored id', { sessionId: 'rt-2', storedSessionId: 's-launch-2' }, 's-launch-2'],
+    ])('stays on the chat that sent when no other was picked and the send returns %s', async (_name, nextStart, stored) => {
+      chat.nextStart = nextStart;
+      await sendHeld('first words');
+      await reopen();
+      await answer();
+      await chat.stream('Here is the reply.');
+      expect(panelChat()).toBe(stored);
+      expect(picker().value).toBe(stored);
+      expect(transcript()).toContain('first words');
+      expect(transcript()).toContain('Here is the reply.');
+      await chat.finish();
+    });
+
+    it('takes the new stored id while the panel is closed', async () => {
+      chat.nextStart = { sessionId: 'rt-2', storedSessionId: 's-launch-2' };
+      await sendHeld('first words');
+      view.rerender(app(false));
+      await flush();
+      await answer();
+      expect(panelChat()).toBe('s-launch-2');
+      await chat.finish();
+    });
+  });
+
+  it('keeps the mounted runtime and its streaming turn when a send gives the chat a new id', async () => {
+    await show();
+    const before = composer();
+    chat.nextStart = { sessionId: 'rt-2', storedSessionId: 's-launch-2' };
+    await send('still there?');
+    await chat.stream('Here is ');
+    expect(panelChat()).toBe('s-launch-2');
+    expect(composer()).toBe(before);
+    await chat.stream('the reply.');
+    expect(screen.getByText('Here is the reply.')).toBeTruthy();
+    await chat.finish();
   });
 });

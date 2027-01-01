@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
-import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { AgentProfile, DeletedAgent } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord, HermesMentionRecord } from '../../../shared/types/hermesChannelTypes';
 import { errorText } from '../../../shared/utils/errorText';
 import { useChatListRefresh } from './chatListRefresh';
@@ -66,6 +66,7 @@ export function useChatLists(
   const [projectAgents, setProjectAgents] = useState<ProjectAgentMembership | null>(
     cached?.projectAgents ?? null
   );
+  const [deletedAgents, setDeletedAgents] = useState<DeletedAgent[]>(cached?.deletedAgents ?? []);
   const [channels, setChannels] = useState<ChannelRecord[]>(cached?.channels ?? []);
   const [mentions, setMentions] = useState<HermesMentionRecord[]>(cached?.mentions ?? []);
   const [mentionsLoading, setMentionsLoading] = useState(false);
@@ -73,12 +74,33 @@ export function useChatLists(
   mentionsEmptyRef.current = mentions.length === 0;
   const { activeThreadIdRef, sameChatRef, land } = ids;
 
+  // Counts the changes made here to the chats and rooms. A list main read before one of them
+  // would undo it (a new channel would vanish until the next refresh), so it is read again.
+  const editsRef = useRef(0);
+  const editThreads = useCallback<Dispatch<SetStateAction<HermesChatThreadSummary[]>>>((next) => {
+    editsRef.current += 1;
+    setThreads(next);
+  }, []);
+  const editChannels = useCallback<Dispatch<SetStateAction<ChannelRecord[]>>>((next) => {
+    editsRef.current += 1;
+    setChannels(next);
+  }, []);
+  /** What `read` answers with no change made here while it ran. */
+  const readSettled = useCallback(async <T,>(read: () => Promise<T>): Promise<T> => {
+    for (;;) {
+      const edits = editsRef.current;
+      const result = await read();
+      if (edits === editsRef.current) return result;
+    }
+  }, []);
+
   const applyAgents = useCallback((result: AgentsListResult) => {
     if (!result.success) return;
     setAgents(keepIfEqual(result.agents));
     setStandingDmByAgent(keepIfEqual(result.standingDmByAgent));
     setProjectThreadsByAgent(keepIfEqual(result.projectThreadsByAgent ?? {}));
     setOrchestratorSlug(result.orchestratorSlug ?? null);
+    setDeletedAgents(keepIfEqual(result.deletedAgents ?? []));
     if (result.projectAgents) setProjectAgents(keepIfEqual(result.projectAgents));
   }, []);
 
@@ -126,11 +148,13 @@ export function useChatLists(
     async ({ land: landing = false }: { land?: boolean } = {}) => {
       if (landing) setThreadError(null);
       try {
-        const [threadResult, agentResult, channelResult] = await Promise.all([
-          window.electronAPI.hermesChat.listThreads(),
-          window.electronAPI.agents.list(),
-          window.electronAPI.channels.list(),
-        ]);
+        const [threadResult, agentResult, channelResult] = await readSettled(() =>
+          Promise.all([
+            window.electronAPI.hermesChat.listThreads(),
+            window.electronAPI.agents.list(),
+            window.electronAPI.channels.list(),
+          ])
+        );
         applyAgents(agentResult);
         if (channelResult.success) setChannels(keepIfEqual(channelResult.channels));
         if (threadResult.success) {
@@ -152,7 +176,7 @@ export function useChatLists(
       }
       void refreshMentions();
     },
-    [applyAgents, applyThreads, land, refreshMentions]
+    [applyAgents, applyThreads, land, readSettled, refreshMentions]
   );
 
   useEffect(() => {
@@ -166,13 +190,12 @@ export function useChatLists(
     void refreshAgents();
   }, [refreshAgents]);
   const reloadThreads = useCallback(() => {
-    void window.electronAPI.hermesChat
-      .listThreads()
+    void readSettled(() => window.electronAPI.hermesChat.listThreads())
       .then((result) => {
         if (result.success) applyThreads(result.threads);
       })
       .catch((): undefined => undefined);
-  }, [applyThreads]);
+  }, [applyThreads, readSettled]);
   useChatListRefresh({ reloadLists, reloadAgents, reloadThreads });
 
   // Replies counted on the rail: unseen, and newer than the last time Mentions was opened.
@@ -203,11 +226,12 @@ export function useChatLists(
 
   return {
     threads,
-    setThreads,
+    setThreads: editThreads,
     threadError,
     setThreadError,
     loadingThreads,
     agents,
+    deletedAgents,
     standingDmByAgent,
     setStandingDmByAgent,
     projectThreadsByAgent,
@@ -216,7 +240,7 @@ export function useChatLists(
     projectAgents,
     setProjectAgents,
     channels,
-    setChannels,
+    setChannels: editChannels,
     mentions,
     mentionsLoading,
     mentionsUnseen,

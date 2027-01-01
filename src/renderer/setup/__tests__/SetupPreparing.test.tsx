@@ -39,6 +39,18 @@ describe('preparingRows', () => {
     expect(creating.map((r) => r.id)).toEqual(['docker', 'configure', 'create', 'start', 'connect', 'checks']);
   });
 
+  it('adds the update row only when the engine is updated', () => {
+    const rows = preparingRows(snapshot('upgrade', ['docker', 'configure', 'start', 'upgrade']));
+    expect(rows.map((r) => [r.id, r.look])).toEqual([
+      ['docker', 'done'],
+      ['configure', 'done'],
+      ['start', 'done'],
+      ['upgrade', 'run'],
+      ['connect', 'pending'],
+      ['checks', 'pending'],
+    ]);
+  });
+
   it('marks a skipped Start done when the machine was already running', () => {
     const rows = preparingRows(snapshot('connect', ['docker', 'configure', 'connect']));
     expect(rows.find((r) => r.id === 'start')?.look).toBe('done');

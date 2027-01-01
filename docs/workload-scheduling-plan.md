@@ -1,7 +1,7 @@
 # Workload scheduling build plan
 
 - Date: 2026-10-28, revised 2026-10-30 for the inference router, 2026-11-12 for Phase 1a
-- Status: Proposed
+- Status: Phase 1a and Phase 1 built; some Phase 1 checks wait for a live run; Phases 2 to 6 proposed
 - Decision: [ADR 0035](adr/0035-turn-admission-and-model-gate.md)
 - Change request: [0018](change-requests/0018-workload-scheduling.md)
 - Related: [ADR 0033](adr/0033-inference-chains.md) (chains and the router), [ADR 0034](adr/0034-shared-models.md) (shared models), [run control spec](stop-button-ux-study/spec.md) (Stop, Continue, the per-chat queue), [inference spec](inference-ux-study/spec.md), [ADR 0011](adr/0011-resources-destination.md) and [0012](adr/0012-resources-compose-inventory.md) (Resources), [ADR 0027](adr/0027-host-bridge.md) (host bridge), [task activity spec](kanban-activity-ux-study/spec.md), [coding task progress plan](coding-task-progress-plan.md)
@@ -11,6 +11,8 @@
 Someone who thinks faster than their model can answer can open chats and send prompts as fast as they like, and the app spreads that work over the inference and machine they have. The model works on what the user needs first: the chat they are looking at, or the one they marked urgent. Work the user marked for later waits, or yields, instead of slowing everything down. At any moment, from any chat, the user can see what is running, what is waiting and why, and change the order with one click.
 
 ## What happens today
+
+As of 30 October 2026, before Phase 1a and Phase 1.
 
 Every send goes straight to Hermes. Boundary keeps no limit across chats: each send gets its own request id and calls `prompt.submit` (`startHermesChatStream` in hermesChatSessions.ts). Hermes starts each turn on its own thread. Its `max_concurrent_sessions` cap is off by default, and when set it refuses with `4090` instead of queueing. There is no semaphore around model calls. llm-proxy forwards every request on its own thread.
 
@@ -39,10 +41,10 @@ Pausing does not exist. Hermes has no suspend or resume for a running turn. `ses
 
 ## Decisions
 
-ADR 0035 records these. Confirm them before Phase 1.
+ADR 0035 records these. Where Phase 1 was built differently (decisions 2, 3 and 7), the Phase 1 section below is current.
 
 1. **Two layers.** Turn admission, in main, decides which chats run. The gate, in the router, decides which model request goes next. Each covers the other's gap: admission can't order calls inside running turns, and the gate alone would let hundreds of turns pile up behind it.
-2. **The router is on the chat path whenever an entry has a limit.** That means any local or shared-model entry, including a one-entry local chain. This amends ADR 0033 §5. A one-entry cloud chain stays direct, so it has no gate, and with Boundary closed it keeps working as it does today. A one-entry chain keeps the hard stop of ADR 0016 §4: being routed doesn't make it a fallback chain. Going onto the router is an apply, so it happens at set-up or a model change, not during a send.
+2. **The router is on the chat path whenever an entry has a limit.** That means any local or shared-model entry, including a one-entry local chain. This amends ADR 0033 §5. A one-entry cloud chain has no gate. It goes through the router too since ADR 0033 §5 was amended on 2026-12-30, so it stops while Boundary is closed. A one-entry chain keeps the hard stop of ADR 0016 §4: being routed doesn't make it a fallback chain. Going onto the router is an apply, so it happens at set-up or a model change, not during a send.
 3. **Limits belong to the entry.** One setting per model: **Requests at once**, which defaults to what the server reports (LM Studio's `GET /api/v1/models` gives `loaded_instances[].config.parallel`) and otherwise to 1. A shared model's limit is 1, because the provider's gateway runs one request at a time and anything more waits there with the 30 s header timer running. Cloud entries have no gate limit by default. The turn limit is derived: model limit + 1 on a limited entry, because a turn spends part of its time in tools and uses no model. Cloud-only chats default to 6 turns. Phase 5 lowers the effective limits while the machine is under pressure.
 4. **Gate order.** Now, then Normal, then Later. Within a priority: the chat the user is looking at, then requests inside a running turn ahead of those opening a turn, then oldest first. A request that has waited longer than the age limit goes next regardless, so Later work can't starve past Hermes's stale timeout.
 5. **Attribution.** The header value says who a request belongs to: a conversation's root session id, `kanban:<task>` for a board task. Requests from OpenCode carry a header Boundary sets in its OpenCode config. A request with no attribution, such as LightRAG, counts as Normal. Boundary maps runtime session ids to root ids when it registers a turn with the gate.
@@ -119,16 +121,32 @@ Phase 1 needs the router on every local chat's path, which is the largest change
 
 ### Phase 1: admission and the gate
 
-1. **Gate.** `router/modelGate.ts` is pure logic with fake timers in its tests: per-entry limits, the order in decision 4, the age limit, release on end and on client close. `completions` in chainRouter.ts acquires a slot before `runChainAttempts`' attempt for each entry, so the header timer measures the upstream only, and releases it when the reply ends (the `finishOnce` path) or the attempt fails.
-2. **Router on the path.** Extend the plan from `planInferenceChain` so a one-entry local chain is routed but not a fallback chain: `RouterChain` gets per-entry limits, and `ensureResolvedInferenceReady` keeps the local-unreachable stop for it. `session_affinity_header` is written whenever routed, as now. Migrate existing local installs at their next apply.
-3. **With Boundary closed.** Push the local upstream as the route's `fallbacks` entry behind the router (stack v0.3.7, change request 0014 R1), as ADR 0033's consequences describe for OpenRouter, so board tasks and cron keep their model. Boundary doesn't push fallbacks yet. This needs that step first. The proxy also falls back on the router's own 503, which skips the gate. That's acceptable for a local upstream.
-4. **Scheduler.** `hermes/workloadScheduler.ts` in main keeps turn slots, the held list and each item's priority. `startHermesChatStream` asks it for a turn slot before `runJsonRpcTurn`. If none is free, the stream returns `{ success: true, held: true }` with the session id, and the turn starts later from main. The renderer adapter treats a held start as a run that hasn't begun yet. Releasing a slot happens in the same `finally` that calls `endRunningTurn`.
-5. **Sends that need an apply.** `applyResolved`'s refusal becomes a hold: the send waits, with the reason shown ("Switching to OpenRouter restarts the assistant. Waiting for 1 reply to finish"), and applies when no turn is running. New turns behind it wait too, so it isn't starved.
-6. **A chain per session.** The router keeps `session → RouterChain`, with the app chain for unattributed requests. The scheduler registers a turn's chain before submitting. Two chats on different chains then run side by side when Hermes sees the same model name and context (ADR 0033 §9). This closes the second gap change request 0014 R3 names.
-7. **Held store.** Held text and priority live in `hermesAgentStore` keyed by session id, so a restart keeps them. On start-up, held items are re-admitted in order. Logs record ids, priorities, wait times and counts only, never text.
-8. **Rail and chat.** The rail shows **Held** (a hollow dot) beside the working dot from `hermes-chat:running`. An open held chat shows the user's message and, under it, "Waiting for the model · 2 ahead" with **Run now** and **Cancel**. **Run now** starts the turn over the turn limit, at Now priority. **Cancel** returns the text to the composer. A running turn whose request is waiting at the gate shows "Waiting for the model" in place of the preparing phase, which is more than Hermes can report.
-9. **Same chat.** A send to a chat whose own turn is running goes to the run control spec's per-chat queue, not here.
-10. **Tests.** Unit tests cover the gate and scheduler: admission order, release on success, failure and cancel, restart recovery, **Run now** over the limit, the age limit. Router tests drive real sockets, as `chainRouter.test.ts` does. A mounted-runtime test covers a held chat opening and then going live.
+Built 30 December 2026. ADR 0035 records the decisions made for it and what the gate can't cover.
+
+1. **Gate.** `router/modelGate.ts` admits requests to a local model server, up to its **Replies at once** (the override, else the count the server reports, else 1). Servers are keyed by origin, so two models on one server share the slots. Requests wait in one line, oldest first. A conversation whose request left the line keeps its place for 60 s, for a retry. A slot is freed when the request ends, when its client disconnects, or when no byte has moved for 600 s.
+2. **Waiting longer than Hermes allows.** A streaming request that has waited 20 s gets its 200 and an empty chunk, then another every 20 s. A failure after that arrives inside the stream as an `error` event, with the server's own code where it sent one and the status otherwise.
+3. **Router on the path.** A chain of one local model goes through the router, on a stack Boundary manages that can call back to this computer. It isn't a fallback chain: an unreachable local model still stops the send, and the server's own 429 or 5xx reaches Hermes. Shared-model and cloud entries have no gate. Local stacks and stacks on another computer stay direct, with only the turn hold.
+4. **With Boundary closed.** `llm-proxy` gets no fallback, because it would also use it on the router's own 503 and skip the gate. Quitting Boundary stops the stack. After a crash, board tasks and scheduled jobs have no local model until Boundary opens again.
+5. **One waiting line.** `hermes/workloadScheduler.ts` holds a turn before `prompt.submit` when its local server has as many turns as **Replies at once**, when it needs another model while replies run, or when another chat on the same router key (a branch and its parent) uses a different chain. The turn limit equals the model limit.
+6. **Sends that need another model.** The "Another reply is still running" refusal is replaced by the wait. The send waits for the turns running or sent before it, then applies. Sends made after it wait behind it. Each turn resolves its model again when it starts.
+7. **A chain per chat.** The router keeps a chain per conversation, keyed by the stored id of the chat its lineage started from, and the app's default chain for requests with no known chat. Chats on different chains run side by side when Hermes sees the same model and context length.
+8. **Held store.** A held send is kept in Boundary's store until Hermes accepts it, and starts by itself after a restart, in the order sent. One that was being submitted when Boundary stopped is kept as an unsent message with **Retry** and isn't sent again.
+9. **Rail and chat.** A held chat shows **Held** in the rail, with **Run now** and **Cancel** on its row menu. The waiting line reads "Waiting for the local model · N ahead" or "Waiting to switch to {model} · N replies to finish". **Run now** skips the turn line but not the gate, and isn't offered for a model change. **Cancel** puts the text back in the composer and leaves no message. **Stop** is unchanged. A running turn whose request waits at the gate shows "Waiting for the model".
+10. **Same chat.** A send to a chat whose own turn is running goes to the run control spec's per-chat queue.
+
+**Acceptance**
+
+- [x] 1.1 A model server never gets more requests at once from the router than its **Replies at once**. *(Router tests with real sockets.)*
+- [ ] 1.2 Three Hermes turns sent with a limit of 1 and no turn hold reach the server one at a time, and all finish. *(`test:stack`, not run yet.)*
+- [ ] 1.3 A turn held at the gate for longer than Hermes's stale timeout finishes on its first attempt. *(`test:stack`, not run yet.)*
+- [x] 1.4 A send that needs another model waits for the running reply, then applies and starts.
+- [x] 1.5 A branch and its parent with different chains don't run at once.
+- [x] 1.6 Held sends survive a restart and start in order. A send that was being submitted isn't sent twice.
+- [x] 1.7 **Cancel** returns the text to the composer and leaves no message. **Stop** keeps the message with **Retry**.
+- [ ] 1.8 With a limit of 1, a board task and a chat don't use the model at once, and the chat shows "Waiting for the model". *(In the app.)*
+- [ ] 1.9 Typing and scrolling stay smooth while a long local reply streams through the router. *(In the app. A Node bench with 8 streams at 100 tokens a second measured a 99th percentile loop delay of 2.1 ms through the router and 1.9 ms direct, and CPU of 11.8% against 7.5%.)*
+
+The ticked criteria are covered by unit and mounted-runtime tests. They still need a pass in the app with a real local model.
 
 ### Phase 2: priorities, yielding and pause
 
@@ -136,7 +154,7 @@ Phase 1 needs the router on every local chat's path, which is the largest change
 2. **Busy notice.** When the composer of a new or idle chat would be held, a line above it says what is in the way before the user sends: "The model is busy with 2 chats: *Refactor auth* (Later, 34 min) · *Trip research* (Normal, 2 min)". Each name links to its chat. The actions are **Send after them**, **Pause *Refactor auth* and send**, and **Send anyway**. The numbers come from the gate.
 3. **Later yields.** A Now or Normal request goes ahead of waiting Later requests with no user action. That's the gate's order, and a Later turn only waits for one model call to finish. When the turn limit stops a send and a Later turn is running, the scheduler offers to pause it, or does so if the user turned on **Pause later work automatically**.
 4. **Pause and resume (decision 6).** Pause is in the rail's context menu and in the busy notice. A paused chat shows "Paused by you · resumes when the model is free" with **Resume now**. Resuming a yielded turn releases its requests. A converted turn sends the hidden Continue and records the reply-ending marker the run control spec defines (`stopped`), with "Paused" text.
-5. **Gate wait spike.** Test whether the router can extend a hold past the stale timeout by answering a streaming request with a 200 and empty-delta chunks while it waits. Hermes's `_count_chunk` would have to count them, and the router would give up passing an upstream's status through (it would have to report a failure inside the stream). If it works, a pause rarely needs converting, and the Continue path becomes the exception. If not, decision 6 stands.
+5. **Gate wait spike.** Done in Phase 1 (step 2): the router extends a wait with empty-delta chunks. The spike was to test whether the router can extend a hold past the stale timeout by answering a streaming request with a 200 and empty-delta chunks while it waits. Hermes's `_count_chunk` would have to count them, and the router would give up passing an upstream's status through (it would have to report a failure inside the stream). If it works, a pause rarely needs converting, and the Continue path becomes the exception. If not, decision 6 stands.
 
 ### Phase 3: the Workload panel and outside work
 
@@ -179,9 +197,9 @@ Decision 2 puts local traffic on a Boundary listener it didn't pass through befo
 
 ## Stack contract
 
-New dependencies to add to `docs/stack-contract.md` in the phase that starts using them: the affinity header's `kanban:<task>` value and the proxy's `fallbacks` push (Phase 1), `session.active_list` and `kanban.max_in_progress` (Phase 3), `cron.manage` (Phase 6), and OpenCode's provider headers and session abort (Phase 3). Each is confirmed in the pinned image before use.
+New dependencies to add to `docs/stack-contract.md` in the phase that starts using them: `session.active_list` and `kanban.max_in_progress` (Phase 3), `cron.manage` (Phase 6), and OpenCode's provider headers and session abort (Phase 3). Each is confirmed in the pinned image before use.
 
-Live checks: `test:stack` covers the session header on a real turn. Phase 1 adds one that sends three prompts to three new sessions with a local limit of 1, and asserts that the upstream never sees two requests at once and that all three complete. Phase 2 adds pause and resume of a running turn, yielded and converted. Phase 3 adds an OpenCode hold.
+Live checks: `test:stack` covers the session header on a real turn. For Phase 1, `workloadHold.stack.test.ts` runs three Hermes turns through the router with a local limit of 1. Phase 2 adds pause and resume of a running turn, yielded and converted. Phase 3 adds an OpenCode hold.
 
 ## Dependencies
 
@@ -189,7 +207,6 @@ Live checks: `test:stack` covers the session header on a real turn. Phase 1 adds
 - Confidential pool routing (ADR 0047 phase 4) has landed. A chat whose chain starts on a pool resolves with `slot: 'confidential'`, so the slot type no longer excludes pools; 1a's check is an explicit `slot === 'local'`.
 - Run control Phase 2 (per-chat Queue) is independent. The two share the composer menu, and Phase 2 of this plan adds its rows next to that spec's rows.
 - Circles plan Phase 2 (router and chain UI) is built, and its live proxy case (`inferenceRouter.stack.test.ts`) passes against a running stack. Phase 0 here should use that case.
-- Pinned stack v0.3.7 or later for route `fallbacks`.
 - Change request 0018 R1 for a long OpenCode pause; Boundary has a fallback.
 
 ## Open questions

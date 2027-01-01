@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hermesStaleTimeoutFor, upstreamIsLocal } from '../hermesStreamTimeout';
+import { hermesStaleTimeoutFor, staleTimeoutOverride, upstreamIsLocal } from '../hermesStreamTimeout';
 
 describe('hermesStreamTimeout', () => {
   it.each([
@@ -28,11 +28,13 @@ describe('hermesStreamTimeout', () => {
     expect(upstreamIsLocal(url)).toBe(false);
   });
 
-  it('sizes the timeout for the upstream, and lets the .env override win', () => {
+  it('sizes the timeout for the upstream', () => {
     expect(hermesStaleTimeoutFor('http://host.docker.internal:1234/v1')).toBe(300);
     expect(hermesStaleTimeoutFor('https://openrouter.ai/api/v1')).toBe(180);
-    expect(hermesStaleTimeoutFor('https://openrouter.ai/api/v1', '600')).toBe(600);
-    expect(hermesStaleTimeoutFor('https://openrouter.ai/api/v1', '')).toBe(180);
-    expect(hermesStaleTimeoutFor('https://openrouter.ai/api/v1', 'soon')).toBe(180);
+  });
+
+  it('takes only a positive number as the .env override', () => {
+    expect(staleTimeoutOverride(' 600 ')).toBe(600);
+    for (const value of [undefined, '', 'soon', '0', '-5']) expect(staleTimeoutOverride(value)).toBeNull();
   });
 });

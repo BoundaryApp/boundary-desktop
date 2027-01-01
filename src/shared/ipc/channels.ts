@@ -6,6 +6,19 @@
  * each channel with `invoker` and subscribes to events with `listen` (src/preload.ts), so
  * `window.electronAPI` takes its types from here.
  */
+import type { UpdatableAddonId } from '../types/addonUpdates';
+import type { EngineNotice } from '../types/engineNotice';
+import type {
+  AnswerPlanHoldPayload,
+  ChangePlanStepPayload,
+  OpenStepPlanPayload,
+  PlanRunChangedEvent,
+  RunStepPlanPayload,
+  StepPlanResult,
+  StopPlanRunPayload,
+  SummariseChatPayload,
+  SummariseChatResult,
+} from '../stepPlans';
 import type { ChatCrossingsResult } from '../chatCrossingLedger';
 import type { LoginSaveNote, LoginSaveOptions } from '../types/loginSaves';
 import type { SkillWriteOutcome, SkillWriteResolvePayload, StagedSkillWrite } from '../skillWrites';
@@ -31,6 +44,7 @@ import type { RunProgressView } from '../types/runs';
 import type { DesktopAgentSpot } from '../types/desktopAgent';
 import type { AppCommand } from '../appCommands';
 import type { StackHostCapabilities } from '../stackCapabilities';
+import type { GiveBackView } from '../engineGiveBack';
 import type { PoolSettings, TrustLevel } from '../types/confidential';
 import type { AddProviderResult, ConfidentialSpend, ConfidentialState, PoolRanking } from '../types/confidentialState';
 import type {
@@ -135,6 +149,7 @@ import type {
   CodingRemoveFolderPayload,
   CodingRevokePayload,
 } from '../types/codingFolders';
+import type { CodingProgressEvent } from '../types/codingProgress';
 import type { ProjectCreateProgressEvent, ProjectCreateRunning } from '../types/projectCreate';
 import type { ComposeInventorySnapshot } from '../types/composeInventory';
 import type {
@@ -147,6 +162,7 @@ import type {
   HermesChatBreakdownResult,
   HermesChatToolsPayload,
   HermesChatToolsResult,
+  HermesCancelledSend,
   HermesChatCancelPayload,
   HermesChatChunkEvent,
   HermesChatClarifyRequestEvent,
@@ -184,6 +200,8 @@ import type {
 } from '../types/hermesChat';
 import type {
   HermesAgentCreatePayload,
+  HermesAgentDeletePayload,
+  HermesAgentDeleteResult,
   HermesAgentCreateResult,
   HermesAgentSoulPayload,
   AgentProfile,
@@ -360,9 +378,19 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'addons:restart': (id: AddonId) => IpcResult;
   'addons:start': (id: AddonId) => IpcResult;
   'addons:turn-off': (id: AddonId) => IpcResult;
+  /**
+   * Updates the add-on to the version on offer, which main looks up. `retry` takes the version that
+   * failed here last instead.
+   */
+  'addons:update': (id: UpdatableAddonId, options?: { retry?: string }) => IpcResult;
   'addons:remove': (id: AddonId, opts: { deleteImages: boolean }) => IpcResult;
   'addons:pending': () => string[];
   'addons:apply-pending': () => IpcResult;
+  /** The card that offers engine memory back (ADR 0055 §4), or null. */
+  'engine:give-back-view': () => GiveBackView;
+  'engine:give-back-later': () => void;
+  /** Restarts the engine at its smaller size. `stopWork` allows it while agent work runs. */
+  'engine:give-back': (options: { stopWork: boolean }) => IpcResult;
   'addons:twenty-workspaces': () => TwentyWorkspace[];
   'addons:twenty-connect': (input: TwentyConnectInput) => IpcResult<{ result: TwentyConnectResult }>;
   'addons:twenty-disconnect': (slug: string) => IpcResult;
@@ -569,6 +597,10 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   /** What the agent stack's upgrade hooks left after the last pin move on this computer. */
   'assistant-stack:get-upgrade-result': () => LocalStackUpgradeResult | null;
   'assistant-stack:dismiss-upgrade-result': () => void;
+  /** What this launch found about the container engine on this computer; null when nothing is wrong. */
+  'assistant-stack:get-engine-notice': () => EngineNotice | null;
+  /** Ends an engine update's download; the start goes on with the engine as it was. */
+  'assistant-stack:skip-engine-upgrade': () => void;
   /** While reconnecting to a stack on another computer, tries at once. */
   'assistant-stack:reconnect-now': () => void;
   /** Does a needs-you entry Boundary can do (`twenty-crm-init`); `result` is what's kept after it. */
@@ -691,6 +723,15 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
     payload: HermesSessionInferencePayload
   ) => HermesSessionInferenceResult;
   'hermes-chat:get-crossings': (payload: HermesSessionInferencePayload) => ChatCrossingsResult;
+  'step-plans:is-on': () => boolean;
+  'step-plans:open': (payload: OpenStepPlanPayload) => StepPlanResult;
+  'step-plans:change-step': (payload: ChangePlanStepPayload) => StepPlanResult;
+  /** Writes the summary of the chat a run starts from; a second call for the plan cancels the first. */
+  'step-plans:summarise': (payload: SummariseChatPayload) => SummariseChatResult;
+  'step-plans:cancel-summary': (payload: SummariseChatPayload) => void;
+  'step-plans:run': (payload: RunStepPlanPayload) => StepPlanResult;
+  'step-plans:answer': (payload: AnswerPlanHoldPayload) => StepPlanResult;
+  'step-plans:stop': (payload: StopPlanRunPayload) => StepPlanResult;
   'hermes-chat:set-session-inference': (
     payload: HermesSessionInferenceSetPayload
   ) => HermesSessionInferenceResult;
@@ -704,6 +745,8 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'hermes-chat:cancel': (payload: HermesChatCancelPayload) => IpcResult;
   /** **Run now** on a turn held for its local model server. */
   'hermes-chat:run-now': (payload: { requestId: string }) => IpcResult;
+  /** **Cancel** on a held send. Null when it is too late: it may have reached Hermes. */
+  'hermes-chat:cancel-held': (payload: { requestId: string }) => HermesCancelledSend | null;
   'workload:replies-at-once': () => RepliesAtOnce | null;
   'workload:set-replies-at-once': (payload: { value: number | null }) => RepliesAtOnce | null;
   'hermes-chat:approval-respond': (
@@ -739,6 +782,7 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'hermes-agents:list': () => HermesAgentsListResult;
   'hermes-agents:create': (payload: HermesAgentCreatePayload) => HermesAgentCreateResult;
   'hermes-agents:update': (payload: HermesAgentUpdatePayload) => HermesAgentUpdateResult;
+  'hermes-agents:delete': (payload: HermesAgentDeletePayload) => HermesAgentDeleteResult;
   'hermes-agents:soul': (payload: HermesAgentSoulPayload) => HermesAgentSoulResult;
   'hermes-agents:reveal-soul': (payload: HermesAgentSoulPayload) => IpcResult;
   'hermes-agents:soul-text': (payload: HermesAgentSoulPayload) => HermesAgentSoulTextResult;
@@ -850,6 +894,9 @@ export interface IpcInvokeChannels extends CirclesInvokeChannels {
   'writing-voices:open-style': (id: string) => WritingVoiceActionResult;
   'writing-voices:reveal': (id: string) => WritingVoiceActionResult;
 
+  /** Opens a task's session in the system browser, signed in to OpenCode. */
+  'coding-tasks:open': (openCodeSessionId: string) => IpcResult;
+
   'coding-folders:list': () => CodingFoldersResult;
   'coding-folders:busy': () => CodingAgentBusy;
   'coding-folders:grant': (payload: CodingGrantPayload) => CodingFoldersResult;
@@ -881,6 +928,9 @@ export interface IpcEventChannels extends CirclesEventChannels {
   'desktop-agent:changed': boolean;
   /** The desktop button was hidden or shown again. */
   'desktop-agent:hidden': boolean;
+  /** Step plans were switched on or off in Settings. */
+  'step-plans:on-changed': boolean;
+  'step-plans:run-changed': PlanRunChangedEvent;
   /** Boundary's window was shown or hidden; the page pauses on-screen-only work while hidden (ADR 0058). */
   'app-window:shown': boolean;
   /** The stored crash reports switch changed. */
@@ -898,6 +948,9 @@ export interface IpcEventChannels extends CirclesEventChannels {
   'stack-host:capabilities-changed': StackHostCapabilities;
   /** The add-on changes waiting for an assistant restart, whenever the list changes. */
   'addons:pending-changed': string[];
+  'engine:give-back-changed': GiveBackView;
+  /** The signed channel file lists other add-on versions than before. */
+  'addons:offers-changed': void;
   /** Bitwarden's accounts and requests, each time main reads them. */
   'addons:bitwarden-changed': BitwardenOverview;
   'addons:email-changed': EmailOverview;
@@ -936,6 +989,8 @@ export interface IpcEventChannels extends CirclesEventChannels {
   'hermes-chat:phase': HermesChatPhaseEvent;
   'hermes-chat:speaker': HermesChatSpeakerEvent;
   'hermes-chat:tool': HermesChatToolEvent;
+  /** What a coding task started in this turn is doing, at most twice a second. */
+  'hermes-chat:coding-progress': CodingProgressEvent;
   'hermes-chat:approval': HermesChatApprovalEvent;
   /** An approval left main without an answer from here (Stop, withdrawn, or its socket dropped). */
   'hermes-chat:approval-cleared': { rpcRequestId: string };
@@ -943,6 +998,8 @@ export interface IpcEventChannels extends CirclesEventChannels {
   /** A skill write left main: answered here or elsewhere, or Hermes no longer holds it. */
   'hermes-chat:skill-write-cleared': { pendingId: string };
   'hermes-chat:credential-request': HermesChatCredentialRequestEvent;
+  /** A credential request left main without an answer from here (withdrawn, or its socket dropped). */
+  'hermes-chat:credential-cleared': { rpcRequestId: string };
   /** Every login save with a note to show, each time one changes. */
   'hermes-chat:login-saves-changed': LoginSaveNote[];
   'hermes-chat:clarify-request': HermesChatClarifyRequestEvent;

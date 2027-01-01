@@ -42,6 +42,28 @@ describe('StartupScreen', () => {
     expect(screen.getByRole('heading', { name: STARTUP_TOOLS[4].title })).toBeTruthy();
   });
 
+  it('shows an engine update as its own step and offers to go on without it after a minute', () => {
+    const skip = vi.fn();
+    render(
+      <StartupScreen
+        variant="launch"
+        stage="engineUpgrade"
+        stageStartedAt={Date.now()}
+        services={services}
+        startTiming={startTiming()}
+        onSkipEngineUpgrade={skip}
+      />
+    );
+    expect(screen.getByRole('heading', { name: 'Updating the container engine' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toMatch(/about 900 MB, once/);
+    act(() => vi.advanceTimersByTime(59_000));
+    expect(screen.queryByRole('button', { name: 'Start without updating' })).toBeNull();
+    act(() => vi.advanceTimersByTime(2_000));
+    fireEvent.click(screen.getByRole('button', { name: 'Start without updating' }));
+    expect(skip).toHaveBeenCalledOnce();
+    expect((screen.getByRole('button', { name: 'Restarting the engine…' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('leaves out the Automations tile and story when n8n isn’t starting', () => {
     const withoutN8n = services.filter((s) => s.containerName !== 'boundary-n8n');
     const { container } = render(

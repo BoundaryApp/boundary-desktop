@@ -41,6 +41,20 @@ export class SessionIdMap {
     return this.runtime(sessionId) ?? (this.storedIds.has(sessionId) ? sessionId : null);
   }
 
+  /**
+   * `toId`'s session takes over from `fromId`'s, which Hermes never stored: every id the old one
+   * went by leads to the new one, so a window that still holds an old id finds the chat.
+   */
+  replace(fromId: string, toId: string): void {
+    const from = this.stored(fromId);
+    const to = this.stored(toId);
+    if (from === to) return;
+    for (const [runtimeId, stored] of [...this.storedIds]) if (stored === from) this.link(runtimeId, to);
+    // Not as a runtime id: Hermes has no live session under it.
+    this.storedIds.delete(from);
+    for (const id of new Set([fromId, from])) this.archive?.set(id, to);
+  }
+
   /** Drops every runtime id of a stored session. The archive keeps its entries. */
   forgetStored(storedId: string): void {
     for (const [runtimeId, stored] of [...this.storedIds]) {

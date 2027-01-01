@@ -4,6 +4,9 @@ import { createActualInstaller, type ActualInstaller } from './actualInstaller';
 import { createDefaultActualInstallerDeps } from './actualRuntime';
 import { createBitwardenInstaller, type BitwardenInstaller } from './bitwardenInstaller';
 import { createDefaultBitwardenInstallerDeps } from './bitwardenRuntime';
+import { getAddonRuns } from './addonRuns';
+import { createAddonUpdateRunner } from './addonUpdate';
+import { defaultAddonUpdateDeps } from './addonUpdateRuntime';
 import type { BuiltinAddonId, BuiltinAddonInstaller } from './builtinAddons';
 import { createBuiltinAddonInstallers } from './builtinAddonsRuntime';
 import { createEmailInstaller, type EmailInstaller } from './emailInstaller';
@@ -40,6 +43,9 @@ interface AddonRoute {
   start(): Promise<void>;
   turnOff(): Promise<void>;
 }
+
+/** What a Get that can make room is given of the options. */
+const roomOf = (options?: AddonInstallOptions): { makeRoom?: boolean } => (options?.makeRoom ? { makeRoom: true } : {});
 
 const noRestart = () => Promise.reject(new Error('Nothing is waiting for a restart.'));
 
@@ -91,16 +97,18 @@ export function routeAddonInstaller(
   emailAlias?: EmailAliasInstaller
 ): AddonInstaller {
   const builtinRoute = (id: BuiltinAddonId) =>
-    optionalRoute(builtin[id], id, (b) => scriptRoute(b, () => b.install(), () => b.remove()));
+    optionalRoute(builtin[id], id, (b) => scriptRoute(b, (options) => b.install(roomOf(options)), () => b.remove()));
   const routes: Record<AddonId, AddonRoute> = {
     // Twenty's installer takes no id and already has every run a route needs.
     twenty,
     actual: scriptRoute(
       actual,
-      (options) => actual.install({ access: options?.access, remote: options?.remote }),
+      (options) => actual.install({ access: options?.access, remote: options?.remote, ...roomOf(options) }),
       (opts) => actual.remove({ deleteImages: opts.deleteImages })
     ),
-    bitwarden: optionalRoute(bitwarden, 'Bitwarden', (b) => scriptRoute(b, () => b.install(), () => b.remove())),
+    bitwarden: optionalRoute(bitwarden, 'Bitwarden', (b) =>
+      scriptRoute(b, (options) => b.install(roomOf(options)), () => b.remove())
+    ),
     email: optionalRoute(email, 'email', (e) =>
       scriptRoute(e, (options) => e.install(options?.email?.account ?? ''), () => e.remove())
     ),
@@ -120,18 +128,23 @@ export function routeAddonInstaller(
   const sources = [actual, bitwarden, email, vikunja, ...Object.values(builtin), emailAlias, twenty].filter(
     (source): source is NonNullable<typeof source> => source !== undefined
   );
-  let last: AddonInstallSnapshot | null = null;
+  // The one whose run changed last. A source builds its snapshot anew on each call.
+  let last: (typeof sources)[number] | null = null;
   const listeners = new Set<(s: AddonInstallSnapshot) => void>();
   for (const source of sources) {
     source.onChange((snapshot) => {
-      last = snapshot;
+      last = source;
       for (const cb of listeners) cb(snapshot);
     });
   }
   const current = (): AddonInstallSnapshot | null => {
-    const candidates = sources.map((source) => source.snapshot());
-    if (last && candidates.includes(last)) return last;
-    return candidates.find((s) => s !== null) ?? null;
+    const newest = last?.snapshot();
+    if (newest) return newest;
+    for (const source of sources) {
+      const snapshot = source.snapshot();
+      if (snapshot) return snapshot;
+    }
+    return null;
   };
 
   return {
@@ -154,9 +167,11 @@ export function routeAddonInstaller(
 
 let shared: AddonInstaller | null = null;
 
-/** The app's one installer, on the default deps. */
+/** The app's one installer, on the default deps. Registers the update runner with it. */
 export function getAddonInstaller(): AddonInstaller {
-  shared ??= routeAddonInstaller(
+  if (shared) return shared;
+  getAddonRuns().registerUpdates(createAddonUpdateRunner(defaultAddonUpdateDeps()));
+  shared = routeAddonInstaller(
     createTwentyInstaller(createDefaultTwentyInstallerDeps()),
     createActualInstaller(createDefaultActualInstallerDeps()),
     createBitwardenInstaller(createDefaultBitwardenInstallerDeps()),

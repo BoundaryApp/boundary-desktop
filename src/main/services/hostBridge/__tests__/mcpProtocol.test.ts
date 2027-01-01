@@ -28,7 +28,7 @@ describe('handleMcpMessage', () => {
 
   it('lists offer_setup only while no calendar is connected', async () => {
     const names = async (offerCalendarSetup: boolean) => {
-      const reply = await handleMcpMessage(msg('tools/list'), vi.fn(), () => listedHostTools({ offerCalendarSetup, agentAppAccess: false, providerSignup: false, hostRun: false }));
+      const reply = await handleMcpMessage(msg('tools/list'), vi.fn(), () => listedHostTools({ offerCalendarSetup, agentAppAccess: false, providerSignup: false, hostRun: false, stepPlans: false }));
       return (reply.body as { result: { tools: Array<{ name: string }> } }).result.tools.map((t) => t.name);
     };
     expect(await names(true)).toContain('offer_setup');
@@ -38,15 +38,24 @@ describe('handleMcpMessage', () => {
 
   it('lists host_run only while its flag is on, marked read-only', () => {
     const listed = (hostRun: boolean) =>
-      listedHostTools({ offerCalendarSetup: false, agentAppAccess: false, providerSignup: false, hostRun });
+      listedHostTools({ offerCalendarSetup: false, agentAppAccess: false, providerSignup: false, hostRun, stepPlans: false });
     expect(listed(false).map((t) => t.name)).not.toContain('host_run');
     expect(listed(true).find((t) => t.name === 'host_run')?.annotations).toEqual({ readOnlyHint: true });
+  });
+
+  it('lists propose_plan and finish_step only while step plans are on', () => {
+    const listed = (stepPlans: boolean) =>
+      listedHostTools({ offerCalendarSetup: false, agentAppAccess: false, providerSignup: false, hostRun: false, stepPlans }).map((t) => t.name);
+    for (const name of ['propose_plan', 'finish_step']) {
+      expect(listed(false)).not.toContain(name);
+      expect(listed(true)).toContain(name);
+    }
   });
 
   it('still passes an offer_setup call to main after the listing drops it', async () => {
     const callTool = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'ok' }] }));
     await handleMcpMessage(msg('tools/call', { name: 'offer_setup', arguments: { kind: 'calendar' } }), callTool, () =>
-      listedHostTools({ offerCalendarSetup: false, agentAppAccess: false, providerSignup: false, hostRun: false })
+      listedHostTools({ offerCalendarSetup: false, agentAppAccess: false, providerSignup: false, hostRun: false, stepPlans: false })
     );
     expect(callTool).toHaveBeenCalledWith('offer_setup', { kind: 'calendar' });
   });

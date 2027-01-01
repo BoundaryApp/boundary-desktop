@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CATALOG_FETCH_TIMEOUT_MS, CATALOG_FUTURE_LIMIT_MS, CATALOG_SIZE_LIMIT, CATALOG_STALE_AFTER_MS, CatalogStore } from '../catalogStore';
+import { SIGNED_FILE_SIZE_LIMIT, SIGNED_FILE_TIMEOUT_MS } from '../../../../signedEnvelope';
+import { CATALOG_FUTURE_LIMIT_MS, CATALOG_STALE_AFTER_MS, CatalogStore } from '../catalogStore';
 
 const URL = 'https://catalog.example.com/confidential/catalog.json';
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -170,10 +171,10 @@ describe('CatalogStore', () => {
       const s = store(hanging);
       await s.load(); // the disk read is real I/O; do it before the fake clock moves
       const first = s.refresh();
-      await vi.advanceTimersByTimeAsync(CATALOG_FETCH_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(SIGNED_FILE_TIMEOUT_MS);
       expect((await first).lastRefresh?.status).toBe('unreachable');
       const second = s.refresh();
-      await vi.advanceTimersByTimeAsync(CATALOG_FETCH_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(SIGNED_FILE_TIMEOUT_MS);
       expect((await second).lastRefresh?.status).toBe('unreachable');
     } finally {
       vi.useRealTimers();
@@ -213,10 +214,10 @@ describe('CatalogStore', () => {
     await store(server(good, signed(good))).refresh();
     const body = catalogBytes('2026-11-08T00:00:00Z');
     const text = envelope(body, signed(body));
-    const over = await store(raw(text.padEnd(CATALOG_SIZE_LIMIT + 1))).refresh();
+    const over = await store(raw(text.padEnd(SIGNED_FILE_SIZE_LIMIT + 1))).refresh();
     expect(over.lastRefresh?.status).toBe('invalid');
     expect(over.catalog?.publishedAt).toBe('2026-11-07T00:00:00Z');
-    expect((await store(raw(text.padEnd(CATALOG_SIZE_LIMIT))).refresh()).lastRefresh?.status).toBe('updated');
+    expect((await store(raw(text.padEnd(SIGNED_FILE_SIZE_LIMIT))).refresh()).lastRefresh?.status).toBe('updated');
   });
 
   it('refuses a catalog dated more than a day ahead', async () => {

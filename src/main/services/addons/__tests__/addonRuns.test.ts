@@ -117,6 +117,49 @@ describe('Get', () => {
   });
 });
 
+describe('Make room', () => {
+  it('asks the check to make room, and lets go of the memory it held when the Get ends', async () => {
+    const host = createTestAddonRuns();
+    const runner = fakeRunner('lightrag', { start: 'throw' });
+    host.runs.register('lightrag', runner);
+    await host.runs.install('lightrag', { makeRoom: true });
+    expect(runner.asked).toEqual([{ makeRoom: true }]);
+    expect(runner.ended).toBe(1);
+  });
+
+  it('checks nothing and holds nothing while another add-on run has the lock', async () => {
+    const host = createTestAddonRuns();
+    const runner = fakeRunner('lightrag', { exclusive: new Error('An add-on install is already running.') });
+    host.runs.register('lightrag', runner);
+    await expect(host.runs.install('lightrag', { makeRoom: true })).rejects.toThrow('An add-on install is already running.');
+    expect(runner.asked).toEqual([]);
+    expect(runner.ended).toBe(0);
+  });
+
+  it('keeps the memory through a quit during the restart, and makes room again on the next launch', async () => {
+    const store = memoryStore();
+    const a = createTestAddonRuns(store);
+    const block = gate();
+    const first = fakeRunner('lightrag', { fit: { block, then: { fail: new StepFailed('check', 'the stack stopped', []) } } });
+    a.runs.register('lightrag', first);
+    void a.runs.install('lightrag', { makeRoom: true });
+    await block.reached;
+    a.runs.suspendForQuit();
+    block.open();
+    await flush();
+    expect(first.ended).toBe(0);
+
+    const b = createTestAddonRuns(store);
+    const second = fakeRunner('lightrag');
+    b.runs.register('lightrag', second);
+    b.runs.open();
+    await b.runs.settled();
+    expect(second.asked).toEqual([{ makeRoom: true }]);
+    expect(second.calls).toEqual(['fit', 'start']);
+    expect(second.ended).toBe(1);
+  });
+});
+
 describe('resuming', () => {
   it('resumes at the unfinished step on a new host', async () => {
     const store = memoryStore();
@@ -670,12 +713,12 @@ describe('crash matrix', () => {
     const runner = fakeRunner('bitwarden', { plan: { steps: ['disconnect', 'stop', 'delete-data'], facts: { disconnect: ['a'] } } });
     return {
       ...runner,
-      fit: async (signal) => {
-        await runner.fit(signal);
+      fit: async (input, signal, report) => {
+        await runner.fit(input, signal, report);
         ledger.hit('check', 'bitwarden');
       },
-      start: async (signal, report) => {
-        await runner.start(signal, report);
+      start: async (signal, report, before) => {
+        await runner.start(signal, report, before);
         ledger.hit('start', 'bitwarden');
       },
       planRemoval: async () => {

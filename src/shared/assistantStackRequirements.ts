@@ -26,6 +26,11 @@ export const ASSISTANT_STACK_REQUIREMENTS = {
    * (docker/compose#12000), which the start-up progress cards read. Boundary bundles 2.38.2.
    */
   minComposeVersion: '2.29.1',
+  /**
+   * Oldest Docker Engine that runs the stack's `start_interval` health checks (API 1.44). The
+   * stack names it in its changelog (v0.3.8). Compose refuses an older one, so nothing starts.
+   */
+  minDockerEngineVersion: '25.0.0',
 } as const;
 
 /**

@@ -31,9 +31,10 @@ import {
   pickCodingFolder,
   pickCodingParent,
 } from './codingNewFolder';
+import { openTaskInOpenCode } from './openCodeBrowserOpen';
 import { listCodingAccessRequests, settleCodingAccessRequest } from './pendingCodingAccess';
 
-/** Coding folders (ADR 0028). */
+/** Coding folders (ADR 0028), and a coding task's page in OpenCode. */
 export function registerCodingFolderHandlers(): void {
   handleResult('coding-folders:list', async () => listCodingGrants());
   handle('coding-folders:busy', async () => codingFoldersBusy());
@@ -75,6 +76,7 @@ export function registerCodingFolderHandlers(): void {
     settleCodingAccessRequest(payload.id)
   );
   handle('coding-folders:show-trash', async () => showTrash());
+  handleResult('coding-tasks:open', async (_event, openCodeSessionId: string) => openTaskInOpenCode(openCodeSessionId));
   handle('coding-folders:new-folder-defaults', async () => newCodingFolderDefaults());
   handleResult(
     'coding-folders:check-new-folder',

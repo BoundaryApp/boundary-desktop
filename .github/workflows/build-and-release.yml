@@ -103,7 +103,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.14
+          bun-version: 1.4.5
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -131,6 +131,8 @@ jobs:
           NODE_ENV: production
           # Unset, as in forks, the build has updates off.
           BOUNDARY_UPDATE_FEED_URL: ${{ vars.BOUNDARY_UPDATE_FEED_URL }}
+          # Unset, as in forks, the build reads no signed channel file.
+          BOUNDARY_CHANNEL_BASE_URL: ${{ vars.BOUNDARY_CHANNEL_BASE_URL }}
           # The release notes this build bundles (ADR 0059).
           BOUNDARY_RELEASE_NOTES_DIR: whats-new
           # Public crash reports; unset, as in forks, the build can't send any.

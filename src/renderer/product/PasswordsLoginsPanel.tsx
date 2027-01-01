@@ -12,6 +12,7 @@ import { BUILTIN_ASSISTANT_SLUG } from '../../shared/types/hermesAgentTypes';
 import { hostOf } from '../../shared/utils/endpointUrl';
 import { builtinAgent, builtinAgentName } from '../../shared/hermesAgentIdentity';
 import { useToast } from './settingsPanelHooks';
+import { announceSavedLoginsChanged } from './savedLoginsEvent';
 import { useSheetAction } from '@boundaryapp/ui/use-sheet-action';
 import { useStoredAgents } from './useBuiltinAgentName';
 import type {
@@ -129,12 +130,14 @@ export const PasswordsLoginsPanel: React.FC<{ initialAgentSlug?: string }> = ({
     }
     setConfirmId(null);
     setToast(`Removed the ${login.label} login`);
+    announceSavedLoginsChanged();
     void refresh(agentSlug);
   };
 
   const onSaved = (message: string) => {
     setSheet(null);
     setToast(message);
+    announceSavedLoginsChanged();
     void refresh(agentSlug);
   };
 

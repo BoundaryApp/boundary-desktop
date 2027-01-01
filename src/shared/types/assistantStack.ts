@@ -75,6 +75,16 @@ export interface LastAppliedLlm {
   contextLength?: number;
   /** llm-proxy was pointed at the inference router for a chain (ADR 0033). */
   routed?: boolean;
+  /**
+   * The routed chain listed this model and nothing else, so `contextLength` is the model's own and
+   * not a smaller fallback's. Absent in older stores.
+   */
+  alone?: boolean;
+  /**
+   * Hermes's stale-stream timeout, in seconds, sized for the chain's slowest entry. Absent in
+   * older stores. The next start gives it to the bootstrap, which can't see the chain.
+   */
+  staleTimeoutS?: number;
   appliedAt: string;
 }
 
@@ -144,6 +154,8 @@ export type AssistantStackLifecyclePhase =
 export type AssistantStackLifecycleStage =
   | 'idle'
   | 'provision'
+  /** The bundled container engine's system is being updated (docs/updates-plan.md decision 10). */
+  | 'engineUpgrade'
   | 'hostSetup'
   | 'hermesInit'
   | 'compose'

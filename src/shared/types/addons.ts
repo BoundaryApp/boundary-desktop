@@ -15,7 +15,6 @@ export interface AddonCatalogEntry {
   id: AddonId;
   name: string;
   summary: string;
-  version: string;
   /** Compose profile the add-on's services belong to. */
   profile: string;
   /** Stack `.env` flags that turn the add-on on. */
@@ -71,7 +70,9 @@ export type AddonStepId =
   | 'remove-containers'
   | 'delete-data'
   | 'delete-keys'
-  | 'delete-images';
+  | 'delete-images'
+  | 'update'
+  | 'restore';
 
 export interface AddonStep {
   id: AddonStepId;
@@ -153,10 +154,12 @@ export function removalStepIds(id: AddonId, input: RemovalStepsInput): AddonStep
   }
 }
 
-/** An install or a removal, which share the installer's snapshot and its progress events. */
+/** An install, a removal or an update, which share the installer's snapshot and its progress events. */
 export interface AddonInstallSnapshot {
   id: AddonId;
-  kind: 'install' | 'remove';
+  kind: 'install' | 'remove' | 'update';
+  /** An update's target version, and the one it replaces when the stack's files name it. */
+  update?: { version: string; from: string | null };
   steps: AddonStep[];
   /** `retry: false`: Try again can't redo the run, and the message says where to go instead. */
   error?: { step: AddonStepId; message: string; logTail: string[]; retry?: false };
@@ -170,15 +173,23 @@ export interface AddonInstallSnapshot {
   done: boolean;
 }
 
-const DELETE_STEPS: readonly AddonStepId[] = ['delete-data', 'delete-keys', 'delete-images'];
+/** An update's steps, in order. A `restore` step joins them when the update is undone. */
+export const UPDATE_STEP_IDS = ['check', 'download', 'update'] as const satisfies readonly AddonStepId[];
+
+/** The steps that a run can't be cancelled from. */
+const NO_CANCEL_FROM: Record<AddonInstallSnapshot['kind'], readonly AddonStepId[]> = {
+  install: ['restart'],
+  remove: ['delete-data', 'delete-keys', 'delete-images'],
+  update: ['update', 'restore'],
+};
 
 /**
  * Whether the run can still be cancelled: an install until its restart step, a removal until a
- * delete step starts.
+ * delete step starts, an update until it replaces the containers.
  */
 export function canCancelAddonRun(s: AddonInstallSnapshot | null): boolean {
   if (!s || s.done || s.error || s.cancelling) return false;
-  const later: readonly AddonStepId[] = s.kind === 'install' ? ['restart'] : DELETE_STEPS;
+  const later = NO_CANCEL_FROM[s.kind];
   return s.steps.every((step) => !later.includes(step.id) || step.status === 'pending');
 }
 
@@ -199,7 +210,18 @@ export const ADDON_LOCAL_REMOVE_MESSAGE =
 
 export interface AddonListing {
   entry: AddonCatalogEntry;
+  /**
+   * The version the stack runs for this add-on, or would install when it isn't installed. Null
+   * when the stack's files don't name one.
+   */
+  version: string | null;
   installed: boolean;
+  /** Its image can change without the stack: a published image, on the stack Boundary manages here. */
+  updatable: boolean;
+  /** The published version an installed add-on can move to, if any. */
+  offer: { version: string; summary: string[]; notes: string | null } | null;
+  /** The last update that failed here, while it can be tried again and nothing newer is offered. */
+  updateUndone: { version: string } | null;
   /** False in local stack mode, where the installer refuses to delete files. */
   canRemoveData: boolean;
   /**
@@ -216,7 +238,8 @@ export interface AddonListing {
   stopped: boolean;
   /**
    * Todo lists: its files folder from an earlier install is still on this Mac, so its lists are
-   * too. n8n: it's off and its `n8n_storage` volume is still there. Remove deletes them.
+   * too. n8n: it's off and the stack's `data/n8n`, which Boundary's compose overlay binds in
+   * place of the `n8n_storage` volume, has files in it. Remove deletes them.
    */
   dataLeft?: boolean;
   /**

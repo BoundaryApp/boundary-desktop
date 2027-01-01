@@ -15,6 +15,8 @@ import { persistDebugLog, serializeError, truncateForLog } from '../../persistDe
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { engineSizeMiB } from '../../../shared/engineSizing';
 import { errorText } from '../../../shared/utils/errorText';
+import { ENGINE_KEPT_NOTE } from '../../../shared/startupErrors';
+import type { EngineFollower, UpgradableEngine } from './engineOsUpgrade';
 import type { EngineCreateInput, EngineCreateResult } from './engineCreateRunKind';
 
 const defaultExecFileAsync = promisify(execFile);
@@ -45,6 +47,8 @@ export type PodmanMachineDeps = {
   memoryMiB?: number;
   /** Creates a missing machine as a durable run (`engineCreateRuns.ts`). Without one, it is created directly. */
   creator?: MachineCreator;
+  /** Upgrades the machine's system to the bundled Podman's version (`engineOsUpgrade.ts`). */
+  follower?: EngineFollower;
 };
 
 /** The status line after a cut-off creation's half-made machine was removed. */
@@ -135,6 +139,8 @@ export class PodmanMachineService {
   private readonly machineName: string;
   private readonly deps: PodmanMachineDeps;
   private readonly memoryMiB: number;
+  /** Set when this service made the machine but couldn't start it, so nothing has run in it. */
+  private createdUnstarted = false;
 
   constructor(deps: PodmanMachineDeps) {
     this.deps = deps;
@@ -144,7 +150,7 @@ export class PodmanMachineService {
 
   private async run(
     args: string[],
-    options: { timeout?: number; signal?: AbortSignal } = {}
+    options: { timeout?: number; signal?: AbortSignal; maxBuffer?: number } = {}
   ): Promise<{ stdout: string; stderr: string }> {
     try {
       const { stdout, stderr } = await this.deps.execFile(this.deps.podmanPath, args, {
@@ -152,6 +158,7 @@ export class PodmanMachineService {
         timeout: options.timeout ?? 120_000,
         encoding: 'utf8',
         ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.maxBuffer ? { maxBuffer: options.maxBuffer } : {}),
       });
       persistDebugLog('podman', `podman ${args.join(' ')} ok`, {
         timeout: options.timeout ?? 120_000,
@@ -327,12 +334,22 @@ export class PodmanMachineService {
         const detail = errorText(error);
         if (await this.freeActiveSlot(detail, report)) {
           await this.run(['machine', 'start', this.machineName], { timeout: 300_000 });
-        } else if (/krunkit/i.test(detail)) {
+        } else if (activeMachineFromError(detail)) {
+          throw error;
+        } else if (await this.deps.follower?.recoverFailedStart(this.upgradable(), report)) {
+          persistDebugLog('podman', 'started on the disk from before an unfinished upgrade', {
+            machineName: this.machineName,
+          });
+        } else if (/krunkit/i.test(detail) && this.createdUnstarted) {
           persistDebugLog('podman', 'start failed with krunkit; falling back to applehv', {
             machineName: this.machineName,
             detail: truncateForLog(detail, 1500),
           });
           await this.fallBackToApplehv(report);
+        } else if (/krunkit/i.test(detail)) {
+          // The fallback removes the machine, and this one can hold volumes that are nowhere else.
+          this.collectKrunkitDiagnostics('existing machine did not start');
+          throw new ContainerRuntimeUnavailableError(`${ENGINE_KEPT_NOTE}\n\n${detail}`);
         } else {
           throw error;
         }
@@ -340,8 +357,77 @@ export class PodmanMachineService {
     }
 
     report('Waiting for container API socket…', 'connect');
-    const { apiEndpoint, dockerHost } = await this.waitForSocket();
+    let { apiEndpoint, dockerHost } = await this.waitForSocket().catch(async (error: unknown) => {
+      // A new system can start and still never answer.
+      if (!(await this.deps.follower?.recoverFailedStart(this.upgradable(), report))) throw error;
+      return this.waitForSocket();
+    });
+    if (this.deps.follower) {
+      try {
+        await this.deps.follower.follow(this.upgradable(), report);
+      } finally {
+        report('Waiting for container API socket…', 'connect');
+      }
+      // An upgrade restarts the machine.
+      ({ apiEndpoint, dockerHost } = await this.waitForSocket());
+    }
     return { status: 'running', apiEndpoint, dockerHost };
+  }
+
+  /** This machine as the upgrade sees it. */
+  private upgradable(): UpgradableEngine {
+    /** Lines of a Podman command run against this machine's API. */
+    const query = async (args: string[]): Promise<string[]> => {
+      const { apiEndpoint } = await this.resolveApiEndpoint();
+      const { stdout } = await this.run(['--url', apiEndpoint, ...args], { timeout: 30_000 });
+      return stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+    };
+    return {
+      versions: async () => {
+        const [line = ''] = await query(['version', '--format', '{{.Client.Version}}\t{{.Server.Version}}']);
+        const [client, server] = line.split('\t');
+        if (!client || !server) throw new Error(`Unreadable podman version: ${line}`);
+        return { client, server };
+      },
+      volumes: () => query(['volume', 'ls', '--format', '{{.Name}}']),
+      busy: async () => (await query(['ps', '-q'])).length > 0,
+      diskPath: () => this.diskPath(),
+      upgradeOs: async (signal) => {
+        await this.run(['machine', 'os', 'upgrade', this.machineName], {
+          // The caller's signal carries the limit; its progress output can be long.
+          timeout: 0,
+          signal,
+          maxBuffer: 64 * 1024 * 1024,
+        });
+      },
+      stop: async () => {
+        // Podman waits 90 seconds for a clean shutdown, which finishes the switch to a new system.
+        // The status decides: stopping a machine that is already off can fail.
+        await this.stop(180_000).catch((): void => undefined);
+        if ((await this.status()) !== 'stopped') {
+          throw new ContainerRuntimeUnavailableError('The container engine did not stop.');
+        }
+        this.reapLeftoverHelpers();
+      },
+      start: async () => {
+        await this.run(['machine', 'start', this.machineName], { timeout: 300_000 });
+        await this.waitForSocket();
+      },
+    };
+  }
+
+  /** The machine's disk image, from Podman's own record of the machine. */
+  private async diskPath(): Promise<string> {
+    const { stdout } = await this.run(['machine', 'inspect', '--format', '{{json .}}', this.machineName], {
+      timeout: 15_000,
+    });
+    const parsed = JSON.parse(stdout.trim());
+    const configDir = (Array.isArray(parsed) ? parsed[0] : parsed)?.ConfigDir?.Path;
+    if (typeof configDir !== 'string') throw new Error('podman machine inspect names no ConfigDir');
+    const config = JSON.parse(await fs.promises.readFile(path.join(configDir, `${this.machineName}.json`), 'utf8'));
+    const disk = config?.ImagePath?.Path;
+    if (typeof disk !== 'string' || !path.isAbsolute(disk)) throw new Error('The machine record names no disk');
+    return disk;
   }
 
   /**
@@ -369,7 +455,10 @@ export class PodmanMachineService {
         });
         return { started: false };
       }
-      if (await this.freeActiveSlot(detail, report)) return { started: false };
+      if (await this.freeActiveSlot(detail, report)) {
+        this.createdUnstarted = true;
+        return { started: false };
+      }
       if (/krunkit/i.test(detail)) {
         persistDebugLog('podman', 'init --now failed with krunkit; falling back to applehv', {
           machineName: this.machineName,
@@ -748,7 +837,8 @@ export function createPodmanMachineService(
   env: NodeJS.ProcessEnv,
   execFileFn: typeof defaultExecFileAsync = defaultExecFileAsync,
   memoryMiB?: number,
-  creator?: MachineCreator
+  creator?: MachineCreator,
+  follower?: EngineFollower
 ): PodmanMachineService {
   return new PodmanMachineService({
     execFile: execFileFn,
@@ -757,5 +847,6 @@ export function createPodmanMachineService(
     machineImagePath: paths.machineImagePath,
     memoryMiB,
     creator,
+    follower,
   });
 }

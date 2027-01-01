@@ -21,10 +21,12 @@ export interface ChatState {
   /** A newer copy of the open chat's history, applied to the mounted runtime in place. */
   refreshed: HermesChatMessage[] | null;
   /**
-   * The id the mounted runtime was made for. An adopted id keeps it, so the runtime keeps
-   * the turn it is streaming instead of remounting and dropping it.
+   * The id the mounted runtime was made for; null for an empty composer's. An adopted id keeps
+   * it, so the runtime keeps the turn it is streaming instead of remounting and dropping it.
    */
-  mountKey: string;
+  mountId: string | null;
+  /** Counts the empty composers opened, so each gets a runtime of its own. */
+  composer: number;
   /** Bumped for each history load, so a newer load replaces one in flight. */
   load: number;
 }
@@ -35,9 +37,20 @@ export function initialChatState(chatId: string | null): ChatState {
     status: chatId ? 'loading' : 'ready',
     history: undefined,
     refreshed: null,
-    mountKey: chatId ?? 'none',
+    mountId: chatId,
+    composer: 0,
     load: 0,
   };
+}
+
+/** The mounted runtime's React key: another empty composer never reuses the last one's. */
+export function chatMountKey({ mountId, composer }: ChatState): string {
+  return mountId ?? `composer-${composer}`;
+}
+
+/** The state with another empty composer open, in a runtime of its own. */
+export function newComposerState(prev: ChatState): ChatState {
+  return { ...initialChatState(null), composer: prev.composer + 1, load: prev.load };
 }
 
 /**
@@ -59,13 +72,14 @@ export function nextChatState(
   ) {
     return { ...prev, chatId: nextId, status: 'ready' };
   }
-  if (!nextId) return { ...initialChatState(null), load: prev.load };
+  if (!nextId) return newComposerState(prev);
   return {
     chatId: nextId,
     status: 'loading',
     history: undefined,
     refreshed: null,
-    mountKey: prev.mountKey,
+    mountId: prev.mountId,
+    composer: prev.composer,
     load: prev.load + 1,
   };
 }
@@ -92,7 +106,7 @@ export function chatLoadedState(
 ): ChatState {
   if (prev.chatId !== chatId || prev.load !== load || prev.status === 'ready') return prev;
   if (prev.status === 'loading') {
-    return { ...prev, status: 'ready', history: messages ?? [], mountKey: chatId };
+    return { ...prev, status: 'ready', history: messages ?? [], mountId: chatId };
   }
-  return { ...prev, status: 'ready', refreshed: messages ?? prev.refreshed, mountKey: chatId };
+  return { ...prev, status: 'ready', refreshed: messages ?? prev.refreshed, mountId: chatId };
 }

@@ -79,6 +79,7 @@ function setup({ feedVersion = '0.0.1-rc.17', status = 200 } = {}) {
       },
     },
     runningWork: async () => [],
+    callLive: () => false,
     installAndRestart,
     onChange: vi.fn(),
     log,

@@ -1,8 +1,7 @@
 import type { CodingAgentBusy } from '../../../../shared/types/codingFolders';
-import { getStackEndpoints, getStackFiles } from '../../stackHost/activeStack';
-import { readStackEnv } from '../stackEnv';
 import { runningTurnToolNames } from '../hermes/hermesRunningTurns';
 import { isRecord } from '../../../../shared/utils/isRecord';
+import { openCodeClient, type OpenCodeClient, type OpenCodeClientOptions } from './openCodeClient';
 
 /**
  * Whether the coding agent is mid-task (ADR 0028 §7). Recreating `opencode-mcp` loses its
@@ -26,8 +25,6 @@ export function isCodingAgentTool(name: string): boolean {
 
 /** What the busy prompt names for a chat turn on a coding tool. */
 const CHAT_CODING_TASK = 'A chat’s coding task';
-
-type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
 /** OpenCode 1.x: session ids whose status isn't idle. The body maps id → `{ type: 'idle' | 'busy' | … }`. */
 export function busySessionIds(body: unknown): string[] {
@@ -54,12 +51,7 @@ export function sessionTitles(body: unknown, ids: readonly string[]): string[] {
     .map((row) => (typeof row.title === 'string' && row.title.trim() ? row.title.trim() : row.id));
 }
 
-export interface CodingAgentBusyOptions {
-  fetchFn?: FetchFn;
-  port?: number;
-  username?: string;
-  password?: string;
-  timeoutMs?: number;
+export interface CodingAgentBusyOptions extends OpenCodeClientOptions {
   /** The last tool of each running chat turn. */
   runningToolNames?: () => readonly string[];
 }
@@ -87,35 +79,12 @@ export function activeSessionInfo(body: unknown): { title: string | null; parent
   };
 }
 
-/** The JSON body of a 2xx answer, or null for any other status or a body that isn't JSON. */
-async function getJson(fetchFn: FetchFn, url: string, auth: string, timeoutMs: number) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchFn(url, {
-      headers: { Authorization: `Basic ${auth}` },
-      signal: controller.signal,
-    });
-    if (!response.ok) return null;
-    try {
-      return (await response.json()) as unknown;
-    } catch {
-      return null;
-    }
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /**
  * Titles for OpenCode 2.x's running sessions. A subagent's child session is listed while it
  * runs; it's left out when its parent is listed too, so the prompt names the task once.
  */
 async function activeSessionTitles(
-  fetchFn: FetchFn,
-  base: string,
-  auth: string,
-  timeoutMs: number,
+  client: OpenCodeClient,
   ids: readonly string[]
 ): Promise<string[]> {
   const listed = new Set(ids);
@@ -123,9 +92,7 @@ async function activeSessionTitles(
     ids.map(async (id) => {
       let info: ReturnType<typeof activeSessionInfo> = null;
       try {
-        info = activeSessionInfo(
-          await getJson(fetchFn, `${base}/api/session/${encodeURIComponent(id)}`, auth, timeoutMs)
-        );
+        info = activeSessionInfo(await client.getJson(`/api/session/${encodeURIComponent(id)}`));
       } catch {
         /* titles are a nicety */
       }
@@ -140,32 +107,24 @@ async function activeSessionTitles(
 export async function codingAgentBusy(
   options: CodingAgentBusyOptions = {}
 ): Promise<CodingAgentBusy> {
-  const env = options.password === undefined ? await readStackEnv(getStackFiles(), 'stack', '.env') : {};
-  // 2.x always signs in as `opencode`; stack v0.3.23's hook removes OPENCODE_SERVER_USERNAME.
-  const username = options.username ?? env.OPENCODE_SERVER_USERNAME ?? 'opencode';
-  const password = options.password ?? env.OPENCODE_SERVER_PASSWORD ?? '';
-  const endpoints = getStackEndpoints();
-  const fetchFn = options.fetchFn ?? fetch;
-  const timeoutMs = options.timeoutMs ?? 5_000;
-  const auth = Buffer.from(`${username}:${password}`).toString('base64');
-  const base = options.port === undefined ? endpoints.url('opencode') : endpoints.portUrl(options.port);
+  const client = await openCodeClient(options);
   const chat = (options.runningToolNames ?? runningTurnToolNames)().some(isCodingAgentTool)
     ? [CHAT_CODING_TASK]
     : [];
   try {
-    const active = activeSessionIds(await getJson(fetchFn, `${base}/api/session/active`, auth, timeoutMs));
+    const active = activeSessionIds(await client.getJson('/api/session/active'));
     if (active) {
       if (active.length === 0) return { busy: chat.length > 0, sessions: chat };
       return {
         busy: true,
-        sessions: [...(await activeSessionTitles(fetchFn, base, auth, timeoutMs, active)), ...chat],
+        sessions: [...(await activeSessionTitles(client, active)), ...chat],
       };
     }
-    const ids = busySessionIds(await getJson(fetchFn, `${base}/session/status`, auth, timeoutMs));
+    const ids = busySessionIds(await client.getJson('/session/status'));
     if (ids.length === 0) return { busy: chat.length > 0, sessions: chat };
     let titles: string[] = [];
     try {
-      titles = sessionTitles(await getJson(fetchFn, `${base}/session`, auth, timeoutMs), ids);
+      titles = sessionTitles(await client.getJson('/session'), ids);
     } catch {
       /* titles are a nicety */
     }

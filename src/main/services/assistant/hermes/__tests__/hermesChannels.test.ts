@@ -99,6 +99,31 @@ describe('mergeChannelTranscript', () => {
       { role: 'assistant', content: 'Noted.' },
     ]);
   });
+
+  it('keeps a plan whose turn had no reply on the post that woke the agent', async () => {
+    const { mergeChannelTranscript } = await import('../hermesChannels');
+    const post = (id: string, minute: string, assistantCount: number) => ({
+      id,
+      content: id,
+      createdAt: `2026-01-01T00:${minute}:00.000Z`,
+      delivery: 'woke' as const,
+      assistantCount,
+    });
+    const plansProposed = [{ callId: 'c1', proposal: { title: 'T', steps: [{ title: 'S', detail: '' }] } }];
+    const at = (minute: number) => 1767225600 + minute * 60 + 1;
+    const merged = mergeChannelTranscript(
+      [post('first', '00', 1), post('plan it', '01', 0), post('thanks', '02', 1)],
+      [
+        { role: 'user', content: 'wake 1', timestamp: at(0) },
+        { role: 'assistant', content: 'Hello.' },
+        { role: 'user', content: 'wake 2', timestamp: at(1), plansProposed },
+        { role: 'user', content: 'wake 3', timestamp: at(2) },
+        { role: 'assistant', content: 'Sure.' },
+      ]
+    );
+    expect(merged.filter((m) => m.plansProposed).map((m) => m.content)).toEqual(['plan it']);
+    expect(merged[2].plansProposed).toEqual(plansProposed);
+  });
 });
 
 describe('makeChannelFromHermesChat (ADR 0023)', () => {

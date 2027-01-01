@@ -17,8 +17,12 @@ export type ParkedAnswer =
 export class ParkedRequests<E extends { rpcRequestId: string; sessionId: string }> {
   private readonly entries = new Map<string, { event: E; respond: ParkedResponder }>();
 
+  /** `changed` is called when an entry is added or leaves. */
+  constructor(private readonly changed: () => void = () => undefined) {}
+
   park(event: E, respond: ParkedResponder): void {
     this.entries.set(event.rpcRequestId, { event, respond });
+    this.changed();
   }
 
   get(rpcRequestId: string): E | undefined {
@@ -39,12 +43,14 @@ export class ParkedRequests<E extends { rpcRequestId: string; sessionId: string 
     } catch (err) {
       return { success: false, error: errorText(err) };
     }
-    this.entries.delete(rpcRequestId);
+    this.drop(rpcRequestId);
     return { success: true };
   }
 
   drop(rpcRequestId: string): boolean {
-    return this.entries.delete(rpcRequestId);
+    const dropped = this.entries.delete(rpcRequestId);
+    if (dropped) this.changed();
+    return dropped;
   }
 
   /** Waiting requests, oldest first; with `sessionIds`, only those sessions'. */
@@ -57,6 +63,7 @@ export class ParkedRequests<E extends { rpcRequestId: string; sessionId: string 
   clear(): E[] {
     const events = this.list();
     this.entries.clear();
+    if (events.length > 0) this.changed();
     return events;
   }
 }

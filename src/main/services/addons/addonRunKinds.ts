@@ -1,16 +1,17 @@
 /**
- * Twenty's and Actual's Get and Remove as durable runs (ADR 0085 §9): four run kinds beside the
- * script add-ons' `addon.install` and `addon.remove`, sharing the host in addonRuns.ts. Each
- * installer registers a runner whose methods are the journal steps' bodies; the definitions here
+ * Twenty's and Actual's Get and Remove as durable runs (ADR 0085 §9), and every add-on's update
+ * (`addon.update`): run kinds beside the script add-ons' `addon.install` and `addon.remove`,
+ * sharing the host in addonRuns.ts. Each installer registers a runner whose methods are the journal steps' bodies; the definitions here
  * decide the journal steps, their resume rules and the progress view each one holds.
  *
  * Kinds, step keys and inputs are journal format: changing them needs a new definition `version`.
  */
 import type { ReconcileAnswer, RunContext, RunDefinition, StepScope } from 'durable-runs';
-import { type ActualAccess, type AddonStepId, type TwentyAccess, installStepIds, removalStepIds } from '../../../shared/types/addons';
+import { type ActualAccess, type AddonStepId, type TwentyAccess, installStepIds, removalStepIds, UPDATE_STEP_IDS } from '../../../shared/types/addons';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import type { PlannedStep, RunProgressType, StepNote } from '../runs/runProgress';
 import type { ImagesToRemove } from './addonRemoval';
+import { UpdateFailed, type AddonUpdateInput, type AddonUpdateRunner } from './addonUpdate';
 import {
   DONE,
   FAILED,
@@ -20,9 +21,11 @@ import {
   isRecord,
   kindDefinition,
   noHooks,
+  outcomeOf,
   plannedSteps,
   runFailureIn,
   runRemoval,
+  untilGetEnds,
   type AddonReport,
   type AddonRunFailure,
   type AddonRunInput,
@@ -36,6 +39,7 @@ const TWENTY_INSTALL = 'addon.twenty.install';
 const TWENTY_REMOVE = 'addon.twenty.remove';
 const ACTUAL_INSTALL = 'addon.actual.install';
 const ACTUAL_REMOVE = 'addon.actual.remove';
+const UPDATE = 'addon.update';
 
 /** Notes a step leaves on its view steps: a detail, the download's bytes, kept images. Journaled in its result. */
 export type StepNotes = Partial<Record<AddonStepId, StepNote>>;
@@ -72,7 +76,7 @@ export interface TwentyRunner {
 
 /** A remote budget's connect, without its sign-in: `secretRef` names the secrets the runner holds in memory. */
 export type ActualRemoteInput = { server: string; slug: string; syncId: string; access: ActualAccess; replace: boolean; secretRef: string };
-export type ActualGetInput = { access: ActualAccess; remote?: ActualRemoteInput };
+export type ActualGetInput = { access: ActualAccess; remote?: ActualRemoteInput; makeRoom?: boolean };
 /** `disconnect`: what the click saw, for the view until the plan is read. */
 export type ActualRemoveInput = { deleteImages: boolean; disconnect?: boolean };
 export type ActualRemovalPlan = { steps: AddonStepId[]; remote: boolean; images: ImagesToRemove };
@@ -82,11 +86,14 @@ export type ConnectCheck = { happened: true; detail: string } | { happened: fals
 /** What Actual's installer gives the host. Bodies throw StepFailed to fail, Cancelled to stop. */
 export interface ActualRunner {
   exclusive<T>(work: () => Promise<T>): Promise<T>;
+  /** The fit check, with Make room when asked. */
   check(input: ActualGetInput, signal: AbortSignal, report: AddonReport): Promise<void>;
   enable(input: ActualGetInput, signal: AbortSignal, report: AddonReport): Promise<StepNotes | void>;
   connect(input: ActualGetInput, signal: AbortSignal, report: AddonReport): Promise<StepNotes | void>;
   /** The connect reconcile, from the add-on's store. A throw counts as `unknown`. */
   connected(input: ActualGetInput): Promise<ConnectCheck>;
+  /** The server is on, or the Get ended before that, any way but a quit. */
+  getEnded(): void;
   planRemoval(input: ActualRemoveInput): Promise<ActualRemovalPlan>;
   removalStep(id: AddonStepId, input: ActualRemoveInput, plan: ActualRemovalPlan, signal: AbortSignal, report: AddonReport): Promise<StepNotes | void>;
   refresh(): void;
@@ -120,22 +127,34 @@ function notedRemoval<I, P extends { steps: AddonStepId[] }>(
   );
 }
 
+/** The steps Twenty's and Actual's Gets share: the fit check, then `enable`, with any room made held until they end. */
+function checkAndEnable<I>(
+  ctx: RunContext,
+  runner: {
+    check(input: I, signal: AbortSignal, report: AddonReport): Promise<void>;
+    enable(input: I, signal: AbortSignal, report: AddonReport): Promise<StepNotes | void>;
+    getEnded(): void;
+  },
+  input: I,
+  hooks: DefinitionHooks,
+  report: (scope: StepScope) => AddonReport
+): Promise<AddonRunOutput> {
+  return untilGetEnds(hooks, runner, async () => {
+    const check = await ctx.step('check', REPEAT, (s) => noted(hooks, s.signal, () => runner.check(input, s.signal, report(s))));
+    if ('failed' in check) return FAILED;
+    const enable = await ctx.step('enable', REPEAT, (s) => noted(hooks, s.signal, () => runner.enable(input, s.signal, report(s))));
+    return 'failed' in enable ? FAILED : DONE;
+  });
+}
+
 /** Twenty's Get: wait for the stack, the fit check, then `enable`. The restart is the person's click, outside the run. */
 export function twentyInstallDefinition(
   lookup: RunnerLookup<TwentyRunner>,
   hooks: DefinitionHooks = noHooks
 ): RunDefinition<AddonRunInput<TwentyGetInput>, AddonRunOutput> {
   return kindDefinition<TwentyRunner, TwentyGetInput>(TWENTY_INSTALL, lookup, hooks, async (ctx, runner, input, report) => {
-    // Outside the try: a park isn't the Get's end.
     await ctx.need('stack');
-    try {
-      const check = await ctx.step('check', REPEAT, (s) => noted(hooks, s.signal, () => runner.check(input, s.signal, report(s))));
-      if ('failed' in check) return FAILED;
-      const enable = await ctx.step('enable', REPEAT, (s) => noted(hooks, s.signal, () => runner.enable(input, s.signal, report(s))));
-      return 'failed' in enable ? FAILED : DONE;
-    } finally {
-      if (!hooks.suspended()) runner.getEnded();
-    }
+    return checkAndEnable(ctx, runner, input, hooks, report);
   });
 }
 
@@ -169,10 +188,8 @@ export function actualInstallDefinition(
 ): RunDefinition<AddonRunInput<ActualGetInput>, AddonRunOutput> {
   return kindDefinition<ActualRunner, ActualGetInput>(ACTUAL_INSTALL, lookup, hooks, async (ctx, runner, input, report) => {
     await ctx.need('stack');
-    const check = await ctx.step('check', REPEAT, (s) => noted(hooks, s.signal, () => runner.check(input, s.signal, report(s))));
-    if ('failed' in check) return FAILED;
-    const enable = await ctx.step('enable', REPEAT, (s) => noted(hooks, s.signal, () => runner.enable(input, s.signal, report(s))));
-    if ('failed' in enable) return FAILED;
+    const enabled = await checkAndEnable(ctx, runner, input, hooks, report);
+    if (enabled !== DONE) return enabled;
     const connect = await ctx.step('connect', { onResume: { reconcile: () => reconcileConnect(runner, input) } }, (s) =>
       noted(hooks, s.signal, () => runner.connect(input, s.signal, report(s)))
     );
@@ -246,4 +263,71 @@ export const actualRemoveProgress: RunProgressType = {
     return plannedSteps(results, removalStepIds('actual', { deleteImages, disconnect: disconnect ?? false }));
   },
   ...shared,
+};
+
+/** An `update` step's journaled result. `restore`: the add-on has to go back to its earlier version. */
+type UpdateStepResult = { ok: true } | { failed: AddonRunFailure; restore?: { unhealthy: boolean } };
+
+/** Why an update run failed: the update's own failure, then the restore's. */
+function bothFailures(update: AddonRunFailure, restore: AddonRunFailure): AddonRunFailure {
+  return { step: 'restore', message: `${update.message} ${restore.message}`, logTail: [...update.logTail, ...restore.logTail] };
+}
+
+/**
+ * An add-on's update: check, download, update, and restore when the update failed after it began
+ * to change the add-on. A run resumed at `update` or later starts that step again.
+ */
+export function addonUpdateDefinition(
+  lookup: RunnerLookup<AddonUpdateRunner>,
+  hooks: DefinitionHooks = noHooks
+): RunDefinition<AddonUpdateInput, AddonRunOutput> {
+  return kindDefinition<AddonUpdateRunner, AddonUpdateInput>(UPDATE, lookup, hooks, async (ctx, runner, input, report) => {
+    await ctx.need('stack');
+    const check = await ctx.step('check', REPEAT, (s) => guarded(hooks, s.signal, () => runner.check(input, s.signal)));
+    if ('failed' in check) return FAILED;
+    const { previous } = check;
+    const download = await ctx.step('download', REPEAT, (s) => outcomeOf(hooks, s.signal, () => runner.download(input, s.signal, report(s))));
+    if ('failed' in download) return FAILED;
+    const update = await ctx.step('update', REPEAT, (s) =>
+      guarded(hooks, s.signal, async (): Promise<UpdateStepResult> => {
+        try {
+          await runner.apply(input, previous, s.signal, report(s));
+          return { ok: true };
+        } catch (error) {
+          if (!(error instanceof UpdateFailed)) throw error;
+          const { step, message, logTail, unhealthy } = error;
+          return { failed: { step, message, logTail }, restore: { unhealthy } };
+        }
+      })
+    );
+    if (!('failed' in update)) return DONE;
+    if (!('restore' in update) || !update.restore) return FAILED;
+    const { failed, restore } = update;
+    await ctx.step('restore', REPEAT, async (s) => {
+      const outcome = await outcomeOf(hooks, s.signal, () => runner.restore(input, previous, restore.unhealthy, report(s)));
+      return 'failed' in outcome ? { failed: bothFailures(failed, outcome.failed) } : outcome;
+    });
+    return FAILED;
+  });
+}
+
+const restores = (result: unknown): boolean => isRecord(result) && isRecord(result.restore);
+
+/** An update's view steps, each its own journal step; `restore` only once the update needs it. */
+export const addonUpdateProgress: RunProgressType = {
+  kind: UPDATE,
+  plan: (_input, results) => {
+    const steps: AddonStepId[] = [...UPDATE_STEP_IDS];
+    if (restores(results.get('update'))) steps.push('restore');
+    return steps.map((id) => ({ id, journal: id }));
+  },
+  facts: (input) => {
+    const { version, from } = input as AddonUpdateInput;
+    return { version, from };
+  },
+  stepFailure: (_key, result) => {
+    const failure = failureIn(result);
+    return failure && restores(result) ? { ...failure, continues: true } : failure;
+  },
+  runFailure: runFailureIn,
 };

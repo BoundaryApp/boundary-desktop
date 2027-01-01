@@ -7,6 +7,7 @@ import {
   runStackUpgradeHooks,
   StackUpgradeError,
   stackVersionForRef,
+  withoutKeptPinNotices,
   type PendingUpgradeDeps,
 } from '../stackUpgradeHooks';
 import { SOVEREIGN_AGENT_STACK_REF, SOVEREIGN_AGENT_STACK_VERSION } from '../../../../shared/assistantStackConstants';
@@ -103,6 +104,26 @@ describe('runStackUpgradeHooks', () => {
   });
 });
 
+// As `pin` in upgrades/lib.sh writes it at stack v0.3.25; stackUpgradeHooks.stack.test.ts runs the real one.
+const keptPin = (key: string, value: string, shipped: string) => ({
+  message: `${key}=${value} in .env is kept; this release ships ${shipped}.`,
+  version: 'v0.3.22',
+});
+const N8N_KEPT = keptPin('N8N_IMAGE', `n8nio/n8n:2.50.16@sha256:${'a'.repeat(64)}`, 'n8nio/n8n:2.50.8');
+const OLLAMA_KEPT = keptPin('OLLAMA_IMAGE', 'ollama/ollama:0.41.0', 'ollama/ollama:0.40.12');
+
+describe('withoutKeptPinNotices', () => {
+  const other = { message: 'N8N_IMAGE changed its volume layout.', version: 'v0.3.22' };
+
+  it('drops the notice about a key Boundary kept, and no other', () => {
+    expect(withoutKeptPinNotices([N8N_KEPT, OLLAMA_KEPT, other], new Set(['N8N_IMAGE']))).toEqual([OLLAMA_KEPT, other]);
+  });
+
+  it('drops nothing when Boundary kept nothing', () => {
+    expect(withoutKeptPinNotices([N8N_KEPT, other], new Set())).toEqual([N8N_KEPT, other]);
+  });
+});
+
 describe('runPendingLocalUpgrade', () => {
   const pendingMove = {
     from: { ref: '3e11babf21f65ccff18d4f3dbaf72a4697a2da8f', version: 'v0.3.17' },
@@ -123,6 +144,7 @@ describe('runPendingLocalUpgrade', () => {
       finish,
       saveResult,
       log,
+      keptPins: new Set(),
       now: () => new Date('2026-11-21T12:00:00Z'),
       ...overrides,
     };
@@ -154,6 +176,13 @@ describe('runPendingLocalUpgrade', () => {
       'stack upgrade hooks finished',
       expect.objectContaining({ hooks: ['v0.3.18'], needsUser: ['twenty-crm-init'] })
     );
+  });
+
+  it('leaves out the notice about an image key Boundary kept', async () => {
+    const done = JSON.stringify({ phase: 'done', from: 'v0.3.17', to: 'v0.3.18', hooks: ['v0.3.18'], needs_user: [], notices: [N8N_KEPT, OLLAMA_KEPT] });
+    const d = deps({ runScript: fakeRunScript([done]).run, keptPins: new Set(['N8N_IMAGE']) });
+    expect((await runPendingLocalUpgrade(d.all))?.notices).toEqual([OLLAMA_KEPT]);
+    expect(d.saveResult).toHaveBeenCalledWith(expect.objectContaining({ notices: [OLLAMA_KEPT] }));
   });
 
   it('asks for no bootstrap when no hook ran', async () => {

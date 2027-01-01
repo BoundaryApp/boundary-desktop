@@ -12,7 +12,7 @@
 | Phase | Status | Depends on |
 | --- | --- | --- |
 | 1 A chat open outside Chat | Built; not yet tried in the app | — |
-| 2 The button | Built; not yet tried in the app | — |
+| 2 The button | Built; partly checked in the app | — |
 | 3 The window | Built; not yet tried in the app | 1, 2, 8 |
 | 4 Narrow windows | Built; not yet tried in the app | 3 |
 | 5 UI in another document | Built; not yet tried in the app | — |

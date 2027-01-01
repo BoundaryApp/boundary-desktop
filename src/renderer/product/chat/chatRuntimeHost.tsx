@@ -16,9 +16,12 @@ import {
   type ChatModelAdapter,
 } from '@assistant-ui/react';
 import type { HermesChatMessage } from '../../../shared/types/hermesChat';
+import type { HostedChatModelAdapter } from './hermesChatModelAdapter';
 import { ServerPath } from './serverPath';
 import { toServerEntries, toThreadMessage } from './chatHistoryMessages';
 import { readChatDraft, writeChatDraft } from './chatDrafts';
+import { HeldNotice } from './heldActions';
+import { rekeyRunQueue, unnamedQueueKey } from './runQueue';
 
 /**
  * One open chat's runtime and what Hermes holds for it. Every view of the chat renders this
@@ -27,6 +30,8 @@ import { readChatDraft, writeChatDraft } from './chatDrafts';
 export interface ChatRuntimeCore {
   runtime: AssistantRuntime;
   serverPath: ServerPath;
+  /** The host's key for the chat; a chat with no id yet queues messages under it. */
+  entryKey: string;
 }
 
 /**
@@ -35,6 +40,7 @@ export interface ChatRuntimeCore {
  * could be mistaken for a rewind.
  */
 function useChatRuntimeCore(
+  entryKey: string,
   adapter: ChatModelAdapter,
   history: HermesChatMessage[] | undefined
 ): ChatRuntimeCore {
@@ -43,7 +49,7 @@ function useChatRuntimeCore(
   );
   const [serverPath] = useState(() => new ServerPath(toServerEntries(history ?? [])));
   const runtime = useLocalRuntime(adapter, { initialMessages });
-  return useMemo(() => ({ runtime, serverPath }), [runtime, serverPath]);
+  return useMemo(() => ({ runtime, serverPath, entryKey }), [runtime, serverPath, entryKey]);
 }
 
 /** What a view hands the host when it opens a chat. */
@@ -54,7 +60,7 @@ interface LeaseSpec {
   /** The view's own history load; seeds the runtime only when the view is the first. */
   history: HermesChatMessage[] | undefined;
   /** Runs this view's sends: its session id, tool switch and inference handlers. */
-  adapter: ChatModelAdapter;
+  adapter: HostedChatModelAdapter;
   sameChat: SameChat;
 }
 
@@ -137,6 +143,16 @@ class ChatRuntimeHostStore {
     for (const id of spec.ids.filter(isId)) entry.ids.add(id);
   }
 
+  /**
+   * A send got the chat's ids, which no view may be open to hear: a later view finds this runtime
+   * by them, and messages queued before the chat had an id go with it.
+   */
+  named(key: string, sessionId: string, storedId?: string): void {
+    const entry = this.entries.get(key);
+    for (const id of [sessionId, storedId]) if (id) entry?.ids.add(id);
+    rekeyRunQueue(unnamedQueueKey(key), sessionId);
+  }
+
   release(key: string, leaseId: string): void {
     const entry = this.entries.get(key);
     if (!entry) return;
@@ -196,6 +212,7 @@ export const ChatRuntimeHost: React.FC<{ children: React.ReactNode }> = ({ child
   return (
     <HostContext.Provider value={store}>
       {children}
+      <HeldNotice />
       {entries.map((entry) => (
         <HostedChatRuntime key={entry.key} entryKey={entry.key} history={entry.history} store={store} />
       ))}
@@ -215,12 +232,12 @@ const HostedChatRuntime: React.FC<{
       run(options) {
         const lead = store.lead(entryKey);
         if (!lead) throw new Error('No view has this chat open');
-        return lead.adapter.run(options);
+        return lead.adapter.run(options, (sessionId, storedId) => store.named(entryKey, sessionId, storedId));
       },
     }),
     [store, entryKey]
   );
-  const core = useChatRuntimeCore(adapter, history);
+  const core = useChatRuntimeCore(entryKey, adapter, history);
 
   useEffect(() => {
     const { runtime } = core;

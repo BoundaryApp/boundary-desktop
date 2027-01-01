@@ -3,10 +3,10 @@ import type {
   HermesChatThreadSummary,
   HermesConversationKind,
 } from '../../../shared/types/hermesChat';
-import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { AgentProfile, DeletedAgent } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import type { HermesProjectRecord } from '../../../shared/types/hermesProjectTypes';
-import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
+import { builtinAgentName, nameOfAgent } from '../../../shared/hermesAgentIdentity';
 import { formatRowTime } from '../../../shared/messageTime';
 import { newestFirst } from '../../../shared/utils/sort';
 import {
@@ -36,6 +36,7 @@ import { InspectorToggle } from './InspectorToggle';
 interface AllChatsPaneProps {
   threads: HermesChatThreadSummary[];
   agents: AgentProfile[];
+  deletedAgents?: DeletedAgent[];
   channels: ChannelRecord[];
   /** The kind chip to start on; "All Hermes chats…" opens on `hermes`. */
   initialKind?: AllChatsFilter['kind'];
@@ -72,6 +73,7 @@ function ListIcon() {
 export const AllChatsPane: React.FC<AllChatsPaneProps> = ({
   threads,
   agents,
+  deletedAgents,
   channels,
   initialKind = 'all',
   projects = NO_PROJECTS,
@@ -174,7 +176,7 @@ export const AllChatsPane: React.FC<AllChatsPaneProps> = ({
               size="sm" className="max-w-[180px]"
               aria-label="Agent"
               title={
-                agentChoices.find((a) => a.slug === filter.agentSlug)?.displayName ?? 'Any agent'
+                (filter.agentSlug && nameOfAgent(filter.agentSlug, agents, deletedAgents)) || 'Any agent'
               }
               value={filter.agentSlug ?? ''}
               onChange={(e) => set({ agentSlug: e.target.value || null })}
@@ -232,7 +234,7 @@ export const AllChatsPane: React.FC<AllChatsPaneProps> = ({
           ) : shown.length === 0 ? (
             <div className="wb-all-empty" role="status">
               <p>
-                {emptyFilterMessage(filter, agents, (id) => projects.find((p) => p.id === id)?.name)}
+                {emptyFilterMessage(filter, agents, (id) => projects.find((p) => p.id === id)?.name, deletedAgents)}
               </p>
               <Button variant="secondary" size="sm" type="button" onClick={() => setFilter(EMPTY_ALL_CHATS_FILTER)}>
                 Clear filters
@@ -286,6 +288,7 @@ export const AllChatsPane: React.FC<AllChatsPaneProps> = ({
                         </span>
                       </span>
                       <RunningTurnDot
+                        marked
                         turn={findRunningTurn(runningTurns, thread.id, sameChat)}
                         label={
                           kind === 'channel'

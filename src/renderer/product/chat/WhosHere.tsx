@@ -7,6 +7,7 @@ import type { SameChat } from './chatIdentity';
 import { AgentMark, ConversationMark } from './ConversationMark';
 import { findRunningTurn, useRunningTurns } from './runningTurns';
 import { RunningTurnDot, WorkingDot } from './WorkingDot';
+import { HeldRow } from './HeldRow';
 import { LIVENESS_TONE, runningTaskByAssignee, taskLiveness, useKanbanSnapshot } from './kanbanActivity';
 import { useNowSeconds } from '../../lib/time';
 import {
@@ -164,23 +165,28 @@ export const WhosHere: React.FC<WhosHereProps> = ({
     <div className="wb-here-kids">
       {sides.map((side) => {
         const waits = waitsOn({ type: 'chat', id: side.id });
+        const turn = turnOf(side.id);
         return (
-          <button
-            key={side.id}
-            type="button"
-            className={`wb-row has-mark wb-here-side${isActive(side.id) ? ' is-on' : ''}`}
-            onClick={() => onOpenThread(side.id)}
-          >
-            <ConversationMark kind="side" agent={agentOf(side)} size={14} />
-            {titled(
-              <span className="wb-row-title" title={side.title || 'Side chat'}>
-                {side.title || 'Side chat'}
-              </span>,
-              waits
+          <HeldRow key={side.id} turn={turn} name={side.title || 'Side chat'}>
+            {(held) => (
+              <button
+                {...held}
+                type="button"
+                className={`wb-row has-mark wb-here-side${isActive(side.id) ? ' is-on' : ''}`}
+                onClick={() => onOpenThread(side.id)}
+              >
+                <ConversationMark kind="side" agent={agentOf(side)} size={14} />
+                {titled(
+                  <span className="wb-row-title" title={side.title || 'Side chat'}>
+                    {side.title || 'Side chat'}
+                  </span>,
+                  waits
+                )}
+                <RunningTurnDot marked turn={turn} label="An agent is working" />
+                {waits.length > 0 ? <WaitingDot /> : null}
+              </button>
             )}
-            <RunningTurnDot turn={turnOf(side.id)} label="An agent is working" />
-            {waits.length > 0 ? <WaitingDot /> : null}
-          </button>
+          </HeldRow>
         );
       })}
     </div>
@@ -264,34 +270,39 @@ export const WhosHere: React.FC<WhosHereProps> = ({
       sides,
       agentOf: () => agent,
       row: (open) => (
-        <button
-          type="button"
-          className={`wb-row wb-dm-row${!main && isActive(threadId) ? ' is-on' : ''}`}
-          title={main ? `New chat with ${agent.displayName}` : undefined}
-          onClick={() => (main ? onOpenMainAgent() : onOpenAgent(agent.slug))}
-        >
-          <AgentMark agent={agent} />
-          <span className="wb-dm-copy">
-            <span className="name" title={agent.displayName}>
-              {agent.displayName}
-            </span>
-            {waits.length > 0 ? (
-              <WaitingLine items={waits} />
-            ) : (
-              <span className="sub">{agentSub(item)}</span>
-            )}
-          </span>
-          {turn ? (
-            <RunningTurnDot turn={turn} label={`${agent.displayName} is working`} />
-          ) : boardTask ? (
-            <WorkingDot
-              label={`Working on: ${boardTask.title}`}
-              tone={LIVENESS_TONE[taskLiveness(boardTask, nowS)]}
-            />
-          ) : null}
-          {waits.length > 0 ? <WaitingDot /> : null}
-          {count(sides, open)}
-        </button>
+        <HeldRow turn={turn} name={agent.displayName}>
+          {(held) => (
+            <button
+              {...held}
+              type="button"
+              className={`wb-row wb-dm-row${!main && isActive(threadId) ? ' is-on' : ''}`}
+              title={main ? `New chat with ${agent.displayName}` : undefined}
+              onClick={() => (main ? onOpenMainAgent() : onOpenAgent(agent.slug))}
+            >
+              <AgentMark agent={agent} />
+              <span className="wb-dm-copy">
+                <span className="name" title={agent.displayName}>
+                  {agent.displayName}
+                </span>
+                {waits.length > 0 ? (
+                  <WaitingLine items={waits} />
+                ) : (
+                  <span className="sub">{agentSub(item)}</span>
+                )}
+              </span>
+              {turn ? (
+                <RunningTurnDot marked turn={turn} label={`${agent.displayName} is working`} />
+              ) : boardTask ? (
+                <WorkingDot
+                  label={`Working on: ${boardTask.title}`}
+                  tone={LIVENESS_TONE[taskLiveness(boardTask, nowS)]}
+                />
+              ) : null}
+              {waits.length > 0 ? <WaitingDot /> : null}
+              {count(sides, open)}
+            </button>
+          )}
+        </HeldRow>
       ),
       end: more(agent.displayName, { kind: 'agent', slug: agent.slug }),
     });
@@ -305,25 +316,31 @@ export const WhosHere: React.FC<WhosHereProps> = ({
       sides,
       agentOf: (side) => agents.find((a) => a.slug === side.agentSlug) ?? null,
       row: (open) => (
-        <button
-          type="button"
-          className={`wb-row has-mark${isActive(channel.sessionId) ? ' is-on' : ''}`}
-          onClick={() => onOpenChannel(channel)}
-        >
-          <ConversationMark kind="channel" />
-          {titled(
-            <span className="wb-row-title mono" title={channel.slug}>
-              {channel.slug}
-            </span>,
-            waits
+        <HeldRow turn={turnOf(channel.sessionId)} name={`#${channel.slug}`}>
+          {(held) => (
+            <button
+              {...held}
+              type="button"
+              className={`wb-row has-mark${isActive(channel.sessionId) ? ' is-on' : ''}`}
+              onClick={() => onOpenChannel(channel)}
+            >
+              <ConversationMark kind="channel" />
+              {titled(
+                <span className="wb-row-title mono" title={channel.slug}>
+                  {channel.slug}
+                </span>,
+                waits
+              )}
+              <RunningTurnDot
+                marked
+                turn={turnOf(channel.sessionId)}
+                label={`An agent is working in #${channel.slug}`}
+              />
+              {waits.length > 0 ? <WaitingDot /> : null}
+              {count(sides, open)}
+            </button>
           )}
-          <RunningTurnDot
-            turn={turnOf(channel.sessionId)}
-            label={`An agent is working in #${channel.slug}`}
-          />
-          {waits.length > 0 ? <WaitingDot /> : null}
-          {count(sides, open)}
-        </button>
+        </HeldRow>
       ),
       end: more(`#${channel.slug}`, { kind: 'channel', channelId: channel.id }),
     });

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { stubElectronAPI } from '../../__tests__/electronApiFake';
 import { ProductReadyShell } from '../ProductReadyShell';
 import { openSettings } from '../settingsNavigation';
-import { openTwenty, resetAddonPageRequests } from '../addons/addonNavigation';
+import { openAddonPage, openTwenty, resetAddonPageRequests } from '../addons/addonNavigation';
 import { openInference } from '../inference/inferenceNavigation';
 
 vi.mock('../desktopAgent/DesktopAgentHost', () => ({
@@ -23,17 +23,9 @@ vi.mock('../AssistantServicesScreen', () => ({
 }));
 
 vi.mock('../ProductSettingsScreen', () => ({
-  ProductSettingsScreen: ({
-    onBack,
-    request,
-  }: {
-    onBack: () => void;
-    request?: { tab?: string; agentSlug?: string; connectFromChat?: boolean };
-  }) => (
+  ProductSettingsScreen: ({ onBack, panelOpen }: { onBack: () => void; panelOpen: boolean }) => (
     <div>
-      <span>settings-screen</span>
-      <span>{`tab:${request?.tab ?? 'none'} agent:${request?.agentSlug ?? 'none'}`}</span>
-      {request?.connectFromChat ? <span>connect-from-chat</span> : null}
+      <span>{`settings-screen${panelOpen ? ' panel:open' : ''}`}</span>
       <button type="button" onClick={onBack}>
         back-to-chat
       </button>
@@ -42,8 +34,8 @@ vi.mock('../ProductSettingsScreen', () => ({
 }));
 
 vi.mock('../inference/InferenceScreen', () => ({
-  InferenceScreen: ({ focusPerson }: { focusPerson?: { person?: string } }) => (
-    <div>inference-screen:{focusPerson?.person ?? 'none'}</div>
+  InferenceScreen: ({ focusPerson }: { focusPerson?: { person?: string; tab?: string } }) => (
+    <div>inference-screen:{focusPerson?.person ?? focusPerson?.tab ?? 'none'}</div>
   ),
 }));
 
@@ -84,19 +76,38 @@ describe('ProductReadyShell navigation', () => {
     api.hostBridge = hostBridge;
   });
 
-  it('moves to the asked-for tab when Settings is already open', () => {
+  it('opens a panel over Settings when Settings is the open screen', () => {
     const onNavigate = vi.fn();
     render(<ProductReadyShell view="settings" onNavigate={onNavigate} />);
     act(() => openSettings({ tab: 'passwords', agentSlug: 'researcher' }));
-    expect(screen.getByText('tab:passwords agent:researcher')).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Passwords & Logins' })).toBeTruthy();
+    expect(screen.getByText('settings-screen panel:open')).toBeTruthy();
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('closes an open panel when the Settings page itself is asked for', () => {
+    render(<ProductReadyShell view="settings" onNavigate={vi.fn()} />);
+    act(() => openSettings({ tab: 'updates' }));
+    expect(screen.getByRole('dialog', { name: 'Updates' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: ',', ctrlKey: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => openSettings({ tab: 'updates' }));
+    act(() => openSettings({ tab: 'general' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('passes the whole request to Settings when it is already open', () => {
-    render(<ProductReadyShell view="settings" onNavigate={vi.fn()} />);
-    act(() => openSettings({ tab: 'calendars', connectFromChat: true }));
-    expect(screen.getByText('tab:calendars agent:none')).toBeTruthy();
-    expect(screen.getByText('connect-from-chat')).toBeTruthy();
+  it('goes to Services first for a panel asked for over it, and opens it there', () => {
+    const onNavigate = vi.fn();
+    const { rerender } = render(<ProductReadyShell view="settings" onNavigate={onNavigate} />);
+    act(() => openSettings({ tab: 'calendars', over: 'services' }));
+    expect(onNavigate).toHaveBeenCalledWith('services');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    rerender(<ProductReadyShell view="services" onNavigate={onNavigate} />);
+    expect(screen.getByRole('dialog', { name: 'Calendars' })).toBeTruthy();
+    // Leaving closes it, and coming back doesn't bring it back.
+    rerender(<ProductReadyShell view="chat" onNavigate={onNavigate} />);
+    rerender(<ProductReadyShell view="services" onNavigate={onNavigate} />);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('moves to Services when a Circle links to Twenty’s page', () => {
@@ -108,6 +119,15 @@ describe('ProductReadyShell navigation', () => {
     resetAddonPageRequests();
   });
 
+  it('closes the sheet that asked for an add-on’s page, also when Services is already open', () => {
+    render(<ProductReadyShell view="services" onNavigate={vi.fn()} />);
+    act(() => openSettings({ tab: 'passwords' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    act(() => openAddonPage('n8n'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    resetAddonPageRequests();
+  });
+
   it('doesn’t move to Services for a Twenty link made before it mounted', () => {
     openTwenty();
     const onNavigate = vi.fn();
@@ -116,7 +136,7 @@ describe('ProductReadyShell navigation', () => {
     resetAddonPageRequests();
   });
 
-  it('opens the Settings screen for General, which is more than one panel', () => {
+  it('opens the Settings screen for the page itself', () => {
     const onNavigate = vi.fn();
     render(<ProductReadyShell view="chat" onNavigate={onNavigate} />);
     act(() => openSettings({ tab: 'general' }));
@@ -224,6 +244,15 @@ describe('ProductReadyShell navigation', () => {
     rerender(<ProductReadyShell view="inference" onNavigate={onNavigate} />);
     rerender(<ProductReadyShell view="chat" onNavigate={onNavigate} />);
     rerender(<ProductReadyShell view="inference" onNavigate={onNavigate} />);
+    expect(screen.getByText('inference-screen:none')).toBeTruthy();
+  });
+
+  it('opens Inference on the tab a link names, and forgets it once left', () => {
+    const { rerender } = render(<ProductReadyShell view="inference" onNavigate={vi.fn()} />);
+    act(() => openInference({ tab: 'connections' }));
+    expect(screen.getByText('inference-screen:connections')).toBeTruthy();
+    rerender(<ProductReadyShell view="chat" onNavigate={vi.fn()} />);
+    rerender(<ProductReadyShell view="inference" onNavigate={vi.fn()} />);
     expect(screen.getByText('inference-screen:none')).toBeTruthy();
   });
 

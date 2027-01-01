@@ -56,6 +56,12 @@ interface AssistantStackStoreShape {
    * active root's list. Ids can come from another build, so readers filter them.
    */
   installedAddonsByRoot?: Record<string, string[]>;
+  /**
+   * Add-on versions Boundary installed, failed to install or is installing, per resolved stack
+   * root. Another build may have written it, so `addons/addonVersionStore.ts` checks it, and a
+   * write there leaves out what this build doesn't know.
+   */
+  addonVersionsByRoot?: Record<string, unknown>;
   /** Add-on changes waiting for an assistant restart, per resolved stack root. Display text. */
   pendingAddonChangesByRoot?: Record<string, string[]>;
   /**
@@ -108,6 +114,16 @@ export function setAddonInstalled(root: string, id: AddonId, installed: boolean)
   const rest = (byRoot[root] ?? []).filter((a) => a !== id);
   byRoot[root] = installed ? [...rest, id] : rest;
   store.set('installedAddonsByRoot', byRoot);
+}
+
+/** The add-on version records of the stack at `root` as written, unchecked. Read them through `readAddonVersions`. */
+export function getStoredAddonVersions(root: string): unknown {
+  return store.get('addonVersionsByRoot')?.[root];
+}
+
+export function setStoredAddonVersions(root: string, records: unknown): void {
+  // The whole record is written: conf reads dots in a key as a path, and roots contain dots.
+  store.set('addonVersionsByRoot', { ...store.get('addonVersionsByRoot'), [root]: records });
 }
 
 export function getPendingAddonChanges(root: string): string[] {

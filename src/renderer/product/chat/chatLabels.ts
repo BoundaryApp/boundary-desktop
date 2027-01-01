@@ -46,6 +46,14 @@ export const RETRY_REPLY = 'Retry';
 export const BRANCH_CHAT = 'Branch to new chat';
 export const BRANCHED = 'Branched into a new chat';
 export const RUN_HELD_NOW = 'Run now';
+export const CANCEL_HELD = 'Cancel';
+/** The rail and All chats, beside a held chat's hollow dot. */
+export const HELD_MARK = 'Held';
+/** A held message with no place in line yet, and a running turn waiting at the router's gate. */
+export const WAITING_FOR_MODEL = 'Waiting for the model';
+export const CANCEL_TOO_LATE = 'Too late to cancel. Your message is already on its way.';
+export const CANCELLED_TO_NEXT_CHAT = 'Message cancelled. Its text is in your next new chat.';
+export const CANCEL_FAILED = 'Couldn’t cancel your message.';
 export const QUEUE_LABEL = 'Queued messages';
 export const QUEUE_PAUSED_LABEL = 'Queued messages, paused';
 /** The stop button's tip while the run waits for an approval. */

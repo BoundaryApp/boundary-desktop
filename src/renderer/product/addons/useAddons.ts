@@ -7,9 +7,12 @@ import {
   type TwentyAccess,
   installStepIds,
   removalStepIds,
+  UPDATE_STEP_IDS,
 } from '../../../shared/types/addons';
-import { createIpcStore, followMain, useIpcStore } from '../../lib/ipcStore';
+import { isUpdatableAddonId } from '../../../shared/types/addonUpdates';
+import { createIpcStore, followMain, useIpcStore, type IpcStore } from '../../lib/ipcStore';
 import { errorText } from '../../../shared/utils/errorText';
+import { inProgress, isRunning, updateFailure } from './addonCopy';
 import { lineFromIpc, useWhenStackReady } from './addonPageActions';
 import type { IpcResult } from '../../../shared/ipc/result';
 
@@ -19,7 +22,11 @@ import type { IpcResult } from '../../../shared/ipc/result';
 
 const listings = createIpcStore<AddonListing[] | null>({
   initial: null,
-  start: () => void reloadAddons(),
+  start: () => {
+    // What the channel file lists changes what's on offer.
+    window.electronAPI.addons.onOffersChanged?.(() => void reloadAddons());
+    void reloadAddons();
+  },
 });
 
 /** Reads the catalog again: after an install, turn off or removal changes what's installed. */
@@ -35,7 +42,8 @@ export async function reloadAddons(): Promise<void> {
 
 const install = createIpcStore<AddonInstallSnapshot | null>({
   initial: null,
-  start: (store) =>
+  start: (store) => {
+    forgetStuckUpdateOnRestart(store);
     followMain(store, {
       // Progress events don't replay, and none fires while the restart step waits.
       read: () => window.electronAPI.addons.snapshot(),
@@ -45,12 +53,30 @@ const install = createIpcStore<AddonInstallSnapshot | null>({
         window.electronAPI.addons.onProgress((next) => {
           const before = store.get();
           apply(next);
-          if (next.done !== before?.done || restartStatus(next) !== restartStatus(before)) {
+          // A failed run ends with `done` false.
+          if (
+            next.done !== before?.done ||
+            Boolean(next.error) !== Boolean(before?.error) ||
+            restartStatus(next) !== restartStatus(before)
+          ) {
             void reloadAddons();
           }
         }),
-    }),
+    });
+  },
 });
+
+/** A restart of the stack brings the earlier version up, so an update that couldn't is over then. */
+function forgetStuckUpdateOnRestart(store: IpcStore<AddonInstallSnapshot | null>): void {
+  let down = false;
+  window.electronAPI.assistantStack?.onReady?.((ready) => {
+    if (ready && down && updateFailure(store.get()) === 'stuck') {
+      store.set(null);
+      void reloadAddons();
+    }
+    down = !ready;
+  });
+}
 
 const restartStatus = (s: AddonInstallSnapshot | null) =>
   s?.steps.find((step) => step.id === 'restart')?.status;
@@ -105,7 +131,17 @@ export function startActualRemoteInstall(input: ActualConnectInput): void {
  * the steps the email installer reports.
  */
 export function startEmailInstall(account: string): void {
+  emailAccount = account;
   runInstall('email', installStepIds('email'), () => window.electronAPI.addons.install('email', { email: { account } }));
+}
+
+/** The account email was last turned on with, for Try again. */
+let emailAccount: string | null = null;
+
+/** Try again on a failed install: asks for what the first try did. Main keeps Twenty's access itself. */
+export function retryAddonInstall(id: AddonId): void {
+  if (id === 'email' && emailAccount) startEmailInstall(emailAccount);
+  else startAddonInstall(id);
 }
 
 function runInstall(
@@ -125,7 +161,7 @@ function runInstall(
 }
 
 /**
- * Shows a refused install or removal as its first step failed. Does nothing once main's own
+ * Shows a refused install, removal or update as its first step failed. Does nothing once main's own
  * snapshot for another add-on or run has replaced ours, or one already carries an error.
  */
 function failFirstStep(id: AddonId, kind: AddonInstallSnapshot['kind'], message: string): void {
@@ -158,7 +194,32 @@ export function startAddonRemoval(id: AddonId, installed: boolean, deleteImages:
 }
 
 /**
- * Asks main to cancel the running install or removal. Resolves with an error message when main
+ * Starts the update on offer, or with `retry` the one that was undone. As with an install, the
+ * first snapshot is ours and a refused call shows as a failed first step. Does nothing while a
+ * run is under way, so a double click starts one update.
+ */
+export function startAddonUpdate({ entry, version: from }: AddonListing, version: string, retry = false): void {
+  const { id } = entry;
+  if (!isUpdatableAddonId(id) || isRunning(install.get())) return;
+  install.set({
+    id,
+    kind: 'update',
+    update: { version, from },
+    steps: UPDATE_STEP_IDS.map((step) => ({ id: step, status: 'pending' })),
+    done: false,
+  });
+  const refused = (message: string) => failFirstStep(id, 'update', message);
+  (retry ? window.electronAPI.addons.update(id, { retry: version }) : window.electronAPI.addons.update(id)).then(
+    (result) => {
+      if (!result.success) refused(result.error ?? 'The update didn’t start.');
+      void reloadAddons();
+    },
+    (error: unknown) => refused(errorText(error))
+  );
+}
+
+/**
+ * Asks main to cancel the running install, removal or update. Resolves with an error message when main
  * refuses, as when the run has just passed the last step that can be cancelled.
  */
 export function cancelAddonRun(id: AddonId): Promise<string | null> {
@@ -168,6 +229,11 @@ export function cancelAddonRun(id: AddonId): Promise<string | null> {
 /** Main drops its snapshot after undo and turn off without sending one. */
 export function forgetAddonInstall(id: AddonId): void {
   if (install.get()?.id === id) install.set(null);
+}
+
+/** Forgets a finished run, but not a failed update, whose reason and log the page still shows. */
+export function forgetEndedAddonRun(id: AddonId): void {
+  if (!updateFailure(install.get())) forgetAddonInstall(id);
 }
 
 // An installed add-on whose server isn't running while the stack is ready (`stopped`): the
@@ -190,7 +256,7 @@ export function useStoppedAddons(): AddonListing[] {
   const all = useAddonListings();
   const current = useIpcStore(install);
   return (all ?? []).filter(
-    (l) => l.installed && l.stopped && !(current?.id === l.entry.id && inProgressSnapshot(current))
+    (l) => l.installed && l.stopped && !(current?.id === l.entry.id && inProgress(current))
   );
 }
 
@@ -206,8 +272,6 @@ export function useStoppedAction(id: AddonId): StoppedAction {
   return useIpcStore(stoppedActions)[id] ?? IDLE;
 }
 
-const inProgressSnapshot = (s: AddonInstallSnapshot) => !s.done;
-
 function setAction(id: AddonId, next: StoppedAction): void {
   stoppedActions.update((all) => ({ ...all, [id]: next }));
 }
@@ -220,7 +284,10 @@ async function runStoppedAction(
 ): Promise<void> {
   if (stoppedActions.get()[id]?.doing) return;
   setAction(id, { doing, error: null });
-  setAction(id, { doing: null, error: await lineFromIpc(call, fallback) });
+  const error = await lineFromIpc(call, fallback);
+  // The add-on runs or is off now, so a failed update has nothing left to say.
+  if (!error) forgetAddonInstall(id);
+  setAction(id, { doing: null, error });
   await reloadAddons();
 }
 
@@ -236,7 +303,7 @@ export function markAddonNotInstalled(id: AddonId, name: string): Promise<void> 
     'marking',
     () => window.electronAPI.addons.turnOff(id),
     `Couldn’t mark ${name} as not installed.`
-  ).then(() => forgetAddonInstall(id));
+  );
 }
 
 /** Hides the alert until the next launch. */

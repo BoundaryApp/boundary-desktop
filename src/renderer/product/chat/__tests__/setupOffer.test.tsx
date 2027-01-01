@@ -91,7 +91,7 @@ describe('Connect a calendar card (calendar spec 3.1)', () => {
     expect(card()).toBeNull();
   });
 
-  it('Connect calendar opens the connect sheet over Settings → Calendars', async () => {
+  it('Connect calendar opens the connect sheet over Services → Calendar', async () => {
     const opened = vi.fn();
     const listener = (event: Event) => opened((event as CustomEvent).detail);
     window.addEventListener('boundary:open-settings', listener);

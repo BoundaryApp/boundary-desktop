@@ -259,10 +259,10 @@ export function listMacCalendarTools(access: CalendarAccess): HostToolDefinition
 const NOT_CONNECTED = `Calendars on this Mac aren’t connected in ${APP_NAME}.`;
 const NO_ACCESS =
   `This agent has no access to the calendars on this Mac. The user can change that in ` +
-  `${APP_NAME}’s Settings → Calendars.`;
+  `${APP_NAME}’s Services → Calendar.`;
 const READ_ONLY_AGENT =
   `This agent can read the calendars on this Mac but not change them. The user can change that ` +
-  `in ${APP_NAME}’s Settings → Calendars.`;
+  `in ${APP_NAME}’s Services → Calendar.`;
 
 /** A refusal or failure the agent reads as plain text. */
 function refuse(text: string): ToolCallResult {
@@ -293,7 +293,7 @@ function helperFailure(error: unknown, shown: ShownCalendar[] = []): ToolCallRes
           'back on in System Settings → Privacy & Security → Calendars.'
       );
     case 'stopped':
-      return refuse(`The calendar helper stopped. The user can restart it in ${APP_NAME}’s Settings → Calendars.`);
+      return refuse(`The calendar helper stopped. The user can restart it in ${APP_NAME}’s Services → Calendar.`);
     case 'missing':
       return refuse(`The calendar helper is missing from this copy of ${APP_NAME}.`);
     case 'timeout':

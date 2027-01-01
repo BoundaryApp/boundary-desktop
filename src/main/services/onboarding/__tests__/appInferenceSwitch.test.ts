@@ -13,7 +13,7 @@ const stack = vi.hoisted(() => ({
   ready: true,
 }));
 const broadcast = vi.hoisted(() => vi.fn());
-const listRunningTurns = vi.hoisted(() => vi.fn((): unknown[] => []));
+const llmFingerprintsMatch = vi.hoisted(() => vi.fn(() => true));
 const getLastAppliedLlm = vi.hoisted(() => vi.fn((): unknown => null));
 
 vi.mock('../../assistant/AssistantStackService', () => ({
@@ -21,11 +21,11 @@ vi.mock('../../assistant/AssistantStackService', () => ({
     new Promise((finish) => stack.calls.push({ options, finish })),
   isAssistantStackReady: async () => stack.ready,
 }));
-vi.mock('../../assistant/AssistantStackStore', () => ({ getLastAppliedLlm, llmFingerprintsMatch: () => true }));
-vi.mock('../../assistant/hermes/hermesRunningTurns', () => ({ listRunningTurns }));
+vi.mock('../../assistant/AssistantStackStore', () => ({ getLastAppliedLlm, llmFingerprintsMatch }));
 vi.mock('../../windows', () => ({ broadcast }));
 
 import { applyAppDefaultToHermes, cancelAppSwitch, currentAppSwitch, switchAppInference } from '../appInferenceSwitch';
+import { joinTurnLine, resetWorkloadSchedulerForTests, type TurnNeed } from '../../assistant/hermes/workloadScheduler';
 import {
   clearOpenAiConfig,
   getOpenAiOnboardingStatus,
@@ -60,6 +60,13 @@ async function untilApply(target: InferenceChainEntry, write: () => ReturnType<t
 
 const toOpenRouter = () => untilApply({ slot: 'openrouter' }, () => setAppDefault('openrouter'));
 
+/** A turn that has checked its model: it runs, or waits. */
+function turn(requestId: string, need: TurnNeed = { kind: 'none' }) {
+  const place = joinTurnLine({ requestId, sessionIds: [requestId], sentAt: 0, signal: new AbortController().signal });
+  const entered = place.enter();
+  return { place, entered, runs: entered && place.claim(need) };
+}
+
 function published(): unknown[] {
   return broadcast.mock.calls.filter(([channel]) => channel === 'onboarding:app-switch').map(([, event]) => event);
 }
@@ -68,7 +75,8 @@ beforeEach(async () => {
   stack.calls = [];
   stack.ready = true;
   broadcast.mockClear();
-  listRunningTurns.mockReturnValue([]);
+  resetWorkloadSchedulerForTests();
+  llmFingerprintsMatch.mockReturnValue(true);
   getLastAppliedLlm.mockReturnValue({ slot: 'local', modelId: 'qwen3:14b' });
   await clearOpenAiConfig();
   await saveLlmConnection({
@@ -141,12 +149,37 @@ describe('switching the app default', () => {
   });
 
   it('leaves a running reply alone: it saves, and the next message moves Hermes', async () => {
-    listRunningTurns.mockReturnValue([{ requestId: 'r1' }]);
+    turn('r1');
     const result = await switchAppInference({ slot: 'openrouter' }, () => setAppDefault('openrouter'));
     expect(result).toMatchObject({ success: true, deferred: true });
     expect(stack.calls).toEqual([]);
     expect(getAppDefaultSlot()).toBe('openrouter');
     expect(currentAppSwitch().appSwitch).toBeNull();
+  });
+
+  it('is not held up by a turn that only waits, and no turn starts until it has applied', async () => {
+    const running = turn('r1');
+    const waiting = turn('r2', { kind: 'switch', model: 'big' });
+    expect(waiting.runs).toBe(false);
+    // Stopping the reply leaves only the waiting turn, whose own check comes after this apply.
+    const slot = vi.fn();
+    const { result, call } = await (async () => {
+      running.place.leave();
+      return toOpenRouter();
+    })();
+    void waiting.place.wait().then(slot);
+    expect(turn('r3').entered).toBe(false);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(slot).not.toHaveBeenCalled();
+    call.finish({ success: true });
+    expect(await result).toMatchObject({ success: true });
+    await vi.waitFor(() => expect(slot).toHaveBeenCalled());
+  });
+
+  it('lets turns start again when the stack is not up, or the apply throws', async () => {
+    stack.ready = false;
+    await switchAppInference({ slot: 'openrouter' }, () => setAppDefault('openrouter'));
+    expect(turn('r1').entered).toBe(true);
   });
 
   it('skips the apply when the stack is not up', async () => {
@@ -181,6 +214,19 @@ describe('cancelling a switch', () => {
     stack.calls[1].finish({ success: true });
     await vi.waitFor(() => expect(currentAppSwitch().appSwitch).toBeNull());
     expect(broadcast).toHaveBeenCalledWith('onboarding:status', expect.objectContaining({ appDefault: 'local' }));
+  });
+
+  it('keeps turns from starting until the way back has ended', async () => {
+    const { result, call } = await toOpenRouter();
+    call.options.onStage?.('applying');
+    await cancelAppSwitch();
+    await vi.waitFor(() => expect(stack.calls.length).toBe(2));
+    call.finish({ success: false });
+    await result;
+    expect(turn('r1').entered).toBe(false);
+    stack.calls[1].finish({ success: true });
+    await vi.waitFor(() => expect(currentAppSwitch().appSwitch).toBeNull());
+    expect(turn('r2').entered).toBe(true);
   });
 
   it('says so when a restart is already under way', async () => {
@@ -305,5 +351,31 @@ describe('applyAppDefaultToHermes', () => {
     expect(lines.filter((line) => line.message.startsWith('App default apply'))).toEqual([
       { area: 'assistant-stack', message: 'App default apply failed', data: { slot: getAppDefaultSlot() } },
     ]);
+  });
+
+  it('puts off a move while a reply runs, and applies a new key for the same model beside it', async () => {
+    turn('r1');
+    llmFingerprintsMatch.mockReturnValue(false);
+    expect(await applyAppDefaultToHermes()).toEqual({ deferred: true });
+    expect(stack.calls).toEqual([]);
+
+    llmFingerprintsMatch.mockReturnValue(true);
+    const applying = applyAppDefaultToHermes();
+    await vi.waitFor(() => expect(stack.calls.length).toBe(1));
+    stack.calls[0].finish({ success: true });
+    expect(await applying).toEqual({});
+    expect(turn('r2').entered).toBe(true);
+  });
+
+  it('waits for a turn’s own apply, then decides from the model it left', async () => {
+    const applying = turn('r1', { kind: 'switch', model: 'big' });
+    llmFingerprintsMatch.mockReturnValue(false);
+    const settled = vi.fn();
+    const result = applyAppDefaultToHermes();
+    void result.then(settled);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).not.toHaveBeenCalled();
+    applying.place.claim({ kind: 'none' });
+    expect(await result).toEqual({ deferred: true });
   });
 });

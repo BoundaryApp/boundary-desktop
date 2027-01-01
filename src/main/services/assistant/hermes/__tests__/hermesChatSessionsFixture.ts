@@ -34,6 +34,7 @@ export function createChatSessionFakes() {
       getMaxTurns: vi.fn(async (..._args: unknown[]): Promise<number | null> => null),
       submitPrompt: vi.fn(async (..._args: unknown[]): Promise<{ status: string | null }> => ({ status: 'streaming' })),
       storedSessionId: vi.fn((id: string) => id),
+      replaceSession: vi.fn(),
       cancelPrompt: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
       getLiveStatus: vi.fn<HermesGatewaySession['getLiveStatus']>(),
       getTurnLiveness: vi.fn<HermesGatewaySession['getTurnLiveness']>(),
@@ -206,6 +207,8 @@ export function sessionInferenceMock(f: ChatSessionFakes) {
     noteWordsCrossing: vi.fn(async () => false),
     noteTurnStarted: vi.fn(),
     noteTurnEnded: vi.fn(),
+    routerKeyFor: (sessionId: string) => sessionId,
+    moveSentChain: vi.fn(),
   };
 }
 

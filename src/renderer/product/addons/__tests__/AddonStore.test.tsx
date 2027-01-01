@@ -15,8 +15,10 @@ import {
   listing,
   localWorkspace,
   n8nListing,
+  n8nOffer,
   snapshot,
   stubAddons,
+  updateSnapshot,
   vikunjaListing,
 } from './addonFixtures';
 import { buildAssistantUiServiceCards } from '../../../../shared/assistantUiServices';
@@ -257,6 +259,16 @@ describe('store cards', () => {
     expect(addons.install).toHaveBeenCalledWith('twenty');
   });
 
+  it('opens the page of a parked Twenty that no longer fits, which offers Make room', async () => {
+    stubAddons([listing({ usedMiB: 11800 })], { workspaces: [localWorkspace()] });
+    render(<Store start={{ view: 'category', category: 'work' }} />);
+    const twenty = await card('Twenty CRM');
+    expect(await within(twenty).findByText('Off · data kept')).toBeTruthy();
+    fireEvent.click(within(twenty).getByRole('button', { name: 'Turn on Twenty CRM' }));
+    expect(await screen.findByRole('button', { name: 'Make room and turn on' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it.each([
     ['Install didn’t finish', listing({}, false, true, true), {}],
     ['Connected', listing(), { workspaces: [hostedWorkspace('work')] }],
@@ -286,6 +298,56 @@ describe('store cards', () => {
     expect(screen.getByText('Installing')).toBeTruthy();
     await act(async () => answer(null));
     expect(screen.getByText('Installing')).toBeTruthy();
+  });
+});
+
+describe('an add-on with an update', () => {
+  const offered = { ...n8nListing(true), offer: n8nOffer };
+  const stateOf = async (name: string) => (await card(name)).querySelector('[data-part="state"]')!;
+
+  it('says so on its card in the quiet text style, and counts nothing', async () => {
+    stubAddons([offered, lightragListing(true)]);
+    render(<Store />);
+    const line = await stateOf('n8n');
+    expect(line.textContent).toBe('Update available');
+    expect(line.className).toContain('text-fg-faint');
+    expect((await stateOf('LightRAG')).textContent).toBe('Installed');
+    expect(screen.getByRole('button', { name: 'Open n8n' })).toBeTruthy();
+    expect(within(screen.getByRole('button', { name: /^Installed/ })).getByText('2').className).not.toContain('text-brand');
+  });
+
+  it('says the add-on isn’t running first', async () => {
+    stubAddons([{ ...offered, stopped: true }]);
+    render(<Store />);
+    expect((await stateOf('n8n')).textContent).toBe('Installed · not running');
+  });
+
+  it('shows a running update on the card and the Installed row, and keeps the page open', async () => {
+    const addons = stubAddons([offered], { current: updateSnapshot('download', 'running') });
+    const { unmount } = render(<Store />);
+    expect((await stateOf('n8n')).textContent).toBe('Updating');
+    fireEvent.click(await card('n8n'));
+    expect(await screen.findByText('Updating to 2.50.16…')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show progress' }));
+    expect(await screen.findByRole('heading', { name: 'Updating n8n' })).toBeTruthy();
+    act(() => addons.emit(updateSnapshot('update', 'done', { done: true })));
+    expect(screen.getByText('n8n 2.50.16 is running.')).toBeTruthy();
+    unmount();
+
+    act(() => addons.emit(updateSnapshot('download', 'running')));
+    render(<Store start={{ view: 'installed' }} />);
+    const list = await screen.findByRole('list', { name: 'Installed add-ons' });
+    expect(within(list).getByText('Updating')).toBeTruthy();
+    expect(screen.getByText('1 running')).toBeTruthy();
+  });
+
+  it('shows a running update on the Services tile, which opens the page', async () => {
+    stubAddons([offered], { current: updateSnapshot('update', 'running') });
+    stubElectronAPI({ calendars: { list: async () => ({ success: true, accounts: [] as never[] }), onChanged: () => () => {} } });
+    render(<AssistantServicesScreen />);
+    expect(await screen.findByText('Updating 63%')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'n8n' }));
+    expect(await screen.findByText('Updating to 2.50.16…')).toBeTruthy();
   });
 });
 

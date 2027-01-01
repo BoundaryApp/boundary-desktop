@@ -125,6 +125,41 @@ describe('mapTranscriptMessages', () => {
   });
 });
 
+describe('mapTranscriptMessages · plans proposed', () => {
+  const args = { title: 'Newsletter', steps: [{ title: 'Read notes', detail: 'Six files' }] };
+  const row = { role: 'tool', name: 'mcp__boundary__propose_plan', args, tool_call_id: 'call_0' };
+  const plan = [{ callId: 'call_0', proposal: args }];
+
+  it('puts a plan on the turn’s last reply with its call id, direct or deferred', () => {
+    const deferred = {
+      ...row,
+      name: 'tool_call',
+      args: { calls: [{ name: 'mcp__boundary__propose_plan', arguments: args }] },
+    };
+    for (const call of [row, deferred]) {
+      const mapped = mapTranscriptMessages([
+        { role: 'user', text: 'plan it' },
+        { role: 'assistant', text: 'One moment.' },
+        call,
+        { role: 'assistant', text: 'The plan is ready.' },
+        { role: 'user', text: 'thanks' },
+        { role: 'assistant', text: 'Sure.' },
+      ]);
+      expect(mapped.map((m) => m.plansProposed)).toEqual([undefined, undefined, plan, undefined, undefined]);
+    }
+  });
+
+  it('puts it on the user turn when no reply text came', () => {
+    const mapped = mapTranscriptMessages([{ role: 'user', text: 'plan it' }, row, { role: 'user', text: 'hello?' }]);
+    expect(mapped.map((m) => m.plansProposed)).toEqual([plan, undefined]);
+  });
+
+  it('skips a row without a call id', () => {
+    const mapped = mapTranscriptMessages([{ role: 'user', text: 'plan it' }, { ...row, tool_call_id: null }]);
+    expect(mapped[0].plansProposed).toBeUndefined();
+  });
+});
+
 describe('mapTranscriptMessages · kanban tasks filed', () => {
   it('attaches the tasks a turn filed to its reply, in call order', () => {
     const [, reply] = mapTranscriptMessages([

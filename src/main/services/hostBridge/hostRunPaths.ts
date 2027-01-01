@@ -38,6 +38,9 @@ const STANDARD_HOME_GROUPS: { label: string; paths: string[] }[] = [
       '.docker/config.json',
       '.config/gh',
       '.config/gcloud',
+      // The Boundary CLI's cloud tokens, and the key file and data of features that share a folder with it.
+      '.config/boundary',
+      '.local/share/boundary',
     ],
   },
   {
@@ -94,6 +97,9 @@ const LINUX_STANDARD_HOME_GROUPS: { label: string; paths: string[] }[] = [
       '.docker/config.json',
       '.config/gh',
       '.config/gcloud',
+      // The Boundary CLI's cloud tokens, and the key file and data of features that share a folder with it.
+      '.config/boundary',
+      '.local/share/boundary',
     ],
   },
   {
@@ -130,19 +136,23 @@ export function standardHiddenGroups(platform: NodeJS.Platform = process.platfor
 
 /**
  * Boundary's `userData` (bridge tokens, grants, the audit log, and the pinned stack under it) and
- * a local stack's compose folder and data, which hold Hermes's `.env` and sessions.
+ * a local stack's compose folder and data, which hold Hermes's `.env` and sessions. With `home`,
+ * also the infrastructure data Boundary shares with other programs: it holds the server addresses
+ * tokens are sent to. The rest of `~/.local/share/boundary` is only on the Standard list, because
+ * the Boundary CLI needs it at Full.
  */
 export function floorDenyPaths(state: {
   userData: string;
   stackRoot?: string | null;
   stackData?: string | null;
-  /** On Linux, rootless Podman keeps the stack's volumes in the home folder. */
+  /** Holds the shared infrastructure data and, on Linux, rootless Podman's volumes for the stack. */
   home?: string;
   platform?: NodeJS.Platform;
 }): string[] {
   const out = [state.userData];
   if (state.stackRoot) out.push(path.join(state.stackRoot, '.env'));
   if (state.stackData) out.push(state.stackData);
+  if (state.home) out.push(path.join(state.home, '.local/share/boundary/infra'));
   if ((state.platform ?? process.platform) === 'linux' && state.home) out.push(path.join(state.home, '.local/share/containers'));
   return out;
 }

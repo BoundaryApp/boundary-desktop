@@ -119,13 +119,31 @@ export type IpcEventArgs<C extends IpcEventChannel> = [IpcEventChannels[C]] exte
   ? []
   : [payload: IpcEventChannels[C]];
 
+/** What an event is sent to: a window's page, or something standing in for several. */
+export type EventContents = Pick<WebContents, 'isDestroyed' | 'send'>;
+
+/**
+ * Several pages as one target, for code that sends to a given page but has no page of its own.
+ * `sendEvent` tells the payload watches once, however many pages there are.
+ */
+export function fanOut(pages: () => readonly EventContents[]): EventContents {
+  return {
+    isDestroyed: () => false,
+    send: (channel, ...args) => {
+      for (const page of pages()) {
+        if (!page.isDestroyed()) page.send(channel, ...args);
+      }
+    },
+  };
+}
+
 /**
  * Send a main-to-renderer event. The channel and payload are checked against
  * `IpcEventChannels`, where preload's `listen` takes its callback type from. Skips a
  * destroyed webContents.
  */
 export function sendEvent<C extends IpcEventChannel>(
-  contents: WebContents,
+  contents: EventContents,
   channel: C,
   ...args: IpcEventArgs<C>
 ): void {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hostPathForStack, stackPathForHost } from '../stackPaths';
+import { fitsStackList, hostPathForStack, stackPathForHost } from '../stackPaths';
 
 describe('stackPathForHost', () => {
   it('keeps macOS and Linux paths as they are', () => {
@@ -19,5 +19,20 @@ describe('stackPathForHost', () => {
     }
     expect(hostPathForStack('/opt/projects/x', 'win32')).toBe('/opt/projects/x');
     expect(hostPathForStack('/mnt/c/x', 'darwin')).toBe('/mnt/c/x');
+  });
+});
+
+describe('fitsStackList', () => {
+  it('judges the container path, so a Windows drive letter is fine', () => {
+    expect(fitsStackList('C:\\Users\\a\\code', 'win32')).toBe(true);
+    expect(fitsStackList('/Users/a/code', 'darwin')).toBe(true);
+  });
+
+  it('refuses a colon or line break left in the container path', () => {
+    expect(fitsStackList('C:\\a:b', 'win32')).toBe(false);
+    expect(fitsStackList('\\\\?\\C:\\a', 'win32')).toBe(false);
+    expect(fitsStackList('C:\\a\nb', 'win32')).toBe(false);
+    expect(fitsStackList('/a:b', 'darwin')).toBe(false);
+    expect(fitsStackList('C:\\a', 'darwin')).toBe(false);
   });
 });

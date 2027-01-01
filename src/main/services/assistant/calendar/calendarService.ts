@@ -60,7 +60,7 @@ import { APP_NAME } from '../../../../shared/buildIdentity';
 import { errorName } from '../../../../shared/utils/errorText';
 
 /**
- * Settings → Calendars (docs/calendar-ux-study/spec.md, Phases 1 and 2). Boundary writes each calendar
+ * Services → Calendar (docs/calendar-ux-study/spec.md, Phases 1 and 2). Boundary writes each calendar
  * into the profiles of the agents that may use it, the way it provisions the host bridge: the
  * password into the profile's `.env`, the `calendar-<slug>` entry with `hermes config set`. Hermes
  * connects new sessions to it on its own, and `reload.mcp` brings open chats and changed entries up
@@ -73,6 +73,9 @@ const MAX_TEXT = 512;
 /** caldav-mcp is built from source on first start (about 2.5 min on an M-series Mac). */
 const PREPARE_TIMEOUT_MS = 15 * 60_000;
 const PROBE_TIMEOUT_MS = 60_000;
+/** How long a recreated caldav-mcp has to report healthy, and the whole command to finish. */
+const RECREATE_HEALTHY_S = 60;
+const RECREATE_TIMEOUT_MS = 120_000;
 /** The background sign-in check (spec Phase 2, item 3). */
 const DAILY_CHECK_MS = 24 * 60 * 60_000;
 const DAILY_CHECK_TICK_MS = 60 * 60_000;
@@ -143,6 +146,38 @@ export function prepareCalendarService(): Promise<CalendarPrepareResult> {
     if (!result.success && preparing === current) preparing = null;
   });
   return current;
+}
+
+/**
+ * Recreate caldav-mcp so it forgets the sign-ins it holds. It keeps a client for an hour, keyed by
+ * address and username only, so one made with a replaced password goes on being refused.
+ *
+ * Run this once no agent would sign in with the old password. After a replace, that is when the new
+ * one is in every profile: Hermes reads it from there when it reconnects, and an agent reconnecting
+ * with the old one would fill the new container with it. After a removal, it is when Hermes has
+ * reloaded without the entry.
+ * Agents' other CalDAV calendars lose their connection too. Hermes reconnects on their next call,
+ * repeats a read, and reports a change it had already sent as uncertain.
+ *
+ * Returns whether it worked, since the replace or removal itself is done either way.
+ */
+async function recreateCalendarService(): Promise<boolean> {
+  try {
+    await getAssistantStackAccess().compose(
+      [
+        ...['--profile', CALENDAR_COMPOSE_PROFILE, 'up', '-d', '--no-deps', '--force-recreate'],
+        ...['--wait', '--wait-timeout', String(RECREATE_HEALTHY_S), CALDAV_MCP_SERVICE],
+      ],
+      { timeout: RECREATE_TIMEOUT_MS }
+    );
+    persistDebugLog('calendars', 'calendar service recreated', {});
+    return true;
+  } catch (error) {
+    // The container may be gone, so the next sign-in test starts it again.
+    preparing = null;
+    persistDebugLog('calendars', 'calendar service not recreated', { error: errorText(error) });
+    return false;
+  }
 }
 
 /** Forget a started calendar service, so the next prepare starts it again. Tests only. */
@@ -312,7 +347,19 @@ export function removeCalendar(payload: CalendarSlugPayload): Promise<CalendarAc
       deleteCalendarAccount(account.slug);
       if (mac) await syncMacCalendarTokens();
       syncHostToolListing();
-      await reloadMcp();
+      let warning = '';
+      try {
+        await reloadMcp();
+      } finally {
+        // Its sign-in would otherwise outlive the account, and connecting it again with a new
+        // password would go on using it. Last, because an open session keeps the old password until
+        // Hermes drops the entry. Also after a failed reload, since removing it again does nothing.
+        if (!mac && hasCalDavAccounts() && !(await recreateCalendarService())) {
+          warning =
+            `${account.name} is removed, but the calendar service didn’t restart. Press Test on another calendar to start it. ` +
+            `If you connect ${account.name} again within an hour and agents are refused, replace its password.`;
+        }
+      }
       // caldav-mcp serves CalDAV accounts only.
       if (!mac && !hasCalDavAccounts()) {
         const { compose } = getAssistantStackAccess();
@@ -320,7 +367,7 @@ export function removeCalendar(payload: CalendarSlugPayload): Promise<CalendarAc
         preparing = null;
       }
       persistDebugLog('calendars', 'calendar removed', { slug: account.slug });
-      return { success: true };
+      return { success: true, ...(warning ? { error: warning } : {}) };
     } catch (error) {
       return { success: false, error: errorText(error) };
     }
@@ -422,12 +469,13 @@ export function startCalendarHealthChecks(): void {
 
 /**
  * **Replace password**: test the new password against the stored address and username, then
- * write it into every profile with access and reload, as a connect does.
+ * write it into every profile with access, recreate caldav-mcp and reload.
  */
 export function replaceCalendarPassword(payload: CalendarReplacePasswordPayload): Promise<CalendarActionResult> {
   return serial(async () => {
     let pw = '';
     let saved: StoredCalendarAccount | null = null;
+    let notRecreated = '';
     try {
       const account = getCalendarAccount(String(payload?.slug ?? ''));
       if (!account) throw new CalendarInputError('That calendar isn’t connected any more.');
@@ -450,7 +498,12 @@ export function replaceCalendarPassword(payload: CalendarReplacePasswordPayload)
         lastOkAt: at,
       };
       saveCalendarAccount(saved);
-      const warning = await applyAccess(saved, saved.access, pw, progress);
+      const connectWarning = await applyAccess(saved, saved.access, pw, progress, async () => {
+        if (await recreateCalendarService()) return;
+        notRecreated =
+          'The calendar service didn’t restart, so agents may be refused for up to an hour. Replace the password again to retry.';
+      });
+      const warning = [notRecreated, connectWarning].filter(Boolean).join(' ');
       progress('done');
       persistDebugLog('calendars', 'calendar password replaced', { slug: saved.slug });
       return { success: true, account: await toCalendarAccountView(saved), ...(warning ? { error: warning } : {}) };
@@ -461,7 +514,9 @@ export function replaceCalendarPassword(payload: CalendarReplacePasswordPayload)
         return {
           success: false,
           account: await toCalendarAccountView(saved),
-          error: `The new password is saved, but not every agent has it yet. ${message} Use Change access to try again.`,
+          error: notRecreated
+            ? `The new password is saved. ${notRecreated}`
+            : `The new password is saved, but not every agent has it yet. ${message} Replace the password again to retry.`,
         };
       }
       return { success: false, error: message };

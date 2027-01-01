@@ -454,11 +454,7 @@ async function start(): Promise<void> {
           onCirclePaired(message.secrets);
           return;
         case 'circle-removed':
-          forgetCircle(message.key);
-          removedHandlers.emit(message.key, handlerFailed('removed'));
-          syncSharedServices(false);
-          showStoredCircleData();
-          syncSharingLogged(message.key);
+          circleGone(message.key);
           break;
         case 'folder-changed':
           folderChangeHandlers.emit(message.key, handlerFailed('folder-change'));
@@ -1222,14 +1218,14 @@ export function onCirclesSnapshot(handler: (snapshot: CirclesSnapshot) => void):
 }
 
 /**
- * Hear when this user leaves or deletes a Circle, at once rather than when an admin confirms the
- * leave. What only this device kept for the Circle can go then. Returns a function that stops.
+ * Hear when this user leaves a Circle, at once rather than when an admin confirms the leave. What
+ * only this device kept for the Circle can go then. Returns a function that stops.
  */
 export function onCircleLeaving(handler: (key: string) => void): () => void {
   return leavingHandlers.add(handler);
 }
 
-/** Hear when this device left or was removed from a Circle and closed it. Returns a function that stops. */
+/** Hear when this device closed a Circle it left, was removed from or deleted. Returns a function that stops. */
 export function onCircleRemoved(handler: (key: string) => void): () => void {
   return removedHandlers.add(handler);
 }
@@ -1424,11 +1420,16 @@ export function leaveCircle(key: string): Promise<CirclesResult> {
 
 export function deleteCircle(key: string): Promise<CirclesResult> {
   return run({ op: 'delete', key }, (): object => {
-    forgetCircle(key);
-    leavingHandlers.emit(key, handlerFailed('leaving'));
-    showStoredCircleData();
-    syncSharingLogged(key);
-    syncSharedServices(false);
+    circleGone(key);
     return {};
   });
+}
+
+/** The network closed a Circle for good: this user deleted it, or its removal was confirmed. */
+function circleGone(key: string): void {
+  forgetCircle(key);
+  removedHandlers.emit(key, handlerFailed('removed'));
+  syncSharedServices(false);
+  showStoredCircleData();
+  syncSharingLogged(key);
 }

@@ -44,9 +44,18 @@ import {
   getRoomVoiceSent,
   setRoomVoiceSent,
   setSessionWritingVoice,
+  forgetDeletedAgent,
+  listDeletedAgents,
+  readHermesAgentStoreSnapshot,
+  removeStoredAgent,
+  writeHermesAgentStoreKeys,
+  type HermesAgentsStoreShape,
+  listStoredChannels,
+  upsertStoredChannel,
 } from '../hermesAgentStore';
 import { setBuiltinAgentNameSource } from '../builtinAgentName';
 import type { PoolServedTurn } from '../../../../../shared/types/inference';
+import type { ProjectAgentCrossing } from '../../../../../shared/projectAgents';
 
 describe('hermesAgentStore session inference', () => {
   beforeEach(() => {
@@ -531,5 +540,159 @@ describe('rekeyRowNotesToStoredIds', () => {
     const set = vi.spyOn(opened, 'set');
     rekeyRowNotesToStoredIds(opened as never);
     expect(set).not.toHaveBeenCalled();
+  });
+});
+
+describe('removeStoredAgent', () => {
+  const agent = (slug: string, displayName: string) => ({
+    slug,
+    displayName,
+    handle: displayName,
+    role: 'Helps.',
+    builtIn: false,
+    createdAt: '2026-12-01T00:00:00.000Z',
+  });
+  const at = new Date('2026-12-28T10:00:00.000Z');
+  const crossing = (agentSlug: string): ProjectAgentCrossing => ({
+    id: `x-${agentSlug}`,
+    kind: 'agent-added',
+    agentSlug,
+    at: '2026-12-02T00:00:00.000Z',
+    folders: [],
+    channelIds: ['ch-1'],
+  });
+  /** One value for each key kept per session, for every id given. */
+  const perSession = (ids: string[]) => {
+    const each = <T,>(value: T) => Object.fromEntries(ids.map((id) => [id, value])) as Record<string, never>;
+    return {
+      sessionSpeakers: each([{ ordinal: 0, agentSlug: 'ana' }]),
+      channelPosts: each([]),
+      sessionInferenceMarks: each([]),
+      poolServedTurns: each([]),
+      sessionTurnWindows: each([]),
+      sessionCrossings: each([]),
+      sessionWritingVoiceMarks: each([]),
+      sessionProjectMarks: each([]),
+      replyEndings: each({ '2': 'stopped' }),
+      replyWritingVoices: each({ '2': 'News' }),
+      promptWritingVoices: each({ '1': 'news' }),
+      noReplies: each({}),
+      failedChats: each({ title: 'T', agentSlug: 'theo', turns: [] }),
+    };
+  };
+  const anaIds = ['ana-dm', 'ana-run', 'ana-site', 'ana-side'];
+
+  beforeEach(() => {
+    resetHermesAgentsStoreForTests(
+      [listStoredAgents()[0], agent('ana', 'Ana'), agent('theo', 'Theo')],
+      { ana: 'ana-dm', theo: 'theo-dm' }
+    );
+    writeHermesAgentStoreKeys({
+      projectThreadsByAgent: { ana: { p1: 'ana-site' }, theo: { p1: 'theo-site' } },
+      sessionMeta: {
+        'ana-dm': { agentSlug: 'ana' },
+        // Recorded under the runtime id the turn ran on.
+        'ana-run': { agentSlug: 'ana', lastSentAt: '2026-12-03T00:00:00.000Z' },
+        'ana-site': { agentSlug: 'ana', projectId: 'p1' },
+        'ana-side': { agentSlug: 'ana' },
+        'theo-dm': { agentSlug: 'theo' },
+        room: { agentSlug: 'ana', channelId: 'ch-1' },
+        // A runtime id of the room, recorded without its channel.
+        'room-run': { agentSlug: 'ana' },
+      },
+      sessionAliases: { 'ana-run': 'ana-dm', 'room-run': 'room', 'theo-run': 'theo-dm' },
+      channels: [
+        {
+          id: 'ch-1',
+          slug: 'research',
+          title: 'Research',
+          sessionId: 'room',
+          memberSlugs: ['ana', 'theo'],
+          createdAt: 'c',
+          updatedAt: 'u',
+        },
+      ],
+      ...perSession([...anaIds, 'theo-dm', 'room', 'room-run']),
+      projectAgents: { since: 's', byProject: { p1: ['ana', 'theo'], p2: ['ana'] }, newAgents: ['ana', 'theo'] },
+      projectCrossings: { p1: [crossing('ana'), crossing('theo')] },
+      roomSoulsSent: { room: { ana: 'h1', theo: 'h2' } },
+      roomVoicesSent: { room: { ana: 'v1', theo: 'v2' } },
+    });
+  });
+
+  it('removes the agent and its own conversations’ records', () => {
+    expect(removeStoredAgent('ana', at).sessionIds.sort()).toEqual(['ana-dm', 'ana-side', 'ana-site']);
+    const after = readHermesAgentStoreSnapshot();
+    expect(after.agents.map((a) => a.slug)).toEqual(['assistant', 'theo']);
+    expect(after.standingDmByAgent).toEqual({ theo: 'theo-dm' });
+    expect(after.projectThreadsByAgent).toEqual({ theo: { p1: 'theo-site' } });
+    expect(after.sessionAliases).toEqual({ 'room-run': 'room', 'theo-run': 'theo-dm' });
+    for (const key of ['sessionMeta', ...Object.keys(perSession([]))] as Array<keyof HermesAgentsStoreShape>) {
+      expect([key, Object.keys(after[key] as object).sort()]).toEqual([key, ['room', 'room-run', 'theo-dm']]);
+    }
+  });
+
+  it('leaves other agents and channel history alone', () => {
+    const before = readHermesAgentStoreSnapshot();
+    removeStoredAgent('ana', at);
+    const after = readHermesAgentStoreSnapshot();
+    expect(after.agents.find((a) => a.slug === 'theo')).toEqual(before.agents.find((a) => a.slug === 'theo'));
+    expect(after.projectCrossings).toEqual(before.projectCrossings);
+    for (const key of ['sessionMeta', 'sessionSpeakers', 'channelPosts', 'replyEndings'] as const) {
+      for (const id of ['room', 'room-run', 'theo-dm']) expect(after[key][id]).toEqual(before[key][id]);
+    }
+  });
+
+  it('takes the agent out of channels and projects', () => {
+    removeStoredAgent('ana', at);
+    const { channels, projectAgents } = readHermesAgentStoreSnapshot();
+    expect(channels.map((c) => c.memberSlugs)).toEqual([['theo']]);
+    // An empty list, not a missing one, which would mean the default membership.
+    expect(projectAgents).toEqual({ since: 's', byProject: { p1: ['theo'], p2: [] }, newAgents: ['theo'] });
+  });
+
+  it.each([
+    [{ kind: 'dm', id: 'ana-dm' }, null],
+    [{ kind: 'dm', id: 'ana-run' }, null],
+    [{ kind: 'dm', id: 'theo-dm' }, { kind: 'dm', id: 'theo-dm' }],
+    [{ kind: 'channel', id: 'ch-1' }, { kind: 'channel', id: 'ch-1' }],
+  ] as const)('clears lastOpened only when it was the agent’s (%o)', (lastOpened, expected) => {
+    writeHermesAgentStoreKeys({ lastOpened });
+    removeStoredAgent('ana', at);
+    expect(readHermesAgentStoreSnapshot().lastOpened).toEqual(expected);
+  });
+
+  it('forgets what rooms sent the agent', () => {
+    removeStoredAgent('ana', at);
+    const { roomSoulsSent, roomVoicesSent } = readHermesAgentStoreSnapshot();
+    expect(roomSoulsSent).toEqual({ room: { theo: 'h2' } });
+    expect(roomVoicesSent).toEqual({ room: { theo: 'v2' } });
+  });
+
+  it('keeps the name, once, until it is forgotten', () => {
+    removeStoredAgent('ana', at);
+    removeStoredAgent('ana', new Date('2026-12-29T10:00:00.000Z'));
+    expect(listDeletedAgents()).toEqual([{ slug: 'ana', displayName: 'Ana', handle: 'Ana', deletedAt: at.toISOString() }]);
+    forgetDeletedAgent('ana');
+    expect(listDeletedAgents()).toEqual([]);
+  });
+
+  it('is one write, so it can’t stop part way', async () => {
+    // Loaded afresh to get hold of the store it opens, over the same records.
+    vi.resetModules();
+    const fresh = await import('../hermesAgentStore');
+    fresh.readHermesAgentStoreSnapshot();
+    const { default: Store } = await import('electron-store');
+    const set = vi.spyOn(vi.mocked(Store).mock.results.at(-1)!.value as { set: () => void }, 'set');
+    fresh.removeStoredAgent('ana', at);
+    expect(set).toHaveBeenCalledOnce();
+    expect(fresh.listStoredAgents().map((a) => a.slug)).not.toContain('ana');
+  });
+
+  it('isn’t undone by a channel record read before the delete', () => {
+    const [stale] = listStoredChannels();
+    removeStoredAgent('ana', at);
+    upsertStoredChannel({ ...stale, updatedAt: 'later' });
+    expect(listStoredChannels()[0]).toMatchObject({ memberSlugs: ['theo'], updatedAt: 'later' });
   });
 });

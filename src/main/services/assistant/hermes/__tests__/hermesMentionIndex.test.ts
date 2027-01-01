@@ -71,6 +71,26 @@ describe('buildRoomMentions (ADR 0023 §6)', () => {
     n = 0;
   });
 
+  it('keeps what a deleted agent answered, and gives none of it to a new agent of the same name', () => {
+    const posts = [post('@Ana pricing?', 'woke', 1), post('@Ana dates?', 'woke', 0), post('@Ana again?', 'woke', 1)];
+    const out = buildRoomMentions({
+      channel: room(['ana-2']),
+      posts,
+      assistants: [reply('Two vendors.', 1), reply('Hello, I am new.', 3)],
+      speakers: [
+        { ordinal: 0, agentSlug: 'ana' },
+        { ordinal: 1, agentSlug: 'ana-2' },
+      ],
+      agents: [hermes, { ...ana, slug: 'ana-2' }],
+      deletedAgents: [{ slug: 'ana', displayName: 'Ana', handle: 'Ana', deletedAt: 'd' }],
+    });
+    expect(out.map((m) => [m.text, m.agentSlug, m.reply?.text])).toEqual([
+      ['@Ana pricing?', 'ana', 'Two vendors.'],
+      ['@Ana dates?', 'ana-2', undefined],
+      ['@Ana again?', 'ana-2', 'Hello, I am new.'],
+    ]);
+  });
+
   it('pairs each @ with that agent’s reply, one record per mentioned agent', () => {
     const posts = [post('@Ana and @Ben, pricing?', 'woke', 2)];
     const mentions = buildRoomMentions({

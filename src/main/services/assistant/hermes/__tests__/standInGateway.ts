@@ -83,7 +83,7 @@ async function startEndlessModel(): Promise<{ port: number; close: () => Promise
 const docker = (args: string[]) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 /** Starts the gateway on a model that never stops writing, and points Boundary's clients at it. */
-export async function startStandInGateway(): Promise<{ close: () => Promise<void> }> {
+export async function startStandInGateway(): Promise<{ container: string; close: () => Promise<void> }> {
   if (!stackRoot || !hermesImage) throw new Error(standInSkipReason);
   const ports = getStoredAssistantPorts();
   const root = process.env.BOUNDARY_ASSISTANT_ROOT;
@@ -142,7 +142,7 @@ export async function startStandInGateway(): Promise<{ close: () => Promise<void
       }
       await new Promise((r) => setTimeout(r, 500));
     }
-    return { close };
+    return { container, close };
   } catch (error) {
     await close();
     throw error;

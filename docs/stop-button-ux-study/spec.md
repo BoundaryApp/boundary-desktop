@@ -13,8 +13,8 @@ The visual source is this kit: **A · Morph** in [01-run-control.html](01-run-co
 
 | Phase | Status | Depends on |
 | --- | --- | --- |
-| 1 Run button, Stop markers, Continue | Built; live check pending | — |
-| 2 Enter mid-run: Send now, Queue, Always queue | Built; live check pending | 1 |
+| 1 Run button, Stop markers, Continue | Built; checked in the app | — |
+| 2 Enter mid-run: Send now, Queue, Always queue | Built; checked in the app | 1 |
 | 3 Add to this run (steer) | Not started; spike first | 2 |
 
 ## Goal
@@ -78,9 +78,9 @@ Stop appears only while an agent is working. It sits in the same corner as Send,
 - [x] 1.3 Esc stops a run only when no menu or popover is open. Esc in a mention list only closes the list.
 - [x] 1.4 A double-click on Send never stops the run it started.
 - [x] 1.5 A stopped reply shows "Stopped by you" with Continue (Retry in the reply row). A stop before any text shows "Stopped before Hermes replied".
-- [ ] 1.6 Continue produces a reply that picks up from the partial, with no user bubble. *(Live Hermes.)*
-- [ ] 1.7 Markers survive a reload. *(Live Hermes.)*
-- [ ] 1.8 Stop during an approval denies it (unchanged), and the tooltip says so.
+- [x] 1.6 Continue produces a reply that picks up from the partial, with no user bubble. *(Live Hermes.)*
+- [x] 1.7 Markers survive a reload. *(Live Hermes.)*
+- [x] 1.8 Stop during an approval denies it (unchanged), and the tooltip says so.
 - [x] 1.9 Screen readers hear "Send message" or "Stop response", and "Response stopped" after a stop.
 
 ## Phase 2 · Enter mid-run: Send now, Queue, Always queue
@@ -106,7 +106,7 @@ Stop appears only while an agent is working. It sits in the same corner as Send,
 - [x] 2.4 Stop pauses the queue and loses nothing. Send now on a paused chip sends it.
 - [x] 2.5 Switching chats keeps each chat's queue, and it drains on return.
 - [x] 2.6 The Always queue choice persists across restarts and can be changed in Settings.
-- [ ] 2.7 After Send now, the agent's next reply shows it saw the partial. *(Live Hermes.)*
+- [x] 2.7 After Send now, the agent's next reply shows it saw the partial. *(Live Hermes.)*
 - [x] 2.8 The Interrupted and Stopped markers are visually distinct (glyph, wording, Continue only on Stopped).
 
 ## Phase 3 · Add to this run (steer)

@@ -14,7 +14,7 @@ import type {
   TwentyRunner,
 } from '../addonRunKinds';
 import { Cancelled, StepFailed } from '../addonRunState';
-import { createAddonRuns, type AddonRemovalFacts, type AddonRemovalPlan, type AddonRunner, type AddonRuns } from '../addonRuns';
+import { createAddonRuns, type AddonGetInput, type AddonRemovalFacts, type AddonRemovalPlan, type AddonRunner, type AddonRuns } from '../addonRuns';
 
 /** A host on a store of the test's choosing (memory by default), with the stack's readiness in hand. */
 export function createTestAddonRuns(
@@ -65,12 +65,13 @@ type Behaviour = 'ok' | 'throw' | { fail: StepFailed } | { block: ReturnType<typ
 export interface FakeRunnerScript {
   fit?: Behaviour;
   start?: Behaviour;
+  wasOn?: boolean;
   plan?: AddonRemovalPlan | Error;
   removal?: Partial<Record<AddonStepId, Behaviour | { detail: string }>>;
   exclusive?: Error;
 }
 
-export type FakeRunner = AddonRunner & { calls: string[]; refreshes: number };
+export type FakeRunner = AddonRunner & { calls: string[]; refreshes: number; asked: AddonGetInput[]; ended: number };
 
 /** An add-on runner whose work records its calls in order. */
 export function fakeRunner(id: AddonId, script: FakeRunnerScript = {}): FakeRunner {
@@ -87,15 +88,22 @@ export function fakeRunner(id: AddonId, script: FakeRunnerScript = {}): FakeRunn
   const runner: FakeRunner = {
     calls,
     refreshes: 0,
+    asked: [],
+    ended: 0,
+    getEnded: () => {
+      runner.ended += 1;
+    },
     exclusive: async (work) => {
       if (script.exclusive) throw script.exclusive;
       return work();
     },
-    fit: (signal) => {
+    fit: (input, signal, _report) => {
+      runner.asked.push({ ...(input.makeRoom ? { makeRoom: true } : {}) });
       calls.push('fit');
       return behave('fit', script.fit, signal);
     },
-    start: (signal, _report) => {
+    isOn: async () => script.wasOn ?? false,
+    start: (signal, _report, _before) => {
       calls.push('start');
       return behave('start', script.start, signal);
     },
@@ -157,13 +165,17 @@ export function fakeTwentyRunner(
 /** An Actual runner over a fake store of connected budgets. */
 export function fakeActualRunner(
   script: { connect?: Behaviour; connected?: () => Promise<ConnectCheck> } = {}
-): ActualRunner & { calls: string[]; rows: Set<string> } {
+): ActualRunner & { calls: string[]; rows: Set<string>; ended: number } {
   const calls: string[] = [];
   const rows = new Set<string>();
   const slugOf = (input: ActualGetInput) => input.remote?.slug ?? 'budget';
-  return {
+  const runner: ReturnType<typeof fakeActualRunner> = {
     calls,
     rows,
+    ended: 0,
+    getEnded: () => {
+      runner.ended += 1;
+    },
     exclusive: (work) => work(),
     check: async () => {
       calls.push('check');
@@ -186,6 +198,7 @@ export function fakeActualRunner(
     },
     refresh: () => undefined,
   };
+  return runner;
 }
 
 async function behaveOn(behaviour: Behaviour | undefined, signal: AbortSignal): Promise<void> {

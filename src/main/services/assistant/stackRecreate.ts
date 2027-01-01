@@ -23,13 +23,17 @@ import {
   recordHermesCodingRoots,
 } from './coding/codingGrantStore';
 import { currentCodingPathAliases, currentCodingRoots } from './coding/codingMounts';
+import { CODING_TOOLS_KEEPALIVE_S } from './hermesAgentMcpServers';
 import { localTerminalService } from './hermes/hermesContextRoots';
 import { errorText } from '../../../shared/utils/errorText';
 import { emitProgress } from './stackLifecycle';
 import { httpAnswers, isAssistantStackReady, runBoundaryCompose, waitUntilAssistantHealthy } from './stackCompose';
 import { pollUntil } from '../../pollUntil';
 import { getAssistantStackAccess, runLiveLocalStackCompose } from './stackAccess';
+import { isStackComingUp, whenStackStartSettled } from './stackStartActivity';
 import type { IpcResult } from '../../../shared/ipc/result';
+
+const STILL_STARTING = 'The assistant is still starting. Try again once it’s ready.';
 
 /** Settings → Agent browser: the web search mode, and Hermes `.env` lines that override it. */
 export async function getWebSearchModeState(): Promise<WebSearchModeState> {
@@ -191,9 +195,16 @@ export async function recreateHermesForProjectMounts(
 }
 
 /**
+ * From compose's return until Hermes has connected to the new `opencode-mcp`: its next keepalive,
+ * then retries after about 1 s and 2 s while the new container starts listening.
+ */
+const CODING_TOOLS_RECONNECT_MS = (CODING_TOOLS_KEEPALIVE_S + 3) * 1_000;
+
+/**
  * Recreate the coding agent so new coding mounts and CODING_EXTRA_ROOTS take effect
  * (ADR 0028 §4). Hermes and its WebUI keep running under the ssh backend, so chats don't
- * drop; Hermes's own edits in new folders start at its next restart.
+ * drop; Hermes's own edits in new folders start at its next restart. Resolves once Hermes has had
+ * time to reach the new coding tools, because the access card asks for the task again right away.
  */
 export async function recreateCodingAgentForMounts(
   onProgress?: (message: string) => void
@@ -214,7 +225,10 @@ export async function recreateCodingAgentForMounts(
       ],
       { timeout: 180_000 }
     );
-    await waitUntilCodingAgentUp(getStoredAssistantPorts());
+    await Promise.all([
+      waitUntilCodingAgentUp(getStoredAssistantPorts()),
+      new Promise((resolve) => setTimeout(resolve, CODING_TOOLS_RECONNECT_MS)),
+    ]);
     // opencode-mcp just started with the current aliases too.
     recordAppliedCodingAliases(currentCodingPathAliases());
     return { success: true };
@@ -251,8 +265,17 @@ export async function isCodingRootVisible(hostPath: string): Promise<boolean> {
  * Make Hermes pick up the MCP servers of the installed add-ons, as the stack's
  * `make hermes-reload` does: force both profile bootstraps, then recreate hermes. The add-on
  * flags come from the stack's `.env`. Chats pause while hermes restarts.
+ *
+ * Refused while the stack is coming up: `compose up` runs the same bootstraps, which write the
+ * same profile settings. Once it is up, the reload waits for the start's model settings step,
+ * since add-on work that resumes at the first ready can get here before it ends.
  */
 export async function reloadHermesForAddons(): Promise<IpcResult> {
+  if (isStackComingUp()) {
+    persistDebugLog('assistant-stack', 'add-on reload refused during a start', {});
+    return { success: false, error: STILL_STARTING };
+  }
+  await whenStackStartSettled();
   return replaceHermes({
     reason: 'addon-reload',
     run: async () => {

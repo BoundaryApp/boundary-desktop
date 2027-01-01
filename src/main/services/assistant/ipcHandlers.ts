@@ -2,7 +2,7 @@ import { handle, handleResult } from '../../ipc';
 import { broadcast } from '../windows';
 import {
   ensureAssistantStackAndApplyLlm,
-  ensureAssistantStackRunning,
+  ensureAssistantStackRunningAndResume,
   ensureAssistantStackRunningInBackground,
   getAssistantStackLifecycle,
   getAssistantStackStatus,
@@ -12,6 +12,9 @@ import {
   setWebSearchModeRunning,
 } from './AssistantStackService';
 import { onAssistantStackLifecycle } from './stackLifecycle';
+import { followEngineUpgradeStage } from './engineUpgradeStage';
+import { getEngineNotice } from '../containerRuntime/engineNotice';
+import { getEngineOsUpgrade } from '../containerRuntime/engineOsUpgrade';
 import { createStartupNotifier } from './startupNotice';
 import { clearStackUpgradeResult, readStackUpgradeResult, removeStackUpgradeNeed } from './provisionSovereignStack';
 import { runExclusive } from '../addons/addonLock';
@@ -43,6 +46,7 @@ function broadcastLifecycle(snapshot: AssistantStackLifecycleSnapshot): void {
 export function registerAssistantStackHandlers(): void {
   // Before the run hosts open, so the renderer hears each change first.
   onAssistantStackLifecycle(broadcastLifecycle);
+  followEngineUpgradeStage();
   setAssistantStackReadyCallback((ready) => broadcast('assistant-stack:ready', ready));
   onCallbackStateChange(() => broadcast('stack-host:capabilities-changed', getStackCapabilities()));
 
@@ -54,7 +58,7 @@ export function registerAssistantStackHandlers(): void {
 
   handle('assistant-stack:get-lifecycle', async () => getAssistantStackLifecycle());
 
-  handleResult('assistant-stack:ensure-running', async () => ensureAssistantStackRunning());
+  handleResult('assistant-stack:ensure-running', async () => ensureAssistantStackRunningAndResume());
 
   handle('assistant-stack:ensure-running-background', async () => {
     ensureAssistantStackRunningInBackground();
@@ -65,6 +69,8 @@ export function registerAssistantStackHandlers(): void {
 
   handle('assistant-stack:get-upgrade-result', async () => readStackUpgradeResult());
   handle('assistant-stack:dismiss-upgrade-result', async () => clearStackUpgradeResult());
+  handle('assistant-stack:get-engine-notice', async () => getEngineNotice());
+  handle('assistant-stack:skip-engine-upgrade', async () => getEngineOsUpgrade().skip());
   handle('assistant-stack:reconnect-now', async () => reconnectStackHostNow());
   // The needs-you entries Boundary can do itself. They run under the add-on lock, since they
   // run add-on scripts or restart add-on services as add-on changes do.

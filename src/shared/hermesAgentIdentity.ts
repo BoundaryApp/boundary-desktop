@@ -1,4 +1,4 @@
-import { BUILTIN_ASSISTANT_SLUG, type AgentProfile } from './types/hermesAgentTypes';
+import { BUILTIN_ASSISTANT_SLUG, type AgentProfile, type DeletedAgent } from './types/hermesAgentTypes';
 
 /**
  * The built-in agent's identity (ADR 0023 §8). Boundary names it here and nowhere else;
@@ -22,6 +22,18 @@ export function builtinAgent(agents?: readonly AgentProfile[] | null): AgentProf
 /** Display name of the built-in agent. */
 export function builtinAgentName(agents?: readonly AgentProfile[] | null): string {
   return builtinAgent(agents).displayName;
+}
+
+/** An agent's name, `Ana (deleted)` for one the owner deleted, or null for a slug nobody has. */
+export function nameOfAgent(
+  slug: string,
+  agents: readonly AgentProfile[],
+  deleted: readonly DeletedAgent[] = []
+): string | null {
+  const live = agents.find((a) => a.slug === slug);
+  if (live) return live.displayName;
+  const gone = deleted.find((a) => a.slug === slug);
+  return gone ? `${gone.displayName} (deleted)` : null;
 }
 
 /** True when a new agent's name or handle would read as the built-in agent. */

@@ -49,6 +49,12 @@ export class ServerPath {
     this.notify();
   }
 
+  /** Messages taken off the screen: a send that was cancelled before Hermes got it. */
+  drop(ids: ReadonlySet<string>): void {
+    if (!this.entries.some((e) => ids.has(e.id))) return;
+    this.reset(this.entries.filter((e) => !ids.has(e.id)));
+  }
+
   /**
    * Whether a runtime message can be edited or retried: it is part of what Hermes holds, or
    * it is a failed send at the end of the chat, which sends again.

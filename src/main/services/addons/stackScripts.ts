@@ -1,6 +1,6 @@
 import { getAssistantStackAccess, getLocalStackPaths } from '../assistant/AssistantStackService';
 import { resolveAssistantUserContentRoot } from '../assistant/assistantPaths';
-import { runAddonScript, runAddonScriptPlain, runScriptJson, type AddonScript, type AddonScriptLine, type AddonScriptOutcome, type PlainOutcome, type ScriptJsonOutcome } from './addonScript';
+import { runAddonScript, runAddonScriptPlain, runScriptJson, type AddonRunOptions, type AddonScript, type AddonScriptOutcome, type PlainOutcome, type ScriptJsonOutcome } from './addonScript';
 
 // The stack's add-on scripts on the live stack: run in the stack root with the stack's script
 // environment, which in the managed stack carries Boundary's compose project, files and env, so
@@ -9,7 +9,7 @@ import { runAddonScript, runAddonScriptPlain, runScriptJson, type AddonScript, t
 export function runOnStack(
   script: AddonScript,
   args: string[],
-  options: { input?: Record<string, unknown>; secretKeys?: readonly string[]; timeoutMs?: number; onLine?: (line: AddonScriptLine) => void } = {}
+  options: AddonRunOptions = {}
 ): Promise<AddonScriptOutcome> {
   const access = getAssistantStackAccess();
   return access.scriptEnv([]).then((env) => runAddonScript({ runScript: access.runScript, env, script, args, ...options }));
@@ -19,7 +19,7 @@ export function runOnStack(
 export function runPlainOnStack(
   script: AddonScript,
   args: string[],
-  options: { input?: Record<string, unknown>; secretKeys?: readonly string[]; timeoutMs?: number } = {}
+  options: Omit<AddonRunOptions, 'onLine'> = {}
 ): Promise<PlainOutcome> {
   const access = getAssistantStackAccess();
   return access.scriptEnv([]).then((env) => runAddonScriptPlain({ runScript: access.runScript, env, script, args, ...options }));

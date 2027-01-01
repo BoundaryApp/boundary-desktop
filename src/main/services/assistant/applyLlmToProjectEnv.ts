@@ -3,7 +3,10 @@ import { rewriteLlmUrlForContainer } from './rewriteLlmUrlForContainer';
 import { LLM_PROXY_CLIENT_BASE_URL, LLM_PROXY_PLACEHOLDER_KEY } from './llmProxyAdmin';
 import type { ProjectEnv } from './projectEnv';
 import { parseEnv, removeEnvLines, writeStackEnvValues } from './stackEnv';
-import { recordOf } from '../../../shared/utils/isRecord';
+import { isRecord, recordOf } from '../../../shared/utils/isRecord';
+
+/** OpenCode's config in the stack folder, mounted at `/etc/opencode/opencode.json`. */
+export const OPENCODE_CONFIG_REL = 'opencode/opencode.local.json';
 
 export interface LlmConnectionForProject {
   endpointUrl: string;
@@ -50,13 +53,16 @@ export async function clearLlmKeysFromProjectEnv(files: StackFiles, env: Project
  *
  * The key itself goes to .env only for a local stack checkout, where Boundary doesn't
  * drive the proxy. A Boundary-managed stack gets blank key lines.
+ *
+ * `openCodeConfigChanged` says whether OpenCode's config was written; a running OpenCode then
+ * needs `refreshOpenCodeConfig`.
  */
 export async function applyLlmConnectionToProjectFiles(
   files: StackFiles,
   env: ProjectEnv,
   llm: LlmConnectionForProject,
   options: { localStack?: boolean } = {}
-): Promise<void> {
+): Promise<{ openCodeConfigChanged: boolean }> {
   const envKey = options.localStack ? llm.apiKey : '';
   const baseUrl = rewriteLlmUrlForContainer(llm.endpointUrl);
   if (await files.exists('stack', '.env')) {
@@ -83,23 +89,34 @@ export async function applyLlmConnectionToProjectFiles(
   }
 
   // OpenCode talks to llm-proxy on the compose network; the real key stays in the proxy.
-  await updateOpenCodeLocalConfig(files, {
+  const openCodeConfigChanged = await updateOpenCodeLocalConfig(files, {
     baseUrl: LLM_PROXY_CLIENT_BASE_URL,
     apiKey: LLM_PROXY_PLACEHOLDER_KEY,
     modelId: llm.modelId,
   });
+  return { openCodeConfigChanged };
 }
 
+/** The JSON object in `raw`, or null for a missing file or one cut off part way through a write. */
+function parseConfig(raw: string | null): Record<string, unknown> | null {
+  if (raw === null) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    return isRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Returns whether the file changed. */
 async function updateOpenCodeLocalConfig(
   files: StackFiles,
   llm: { baseUrl: string; apiKey: string; modelId: string }
-): Promise<void> {
-  const localPath = 'opencode/opencode.local.json';
-  const raw =
-    (await files.readText('stack', localPath)) ??
-    (await files.readText('stack', 'opencode/opencode.json'));
-  if (raw === null) return;
-  const config = JSON.parse(raw) as Record<string, unknown>;
+): Promise<boolean> {
+  const before = await files.readText('stack', OPENCODE_CONFIG_REL);
+  // Unreadable JSON starts again from the stack's template, so one bad write can't block every apply.
+  const config = parseConfig(before) ?? parseConfig(await files.readText('stack', 'opencode/opencode.json'));
+  if (config === null) return false;
 
   config.model = `local/${llm.modelId}`;
   const provider = recordOf(config.provider);
@@ -119,5 +136,9 @@ async function updateOpenCodeLocalConfig(
   provider.local = local;
   config.provider = provider;
 
-  await files.writeText('stack', localPath, `${JSON.stringify(config, null, 2)}\n`);
+  const next = `${JSON.stringify(config, null, 2)}\n`;
+  if (next === before) return false;
+  // The stack mounts this one file into the opencode container.
+  await files.writeText('stack', OPENCODE_CONFIG_REL, next, { inPlace: true });
+  return true;
 }

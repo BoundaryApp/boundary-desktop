@@ -21,6 +21,8 @@ import {
   setSessionInference,
 } from '../hermesAgentStore';
 import { beginRunningTurn, poolFloorSent, resetRunningTurnsForTests } from '../hermesRunningTurns';
+import { checkInference, takePlace } from './checkInference';
+import { resetWorkloadSchedulerForTests } from '../workloadScheduler';
 
 const probeSlotHealth = vi.fn();
 const applyLlmConnectionToHermes = vi.fn();
@@ -30,7 +32,6 @@ vi.mock('../../../onboarding/probeSlotHealth', () => ({
 }));
 
 let routerPushed = false;
-let latestServed: Record<string, unknown> | null = null;
 /** The router's latest record per session key, as `latestInferenceRouterServed(key)` reads it. */
 let servedBySession: Record<string, Record<string, unknown>> = {};
 /** The pool move each session's requests left since it was last taken. */
@@ -42,10 +43,18 @@ const takenSince: Array<[string, number]> = [];
 const sharedProviderNames = vi.fn();
 let providerPrivate = false;
 const setInferenceRouterChain = vi.fn();
+const setSessionRouterChain = vi.fn();
+let routerChain: unknown = null;
 vi.mock('../../../inference/inferenceRouterService', () => ({
   inferenceRouterPushed: () => routerPushed,
   setInferenceRouterChain: (...args: unknown[]) => setInferenceRouterChain(...args),
-  latestInferenceRouterServed: (key?: string | null) => (key ? (servedBySession[key] ?? null) : latestServed),
+  inferenceRouterChain: () => routerChain,
+  setSessionRouterChain: (...args: unknown[]) => setSessionRouterChain(...args),
+  sessionRouterChain: (): null => null,
+  moveSessionRouterChain: vi.fn(),
+  clearSessionRouterChain: vi.fn(),
+  setRouterChatGuard: vi.fn(),
+  latestInferenceRouterServed: (key: string) => servedBySession[key] ?? null,
   takeInferenceRouterPoolTurn: (key: string, since: number) => {
     takenSince.push([key, since]);
     const moved = pendingMoves[key] ?? null;
@@ -74,16 +83,25 @@ vi.mock('../../../../../../packages/circles/src/main/circlesService', async (imp
 
 vi.mock('../../hermesProfileLimits', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hermesProfileLimits')>()),
-  lookupModelContextLength: async ({ modelId }: { modelId: string }) =>
-    modelId === 'qwen3:14b' ? 32_768 : 200_000,
+  lookupModelContextLength: async ({ modelId }: { modelId: string }) => {
+    await beforeContextAnswer();
+    return modelId === 'qwen3:14b' ? localContext : 200_000;
+  },
 }));
 
+/** What the local server says `qwen3:14b` holds; undefined when the lookup fails. */
+let localContext: number | undefined = 32_768;
+let beforeContextAnswer = async (): Promise<void> => undefined;
 let remoteStack = false;
 vi.mock('../../../stackHost/stackHostLocation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../stackHost/stackHostLocation')>()),
   isRemoteStackLocation: () => remoteStack,
 }));
 
+vi.mock('../workloadLimits', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../workloadLimits')>()),
+  localTurnServer: async (): Promise<null> => null,
+}));
 vi.mock('../../AssistantStackService', () => ({
   applyLlmConnectionToHermes: (...args: unknown[]) => applyLlmConnectionToHermes(...args),
   settleHermesApply: async (): Promise<void> => undefined,
@@ -109,6 +127,7 @@ describe('ensureResolvedInferenceReady', () => {
     resetHermesAgentsStoreForTests();
     clearLastAppliedLlm();
     resetRunningTurnsForTests();
+    resetWorkloadSchedulerForTests();
     routerPushed = false;
     remoteStack = false;
     saveLocalLlmEndpoint({
@@ -120,10 +139,9 @@ describe('ensureResolvedInferenceReady', () => {
 
   it('probes local and refuses cloud fallback when unreachable', async () => {
     probeSlotHealth.mockResolvedValue({ success: true, health: 'unreachable' });
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    const result = await ensureResolvedInferenceReady('s1');
+    const result = await checkInference('s1');
     expect(result.ok).toBe(false);
-    if (result.ok === false) {
+    if ('error' in result) {
       expect(result.errorCode).toBe('local-unreachable');
     }
     expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
@@ -134,10 +152,9 @@ describe('ensureResolvedInferenceReady', () => {
       probeSlotHealth.mockResolvedValue({ success: true, health: 'unreachable' });
       // Neither cloud entry is connected, so the chain stays one direct entry.
       setSessionInference('s1', { provider: 'local', modelId: 'qwen3:14b', fallbacks });
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      const result = await ensureResolvedInferenceReady('s1');
+      const result = await checkInference('s1');
       expect(result).toMatchObject({ ok: false, errorCode: 'local-unreachable' });
-      return result.ok === false ? result.error : '';
+      return 'error' in result ? result.error : '';
     }
 
     it('names a catalog provider by its label', async () => {
@@ -155,13 +172,12 @@ describe('ensureResolvedInferenceReady', () => {
 
   it('refuses with no model chosen, except on a stack on another computer, which uses its own', async () => {
     clearOpenAiConfig();
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    expect(await ensureResolvedInferenceReady('s1')).toEqual({
+    expect(await checkInference('s1')).toEqual({
       ok: false,
       error: 'No model is chosen, so your message wasn’t sent. Choose one in Inference.',
     });
     remoteStack = true;
-    expect(await ensureResolvedInferenceReady('s1')).toEqual({ ok: true });
+    expect(await checkInference('s1')).toEqual({ ok: true });
     expect(probeSlotHealth).not.toHaveBeenCalled();
     expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
   });
@@ -171,8 +187,7 @@ describe('ensureResolvedInferenceReady', () => {
       needRestartToOpenRouter();
       probeSlotHealth.mockResolvedValue({ success: true, health: 'unreachable', error: 'fetch failed' });
       const onApply = vi.fn();
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      expect(await ensureResolvedInferenceReady('s1', onApply)).toEqual({
+      expect(await checkInference('s1', onApply)).toEqual({
         ok: false,
         error: 'OpenRouter didn’t answer, so your message wasn’t sent.',
         errorCode: 'provider-unreachable',
@@ -185,8 +200,7 @@ describe('ensureResolvedInferenceReady', () => {
     it('lets a bad key through: the provider answered, and Hermes reports it', async () => {
       needRestartToOpenRouter();
       probeSlotHealth.mockResolvedValue({ success: true, health: 'unauthorized' });
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+      expect((await checkInference('s1')).ok).toBe(true);
       expect(applyLlmConnectionToHermes).toHaveBeenCalled();
     });
 
@@ -196,12 +210,93 @@ describe('ensureResolvedInferenceReady', () => {
         slot: 'openrouter',
         endpointUrl: 'https://openrouter.ai/api/v1',
         modelId: 'anthropic/claude-sonnet-4',
+        contextLength: 200_000,
+        routed: true,
+        alone: true,
         appliedAt: '2026-09-28T00:00:00.000Z',
       });
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+      routerPushed = true;
+      const lookedUp = vi.fn(async () => undefined);
+      beforeContextAnswer = lookedUp;
+      try {
+        expect((await checkInference('s1')).ok).toBe(true);
+      } finally {
+        beforeContextAnswer = async () => undefined;
+      }
       expect(probeSlotHealth).not.toHaveBeenCalled();
+      expect(lookedUp).not.toHaveBeenCalled();
       expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
+      expect(setInferenceRouterChain).toHaveBeenCalledOnce();
+    });
+
+    it('moves a cloud model applied direct onto the router', async () => {
+      needRestartToOpenRouter();
+      setLastAppliedLlm({
+        slot: 'openrouter',
+        endpointUrl: 'https://openrouter.ai/api/v1',
+        modelId: 'anthropic/claude-sonnet-4',
+        contextLength: 200_000,
+        appliedAt: '2026-09-28T00:00:00.000Z',
+      });
+      expect((await checkInference('s1')).ok).toBe(true);
+      expect(applyLlmConnectionToHermes.mock.calls[0][0]).toMatchObject({ slot: 'openrouter', plan: { kind: 'routed' } });
+    });
+
+    it('sizes Hermes again for a cloud model that leaves a chain with a smaller fallback', async () => {
+      needRestartToOpenRouter();
+      setLastAppliedLlm({
+        slot: 'openrouter',
+        endpointUrl: 'https://openrouter.ai/api/v1',
+        modelId: 'anthropic/claude-sonnet-4',
+        contextLength: 32_768,
+        routed: true,
+        appliedAt: '2026-09-28T00:00:00.000Z',
+      });
+      routerPushed = true;
+      expect((await checkInference('s1')).ok).toBe(true);
+      expect(applyLlmConnectionToHermes.mock.calls[0][0].plan.chain.contextLength).toBe(200_000);
+    });
+
+    it('applies a chain that adds a local fallback, whose replies need a longer timeout', async () => {
+      needRestartToOpenRouter();
+      setSessionInference('s1', {
+        provider: 'openrouter',
+        modelId: 'anthropic/claude-sonnet-4',
+        fallbacks: [{ slot: 'local' }],
+      });
+      const applied = {
+        slot: 'openrouter' as const,
+        endpointUrl: 'https://openrouter.ai/api/v1',
+        modelId: 'anthropic/claude-sonnet-4',
+        contextLength: 32_768,
+        routed: true,
+        staleTimeoutS: 180,
+        appliedAt: '2026-09-28T00:00:00.000Z',
+      };
+      setLastAppliedLlm(applied);
+      routerPushed = true;
+      localContext = 32_768;
+      expect((await checkInference('s1')).ok).toBe(true);
+      expect(applyLlmConnectionToHermes).toHaveBeenCalledOnce();
+      setLastAppliedLlm({ ...applied, staleTimeoutS: 300 });
+      expect((await checkInference('s1')).ok).toBe(true);
+      expect(applyLlmConnectionToHermes).toHaveBeenCalledOnce();
+    });
+
+    it('keeps a cloud model direct where the containers can’t call this computer', async () => {
+      needRestartToOpenRouter();
+      remoteStack = true;
+      expect((await checkInference('s1')).ok).toBe(true);
+      expect(applyLlmConnectionToHermes.mock.calls[0][0].plan).toBeUndefined();
+      setLastAppliedLlm({
+        slot: 'openrouter',
+        endpointUrl: 'https://openrouter.ai/api/v1',
+        modelId: 'anthropic/claude-sonnet-4',
+        appliedAt: '2026-09-28T00:00:00.000Z',
+      });
+      expect((await checkInference('s1')).ok).toBe(true);
+      expect(applyLlmConnectionToHermes).toHaveBeenCalledOnce();
+      expect(setInferenceRouterChain).not.toHaveBeenCalled();
     });
 
     it('tells the listener before applying, and of a restart only when Hermes restarts', async () => {
@@ -213,13 +308,12 @@ describe('ensureResolvedInferenceReady', () => {
         onRestart();
         return { success: true };
       });
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      await ensureResolvedInferenceReady('s1', onApply);
+      await checkInference('s1', onApply);
       expect(onApply.mock.calls.map((call) => call[2])).toEqual([false, true]);
 
       onApply.mockClear();
       applyLlmConnectionToHermes.mockResolvedValue({ success: true });
-      await ensureResolvedInferenceReady('s1', onApply);
+      await checkInference('s1', onApply);
       expect(onApply.mock.calls.map((call) => call[2])).toEqual([false]);
     });
   });
@@ -242,16 +336,28 @@ describe('ensureResolvedInferenceReady', () => {
     applyLlmConnectionToHermes.mockResolvedValue({ success: true });
   }
 
-  it("refuses to restart Hermes under another chat's running turn (G07-3)", async () => {
+  it("waits rather than restart Hermes under another chat's running turn (G07-3)", async () => {
     needRestartToOpenRouter();
-    beginRunningTurn('req-other', ['local-chat'], null);
+    const other = takePlace('local-chat');
+    other.enter();
+    other.claim({ kind: 'none' });
     const onRestarting = vi.fn();
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    const result = await ensureResolvedInferenceReady('s1', onRestarting);
-    expect(result.ok).toBe(false);
-    if (result.ok === false) expect(result.error).toMatch(/still running/);
+    expect(await checkInference('s1', onRestarting)).toEqual({
+      ok: false,
+      wait: 'switch',
+      model: 'anthropic/claude-sonnet-4',
+    });
     expect(onRestarting).not.toHaveBeenCalled();
     expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
+    other.leave();
+    expect((await checkInference('s1')).ok).toBe(true);
+  });
+
+  it('applies though a turn that only waits is listed', async () => {
+    needRestartToOpenRouter();
+    beginRunningTurn('req-held', ['local-chat'], null, 'held');
+    expect((await checkInference('s1')).ok).toBe(true);
+    expect(applyLlmConnectionToHermes).toHaveBeenCalledOnce();
   });
 
   it('applies the resolved slot when Hermes is on a different connection', async () => {
@@ -274,8 +380,7 @@ describe('ensureResolvedInferenceReady', () => {
     });
     applyLlmConnectionToHermes.mockResolvedValue({ success: true });
     const onRestarting = vi.fn();
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    const result = await ensureResolvedInferenceReady('s1', onRestarting);
+    const result = await checkInference('s1', onRestarting);
     expect(onRestarting).toHaveBeenCalled();
     expect(applyLlmConnectionToHermes).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -306,8 +411,7 @@ describe('ensureResolvedInferenceReady', () => {
         success: true,
         health: slot === 'local' ? 'unreachable' : 'reachable',
       }));
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      const result = await ensureResolvedInferenceReady('s1');
+      const result = await checkInference('s1');
       expect(result.ok).toBe(true);
       const [connection] = applyLlmConnectionToHermes.mock.calls[0];
       expect(connection).toMatchObject({ slot: 'local', modelId: 'qwen3:14b', plan: { kind: 'routed' } });
@@ -326,8 +430,7 @@ describe('ensureResolvedInferenceReady', () => {
         appliedAt: '2026-10-29T00:00:00.000Z',
       });
       routerPushed = true;
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+      expect((await checkInference('s1')).ok).toBe(true);
       expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
       expect(setInferenceRouterChain).toHaveBeenCalledWith(expect.objectContaining({ modelId: 'qwen3:14b' }));
     });
@@ -335,8 +438,7 @@ describe('ensureResolvedInferenceReady', () => {
     it('refuses before an apply when nothing in the chain answers', async () => {
       await localThenOpenRouter();
       probeSlotHealth.mockResolvedValue({ success: true, health: 'unreachable' });
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      expect(await ensureResolvedInferenceReady('s1')).toEqual({
+      expect(await checkInference('s1')).toEqual({
         ok: false,
         error: 'Your local model and OpenRouter didn’t answer, so your message wasn’t sent.',
         errorCode: 'provider-unreachable',
@@ -354,8 +456,7 @@ describe('ensureResolvedInferenceReady', () => {
         routed: true,
         appliedAt: '2026-10-29T00:00:00.000Z',
       });
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      await ensureResolvedInferenceReady('s1');
+      await checkInference('s1');
       expect(applyLlmConnectionToHermes).toHaveBeenCalledTimes(1);
     });
 
@@ -367,8 +468,7 @@ describe('ensureResolvedInferenceReady', () => {
         modelId: 'anthropic/claude-sonnet-4',
         fallbacks: [{ slot: 'local' }],
       });
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+      expect((await checkInference('s1')).ok).toBe(true);
       const [connection] = applyLlmConnectionToHermes.mock.calls[0];
       expect(connection).toMatchObject({ slot: 'openrouter', plan: { kind: 'routed' } });
       expect(Object.keys(connection.plan.chain.upstreams)).toEqual([
@@ -377,7 +477,7 @@ describe('ensureResolvedInferenceReady', () => {
       ]);
     });
 
-    it('a chat override without fallbacks is one entry: it leaves the chain and keeps the local hard stop', async () => {
+    it('a chat override without fallbacks is one entry: it leaves the fallbacks and keeps the local hard stop', async () => {
       await localThenOpenRouter();
       setSessionInference('s1', { provider: 'local', modelId: 'qwen3:14b' });
       setLastAppliedLlm({
@@ -388,12 +488,150 @@ describe('ensureResolvedInferenceReady', () => {
         appliedAt: '2026-10-29T00:00:00.000Z',
       });
       probeSlotHealth.mockResolvedValue({ success: true, health: 'reachable' });
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+      expect((await checkInference('s1')).ok).toBe(true);
       expect(probeSlotHealth).toHaveBeenCalled();
       const [connection] = applyLlmConnectionToHermes.mock.calls[0];
-      expect(connection.plan).toBeUndefined();
+      expect(Object.keys(connection.plan.chain.upstreams)).toEqual(['local:qwen3:14b']);
     });
+  });
+});
+
+describe('a lone local model behind the model gate (ADR 0035)', () => {
+  const appliedLocal = {
+    slot: 'local' as const,
+    endpointUrl: 'http://127.0.0.1:11434/v1',
+    modelId: 'qwen3:14b',
+    contextLength: 32_768,
+    routed: true,
+    appliedAt: '2026-12-30T00:00:00.000Z',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    probeSlotHealth.mockResolvedValue({ success: true, health: 'reachable' });
+    applyLlmConnectionToHermes.mockResolvedValue({ success: true });
+    clearOpenAiConfig();
+    resetHermesAgentsStoreForTests();
+    clearLastAppliedLlm();
+    resetRunningTurnsForTests();
+    routerPushed = false;
+    remoteStack = false;
+    localContext = 32_768;
+    saveLocalLlmEndpoint({ runtime: 'ollama', endpointUrl: 'http://127.0.0.1:11434/v1/', modelId: 'qwen3:14b' });
+  });
+
+  const send = async (sessionId = 's1') =>
+    checkInference(sessionId);
+
+  it('applies it through the router with a limit', async () => {
+    expect((await send()).ok).toBe(true);
+    const [connection] = applyLlmConnectionToHermes.mock.calls[0];
+    expect(connection).toMatchObject({ slot: 'local', plan: { kind: 'routed' } });
+    expect(connection.plan.chain.upstreams['local:qwen3:14b'].limit.server).toBe('http://127.0.0.1:11434');
+  });
+
+  it('only hands the router the chain once Hermes is on it, after probing the server', async () => {
+    setLastAppliedLlm(appliedLocal);
+    routerPushed = true;
+    expect((await send()).ok).toBe(true);
+    expect((await send()).ok).toBe(true);
+    expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
+    expect(setInferenceRouterChain).toHaveBeenCalledTimes(2);
+    expect(probeSlotHealth).toHaveBeenCalledTimes(2);
+  });
+
+  it('probes the server while it looks up the context, so a hung one costs one timeout', async () => {
+    setLastAppliedLlm(appliedLocal);
+    routerPushed = true;
+    const probedBeforeAnswer: boolean[] = [];
+    beforeContextAnswer = async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      probedBeforeAnswer.push(probeSlotHealth.mock.calls.length === 1);
+    };
+    try {
+      expect((await send()).ok).toBe(true);
+    } finally {
+      beforeContextAnswer = async () => undefined;
+    }
+    expect(probedBeforeAnswer).toEqual([true]);
+    expect(probeSlotHealth).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays direct where the containers can’t call this computer, and doesn’t apply again', async () => {
+    remoteStack = true;
+    setLastAppliedLlm({ ...appliedLocal, routed: false });
+    expect((await send()).ok).toBe(true);
+    expect((await send()).ok).toBe(true);
+    expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
+    expect(setInferenceRouterChain).not.toHaveBeenCalled();
+  });
+
+  it('doesn’t apply again when the context lookup fails now and then', async () => {
+    setLastAppliedLlm(appliedLocal);
+    routerPushed = true;
+    for (const context of [undefined, 32_768, undefined]) {
+      localContext = context;
+      expect((await send()).ok).toBe(true);
+    }
+    expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
+    // A length the server does state still counts.
+    localContext = 8_192;
+    await send();
+    expect(applyLlmConnectionToHermes).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops every send while the server doesn’t answer, in today’s words', async () => {
+    setLastAppliedLlm(appliedLocal);
+    routerPushed = true;
+    probeSlotHealth.mockResolvedValue({ success: true, health: 'unreachable' });
+    const refusal = {
+      ok: false,
+      error: 'Local model unreachable. Retry, or send this message via OpenRouter.',
+      errorCode: 'local-unreachable',
+    };
+    expect(await send()).toEqual(refusal);
+    expect(await send()).toEqual(refusal);
+    expect(setInferenceRouterChain).not.toHaveBeenCalled();
+
+    // Neither the shared model nor OpenRouter is connected, so local is all that is left.
+    setSessionInference('s2', {
+      provider: 'local',
+      modelId: 'qwen3:14b',
+      fallbacks: [{ slot: 'openrouter' }, { slot: 'peer', modelId: 'm' }],
+    });
+    expect(await send('s2')).toEqual({
+      ok: false,
+      error: 'Your shared model isn’t available and your local model didn’t answer, so your message wasn’t sent.',
+      errorCode: 'local-unreachable',
+      sharedUnavailable: true,
+    });
+  });
+
+  it('refuses nothing under a private reply for an entry that can’t serve', async () => {
+    upsertStoredHermesProject({
+      id: 'p1',
+      name: 'Private',
+      inference: { mode: 'local', modelId: 'qwen3:14b', privacyLocalOnly: true },
+    } as never);
+    setConversationProjectId(['private-chat'], 'p1');
+    beginRunningTurn('req-private', ['private-chat'], null);
+    setSessionInference('s1', { provider: 'local', modelId: 'qwen3:14b', fallbacks: [{ slot: 'openrouter' }] });
+    setLastAppliedLlm(appliedLocal);
+    routerPushed = true;
+    expect((await send()).ok).toBe(true);
+  });
+
+  it('records words sent to a local server elsewhere when the router has no record under the chat’s id', async () => {
+    saveLocalLlmEndpoint({ runtime: 'ollama', endpointUrl: 'http://192.168.1.20:11434/v1/', modelId: 'qwen3:14b' });
+    setLastAppliedLlm(appliedLocal);
+    servedBySession = {};
+    const local = { key: 'local:qwen3:14b', entry: { slot: 'local' }, stale: null as null, private: true };
+    const { noteWordsCrossing } = await import('../sessionInference');
+    routerChain = { entries: [local, { ...local, key: 'openrouter:', entry: { slot: 'openrouter' } }] };
+    expect(await noteWordsCrossing('s1', 1_000)).toBe(false);
+    routerChain = { entries: [local] };
+    expect(await noteWordsCrossing('s1', 1_000)).toBe(true);
+    routerChain = null;
   });
 });
 
@@ -421,21 +659,19 @@ describe('a chain that lists a confidential pool', () => {
     setInferenceChainConfidential(null);
   });
 
-  it('skips a pool nobody serves and serves local directly', async () => {
+  it('skips a pool nobody serves and serves local alone', async () => {
     poolStatus.mockResolvedValue({ serves: false, servesPrivate: false, contextLength: null });
     setSessionInference('s1', { provider: 'local', modelId: 'qwen3:14b', fallbacks: [pool] });
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    const result = await ensureResolvedInferenceReady('s1');
+    const result = await checkInference('s1');
     expect(result).toMatchObject({ ok: true, resolved: { slot: 'local', modelId: 'qwen3:14b' } });
     const [connection] = applyLlmConnectionToHermes.mock.calls[0];
     expect(connection).toMatchObject({ slot: 'local', modelId: 'qwen3:14b' });
-    expect(connection.plan).toBeUndefined();
+    expect(Object.keys(connection.plan.chain.upstreams)).toEqual(['local:qwen3:14b']);
   });
 
   it('routes a chain whose only fallback is a pool that serves, judged at the private minimum', async () => {
     setSessionInference('s1', { provider: 'local', modelId: 'qwen3:14b', fallbacks: [pool] });
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+    expect((await checkInference('s1')).ok).toBe(true);
     expect(poolStatus).toHaveBeenCalledWith('qwen', { projectFloor: 'B' });
     const [connection] = applyLlmConnectionToHermes.mock.calls[0];
     expect(connection.plan).toMatchObject({ kind: 'routed' });
@@ -445,8 +681,7 @@ describe('a chain that lists a confidential pool', () => {
   it('never probes a pool, and doesn’t stop a send the pool can answer', async () => {
     setSessionInference('s1', { provider: 'local', modelId: 'qwen3:14b', fallbacks: [pool] });
     probeSlotHealth.mockResolvedValue({ success: true, health: 'unreachable' });
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+    expect((await checkInference('s1')).ok).toBe(true);
     expect(probeSlotHealth.mock.calls.map(([slot]) => slot)).not.toContain('confidential');
   });
 
@@ -461,8 +696,7 @@ describe('a chain that lists a confidential pool', () => {
     });
     expect((await setAppFallbacks([pool, { slot: 'openrouter' }])).success).toBe(true);
     probeSlotHealth.mockResolvedValue({ success: true, health: 'unreachable' });
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    expect(await ensureResolvedInferenceReady('s1')).toEqual({
+    expect(await checkInference('s1')).toEqual({
       ok: false,
       error: 'Your local model and OpenRouter didn’t answer, so your message wasn’t sent.',
       errorCode: 'provider-unreachable',
@@ -472,8 +706,7 @@ describe('a chain that lists a confidential pool', () => {
 
   it('plans and routes an app stack that starts with a pool, with no other fallback', async () => {
     expect((await setAppSharedModel(pool)).success).toBe(true);
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    const result = await ensureResolvedInferenceReady('s1');
+    const result = await checkInference('s1');
     expect(result).toMatchObject({ ok: true, resolved: { slot: 'confidential', modelId: 'qwen', providerDisplayName: 'Confidential' } });
     expect(probeSlotHealth).not.toHaveBeenCalled();
     const [connection] = applyLlmConnectionToHermes.mock.calls[0];
@@ -488,8 +721,7 @@ describe('a chain that lists a confidential pool', () => {
   it('refuses an app stack that starts with a pool nobody serves', async () => {
     poolStatus.mockResolvedValue({ serves: false, servesPrivate: false, contextLength: null });
     expect((await setAppSharedModel(pool)).success).toBe(true);
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    expect(await ensureResolvedInferenceReady('s1')).toEqual({
+    expect(await checkInference('s1')).toEqual({
       ok: false,
       error: 'No added provider serves qwen now. Your message wasn’t sent. You can pick another model in Inference.',
       errorCode: 'apply-failed',
@@ -547,16 +779,15 @@ describe('a private project (ADR 0033 §4)', () => {
 
   it('refuses a one-entry OpenRouter chain and applies nothing', async () => {
     pin({ mode: 'openrouter', modelId: 'anthropic/claude-sonnet-4' });
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    const result = await ensureResolvedInferenceReady('s1');
+    const result = await checkInference('s1');
     expect(result).toMatchObject({ ok: false, errorCode: 'private-refused' });
     expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
   });
 
   it('refuses a chat already pinned to OpenRouter, and keeps the pin for when Private is off', async () => {
     setSessionInference('s1', { provider: 'openrouter', modelId: 'anthropic/claude-sonnet-4' });
-    const { ensureResolvedInferenceReady, getSessionInferenceSnapshot } = await import('../sessionInference');
-    expect(await ensureResolvedInferenceReady('s1')).toMatchObject({ ok: false, errorCode: 'private-refused' });
+    const { getSessionInferenceSnapshot } = await import('../sessionInference');
+    expect(await checkInference('s1')).toMatchObject({ ok: false, errorCode: 'private-refused' });
     const snapshot = await getSessionInferenceSnapshot('s1');
     expect(snapshot.override).toMatchObject({ provider: 'openrouter' });
     expect(snapshot.resolved).toMatchObject({ privacyLocked: true, privacyRefused: true });
@@ -565,26 +796,31 @@ describe('a private project (ADR 0033 §4)', () => {
   it('refuses a cloud app default when the project inherits', async () => {
     pin({ mode: 'inherit' });
     await setAppDefault('openrouter');
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    expect(await ensureResolvedInferenceReady('s1')).toMatchObject({ ok: false, errorCode: 'private-refused' });
+    expect(await checkInference('s1')).toMatchObject({ ok: false, errorCode: 'private-refused' });
+  });
+
+  it('plans a one-off request about the chat under the same lock', async () => {
+    setSessionInference('s1', { provider: 'openrouter', modelId: 'anthropic/claude-sonnet-4' });
+    const { resolveSessionInference } = await import('../resolveSessionInference');
+    const { planSessionChain } = await import('../sessionInference');
+    const resolved = await resolveSessionInference('s1');
+    expect(await planSessionChain('s1', resolved!)).toMatchObject({ kind: 'refused', privacy: true });
   });
 
   it('refuses a chain that starts in the cloud, though a private entry follows', async () => {
     pin({ mode: 'openrouter', modelId: 'anthropic/claude-sonnet-4', fallbacks: [{ slot: 'local' }] });
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    expect(await ensureResolvedInferenceReady('s1')).toMatchObject({ ok: false, errorCode: 'private-refused' });
+    expect(await checkInference('s1')).toMatchObject({ ok: false, errorCode: 'private-refused' });
   });
 
   it('cuts a cloud fallback, so an unreachable local model stops without offering it', async () => {
     pin({ mode: 'local', modelId: 'qwen3:14b', fallbacks: [{ slot: 'openrouter' }] });
     probeSlotHealth.mockResolvedValue({ success: true, health: 'unreachable' });
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    const result = await ensureResolvedInferenceReady('s1');
+    const result = await checkInference('s1');
     expect(result).toMatchObject({ ok: false, errorCode: 'local-unreachable' });
     expect(JSON.stringify(result)).not.toContain('OpenRouter');
   });
 
-  it('leaves a routed chain for the direct local model once the lock cuts it to one entry', async () => {
+  it('cuts a routed chain to the local model alone once the lock applies', async () => {
     pin({ mode: 'local', modelId: 'qwen3:14b', fallbacks: [{ slot: 'openrouter' }] });
     setLastAppliedLlm({
       slot: 'local',
@@ -595,29 +831,26 @@ describe('a private project (ADR 0033 §4)', () => {
       appliedAt: '2026-10-29T00:00:00.000Z',
     });
     routerPushed = true;
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
-    expect(setInferenceRouterChain).not.toHaveBeenCalled();
-    expect(applyLlmConnectionToHermes.mock.calls[0][0].plan).toBeUndefined();
+    expect((await checkInference('s1')).ok).toBe(true);
+    expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
+    expect(Object.keys(setInferenceRouterChain.mock.calls[0][0].upstreams)).toEqual(['local:qwen3:14b']);
   });
 
   it('sends to a shared model whose provider is marked private', async () => {
     providerPrivate = true;
     pin({ mode: 'local', modelId: 'qwen3:14b', fallbacks: [peer, { slot: 'openrouter' }] });
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+    expect((await checkInference('s1')).ok).toBe(true);
     const { plan } = applyLlmConnectionToHermes.mock.calls[0][0];
     expect(Object.keys(plan.chain.upstreams)).toEqual(['local:qwen3:14b', 'peer:circle:bo:qwen3-8b']);
   });
 
   it('cuts a shared model whose provider is not marked private', async () => {
     pin({ mode: 'local', modelId: 'qwen3:14b', fallbacks: [peer] });
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
-    expect(applyLlmConnectionToHermes.mock.calls[0]?.[0]?.plan).toBeUndefined();
+    expect((await checkInference('s1')).ok).toBe(true);
+    expect(Object.keys(applyLlmConnectionToHermes.mock.calls[0][0].plan.chain.upstreams)).toEqual(['local:qwen3:14b']);
   });
 
-  it("won't widen the router's chain under a running private turn", async () => {
+  it('gives a wider chat its own chain under a running private turn, and leaves the default', async () => {
     await setAppFallbacks([{ slot: 'openrouter' }]);
     setLastAppliedLlm({
       slot: 'local',
@@ -629,13 +862,14 @@ describe('a private project (ADR 0033 §4)', () => {
     });
     routerPushed = true;
     beginRunningTurn('private-turn', ['s1'], null);
-    const { ensureResolvedInferenceReady } = await import('../sessionInference');
-    const result = await ensureResolvedInferenceReady('other-chat');
-    expect(result).toMatchObject({ ok: false, error: expect.stringContaining('private project') });
+    expect((await checkInference('other-chat')).ok).toBe(true);
     expect(setInferenceRouterChain).not.toHaveBeenCalled();
+    const [key, chain] = setSessionRouterChain.mock.calls[0];
+    expect(key).toBe('other-chat');
+    expect(Object.keys(chain.upstreams)).toEqual(['local:qwen3:14b', 'openrouter:']);
   });
 
-  it('won’t swap in an unlocked chat’s pool under a running private turn, though the pool serves private projects', async () => {
+  it('won’t make an unlocked chat’s pool the default under a running private turn, though the pool serves private projects', async () => {
     const { setInferenceChainConfidential } = await import('../../../inference/inferenceChainService');
     setInferenceChainConfidential({
       poolSettings: () => DEFAULT_POOL_SETTINGS,
@@ -657,10 +891,9 @@ describe('a private project (ADR 0033 §4)', () => {
       });
       routerPushed = true;
       beginRunningTurn('private-turn', ['s1'], null);
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      const result = await ensureResolvedInferenceReady('other-chat');
-      expect(result).toMatchObject({ ok: false, error: expect.stringContaining('private project') });
+      expect((await checkInference('other-chat')).ok).toBe(true);
       expect(setInferenceRouterChain).not.toHaveBeenCalled();
+      expect(setSessionRouterChain).toHaveBeenCalledOnce();
       expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
     } finally {
       setInferenceChainConfidential(null);
@@ -693,8 +926,8 @@ describe('a private project (ADR 0033 §4)', () => {
 
     it('floor is B when the pin allows level B', async () => {
       pin({ mode: 'local', modelId: 'qwen3:14b', fallbacks: [pool], allowConfidentialLevelB: true });
-      const { ensureResolvedInferenceReady, getSessionInferenceSnapshot } = await import('../sessionInference');
-      expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+      const { getSessionInferenceSnapshot } = await import('../sessionInference');
+      expect((await checkInference('s1')).ok).toBe(true);
       expect(poolStatus).toHaveBeenCalledWith('qwen', { projectFloor: 'B' });
       const { plan } = applyLlmConnectionToHermes.mock.calls[0][0];
       expect(plan.chain.upstreams['confidential:qwen'].pool).toEqual({
@@ -708,12 +941,11 @@ describe('a private project (ADR 0033 §4)', () => {
     it('undoing Allow level B stops the next send', async () => {
       pin({ mode: 'inherit', allowConfidentialLevelB: true });
       expect((await setAppSharedModel(pool)).success).toBe(true);
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+      expect((await checkInference('s1')).ok).toBe(true);
       applyLlmConnectionToHermes.mockClear();
 
       allowB('p1', false);
-      expect(await ensureResolvedInferenceReady('s1')).toMatchObject({ ok: false, errorCode: 'private-refused' });
+      expect(await checkInference('s1')).toMatchObject({ ok: false, errorCode: 'private-refused' });
       expect(poolStatus).toHaveBeenLastCalledWith('qwen', { projectFloor: 'A' });
       expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
     });
@@ -729,8 +961,8 @@ describe('a private project (ADR 0033 §4)', () => {
       const { setInferenceChainConfidential } = await import('../../../inference/inferenceChainService');
       setInferenceChainConfidential({ poolSettings: () => DEFAULT_POOL_SETTINGS, poolStatus, privateStop });
       pin({ mode: 'openrouter', modelId: 'anthropic/claude-sonnet-4', fallbacks: [pool] });
-      const { ensureResolvedInferenceReady, getSessionInferenceSnapshot } = await import('../sessionInference');
-      expect(await ensureResolvedInferenceReady('s1')).toMatchObject({ ok: false, errorCode: 'private-refused' });
+      const { getSessionInferenceSnapshot } = await import('../sessionInference');
+      expect(await checkInference('s1')).toMatchObject({ ok: false, errorCode: 'private-refused' });
       expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
       expect((await getSessionInferenceSnapshot('s1')).resolved).toMatchObject({
         privacyRefused: true,
@@ -767,59 +999,54 @@ describe('a private project (ADR 0033 §4)', () => {
         routerPushed = true;
       });
 
-      it('won’t swap in a pool planned at level B while a level A turn runs', async () => {
+      it('won’t make a pool planned at level B the default while a level A turn runs', async () => {
         beginRunningTurn('private-turn', ['s1'], null);
-        const { ensureResolvedInferenceReady } = await import('../sessionInference');
-        expect(await ensureResolvedInferenceReady('other-chat')).toMatchObject({
-          ok: false,
-          error: expect.stringContaining('private project'),
-        });
+        expect((await checkInference('other-chat')).ok).toBe(true);
         expect(setInferenceRouterChain).not.toHaveBeenCalled();
       });
 
-      it('swaps it in when the running turn’s project allows level B too', async () => {
+      it('makes it the default when the running turn’s project allows level B too', async () => {
         allowB('p1', true);
         beginRunningTurn('private-turn', ['s1'], null);
-        const { ensureResolvedInferenceReady } = await import('../sessionInference');
-        expect((await ensureResolvedInferenceReady('other-chat')).ok).toBe(true);
+        expect((await checkInference('other-chat')).ok).toBe(true);
         expect(setInferenceRouterChain).toHaveBeenCalled();
       });
 
       it('holds a running turn to the floor it was sent at, though its project allows level B since', async () => {
-        const { ensureResolvedInferenceReady } = await import('../sessionInference');
-        await ensureResolvedInferenceReady('s1');
+        await checkInference('s1');
         beginRunningTurn('private-turn', ['s1'], null);
         allowB('p1', true);
-        expect(await ensureResolvedInferenceReady('other-chat')).toMatchObject({ ok: false });
+        expect((await checkInference('other-chat')).ok).toBe(true);
         expect(setInferenceRouterChain).not.toHaveBeenCalled();
       });
 
       it('keeps a running turn at its floor when another send for that chat goes ahead at level B', async () => {
-        const { ensureResolvedInferenceReady } = await import('../sessionInference');
-        expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+        expect((await checkInference('s1')).ok).toBe(true);
         beginRunningTurn('private-turn', ['s1'], null);
         allowB('p1', true);
         // A queued send for the same chat, on the local model Hermes already serves.
+        routerPushed = true;
         setLastAppliedLlm({
           slot: 'local',
           endpointUrl: 'http://127.0.0.1:11434/v1',
           modelId: 'qwen3:14b',
+          contextLength: 32_768,
+          routed: true,
           appliedAt: '2026-10-29T00:00:00.000Z',
         });
-        expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+        expect((await checkInference('s1')).ok).toBe(true);
         expect(poolFloorSent('s1')).toBe('A');
       });
     });
 
     it('notes the floor only for a send that goes ahead', async () => {
-      const { ensureResolvedInferenceReady } = await import('../sessionInference');
-      expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+      expect((await checkInference('s1')).ok).toBe(true);
       expect(poolFloorSent('s1')).toBe('A');
       // Allowed level B, but the chat now starts on a pool nobody serves: refused, nothing sent.
       pin({ mode: 'inherit', allowConfidentialLevelB: true });
       expect((await setAppSharedModel(pool)).success).toBe(true);
       poolStatus.mockResolvedValueOnce({ serves: false, servesPrivate: false, contextLength: null });
-      expect((await ensureResolvedInferenceReady('s1')).ok).toBe(false);
+      expect((await checkInference('s1')).ok).toBe(false);
       expect(poolFloorSent('s1')).toBe('A');
     });
   });
@@ -858,7 +1085,7 @@ describe('noteFallbackServed', () => {
   beforeEach(() => {
     resetHermesAgentsStoreForTests();
     sharedProviderNames.mockReturnValue({ person: 'Ada', circle: 'Friends' });
-    latestServed = { slot: 'peer', peer, modelId: 'qwen3:14b', fellBack: true, requestedAt: 2_000, at: 2_000 };
+    servedBySession = { s1: { slot: 'peer', peer, modelId: 'qwen3:14b', fellBack: true, requestedAt: 2_000, at: 2_000 } };
   });
 
   it('marks a chat that a shared model answered, with who shared it, once per run of turns', async () => {
@@ -880,10 +1107,10 @@ describe('noteFallbackServed', () => {
     const { noteFallbackServed } = await import('../sessionInference');
     const { listSessionInferenceMarks } = await import('../hermesAgentStore');
     noteFallbackServed('s1', 1_000);
-    latestServed = { slot: 'openrouter', modelId: 'x/primary', fellBack: false, requestedAt: 3_000, at: 3_000 };
+    servedBySession = { s1: { slot: 'openrouter', modelId: 'x/primary', fellBack: false, requestedAt: 3_000, at: 3_000 } };
     noteFallbackServed('s1', 2_500);
     noteFallbackServed('s1', 2_500);
-    latestServed = { slot: 'peer', peer, modelId: 'qwen3:14b', fellBack: true, requestedAt: 5_000, at: 5_000 };
+    servedBySession = { s1: { slot: 'peer', peer, modelId: 'qwen3:14b', fellBack: true, requestedAt: 5_000, at: 5_000 } };
     noteFallbackServed('s1', 4_000);
     expect(listSessionInferenceMarks('s1').map((mark) => [mark.kind, mark.provider])).toEqual([
       ['fell-back', 'peer'],
@@ -896,7 +1123,7 @@ describe('noteFallbackServed', () => {
     const { noteFallbackServed } = await import('../sessionInference');
     const { appendSessionInferenceMark, listSessionInferenceMarks } = await import('../hermesAgentStore');
     appendSessionInferenceMark('s1', { kind: 'fell-back', provider: 'openrouter', modelId: 'x/backup' });
-    latestServed = { slot: 'peer', peer, modelId: 'qwen3:14b', fellBack: false, requestedAt: 2_000, at: 2_000 };
+    servedBySession = { s1: { slot: 'peer', peer, modelId: 'qwen3:14b', fellBack: false, requestedAt: 2_000, at: 2_000 } };
     noteFallbackServed('s1', 1_000);
     expect(listSessionInferenceMarks('s1').at(-1)).toEqual(
       expect.objectContaining({ kind: 'recovered', provider: 'peer', sharedBy: { person: 'Ada', circle: 'Friends' } })
@@ -904,7 +1131,7 @@ describe('noteFallbackServed', () => {
   });
 
   it('dates a mark from the turn, so it sits above the reply it begins with', async () => {
-    latestServed = { slot: 'peer', peer, modelId: 'qwen3:14b', fellBack: true, requestedAt: 2_000, at: 2_000 };
+    servedBySession = { s1: { slot: 'peer', peer, modelId: 'qwen3:14b', fellBack: true, requestedAt: 2_000, at: 2_000 } };
     const { noteFallbackServed } = await import('../sessionInference');
     const { listSessionInferenceMarks } = await import('../hermesAgentStore');
     noteFallbackServed('s1', 1_000);
@@ -912,7 +1139,7 @@ describe('noteFallbackServed', () => {
   });
 
   it('marks a chat that a catalog provider answered with that provider', async () => {
-    latestServed = { slot: 'provider:huggingface', modelId: 'hf-model', fellBack: true, requestedAt: 2_000, at: 2_000 };
+    servedBySession = { s1: { slot: 'provider:huggingface', modelId: 'hf-model', fellBack: true, requestedAt: 2_000, at: 2_000 } };
     const { noteFallbackServed } = await import('../sessionInference');
     const { listSessionInferenceMarks } = await import('../hermesAgentStore');
     noteFallbackServed('s1', 1_000);
@@ -922,7 +1149,7 @@ describe('noteFallbackServed', () => {
   });
 
   it('marks nothing when the primary answers a chat that never fell back', async () => {
-    latestServed = { slot: 'openrouter', modelId: 'x/primary', fellBack: false, requestedAt: 2_000, at: 2_000 };
+    servedBySession = { s1: { slot: 'openrouter', modelId: 'x/primary', fellBack: false, requestedAt: 2_000, at: 2_000 } };
     const { noteFallbackServed } = await import('../sessionInference');
     const { listSessionInferenceMarks } = await import('../hermesAgentStore');
     noteFallbackServed('s1', 1_000);
@@ -957,6 +1184,23 @@ describe('noteFallbackServed', () => {
       noteFallbackServed('s1', 9_000, true);
       expect(list('s1').map((mark) => mark.kind)).toEqual(['fell-back']);
     });
+
+    it('counts as the primary when the router’s chain holds one cloud model', async () => {
+      const list = await afterFallback();
+      setLastAppliedLlm({ ...direct, routed: true });
+      const key = 'openrouter:x/primary';
+      routerChain = {
+        entries: [{ entry: { slot: 'openrouter', modelId: 'x/primary' }, key, stale: null, private: false }],
+        upstreams: { [key]: { baseUrl: 'https://x.test/v1', modelId: 'x/primary' } },
+      };
+      try {
+        const { noteFallbackServed } = await import('../sessionInference');
+        noteFallbackServed('s1', 9_000, true);
+      } finally {
+        routerChain = null;
+      }
+      expect(list('s1').at(-1)).toMatchObject({ kind: 'recovered', provider: 'openrouter', modelId: 'x/primary' });
+    });
   });
 
   it('still marks a shared model once its provider has left the Circle', async () => {
@@ -984,7 +1228,6 @@ describe('noteFallbackServed after a turn a pool answered', () => {
 
   beforeEach(async () => {
     resetHermesAgentsStoreForTests();
-    latestServed = null;
     servedBySession = {};
     pendingMoves = {};
     mixedSessions.clear();
@@ -998,7 +1241,6 @@ describe('noteFallbackServed after a turn a pool answered', () => {
 
   afterEach(async () => {
     servedBySession = {};
-    latestServed = null;
     const { setInferenceChainConfidential } = await import('../../../inference/inferenceChainService');
     setInferenceChainConfidential(null);
   });
@@ -1036,16 +1278,6 @@ describe('noteFallbackServed after a turn a pool answered', () => {
     const { listPoolServedTurns } = await import('../hermesAgentStore');
     noteFallbackServed('s1', 1_000, true);
     expect(listPoolServedTurns('s1')[0]).toMatchObject({ level: 'B', levelCapReason: 'unreviewed-release' });
-  });
-
-  it('reads the chat’s own record before the latest answer for another chat', async () => {
-    servedBySession = { s1: pool('near', null, 2_000) };
-    latestServed = { slot: 'openrouter', modelId: 'x/other', fellBack: true, sessionKey: 's2', requestedAt: 3_000, at: 3_000 };
-    const { noteFallbackServed } = await import('../sessionInference');
-    const { listPoolServedTurns, listSessionInferenceMarks } = await import('../hermesAgentStore');
-    noteFallbackServed('s1', 1_000, true);
-    expect(listPoolServedTurns('s1').map((turn) => turn.providerId)).toEqual(['near']);
-    expect(listSessionInferenceMarks('s1')).toEqual([]);
   });
 
   it('finds the router’s record under the stored id when the turn ran under a runtime id', async () => {
@@ -1173,22 +1405,6 @@ describe('noteFallbackServed after a turn a pool answered', () => {
     expect(listPoolServedTurns('s1')).toEqual([]);
   });
 
-  it('records nothing from a pool answer without a session key', async () => {
-    latestServed = { ...pool('near', null, 2_000), sessionKey: null };
-    const { noteFallbackServed } = await import('../sessionInference');
-    const { listPoolServedTurns } = await import('../hermesAgentStore');
-    noteFallbackServed('s1', 1_000, true);
-    expect(listPoolServedTurns('s1')).toEqual([]);
-  });
-
-  it('records nothing from a pool answer the router gave another chat', async () => {
-    latestServed = { ...pool('near', null, 2_000), sessionKey: 's2' };
-    const { noteFallbackServed } = await import('../sessionInference');
-    const { listPoolServedTurns } = await import('../hermesAgentStore');
-    noteFallbackServed('s1', 1_000, true);
-    expect(listPoolServedTurns('s1')).toEqual([]);
-  });
-
   it('records nothing for a turn the pool didn’t answer since it began', async () => {
     servedBySession = { s1: pool('near', null, 500) };
     const { noteFallbackServed } = await import('../sessionInference');
@@ -1311,7 +1527,6 @@ describe('noteWordsCrossing (boundary zones decision 10)', () => {
     resetHermesAgentsStoreForTests();
     clearOpenAiConfig();
     clearLastAppliedLlm();
-    latestServed = null;
     servedBySession = {};
     sharedProviderNames.mockReturnValue({ person: 'Ada', circle: 'Friends' });
     const { setInferenceChainConfidential } = await import('../../../inference/inferenceChainService');
@@ -1325,7 +1540,6 @@ describe('noteWordsCrossing (boundary zones decision 10)', () => {
 
   afterEach(async () => {
     servedBySession = {};
-    latestServed = null;
     const { setInferenceChainConfidential } = await import('../../../inference/inferenceChainService');
     setInferenceChainConfidential(null);
   });
@@ -1383,8 +1597,7 @@ describe('noteWordsCrossing (boundary zones decision 10)', () => {
     }
   });
 
-  it('uses the applied model on a direct chain, and never another chat’s router answer', async () => {
-    latestServed = { slot: 'openrouter', modelId: 'x', fellBack: false, requestedAt: T + 1, at: T + 2, sessionKey: 's2' };
+  it('uses the applied model on a direct chain, and nothing when none is applied', async () => {
     expect((await noted(null)).added).toBe(false);
     setLastAppliedLlm({
       slot: 'openrouter',

@@ -4,7 +4,7 @@
 - Status: Accepted (2026-10-10)
 - Parent: [0008](0008-multi-agent-channels-and-wake.md)
 - Amends: [0008](0008-multi-agent-channels-and-wake.md) §2 (membership is reversible) and §7 (the draft card), [0007](0007-multi-agent-dms-and-roster.md) §4 (the roster can edit)
-- Related: [0009](0009-channel-default-is-post.md), [0014](0014-tabbed-inspector.md), [0023](0023-chat-types-and-hermes-home.md), [0024](0024-chats-belong-to-projects.md)
+- Related: [0009](0009-channel-default-is-post.md), [0014](0014-tabbed-inspector.md), [0023](0023-chat-types-and-hermes-home.md), [0024](0024-chats-belong-to-projects.md), [0088](0088-delete-agent.md) (deleting an agent, and how its old replies are named)
 - Sources: [`06-channels.html`](../chat-ux-study/06-channels.html) (F), [`07-agents.html`](../chat-ux-study/07-agents.html) (G)
 
 ## Context

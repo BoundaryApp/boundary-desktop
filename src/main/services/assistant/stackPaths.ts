@@ -20,6 +20,15 @@ export function stackPathForHost(hostPath: string, platform: NodeJS.Platform = p
   return `/mnt/${match[1].toLowerCase()}${rest ? `/${rest}` : ''}`;
 }
 
+/**
+ * Whether a host path can go in the stack's lists and a bind, judged as the containers see it: a
+ * Windows drive letter's colon is gone by then, any other colon splits a list or a bind, and a
+ * line break splits `.env`.
+ */
+export function fitsStackList(hostPath: string, platform: NodeJS.Platform = process.platform): boolean {
+  return !/[:\n\r]/.test(stackPathForHost(hostPath, platform));
+}
+
 /** The host path for a path `stackPathForHost` produced. Other paths come back unchanged. */
 export function hostPathForStack(stackPath: string, platform: NodeJS.Platform = process.platform): string {
   if (platform !== 'win32') return stackPath;

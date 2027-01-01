@@ -37,6 +37,8 @@ export interface RunProgressView {
   waitingFor: string | null;
   steps: ProgressStep[];
   error?: ProgressFailure;
+  /** Facts from the run's input the screen reads, such as an update's version. */
+  facts?: Record<string, unknown>;
   /** Stop was asked and the run hasn't ended yet. */
   stopping: boolean;
   /** How a run this process ended on request ended: Stop on a waiting run, or Give up. */

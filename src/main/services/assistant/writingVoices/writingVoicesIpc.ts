@@ -53,6 +53,17 @@ export async function pickWritingVoiceSamples(): Promise<WritingVoicePickResult>
   return { canceled: false, paths: picked };
 }
 
+/** Moves the voice to the Trash and clears it from the agents and chats that used it. */
+export async function trashWritingVoice(id: string): Promise<WritingVoiceActionResult> {
+  const result = await deleteWritingVoice(id, { trash: (folder) => shell.trashItem(folder) });
+  if (result.success) {
+    clearWritingVoiceFromAgents(id);
+    clearWritingVoiceFromChats(id);
+    broadcast('writing-voices:changed');
+  }
+  return result;
+}
+
 /** Start a calibration without waiting for it; progress goes to every window. */
 function startCalibration(id: string): WritingVoiceActionResult {
   if (!listWritingVoiceRecords().some((v) => v.id === id)) {
@@ -121,15 +132,7 @@ export function registerWritingVoiceHandlers(): void {
   handleResult('writing-voices:rename', async (_event, id: string, name: string) =>
     voicesChanged(await renameWritingVoice(id, name))
   );
-  handleResult('writing-voices:delete', async (_event, id: string) => {
-    const result = await deleteWritingVoice(id, { trash: (folder) => shell.trashItem(folder) });
-    if (result.success) {
-      clearWritingVoiceFromAgents(id);
-      clearWritingVoiceFromChats(id);
-      broadcast('writing-voices:changed');
-    }
-    return result;
-  });
+  handleResult('writing-voices:delete', (_event, id: string) => trashWritingVoice(id));
   handleResult('writing-voices:chat-get', async (_event, sessionId: string) => ({
     success: true as const,
     voice: await getChatWritingVoice(chatVoiceKey(sessionId)),

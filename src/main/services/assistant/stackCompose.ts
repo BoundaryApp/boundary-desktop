@@ -48,7 +48,8 @@ import {
   runComposeStreaming,
 } from '../containerRuntime';
 import { type ProjectEnv } from './projectEnv';
-import { writeStackEnvValues } from './stackEnv';
+import { readStackEnv, writeStackEnvValues } from './stackEnv';
+import { staleTimeoutOverride } from './hermesStreamTimeout';
 import {
   ensureOpenCodeConfigFile,
   hermesConfigExists,
@@ -59,6 +60,7 @@ import {
   resolveBoundaryOverlayPath,
 } from './assistantPaths';
 import {
+  getLastAppliedLlm,
   getStoredAssistantPorts,
   getStoredIsolationMode,
   getStoredPortOffset,
@@ -68,7 +70,7 @@ import {
 import { isLocalAssistantStackMode } from './localStackMode';
 import { LIVE_STACK_PS_ARGS, liveForeignProjectsAt } from './liveLocalStack';
 import { tryResolveAssistantRoot } from './resolveAssistantRoot';
-import { getStackEndpoints } from '../stackHost/activeStack';
+import { getStackEndpoints, stackFilesAt } from '../stackHost/activeStack';
 import type { StackFiles } from '../stackHost/types';
 import {
   chooseAssistantPorts,
@@ -403,6 +405,20 @@ function hostUidGidEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+/**
+ * The stale-stream timeout Boundary last wrote to Hermes, for the bootstraps to write too. They
+ * would size it from LLM_BINDING_HOST, the chain's first entry, where Boundary sizes it for the
+ * slowest; Boundary then wrote its own value and restarted Hermes on every start. Empty before
+ * the first model is applied, and when the stack's `.env` sets the timeout.
+ */
+async function staleTimeoutEnv(root: string): Promise<NodeJS.ProcessEnv> {
+  const seconds = getLastAppliedLlm()?.staleTimeoutS;
+  if (seconds === undefined) return {};
+  const env = await readStackEnv(stackFilesAt(root), 'stack', '.env');
+  if (staleTimeoutOverride(env.HERMES_PROXY_STALE_TIMEOUT) !== null) return {};
+  return { HERMES_PROXY_STALE_TIMEOUT: String(seconds) };
+}
+
 export async function buildBoundaryComposeContext(options: {
   openCodeConfigFile?: string;
   workspaceRoot?: string;
@@ -475,6 +491,7 @@ export async function buildBoundaryComposeContext(options: {
       [WEB_SEARCH_MODE_ENV]: getWebSearchMode(),
       // The overlay gives this to caldav-mcp only (calendar spec, Phase 0 S7).
       BOUNDARY_CALDAV_TZ: hostTimeZone(),
+      ...(await staleTimeoutEnv(root)),
       ...options.env,
     },
   };

@@ -57,6 +57,7 @@ function setup(
   updater.current = overrides.version ?? '0.0.1-rc.9';
   const squirrel = new EventEmitter();
   const runningWork = vi.fn(async (): Promise<RunningWorkItem[]> => []);
+  const callLive = vi.fn(() => false);
   const installAndRestart = vi.fn();
   const onChange = vi.fn();
   const service = new UpdateService({
@@ -76,11 +77,12 @@ function setup(
       },
     },
     runningWork,
+    callLive,
     installAndRestart,
     onChange,
     log: vi.fn(),
   });
-  return { service, updater, squirrel, runningWork, installAndRestart, values, onChange };
+  return { service, updater, squirrel, runningWork, callLive, installAndRestart, values, onChange };
 }
 
 async function ready(service: UpdateService, updater: FakeUpdater, squirrel: EventEmitter) {
@@ -385,6 +387,52 @@ describe('UpdateService', () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(installAndRestart).toHaveBeenCalledOnce();
     expect(onChange.mock.lastCall?.[0]).toMatchObject({ restarting: true, restartIn: null });
+  });
+
+  describe('during a Circle call (BD-1046)', () => {
+    const task = { id: 'task:1', kind: 'task' as const, title: 'A', detail: '' };
+
+    it('names the call before restarting', async () => {
+      const { service, updater, squirrel, callLive, installAndRestart } = setup();
+      await ready(service, updater, squirrel);
+      callLive.mockReturnValue(true);
+      expect(await service.restart({ force: false })).toEqual({
+        status: 'work-running',
+        items: [{ id: 'call', kind: 'call', title: 'A Circle call', detail: 'Restarting leaves it' }],
+      });
+      expect(installAndRestart).not.toHaveBeenCalled();
+    });
+
+    it('waits for a call that began while it waited for other work', async () => {
+      const { service, updater, squirrel, callLive } = setup();
+      await ready(service, updater, squirrel);
+      service.restartWhenFinished([task]);
+      callLive.mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(service.snapshot().restartIn).toBeNull();
+      expect(service.snapshot().waiting.map(({ id, finished }) => [id, finished])).toEqual([
+        ['task:1', true],
+        ['call', false],
+      ]);
+      callLive.mockReturnValue(false);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(service.snapshot()).toMatchObject({ waiting: [], restartIn: 30 });
+    });
+
+    it('goes back to waiting when a call begins during the countdown, and restarts after it', async () => {
+      const { service, updater, squirrel, callLive, installAndRestart } = setup();
+      await ready(service, updater, squirrel);
+      service.restartWhenFinished([task]);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(29_000);
+      callLive.mockReturnValue(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(installAndRestart).not.toHaveBeenCalled();
+      expect(service.snapshot()).toMatchObject({ restartIn: null, waiting: [{ id: 'call', finished: false }] });
+      callLive.mockReturnValue(false);
+      await vi.advanceTimersByTimeAsync(15_000 + 30_000);
+      expect(installAndRestart).toHaveBeenCalledOnce();
+    });
   });
 
   it('stops the last call on Not now, and the update stays ready', async () => {

@@ -1,0 +1,35 @@
+{
+  "slides": [
+    {
+      "title": "Settings is one page, with search",
+      "body": "Settings no longer has tabs. Theme and other short settings are on the page, and each larger one is a row that shows its current state and opens in a sheet. The search at the top also finds settings on other screens, such as model connections in Inference, and opens them. Calendars are now in Services. Stop agent is on the Settings page as well as in Computer access.",
+      "image": "settings-page"
+    },
+    {
+      "title": "See what a coding task is doing, and stop it",
+      "body": "While the agent waits on a coding task, the chat shows how long it has run, its current step and when it last did something, or that it's waiting for permission. Output shows what the coding agent has written so far, and Open in OpenCode opens the task in your browser, already signed in. Stop now ends the coding task too. Before, the task kept running commands and changing files after you stopped the reply. A task started right after you add a coding folder is no longer refused.",
+      "image": "coding-progress"
+    },
+    {
+      "title": "Take back a message that's waiting",
+      "body": "When a message has to wait for the local model or for a model switch, its chat now says Held in the left panel, and Cancel puts the text back in the message box. A waiting message also survives quitting: Boundary sends it the next time it opens, or keeps it with Retry if it can't.",
+      "image": "held-message"
+    },
+    {
+      "title": "Delete an agent",
+      "body": "Agents you made now have Delete agent… at the end of their details. It deletes the agent's conversations, memory, skills, scheduled jobs and saved sign-ins, and can't be undone. What the agent wrote in channels stays, marked as deleted. The built-in agent can't be deleted.",
+      "image": "delete-agent"
+    },
+    {
+      "title": "Text that could reach the wrong model",
+      "body": "This update fixes two ways your text could go to a model you hadn't chosen for it. After you changed models, a coding task could use OpenCode's own hosted model. Coding tasks now use only the models you set in Boundary, and fail if they can't; providers you added in OpenCode itself no longer work there. And a private chat's title or memory request could go to a cloud model you had since used in another chat. Both fixes need the agent stack on this computer. The agent's browser also can't choose where its downloads go any more: they land in Chrome's own download folder and never replace a file.",
+      "noImage": "The fixes change where requests and downloads go, with no screen to show."
+    },
+    {
+      "title": "Get started, agent stack 0.3.26 and smaller changes",
+      "body": "A new chat with the built-in agent shows a short list of setup steps, such as connecting a calendar, until you finish them or press Hide. This update moves the agent stack from 0.3.25 to 0.3.26, so the first start takes longer. Don't go back to an older version of Boundary afterwards: add-on data is updated to a format older versions can't use. If Boundary runs its own container engine, Actual Budget, Bitwarden, n8n and LightRAG can now make room when memory is short, and Boundary offers memory back after you turn add-ons off. Cancelling the install of Bitwarden, Todo lists, email, email aliases, n8n or LightRAG now stops it. Removing n8n with its data now deletes your workflows. When a local model or OpenRouter won't connect, the reason shows in its own card. A channel nobody has replied in stays a channel after a restart, and Open in from Mentions lands on the message. A new calendar password works right away. Try again after a failed Twenty install keeps the read-only access you chose; before, the agent could end up with write access, so check Twenty's access if you've retried an install. If you open another chat or project before a new chat's first reply starts, your view stays where you are, in the agent panel too, and messages you queued stay with the chat you wrote them in. Switching to a project with no chats now opens an empty chat; before, the last chat's messages could stay on screen and be sent along with your next one. Restart to Update now asks first if you're on a Circle call. Deleting a Circle stops syncing its shared folders and keeps the files. A login request the agent has stopped waiting for now clears, and a failed Connect still shows after you switch chats.",
+      "image": "get-started"
+    }
+  ],
+  "guides": []
+}

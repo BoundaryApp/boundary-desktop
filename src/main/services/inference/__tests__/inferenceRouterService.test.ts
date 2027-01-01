@@ -29,12 +29,11 @@ afterEach(async () => {
 });
 
 describe('inference router service', () => {
-  it('keeps the latest answer per session beside the latest overall', async () => {
+  it('keeps the latest answer per session', async () => {
     await service.ensureInferenceRouter();
     started.options!.onServed!(served('s1', 'local'));
     started.options!.onServed!(served('s2', 'cloud'));
     started.options!.onServed!(served(null, 'peer'));
-    expect(service.latestInferenceRouterServed()?.entryKey).toBe('peer');
     expect(service.latestInferenceRouterServed('s1')?.entryKey).toBe('local');
     expect(service.latestInferenceRouterServed('s2')?.entryKey).toBe('cloud');
     expect(service.latestInferenceRouterServed('s3')).toBeNull();
@@ -127,7 +126,6 @@ describe('inference router service', () => {
     started.options!.onServed!(served('s1', 'local'));
     await service.stopInferenceRouter();
     expect(service.latestInferenceRouterServed('s1')).toBeNull();
-    expect(service.latestInferenceRouterServed()).toBeNull();
   });
 
   it('sends pool entries to the current sender, and finds them unreachable without one', async () => {
@@ -154,12 +152,91 @@ describe('inference router service', () => {
     expect(send).toHaveBeenLastCalledWith('m', { tools: [] }, signal, { sessionKey: null, privateProject: false, tools: false });
   });
 
-  describe('once chains', () => {
-    const chainTo = (modelId: string): RouterChain => ({
-      entries: [{ entry: { slot: 'local' }, key: modelId, stale: null, private: true }],
-      upstreams: { [modelId]: { baseUrl: `http://${modelId}.test/v1`, modelId } },
-      modelId,
+  const chainTo = (modelId: string): RouterChain => ({
+    entries: [{ entry: { slot: 'local' }, key: modelId, stale: null, private: true }],
+    upstreams: { [modelId]: { baseUrl: `http://${modelId}.test/v1`, modelId } },
+    modelId,
+  });
+
+  describe('session chains', () => {
+    afterEach(() => service.setRouterChatGuard(null));
+
+    it('serves a once chain first, then the session’s, then the default', async () => {
+      await service.ensureInferenceRouter();
+      const [once, own, shared] = ['once', 'own', 'shared'].map(chainTo);
+      service.setInferenceRouterChain(shared);
+      service.setSessionRouterChain('s1', own);
+      const release = service.routeOnce('s1', once);
+      expect(started.options!.getChain('s1')).toBe(once);
+      release();
+      expect(started.options!.getChain('s1')).toBe(own);
+      expect(started.options!.getChain('s2')).toBe(shared);
+      expect(started.options!.getChain(null)).toBe(shared);
+      expect(service.activeRouterChains()).toEqual([shared, own]);
+      service.clearSessionRouterChain('s1');
+      expect(started.options!.getChain('s1')).toBe(shared);
     });
+
+    it('drops the oldest past the limit, but never a running turn’s', async () => {
+      await service.ensureInferenceRouter();
+      service.setRouterChatGuard({ running: (key) => key === 's0', cut: (chain) => chain });
+      for (let i = 0; i <= 501; i += 1) service.setSessionRouterChain(`s${i}`, chainTo(`m${i}`));
+      expect(service.sessionRouterChain('s0')?.modelId).toBe('m0');
+      expect(service.sessionRouterChain('s1')).toBeNull();
+      expect(service.sessionRouterChain('s2')).toBeNull();
+      expect(service.sessionRouterChain('s3')?.modelId).toBe('m3');
+      expect(service.activeRouterChains()).toHaveLength(500);
+    });
+
+    it('asks the guard about each request, naming the chat the chain is for', async () => {
+      await service.ensureInferenceRouter();
+      const [own, shared, cut] = ['own', 'shared', 'cut'].map(chainTo);
+      const guard = { running: () => false, cut: vi.fn(() => cut) };
+      service.setRouterChatGuard(guard);
+      expect(started.options!.getChain('s1')).toBeNull();
+      service.setInferenceRouterChain(shared);
+      service.setSessionRouterChain('root', own, 'branch');
+      expect(started.options!.getChain('root')).toBe(cut);
+      expect(guard.cut).toHaveBeenLastCalledWith(own, 'root', 'branch');
+      expect(started.options!.getChain('s1')).toBe(cut);
+      expect(guard.cut).toHaveBeenLastCalledWith(shared, 's1', null);
+    });
+
+    it('forgets them when the router stops', async () => {
+      service.setSessionRouterChain('s1', chainTo('own'));
+      await service.stopInferenceRouter();
+      expect(service.sessionRouterChain('s1')).toBeNull();
+      expect(service.activeRouterChains()).toEqual([]);
+    });
+
+    it('moves a chain to the id its chat’s session was replaced by, unless another chat has the key', async () => {
+      await service.ensureInferenceRouter();
+      const [own, other] = ['own', 'other'].map(chainTo);
+      service.setSessionRouterChain('old', own, 'old');
+      service.moveSessionRouterChain({ key: 'old', sessionId: 'old' }, { key: 'new', sessionId: 'new' });
+      expect(service.sessionRouterChain('new')).toBe(own);
+      expect(service.sessionRouterChain('old')).toBeNull();
+      // A branch's key is its parent's, and the parent sent last.
+      service.setSessionRouterChain('parent', other, 'parent');
+      service.moveSessionRouterChain({ key: 'parent', sessionId: 'branch' }, { key: 'branch-2', sessionId: 'branch-2' });
+      expect(service.sessionRouterChain('parent')).toBe(other);
+      expect(service.sessionRouterChain('branch-2')).toBeNull();
+    });
+
+    it('compares chains by what they send requests to', () => {
+      const chain = chainTo('m');
+      const again = chainTo('m');
+      // Each plan makes a new limit, and lists entries that can't serve.
+      chain.upstreams.m.limit = { server: 'http://m.test', requests: async () => 1 };
+      again.upstreams.m.limit = { server: 'http://m.test', requests: async () => 2 };
+      again.entries.push({ entry: { slot: 'openrouter' }, key: 'openrouter:', stale: 'slot-not-configured', private: false });
+      expect(service.sameRouterChain(chain, again)).toBe(true);
+      again.upstreams['openrouter:'] = { baseUrl: 'https://cloud.test/v1', modelId: 'c' };
+      expect(service.sameRouterChain(chain, again)).toBe(false);
+    });
+  });
+
+  describe('once chains', () => {
     const applied = chainTo('applied');
     const own = chainTo('own');
 
@@ -196,21 +273,10 @@ describe('inference router service', () => {
       again();
     });
 
-    it('keeps a once answer out of the latest answer a chat without a key falls back to', async () => {
-      await service.ensureInferenceRouter();
-      started.options!.onServed!(served(null, 'peer'));
-      const release = service.routeOnce('once-1', own);
-      started.options!.onServed!(served('once-1', 'own'));
-      expect(service.latestInferenceRouterServed()?.entryKey).toBe('peer');
-      release();
-    });
-
     it('records nothing for a once key answered after its release', async () => {
       await service.ensureInferenceRouter();
-      started.options!.onServed!(served(null, 'peer'));
       service.routeOnce('once-1', own)();
       started.options!.onServed!({ ...served('once-1', 'own'), pool: { providerId: 'a', moved: 'rate-limited' } });
-      expect(service.latestInferenceRouterServed()?.entryKey).toBe('peer');
       expect(service.latestInferenceRouterServed('once-1')).toBeNull();
       expect(service.takeInferenceRouterPoolTurn('once-1', 0)).toEqual({ moved: null, mixedProviders: false });
     });

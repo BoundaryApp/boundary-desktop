@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { loadYaml } from '../../loadYaml';
 import {
   AGENT_MCP_SERVERS,
+  CODING_TOOLS_KEEPALIVE_S,
   agentEnvValues,
   agentMcpEnvPlan,
   defaultMcpServerEntries,
@@ -37,7 +38,7 @@ describe('defaultMcpServerEntries', () => {
       },
     };
     expect(defaultMcpServerEntries(defaultConfig)).toEqual([
-      ['mcp_servers.opencode', loadYaml(OPENCODE_YAML)],
+      ['mcp_servers.opencode', { ...(loadYaml(OPENCODE_YAML) as object), keepalive_interval: CODING_TOOLS_KEEPALIVE_S }],
       [
         'mcp_servers.todos',
         { url: 'http://vikunja:3456/api/v2/mcp', timeout: 60, headers: { Authorization: 'Bearer todo-secret-123' } },

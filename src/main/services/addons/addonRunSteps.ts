@@ -128,6 +128,18 @@ async function underLock(
   });
 }
 
+/**
+ * Runs the steps of a Get that hold memory for the add-on (ADR 0055 §3), then lets go of it. A quit
+ * keeps it. Call it after `ctx.need`: a park isn't the Get's end.
+ */
+export async function untilGetEnds<T>(hooks: DefinitionHooks, runner: { getEnded(): void }, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } finally {
+    if (!hooks.suspended()) runner.getEnded();
+  }
+}
+
 /** Every run's input: which add-on it is for, and what its kind asks (`I`). */
 export type AddonRunInput<I = object> = I & { addon: AddonId };
 /** Finds the runner an installer registered for an add-on. */

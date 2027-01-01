@@ -3,7 +3,7 @@
  * v0.3.17) as Boundary's Import history runs it (ADR 0070 §7, §14). Exports one synthetic Hermes
  * home and imports it into another, each in a throwaway container (sessionsStackKit): a title the
  * target holds is renamed, a session already there is skipped, a profile the target lacks is
- * reported, and a second import skips every session. A `boundary.json` written beside the export
+ * reported, a second import skips every session, and messages keep their order and times. A `boundary.json` written beside the export
  * is reviewed, its missing agent created and its records reapplied after the real import (ADR
  * 0070 §5, §6, §8). Needs the stack's checkout, Docker and the image, not a running stack.
  */
@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ChatHistoryState } from '../../../../shared/types/chatHistory';
+import { toUnixSeconds } from '../../../../shared/messageTime';
 import type { HermesProjectRecord } from '../../../../shared/types/hermesProjectTypes';
 import type { BoundaryHistoryFile } from '../chatHistory/boundaryHistory';
 import type { HermesAgentsStoreShape } from '../hermes/hermesAgentStore';
@@ -169,6 +170,41 @@ print(json.dumps(out))
         expect(skipped.sort()).toEqual(expected);
       }
       expect(JSON.stringify(lines)).not.toContain(MARKER);
+    });
+
+    it('keeps each message’s order and time, and a time of 0 as no time', async () => {
+      const dated = path.join(tmp, 'target-dated');
+      makeHermesHome(dated, ['coder']);
+      const from = path.join(tmp, 'dated');
+      fs.mkdirSync(from, { mode: 0o700 });
+      // 600 messages, one every ten minutes, one of them without a time.
+      const start = Math.floor(Date.now() / 1000) - 12 * 86_400;
+      const messages = Array.from({ length: 600 }, (_, n) => ({
+        role: n % 2 === 0 ? 'user' : 'assistant',
+        content: `Message ${n}`,
+        timestamp: n === 226 ? 0 : start + n * 600,
+      }));
+      const session = { id: 's-dated', source: 'boundary', title: 'Dated', started_at: start, messages };
+      fs.writeFileSync(path.join(from, 'coder.jsonl'), `${JSON.stringify(session)}\n`, { mode: 0o600 });
+      const profile = { name: 'coder', file: 'coder.jsonl', sessions: 1, messages: messages.length, session_ids: ['s-dated'] };
+      fs.writeFileSync(path.join(from, 'manifest.json'), JSON.stringify({ format: 'assistant-sessions/1', profiles: [profile] }), { mode: 0o600 });
+
+      const outcome = await runSessionsImport({ commands: stackCommands(stack), from, env: { SESSIONS_PY: hermesPython(dated).join(' ') } });
+      expect(outcome).toMatchObject({ kind: 'done', profiles: [{ profile: 'coder', imported: 1 }] });
+
+      const held = JSON.parse(
+        runHermesPython(
+          dated,
+          `
+import json, sqlite3
+db = sqlite3.connect("/opt/data/profiles/coder/state.db")
+print(json.dumps(db.execute("select role, content, timestamp from messages where session_id = 's-dated' order by id").fetchall()))
+`
+        )
+      ) as Array<[string, string, number]>;
+      expect(held).toEqual(messages.map((m) => [m.role, m.content, m.timestamp]));
+      // As Boundary reads a history's times.
+      expect(held.flatMap(([, , at], n) => (toUnixSeconds(at) === null ? [n] : []))).toEqual([226]);
     });
 
     it('creates the missing agent, imports into it and reapplies boundary.json, once', async () => {

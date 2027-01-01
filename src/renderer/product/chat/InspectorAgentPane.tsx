@@ -95,6 +95,7 @@ export function AgentPane({
   onAddToChannel,
   onEdit,
   onEditSoul,
+  onDelete,
   soulSeq = 0,
 }: {
   agent: AgentProfile;
@@ -110,6 +111,8 @@ export function AgentPane({
   onEdit?: () => void;
   /** Every agent's soul is editable in the app, the built-in one's included (ADR 0075 §4). */
   onEditSoul?: () => void;
+  /** Opens the delete sheet; absent for an agent that can't be deleted. */
+  onDelete?: () => void;
   /** Changes after a soul is saved, so the excerpt reloads. */
   soulSeq?: number;
 }) {
@@ -233,6 +236,13 @@ export function AgentPane({
         <div className="wb-insp-actions">
           <Button variant="danger" size="sm" type="button" onClick={onRemove}>
             Remove from {scopeName}
+          </Button>
+        </div>
+      ) : null}
+      {onDelete ? (
+        <div className="wb-insp-actions">
+          <Button variant="danger" size="sm" type="button" onClick={onDelete}>
+            Delete agent…
           </Button>
         </div>
       ) : null}

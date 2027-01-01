@@ -8,11 +8,6 @@ vi.mock('../../assistant/AssistantStackService', () => ({
   applyLlmConnectionToHermes,
   isAssistantStackReady: async () => true,
 }));
-const listRunningTurns = vi.hoisted(() => vi.fn((): unknown[] => []));
-vi.mock('../../assistant/hermes/hermesRunningTurns', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  listRunningTurns,
-}));
 vi.mock('../../assistant/hermes/hermesAgentStore', () => ({
   clearSessionInferenceForProvider: vi.fn(),
   retargetSessionInferenceModel: vi.fn(),
@@ -23,6 +18,7 @@ vi.mock('../../assistant/hermes/hermesProjects', () => ({
 }));
 
 import { registerOnboardingHandlers } from '../ipcHandlers';
+import { joinTurnLine, resetWorkloadSchedulerForTests } from '../../assistant/hermes/workloadScheduler';
 import { watchDebugLog } from '../../../persistDebugLog';
 import { captureIpcHandlers } from '../../__tests__/captureIpcHandlers';
 import {
@@ -474,8 +470,11 @@ describe('moving Hermes to the app default while a reply runs (BD-0376)', () => 
       appliedAt: new Date(0).toISOString(),
     });
     applyLlmConnectionToHermes.mockClear();
-    listRunningTurns.mockReturnValue([{ requestId: 'r1', sessionIds: ['s1'] }]);
+    const reply = joinTurnLine({ requestId: 'r1', sessionIds: ['s1'], sentAt: 0, signal: new AbortController().signal });
+    reply.enter();
+    reply.claim({ kind: 'none' });
   });
+  afterEach(() => resetWorkloadSchedulerForTests());
 
   it('stores the model a first entry names on its account', async () => {
     const result = await handlerFor('onboarding:set-app-default')({ slot: 'openrouter', modelId: ' qwen/qwen3-8b ' });
@@ -495,7 +494,7 @@ describe('moving Hermes to the app default while a reply runs (BD-0376)', () => 
   });
 
   it('applies a model change at once when no reply is running', async () => {
-    listRunningTurns.mockReturnValue([]);
+    resetWorkloadSchedulerForTests();
     const result = await handlerFor('onboarding:update-llm-model')({ slot: 'openrouter', modelId: 'anthropic/claude' });
 
     expect(result.success).toBe(true);

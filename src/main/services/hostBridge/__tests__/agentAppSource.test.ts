@@ -8,6 +8,8 @@ const state = vi.hoisted(() => ({
   localStack: false,
   applied: null as LastAppliedLlm | null,
   chain: null as RouterChain | null,
+  /** Chains registered for chats. */
+  sessions: [] as RouterChain[],
   trusted: new Set<string>(),
   log: '',
 }));
@@ -28,7 +30,10 @@ vi.mock('../../../../../packages/circles/src/main/circlesService', () => ({
 }));
 // Production code imports Circles through its entry; expose the mocks above through it.
 vi.mock('@boundary/circles/main', async () => ({ ...(await import('../../../../../packages/circles/src/main/circlesService')) }));
-vi.mock('../../inference/inferenceRouterService', () => ({ inferenceRouterChain: () => state.chain }));
+vi.mock('../../inference/inferenceRouterService', () => ({
+  inferenceRouterChain: () => state.chain,
+  activeRouterChains: () => [...(state.chain ? [state.chain] : []), ...state.sessions],
+}));
 vi.mock('../../onboarding/OpenAiOnboardingStore', () => ({
   getSlotLlmConnection: async (slot: string) =>
     slot === 'local' ? { endpointUrl: 'http://127.0.0.1:1234/v1', modelId: 'qwen' } : null,
@@ -50,7 +55,7 @@ const routed = { ...direct('local', 'http://127.0.0.1:9/v1'), routed: true };
 describe('agentAppSource.check', () => {
   beforeEach(() => {
     delete process.env.BOUNDARY_AGENT_APP_ACCESS;
-    Object.assign(state, { packaged: false, localStack: false, applied: null, chain: null, log: '' });
+    Object.assign(state, { packaged: false, localStack: false, applied: null, chain: null, sessions: [], log: '' });
     state.trusted.clear();
   });
 
@@ -116,6 +121,41 @@ describe('agentAppSource.check', () => {
       modelId: 'qwen',
     } as RouterChain;
     expect(await agentAppSource.check()).toEqual({ ok: false, reason: 'Refused because gpt is a cloud model.' });
+  });
+});
+
+describe('with a chain per chat', () => {
+  const local = {
+    entries: [{ entry: { slot: 'local' }, key: 'local', stale: null, private: true }],
+    upstreams: { local: { baseUrl: 'http://127.0.0.1:1234/v1', modelId: 'qwen' } },
+    modelId: 'qwen',
+  } as RouterChain;
+  const cloud = {
+    entries: [...local.entries, { entry: { slot: 'openrouter', modelId: 'gpt' }, key: 'cloud', stale: null, private: false }],
+    upstreams: { ...local.upstreams, cloud: { baseUrl: 'https://openrouter.ai/api/v1', modelId: 'gpt' } },
+    modelId: 'qwen',
+  } as RouterChain;
+
+  beforeEach(() => Object.assign(state, { packaged: false, localStack: false, applied: routed, chain: local, sessions: [] }));
+
+  it('refuses when any chat’s chain reaches a cloud model', async () => {
+    state.sessions = [local];
+    expect((await agentAppSource.check()).ok).toBe(true);
+    state.sessions = [local, cloud];
+    expect(await agentAppSource.check()).toEqual({ ok: false, reason: 'Refused because gpt is a cloud model.' });
+  });
+
+  it('still refuses without a default chain', async () => {
+    Object.assign(state, { chain: null, sessions: [local] });
+    expect((await agentAppSource.check()).ok).toBe(false);
+  });
+
+  it('lists each model once', async () => {
+    state.sessions = [local, cloud, local];
+    expect((await agentAppSource.status()).models).toEqual([
+      { slot: 'local', modelId: 'qwen' },
+      { slot: 'openrouter', modelId: 'gpt' },
+    ]);
   });
 });
 

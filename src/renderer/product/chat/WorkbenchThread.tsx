@@ -5,7 +5,7 @@ import { abbreviateHome, pathBasename } from '../../../shared/utils/format';
 import { ComposerPrimitive, ThreadPrimitive } from '@assistant-ui/react';
 import { useAui, useAuiState } from '@assistant-ui/store';
 import type { HermesConversationKind } from '../../../shared/types/hermesChat';
-import type { AgentDraftProposal, AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import type { AgentDraftProposal, AgentProfile, DeletedAgent } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import type {
   HermesProjectRecord,
@@ -35,6 +35,7 @@ import {
 import { HtmlPreviewSheet } from './HtmlPreviewSheet';
 import { projectContainerPaths, projectRelativePath } from '../../../shared/hermesToolPaths';
 import { FinishedTasksNote, TaskCardsContext } from './TaskCards';
+import { PlanCardsContext } from './PlanCard';
 import { BackgroundTurnNote, TurnNoteContext } from './TurnNotes';
 import { parseMemberMentions } from '../../../shared/hermesMentions';
 import { BUILTIN_AGENT_FALLBACK, builtinAgentName } from '../../../shared/hermesAgentIdentity';
@@ -45,6 +46,7 @@ import { withQuote } from '../../../shared/markdownText';
 import { formatPhaseLine, sharedFallbackMarkText } from './chatTelemetryFormat';
 import { ContextMeter } from './ContextMeter';
 import { ThreadEmpty, ThreadStarters } from './ThreadEmpty';
+import { GetStartedList } from './GetStartedList';
 import { RunButton } from './RunButton';
 import { BUSY_SEND_CHOICES, BusySendMenu } from './BusySendMenu';
 import { useListNavigation } from '@boundaryapp/ui/use-list-navigation';
@@ -62,7 +64,10 @@ import {
   type SoulDraftApplyResult,
 } from './ThreadMessages';
 import { LiveTurnView } from './LiveTurnView';
-import { HeldTurnLine, type ChatLink } from './HeldTurnLine';
+import { LiveHeldLine, type ChatLink } from './HeldTurnLine';
+import { useRunQueueKey, useServerPath } from './HermesChatRuntimeProvider';
+import { useReturnedSends } from './heldActions';
+import { useDropCancelledMessage } from './useDropCancelledMessage';
 import {
   mergePlacedMarks,
   messageTimesKey,
@@ -114,7 +119,7 @@ import { Switch } from '@boundaryapp/ui/switch';
 import { Tabs, TabsContent } from '@boundaryapp/ui/tabs';
 import type { PatchProjectInference } from './useProjects';
 import { chatFilesKeyOf, type ChatFiles } from './chatFiles';
-import { BRANCHED } from './chatLabels';
+import { BRANCHED, WAITING_FOR_MODEL } from './chatLabels';
 import { agentInProject, type ProjectAgentMembership } from '../../../shared/projectAgents';
 import { formatModKey } from '../../../shared/appCommands';
 import { isMacPlatform } from '../useAppShortcuts';
@@ -144,6 +149,8 @@ interface WorkbenchThreadProps {
   kind?: HermesConversationKind | null;
   channel?: ChannelRecord | null;
   agents?: AgentProfile[];
+  /** Agents the owner deleted, for the names on their old replies. */
+  deletedAgents?: DeletedAgent[];
   /** Which agents are in which projects: in a project's channel only they can be @-mentioned. */
   projectAgents?: ProjectAgentMembership | null;
   /** The conversation's own project (a DM: the folder it works in), not the rail's. */
@@ -212,6 +219,8 @@ interface WorkbenchThreadProps {
   onSelectProject: (projectId: string) => void;
   onClearProject: () => void;
   onNewProject: () => void;
+  /** Opens the sheet that adds a coding folder; with it, an empty Hermes chat shows Get started. */
+  onAddCodingFolder?: () => void;
   onCreateAgentFromDraft?: (payload: AgentDraftProposal) => void;
   onEditAgentDraft?: (payload: AgentDraftProposal) => void;
   /** Writes a soul-draft card's soul (ADR 0075 §6); with onReviewSoulDraft, gates the card. */
@@ -282,6 +291,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   kind = null,
   channel = null,
   agents = NO_AGENTS,
+  deletedAgents,
   projectAgents = null,
   activeProject,
   projects,
@@ -318,6 +328,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   onSelectProject,
   onClearProject,
   onNewProject,
+  onAddCodingFolder,
   onCreateAgentFromDraft,
   onEditAgentDraft,
   onApplySoulDraft,
@@ -564,19 +575,33 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   }, [aui, composerInsert]);
 
   // Open in #room: once the transcript is in, bring your message into view and mark it.
-  // Matched by text, newest first; if it is not found the log stays at the bottom.
+  // Matched by text, newest first; if it is not found the log goes to the bottom.
+  // The viewport puts a new transcript at its end and follows it there as it gets a size, so both
+  // are off until the message is placed.
   const focusRef = useRef(focusText);
+  const [placing, setPlacing] = useState<'waiting' | 'placed' | 'done' | 'end'>(focusText?.trim() ? 'waiting' : 'end');
   useEffect(() => {
     const target = focusRef.current?.trim();
     if (!target || messageCount === 0) return;
     focusRef.current = null;
     const rows = [...ownerDocument.querySelectorAll<HTMLElement>('.wb-log .wb-msg.is-user')].reverse();
     const hit = rows.find((el) => el.textContent?.includes(target));
+    setPlacing(hit ? 'placed' : 'end');
     if (!hit) return;
     hit.scrollIntoView?.({ block: 'center' });
     hit.classList.add('is-focused');
     window.setTimeout(() => hit.classList.remove('is-focused'), 2400);
   }, [messageCount, ownerDocument]);
+  // Following comes back once the viewport has seen the scroll and the transcript's first size,
+  // which both reach it within the next frame.
+  useEffect(() => {
+    if (placing !== 'placed') return undefined;
+    const view = ownerDocument.defaultView ?? window;
+    let frame = view.requestAnimationFrame(() => {
+      frame = view.requestAnimationFrame(() => setPlacing('done'));
+    });
+    return () => view.cancelAnimationFrame(frame);
+  }, [placing, ownerDocument]);
   const speakerName =
     (live.liveSpeakerSlug
       ? agents.find((a) => a.slug === live.liveSpeakerSlug)?.displayName
@@ -727,6 +752,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
     () => ({
       speakerName,
       agents,
+      deletedAgents,
       inRoom: isChannel,
       conversationAgent: isChannel ? null : agent,
       dismissedDrafts,
@@ -738,6 +764,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
     [
       speakerName,
       agents,
+      deletedAgents,
       agent,
       isChannel,
       dismissedDrafts,
@@ -760,6 +787,12 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
     [sessionId, sameChat, agents, onOpenTask]
   );
 
+  const leaveCompact = compact?.onOpenInWindow;
+  const planCards = useMemo(
+    () => ({ sessionId, resolved: inference.resolved, leaveFor: leaveCompact }),
+    [sessionId, inference.resolved, leaveCompact]
+  );
+
   // Run control (run-control spec Phase 1): one button in the input's corner sends while
   // idle and stops while a run is in flight. There is no Stop while nothing runs.
   const running = useAuiState((s) => s.thread.isRunning);
@@ -772,6 +805,27 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
   const backgroundRequestId =
     !running && chatTurn && !isOwnedRunningTurn(chatTurn.requestId) ? chatTurn.requestId : null;
   const stoppable = running || backgroundRequestId !== null;
+  const atGate = Boolean(chatTurn?.atGate) && phase !== 'restarting';
+  const serverPath = useServerPath();
+  /** A cancelled message to take off the screen, once its run has ended. */
+  const [dropId, setDropId] = useState<string | null>(null);
+  const queueKey = useRunQueueKey(sessionId);
+  useReturnedSends(sessionId, queueKey, sameChat, {
+    take: (text, voiceId, messageId) => {
+      const draft = aui.composer.getState().text;
+      if (text) aui.composer.setText(draft.trim() ? `${draft}\n\n${text}` : text);
+      if (voiceId) setVoiceChip(voiceId);
+      if (messageId) setDropId(messageId);
+    },
+    lastSentId: () => aui.thread.getState().messages.findLast((m) => m.role === 'user')?.id ?? null,
+    empty: () => {
+      const text = aui.composer.getState().text;
+      const voiceId = voiceChipRef.current;
+      aui.composer.setText('');
+      return { text, ...(voiceId ? { voiceId } : {}) };
+    },
+  });
+  useDropCancelledMessage(dropId, serverPath);
   const hasDraft = useAuiState((s) => s.composer.text.trim().length > 0);
   const runStartedAtRef = useRef(0);
   const [announcement, setAnnouncement] = useState('');
@@ -783,7 +837,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
 
   const focusInput = useCallback(() => inputRef.current?.focus(), []);
   const runQueue = useRunQueueControl({
-    sessionId,
+    queueKey,
     sameChat,
     stoppable,
     running,
@@ -927,7 +981,9 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
           ? chatApprovals.length > 1
             ? `Waiting for approval · ${chatApprovals.length}`
             : 'Waiting for approval'
-          : phaseLine;
+          : atGate
+            ? WAITING_FOR_MODEL
+            : phaseLine;
 
   // Files written in a shared folder reach its Circle (shared folders spec, decision 8).
   const sharedFolders = useSharedFoldersOnMac();
@@ -1129,7 +1185,13 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
       <TurnNoteContext.Provider value={turnNoteContext}>
       <TranscriptMarksContext.Provider value={transcriptMarks}>
       <PoolReplyLinesContext.Provider value={poolLines}>
-      <ThreadPrimitive.Viewport className="wb-log" role="log" aria-label="Transcript">
+      <ThreadPrimitive.Viewport
+        className="wb-log"
+        role="log"
+        aria-label="Transcript"
+        scrollToBottomOnInitialize={placing === 'end'}
+        autoScroll={placing === 'waiting' || placing === 'placed' ? false : undefined}
+      >
         <ThreadPrimitive.Empty>
           <ThreadEmpty
             connecting={connecting}
@@ -1144,6 +1206,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
         {isDm ? <DmLogHead startedAt={startedAt} onSearch={() => setFindOpen(true)} /> : null}
 
         <TaskCardsContext.Provider value={taskCards}>
+        <PlanCardsContext.Provider value={planCards}>
         <DmHorizonContext.Provider value={horizon}>
         <AssistantMessageContext.Provider value={assistantMessageContext}>
           {/* Channel posts live in Boundary's overlay, not the Hermes transcript (spec Phase 2). */}
@@ -1165,6 +1228,7 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
         </DmHorizonContext.Provider>
 
         <FinishedTasksNote />
+        </PlanCardsContext.Provider>
         </TaskCardsContext.Provider>
 
         <BackgroundTurnNote speakerName={speakerName} />
@@ -1172,24 +1236,18 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
         <TranscriptMarksAtEnd />
 
         <LiveTurnView
-          phase={phase}
-          phaseLine={phaseLine}
+          // Drawn as preparing, but the tool cards stay: they follow the turn's own phase.
+          phase={atGate ? 'preparing' : phase}
+          phaseLine={atGate ? WAITING_FOR_MODEL : phaseLine}
           toolCards={live.visibleToolCards}
           onToggleTool={live.toggleToolCard}
+          codingTasks={live.codingTasks}
           project={activeProject}
           onNotice={setNotice}
           setupOfferChatId={setupOffer?.chatId ?? null}
           statsRows={live.statsRows}
           heldLine={
-            phaseEvent?.held ? (
-              <HeldTurnLine
-                held={phaseEvent.held}
-                resolveChat={resolveChat}
-                onRunNow={() => {
-                  void window.electronAPI.hermesChat.runHeldTurnNow({ requestId: phaseEvent.requestId });
-                }}
-              />
-            ) : null
+            <LiveHeldLine turn={chatTurn} phaseEvent={phaseEvent} sessionId={sessionId} resolveChat={resolveChat} />
           }
         />
       </ThreadPrimitive.Viewport>
@@ -1460,6 +1518,9 @@ export const WorkbenchThread: React.FC<WorkbenchThreadProps> = ({
       {centred ? (
         <div className="wb-empty-after">
           <ThreadStarters project={activeProject} onStarter={fillComposer} />
+          {isHermesChat && onAddCodingFolder ? (
+            <GetStartedList onAddCodingFolder={onAddCodingFolder} />
+          ) : null}
         </div>
       ) : null}
       <p className="sr-only" aria-live="polite">

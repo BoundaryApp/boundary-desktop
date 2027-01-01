@@ -8,6 +8,7 @@ import * as store from '../hermesAgentStore';
 import * as sessions from '../hermesChatSessions';
 import * as channels from '../hermesChannels';
 import * as chatProjects from '../hermesChatProjects';
+import type { RouterChain } from '../../../inference/router/chainRouter';
 import * as sessionInference from '../sessionInference';
 import * as webuiSync from '../hermesWebuiSync';
 import {
@@ -25,7 +26,7 @@ import {
   resetReplyEndingsForTests,
   settleInterruptedTurn,
 } from '../hermesReplyEndings';
-import { listRunningTurns, resetRunningTurnsForTests } from '../hermesRunningTurns';
+import { listRunningTurns, resetRunningTurnsForTests, stopTurnsOf } from '../hermesRunningTurns';
 import { FAKE_SETTLE_TIMER, resetChatSessionFakes, resetModuleMocks } from './hermesChatSessionsFixture';
 
 const f = await vi.hoisted(async () => (await import('./hermesChatSessionsFixture')).createChatSessionFakes());
@@ -35,6 +36,14 @@ vi.mock('../../AssistantStackStore', async (importOriginal) =>
 );
 vi.mock('../hermesGatewaySession', async () => (await import('./hermesChatSessionsFixture')).gatewaySessionMock(f));
 vi.mock('../../../../persistDebugLog', async () => (await import('./hermesChatSessionsFixture')).persistDebugLogMock(f));
+const watchOpenCodeTask = vi.hoisted(() =>
+  vi.fn<typeof import('../../coding/openCodeTaskWatch').watchOpenCodeTask>(() => () => undefined)
+);
+vi.mock('../../coding/openCodeTaskWatch', () => ({ watchOpenCodeTask }));
+const stopOpenCodeTask = vi.hoisted(() =>
+  vi.fn<typeof import('../../coding/openCodeTaskStop').stopOpenCodeTask>(async () => undefined)
+);
+vi.mock('../../coding/openCodeTaskStop', () => ({ stopOpenCodeTask, holdTaskStops: () => (): void => undefined }));
 vi.mock('../hermesWebuiSync', async () => (await import('./hermesChatSessionsFixture')).webuiSyncMock());
 vi.mock('../hermesAgentStore', async (importOriginal) =>
   (await import('./hermesChatSessionsFixture')).agentStoreMock(await importOriginal(), f)
@@ -418,6 +427,30 @@ describe('a quiet turn (slow local model)', () => {
       expect(lastPhase().recovery).toEqual({ cycle: 1, total: 5, retryInSec: 15 });
     });
 
+    it('names the local model on a routed stack only when the chat’s own chain holds nothing else', async () => {
+      const service = await import('../../../inference/inferenceRouterService');
+      const chain = (...slots: Array<'local' | 'openrouter'>): RouterChain => ({
+        entries: slots.map((slot) => ({ entry: { slot }, key: slot, stale: null as null, private: slot === 'local' })),
+        upstreams: {},
+        modelId: 'qwen',
+      });
+      f.state.lastApplied = { slot: 'local', routed: true };
+      try {
+        // Another chat's send set the default.
+        service.setInferenceRouterChain(chain('local', 'openrouter'));
+        service.setSessionRouterChain('sess-1', chain('local'));
+        await startTurn();
+        emitGateway('status.update', notice(15, 1));
+        expect(lastPhase().recovery).toMatchObject({ provider: 'Your local model' });
+        service.setInferenceRouterChain(chain('local'));
+        service.setSessionRouterChain('sess-1', chain('local', 'openrouter'));
+        emitGateway('status.update', notice(30, 2));
+        expect(lastPhase().recovery).toEqual({ cycle: 2, total: 5, retryInSec: 30 });
+      } finally {
+        await service.stopInferenceRouter();
+      }
+    });
+
     it('goes back to the reply once text arrives', async () => {
       await startTurn();
       emitGateway('status.update', notice(15, 1));
@@ -454,6 +487,106 @@ describe('a quiet turn (slow local model)', () => {
         'hermes-chat:end',
         expect.objectContaining({ requestId: 'req-slow', finishReason: 'cancel' })
       );
+    });
+  });
+
+  describe('while a tool runs before any text', () => {
+    const phases = () =>
+      sender.send.mock.calls.filter(([channel]) => channel === 'hermes-chat:phase').map(([, event]) => event.phase);
+    const tool = (name: string, extra = {}) => ({ session_id: 'sess-1', payload: { tool_id: 'c1', name, ...extra } });
+
+    it('stays on the tool, so the chat keeps its card, and prepares again after it', async () => {
+      await startTurn();
+      emitGateway('tool.start', tool('terminal'));
+      sender.send.mockClear();
+      emitGateway('session.usage', { session_id: 'sess-1', payload: {} });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(new Set(phases())).toEqual(new Set(['tool']));
+      // A chat reopened meanwhile has no phase until one arrives.
+      expect(phases().length).toBeGreaterThanOrEqual(5);
+      emitGateway('tool.complete', tool('terminal'));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(phases().at(-1)).toBe('preparing');
+    });
+
+    it('follows a coding task to its result, and stops following on Stop', async () => {
+      const stop = vi.fn();
+      watchOpenCodeTask.mockImplementation((options) => {
+        options.onChange({
+          startedAt: 1, lastActivityAt: 1, state: 'working', stepRunning: false, output: '', openCodeSessionId: 'ses_a',
+        });
+        return stop;
+      });
+      const progress = () =>
+        sender.send.mock.calls.filter(([channel]) => channel === 'hermes-chat:coding-progress').map(([, event]) => event);
+      const wait = 'mcp__opencode__coding_wait_for_task';
+      await startTurn();
+      emitGateway('tool.start', tool(wait, { args: { task_id: 'T' } }));
+      expect(progress().at(-1)).toMatchObject({ requestId: 'req-slow', taskId: 'T', toolId: 'c1', state: 'working' });
+      emitGateway('tool.complete', tool(wait, { result: { result: '{"ok":true,"task_id":"T","status":"completed"}' } }));
+      expect(progress().at(-1)).toMatchObject({ taskId: 'T', state: 'done' });
+      expect(stop).toHaveBeenCalledTimes(1);
+
+      emitGateway('tool.start', tool(wait, { tool_id: 'c2', args: { task_id: 'U' } }));
+      handleHermesChatCancel({ requestId: 'req-slow', reason: 'stopped' });
+      expect(stop.mock.calls.length).toBeGreaterThan(1);
+    });
+
+    describe('Stop and the turn’s coding tasks', () => {
+      const START = 'mcp__opencode__coding_start_task';
+      const startCall = tool(START, { args: { directory: '/d', prompt: 'fix it' } });
+      const answer = (session: string) => ({
+        ...tool(START, { result: { result: '{"ok":true,"task_id":"T","status":"pending"}' } }),
+        session_id: session,
+      });
+      const interrupted = { session_id: 'sess-1', payload: { status: 'interrupted' } };
+
+      it.each([
+        ['the composer', { requestId: 'req-slow', reason: 'stopped' as const }],
+        ['a chat list, by its chat', { requestId: 'another', sessionId: 'sess-1' }],
+        ['Send now', { requestId: 'req-slow', reason: 'interrupted' as const }],
+      ])('stops the task from %s, without waiting for OpenCode', async (_name, payload) => {
+        stopOpenCodeTask.mockReturnValue(new Promise(() => undefined));
+        await startTurn();
+        emitGateway('tool.start', startCall);
+        emitGateway('tool.complete', answer('sess-1'));
+        handleHermesChatCancel(payload);
+        expect(stopOpenCodeTask.mock.calls).toEqual([[{ taskId: 'T', sessionId: null }]]);
+        expect(cancelPrompt).toHaveBeenCalledWith('sess-1');
+        expect(ended()).toHaveLength(1);
+      });
+
+      it('stops the task when the agent is deleted', async () => {
+        await startTurn();
+        emitGateway('tool.start', startCall);
+        emitGateway('tool.complete', answer('sess-1'));
+        void stopTurnsOf('nobody', ['sess-1'], 1_000);
+        expect(stopOpenCodeTask).toHaveBeenCalledTimes(1);
+      });
+
+      it('stops a task whose start answers after Stop, once the turn is already gone', async () => {
+        await startTurn();
+        emitGateway('tool.start', startCall);
+        handleHermesChatCancel({ requestId: 'req-slow', reason: 'stopped' });
+        await vi.waitFor(() => expect(listRunningTurns()).toEqual([]));
+        expect(stopOpenCodeTask).not.toHaveBeenCalled();
+        emitGateway('tool.complete', answer('sess-other'));
+        expect(stopOpenCodeTask).not.toHaveBeenCalled();
+        emitGateway('tool.complete', answer('sess-1'));
+        expect(stopOpenCodeTask.mock.calls).toEqual([[{ taskId: 'T', sessionId: null }]]);
+        emitGateway('message.complete', interrupted);
+        expect(stopOpenCodeTask).toHaveBeenCalledTimes(1);
+      });
+
+      it('leaves a task running when the turn ends by itself', async () => {
+        await startTurn();
+        emitGateway('tool.start', startCall);
+        emitGateway('tool.complete', answer('sess-1'));
+        emitGateway('message.complete', { session_id: 'sess-1', payload: { status: 'complete' } });
+        await vi.waitFor(() => expect(listRunningTurns()).toEqual([]));
+        handleHermesChatCancel({ requestId: 'req-slow', sessionId: 'sess-1' });
+        expect(stopOpenCodeTask).not.toHaveBeenCalled();
+      });
     });
   });
 

@@ -8,17 +8,24 @@ import React, {
   useState,
 } from 'react';
 import { identitySameChat, type SameChat } from './chatIdentity';
-import { AssistantRuntimeProvider, type ChatModelAdapter } from '@assistant-ui/react';
-import { createHermesChatModelAdapter, type InferenceSendHandlers } from './hermesChatModelAdapter';
+import { AssistantRuntimeProvider, type AssistantRuntime } from '@assistant-ui/react';
+import {
+  createHermesChatModelAdapter,
+  type HostedChatModelAdapter,
+  type InferenceSendHandlers,
+} from './hermesChatModelAdapter';
 import type { HermesChatMessage } from '../../../shared/types/hermesChat';
 import type { ServerPath } from './serverPath';
 import { toServerEntries, toThreadMessage } from './chatHistoryMessages';
 import { findRunningTurn, isOwnedRunningTurn, useRunningTurns } from './runningTurns';
 import { useHostedChatRuntime, type ChatRuntimeCore } from './chatRuntimeHost';
+import { unnamedQueueKey } from './runQueue';
 import { ChatAdoptionContext, type IsAdoption } from './useOnChatSwitch';
 import {
   chatLoadedState,
+  chatMountKey,
   initialChatState,
+  newComposerState,
   nextChatState,
   reloadChatState,
   type ChatAdoption,
@@ -41,6 +48,14 @@ export function useServerPath(): ServerPath | null {
   return useContext(ServerPathContext);
 }
 
+const EntryKeyContext = createContext<string>('');
+
+/** Where the open chat's queued messages are kept: under its id, or a key of its own until it has one. */
+export function useRunQueueKey(sessionId: string | null): string {
+  const entryKey = useContext(EntryKeyContext);
+  return sessionId || unnamedQueueKey(entryKey);
+}
+
 /** Reads the screen's current send handlers; registered once per mounted thread. */
 type GetSendHandlers = () => InferenceSendHandlers;
 
@@ -55,11 +70,22 @@ export function useInferenceSendHandlers(handlers: InferenceSendHandlers): void 
   useEffect(() => ctx?.register(() => handlersRef.current), [ctx]);
 }
 
+/** The chat a send came from when another is open by the time it is answered; null had no id yet. */
+export interface SentElsewhere {
+  from: string | null;
+}
+
 interface HermesChatRuntimeProviderProps {
   sessionId: string | null;
+  /**
+   * Goes up each time the screen opens an empty composer. With an empty composer already open,
+   * one that has sent gives way to a fresh one, and one that hasn't keeps its draft.
+   */
+  emptyOpens?: number;
   agentSlug?: string | null;
   toolsEnabled?: boolean;
-  onSessionResolved?: (sessionId: string, storedId?: string) => void;
+  /** A send or a history load gave a chat its id. `elsewhere` is set when that chat isn't open now. */
+  onSessionResolved?: (sessionId: string, storedId?: string, elsewhere?: SentElsewhere) => void;
   /** Whether two ids name the same chat (a runtime id and its stored id). */
   sameChat?: SameChat;
   children: React.ReactNode;
@@ -67,6 +93,7 @@ interface HermesChatRuntimeProviderProps {
 
 export const HermesChatRuntimeProvider: React.FC<HermesChatRuntimeProviderProps> = ({
   sessionId,
+  emptyOpens = 0,
   agentSlug = null,
   toolsEnabled = true,
   onSessionResolved,
@@ -78,6 +105,7 @@ export const HermesChatRuntimeProvider: React.FC<HermesChatRuntimeProviderProps>
   const [state, setState] = useState(() => initialChatState(chatId));
   // Owned by the mounted runtime (HermesChatRuntimeInner); the adapter reads it per run.
   const serverPathRef = useRef<ServerPath | null>(null);
+  const runtimeRef = useRef<AssistantRuntime | null>(null);
   // Set when a send hands back this chat's real session id (a DM's placeholder or a new
   // chat with no id gets one on its first send), so the id change is adopted in place.
   const adoptedRef = useRef<ChatAdoption | null>(null);
@@ -93,7 +121,13 @@ export const HermesChatRuntimeProvider: React.FC<HermesChatRuntimeProviderProps>
   // Moved to the new chat during render, so a switch never mounts the runtime with the
   // old chat's history (that would seed the new runtime and its server path with the
   // wrong messages and spend one-shot props such as a branch draft).
-  const chat = nextChatState(state, chatId, adoptedRef.current);
+  let chat = nextChatState(state, chatId, adoptedRef.current);
+  const [seenEmptyOpens, setSeenEmptyOpens] = useState(emptyOpens);
+  if (emptyOpens !== seenEmptyOpens) {
+    setSeenEmptyOpens(emptyOpens);
+    const sent = (runtimeRef.current?.thread.getState().messages.length ?? 0) > 0;
+    if (chat === state && !chatId && sent) chat = newComposerState(chat);
+  }
   if (chat !== state) setState(chat);
   const toolsEnabledRef = useRef(toolsEnabled);
   toolsEnabledRef.current = toolsEnabled;
@@ -133,9 +167,9 @@ export const HermesChatRuntimeProvider: React.FC<HermesChatRuntimeProviderProps>
 
   useEffect(() => {
     adoptedRef.current = null;
-  }, [chatId]);
+  }, [chatId, chat.composer]);
 
-  const { load, status } = chat;
+  const { load, status, composer } = chat;
   useEffect(() => {
     if (!chatId || status === 'ready') return;
     let cancelled = false;
@@ -166,24 +200,45 @@ export const HermesChatRuntimeProvider: React.FC<HermesChatRuntimeProviderProps>
     };
   }, [chatId, load, status]);
 
-  const adapter = useMemo<ChatModelAdapter>(
-    () =>
-      createHermesChatModelAdapter(() => sessionId, {
-        getToolsEnabled: () => toolsEnabledRef.current,
-        getAgentSlug: () => agentSlugRef.current,
-        onSessionResolved: (id, storedId) => {
-          const from = sessionIdRef.current;
-          if (from !== id) {
-            adoptedRef.current = { from, to: id };
-            lastAdoptionRef.current = { from, to: id };
-          }
-          onSessionResolvedRef.current?.(id, storedId);
-        },
-        getSendHandlers: () => sendHandlersRef.current?.() ?? null,
-        getServerPath: () => serverPathRef.current,
-      }),
-    [sessionId]
-  );
+  // Names one opening of a chat with no id, since two of those look alike: a send that outlives
+  // its composer must not pass for the next one's.
+  const opening = useMemo(() => ({}), [sessionId, agentSlug, composer]);
+  const openingRef = useRef(opening);
+  openingRef.current = opening;
+  const sameChatRef = useRef(sameChat);
+  sameChatRef.current = sameChat;
+
+  const resolved = useCallback((id: string, storedId?: string) => {
+    const from = sessionIdRef.current;
+    if (from !== id) {
+      adoptedRef.current = { from, to: id };
+      lastAdoptionRef.current = { from, to: id };
+    }
+    onSessionResolvedRef.current?.(id, storedId);
+  }, []);
+
+  const adapter = useMemo<HostedChatModelAdapter>(() => {
+    const sentFrom = sessionId || null;
+    const stillOpen = () => {
+      const open = sessionIdRef.current;
+      if (!sentFrom) return openingRef.current === opening;
+      return Boolean(open) && (open === sentFrom || sameChatRef.current(open!, sentFrom));
+    };
+    return createHermesChatModelAdapter(() => sessionId, {
+      getToolsEnabled: () => toolsEnabledRef.current,
+      getAgentSlug: () => agentSlugRef.current,
+      // The host keeps a turn running after its view has gone to another chat.
+      onSessionResolved: (id, storedId) => {
+        if (stillOpen()) resolved(id, storedId);
+        else onSessionResolvedRef.current?.(id, storedId, { from: sentFrom });
+      },
+      onSessionMoved: (from, to) => {
+        if (sessionIdRef.current === from) resolved(to);
+      },
+      getSendHandlers: () => sendHandlersRef.current?.() ?? null,
+      getServerPath: () => serverPathRef.current,
+    });
+  }, [sessionId, opening, resolved]);
 
   const sendContext = useMemo(() => ({ register }), [register]);
 
@@ -196,12 +251,13 @@ export const HermesChatRuntimeProvider: React.FC<HermesChatRuntimeProviderProps>
       <ChatAdoptionContext.Provider value={isAdoption}>
         <HistoryRefreshingContext.Provider value={chat.status === 'refreshing'}>
           <HermesChatRuntimeInner
-            key={`${chat.mountKey}:${agentSlug ?? ''}`}
+            key={`${chatMountKey(chat)}:${agentSlug ?? ''}`}
             adapter={adapter}
             history={chat.history}
             refreshed={chat.refreshed}
             serverPathRef={serverPathRef}
-            ids={[chat.mountKey === 'none' ? null : chat.mountKey, sessionId]}
+            runtimeRef={runtimeRef}
+            ids={[chat.mountId, sessionId]}
             agentSlug={agentSlug}
             sameChat={sameChat}
           >
@@ -215,21 +271,22 @@ export const HermesChatRuntimeProvider: React.FC<HermesChatRuntimeProviderProps>
 
 /** The runtime for the open chat: the host's, shared with any other view of the same chat. */
 const HermesChatRuntimeInner: React.FC<{
-  adapter: ChatModelAdapter;
+  adapter: HostedChatModelAdapter;
   history?: HermesChatMessage[];
   /** A newer copy of this chat's history (a background turn ended); applied in place. */
   refreshed: HermesChatMessage[] | null;
   serverPathRef: React.MutableRefObject<ServerPath | null>;
+  runtimeRef: React.MutableRefObject<AssistantRuntime | null>;
   ids: (string | null)[];
   agentSlug: string | null;
   sameChat: SameChat;
   children: React.ReactNode;
-}> = ({ adapter, history, refreshed, serverPathRef, ids, agentSlug, sameChat, children }) => {
+}> = ({ adapter, history, refreshed, serverPathRef, runtimeRef, ids, agentSlug, sameChat, children }) => {
   const core = useHostedChatRuntime({ ids, agentSlug, history, adapter, sameChat });
   // The host mounts the thread over a commit or two.
   if (!core) return <LoadingChat />;
   return (
-    <ChatRuntimeView core={core} refreshed={refreshed} serverPathRef={serverPathRef}>
+    <ChatRuntimeView core={core} refreshed={refreshed} serverPathRef={serverPathRef} runtimeRef={runtimeRef}>
       {children}
     </ChatRuntimeView>
   );
@@ -245,11 +302,13 @@ const ChatRuntimeView: React.FC<{
   core: ChatRuntimeCore;
   refreshed: HermesChatMessage[] | null;
   serverPathRef: React.MutableRefObject<ServerPath | null>;
+  runtimeRef: React.MutableRefObject<AssistantRuntime | null>;
   children: React.ReactNode;
-}> = ({ core, refreshed, serverPathRef, children }) => {
-  const { runtime, serverPath } = core;
+}> = ({ core, refreshed, serverPathRef, runtimeRef, children }) => {
+  const { runtime, serverPath, entryKey } = core;
   // This view's sends read the chat's server path through its adapter.
   serverPathRef.current = serverPath;
+  runtimeRef.current = runtime;
 
   useEffect(() => {
     if (!refreshed || runtime.thread.getState().isRunning) return;
@@ -259,7 +318,9 @@ const ChatRuntimeView: React.FC<{
 
   return (
     <ServerPathContext.Provider value={serverPath}>
-      <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>
+      <EntryKeyContext.Provider value={entryKey}>
+        <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>
+      </EntryKeyContext.Provider>
     </ServerPathContext.Provider>
   );
 };

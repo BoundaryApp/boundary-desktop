@@ -27,6 +27,7 @@ let local: boolean;
 let enableFails: AddonScriptOutcome | null;
 let afterEnable: number;
 let afterDisable: number;
+let forgot: number;
 let afterChange: number;
 let snapshots: AddonInstallSnapshot[];
 let installer: VikunjaInstaller;
@@ -71,6 +72,7 @@ beforeEach(() => {
   enableFails = null;
   afterEnable = 0;
   afterDisable = 0;
+  forgot = 0;
   afterChange = 0;
   snapshots = [];
   const paths = () => ({ root, dataRoot: path.join(root, 'data') });
@@ -92,6 +94,10 @@ beforeEach(() => {
     },
     afterChange: async () => {
       afterChange += 1;
+    },
+    atOfferedVersion: (work) => work(),
+    forgetVersion: async () => {
+      forgot += 1;
     },
     plain: async (args, options = {}) => {
       calls.push([...args, JSON.stringify(options.input ?? null)]);
@@ -147,6 +153,7 @@ describe('Turn off', () => {
     await installer.turnOff();
     expect(calls).toEqual([['disable', 'vikunja', '--json']]);
     expect(afterDisable).toBe(1);
+    expect(forgot).toBe(0);
   });
 });
 
@@ -160,6 +167,7 @@ describe('Remove', () => {
     ]);
     expect(statuses(installer.snapshot())).toEqual(['stop:done', 'delete-data:done']);
     expect(afterDisable).toBe(1);
+    expect(forgot).toBe(1);
   });
 
   it('skips disable while it is already off', async () => {
@@ -258,6 +266,8 @@ describe('with list stores', () => {
     const failing = createVikunjaInstaller({
       service: createVikunjaService({ paths: () => ({ root, dataRoot: path.join(root, 'data') }), run, plain: async () => ({ code: 0, stdout: '[]', stderrTail: [] }), log: () => undefined }),
       run,
+      forgetVersion: async () => undefined,
+      atOfferedVersion: (work) => work(),
       paths: () => ({ root, dataRoot: path.join(root, 'data') }),
       checkFit: async () => fits,
       isLocalStack: () => false,

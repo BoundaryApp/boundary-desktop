@@ -13,7 +13,7 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  │    │    └── 0016 Chat inference override and honest apply
  │    │         └── 0017 Project inference pin and resolve order
  │    │              └── 0033 Inference chains and a host-side router (amends 0016 §4)
- │    │                   ├── 0035 Turn admission and a model gate in the router (proposed, would amend 0033 §5–6)
+ │    │                   ├── 0035 Turn admission and a model gate in the router (amends 0033 §5–6)
  │    │                   ├── 0047 Confidential providers in pools, routed by expected cost (proposed, would amend 0033 §2, §4–7)
  │    │                   │    ├── 0081 Boundary zones: who could read each route out of a chat
  │    │                   │    └── 0083 Inference is a stack of models; providers are connections (amends 0047 §1)
@@ -28,7 +28,7 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  │    │    ├── 0020 Centered transcript column
  │    │    │    ├── 0021 Right-aligned user turns and message hover rows
  │    │    │    └── 0030 Hermes's board is a view of Tasks
- │    │    │         └── 0086 Step plans: the app holds an agent's plan to the user's rules (proposed)
+ │    │    │         └── 0086 Step plans: the app holds an agent's plan to the user's rules
  │    │    └── 0018 Design tokens and primitives
  │    │         ├── 0019 Onboarding in the workbench frame
  │    │         │    └── 0029 A full-window start-up screen (supersedes 0019 §6)
@@ -48,6 +48,7 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
  │    ├── 0008 Multi-agent channels, membership, and mention-wake
  │    │    ├── 0009 Channel default is post
  │    │    └── 0010 Durable attribution and room lifecycle
+ │    │         ├── 0088 Deleting an agent (proposed)
  │    │         └── 0075 Agent souls belong to the person; the app's rules move to a pinned skill (amends 0008 §7, 0010 §4, §6)
  │    ├── 0023 Chat types: Hermes home, one-thread DMs, side chats, Mentions (supersedes 0007 §1–3)
  │    ├── 0024 Chats belong to projects (amends 0003, 0017 §3, 0023)
@@ -129,7 +130,7 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
 | [0032](0032-circles.md) | Accepted | Circles: invite-only groups that network peer to peer |
 | [0033](0033-inference-chains.md) | Accepted · amends 0016 §4 · §5 amended by 0036 | Inference chains and a host-side router |
 | [0034](0034-shared-models.md) | Accepted · §3 amended by 0039 | Sharing a local model with a Circle |
-| [0035](0035-turn-admission-and-model-gate.md) | Proposed · would amend 0033 §5–6 | Turn admission and a model gate in the router |
+| [0035](0035-turn-admission-and-model-gate.md) | Accepted in part · amends 0033 §5–6 | Turn admission and a model gate in the router |
 | [0036](0036-shared-model-app-default.md) | Accepted · amends 0033 §5 · §5 amended by 0039 | A shared model as the app default |
 | [0037](0037-update-rail-button.md) | Accepted | Updates live in a rail button and card |
 | [0038](0038-changing-circle-operations.md) | Accepted | Changing Circle operations after release |
@@ -180,8 +181,9 @@ Format is [Nygard](https://cognitect.com/blog/2011/11/15/documenting-architectur
 | [0083](0083-a-stack-of-models.md) | Accepted · amends 0047 §1 | Inference is a stack of models; providers are connections |
 | [0084](0084-quiet-start-chat-screen.md) | Accepted · amends 0014 §1, 0023 §2–3, §6, 0024 §3–4, §7–8, 0069 §2–4, 0078 §4–7 | Quiet start: the chat screen says where you are and who is here |
 | [0085](0085-long-running-work-is-a-durable-run.md) | Accepted | Long-running work is a durable run that resumes after a relaunch |
-| [0086](0086-step-plans.md) | Proposed | Step plans: the app holds an agent's plan to the user's rules |
+| [0086](0086-step-plans.md) | Accepted | Step plans: the app holds an agent's plan to the user's rules |
 | [0087](0087-ui-package.md) | Proposed | The shared UI is a package, @boundaryapp/ui |
+| [0088](0088-delete-agent.md) | Proposed | Deleting an agent |
 
 ## Host bridge research
 

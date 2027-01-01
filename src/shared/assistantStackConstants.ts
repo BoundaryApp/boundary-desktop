@@ -46,8 +46,8 @@ const SOVEREIGN_AGENT_STACK_REPO = 'kaxline/sovereign-agent-stack';
  * so a moved tag can't change what installs get. Read the stack's CHANGELOG.md before
  * bumping; a minor version can add services, required keys, host requirements or mounts.
  */
-export const SOVEREIGN_AGENT_STACK_VERSION = 'v0.3.25';
-export const SOVEREIGN_AGENT_STACK_REF = 'ff3c98a0e67e3929d814884a578ee11f4e1d0a5c';
+export const SOVEREIGN_AGENT_STACK_VERSION = 'v0.3.26';
+export const SOVEREIGN_AGENT_STACK_REF = '0ac1ae8ac3a9b0175211030e6512816b79708bf1';
 
 /**
  * SHA-256 of the GitHub zip for SOVEREIGN_AGENT_STACK_REF; a download that doesn't match is
@@ -55,7 +55,7 @@ export const SOVEREIGN_AGENT_STACK_REF = 'ff3c98a0e67e3929d814884a578ee11f4e1d0a
  *   curl -sL https://github.com/kaxline/sovereign-agent-stack/archive/<ref>.zip | shasum -a 256
  */
 export const SOVEREIGN_AGENT_STACK_ARCHIVE_SHA256 =
-  '08b1331b6e1271dd790a96e796228f4c3c263ec020b48819055ed6734d1b4cf2';
+  '70c819f8e9292e3f670ee74b212372a730e12cfb9b5a57d697af324db48a19fd';
 
 /**
  * SHA-256 of the release tarball for SOVEREIGN_AGENT_STACK_VERSION
@@ -63,7 +63,7 @@ export const SOVEREIGN_AGENT_STACK_ARCHIVE_SHA256 =
  * over SSH installs from. Bump it with the version, from the release's `.sha256` asset.
  */
 export const SOVEREIGN_AGENT_STACK_RELEASE_SHA256 =
-  'f790217d4687f529883b80dc9a763e9e74f4c8d42cfad37ef31e7a5861379960';
+  '0f14355511114c1a215fc694418003ac55147d31640ae9aec0ac51414358bbf1';
 
 /**
  * Second-copy settings from the stack's docs/extending.md, passed in the compose

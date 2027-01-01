@@ -19,6 +19,15 @@ export interface AgentProfile {
   draftsVoiceId?: string | null;
 }
 
+/** An agent the owner deleted, kept so its old channel replies still name it. */
+export interface DeletedAgent {
+  slug: string;
+  displayName: string;
+  /** What an @ in an old channel post may call it. */
+  handle: string;
+  deletedAt: string;
+}
+
 export type HermesAgentsListResult = IpcResult<{
   agents: AgentProfile[];
   /** Each agent's Home thread by slug (may be null if none yet). */
@@ -29,7 +38,16 @@ export type HermesAgentsListResult = IpcResult<{
   orchestratorSlug?: string | null;
   /** Which agents are in which projects (quiet start decision 8). */
   projectAgents?: ProjectAgentMembership;
+  /** Agents the owner deleted, for the names on their old channel replies. */
+  deletedAgents?: DeletedAgent[];
 }>;
+
+/** Why a delete failed is in `error`; the agent and its records are then unchanged. */
+export type HermesAgentDeleteResult = IpcResult;
+
+export interface HermesAgentDeletePayload {
+  slug: string;
+}
 
 /** Add an agent to a project, or take it out (quiet start decision 8). */
 export interface HermesProjectAgentPayload {

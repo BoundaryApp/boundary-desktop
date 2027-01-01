@@ -61,13 +61,15 @@ async function checkHermesSees(account: StoredCalendarAccount): Promise<string |
 /**
  * Bring every agent's profile in line with `next`, then reload once. The Mac account has no
  * password (`pw` is `''`): each granted agent gets its own token, and the bridge gets the new
- * token map before Hermes reconnects.
+ * token map before Hermes reconnects. `beforeReload` runs once every profile is written, and not
+ * when a write failed.
  */
 export async function applyAccess(
   account: StoredCalendarAccount,
   previous: Record<string, CalendarAccess>,
   pw: string,
-  progress: (step: CalendarProgressStep) => void
+  progress: (step: CalendarProgressStep) => void,
+  beforeReload?: () => Promise<void>
 ): Promise<string | null> {
   progress('access');
   const mac = account.provider === 'mac';
@@ -94,6 +96,7 @@ export async function applyAccess(
     // And the cron lists match the entries agents now have.
     await fenceCronAfterCalendarChanges();
   }
+  await beforeReload?.();
   await reloadMcp();
   progress('checking');
   return checkHermesSees(account);

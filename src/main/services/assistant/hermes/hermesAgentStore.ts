@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type {
   HermesChatBranchInfo,
   HermesChatDelivery,
+  HermesChatStartPayload,
   HermesFailedChat,
   HermesFailedTurn,
   HermesLastOpened,
@@ -10,7 +11,7 @@ import type {
   HermesReplyEnding,
   WritingVoiceMark,
 } from '../../../../shared/types/hermesChat';
-import { type AgentProfile, BUILTIN_ASSISTANT_SLUG } from '../../../../shared/types/hermesAgentTypes';
+import { type AgentProfile, BUILTIN_ASSISTANT_SLUG, type DeletedAgent } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelPostRecord, ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import type { SessionProjectMark } from '../../../../shared/types/hermesProjectTypes';
 import type {
@@ -126,6 +127,8 @@ export interface HermesAgentsStoreShape {
   noReplies: Record<string, Record<string, HermesNoReply>>;
   /** Failed sends Hermes holds nothing for, by stored session id or Boundary's local id. */
   failedChats?: Record<string, HermesFailedChat>;
+  /** Sends waiting in line that Hermes hasn't accepted, by request id (`heldSends.ts`). */
+  heldSends?: Record<string, HeldSend>;
   /** Mentions: replies newer than this are unseen (ADR 0023 §6). Null until first read. */
   mentionsSeenAt: string | null;
   /**
@@ -155,6 +158,30 @@ export interface HermesAgentsStoreShape {
   projectAgents?: ProjectAgentMembership;
   /** Agents added to each project, as crossings for the project, by project id; newest last. */
   projectCrossings?: Record<string, ProjectAgentCrossing[]>;
+  /** Agents the owner deleted, for the names on their old channel replies. Not exported. */
+  deletedAgents?: DeletedAgent[];
+}
+
+/** A send stored from the moment it has to wait until Hermes accepts it. */
+export interface HeldSend {
+  requestId: string;
+  /** The chat's stored id, or Boundary's local one. */
+  storedSessionId: string;
+  /** When it was sent (ms): its place in line. */
+  sentAt: number;
+  /** `prompt.submit` has begun, so Hermes may have it: it is never sent again by itself. */
+  submitting?: true;
+  /** A channel's message. */
+  room?: true;
+  /** Its chat held nothing before it. */
+  newChat?: true;
+  /** The post that already shows it in its channel. */
+  postId?: string;
+  /** What the check of what changed during the wait compares with. */
+  private?: true;
+  projectId?: string;
+  /** The send, with only its last user message. Chat content, so never logged. */
+  payload: HermesChatStartPayload;
 }
 
 export interface OrchestratorRecord {
@@ -683,7 +710,7 @@ function crossingsSince(): string {
 }
 
 /** The id and every id the alias table ties to it: its stored id and the runtime ids of either. */
-function sessionIdsOf(sessionId: string): string[] {
+export function sessionIdsOf(sessionId: string): string[] {
   const aliases = store().get('sessionAliases') ?? {};
   const stored = aliases[sessionId] ?? sessionId;
   const ids = new Set([sessionId, stored]);
@@ -824,8 +851,8 @@ export function copySessionInference(fromId: string, toId: string): void {
   if (inference) setSessionInference(toId, inference);
 }
 
-/** Runtime ids and stored ids of one session share a record. */
-function failedChatKey(sessionId: string): string {
+/** The stored id a runtime id stands for, or the id itself. */
+export function resolveStoredSessionId(sessionId: string): string {
   return store().get('sessionAliases')?.[sessionId] ?? sessionId;
 }
 
@@ -834,7 +861,7 @@ export function listFailedChats(): Record<string, HermesFailedChat> {
 }
 
 export function getFailedChat(sessionId: string): HermesFailedChat | null {
-  return listFailedChats()[failedChatKey(sessionId)] ?? null;
+  return listFailedChats()[resolveStoredSessionId(sessionId)] ?? null;
 }
 
 /** Adds a failed send to its chat's record, starting the record from `chat` if it has none. */
@@ -843,7 +870,7 @@ export function addFailedTurn(
   chat: Omit<HermesFailedChat, 'turns'>,
   turn: Omit<HermesFailedTurn, 'id'>
 ): void {
-  const key = failedChatKey(sessionId);
+  const key = resolveStoredSessionId(sessionId);
   const chats = listFailedChats();
   const prior = chats[key] ?? { ...chat, turns: [] };
   store().set('failedChats', {
@@ -861,7 +888,7 @@ export function replaceFailedTurn(
   text: string,
   failure: Pick<HermesFailedTurn, 'noReply' | 'errorCode'>
 ): boolean {
-  const key = failedChatKey(sessionId);
+  const key = resolveStoredSessionId(sessionId);
   const chats = listFailedChats();
   const prior = chats[key];
   const last = prior?.turns.at(-1);
@@ -882,7 +909,7 @@ export function getFailedTurnWritingVoice(sessionId: string, text: string): stri
 
 /** Deletes a chat Boundary holds only as failed sends, with its per-session records. */
 export function deleteFailedChat(sessionId: string): void {
-  const key = failedChatKey(sessionId);
+  const key = resolveStoredSessionId(sessionId);
   const { [key]: _deleted, ...chats } = listFailedChats();
   store().set('failedChats', chats);
   const { [key]: _meta, ...meta } = store().get('sessionMeta') ?? {};
@@ -900,8 +927,8 @@ export function deleteFailedChat(sessionId: string): void {
 
 /** The session id changed: the record follows, and the chat now has a Hermes session. */
 function moveFailedChat(fromId: string, toId: string): void {
-  const fromKey = failedChatKey(fromId);
-  const toKey = failedChatKey(toId);
+  const fromKey = resolveStoredSessionId(fromId);
+  const toKey = resolveStoredSessionId(toId);
   const chats = listFailedChats();
   const moving = chats[fromKey];
   if (!moving || fromKey === toKey) return;
@@ -911,6 +938,55 @@ function moveFailedChat(fromId: string, toId: string): void {
     a.at.localeCompare(b.at)
   );
   store().set('failedChats', { ...rest, [toKey]: { ...kept, ...chats[toKey], turns } });
+}
+
+/** Without the records that hold no message to send or show: they must not break the chat list. */
+export function listHeldSends(): HeldSend[] {
+  return Object.values(store().get('heldSends') ?? {})
+    .filter((send) => send?.requestId && send.storedSessionId && Array.isArray(send.payload?.messages))
+    .sort((a, b) => a.sentAt - b.sentAt);
+}
+
+export function getHeldSend(requestId: string): HeldSend | null {
+  return store().get('heldSends')?.[requestId] ?? null;
+}
+
+export function keepHeldSend(send: HeldSend): void {
+  store().set('heldSends', { ...(store().get('heldSends') ?? {}), [send.requestId]: send });
+}
+
+/** Puts a stored send under another request id in one write, so it can't be stored twice. */
+export function replaceHeldSend(requestId: string, send: HeldSend): void {
+  const { [requestId]: _replaced, ...rest } = store().get('heldSends') ?? {};
+  store().set('heldSends', { ...rest, [send.requestId]: send });
+}
+
+export function dropHeldSend(requestId: string): void {
+  if (!getHeldSend(requestId)) return;
+  const { [requestId]: _dropped, ...rest } = store().get('heldSends') ?? {};
+  store().set('heldSends', rest);
+}
+
+export function markSubmitting(requestId: string): void {
+  const send = getHeldSend(requestId);
+  if (send) keepHeldSend({ ...send, submitting: true });
+}
+
+function moveHeldSends(fromId: string, toId: string): void {
+  const from = resolveStoredSessionId(fromId);
+  const to = resolveStoredSessionId(toId);
+  if (from === to) return;
+  for (const send of listHeldSends()) {
+    if (send.storedSessionId === from) keepHeldSend({ ...send, storedSessionId: to });
+  }
+}
+
+/**
+ * Carries what is kept under a chat's runtime ids to its stored id. After a restart those ids are
+ * dead, and a session that takes the chat over moves only what is under the id it replaces.
+ */
+export function foldRuntimeRecords(storedId: string): void {
+  for (const id of sessionIdsOf(storedId)) if (id !== storedId) moveSessionRecords(id, storedId);
 }
 
 /**
@@ -923,11 +999,13 @@ function moveFailedChat(fromId: string, toId: string): void {
  * - the writing-voice, project and inference transcript marks
  * - pool-served turns and turn windows
  * - what left the chat (counts merge)
+ * - its held sends
  * Speakers and channel posts stay where they are; they have their own ordering rules.
  */
 export function moveSessionRecords(fromId: string, toId: string): void {
   if (!fromId || !toId || fromId === toId) return;
   moveFailedChat(fromId, toId);
+  moveHeldSends(fromId, toId);
   const meta = { ...(store().get('sessionMeta') ?? {}) };
   const from = meta[fromId];
   const to = meta[toId];
@@ -962,9 +1040,11 @@ export function getChannelBySessionId(sessionId: string): ChannelRecord | null {
   return listStoredChannels().find((c) => c.sessionId === sessionId) ?? null;
 }
 
+/** Leaves out deleted agents: a turn or a create that began before a delete holds the old members. */
 export function upsertStoredChannel(channel: ChannelRecord): void {
   const channels = listStoredChannels().filter((c) => c.id !== channel.id);
-  store().set('channels', [...channels, channel]);
+  const memberSlugs = channel.memberSlugs.filter((slug) => !agentDeleted(slug));
+  store().set('channels', [...channels, { ...channel, memberSlugs }]);
 }
 
 export function deleteStoredChannel(channelId: string): void {
@@ -1064,10 +1144,13 @@ export function listChannelPosts(sessionId: string): ChannelPostRecord[] {
 
 export function appendChannelPost(
   sessionId: string,
-  input: { content: string; delivery: HermesChatDelivery }
+  input: { id?: string; content: string; delivery: HermesChatDelivery }
 ): ChannelPostRecord {
+  // A held send gives its post an id, so one sent again after a crash isn't posted twice.
+  const there = input.id ? listChannelPosts(sessionId).find((p) => p.id === input.id) : undefined;
+  if (there) return there;
   const post: ChannelPostRecord = {
-    id: randomUUID(),
+    id: input.id ?? randomUUID(),
     content: input.content,
     createdAt: new Date().toISOString(),
     delivery: input.delivery,
@@ -1155,9 +1238,9 @@ export function readHermesAgentStoreSnapshot(): HermesAgentsStoreShape {
  * builds each value from {@link readHermesAgentStoreSnapshot} with nothing awaited between.
  */
 export function writeHermesAgentStoreKeys(patch: Partial<HermesAgentsStoreShape>): void {
-  for (const [key, value] of Object.entries(patch) as Array<[keyof HermesAgentsStoreShape, unknown]>) {
-    if (value !== undefined) store().set(key, value as never);
-  }
+  // One write, so a quit or a full disk can't leave half of it.
+  const written = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined));
+  store().set(written as never);
 }
 
 /** Crossings kept per project; the oldest drop first. */
@@ -1200,6 +1283,113 @@ export function appendProjectCrossing(projectId: string, crossing: ProjectAgentC
   store().set('projectCrossings', all);
 }
 
+/** Keys that hold one record per session id. */
+const SESSION_KEYS = [
+  'sessionMeta',
+  'sessionSpeakers',
+  'channelPosts',
+  'sessionInferenceMarks',
+  'poolServedTurns',
+  'sessionTurnWindows',
+  'sessionCrossings',
+  'sessionWritingVoiceMarks',
+  'sessionProjectMarks',
+  'failedChats',
+  ...ROW_NOTE_KEYS,
+] as const satisfies ReadonlyArray<keyof HermesAgentsStoreShape>;
+
+/** The stored ids of an agent's own conversations: never a channel's session. */
+function ownSessionIds(snapshot: HermesAgentsStoreShape, slug: string): Set<string> {
+  const storedId = (id: string) => snapshot.sessionAliases?.[id] ?? id;
+  const rooms = new Set(snapshot.channels.map((c) => storedId(c.sessionId)));
+  for (const [id, meta] of Object.entries(snapshot.sessionMeta)) if (meta.channelId) rooms.add(storedId(id));
+  const own = new Set<string>();
+  for (const id of Object.keys(snapshot.sessionMeta)) {
+    if (getSessionAgentSlug(storedId(id)) === slug) own.add(storedId(id));
+  }
+  for (const [id, chat] of Object.entries(snapshot.failedChats ?? {})) if (chat.agentSlug === slug) own.add(storedId(id));
+  const threads = [snapshot.standingDmByAgent[slug], ...Object.values(snapshot.projectThreadsByAgent?.[slug] ?? {})];
+  for (const id of threads) if (id) own.add(storedId(id));
+  for (const id of rooms) own.delete(id);
+  return own;
+}
+
+/** Every id of an agent's own conversations: the stored ids, and the runtime ids that stand for them. */
+export function listAgentSessionIds(slug: string): { stored: string[]; all: string[] } {
+  const stored = [...ownSessionIds(readHermesAgentStoreSnapshot(), slug)];
+  return { stored, all: [...new Set(stored.flatMap(sessionIdsOf))] };
+}
+
+/**
+ * Removes a deleted agent's records, and keeps its name for its old channel replies. Its own
+ * conversations' records go; a channel's stay, with the agent out of its members. Every value is
+ * built from one snapshot with nothing awaited, and the store is written once per key. The agent's
+ * registry row must be gone first, or the next agent list adds it back.
+ */
+export function removeStoredAgent(slug: string, at: Date): { sessionIds: string[] } {
+  const snapshot = readHermesAgentStoreSnapshot();
+  const own = ownSessionIds(snapshot, slug);
+  const isOwn = (id: string) => own.has(snapshot.sessionAliases?.[id] ?? id);
+  const withoutSlug = <T>(record: Record<string, T> | undefined): Record<string, T> | undefined =>
+    record && Object.fromEntries(Object.entries(record).filter(([key]) => key !== slug));
+  const withoutSlugInEach = (rooms: Record<string, Record<string, string>> | undefined) =>
+    rooms && Object.fromEntries(Object.entries(rooms).map(([room, sent]) => [room, withoutSlug(sent)!]));
+
+  const patch: Partial<HermesAgentsStoreShape> = {
+    agents: snapshot.agents.filter((a) => a.slug !== slug),
+    standingDmByAgent: withoutSlug(snapshot.standingDmByAgent),
+    projectThreadsByAgent: withoutSlug(snapshot.projectThreadsByAgent),
+    channels: snapshot.channels.map((c) => ({ ...c, memberSlugs: c.memberSlugs.filter((m) => m !== slug) })),
+    roomSoulsSent: withoutSlugInEach(snapshot.roomSoulsSent),
+    roomVoicesSent: withoutSlugInEach(snapshot.roomVoicesSent),
+  };
+  for (const key of SESSION_KEYS) {
+    const all = snapshot[key];
+    if (all) patch[key] = Object.fromEntries(Object.entries(all).filter(([id]) => !isOwn(id))) as never;
+  }
+  if (snapshot.sessionAliases) {
+    patch.sessionAliases = Object.fromEntries(Object.entries(snapshot.sessionAliases).filter(([id]) => !isOwn(id)));
+  }
+  const membership = snapshot.projectAgents;
+  if (membership) {
+    patch.projectAgents = {
+      ...membership,
+      // A project keeps its entry: with none it would have the default membership.
+      byProject: Object.fromEntries(
+        Object.entries(membership.byProject).map(([id, slugs]) => [id, slugs.filter((s) => s !== slug)])
+      ),
+      newAgents: membership.newAgents.filter((s) => s !== slug),
+    };
+  }
+  const opened = snapshot.lastOpened;
+  if (opened && opened.kind !== 'channel' && isOwn(opened.id)) patch.lastOpened = null;
+  const agent = snapshot.agents.find((a) => a.slug === slug);
+  if (agent) {
+    patch.deletedAgents = [
+      ...(snapshot.deletedAgents ?? []).filter((a) => a.slug !== slug),
+      { slug, displayName: agent.displayName, handle: agent.handle, deletedAt: at.toISOString() },
+    ];
+  }
+  writeHermesAgentStoreKeys(patch);
+  return { sessionIds: [...own] };
+}
+
+export function listDeletedAgents(): DeletedAgent[] {
+  return structuredClone(store().get('deletedAgents') ?? []);
+}
+
+/** Whether the owner deleted this agent and nothing has made it again. */
+export function agentDeleted(slug: string): boolean {
+  return listDeletedAgents().some((a) => a.slug === slug) && !getStoredAgent(slug);
+}
+
+/** Frees a deleted agent's slug, once nothing left names it. */
+export function forgetDeletedAgent(slug: string): void {
+  const deleted = listDeletedAgents();
+  if (!deleted.some((a) => a.slug === slug)) return;
+  store().set('deletedAgents', deleted.filter((a) => a.slug !== slug));
+}
+
 /** Test helper — wipe store state. */
 export function resetHermesAgentsStoreForTests(
   agents: AgentProfile[] = [BUILTIN_ASSISTANT],
@@ -1210,6 +1400,7 @@ export function resetHermesAgentsStoreForTests(
   store().delete('projectThreadsByAgent');
   store().set('sessionMeta', {});
   store().set('failedChats', {});
+  store().delete('heldSends');
   store().set('channels', []);
   store().set('lastOpened', null);
   store().set('sessionSpeakers', {});
@@ -1231,4 +1422,6 @@ export function resetHermesAgentsStoreForTests(
   store().delete('roomVoicesSent');
   store().delete('projectAgents');
   store().delete('projectCrossings');
+  store().delete('deletedAgents');
+  store().delete('orchestrator');
 }
