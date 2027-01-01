@@ -138,8 +138,13 @@ export function sftpStackFiles(sftp: SftpOps, roots: RemoteStackRoots): StackFil
         throw error;
       }
     },
-    writeText: async (location, relPath, contents, options = {}) =>
-      writeAtomic(await resolve(location, relPath), Buffer.from(contents, 'utf8'), options.mode),
+    async writeText(location, relPath, contents, options = {}) {
+      const file = await resolve(location, relPath);
+      const data = Buffer.from(contents, 'utf8');
+      // SFTP opens an existing file with truncate, which keeps the file a container has mounted.
+      if (options.inPlace && (await statOrNull(file))) await sftp.writeFile(file, data);
+      else await writeAtomic(file, data, options.mode);
+    },
     writeBytes: async (location, relPath, data, options = {}) =>
       writeAtomic(await resolve(location, relPath), Buffer.from(data), options.mode),
     exists: async (location, relPath) => (await statOrNull(await resolve(location, relPath))) !== null,

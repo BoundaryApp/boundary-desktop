@@ -18,7 +18,7 @@
  * the pinned image reads the result. Needs the stack's git checkout and Docker, not a running
  * stack. An agent's `write_file` in the folder is an in-app check.
  */
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -35,8 +35,8 @@ import { HermesGatewaySession } from '../hermes/hermesGatewaySession';
 import { folderProjectContainerPath, isLibraryContainerPath, writeHermesProjectsOverlay } from '../hermes/hermesProjectsOverlay';
 import { resetHermesProjectsStoreForTests, upsertStoredHermesProject } from '../hermes/hermesProjectStore';
 import { projectEnvVia } from '../projectEnv';
-import { upsertEnvLines } from '../stackEnv';
-import { defaultStackRoot, probeStack, skipNote, type StackTarget } from './stackHarness';
+import { pinnedStackCheckout, renderPinnedStack, writePinnedStackTree, type RenderedService } from './pinnedStackTree';
+import { probeStack, skipNote, type StackTarget } from './stackHarness';
 
 const run = promisify(execFile);
 const probe = await probeStack();
@@ -160,20 +160,10 @@ describe.skipIf(!probe.ok)(`folder project at its own path${skipNote(probe)}`, (
   });
 });
 
-const checkout = process.env.BOUNDARY_ASSISTANT_ROOT?.trim() || defaultStackRoot();
-const hasTag = (() => {
-  try {
-    execFileSync('git', ['-C', checkout!, 'rev-parse', '--verify', `${SOVEREIGN_AGENT_STACK_VERSION}^{commit}`], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-})();
+const checkout = pinnedStackCheckout();
 
-type RenderedService = { image?: string; environment?: Record<string, string | null> };
-
-describe.skipIf(!hasTag)(
-  `folder projects as write roots at ${SOVEREIGN_AGENT_STACK_VERSION}${hasTag ? '' : ' (skipped: no such tag in the stack checkout)'}`,
+describe.skipIf(!checkout)(
+  `folder projects as write roots at ${SOVEREIGN_AGENT_STACK_VERSION}${checkout ? '' : ' (skipped: no such tag in the stack checkout)'}`,
   () => {
     const docker = process.env.BOUNDARY_STACK_DOCKER?.trim() || 'docker';
     // An apostrophe and a space: the value has to survive `.env` quoting too.
@@ -183,19 +173,7 @@ describe.skipIf(!hasTag)(
 
     beforeAll(async () => {
       tree = fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-write-roots-'));
-      execFileSync('bash', ['-c', 'git -C "$1" archive "$2" | tar -x -C "$3"', 'archive', checkout!, SOVEREIGN_AGENT_STACK_VERSION, tree]);
-      // Made-up values for what compose requires, as the stack's scripts/ci-stub-env.sh sets them.
-      const required = ['NEO4J_PASSWORD', 'OPENCODE_SERVER_PASSWORD', 'LIGHTRAG_API_KEY', 'N8N_ENCRYPTION_KEY', 'N8N_USER_MANAGEMENT_JWT_SECRET', 'HERMES_DASHBOARD_PASSWORD', 'HERMES_DASHBOARD_AUTH_SECRET', 'SEARXNG_SECRET', 'LLM_PROXY_ADMIN_TOKEN'];
-      fs.writeFileSync(
-        path.join(tree, '.env'),
-        upsertEnvLines(fs.readFileSync(path.join(tree, '.env.example'), 'utf8'), {
-          ...Object.fromEntries(required.map((key) => [key, 'test-value'])),
-          OPENCODE_WORKSPACE_HOST: '/Users/sam/workspace',
-        })
-      );
-      for (const name of ['api-server', 'browser']) {
-        fs.copyFileSync(path.join(tree, `compose/hermes/${name}.env.example`), path.join(tree, `compose/hermes/${name}.env`));
-      }
+      writePinnedStackTree(checkout!, tree);
 
       resetHermesProjectsStoreForTests();
       upsertStoredHermesProject({ id: 'p1', name: 'Notes', slug: 'notes', hostPath: folder, containerPath: folder, kind: 'host-folder', createdAt: '', updatedAt: '' });
@@ -205,12 +183,7 @@ describe.skipIf(!hasTag)(
           localStackFiles({ stackRoot: tree, userContentRoot: () => path.join(tree, 'data') })
         )
       );
-      const { stdout } = await run(docker, ['compose', '-f', 'docker-compose.yml', 'config', '--format', 'json'], {
-        cwd: tree,
-        env: { PATH: process.env.PATH, HOME: process.env.HOME, COMPOSE_PROFILES: 'core,coding', ASSISTANT_DATA_ROOT: './data' },
-        maxBuffer: 32 * 1024 * 1024,
-      });
-      services = (JSON.parse(stdout) as { services: Record<string, RenderedService> }).services;
+      services = await renderPinnedStack(tree, { COMPOSE_PROFILES: 'core,coding' });
     });
 
     afterAll(() => {

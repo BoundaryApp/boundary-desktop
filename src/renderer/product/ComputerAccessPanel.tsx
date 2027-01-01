@@ -7,6 +7,7 @@ import { APP_NAME } from '../../shared/buildIdentity';
 import { Callout, LoadingBlock } from '@boundaryapp/ui/alert';
 import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
 import { Button } from '@boundaryapp/ui/button';
+import { StopAgentRows, useAgentAccess } from './agentAccess';
 import { useBuiltinAgentName } from './useBuiltinAgentName';
 import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
 
@@ -16,7 +17,6 @@ import { StackCapabilityNote, useStackCapability } from './stackCapabilities';
  * "Computer access" heading, since host access sections come first on Macs that have them.
  */
 
-type AgentState = { stopped: boolean; error?: string; hermesError?: string };
 type Rotation = { status: 'running' } | { status: 'done' } | { status: 'failed'; error: string };
 
 /** Don't ask again choices for `host_run` (ADR 0077 §4): `<kind>:<mount point>`. */
@@ -69,35 +69,19 @@ function when(grant: HostBridgeGrant): string {
 export const ComputerAccessPanel: React.FC = () => {
   const agentName = useBuiltinAgentName();
   const [grants, setGrants] = useState<HostBridgeGrant[] | null>(null);
-  const [agent, setAgent] = useState<AgentState | null>(null);
+  const access = useAgentAccess();
+  const { agent } = access;
   const [busy, setBusy] = useState(false);
   const [rotation, setRotation] = useState<Rotation | null>(null);
-  // A Stop agent, Turn access back on or Revoke whose call failed in main.
-  const [agentError, setAgentError] = useState<string | null>(null);
+  // A Revoke whose call failed in main.
   const [grantError, setGrantError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
     void window.electronAPI.hostBridge.listGrants().then((next) => alive && setGrants(next));
-    void window.electronAPI.hostBridge.agentStopped().then((next) => alive && setAgent(next));
     return () => {
       alive = false;
     };
-  }, []);
-
-  const setStopped = useCallback(async (stopped: boolean) => {
-    setBusy(true);
-    setRotation(null);
-    setAgentError(null);
-    try {
-      setAgent(await window.electronAPI.hostBridge.agentStopped(stopped));
-    } catch (err) {
-      setAgentError(
-        `${stopped ? 'Couldn’t stop the agent' : 'Couldn’t turn access back on'}: ${errorText(err)}`
-      );
-    } finally {
-      setBusy(false);
-    }
   }, []);
 
   const rotate = useCallback(async () => {
@@ -160,55 +144,13 @@ export const ComputerAccessPanel: React.FC = () => {
         </>
       }
     >
-      {agent.stopped ? (
-        <Callout variant="warn" layout="row" size="sm" className="wb-inference-callout" role="status">
-          <p>
-            Agent stopped. {agentName} can’t show notifications, open links, use your files or clipboard, or
-            drive {APP_NAME}’s browser. This stays off after you restart {APP_NAME}, until you turn access
-            back on here.
-          </p>
-          <div className="wb-agent-browser-actions">
-            <Button
-              variant="primary"
-              type="button"
-              disabled={busy}
-              onClick={() => void setStopped(false)}
-            >
-              Turn access back on
-            </Button>
-          </div>
-        </Callout>
-      ) : (
-        <SettingsRow
-          label="Stop agent"
-          hint={`Cuts ${agentName} off from this computer and ${APP_NAME}’s browser now, and keeps it off until you turn access back on. Its tokens are replaced, so Hermes restarts.`}
-        >
-          <Button variant="secondary" type="button" disabled={busy} onClick={() => void setStopped(true)}>
-            Stop agent
-          </Button>
-        </SettingsRow>
-      )}
-      {agentError ? (
-        <Callout variant="destructive" layout="row" size="sm" className="wb-inference-callout" role="alert">
-          <p>{agentError}</p>
-        </Callout>
-      ) : null}
-      {agent.error ? (
-        <Callout variant="destructive" layout="row" size="sm" className="wb-inference-callout" role="alert">
-          <p>Access is back on, but {APP_NAME}’s tools didn’t start: {agent.error}</p>
-        </Callout>
-      ) : null}
-      {agent.hermesError ? (
-        <Callout variant="destructive" layout="row" size="sm" className="wb-inference-callout" role="alert">
-          <p>Access is back on, but Hermes didn’t get the new tokens: {agent.hermesError}</p>
-        </Callout>
-      ) : null}
+      <StopAgentRows agentName={agentName} access={access} disabled={busy} onChange={() => setRotation(null)} />
       {agent.stopped ? null : (
         <SettingsRow
           label="Replace tokens"
           hint={`Replaces the tokens ${agentName} uses to reach this computer and ${APP_NAME}’s browser. The old ones stop working at once. Hermes restarts to pick up the new ones, which ends replies in progress, and ${APP_NAME}’s browser closes.`}
         >
-          <Button variant="secondary" type="button" disabled={busy} onClick={() => void rotate()}>
+          <Button variant="secondary" type="button" disabled={busy || access.busy} onClick={() => void rotate()}>
             {rotation?.status === 'running' ? 'Replacing…' : 'Replace tokens'}
           </Button>
         </SettingsRow>
@@ -249,7 +191,7 @@ export const ComputerAccessPanel: React.FC = () => {
                     <Button
                       variant="secondary"
                       type="button"
-                      disabled={busy}
+                      disabled={busy || access.busy}
                       aria-label={`Revoke: ${label}`}
                       onClick={() => void run(() => window.electronAPI.hostBridge.revokeGrant(grant))}
                     >
@@ -264,7 +206,7 @@ export const ComputerAccessPanel: React.FC = () => {
             <Button
               variant="secondary"
               type="button"
-              disabled={busy}
+              disabled={busy || access.busy}
               onClick={() => void run(() => window.electronAPI.hostBridge.revokeAllGrants())}
             >
               Revoke all

@@ -2,8 +2,26 @@ import '../../../__tests__/asMac';
 import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import type { AddonListing } from '../../../../shared/types/addons';
+import { ActualDetail } from '../ActualDetail';
 import { AddonDetail } from '../AddonDetail';
-import { hostedWorkspace, listing, stubAddons } from './addonFixtures';
+import { BitwardenDetail } from '../BitwardenDetail';
+import { BuiltinAddonDetail } from '../BuiltinAddonDetail';
+import { EmailAliasDetail } from '../EmailAliasDetail';
+import { EmailDetail } from '../EmailDetail';
+import { VikunjaDetail } from '../VikunjaDetail';
+import {
+  actualListing,
+  bitwardenListing,
+  emailAliasListing,
+  emailListing,
+  hostedWorkspace,
+  lightragListing,
+  listing,
+  n8nListing,
+  stubAddons,
+  vikunjaListing,
+} from './addonFixtures';
 
 function renderDetail(onInstallStarted = vi.fn()) {
   render(<AddonDetail id="twenty" onBack={() => undefined} onInstallStarted={onInstallStarted} />);
@@ -11,6 +29,39 @@ function renderDetail(onInstallStarted = vi.fn()) {
 }
 
 const installButton = () => screen.findByRole('button', { name: 'Install' });
+
+describe('the version on an add-on page', () => {
+  const nav = { onBack: (): void => undefined, onInstallStarted: (): void => undefined };
+  const pages: Array<[string, AddonListing, React.ReactElement]> = [
+    ['Twenty', listing({}, true), <AddonDetail id="twenty" {...nav} />],
+    ['Actual', actualListing(true), <ActualDetail id="actual" {...nav} />],
+    ['Bitwarden', bitwardenListing(true), <BitwardenDetail id="bitwarden" {...nav} />],
+    ['Email', emailListing(true), <EmailDetail id="email" {...nav} />],
+    ['Todo lists', vikunjaListing(true), <VikunjaDetail id="vikunja" {...nav} />],
+    ['n8n', n8nListing(true), <BuiltinAddonDetail id="n8n" {...nav} />],
+    ['LightRAG', lightragListing(true), <BuiltinAddonDetail id="lightrag" {...nav} />],
+    ['Email aliases', emailAliasListing(true), <EmailAliasDetail id="email-alias" {...nav} />],
+  ];
+
+  it.each(pages)('is the listing’s on the %s page', async (shortName, base, page) => {
+    stubAddons([{ ...base, version: '9.8.7' }]);
+    render(page);
+    expect(await screen.findByText(`${shortName} v9.8.7`)).toBeTruthy();
+  });
+
+  it.each(pages)('is left out of the %s page when the stack doesn’t say', async (shortName, base, page) => {
+    stubAddons([{ ...base, version: null }]);
+    render(page);
+    expect(await screen.findByRole('heading', { level: 1, name: base.entry.name })).toBeTruthy();
+    expect(screen.queryByText(new RegExp(`^${shortName} v`))).toBeNull();
+  });
+
+  it('is what Get would install before the add-on is installed', async () => {
+    stubAddons([n8nListing()]);
+    render(<BuiltinAddonDetail id="n8n" {...nav} />);
+    expect(await screen.findByText('n8n v2.50.8')).toBeTruthy();
+  });
+});
 
 describe('AddonDetail', () => {
   it('starts the install from Install when Twenty fits', async () => {
@@ -32,7 +83,7 @@ describe('AddonDetail', () => {
     expect(await screen.findByText('Needs 2.2 GB. The engine has 1.3 GB free.')).toBeTruthy();
     expect(
       screen.getByText(
-        'Installing gives the container engine 14 GB first. Your assistant pauses for about two minutes while the engine restarts. This Mac has 32 GB, so 18 GB stays for macOS and your apps.'
+        'Making room gives the container engine 14 GB. Your assistant pauses for about two minutes while the engine restarts. This Mac has 32 GB, so 18 GB stays for macOS and your apps.'
       )
     ).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'Make room and install' }));
@@ -62,7 +113,7 @@ describe('AddonDetail', () => {
     stubAddons([listing({ usedMiB: 10957, engineResizable: false })]);
     renderDetail();
     expect(((await installButton()) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText('Turn off another add-on to free memory for this one.')).toBeTruthy();
+    expect(screen.getByText('No other add-on is on, so there is nothing to turn off that would free enough memory for Twenty CRM.')).toBeTruthy();
     expect(screen.getAllByText('Needs more memory').length).toBeGreaterThan(0);
   });
 
@@ -70,8 +121,8 @@ describe('AddonDetail', () => {
     stubAddons([listing({ usedMiB: 10957, portInUse: true })]);
     renderDetail();
     expect(((await installButton()) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText('Turn off another add-on to free memory for this one.')).toBeTruthy();
-    expect(screen.queryByText(/^Installing gives the container engine/)).toBeNull();
+    expect(screen.getByText('Fix the other checks first. Then you can make room for it here.')).toBeTruthy();
+    expect(screen.queryByText(/^Making room gives the container engine/)).toBeNull();
   });
 
   it('shows the port-in-use check', async () => {

@@ -5,8 +5,8 @@ import { createValueStore } from '../../lib/valueStore';
 // Hermes's own queue can't be listed or edited, and Stop wipes it, so Boundary keeps the
 // queue. It lives at module level, above any runtime mount, keyed by chat id: switching
 // chats keeps each chat's queue, and the open chat drains its own (decision 2). Not saved
-// across restarts. A new chat has no id until its first send resolves, so it queues under
-// '' and moves to its id with rekeyRunQueue.
+// across restarts. A new chat has no id until its first send resolves, so it queues under a key
+// of its own (unnamedQueueKey) and moves to its id with rekeyRunQueue.
 
 export interface QueuedPrompt {
   id: string;
@@ -23,6 +23,9 @@ export interface RunQueue {
 
 const EMPTY: RunQueue = { items: [], paused: false };
 const queues = createValueStore<ReadonlyMap<string, RunQueue>>(new Map());
+
+/** The key for a chat with no id yet, from its runtime's key in the host: no two share one. */
+export const unnamedQueueKey = (entryKey: string): string => `unnamed:${entryKey}`;
 
 function write(key: string, next: RunQueue): void {
   const map = new Map(queues.get());

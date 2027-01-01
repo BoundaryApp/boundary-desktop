@@ -93,6 +93,26 @@ export function deleteCalendarAccount(slug: string): void {
   );
 }
 
+/** Takes a deleted agent off every account, with its Mac token. Returns whether any changed. */
+export function removeAgentFromCalendars(slug: string): boolean {
+  const without = <T>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([k]) => k !== slug));
+  let changed = false;
+  const accounts = listCalendarAccounts().map((account) => {
+    if (!(slug in account.access) && !(slug in (account.agentTokens ?? {})) && !account.scheduledJobs?.includes(slug)) {
+      return account;
+    }
+    changed = true;
+    return {
+      ...account,
+      access: without(account.access),
+      ...(account.agentTokens ? { agentTokens: without(account.agentTokens) } : {}),
+      ...(account.scheduledJobs ? { scheduledJobs: account.scheduledJobs.filter((s) => s !== slug) } : {}),
+    };
+  });
+  if (changed) getStore().set('accounts', accounts);
+  return changed;
+}
+
 /** When the sign-in last worked, for accounts saved before `lastOkAt` was recorded too. */
 export function lastWorkedAt(account: StoredCalendarAccount): string | null {
   if (account.lastOkAt) return account.lastOkAt;

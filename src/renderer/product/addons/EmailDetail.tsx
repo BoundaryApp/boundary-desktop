@@ -99,7 +99,7 @@ const AccountRow: React.FC<{
   );
 };
 
-/** How far back, attachment text and drafts, which apply to every account (decision 38). */
+/** How far back, attachment names and drafts, which apply to every account (decision 38). */
 const SettingsCard: React.FC<{
   overview: EmailOverview;
   busy: boolean;
@@ -206,7 +206,7 @@ export const EmailDetail: React.FC<{
   }, [owed]);
 
   if (!listing) return null;
-  const { entry } = listing;
+  const { entry, version } = listing;
   const accounts = overview?.accounts ?? [];
   const { running, down, on, canGet, pill } = addonPageState(listing, install);
   const locked = busy || running;
@@ -237,7 +237,7 @@ export const EmailDetail: React.FC<{
 
   return (
     <div className="flex flex-col gap-5">
-      <AddonPageTop {...{ entry, pill, running, onBack, onServices, error, note }} onShowProgress={onInstallStarted} />
+      <AddonPageTop {...{ entry, version, pill, running, onBack, onServices, error, note }} onShowProgress={onInstallStarted} />
       {overview?.readError ? <Callout variant="warn">{`Couldn’t read the accounts: ${overview.readError}`}</Callout> : null}
 
       {showGet ? (
@@ -309,7 +309,7 @@ export const EmailDetail: React.FC<{
           ) : null}
         </div>
         <div className="flex flex-col gap-4">
-          <ToolsAndUpdates entry={entry} />
+          <ToolsAndUpdates listing={listing} onShowProgress={onInstallStarted} />
         </div>
       </div>
 

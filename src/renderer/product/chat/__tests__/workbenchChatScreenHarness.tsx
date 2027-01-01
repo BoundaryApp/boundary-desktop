@@ -46,6 +46,7 @@ const createAgent = vi.fn();
 const addAgentToProject = vi.fn();
 const removeAgentFromProject = vi.fn();
 const updateAgent = vi.fn();
+const deleteAgent = vi.fn();
 const listChannels = vi.fn();
 const createChannel = vi.fn();
 const addChannelMember = vi.fn();
@@ -63,6 +64,7 @@ const listProjectMarks = vi.fn();
 const countProjectSources = vi.fn();
 const searchFiles = vi.fn();
 const sessionsChanged = new Set<() => void>();
+const agentsChanged = new Set<() => void>();
 
 stubElectronAPI({
   onboarding: {
@@ -107,10 +109,14 @@ stubElectronAPI({
     searchFiles: ipcCalls.track((...args: unknown[]) => searchFiles(...args)),
   },
   agents: {
-    onChanged: () => () => {},
+    onChanged: (cb: () => void) => {
+      agentsChanged.add(cb);
+      return () => agentsChanged.delete(cb);
+    },
     list: ipcCalls.track((...args: unknown[]) => listAgents(...args)),
     create: ipcCalls.track((...args: unknown[]) => createAgent(...args)),
     update: ipcCalls.track((...args: unknown[]) => updateAgent(...args)),
+    delete: ipcCalls.track((...args: unknown[]) => deleteAgent(...args)),
     getSoul: ipcCalls.track(
       vi.fn().mockResolvedValue({ success: true, excerpt: null, canOpen: false })
     ),
@@ -145,7 +151,7 @@ const screenMocks = [
   listThreads, listProjects, inspectSources, addSourceFolder, pickCodingFolder,
   grantCodingFolder, removeSource, revealSource, refreshIndex, createHostProject, changeFolder,
   inspectRemoveProject, removeProject,
-  selectProject, listAgents, createHermesChat, openAgentDm, createAgent, updateAgent,
+  selectProject, listAgents, createHermesChat, openAgentDm, createAgent, updateAgent, deleteAgent,
   addAgentToProject, removeAgentFromProject,
   listChannels, createChannel, addChannelMember, renameChannel, deleteChannel, deleteFailedChat,
   makeChannelFromHermesChat, setLastOpened, createEmptyProject, listMentions, markMentionsSeen,
@@ -171,6 +177,7 @@ export {
   openAgentDm,
   createAgent,
   updateAgent,
+  deleteAgent,
   listChannels,
   createChannel,
   renameChannel,
@@ -185,6 +192,7 @@ export {
   countProjectSources,
   searchFiles,
   sessionsChanged,
+  agentsChanged,
 };
 
 /** Renders the screen once its first loads (chats, projects, agents, folders) are in. */

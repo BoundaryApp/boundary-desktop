@@ -22,7 +22,6 @@ const twenty: AddonCatalogEntry = {
   id: 'twenty',
   name: 'Twenty CRM',
   summary: 'Contacts, companies and deals that your agents can look up and keep current.',
-  version: '2.55.0',
   profile: 'crm',
   flags: ['TWENTY_LOCAL_ENABLED', 'TWENTY_MCP_ENABLED'],
   services: ['twenty-server', 'twenty-worker', 'twenty-db', 'twenty-redis'],
@@ -41,7 +40,6 @@ const actual: AddonCatalogEntry = {
   // As addonCatalog.ts marks it shareable (ADR 0076).
   share: { noun: 'budget', nouns: 'Budgets', listenersSetting: 'host_ports' },
   summary: 'Your budgets, which agents can look up and, if you allow it, change.',
-  version: '26.11.0',
   profile: 'budget',
   flags: ['ACTUAL_LOCAL_ENABLED', 'ACTUAL_MCP_ENABLED'],
   services: ['actual-server', 'actual-mcp-rw', 'actual-mcp-ro'],
@@ -58,7 +56,6 @@ const bitwarden: AddonCatalogEntry = {
   id: 'bitwarden',
   name: 'Bitwarden',
   summary: 'Sign in to websites with logins from one folder of your Bitwarden vault.',
-  version: '1.0.0',
   profile: 'bitwarden',
   flags: ['BITWARDEN_ENABLED'],
   services: ['bitwarden-broker', 'bitwarden-signin'],
@@ -80,6 +77,9 @@ const roomy: AddonHostFacts = {
   engineResizable: true,
 };
 
+/** An add-on on the stack Boundary manages here, with nothing on offer. `tree`: built from the stack's tree. */
+const updates = (tree = false): Pick<AddonListing, 'updatable' | 'offer' | 'updateUndone'> => ({ updatable: !tree, offer: null, updateUndone: null });
+
 export function listing(
   facts: Partial<AddonHostFacts> = {},
   installed = false,
@@ -88,17 +88,17 @@ export function listing(
   stopped = false
 ): AddonListing {
   const all = { ...roomy, ...facts };
-  return { entry: twenty, installed, canRemoveData, leftover, stopped, fit: assessAddonFit(twenty, all), facts: all };
+  return { entry: twenty, version: '2.71.0', installed, ...updates(), canRemoveData, leftover, stopped, fit: assessAddonFit(twenty, all), facts: all };
 }
 
 /** Actual's listing; `installed` means this Mac's server is on. */
 export function actualListing(installed = false, canRemoveData = true): AddonListing {
-  return { entry: actual, installed, canRemoveData, leftover: false, stopped: false, fit: assessAddonFit(actual, roomy), facts: roomy };
+  return { entry: actual, version: '26.12.0', installed, ...updates(), canRemoveData, leftover: false, stopped: false, fit: assessAddonFit(actual, roomy), facts: roomy };
 }
 
 /** Bitwarden's listing; `installed` means `BITWARDEN_ENABLED` is 1. */
 export function bitwardenListing(installed = false, canRemoveData = true): AddonListing {
-  return { entry: bitwarden, installed, canRemoveData, leftover: false, stopped: false, fit: assessAddonFit(bitwarden, roomy), facts: roomy };
+  return { entry: bitwarden, version: '1.0.0', installed, ...updates(true), canRemoveData, leftover: false, stopped: false, fit: assessAddonFit(bitwarden, roomy), facts: roomy };
 }
 
 /** The catalog's Email entry as main sends it (addonCatalog.ts). */
@@ -106,7 +106,6 @@ const email: AddonCatalogEntry = {
   id: 'email',
   name: 'Email',
   summary: 'Mail from your IMAP accounts that agents can search and read. They can’t send.',
-  version: '1.0.0',
   profile: 'email',
   flags: ['EMAIL_ENABLED', 'EMAIL_DRAFTS_ENABLED'],
   services: ['email-mcp', 'email-indexer', 'email-drafts-mcp', 'email-outbox'],
@@ -121,7 +120,7 @@ const email: AddonCatalogEntry = {
 
 /** Email's listing; `installed` means `EMAIL_ENABLED` is 1. */
 export function emailListing(installed = false, canRemoveData = true): AddonListing {
-  return { entry: email, installed, canRemoveData, leftover: false, stopped: false, fit: assessAddonFit(email, roomy), facts: roomy };
+  return { entry: email, version: '1.0.0', installed, ...updates(true), canRemoveData, leftover: false, stopped: false, fit: assessAddonFit(email, roomy), facts: roomy };
 }
 
 /** The catalog's Todo lists entry as main sends it (addonCatalog.ts). */
@@ -131,7 +130,6 @@ const vikunja: AddonCatalogEntry = {
   // As addonCatalog.ts marks it shareable (ADR 0076).
   share: { noun: 'list', nouns: 'Lists', ownerFields: ['username', 'password'] },
   summary: 'Todo lists you and your agents both edit, with a web app on this Mac.',
-  version: '2.8.0',
   profile: 'todo',
   flags: ['VIKUNJA_MCP_ENABLED'],
   services: ['vikunja', 'vikunja-proxy'],
@@ -150,7 +148,9 @@ const vikunja: AddonCatalogEntry = {
 export function vikunjaListing(installed = false, dataLeft = false, extra: Partial<AddonListing> = {}): AddonListing {
   return {
     entry: vikunja,
+    version: '2.8.0',
     installed,
+    ...updates(),
     canRemoveData: true,
     leftover: false,
     stopped: false,
@@ -170,7 +170,6 @@ const n8n: AddonCatalogEntry = {
   id: 'n8n',
   name: 'n8n',
   summary: 'Workflows that run on a schedule or a webhook, with starter workflows for research.',
-  version: '2.47.4',
   profile: 'automation',
   flags: ['AUTOMATION_ENABLED'],
   services: ['n8n', 'gpt-researcher'],
@@ -186,7 +185,6 @@ const lightrag: AddonCatalogEntry = {
   id: 'lightrag',
   name: 'LightRAG',
   summary: 'A knowledge graph over your documents, stored in Neo4j, so agents can answer from them.',
-  version: '1.5.7',
   profile: 'rag',
   flags: ['LIGHTRAG_MCP_ENABLED'],
   services: ['lightrag', 'lightrag-mcp', 'neo4j'],
@@ -198,14 +196,14 @@ const lightrag: AddonCatalogEntry = {
   account: null,
 };
 
-/** n8n's listing; `installed` means `AUTOMATION_ENABLED` is 1, `dataLeft` that its volume is still there. */
+/** n8n's listing; `installed` means `AUTOMATION_ENABLED` is 1, `dataLeft` that its data folder still has files. */
 export function n8nListing(installed = false, dataLeft = false, canRemoveData = true): AddonListing {
-  return { entry: n8n, installed, canRemoveData, leftover: false, stopped: false, dataLeft, fit: assessAddonFit(n8n, roomy), facts: roomy };
+  return { entry: n8n, version: '2.50.8', installed, ...updates(), canRemoveData, leftover: false, stopped: false, dataLeft, fit: assessAddonFit(n8n, roomy), facts: roomy };
 }
 
 /** LightRAG's listing; `installed` means `LIGHTRAG_MCP_ENABLED` is 1. */
 export function lightragListing(installed = false): AddonListing {
-  return { entry: lightrag, installed, canRemoveData: true, leftover: false, stopped: false, fit: assessAddonFit(lightrag, roomy), facts: roomy };
+  return { entry: lightrag, version: '1.5.8', installed, ...updates(), canRemoveData: true, leftover: false, stopped: false, fit: assessAddonFit(lightrag, roomy), facts: roomy };
 }
 
 /** The catalog's Email aliases entry as main sends it (addonCatalog.ts). */
@@ -213,7 +211,6 @@ const emailAlias: AddonCatalogEntry = {
   id: 'email-alias',
   name: 'Email aliases',
   summary: 'A separate email address for a site the Assistant signs you up to, when you ask for one.',
-  version: '1.0.0',
   profile: 'email-alias',
   flags: ['EMAIL_ALIAS_ENABLED'],
   services: ['alias-mcp'],
@@ -227,7 +224,7 @@ const emailAlias: AddonCatalogEntry = {
 
 /** Email aliases' listing; `installed` means `EMAIL_ALIAS_ENABLED` is 1, `dataLeft` that accounts are stored while it's off. */
 export function emailAliasListing(installed = false, dataLeft = false): AddonListing {
-  return { entry: emailAlias, installed, canRemoveData: true, leftover: false, stopped: false, dataLeft, fit: assessAddonFit(emailAlias, roomy), facts: roomy };
+  return { entry: emailAlias, version: '1.0.0', installed, ...updates(true), canRemoveData: true, leftover: false, stopped: false, dataLeft, fit: assessAddonFit(emailAlias, roomy), facts: roomy };
 }
 
 export const aliasAccount: AliasAccount = { slug: 'home', service: 'simplelogin', host: 'app.simplelogin.io', domain: '' };
@@ -253,6 +250,39 @@ export function snapshot(
     ...extra,
   };
 }
+
+const UPDATE_IDS: AddonStepId[] = ['check', 'download', 'update', 'restore'];
+
+/** n8n's update from 2.50.8 to 2.50.16 as main sends it; `restore` is listed only once it's reached. */
+export function updateSnapshot(at: AddonStepId, status: AddonStep['status'], extra: Partial<AddonInstallSnapshot> = {}): AddonInstallSnapshot {
+  const index = UPDATE_IDS.indexOf(at);
+  return {
+    id: 'n8n',
+    kind: 'update',
+    update: { version: '2.50.16', from: '2.50.8' },
+    steps: UPDATE_IDS.slice(0, Math.max(3, index + 1)).map((id, i) => ({ id, status: i < index ? 'done' : i === index ? status : 'pending' })),
+    done: false,
+    ...extra,
+  };
+}
+
+/** The update after the earlier version was put back. */
+export function undoneSnapshot(extra: Partial<AddonInstallSnapshot> = {}): AddonInstallSnapshot {
+  const s = updateSnapshot('restore', 'done');
+  return {
+    ...s,
+    steps: s.steps.map((step) => (step.id === 'update' ? { ...step, status: 'error' } : step)),
+    error: { step: 'update', message: 'n8n 2.50.16 started but wasn’t healthy.', logTail: ['Error: no such column'] },
+    ...extra,
+  };
+}
+
+/** An offer of n8n 2.50.16, as `addons:list` carries it. */
+export const n8nOffer: NonNullable<AddonListing['offer']> = {
+  version: '2.50.16',
+  summary: ['Fixes for the editor.', 'Security updates.'],
+  notes: 'https://example.com/n8n/2.50.16',
+};
 
 /** The local workspace as main reads it from `crm-main`'s file. */
 export function localWorkspace(extra: Partial<TwentyWorkspace> = {}): TwentyWorkspace {
@@ -327,10 +357,13 @@ export interface AddonsFake {
   turnOff: ReturnType<typeof vi.fn>;
   start: ReturnType<typeof vi.fn>;
   remove: ReturnType<typeof vi.fn>;
+  update: ReturnType<typeof vi.fn>;
   runningWork: ReturnType<typeof vi.fn>;
   onProgress: ReturnType<typeof vi.fn>;
   /** Sends a snapshot as main's `addons:progress` would. */
   emit: (s: AddonInstallSnapshot) => void;
+  /** Says the published versions changed, as main's `addons:offers-changed` would. */
+  emitOffersChanged: () => void;
 }
 
 /** Stubs `window.electronAPI.addons` with answering fakes. */
@@ -353,6 +386,7 @@ export function stubAddons(
 ): AddonsFake {
   const listeners = new Set<(s: AddonInstallSnapshot) => void>();
   const pendingListeners = new Set<(list: string[]) => void>();
+  const offerListeners = new Set<() => void>();
   const ok = async () => ({ success: true });
   const twenty = {
     workspaces: vi.fn(async () => options.workspaces ?? []),
@@ -454,6 +488,7 @@ export function stubAddons(
     turnOff: vi.fn(ok),
     start: vi.fn(ok),
     remove: vi.fn(ok),
+    update: vi.fn(ok),
     runningWork: vi.fn(async () => options.work ?? []),
     twenty,
     pending: vi.fn(async () => options.pending ?? []),
@@ -461,6 +496,10 @@ export function stubAddons(
     onPendingChanged: vi.fn((cb: (list: string[]) => void) => {
       pendingListeners.add(cb);
       return () => pendingListeners.delete(cb);
+    }),
+    onOffersChanged: vi.fn((cb: () => void) => {
+      offerListeners.add(cb);
+      return () => offerListeners.delete(cb);
     }),
     onProgress: vi.fn((cb: (s: AddonInstallSnapshot) => void) => {
       listeners.add(cb);
@@ -471,6 +510,7 @@ export function stubAddons(
   return {
     ...fake,
     emit: (s) => listeners.forEach((cb) => cb(s)),
+    emitOffersChanged: () => offerListeners.forEach((cb) => cb()),
     emitPending: (list) => pendingListeners.forEach((cb) => cb(list)),
     emitBitwarden: (o) => bitwardenListeners.forEach((cb) => cb(o)),
   };

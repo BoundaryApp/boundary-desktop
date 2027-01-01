@@ -5,11 +5,12 @@ import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import { agentThreadFor, agentThreadId } from '../../../shared/agentThreads';
 import { agentInProject } from '../../../shared/projectAgents';
 import { newestFirst } from '../../../shared/utils/sort';
-import { HermesChatRuntimeProvider } from './HermesChatRuntimeProvider';
+import { HermesChatRuntimeProvider, type SentElsewhere } from './HermesChatRuntimeProvider';
 import { WorkbenchThread } from './WorkbenchThread';
 import { AddFolderSheet } from './AddFolderSheet';
 import { NewProjectSheet } from './NewProjectSheet';
 import { useCodingFolders } from './codingFoldersStore';
+import { AgentDeleteSheet } from './AgentDeleteSheet';
 import { AgentCreateSheet, AgentRosterSheet } from './AgentSheets';
 import { SoulSheet } from './SoulSheet';
 import { RightInspector, type ShownDetails } from './RightInspector';
@@ -58,6 +59,7 @@ import { WhosHere } from './WhosHere';
 import type { ProjectReach } from './projectAgentReach';
 import { errorText } from '../../../shared/utils/errorText';
 import { findRunningTurn, useRunningTurns } from './runningTurns';
+import { useNewChatCancelled } from './heldActions';
 import { readChatScreenSnapshot, saveChatScreenSnapshot } from './chatScreenCache';
 import { probeLog } from '../../debug/lagProbe';
 import { useChatIds } from './useChatIds';
@@ -97,7 +99,7 @@ export const WorkbenchChatScreen: React.FC = () => {
   const lists = useChatLists(cached, ids);
   const { activeThreadId, sameChat } = ids;
   const writingCheck = useWritingCheck();
-  const { threads, agents, channels, standingDmByAgent, projectThreadsByAgent, orchestratorSlug, mentions } = lists;
+  const { threads, agents, channels, standingDmByAgent, projectThreadsByAgent, orchestratorSlug, mentions, deletedAgents } = lists;
 
   const activeThread = useMemo(
     () =>
@@ -140,13 +142,29 @@ export const WorkbenchChatScreen: React.FC = () => {
     : (activeThread?.kind ?? (activeAgentSlug === BUILTIN_ASSISTANT_SLUG ? 'hermes' : 'dm'));
 
   // A new project opens on its empty composer, in its scope (ADR 0084 §2).
-  const { setActiveThreadId } = ids;
+  const { setActiveThreadId, openEmptyComposer } = ids;
   const openCreatedProject = useCallback(() => {
-    setActiveThreadId(null);
+    openEmptyComposer();
     setCenterMode('conversation');
-  }, [setActiveThreadId]);
+  }, [openEmptyComposer]);
   const projects = useProjects({ cached, ids, lists, activeAgent, onCreated: openCreatedProject });
   const { activeProjectId, showProject } = projects;
+  // The open conversation's agent was deleted, here or in another window: go Home. The chat's
+  // owner is kept from before, since the lists that named it may already be without it.
+  const openOwner = useRef<{ id: string | null; slug: string }>({ id: null, slug: activeAgentSlug });
+  useEffect(() => {
+    const owner = openOwner.current.id === activeThreadId ? openOwner.current.slug : activeAgentSlug;
+    const gone = [owner, activeAgentSlug].some(
+      (slug) => deletedAgents.some((a) => a.slug === slug) && !agents.some((a) => a.slug === slug)
+    );
+    if (!activeThreadId || isChannel || !gone) {
+      openOwner.current = { id: activeThreadId, slug: activeAgentSlug };
+      return;
+    }
+    openOwner.current = { id: null, slug: BUILTIN_ASSISTANT_SLUG };
+    setActiveThreadId(null);
+    if (centerMode === 'conversation') void showProject(null);
+  }, [activeThreadId, activeAgentSlug, isChannel, deletedAgents, agents, centerMode, setActiveThreadId, showProject]);
   const nav = useConversationNav({
     ids,
     lists,
@@ -193,10 +211,10 @@ export const WorkbenchChatScreen: React.FC = () => {
         void openConversation(room?.sessionId ?? thread?.id ?? lastId);
         return;
       }
-      setActiveThreadId(null);
+      openEmptyComposer();
       setCenterMode('conversation');
     },
-    [activeProjectId, centerMode, showProject, threads, channels, sameChat, scopeOf, openConversation, setActiveThreadId]
+    [activeProjectId, centerMode, showProject, threads, channels, sameChat, scopeOf, openConversation, openEmptyComposer]
   );
 
   const agentSheets = useAgentSheets({ lists, openDm: openAgentThread });
@@ -474,11 +492,21 @@ export const WorkbenchChatScreen: React.FC = () => {
     [mentions, activeAgentSlug]
   );
 
-  const { adoptResolvedId } = ids;
+  const { adoptResolvedId, emptyOpens, openingRef, activeThreadIdRef, sameChatRef } = ids;
   const { renameThread } = lists;
+  const opening = openingRef.current;
   const handleSessionResolved = useCallback(
-    (resolvedId: string, storedId?: string) => adoptResolvedId(resolvedId, renameThread, storedId),
-    [adoptResolvedId, renameThread]
+    (resolvedId: string, storedId?: string, elsewhere?: SentElsewhere) => {
+      // The provider unmounts for the other center panes and then can't tell that another chat was
+      // opened since; the last callback it was given still knows which opening it was for. The same
+      // chat opened again still takes its id, but two empty composers are two chats.
+      const left =
+        openingRef.current !== opening && !sameChatRef.current(activeThreadIdRef.current, activeThreadId)
+          ? { from: activeThreadId }
+          : undefined;
+      adoptResolvedId(resolvedId, renameThread, storedId, elsewhere ?? left);
+    },
+    [adoptResolvedId, renameThread, opening, openingRef, activeThreadIdRef, sameChatRef, activeThreadId]
   );
 
   // Opening a conversation from anywhere (All chats, Mentions, a branch) brings the rail to
@@ -543,6 +571,7 @@ export const WorkbenchChatScreen: React.FC = () => {
       activeThreadId,
       idAliases: ids.idAliases,
       agents,
+      deletedAgents,
       standingDmByAgent,
       projectThreadsByAgent: lists.projectThreadsByAgent,
       orchestratorSlug,
@@ -557,6 +586,7 @@ export const WorkbenchChatScreen: React.FC = () => {
     activeThreadId,
     ids.idAliases,
     agents,
+    deletedAgents,
     standingDmByAgent,
     lists.projectThreadsByAgent,
     orchestratorSlug,
@@ -597,6 +627,15 @@ export const WorkbenchChatScreen: React.FC = () => {
 
   /** The conversation that filed a task: an agent's DM, a channel, or a Hermes chat. */
   const { openDm, openChannel, openThread, newHermesChat } = nav;
+  // Cancel on a new chat's only message takes the chat too. The open one gives way to the
+  // empty composer; another chat on screen stays.
+  useNewChatCancelled((chatIds) => {
+    lists.setThreads((prev) => prev.filter((t) => !chatIds.some((id) => sameChat(t.id, id))));
+    const shown = centerMode === 'conversation';
+    if (!chatIds.some((id) => activeThreadId && sameChat(id, activeThreadId))) return shown && !activeThreadId;
+    ids.setActiveThreadId(null);
+    return shown;
+  });
   const resolveTaskOrigin = useCallback(
     (sessionId: string | null): TaskOrigin | null => {
       if (!sessionId) return null;
@@ -842,6 +881,8 @@ export const WorkbenchChatScreen: React.FC = () => {
               }
             : undefined,
         scopeName: railProject?.name ?? 'Home',
+        onDelete:
+          agent.builtIn || agent.slug === orchestratorSlug ? undefined : () => agentSheets.remove.show(agent),
       };
     }
     if (details.kind === 'check') {
@@ -863,6 +904,12 @@ export const WorkbenchChatScreen: React.FC = () => {
     };
   })();
   if (panelDetails.details && !shownDetails) panelDetails.drop();
+
+  // Another window may delete the agent while its sheet is open here; a delete under way finishes.
+  const removing = agentSheets.remove;
+  const removingAgent =
+    removing.agent && (removing.busy || agents.some((a) => a.slug === removing.agent?.slug)) ? removing.agent : null;
+  const removingRooms = removingAgent ? channels.filter((c) => c.memberSlugs.includes(removingAgent.slug)) : [];
 
   return (
     <ScopeProvider value={scope}>
@@ -911,6 +958,7 @@ export const WorkbenchChatScreen: React.FC = () => {
             <MentionsPane
               mentions={mentions}
               agents={agents}
+              deletedAgents={deletedAgents}
               channels={channels}
               loading={lists.mentionsLoading}
               {...mentionsPaneActions}
@@ -945,6 +993,7 @@ export const WorkbenchChatScreen: React.FC = () => {
               <MentionsPane
                 mentions={mentions}
                 agents={agents}
+                deletedAgents={deletedAgents}
                 channels={channels}
                 lockedAgent={activeAgent}
                 loading={lists.mentionsLoading}
@@ -978,6 +1027,7 @@ export const WorkbenchChatScreen: React.FC = () => {
             key={allChatsOpen.key}
             threads={threads}
             agents={agents}
+            deletedAgents={deletedAgents}
             channels={channels}
             projects={projects.projects}
             scopeOf={scopeOf}
@@ -990,6 +1040,7 @@ export const WorkbenchChatScreen: React.FC = () => {
         ) : (
           <HermesChatRuntimeProvider
             sessionId={activeThreadId}
+            emptyOpens={emptyOpens}
             agentSlug={activeAgentSlug}
             toolsEnabled={ids.toolsEnabled}
             onSessionResolved={handleSessionResolved}
@@ -1013,6 +1064,7 @@ export const WorkbenchChatScreen: React.FC = () => {
               kind={activeKind}
               channel={activeChannel}
               agents={agents}
+              deletedAgents={deletedAgents}
               projectAgents={lists.projectAgents}
               activeProject={conversationProject}
               projects={projects.projects}
@@ -1062,6 +1114,7 @@ export const WorkbenchChatScreen: React.FC = () => {
               onSelectProject={(id) => void projects.handleDraftProject(id)}
               onClearProject={() => void projects.handleDraftProject(null)}
               onNewProject={projects.newProject.pick}
+              onAddCodingFolder={railProject ? sources.addFolder.show : projects.newProject.pick}
               onCreateAgentFromDraft={agentSheets.createFromDraft}
               onEditAgentDraft={agentSheets.editDraft}
               onApplySoulDraft={applySoulDraft}
@@ -1160,6 +1213,23 @@ export const WorkbenchChatScreen: React.FC = () => {
           if (agent) agentSheets.startEdit(agent);
         }}
       />
+      {removingAgent ? (
+        <AgentDeleteSheet
+          agent={removingAgent}
+          channelCount={removingRooms.length}
+          projectCount={
+            projects.projects.filter((p) => agentInProject(lists.projectAgents, p, removingAgent, agents)).length
+          }
+          replyRunning={
+            runningTurns.some((t) => t.agentSlug === removingAgent.slug) ||
+            removingRooms.some((c) => findRunningTurn(runningTurns, c.sessionId, sameChat) !== null)
+          }
+          busy={removing.busy}
+          error={removing.error}
+          onCancel={removing.cancel}
+          onDelete={removing.submit}
+        />
+      ) : null}
       <AgentCreateSheet
         open={agentSheets.create.open}
         mode={agentSheets.create.mode}

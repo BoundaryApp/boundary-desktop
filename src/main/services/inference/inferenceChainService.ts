@@ -13,8 +13,10 @@ import {
 import type { InferenceSlotId } from '../../../shared/types/onboarding';
 import { lookupModelContextLength } from '../assistant/hermesProfileLimits';
 import { upstreamIsLocal } from '../assistant/hermesStreamTimeout';
+import { resolveRepliesAtOnce, serverOrigin } from '../assistant/hermes/workloadLimits';
 import { diag, ensureCirclesStarted, sharedModelFacts } from '@boundary/circles/main';
 import { getSlotLlmConnection, type LlmConnection } from '../onboarding/OpenAiOnboardingStore';
+import { isCloudSlot, isLoneCloud, isLoneLocal, type LoneRouting } from './localGate';
 import { getAppDefaultModel, getAppDefaultSlot, getAppFallbacks, getAppSharedModel } from './appInferenceChoice';
 import {
   applyPrivacyLock,
@@ -22,7 +24,7 @@ import {
   describeInferenceChain,
 } from './chain/resolveChain';
 import type { ConfidentialService, PoolStatus } from './confidential/confidentialService';
-import type { RouterChain, RouterUpstream } from './router/chainRouter';
+import type { RouterChain, RouterUpstream, UpstreamConnection } from './router/chainRouter';
 import { hostNoun } from '../../../shared/hostRunLabel';
 
 /**
@@ -82,11 +84,15 @@ export interface ChainPrimary {
 }
 
 export type ChainPlan =
-  /** One usable entry: llm-proxy talks to it directly, as before chains (ADR 0016 §4). */
+  /**
+   * One usable entry: llm-proxy talks to it directly, as before chains (ADR 0016 §4). Not for a
+   * local model planned with `gateLocal`, or a cloud model planned with `routeCloud`.
+   */
   | { kind: 'direct' }
   /**
-   * More than one entry, or a shared model first: llm-proxy talks to the router, which walks
-   * `chain`. `offline` says why a send can't reach anyone now, when only offline members are left.
+   * More than one entry, a shared model or pool, or one model alone that the plan's `LoneRouting`
+   * sends through the router: llm-proxy talks to the router, which walks `chain`. `offline` says why a send can't
+   * reach anyone now, when only offline members are left.
    */
   | { kind: 'routed'; chain: RouterChain; slowestUrl: string; offline?: string }
   /**
@@ -183,6 +189,26 @@ interface PoolRequest {
   projectFloor?: TrustLevel;
 }
 
+function connectionUpstream(connection: LlmConnection): UpstreamConnection {
+  const { endpointUrl, apiKey, authScheme, provider, extraHeaders } = connection;
+  return { baseUrl: endpointUrl, apiKey, authScheme, provider, extraHeaders };
+}
+
+function localLimit(connection: LlmConnection): NonNullable<RouterUpstream['limit']> {
+  return {
+    server: serverOrigin(connection.endpointUrl),
+    // Settles without a bound of its own: each of its lookups has a timeout.
+    requests: async () => (await resolveRepliesAtOnce(connection)).limit,
+  };
+}
+
+function currentConnection(slot: InferenceSlotId): NonNullable<RouterUpstream['current']> {
+  return async () => {
+    const connection = await getSlotLlmConnection(slot);
+    return connection && connectionUpstream(connection);
+  };
+}
+
 /** Where the router reaches an entry, or null when it can't. */
 function chainUpstream(
   connections: Map<InferenceSlotId, LlmConnection | null>,
@@ -212,14 +238,15 @@ function chainUpstream(
     }
     const connection = connections.get(entry.slot);
     if (!connection) return null;
+    const modelId = entry.modelId?.trim() || connection.modelId;
     return {
-      baseUrl: connection.endpointUrl,
+      ...connectionUpstream(connection),
       url: connection.endpointUrl,
-      apiKey: connection.apiKey,
-      authScheme: connection.authScheme,
-      provider: connection.provider,
-      extraHeaders: connection.extraHeaders,
-      modelId: entry.modelId?.trim() || connection.modelId,
+      modelId,
+      // A local server answers only so many requests at once, in any chain (ADR 0035).
+      ...(isCloudSlot(entry.slot)
+        ? { current: currentConnection(entry.slot) }
+        : { limit: localLimit({ ...connection, modelId }) }),
     };
   };
 }
@@ -292,7 +319,8 @@ const SLOW_DESCRIBE_MS = 1_000;
 async function describeChain(
   primary: ChainPrimary,
   fallbacks: InferenceChainEntry[],
-  projectFloor?: TrustLevel
+  projectFloor?: TrustLevel,
+  knownContext?: { tokens: number | undefined }
 ): Promise<DescribedChain> {
   const startedAt = Date.now();
   const listed: InferenceChainEntry[] = [
@@ -337,7 +365,7 @@ async function describeChain(
   const looked = await Promise.all(
     [...pairs].map(async ([id, { slot, llm }]) => {
       const lookupStart = Date.now();
-      const found = await lookupModelContextLength(llm);
+      const found = knownContext ? knownContext.tokens : await lookupModelContextLength(llm);
       return { id, slot, found, ms: Date.now() - lookupStart };
     })
   );
@@ -382,15 +410,26 @@ async function privatePoolStop(
  * Turn the resolved primary and the level's fallbacks into what the router serves. Slots are
  * read from the store, shared models from the Circles running now (ADR 0034), pools from the
  * confidential service (ADR 0047). `projectFloor` is the lowest level a private project's pool
- * request may use; it defaults to the pool settings' private minimum.
+ * request may use; it defaults to the pool settings' private minimum. `gateLocal` and `routeCloud`
+ * route a chain left with one model of that kind. `knownContext` is the context of a chain of one
+ * model when Hermes already runs on it, so an ordinary send asks the provider nothing.
  */
 export async function planInferenceChain(
   primary: ChainPrimary,
   fallbacks: InferenceChainEntry[],
-  options: { privacyLocked?: boolean; projectFloor?: TrustLevel } = {}
+  options: LoneRouting & {
+    privacyLocked?: boolean;
+    projectFloor?: TrustLevel;
+    knownContext?: { tokens: number | undefined };
+  } = {}
 ): Promise<ChainPlan> {
   const privateProject = options.privacyLocked === true;
-  const { described, connections, circles, projectFloor } = await describeChain(primary, fallbacks, options.projectFloor);
+  const { described, connections, circles, projectFloor } = await describeChain(
+    primary,
+    fallbacks,
+    options.projectFloor,
+    fallbacks.length ? undefined : options.knownContext
+  );
   const upstreamFor = chainUpstream(connections, circles, { privateProject, projectFloor });
   const locked = applyPrivacyLock(described, privateProject);
   // A shared model or a pool has no direct endpoint, so a chain that starts with one always
@@ -398,7 +437,11 @@ export async function planInferenceChain(
   const startsRouted = primary.slot === 'peer' || primary.slot === 'confidential';
   const usableStates = locked.ok ? locked.entries.filter((state) => !state.stale) : [];
   // A pool is reached only through the router, so a chain that can use one routes even alone.
-  const mustRoute = startsRouted || usableStates.some((state) => state.entry.slot === 'confidential');
+  const mustRoute =
+    startsRouted ||
+    usableStates.some((state) => state.entry.slot === 'confidential') ||
+    (options.gateLocal === true && isLoneLocal(usableStates)) ||
+    (options.routeCloud === true && isLoneCloud(usableStates));
   const nothingLeft = !locked.ok || !locked.entries.some((state) => !state.stale || state.stale === 'provider-offline');
   diag('chain.plan', {
     privacyLocked: options.privacyLocked === true,
@@ -473,13 +516,17 @@ function appEntryPrimary(entry: InferenceChainEntry): ChainPrimary {
 }
 
 /** The app default's chain, for applies that don't come from a chat (start-up, Settings). */
-export async function planAppInferenceChain(): Promise<ChainPlan> {
+export async function planAppInferenceChain(options: LoneRouting = {}): Promise<ChainPlan> {
   const shared = getAppSharedModel();
-  if (shared) return planInferenceChain(appEntryPrimary(shared), getAppFallbacks());
+  if (shared) return planInferenceChain(appEntryPrimary(shared), getAppFallbacks(), options);
   const slot = getAppDefaultSlot();
   const connection = slot ? await getSlotLlmConnection(slot) : null;
   if (!slot || !connection) return { kind: 'direct' };
-  return planInferenceChain({ slot, modelId: appFirstModel(getAppDefaultModel(), connection.modelId) }, getAppFallbacks());
+  return planInferenceChain(
+    { slot, modelId: appFirstModel(getAppDefaultModel(), connection.modelId) },
+    getAppFallbacks(),
+    options
+  );
 }
 
 /**

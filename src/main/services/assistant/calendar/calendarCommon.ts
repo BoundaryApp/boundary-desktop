@@ -68,7 +68,8 @@ const CALDAV_MANIFEST = 'addons/caldav/addon.json';
 
 /**
  * Whether the stack honours `cron_fence: allowed` on a calendar entry: its CalDAV add-on sets
- * `permissions.cronClientAllow` with `cron: false`, the condition the stack's
+ * `permissions.cronClientAllow` with `cron` false or left out, which the stack reads as false
+ * (from v0.3.26 its manifests leave it out). It is the condition the stack's
  * `addon_manifest.cron_client_allow` checks (v0.3.20). An older stack, or one whose manifest
  * can't be read, doesn't.
  */
@@ -77,7 +78,7 @@ export async function scheduledJobsAvailable(): Promise<boolean> {
     const raw = await getStackFiles().readText('stack', CALDAV_MANIFEST);
     if (!raw) return false;
     const permissions = (JSON.parse(raw) as { permissions?: Record<string, unknown> }).permissions;
-    return permissions?.cronClientAllow === true && permissions.cron === false;
+    return permissions?.cronClientAllow === true && (permissions.cron === undefined || permissions.cron === false);
   } catch {
     return false;
   }

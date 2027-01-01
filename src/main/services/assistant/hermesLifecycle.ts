@@ -9,6 +9,15 @@ type BeforeStackUpListener = () => Promise<void>;
 
 const replacedListeners = new Set<HermesReplacedListener>();
 const beforeUpListeners = new Set<BeforeStackUpListener>();
+let replacements = 0;
+
+/**
+ * How many times hermes was started, restarted or recreated in this run. Each one ends every live
+ * session, so a caller that waited compares counts to know whether it has to resume its own.
+ */
+export function hermesReplacements(): number {
+  return replacements;
+}
 
 /** Runs `listener` after a successful hermes start, restart or recreate. Returns an unsubscribe function. */
 export function onHermesReplaced(listener: HermesReplacedListener): () => void {
@@ -22,6 +31,7 @@ export function onHermesReplaced(listener: HermesReplacedListener): () => void {
  * them; a listener that throws or rejects is logged (reason and error name only) and ignored.
  */
 export function notifyHermesReplaced(reason: HermesReplacedReason): void {
+  replacements += 1;
   for (const listener of [...replacedListeners]) {
     const failed = (error: unknown) =>
       persistDebugLog('assistant-stack', 'hermes-replaced listener failed', {

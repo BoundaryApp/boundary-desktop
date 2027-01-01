@@ -7,6 +7,7 @@ import { addonPageState, lineFromIpc, switchAddon, useAddonActions, useRefreshOn
 import { PASSWORD_COPIED } from './addonCopy';
 import { Panel } from './AddonPanel';
 import { reloadAddons, useAddonInstall, useAddonListing } from './useAddons';
+import { useAddonGet, WaitingForWork } from './useAddonGet';
 import { builtinOpens, openServiceUrl } from './useStoreItems';
 import { THIS_HOST } from '../thisHost';
 
@@ -68,12 +69,13 @@ export const BuiltinAddonDetail: React.FC<{
   const [dialog, setDialog] = useState<Dialog>(null);
   const { busy, error, note, setNote, act } = useAddonActions(id, reloadAddons, () => setDialog(null));
   useRefreshOnOpen(install, reloadAddons);
+  const get = useAddonGet(id, onInstallStarted);
 
   if (!listing) return null;
-  const { entry } = listing;
+  const { entry, version } = listing;
   const copy = COPY[id];
-  const { running, down, on, canGet, pill } = addonPageState(listing, install);
-  // n8n's workflows stay in its volume while it's off; LightRAG's removal would delete nothing of yours.
+  const { running, down, on, pill } = addonPageState(listing, install);
+  // n8n's workflows stay in its data folder while it's off; LightRAG's removal would delete nothing of yours.
   const dataLeft = id === 'n8n' && Boolean(listing.dataLeft);
   const opens = on && !listing.stopped && status?.ready ? builtinOpens(id, status) : [];
 
@@ -89,15 +91,16 @@ export const BuiltinAddonDetail: React.FC<{
 
   return (
     <div className="flex flex-col gap-5">
-      <AddonPageTop {...{ entry, pill, running, onBack, onServices, error, note }} onShowProgress={onInstallStarted} />
+      <AddonPageTop {...{ entry, version, pill, running, onBack, onServices, error, note }} onShowProgress={onInstallStarted} />
 
-      {showGet ? <GetPanel id={id} title={copy.title} lead={copy.lead} disabled={!canGet || busy} onInstallStarted={onInstallStarted} /> : null}
+      {showGet ? <GetPanel get={get} title={copy.title} lead={copy.lead} disabled={busy} /> : null}
 
       <AddonPageColumns
         listing={listing}
         down={down}
+        onShowProgress={onInstallStarted}
         showStopped={on && listing.stopped && !running}
-        showFit={showGet}
+        showFit={showGet || (!on && !running && listing.fit.verdict === 'over')}
       >
         {opens.length > 0 ? (
           <Panel title={copy.openTitle} lead={copy.openLead}>
@@ -139,7 +142,8 @@ export const BuiltinAddonDetail: React.FC<{
             title={`${entry.name} on ${THIS_HOST}`}
             lead={on ? copy.onLead : copy.offLead}
             locked={busy || running}
-            canTurnOn={canGet}
+            canTurnOn={get.canGet}
+            turnOnLabel={get.label('Turn on')}
             offOpen={dialog === 'off'}
             busy={busy}
             offTitleId={`${id}-off-title`}
@@ -147,9 +151,11 @@ export const BuiltinAddonDetail: React.FC<{
             offText={copy.offText}
             onDialog={setDialog}
             onTurnOff={() => void turn(false)}
-            onTurnOn={() => void turn(true)}
+            onTurnOn={() => (get.makesRoom ? get.get() : void turn(true))}
             removable={id === 'n8n'}
-          />
+          >
+            <WaitingForWork get={get} />
+          </AddonSwitchPanel>
         ) : null}
       </AddonPageColumns>
 

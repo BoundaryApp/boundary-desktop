@@ -67,6 +67,62 @@ describe('addon installer', () => {
       expect(error?.step).toBe('setup');
       expect(error?.message).toContain('crm-main has no read-only key');
     });
+
+    describe('Try again, which names no access', () => {
+      const failure = { error: 'start-failed', message: 'Not healthy.', step: 'start', logTail: [] as string[] };
+      const workspace = () => readTwentyWorkspace(store(), 'main');
+      // As `crm.sh init` leaves it: both keys, and agents may change the CRM.
+      const init = () => writeTwentyWorkspace(store(), 'main', { ...LOCAL_SETTINGS, access: 'write' }, { keyRo: 'r', keyRw: 'w' });
+
+      it('keeps the access the failed Get asked for', async () => {
+        const { deps, sh } = fakeDeps({ stackRoot: root });
+        sh.onInit = init;
+        sh.enableError = failure;
+        const installer = createTwentyInstaller(deps);
+        await installer.install({ access: 'read' });
+        expect(installer.snapshot()?.error?.step).toBe('start');
+
+        sh.enableError = null;
+        await installer.install();
+        expect(installer.snapshot()?.error).toBeUndefined();
+        expect(workspace()).toMatchObject({ access: 'read' });
+      });
+
+      it('keeps it through several failures and a relaunch', async () => {
+        const journal = memoryStore();
+        const { deps, sh } = fakeDeps({ stackRoot: root, runs: createTestAddonRuns(journal).runs });
+        sh.onInit = init;
+        sh.enableError = failure;
+        const first = createTwentyInstaller(deps);
+        await first.install({ access: 'read' });
+        vi.advanceTimersByTime(1000);
+        await first.install();
+
+        vi.advanceTimersByTime(1000);
+        sh.enableError = null;
+        await createTwentyInstaller({ ...deps, runs: createTestAddonRuns(journal).runs }).install();
+        expect(workspace()).toMatchObject({ access: 'read' });
+      });
+
+      it('takes a new choice over the failed Get’s, and carries nothing on from a Get that worked', async () => {
+        const { deps, sh } = fakeDeps({ stackRoot: root });
+        sh.onInit = init;
+        sh.enableError = failure;
+        const installer = createTwentyInstaller(deps);
+        await installer.install({ access: 'read' });
+        sh.enableError = null;
+        // The journal tells Gets apart by when they started.
+        vi.advanceTimersByTime(1000);
+        await installer.install({ access: 'write' });
+        expect(workspace()).toMatchObject({ access: 'write' });
+
+        vi.advanceTimersByTime(1000);
+        await installer.install({ access: 'read' });
+        vi.advanceTimersByTime(1000);
+        await installer.install();
+        expect(workspace()).toMatchObject({ access: 'write' });
+      });
+    });
   });
 
   it('turns the local instance on through addon.sh, runs the steps in order and waits at restart', async () => {

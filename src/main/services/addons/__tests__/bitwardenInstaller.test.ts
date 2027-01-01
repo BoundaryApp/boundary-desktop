@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddonFit } from '../../../../shared/addonFit';
 import type { AddonInstallSnapshot } from '../../../../shared/types/addons';
 import { createBitwardenService, type BitwardenService } from '../bitwardenAddon';
@@ -95,6 +95,27 @@ describe('Get', () => {
     await over.install();
     expect(over.snapshot()?.error?.step).toBe('check');
     expect(stack.calls.some((c) => c.args[0] === 'enable')).toBe(false);
+  });
+});
+
+describe('Get when memory is short', () => {
+  it('makes room when asked, then turns the broker on', async () => {
+    let fit: AddonFit = { ...fits, verdict: 'over', memory: 'over', suggestedEngineMiB: 10240 };
+    const makeRoom = vi.fn(async () => void (fit = fits));
+    const made = createBitwardenInstaller({
+      service,
+      run: stack.run,
+      paths: () => ({ root: stack.root, dataRoot: stack.dataRoot }),
+      checkFit: async () => fit,
+      makeRoom,
+      isLocalStack: () => false,
+      exclusive: (work) => work(),
+      log: (): void => undefined,
+      runs: createTestAddonRuns().runs,
+    });
+    await made.install({ makeRoom: true });
+    expect(makeRoom).toHaveBeenCalledTimes(1);
+    expect(stack.enabled()).toBe(true);
   });
 });
 

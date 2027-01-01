@@ -78,6 +78,27 @@ describe('cancelling an install', () => {
     expect(deps.setInstalled).not.toHaveBeenCalledWith(true);
   });
 
+  it('ends inside the offered version, which sees the Get fail once Twenty is off again', async () => {
+    const fake = fakeDeps();
+    const seen: string[] = [];
+    fake.deps.atOfferedVersion = async (work) => {
+      try {
+        return await work();
+      } catch (error) {
+        seen.push((error as Error).message, ...scriptRuns(fake.sh));
+        throw error;
+      }
+    };
+    fake.sh.holdAt = 'start';
+    const installer = createTwentyInstaller(fake.deps);
+    const done = installer.install();
+    await vi.advanceTimersByTimeAsync(0);
+    fake.sh.holdAt = null;
+    installer.cancel();
+    await done;
+    expect(seen).toEqual(['Cancelled.', 'configure:true', 'enable', 'configure:false', 'disable']);
+  });
+
   it('while the services start stops enable and removes the containers', async () => {
     const { installer, running, sh, calls, deps } = await cancelAt('start');
     expect(running).toBe('answer');

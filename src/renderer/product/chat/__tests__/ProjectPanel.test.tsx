@@ -364,6 +364,17 @@ describe('ProjectPanel', () => {
     expect(onCheckFile).toHaveBeenCalledTimes(1);
   });
 
+  it('opens every project’s coding folders from the project menu', () => {
+    const opened = vi.fn();
+    const listener = (event: Event) => opened((event as CustomEvent).detail);
+    window.addEventListener('boundary:open-settings', listener);
+    renderRail();
+    openMenu(screen.getByRole('button', { name: 'Project actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'All coding folders…' }));
+    window.removeEventListener('boundary:open-settings', listener);
+    expect(opened).toHaveBeenCalledWith({ tab: 'coding' });
+  });
+
   it('has no Check a file… without a place to show it', () => {
     renderRail();
     openMenu(screen.getByRole('button', { name: 'Project actions' }));

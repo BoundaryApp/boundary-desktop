@@ -259,20 +259,28 @@ export const CircleSharingPanel: React.FC<{ circles: CirclesState }> = ({ circle
   );
 };
 
-/** Sharing's state in the Local card; the controls are in Inference. */
-export function CircleSharingLine({ circles }: { circles: CirclesState }) {
+/**
+ * Whether the local model is shared: a sentence, and a few words for a row that names other things
+ * too, which are null without a Circle to share with.
+ */
+export function useSharingText(circles: CirclesState): { line: string; short: string | null } {
   const { sharedCircles, sharingAny, blocked } = useSharingView(circles);
-  const text = !circles.snapshot.circles.length
-    ? 'Not sharing. Create or join a Circle to share this model.'
-    : !sharingAny
-      ? 'Not sharing with your Circles.'
-      : blocked
-        ? `${blocked}.`
-        : `Shared with ${circleNames(sharedCircles)}${circles.sharing.away ? ', with away mode on' : ''}.`;
-  // The sharing controls are on Inference's Sharing tab, a click away, so the line has no link.
+  if (!circles.snapshot.circles.length) {
+    return { line: 'Not sharing. Create or join a Circle to share this model.', short: null };
+  }
+  if (!sharingAny) return { line: 'Not sharing with your Circles.', short: 'not shared' };
+  const names = circleNames(sharedCircles);
+  return {
+    line: blocked ? `${blocked}.` : `Shared with ${names}${circles.sharing.away ? ', with away mode on' : ''}.`,
+    short: circles.sharing.paused ? 'sharing paused' : blocked ? 'sharing unavailable' : `shared with ${names}`,
+  };
+}
+
+/** Sharing's state in the Local card; the controls are on Inference's Sharing tab. */
+export function CircleSharingLine({ circles }: { circles: CirclesState }) {
   return (
     <div className="wb-share-line">
-      <p className="wb-share-status">{text}</p>
+      <p className="wb-share-status">{useSharingText(circles).line}</p>
     </div>
   );
 }

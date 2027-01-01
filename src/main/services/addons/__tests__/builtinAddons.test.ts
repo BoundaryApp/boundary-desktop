@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddonFit } from '../../../../shared/addonFit';
 import { ADDON_LOCAL_REMOVE_MESSAGE } from '../../../../shared/types/addons';
+import type { AddonFitStepDeps } from '../addonFitStep';
 import type { AddonScriptLine, AddonScriptOutcome } from '../addonScript';
 import { addonDone, addonRemoveRefusal } from './addonShOutput';
 import {
@@ -11,7 +12,6 @@ import {
   createBuiltinAddonInstaller,
   createBuiltinAddonService,
   moveBuiltinSwitchesToEnv,
-  n8nDataLeft,
   readBuiltinEnabled,
   type BuiltinAddonId,
   type BuiltinAddonInstaller,
@@ -109,25 +109,18 @@ describe('moveBuiltinSwitchesToEnv', () => {
   });
 });
 
-describe('n8nDataLeft', () => {
-  it('is whether the project’s n8n_storage volume exists', async () => {
-    const asked: string[] = [];
-    expect(await n8nDataLeft(async (v) => void asked.push(v), 'boundary-assistant')).toBe(true);
-    expect(asked).toEqual(['boundary-assistant_n8n_storage']);
-    expect(
-      await n8nDataLeft(async () => {
-        throw new Error('no such volume');
-      }, 'boundary-assistant')
-    ).toBe(false);
-  });
-});
-
 describe.each<BuiltinAddonId>(['n8n', 'lightrag'])('%s installer', (id) => {
   let calls: string[][];
   let local: boolean;
+  let localAfterDisable: boolean;
   let enableFails: AddonScriptOutcome | null;
+  let removeFails: AddonScriptOutcome | null;
   let afterDisable: number;
+  /** What `calls` held each time the installer forgot the add-on's version. */
+  let forgotAfter: string[][][];
   let installer: BuiltinAddonInstaller;
+  let fit: AddonFit;
+  let makeRoom: ReturnType<typeof vi.fn<NonNullable<AddonFitStepDeps['makeRoom']>>>;
 
   const setFlag = (on: boolean) => writeEnv(`${FLAG[id]}=${on ? 1 : 0}\n`);
   const enabled = () => readEnv().includes(`${FLAG[id]}=1`);
@@ -148,10 +141,12 @@ describe.each<BuiltinAddonId>(['n8n', 'lightrag'])('%s installer', (id) => {
     }
     if (args[0] === 'disable') {
       setFlag(false);
+      if (localAfterDisable) local = true;
       return addonDone(id, 'disable', {}, [step('flags'), step('stop'), step('reload')]);
     }
     if (args[0] === 'remove') {
       if (enabled()) return addonRemoveRefusal(id);
+      if (removeFails) return removeFails;
       const lines = [step('delete'), step('delete', 'n8n_storage')];
       emit(lines);
       return addonDone(id, 'remove', {}, lines);
@@ -161,23 +156,34 @@ describe.each<BuiltinAddonId>(['n8n', 'lightrag'])('%s installer', (id) => {
 
   beforeEach(() => {
     setFlag(false);
+    fit = fits;
+    makeRoom = vi.fn(async () => void (fit = fits));
     calls = [];
     local = false;
+    localAfterDisable = false;
     enableFails = null;
+    removeFails = null;
     afterDisable = 0;
+    forgotAfter = [];
     const paths = () => ({ root, dataRoot: path.join(root, 'data') });
     const log = (): void => undefined;
     installer = createBuiltinAddonInstaller(id, id, {
       service: createBuiltinAddonService(id, { paths, run, log }),
       run,
       paths,
-      checkFit: async () => fits,
+      checkFit: async () => fit,
+      makeRoom,
       isLocalStack: () => local,
       exclusive: (work) => work(),
       runs: createTestAddonRuns().runs,
       log,
       afterDisable: async () => {
         afterDisable += 1;
+      },
+      forgetVersion: async () => void forgotAfter.push([...calls]),
+      atOfferedVersion: async (work) => {
+        calls.push(['offered version']);
+        return work();
       },
     });
   });
@@ -186,9 +192,31 @@ describe.each<BuiltinAddonId>(['n8n', 'lightrag'])('%s installer', (id) => {
 
   it('Get turns it on with addon.sh enable', async () => {
     await installer.install();
-    expect(calls).toEqual([['enable', id, '--json']]);
+    expect(calls).toEqual([['offered version'], ['enable', id, '--json']]);
     expect(enabled()).toBe(true);
     expect(statuses()).toEqual(['check:done', 'start:done', 'setup:done']);
+  });
+
+  it('Get makes room first when asked, then turns it on', async () => {
+    fit = { ...fits, verdict: 'over', memory: 'over', suggestedEngineMiB: 10240 };
+    await installer.install({ makeRoom: true });
+    expect(makeRoom).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id }), 10240, expect.any(AbortSignal));
+    expect(enabled()).toBe(true);
+    expect(installer.snapshot()?.done).toBe(true);
+  });
+
+  it('Get turns nothing on when making room fails, and keeps the reason', async () => {
+    fit = { ...fits, verdict: 'over', memory: 'over', suggestedEngineMiB: 10240 };
+    makeRoom.mockRejectedValue(new Error('The engine is back at its old size.'));
+    await installer.install({ makeRoom: true });
+    expect(installer.snapshot()?.error).toMatchObject({ step: 'check', message: 'The engine is back at its old size.' });
+    expect(calls).toEqual([]);
+  });
+
+  it('Get on one that is on already keeps its version', async () => {
+    setFlag(true);
+    await installer.install();
+    expect(calls).toEqual([['enable', id, '--json']]);
   });
 
   it('Get fails at Start when enable fails, and Undo turns it off again', async () => {
@@ -207,6 +235,8 @@ describe.each<BuiltinAddonId>(['n8n', 'lightrag'])('%s installer', (id) => {
     expect(calls.at(-1)).toEqual(['disable', id, '--json']);
     expect(enabled()).toBe(false);
     expect(afterDisable).toBe(1);
+    // The data stays, so the version it was last opened with does too.
+    expect(forgotAfter).toEqual([]);
   });
 
   it('Remove turns it off, then deletes its data', async () => {
@@ -218,6 +248,7 @@ describe.each<BuiltinAddonId>(['n8n', 'lightrag'])('%s installer', (id) => {
     ]);
     expect(statuses()).toEqual(['stop:done', 'delete-data:done']);
     expect(afterDisable).toBe(1);
+    expect(forgotAfter).toEqual([calls]);
   });
 
   it('Remove skips disable while it’s already off, and is refused in a local stack', async () => {
@@ -226,5 +257,66 @@ describe.each<BuiltinAddonId>(['n8n', 'lightrag'])('%s installer', (id) => {
     expect(afterDisable).toBe(1);
     local = true;
     await expect(installer.remove()).rejects.toThrow(ADDON_LOCAL_REMOVE_MESSAGE);
+  });
+
+  // The overlay binds data/n8n and data/gptr/outputs over the volumes `remove --delete-data` deletes.
+  const writeData = () => {
+    for (const file of ['n8n/database.sqlite', 'gptr/outputs/report.md']) {
+      fs.mkdirSync(path.dirname(path.join(root, 'data', file)), { recursive: true });
+      fs.writeFileSync(path.join(root, 'data', file), 'made up');
+    }
+  };
+  const dataFiles = () => ['n8n/database.sqlite', 'gptr/outputs/report.md'].filter((f) => fs.existsSync(path.join(root, 'data', f)));
+  const ALL_DATA = ['n8n/database.sqlite', 'gptr/outputs/report.md'];
+
+  it('Remove deletes n8n’s folders, and no other add-on’s removal does', async () => {
+    writeData();
+    setFlag(true);
+    await installer.remove();
+    expect(statuses()).toEqual(['stop:done', 'delete-data:done']);
+    expect(dataFiles()).toEqual(id === 'n8n' ? [] : ALL_DATA);
+  });
+
+  it('Turn off, and Undo after a failed Get, keep the data', async () => {
+    writeData();
+    setFlag(true);
+    await installer.turnOff();
+    expect(dataFiles()).toEqual(ALL_DATA);
+    enableFails = { kind: 'error', error: 'compose_failed', message: 'did not start', step: 'start', logTail: [], lines: [] };
+    await installer.install();
+    await installer.undo();
+    expect(dataFiles()).toEqual(ALL_DATA);
+  });
+
+  it('a removal the stack’s script fails keeps the data and the version', async () => {
+    writeData();
+    removeFails = { kind: 'error', error: 'compose_failed', message: 'rm failed', step: 'delete', logTail: [], lines: [] };
+    await installer.remove();
+    expect(installer.snapshot()?.error?.step).toBe('delete-data');
+    expect(dataFiles()).toEqual(ALL_DATA);
+    expect(forgotAfter).toEqual([]);
+  });
+
+  it.runIf(id === 'n8n')('Remove fails before the stack deletes anything when data/n8n is a link', async () => {
+    const elsewhere = path.join(root, 'elsewhere');
+    fs.mkdirSync(elsewhere);
+    fs.writeFileSync(path.join(elsewhere, 'keep'), 'made up');
+    fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+    fs.symlinkSync(elsewhere, path.join(root, 'data/n8n'));
+    await installer.remove();
+    expect(installer.snapshot()?.error?.step).toBe('delete-data');
+    expect(calls).toEqual([]);
+    expect(fs.existsSync(path.join(elsewhere, 'keep'))).toBe(true);
+    expect(forgotAfter).toEqual([]);
+  });
+
+  it.runIf(id === 'n8n')('a removal resumed after a switch to a local stack deletes nothing there', async () => {
+    writeData();
+    setFlag(true);
+    localAfterDisable = true;
+    await installer.remove();
+    expect(installer.snapshot()?.error).toMatchObject({ step: 'delete-data', message: ADDON_LOCAL_REMOVE_MESSAGE });
+    expect(dataFiles()).toEqual(ALL_DATA);
+    expect(calls).toEqual([['disable', id, '--json']]);
   });
 });

@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { CodingGrantRefuseReason } from '../../../../shared/types/codingFolders';
 import { canonicalPath, isPathUnder, samePath } from '../../hostPaths';
 import { APP_NAME } from '../../../../shared/buildIdentity';
-import { stackPathForHost } from '../stackPaths';
+import { fitsStackList, stackPathForHost } from '../stackPaths';
 
 /**
  * Pure rules for coding grants (ADR 0028 §4–§6): which folders may be granted, how grants
@@ -25,12 +25,30 @@ const SYSTEM_FOLDERS = [
   '/cores',
 ];
 
+/** The same for Windows, where the installation can sit on any drive. */
+function windowsSystemFolders(env: NodeJS.ProcessEnv = process.env): string[] {
+  const named = [env.SystemRoot, env.ProgramFiles, env.ProgramW6432, env['ProgramFiles(x86)'], env.ProgramData];
+  return [
+    'C:\\Windows',
+    'C:\\Program Files',
+    'C:\\Program Files (x86)',
+    'C:\\ProgramData',
+    ...named.filter((folder): folder is string => Boolean(folder)),
+  ];
+}
+
+function pathFor(platform: NodeJS.Platform): path.PlatformPath {
+  return platform === 'win32' ? path.win32 : path.posix;
+}
+
 export interface CodingGrantRuleOptions {
   home: string;
   /** Boundary's own trees: userData and the stack home. */
   boundaryDataPaths: readonly string[];
-  /** Defaults to {@link SYSTEM_FOLDERS}. */
+  /** Defaults to the platform's own system folders. */
   systemFolders?: readonly string[];
+  /** Override for tests; defaults to this computer's. */
+  platform?: NodeJS.Platform;
   /** Override for tests; defaults to a directory check on disk. */
   isDirectory?: (candidate: string) => boolean;
   /** Override for tests; defaults to `fs.realpathSync` when the path exists. */
@@ -52,25 +70,49 @@ function defaultIsDirectory(candidate: string): boolean {
   return folderFacts(candidate).isDirectory;
 }
 
+/**
+ * `isPathUnder` for the refusals. Windows ignores case in paths, so `c:\windows` has to be refused
+ * as `C:\Windows` is.
+ */
+function isUnder(child: string, parent: string, platform: NodeJS.Platform): boolean {
+  if (platform !== 'win32') return isPathUnder(child, parent);
+  const from = path.win32.resolve(parent).toLowerCase();
+  const to = path.win32.resolve(child).toLowerCase();
+  return to === from || to.startsWith(from.endsWith('\\') ? from : `${from}\\`);
+}
+
 function refuseResolved(
   resolved: string,
-  options: CodingGrantRuleOptions
+  options: CodingGrantRuleOptions,
+  platform: NodeJS.Platform
 ): CodingGrantRefuseReason | null {
-  if (resolved === path.resolve('/')) return 'root';
-  if (samePath(resolved, options.home)) return 'home';
-  if (isPathUnder(options.home, resolved)) return 'home-ancestor';
-  const userLibrary = path.join(options.home, 'Library');
-  if (
-    isPathUnder(resolved, userLibrary) ||
-    (options.systemFolders ?? SYSTEM_FOLDERS).some((folder) => isPathUnder(resolved, folder))
-  ) {
+  const paths = pathFor(platform);
+  // Every drive on Windows, not only the current one.
+  if (resolved === paths.parse(resolved).root) return 'root';
+  if (isUnder(options.home, resolved, platform)) {
+    return isUnder(resolved, options.home, platform) ? 'home' : 'home-ancestor';
+  }
+  const windows = platform === 'win32';
+  const userSystem = paths.join(options.home, windows ? 'AppData' : 'Library');
+  const systemFolders = options.systemFolders ?? (windows ? windowsSystemFolders() : SYSTEM_FOLDERS);
+  if ([userSystem, ...systemFolders].some((folder) => isUnder(resolved, folder, platform))) {
     return 'system';
   }
   for (const own of options.boundaryDataPaths) {
-    if (isPathUnder(resolved, own)) return 'boundary-data';
-    if (isPathUnder(own, resolved)) return 'contains-boundary-data';
+    if (isUnder(resolved, own, platform)) return 'boundary-data';
+    if (isUnder(own, resolved, platform)) return 'contains-boundary-data';
   }
   return null;
+}
+
+/** Symlinks resolved. On Windows the native call also expands short names such as `PROGRA~1`. */
+function landingPath(candidate: string, platform: NodeJS.Platform): string {
+  if (platform !== 'win32') return canonicalPath(candidate);
+  try {
+    return fs.realpathSync.native(candidate);
+  } catch {
+    return candidate;
+  }
 }
 
 /**
@@ -81,18 +123,19 @@ export function refuseCodingGrantReason(
   hostPath: string,
   options: CodingGrantRuleOptions
 ): CodingGrantRefuseReason | null {
+  const platform = options.platform ?? process.platform;
+  const paths = pathFor(platform);
   const trimmed = hostPath.trim();
-  if (!path.isAbsolute(trimmed)) return 'not-absolute';
-  // A colon would split CODING_EXTRA_ROOTS and a compose bind; a newline would split .env.
-  if (/[:\n\r]/.test(trimmed)) return 'unsupported-characters';
-  const resolved = path.resolve(trimmed);
-  const reason = refuseResolved(resolved, options);
+  if (!paths.isAbsolute(trimmed)) return 'not-absolute';
+  if (!fitsStackList(trimmed, platform)) return 'unsupported-characters';
+  const resolved = paths.resolve(trimmed);
+  const reason = refuseResolved(resolved, options, platform);
   if (reason) return reason;
   const isDirectory = options.isDirectory ?? defaultIsDirectory;
   if (!isDirectory(resolved)) return 'missing';
-  const real = path.resolve((options.realpath ?? canonicalPath)(resolved));
+  const real = paths.resolve(options.realpath ? options.realpath(resolved) : landingPath(resolved, platform));
   if (real !== resolved) {
-    const realReason = refuseResolved(real, options);
+    const realReason = refuseResolved(real, options, platform);
     if (realReason) return realReason;
   }
   return null;
@@ -150,7 +193,8 @@ const ENV_TEMPLATE = /\.(example|sample|template)$/;
 /** Top-level `.env` and `.env.*` files in a folder, minus templates (ADR 0028 §6). */
 export function envShadowTargets(
   folder: string,
-  readdir: (dir: string) => fs.Dirent[] = (dir) => fs.readdirSync(dir, { withFileTypes: true })
+  readdir: (dir: string) => fs.Dirent[] = (dir) => fs.readdirSync(dir, { withFileTypes: true }),
+  platform: NodeJS.Platform = process.platform
 ): string[] {
   let entries: fs.Dirent[];
   try {
@@ -160,8 +204,8 @@ export function envShadowTargets(
   }
   return entries
     .filter((entry) => entry.isFile() && ENV_FILE.test(entry.name) && !ENV_TEMPLATE.test(entry.name))
-    .map((entry) => path.join(folder, entry.name))
-    .filter((target) => !/[:\n\r]/.test(target))
+    .map((entry) => pathFor(platform).join(folder, entry.name))
+    .filter((target) => fitsStackList(target, platform))
     .sort((left, right) => left.localeCompare(right));
 }
 
@@ -192,7 +236,11 @@ function isDir(candidate: string): boolean {
  * `make doctor` looks (CR 0040 stack reply). That folder holds Hermes's `state.db`, each
  * profile's `.env` and `SOUL.md`, so Boundary mounts an empty read-only folder over it.
  */
-export function stackCheckoutDataDirs(folder: string): string[] {
+export function stackCheckoutDataDirs(
+  folder: string,
+  platform: NodeJS.Platform = process.platform
+): string[] {
+  const paths = pathFor(platform);
   const found: string[] = [];
   const walk = (dir: string, depth: number): void => {
     let entries: fs.Dirent[];
@@ -201,19 +249,19 @@ export function stackCheckoutDataDirs(folder: string): string[] {
     } catch {
       return;
     }
-    const data = path.join(dir, 'data');
+    const data = paths.join(dir, 'data');
     const isCheckout =
-      isFile(path.join(dir, 'docker-compose.yml')) && isDir(path.join(data, 'hermes'));
+      isFile(paths.join(dir, 'docker-compose.yml')) && isDir(paths.join(data, 'hermes'));
     if (isCheckout) found.push(data);
     if (depth >= CHECKOUT_SCAN_DEPTH) return;
     for (const entry of entries) {
       if (!entry.isDirectory() || CHECKOUT_SCAN_SKIP.has(entry.name)) continue;
       if (isCheckout && entry.name === 'data') continue;
-      walk(path.join(dir, entry.name), depth + 1);
+      walk(paths.join(dir, entry.name), depth + 1);
     }
   };
-  walk(path.resolve(folder), 0);
-  return found.filter((target) => !/[:\n\r]/.test(target)).sort((a, b) => a.localeCompare(b));
+  walk(paths.resolve(folder), 0);
+  return found.filter((target) => fitsStackList(target, platform)).sort((a, b) => a.localeCompare(b));
 }
 
 /**

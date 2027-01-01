@@ -6,7 +6,7 @@ import { useReplyText } from '../replyText';
 import { describeReplyText } from '../../shared/replyText';
 import { SettingsRow, SettingsSection } from '@boundaryapp/ui/settings-section';
 import { useBusySendPref } from './chat/busySendPref';
-import { rendererExperiments } from '../experiments';
+import { experimentSettingsTabs, rendererExperiments } from '../experiments';
 import { dispatchAppCommand, isMacPlatform } from './useAppShortcuts';
 import { CirclesProfileSection, NotificationsSettingsSection } from './circles';
 import { useDesktopAgentSwitch } from './desktopAgent/useDesktopAgentSwitch';
@@ -14,11 +14,63 @@ import { PanelShortcutField } from './desktopAgent/PanelShortcutField';
 import { APP_NAME } from '../../shared/buildIdentity';
 import { Button } from '@boundaryapp/ui/button';
 import { Switch } from '@boundaryapp/ui/switch';
-import type { SettingsPanelTab } from './settingsNavigation';
+import { openSettings } from './settingsNavigation';
+import { SettingsLinkRow, SettingsPanelRow } from './SettingsPanelRow';
+import { StopAgentRows, useAgentAccess } from './agentAccess';
+import { useBuiltinAgentName } from './useBuiltinAgentName';
+import { useStackCapability } from './stackCapabilities';
+import {
+  useAccessSummary,
+  useAssistantSummary,
+  useBrowserSummary,
+  useCodingSummary,
+  useLoginsSummary,
+  useUpdatesSummary,
+  useVoicesSummary,
+} from './settingsSummaries';
 import { formatModKey, formatShortcut } from '../../shared/appCommands';
 
-/** Settings' General tab: appearance, chat, notifications, experiments' sections, models and the Circles profile. */
-export const GeneralSettings: React.FC<{ onOpenTab: (tab: SettingsPanelTab) => void }> = ({ onOpenTab }) => {
+/** What agents can reach, a row per panel, then Stop agent, which cuts all of it off. */
+const AgentReachSection: React.FC<{ panelOpen: boolean }> = ({ panelOpen }) => {
+  const agentName = useBuiltinAgentName();
+  const access = useAgentAccess();
+  const hostCallbacks = useStackCapability('hostCallbacks');
+  const accessSummary = useAccessSummary(access, panelOpen);
+  const loginsSummary = useLoginsSummary(panelOpen);
+  const browserSummary = useBrowserSummary(panelOpen);
+  const codingSummary = useCodingSummary();
+  return (
+    <SettingsSection id="settings-reach" title="What your agents can reach">
+      <SettingsPanelRow tab="access" summary={accessSummary} />
+      <SettingsPanelRow tab="passwords" summary={loginsSummary} />
+      <SettingsPanelRow tab="browser" summary={browserSummary} />
+      <SettingsPanelRow tab="coding" summary={codingSummary} />
+      {hostCallbacks ? <StopAgentRows agentName={agentName} access={access} /> : null}
+    </SettingsSection>
+  );
+};
+
+/** The app itself: where its assistant runs, its updates and the panels experiments add. */
+const AppSection: React.FC<{ panelOpen: boolean }> = ({ panelOpen }) => {
+  const assistantSummary = useAssistantSummary(panelOpen);
+  const updatesSummary = useUpdatesSummary();
+  return (
+    <SettingsSection id="settings-app" title={APP_NAME}>
+      <SettingsPanelRow tab="assistant" summary={assistantSummary} />
+      <SettingsPanelRow tab="updates" summary={updatesSummary} />
+      {experimentSettingsTabs().map(({ id, label }) => (
+        <SettingsLinkRow key={id} label={label} onOpen={() => openSettings({ tab: `experiment:${id}` })} />
+      ))}
+    </SettingsSection>
+  );
+};
+
+/** Everything on the Settings page under its search: short settings in place, a row for each panel. */
+export const SettingsSections: React.FC<{
+  /** A panel is open over the page; the rows read their state again when it closes. */
+  panelOpen: boolean;
+}> = ({ panelOpen }) => {
+  const voicesSummary = useVoicesSummary(panelOpen);
   const [themePreference, setThemePreference] = useThemePreference();
   const [replyText] = useReplyText();
   const [busySend, setBusySend] = useBusySendPref();
@@ -39,11 +91,7 @@ export const GeneralSettings: React.FC<{ onOpenTab: (tab: SettingsPanelTab) => v
             ]}
           />
         </SettingsRow>
-        <SettingsRow label="Reply text" hint={describeReplyText(replyText)}>
-          <Button variant="secondary" type="button" onClick={() => onOpenTab('reply-text')}>
-            Adjust
-          </Button>
-        </SettingsRow>
+        <SettingsPanelRow tab="reply-text" summary={describeReplyText(replyText)} />
       </SettingsSection>
 
       <SettingsSection id="settings-chat" title="Chat">
@@ -94,7 +142,10 @@ export const GeneralSettings: React.FC<{ onOpenTab: (tab: SettingsPanelTab) => v
             <PanelShortcutField shortcut={desktopAgent.shortcut} />
           </SettingsRow>
         ) : null}
+        <SettingsPanelRow tab="writing-voices" summary={voicesSummary} />
       </SettingsSection>
+
+      <AgentReachSection panelOpen={panelOpen} />
 
       <NotificationsSettingsSection />
 
@@ -111,6 +162,8 @@ export const GeneralSettings: React.FC<{ onOpenTab: (tab: SettingsPanelTab) => v
       </SettingsSection>
 
       <CirclesProfileSection />
+
+      <AppSection panelOpen={panelOpen} />
     </>
   );
 };

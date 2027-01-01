@@ -13,11 +13,11 @@
 | --- | --- | --- |
 | 1 Prototype | Done | — |
 | 2 Store layout with today's catalog | Built; in-app check pending | add-ons phase 2 |
-| 3 Search, filters and built-in results | Built; in-app check pending | 2 |
+| 3 Search, filters and built-in results | Done | 2 |
 | 4 Categories and shelves from the manifest | Not started | 3, add-ons phase 5 (`addon.sh list --json`), [change request 0027](../change-requests/0027-addon-store-metadata.md) |
 | 5 Shared with you | Not started | shared services phase 4 |
-| 6 Services home screen | Built; in-app check pending | 2 |
-| 7 Choose a way before Get | Built; in-app check pending | 2 |
+| 6 Services home screen | Done | 2 |
+| 7 Choose a way before Get | Done | 2 |
 
 ## Goal
 
@@ -65,7 +65,7 @@ A user finds an add-on by browsing or by describing what they want, sees at a gl
 ## Acceptance criteria
 
 - [ ] Each card's action and tile mark match the add-on's state, including while an install runs on another page.
-- [ ] **Get** shows the fit before anything downloads; an add-on that won't fit offers **Make room…** instead.
+- [ ] **Get** shows the fit before anything downloads; an add-on that won't fit opens its page instead, which offers **Make room and install** or names what to turn off.
 - [ ] Two installs that finish before a restart share one restart bar and one restart.
 - [ ] Searching "contacts" lists Twenty, and searching "web search" lists the built-in search under **Already in Boundary**.
 - [ ] With today's catalog, Discover shows no category shelf with a single add-on.

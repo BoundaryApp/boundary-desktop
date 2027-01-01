@@ -29,6 +29,11 @@ import {
 import { buildBundledRuntimeEnv, ensureContainersConf } from './containersConf';
 import { PodmanMachineService, createPodmanMachineService } from './PodmanMachineService';
 import { getEngineCreateRuns } from './engineCreateRuns';
+import { clearDockerNotice, setEngineNotice } from './engineNotice';
+import { getEngineOsUpgrade } from './engineOsUpgrade';
+import { ASSISTANT_STACK_REQUIREMENTS } from '../../../shared/assistantStackRequirements';
+import type { EngineNotice } from '../../../shared/types/engineNotice';
+import { versionAtLeast } from '../../../shared/utils/versions';
 import {
   clearRuntimeProvisionProgress,
   setRuntimeProvisionProgress,
@@ -42,6 +47,7 @@ import {
 } from '../../persistDebugLog';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { engineCeilingMiB, engineSizeMiB } from '../../../shared/engineSizing';
+import { heldEngineFloorMiB, recordCountedReservations } from './engineSizeRecord';
 import { hasStackCapability } from '../stackHost/capabilities';
 import { STACK_CAPABILITY_MISSING_TEXT } from '../../../shared/stackCapabilities';
 import { errorText } from '../../../shared/utils/errorText';
@@ -241,8 +247,9 @@ async function probeSystemDocker(
     );
   }
 
+  let serverVersion: string;
   try {
-    await execAndLog(deps, cliPath, ['info', '--format', '{{.ServerVersion}}'], exec, {
+    serverVersion = await execAndLog(deps, cliPath, ['info', '--format', '{{.ServerVersion}}'], exec, {
       ok: 'docker daemon reachable',
       failed: 'docker daemon not reachable',
       field: 'serverVersion',
@@ -260,6 +267,8 @@ async function probeSystemDocker(
       field: 'composeVersion',
     }).catch((): null => null)) || null;
 
+  const dockerEngine = (await isOldDockerButPodman(deps, cliPath, serverVersion, exec)) ? null : serverVersion;
+
   return {
     kind: 'docker',
     origin: 'system',
@@ -270,15 +279,50 @@ async function probeSystemDocker(
     version: {
       cli: cliVersion || 'unknown',
       compose: composeVersion,
+      ...(dockerEngine ? { dockerEngine } : {}),
     },
   };
+}
+
+/**
+ * Podman can answer on Docker's socket, with its own version number (6.0.1), which would read as an
+ * old Docker. Asked only when the version looks too old.
+ */
+async function isOldDockerButPodman(
+  deps: ResolveContainerRuntimeDeps,
+  cliPath: string,
+  serverVersion: string,
+  exec: { env: NodeJS.ProcessEnv; timeout: number }
+): Promise<boolean> {
+  if (versionAtLeast(serverVersion, ASSISTANT_STACK_REQUIREMENTS.minDockerEngineVersion)) return false;
+  const components = await execAndLog(
+    deps,
+    cliPath,
+    ['version', '--format', '{{range .Server.Components}}{{.Name}} {{end}}'],
+    exec,
+    { ok: 'docker server components', failed: 'docker server components unreadable', field: 'components' }
+  ).catch((): string => '');
+  return /podman/i.test(components);
+}
+
+/** The notice for a Docker or Compose of the user's own that is older than the stack needs. */
+function dockerVersionNotice(runtime: ContainerRuntime): EngineNotice | null {
+  const { minDockerEngineVersion, minComposeVersion } = ASSISTANT_STACK_REQUIREMENTS;
+  const { dockerEngine, compose } = runtime.version;
+  if (dockerEngine && !versionAtLeast(dockerEngine, minDockerEngineVersion)) {
+    return { kind: 'docker-old', found: dockerEngine, needed: minDockerEngineVersion };
+  }
+  if (compose && !versionAtLeast(compose, minComposeVersion)) {
+    return { kind: 'compose-old', found: compose, needed: minComposeVersion };
+  }
+  return null;
 }
 
 async function defaultEnsureBundledMachine(
   paths: NonNullable<ReturnType<typeof resolveBundledRuntimePaths>>,
   env: NodeJS.ProcessEnv
 ): Promise<{ apiEndpoint: string; dockerHost: string }> {
-  const service = createPodmanMachineService(paths, env, execFileAsync, await bundledEngineMiB(), getEngineCreateRuns());
+  const service = createPodmanMachineService(paths, env, execFileAsync, await bundledEngineMiB(), getEngineCreateRuns(), getEngineOsUpgrade());
   const result = await service.ensureRunning((message, stage) => {
     persistDebugLog('runtime', 'podman provision progress', { message, stage: stage ?? null });
     setRuntimeProvisionProgress(message, stage);
@@ -300,11 +344,14 @@ async function bundledEngineMiB(): Promise<number> {
     const { pendingEngineFloorMiB } = await import('../addons/engineMakeRoom');
     reserved = await engineReservationsMiB();
     floorMiB = pendingEngineFloorMiB();
+    recordCountedReservations(Object.keys(reserved));
   } catch (error) {
     persistDebugLog('runtime', 'engine reservations unreadable', serializeError(error));
   }
   const extrasMiB = Object.values(reserved).reduce((sum, mib) => sum + mib, 0);
-  // An add-on making room may need more than its reservation predicts (ADR 0055 §3).
+  // An add-on making room may need more than its reservation predicts (ADR 0055 §3), and a smaller
+  // size that failed to start isn't tried again before Boundary quits (§5).
+  floorMiB = Math.max(floorMiB, heldEngineFloorMiB());
   const memoryMiB = Math.min(engineCeilingMiB(hostMiB), Math.max(engineSizeMiB(hostMiB, extrasMiB), floorMiB));
   persistDebugLog('runtime', 'engine size', { hostMiB, reserved, floorMiB, memoryMiB });
   return memoryMiB;
@@ -420,9 +467,11 @@ export async function resolveContainerRuntime(
     const runtime = await probeSystemDocker(merged);
     lastResolveError = null;
     logResolved('resolved system Docker', runtime);
+    setEngineNotice(dockerVersionNotice(runtime));
     setRuntimeProvisionStage('ready');
     return runtime;
   } catch (dockerError) {
+    clearDockerNotice();
     persistDebugLog('runtime', 'system Docker failed; trying bundled Podman', serializeError(dockerError));
     try {
       const runtime = await ensureBundledPodman(merged);
@@ -488,6 +537,11 @@ export function resetContainerRuntimeCache(): void {
   if (!inflight) {
     clearRuntimeProvisionProgress();
   }
+}
+
+/** The runtime resolved last, or null. Unlike `getContainerRuntime`, never starts an engine. */
+export function resolvedContainerRuntime(): ContainerRuntime | null {
+  return cachedRuntime;
 }
 
 /** How many times the runtime cache has been reset; see `dockerClient`. */

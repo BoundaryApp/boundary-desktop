@@ -31,6 +31,8 @@ function deps(overrides: Partial<HostToolDeps> & { outcome?: ApprovalOutcome; gr
     now: () => NOW,
     calendarConnected: vi.fn(() => false),
     recordSignupReport: vi.fn(() => 'recorded' as const),
+    stepPlansOn: vi.fn(() => true),
+    reportStep: vi.fn(() => ({ ok: true as const })),
     agentApp: {
       check: vi.fn(async () => ({ ok: true as const })),
       status: vi.fn(async () => ({ version: '1.2.3', screen: { view: 'chat', sheet: null } })),
@@ -410,6 +412,88 @@ it('refuses unknown tools', async () => {
   expect(d.requestApproval).not.toHaveBeenCalled();
 });
 
+describe('propose_plan', () => {
+  const plan = { title: 'Newsletter', steps: [{ title: 'Read notes', detail: 'Six files' }, { title: 'Draft', detail: '' }] };
+
+  it('tells the agent to wait, and audits only the step count', async () => {
+    const d = deps();
+    const result = await executeHostTool('propose_plan', plan, d);
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0].text).toContain('stop and wait');
+    expect(d.requestApproval).not.toHaveBeenCalled();
+    expect(d.audit).toHaveBeenCalledWith({ tool: 'propose_plan', decision: 'allowed', args: { steps: 2 }, outcome: 'shown' });
+  });
+
+  it('refuses a call while step plans are off', async () => {
+    const d = deps({ stepPlansOn: () => false });
+    expect((await executeHostTool('propose_plan', plan, d)).isError).toBe(true);
+    expect(d.audit).toHaveBeenCalledWith({ tool: 'propose_plan', decision: 'denied', args: {}, outcome: 'switched off' });
+  });
+
+  it.each([
+    [{ title: 'Secret job', steps: [] }, '1 to 30'],
+    [{ title: 'T', steps: [{ title: 'a', 'Secret job': 'x' }] }, 'Unexpected'],
+    [{ title: 'T', 'Secret job': 'x' }, 'Unexpected'],
+  ])('refuses %j without auditing its text', async (args, message) => {
+    const d = deps();
+    const result = await executeHostTool('propose_plan', args, d);
+    expect(result.content[0].text).toContain(message);
+    expect(JSON.stringify(vi.mocked(d.audit).mock.calls)).not.toContain('Secret job');
+  });
+});
+
+describe('finish_step', () => {
+  const report = { run_id: 'k3j9x2ab', step_id: 's2', summary: 'Secret summary', outcome: 'blocked', question: 'Secret question' };
+
+  it('records the report, tells the agent to stop, and audits only the outcome', async () => {
+    const d = deps();
+    const result = await executeHostTool('finish_step', report, d);
+    expect(result.isError).toBeUndefined();
+    expect(textOf(result)).toContain('end your turn');
+    expect(d.reportStep).toHaveBeenCalledWith({
+      runId: 'k3j9x2ab',
+      stepId: 's2',
+      summary: 'Secret summary',
+      outcome: 'blocked',
+      question: 'Secret question',
+    });
+    expect(d.requestApproval).not.toHaveBeenCalled();
+    expect(d.audit).toHaveBeenCalledWith({ tool: 'finish_step', decision: 'allowed', args: { outcome: 'blocked' }, outcome: 'recorded' });
+    expect(JSON.stringify(vi.mocked(d.audit).mock.calls)).not.toContain('Secret');
+  });
+
+  it('returns why a report was refused as an error', async () => {
+    const d = deps({ reportStep: vi.fn(() => ({ ok: false as const, message: 'No plan step is running.' })) });
+    const result = await executeHostTool('finish_step', report, d);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe('No plan step is running.');
+    expect(d.audit).toHaveBeenCalledWith({ tool: 'finish_step', decision: 'invalid', args: { outcome: 'blocked' }, outcome: 'refused' });
+    expect(JSON.stringify(vi.mocked(d.audit).mock.calls)).not.toContain('Secret');
+  });
+
+  it('takes the running step’s report after step plans are switched off', async () => {
+    const d = deps({ stepPlansOn: () => false });
+    expect((await executeHostTool('finish_step', report, d)).isError).toBeUndefined();
+    expect(d.reportStep).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a call while step plans are off and no such step is running', async () => {
+    const d = deps({ stepPlansOn: () => false, reportStep: vi.fn(() => ({ ok: false as const, message: 'No plan step is running.' })) });
+    const result = await executeHostTool('finish_step', report, d);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('switched off');
+    expect(d.audit).toHaveBeenCalledWith({ tool: 'finish_step', decision: 'denied', args: {}, outcome: 'switched off' });
+  });
+
+  it('refuses an unreadable report without auditing its text', async () => {
+    const d = deps();
+    const result = await executeHostTool('finish_step', { ...report, 'Secret key': 'x' }, d);
+    expect(textOf(result)).toContain('Unexpected');
+    expect(d.reportStep).not.toHaveBeenCalled();
+    expect(JSON.stringify(vi.mocked(d.audit).mock.calls)).not.toContain('Secret');
+  });
+});
+
 describe('offer_setup', () => {
   it('asks nothing and tells the model the card is showing', async () => {
     const d = deps();
@@ -424,7 +508,7 @@ describe('offer_setup', () => {
     const d = deps({ calendarConnected: vi.fn(() => true) });
     const result = await executeHostTool('offer_setup', { kind: 'calendar' }, d);
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain('Settings → Calendars');
+    expect(textOf(result)).toContain('Services → Calendar');
     expect(d.audit).toHaveBeenCalledWith(expect.objectContaining({ decision: 'invalid', outcome: 'already connected' }));
   });
 

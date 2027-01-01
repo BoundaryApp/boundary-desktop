@@ -10,6 +10,7 @@ import {
   upsertStoredChannel,
 } from '../hermesAgentStore';
 import { resetHermesProjectsStoreForTests, upsertStoredHermesProject } from '../hermesProjectStore';
+import { holdAgent } from '../hermesRunningTurns';
 import { addAgentToProject, mentionableChannelMembers, removeAgentFromProject } from '../hermesProjectAgents';
 
 const broadcast = vi.hoisted(() => vi.fn());
@@ -132,4 +133,12 @@ describe('removeAgentFromProject', () => {
     expect(result).toMatchObject({ success: false, error: 'Hermes is in every project.' });
     expect(getProjectAgentMembership().byProject).toEqual({});
   });
+});
+
+it('leaves an agent being deleted out of a channel’s mentions', () => {
+  const release = holdAgent('ana');
+  const members = () => mentionableChannelMembers(channel('weekend', null, ['ana', 'ben']), AGENTS).map((a) => a.slug);
+  expect(members()).toEqual(['ben']);
+  release();
+  expect(members()).toEqual(['ana', 'ben']);
 });

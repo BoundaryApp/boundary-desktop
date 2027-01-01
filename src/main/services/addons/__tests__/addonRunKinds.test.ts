@@ -48,6 +48,7 @@ function ledgerActual(ledger: EffectLedger): ActualRunner {
       return { connect: { detail: 'Agents see it as budget-budget' } };
     },
     connected: async () => (ledger.happened('connect') ? { happened: true, detail: 'Agents see it as budget-budget' } : { happened: false }),
+    getEnded: () => undefined,
     planRemoval: async (input) => ({
       steps: removalStepIds('actual', { deleteImages: input.deleteImages, disconnect: true }),
       remote: true,

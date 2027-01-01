@@ -3,7 +3,10 @@ import type {
   WritingVoiceRecord,
   WritingVoiceStep,
 } from '../../../../shared/types/writingVoices';
+import { randomUUID } from 'node:crypto';
 import { persistDebugLog } from '../../../persistDebugLog';
+import { hermesReplacements } from '../hermesLifecycle';
+import { checkInTurn, joinTurnLine } from '../hermes/workloadScheduler';
 import { checkWritingVoiceStyle } from './writingVoiceStyle';
 import { listWritingVoiceRecords, upsertWritingVoiceRecord } from './writingVoiceStore';
 import { hashWritingVoiceSamples, writingVoiceFiles, writingVoiceRel } from './writingVoicePaths';
@@ -25,36 +28,78 @@ const ERRORS = {
 
 type GatewayEvent = { session_id?: string; payload?: unknown };
 
+/** The runtime id for events, the stored id for lists. */
+interface CalibrationSession {
+  id: string;
+  storedId: string;
+}
+
 /** What calibration needs from the stack; the default wraps the app's gateway session. */
 export interface CalibrationGateway {
   ready(): Promise<boolean>;
-  gate(sessionId: string): Promise<{ ok: true } | { ok: false; error: string }>;
-  /** A hidden session on the built-in agent: the runtime id for events, the stored id for lists. */
-  createSession(): Promise<{ id: string; storedId: string }>;
+  /**
+   * Waits its turn and checks the model. The turn counts as running until `release`. `session`
+   * is the one to use instead when a restart of Hermes ended this one.
+   */
+  gate(
+    sessionId: string
+  ): Promise<{ ok: true; release: () => void; session?: CalibrationSession } | { ok: false; error: string }>;
+  /** A hidden session on the built-in agent. */
+  createSession(): Promise<CalibrationSession>;
   submit(sessionId: string, text: string): Promise<void>;
   on(event: string, handler: (event: GatewayEvent) => void): () => void;
   liveStatus(sessionId: string): Promise<string | null>;
   cancel(sessionId: string): Promise<void>;
 }
 
-async function defaultGateway(): Promise<CalibrationGateway> {
-  const [{ getHermesGatewaySession }, { isAssistantStackReady }, { ensureResolvedInferenceReady }] =
+/** Calibration on the app's own stack. Its turn takes a place in line, as a chat's does. */
+export async function appCalibrationGateway(): Promise<CalibrationGateway> {
+  const [{ getHermesGatewaySession }, { isAssistantStackReady }, { ensureResolvedInferenceReady, moveSentChain }] =
     await Promise.all([
       import('../hermes/hermesGatewaySession'),
       import('../AssistantStackService'),
       import('../hermes/sessionInference'),
     ]);
   const gateway = getHermesGatewaySession();
+  let hermesSeen = hermesReplacements();
+  const createSession = async (): Promise<CalibrationSession> => {
+    hermesSeen = hermesReplacements();
+    const id = await gateway.createSessionWithSeed({ profile: null, hidden: true, title: SESSION_TITLE });
+    return { id, storedId: gateway.storedSessionId(id) };
+  };
   return {
     ready: () => isAssistantStackReady(),
     gate: async (sessionId) => {
-      const result = await ensureResolvedInferenceReady(sessionId);
-      return 'error' in result ? { ok: false, error: result.error } : { ok: true };
+      const place = joinTurnLine({
+        requestId: `calibration-${randomUUID()}`,
+        sessionIds: [sessionId, gateway.storedSessionId(sessionId)],
+        sentAt: Date.now(),
+        signal: new AbortController().signal,
+        hidden: true,
+      });
+      let goesAhead = false;
+      try {
+        const check = async () => {
+          const ready = await ensureResolvedInferenceReady(sessionId, undefined, place);
+          return 'wait' in ready ? 'wait' : ready;
+        };
+        const first = await check();
+        const ready = first === 'wait' ? await checkInTurn(place, check) : first;
+        if (!ready) return { ok: false, error: ERRORS.failed };
+        if ('error' in ready) return { ok: false, error: ready.error };
+        // A restart ends every live session, and Hermes never stored this one.
+        const session = hermesReplacements() === hermesSeen ? undefined : await createSession();
+        if (session) {
+          moveSentChain(sessionId, session.id);
+          place.chat([session.id, session.storedId]);
+        }
+        goesAhead = true;
+        return { ok: true, release: place.leave, ...(session ? { session } : {}) };
+      } finally {
+        if (!goesAhead) place.leave();
+      }
     },
-    createSession: async () => {
-      const id = await gateway.createSessionWithSeed({ profile: null, hidden: true, title: SESSION_TITLE });
-      return { id, storedId: gateway.storedSessionId(id) };
-    },
+    createSession,
     submit: async (sessionId, text) => {
       await gateway.submitPrompt(sessionId, text);
     },
@@ -177,14 +222,23 @@ async function run(
     return record;
   };
   let turn: ReturnType<typeof waitForTurnEnd> | null = null;
+  let release: (() => void) | null = null;
   try {
-    const gateway = deps.gateway ?? (await defaultGateway());
+    const gateway = deps.gateway ?? (await appCalibrationGateway());
     if (!(await gateway.ready())) return fail(ERRORS.notReady, 'not-ready');
-    const session = await gateway.createSession();
-    const ids = [...(record.calibrationSessionIds ?? []), session.storedId];
-    record = update(id, { calibrationSessionIds: ids });
+    let session = await gateway.createSession();
+    const noteSession = () => {
+      const ids = [...(record.calibrationSessionIds ?? []), session.storedId];
+      record = update(id, { calibrationSessionIds: ids });
+    };
+    noteSession();
     const gate = await gateway.gate(session.id);
     if ('error' in gate) return fail(gate.error, 'gate');
+    release = gate.release;
+    if (gate.session) {
+      session = gate.session;
+      noteSession();
+    }
 
     let step: WritingVoiceStep = 'starting';
     const advance = (next: WritingVoiceStep) => {
@@ -236,6 +290,7 @@ async function run(
     return fail(ERRORS.failed, 'error');
   } finally {
     turn?.stop();
+    release?.();
   }
 }
 

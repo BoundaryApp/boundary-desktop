@@ -1,9 +1,18 @@
-/** Terminal and keychain steps the catalog commands share. */
-import { spawnSync } from 'node:child_process';
+/** Terminal and keychain steps the signing commands share. */
+import { execFileSync, spawnSync } from 'node:child_process';
 import { errorText } from '../../src/shared/utils/errorText';
 
-/** The active signing key's item in the login keychain. */
-export const KEYCHAIN_SERVICE = 'boundary-confidential-catalog';
+/** The catalog's active signing key's item in the login keychain. */
+export const CATALOG_KEYCHAIN_SERVICE = 'boundary-confidential-catalog';
+
+/** The active signing key from the login keychain. macOS asks the person first. */
+export function activeKey(service: string): string {
+  try {
+    return execFileSync('/usr/bin/security', ['find-generic-password', '-s', service, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch {
+    throw new Error('The signing key wasn’t read from the keychain. Nothing was published.');
+  }
+}
 
 /** Runs a command's work, printing an error as one line and exiting 1. */
 export async function main(work: () => Promise<void>): Promise<void> {

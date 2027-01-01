@@ -1,8 +1,11 @@
 import { readStackEnv } from '../assistant/stackEnv';
 import type { StackFiles } from '../stackHost/types';
-import { enableAddon, flagOn, readStackFile, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
-import { SCRIPT_STEP_OF, createEnableRemoveInstaller, type EnableRemoveInstaller, type ScriptAddonDeps } from './scriptAddonInstaller';
+import { enableAddon, flagOn, readStackFile, type AddonScriptOutcome, type EnableOptions } from './addonScript';
+import { SCRIPT_STEP_OF, createEnableRemoveInstaller, type EnableRemoveInstaller, type OwnAddonData, type ScriptAddonDeps } from './scriptAddonInstaller';
 import { stackFilesAt } from '../stackHost/activeStack';
+import { ADDON_LOCAL_REMOVE_MESSAGE } from '../../../shared/types/addons';
+import { StepFailed } from './addonRunState';
+import { checkN8nFolders, deleteN8nFolders } from './n8nData';
 import { moveFlagsToEnv, type EnvMoveRecord } from './envFlagMove';
 
 // n8n and LightRAG ship in the stack as built-in add-ons (CR 0020 R10, stack 0.3.13): each has an
@@ -69,25 +72,11 @@ export function moveBuiltinSwitchesToEnv(
   });
 }
 
-/**
- * Whether n8n's workflows are on this Mac while it's off: its `n8n_storage` volume exists in
- * Boundary's compose project. `remove n8n --delete-data` deletes it; `disable` keeps it. A failed
- * inspect, with the engine down, reads as no.
- */
-export async function n8nDataLeft(inspect: (volume: string) => Promise<void>, project: string): Promise<boolean> {
-  try {
-    await inspect(`${project}_n8n_storage`);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** `enable` pulls images the first time: n8n's two, or LightRAG's two and Neo4j's. */
 
 export interface BuiltinAddonService {
   /** `addon.sh enable <id> --json`, under the caller's lock. */
-  enable(options?: { onLine?: (l: AddonScriptLine) => void }): Promise<AddonScriptOutcome>;
+  enable(options?: EnableOptions): Promise<AddonScriptOutcome>;
   /** Whether it's on, from the stack's `.env`. */
   refresh(): Promise<{ enabled: boolean }>;
 }
@@ -97,7 +86,7 @@ export function createBuiltinAddonService(
   deps: Pick<ScriptAddonDeps<unknown>, 'paths' | 'run' | 'log'>
 ): BuiltinAddonService {
   return {
-    enable: (options = {}) => enableAddon(deps, id, { onLine: options.onLine }),
+    enable: (options) => enableAddon(deps, id, options),
     refresh: async () => ({ enabled: await readBuiltinEnabled(stackFilesAt(deps.paths().root), id) }),
   };
 }
@@ -105,15 +94,31 @@ export function createBuiltinAddonService(
 export interface BuiltinAddonInstallerDeps extends ScriptAddonDeps<BuiltinAddonService> {
   /** After `disable` worked. Never throws. */
   afterDisable(): Promise<void>;
+  /** After the data was deleted: forget the version Boundary installed. Never throws. */
+  forgetVersion(): Promise<void>;
+  /** Runs Get's work with the version Boundary offers named in `.env`, when there is one (addonUpdate.ts). */
+  atOfferedVersion<T>(work: () => Promise<T>): Promise<T>;
 }
 
 export type BuiltinAddonInstaller = EnableRemoveInstaller;
+
+function n8nOwnData(files: () => StackFiles, isLocalStack: () => boolean): OwnAddonData {
+  return {
+    check: async () => {
+      // `remove` refuses a local stack, but a removal resumed at launch can find the stack changed.
+      if (isLocalStack()) throw new StepFailed('delete-data', ADDON_LOCAL_REMOVE_MESSAGE, []);
+      await checkN8nFolders(files());
+    },
+    delete: () => deleteN8nFolders(files()),
+  };
+}
 
 export function createBuiltinAddonInstaller(
   id: BuiltinAddonId,
   name: string,
   deps: BuiltinAddonInstallerDeps
 ): BuiltinAddonInstaller {
+  const files = () => stackFilesAt(deps.paths().root);
   const installer = createEnableRemoveInstaller({
     id,
     name,
@@ -122,6 +127,10 @@ export function createBuiltinAddonInstaller(
     isEnabled: () => readBuiltinEnabled(stackFilesAt(deps.paths().root), id),
     afterEnable: async () => {},
     afterDisable: deps.afterDisable,
+    // The script deletes n8n's volumes; its data is in folders the overlay binds over them.
+    ...(id === 'n8n' ? { ownData: n8nOwnData(files, deps.isLocalStack) } : {}),
+    afterDeleteData: deps.forgetVersion,
+    atOfferedVersion: deps.atOfferedVersion,
   });
   // A failed Get may have started some services (LightRAG's Neo4j), so Undo cleans up as Turn off does.
   return {

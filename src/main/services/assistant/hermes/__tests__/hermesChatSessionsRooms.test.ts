@@ -17,6 +17,7 @@ import {
   startHermesChatStream,
 } from '../hermesChatSessions';
 import { resetRunningTurnsForTests } from '../hermesRunningTurns';
+import { holdLineForApply } from '../workloadScheduler';
 import { resetReplyEndingsForTests } from '../hermesReplyEndings';
 import { FAKE_SETTLE_TIMER, resetChatSessionFakes, resetModuleMocks } from './hermesChatSessionsFixture';
 
@@ -137,12 +138,33 @@ describe('startHermesChatStream channel post', () => {
     expect(result.success).toBe(true);
     expect(result.posted).toBe(true);
     expect(store.appendChannelPost).toHaveBeenCalledWith('chan-1', {
-      content: 'stand-up notes for Friday',
+      id: 'req-post', content: 'stand-up notes for Friday',
       delivery: 'posted',
     });
     expect(submitPrompt).not.toHaveBeenCalled();
     expect(sender.send).not.toHaveBeenCalled();
     expect(ensureResolvedInferenceReady).not.toHaveBeenCalled();
+  });
+
+  it('wakes nobody when an apply it didn’t wait for ran after its check', async () => {
+    resumeSession.mockResolvedValue({ sessionId: 'chan-1', messages: [] });
+    getMaxTurns.mockImplementationOnce(async () => {
+      holdLineForApply({ always: true })!.release();
+      return null;
+    });
+    const sender = { id: 1, isDestroyed: () => false, send: vi.fn() };
+    await startHermesChatStream(sender as never, {
+      requestId: 'req-wake',
+      sessionId: 'chan-1',
+      messages: [{ role: 'user', content: '@Assistant hello' }],
+    });
+    await vi.waitFor(() =>
+      expect(sender.send).toHaveBeenCalledWith('hermes-chat:error', {
+        requestId: 'req-wake',
+        error: expect.stringMatching(/model changed/),
+      })
+    );
+    expect(submitPrompt).not.toHaveBeenCalled();
   });
 
   it('wakes on @ and does not mark the send as a post', async () => {
@@ -159,7 +181,7 @@ describe('startHermesChatStream channel post', () => {
     expect(result.success).toBe(true);
     await vi.waitFor(() => {
       expect(store.appendChannelPost).toHaveBeenCalledWith('chan-1', {
-        content: '@Assistant summarize the room',
+        id: 'req-wake', content: '@Assistant summarize the room',
         delivery: 'woke',
       });
       expect(submitPrompt).toHaveBeenCalled();
@@ -619,7 +641,7 @@ describe('rooms stay on their stored session (Session not found fix)', () => {
     expect(channels.moveChannelSession).not.toHaveBeenCalled();
     expect(store.setSessionChannelId).toHaveBeenCalledWith('runtime-9', 'general');
     expect(store.appendChannelPost).toHaveBeenCalledWith('stored-general', {
-      content: '@Hermes hello',
+      id: expect.any(String), content: '@Hermes hello',
       delivery: 'woke',
     });
     expect(store.appendSessionSpeaker).toHaveBeenCalledWith('stored-general', 'assistant');
@@ -729,6 +751,36 @@ describe('a renderer holding a room’s old id (Session not found fix)', () => {
     ]);
   });
 
+  it('keeps a room with no replies yet a room under the id it opens as after a restart', async () => {
+    const links = new Map<string, string>();
+    vi.mocked(store.setSessionChannelId).mockImplementation((id: string, room: string) => void links.set(id, room));
+    vi.mocked(store.getSessionChannelId).mockImplementation((id: string) => links.get(id) ?? null);
+    vi.mocked(store.listChannelPosts).mockImplementation((id: string) =>
+      id === 'stored-general'
+        ? [{ id: 'p1', content: 'just a note', createdAt: '2026-09-22T00:01:00.000Z', delivery: 'posted' }]
+        : []
+    );
+    // Hermes resumes only by stored id and holds no messages for a room nobody has been woken in.
+    resumeSession.mockImplementation(async (id: string) => {
+      if (id !== 'stored-general') throw new Error('Session not found');
+      return { sessionId: 'runtime-new', messages: [] };
+    });
+    getWebuiSessionHistory.mockResolvedValue([]);
+    const opened = await getHermesChatHistory('stored-general');
+    expect(opened).toMatchObject({ sessionId: 'runtime-new', messages: [{ content: 'just a note' }] });
+    // The window reads again under the id it was given, then sends under it.
+    expect((await getHermesChatHistory('runtime-new')).messages.map((m) => m.content)).toEqual(['just a note']);
+    const sender = { id: 1, isDestroyed: () => false, send: vi.fn() };
+    const sent = await startHermesChatStream(sender as never, {
+      requestId: 'req',
+      sessionId: 'runtime-new',
+      messages: [{ role: 'user', content: 'another note' }],
+    });
+    expect(sent).toMatchObject({ success: true, posted: true });
+    expect(store.appendChannelPost).toHaveBeenCalledWith('stored-general', { id: expect.any(String), content: 'another note', delivery: 'posted' });
+    expect(submitPrompt).not.toHaveBeenCalled();
+  });
+
   it("retries a send on the room's repaired session instead of starting a new one", async () => {
     resumeSession
       .mockRejectedValueOnce(new Error('Session not found'))
@@ -775,7 +827,7 @@ describe('a renderer holding a room’s old id (Session not found fix)', () => {
     expect(submitPrompt).toHaveBeenCalledWith('runtime-2', '@Hermes still there?', expect.anything());
     expect(createSessionWithSeed).not.toHaveBeenCalled();
     expect(store.appendChannelPost).toHaveBeenCalledWith('stored-general', {
-      content: '@Hermes still there?',
+      id: expect.any(String), content: '@Hermes still there?',
       delivery: 'woke',
     });
   });

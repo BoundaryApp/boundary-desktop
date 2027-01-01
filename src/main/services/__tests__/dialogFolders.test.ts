@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { __testing, dialogSavePath, dialogStartFolder, rememberDialogPick } from '../dialogFolders';
+import { __testing, dialogSavePath, dialogStartFolder, rememberDialogPick, restoreDialogFolder, storedDialogFolder } from '../dialogFolders';
 
 describe('dialogFolders', () => {
   let root: string;
@@ -32,6 +32,17 @@ describe('dialogFolders', () => {
     rememberDialogPick(path.join(root, 'report.pdf'));
     expect(dialogStartFolder()).toBe(root);
     expect(dialogSavePath('reply.md')).toBe(path.join(root, 'reply.md'));
+  });
+
+  it('puts back the folder a caller kept, or none', () => {
+    expect(storedDialogFolder()).toBeNull();
+    rememberDialogPick(path.join(root, 'report.pdf'));
+    const kept = storedDialogFolder();
+    rememberDialogPick(path.join(os.tmpdir(), 'x.txt'));
+    restoreDialogFolder(kept);
+    expect(dialogStartFolder()).toBe(root);
+    restoreDialogFolder(null);
+    expect(storedDialogFolder()).toBeNull();
   });
 
   it('keeps the latest pick', () => {

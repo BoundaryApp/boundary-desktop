@@ -35,6 +35,12 @@ export class MakeRoomCancelled extends Error {
 export interface MakeRoomDeps {
   /** True when the stack runs on Boundary's own Podman machine, the only engine Boundary sizes. */
   engineResizable(): Promise<boolean>;
+  /** True while a chat reply, board task or coding job runs, which a restart would stop. */
+  agentWorkRunning(): Promise<boolean>;
+  /** True once the app is quitting, after which nothing may be started again. */
+  quitting(): boolean;
+  /** True while an engine is resolved. Never starts one to find out. */
+  engineUp(): boolean;
   /** Puts the stack in its starting state with this message, so the start-up screen shows. */
   announce(message: string): void;
   /** Stops the stack's containers without the quit overlay. */
@@ -48,8 +54,12 @@ export interface MakeRoomDeps {
 /**
  * Restart the engine at a size that includes `reserveMiB` for `id` (ADR 0055 §3, §5). `signal`
  * cancels it until the stack starts stopping; after that the steps run to the end. When the
- * start fails, the reservation is dropped and the stack started again at the old size, and the
- * returned promise rejects with what happened.
+ * start fails, the reservation is dropped, the machine stopped (a running one is never shrunk) and
+ * the stack started again at the old size, and the returned promise rejects with what happened.
+ *
+ * The page waits for agent work before it asks; this refuses when work started since, or when a Get
+ * resumed at launch finds some. Once the app is quitting the promise never settles, so the Get's
+ * journal keeps the step unfinished and the next launch resumes it.
  */
 export async function makeRoomFor(
   id: string,
@@ -63,7 +73,12 @@ export async function makeRoomFor(
   if (!(await deps.engineResizable())) {
     throw new Error(`${name} needs more memory than the container engine has, and ${APP_NAME} can't resize this engine.`);
   }
+  if (await deps.agentWorkRunning()) {
+    throw new Error(`Agent work is running, and making room for ${name} would stop it. Try again when it finishes.`);
+  }
   if (signal?.aborted) throw new MakeRoomCancelled();
+  /** Quit stops the stack and the machine itself: a start after that would outlive the app. */
+  const startStack = (): Promise<IpcResult> => (deps.quitting() ? new Promise<never>(() => undefined) : deps.startStack());
   pending.set(id, { reserveMiB, floorMiB });
   persistDebugLog('addons', 'making room', { id, reserveMiB, floorMiB });
   deps.announce(`Making room for ${name}…`);
@@ -74,17 +89,36 @@ export async function makeRoomFor(
     // Nothing was resized; bring back what was running.
     pending.delete(id);
     persistDebugLog('addons', 'making room failed while stopping', serializeError(error));
-    await deps.startStack();
+    await startStack();
     throw error;
   }
-  const started = await deps.startStack();
+  const started = await startStack();
   if (started.success) return;
   pending.delete(id);
   persistDebugLog('addons', 'making room failed; starting at the old size', { error: started.error ?? null });
-  const again = await deps.startStack();
+  let machineStopped = true;
+  if (!deps.quitting()) {
+    deps.announce('Starting the container engine at its old size…');
+    try {
+      // Stopping the stack would start an engine that isn't up.
+      if (deps.engineUp()) await deps.stopStack();
+    } catch (error) {
+      persistDebugLog('addons', 'stop before the old size failed', serializeError(error));
+    }
+    try {
+      await deps.stopMachine();
+    } catch (error) {
+      machineStopped = false;
+      persistDebugLog('addons', 'machine stop before the old size failed', serializeError(error));
+    }
+  }
+  const again = await startStack();
+  const engineSize = machineStopped
+    ? 'The engine is back at its old size.'
+    : `The engine goes back to its old size the next time ${APP_NAME} opens.`;
   throw new Error(
     again.success
-      ? `Couldn't give the container engine more memory, so ${name} wasn't installed. The engine is back at its old size. ${started.error ?? ''}`.trim()
+      ? `Couldn't give the container engine more memory, so ${name} wasn't installed. ${engineSize} ${started.error ?? ''}`.trim()
       : `Couldn't give the container engine more memory, and the assistant didn't start again. ${again.error ?? started.error ?? ''}`.trim()
   );
 }

@@ -4,12 +4,15 @@ import { persistDebugLog } from '../../persistDebugLog';
 import { getAssistantStackAccess } from '../assistant/AssistantStackService';
 import { getStackEndpoints, getStackFiles } from '../stackHost/activeStack';
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
+import { makeRoomForAddon } from './engineMakeRoomRuntime';
 import { actualOpenUrl, createActualService, readLocalServerPassword, type ActualService } from './actualAddon';
 import type { ActualInstallerDeps } from './actualInstaller';
 import { ACTUAL_ENTRY } from './addonCatalog';
 import { readAddonPort } from './addonPort';
 import { getAddonRuns } from './addonRuns';
 import { checkAddonFit } from './addonFitCheck';
+import { installAtOfferedVersion } from './addonUpdateRuntime';
+import { forgetAddonVersionHere } from './addonVersionRuntime';
 import { runExclusive } from './addonLock';
 import { removeImagesOnRuntime } from './addonRemoval';
 import { runOnStack, runPlainOnStack, stackPaths } from './stackScripts';
@@ -45,6 +48,7 @@ export function createDefaultActualInstallerDeps(): ActualInstallerDeps {
     paths: stackPaths,
     files: getStackFiles(),
     checkFit: async () => (await checkAddonFit(ACTUAL_ENTRY)).fit,
+    makeRoom: makeRoomForAddon,
     isLocalStack: isLocalAssistantStackMode,
     composeConfig: async () =>
       (
@@ -54,6 +58,8 @@ export function createDefaultActualInstallerDeps(): ActualInstallerDeps {
         )
       ).stdout,
     removeImages: removeImagesOnRuntime,
+    forgetVersion: () => forgetAddonVersionHere('actual'),
+    atOfferedVersion: (work) => installAtOfferedVersion('actual', work),
     deleteDir: (dir) => fs.promises.rm(dir, { recursive: true, force: true }),
     exclusive: runExclusive,
     log,

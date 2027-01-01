@@ -11,6 +11,7 @@ import * as chatProjects from '../hermesChatProjects';
 import * as sessionInference from '../sessionInference';
 import * as sessionsChanged from '../hermesSessionsChanged';
 import * as webuiSync from '../hermesWebuiSync';
+import { BrowserWindow } from 'electron';
 import {
   createHermesChat,
   handleHermesChatCancel,
@@ -18,15 +19,21 @@ import {
   openAgentDm,
   resetHermesChatSessionsForTests,
   startHermesChatStream,
+  runPlanStepTurn,
+  withdrawHeldTurnsForQuit,
   CRON_READ_ONLY_ERROR,
   isCronReadOnlyError,
   withToolsSwitch,
 } from '../hermesChatSessions';
 import { TOOLS_OFF_TURN_CONTEXT } from '../../../../../shared/toolsSwitch';
 import { REWIND_STALE_MESSAGE } from '../hermesRewind';
-import { resetRunningTurnsForTests } from '../hermesRunningTurns';
+import { endRunningTurn, listRunningTurns, openTurn, resetRunningTurnsForTests } from '../hermesRunningTurns';
+import { resetHeldSendsForTests } from '../heldSends';
+import { resetWorkloadSchedulerForTests, type TurnPlace } from '../workloadScheduler';
 import { resetReplyEndingsForTests } from '../hermesReplyEndings';
-import { resetChatSessionFakes, resetModuleMocks } from './hermesChatSessionsFixture';
+import { TURN_QUIET_MS } from '../turnQuiet';
+import { JsonRpcGatewayError } from '../vendor/json-rpc-channel';
+import { FAKE_SETTLE_TIMER, resetChatSessionFakes, resetModuleMocks } from './hermesChatSessionsFixture';
 
 const f = await vi.hoisted(async () => (await import('./hermesChatSessionsFixture')).createChatSessionFakes());
 
@@ -1036,5 +1043,280 @@ describe('a turn’s window', () => {
     expect(sessionInference.noteTurnEnded).toHaveBeenCalledWith(['sess-1'], startedAt(), startedAt());
     expect(submitPrompt).not.toHaveBeenCalled();
     expectEndedThenNoted();
+  });
+});
+
+describe('runPlanStepTurn', () => {
+  /** A chat on a cloud model, which claims its place in line as the real check does. */
+  const cloudReady = async (...args: unknown[]): Promise<unknown> => {
+    const place = args[2] as TurnPlace;
+    place.enter();
+    return place.claim({ kind: 'none' }) ? { ok: true, resolved: {} } : { ok: false, wait: 'none', model: '' };
+  };
+  const sent = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: [...FAKE_SETTLE_TIMER] });
+    const window = { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: sent } };
+    vi.spyOn(BrowserWindow, 'getAllWindows').mockReturnValue([window as never]);
+    resumeSession.mockImplementation(async (id: string) => ({ sessionId: id, messages: [] }));
+    getSessionHistory.mockResolvedValue([]);
+    submitPrompt.mockResolvedValue({ status: 'streaming' });
+    resetWorkloadSchedulerForTests();
+    resetHeldSendsForTests();
+    ensureResolvedInferenceReady.mockImplementation(cloudReady);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function step(signal = new AbortController().signal) {
+    const onSubmitted = vi.fn(async () => undefined);
+    const onHeld = vi.fn();
+    const end = runPlanStepTurn({ sessionId: 'run-chat', text: 'do step one', signal, onSubmitted, onHeld });
+    return { end, onSubmitted, onHeld };
+  }
+  const submitted = () => vi.waitFor(() => expect(submitPrompt).toHaveBeenCalled());
+  const complete = (payload: Record<string, unknown>) =>
+    emitGateway('message.complete', { session_id: 'run-chat', payload });
+  const events = (channel: string) => sent.mock.calls.filter(([name]) => name === channel).map(([, e]) => e);
+
+  it('sends a queued prompt and finishes with the reply, telling every window', async () => {
+    const run = step();
+    await submitted();
+    await vi.waitFor(() => expect(run.onSubmitted).toHaveBeenCalledTimes(1));
+    expect(submitPrompt.mock.calls[0]).toEqual(['run-chat', 'do step one', expect.objectContaining({ queued: true })]);
+    complete({ status: 'complete', text: 'all done' });
+
+    await expect(run.end).resolves.toEqual({ end: 'finished', text: 'all done' });
+    expect(events('hermes-chat:end')).toEqual([expect.objectContaining({ sessionId: 'run-chat' })]);
+    expect(run.onHeld).not.toHaveBeenCalled();
+    expect(allowBoundaryBrowserRelaunch).not.toHaveBeenCalled();
+    expect(listRunningTurns()).toEqual([]);
+  });
+
+  it('settles only after the caller has noted that Hermes accepted the prompt', async () => {
+    let note: () => void = () => undefined;
+    let settled = false;
+    const end = runPlanStepTurn({
+      sessionId: 'run-chat',
+      text: 'do step one',
+      signal: new AbortController().signal,
+      onSubmitted: () => new Promise<void>((resolve) => (note = resolve)),
+      onHeld: vi.fn(),
+    }).then((value) => {
+      settled = true;
+      return value;
+    });
+    await submitted();
+    complete({ status: 'complete', text: 'fast' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
+    note();
+    await expect(end).resolves.toEqual({ end: 'finished', text: 'fast' });
+  });
+
+  it('rejects when the caller could not note the prompt, once the turn is over', async () => {
+    const end = runPlanStepTurn({
+      sessionId: 'run-chat',
+      text: 'do step one',
+      signal: new AbortController().signal,
+      onSubmitted: async () => {
+        throw new Error('journal write failed');
+      },
+      onHeld: vi.fn(),
+    });
+    const refused = expect(end).rejects.toThrow('journal write failed');
+    await submitted();
+    complete({ status: 'complete', text: 'done' });
+    await refused;
+  });
+
+  it('fails at the gate with its sentence and keeps no failed send', async () => {
+    ensureResolvedInferenceReady.mockResolvedValue({ ok: false, error: 'No model.', errorCode: 'apply-failed' });
+    await expect(step().end).resolves.toEqual({ end: 'failed', error: 'No model.' });
+    expect(submitPrompt).not.toHaveBeenCalled();
+    expect(store.addFailedTurn).not.toHaveBeenCalled();
+  });
+
+  it('can’t tell how a turn ended that went quiet and that Hermes says is over', async () => {
+    f.getLiveStatus.mockResolvedValue('idle');
+    const run = step();
+    await vi.waitFor(() => expect(run.onSubmitted).toHaveBeenCalled());
+    emitGateway('message.delta', { session_id: 'run-chat', payload: { text: 'half' } });
+    await vi.advanceTimersByTimeAsync(TURN_QUIET_MS);
+    await expect(run.end).resolves.toEqual({ end: 'unknown' });
+  });
+
+  it('can’t tell whether a prompt arrived when the connection drops as it is sent', async () => {
+    submitPrompt.mockRejectedValue(new Error('gateway connection closed'));
+    await expect(step().end).resolves.toEqual({ end: 'unknown' });
+    expect(store.addFailedTurn).not.toHaveBeenCalled();
+  });
+
+  it('fails when the prompt is refused and keeps no failed send', async () => {
+    submitPrompt.mockRejectedValue(new JsonRpcGatewayError('boom', { code: 5000 }));
+    await expect(step().end).resolves.toEqual({ end: 'failed', error: expect.stringContaining('boom') });
+    expect(store.addFailedTurn).not.toHaveBeenCalled();
+  });
+
+  it('fails a turn Hermes ended in an error, even after some text', async () => {
+    const run = step();
+    await submitted();
+    emitGateway('message.delta', { session_id: 'run-chat', payload: { text: 'half' } });
+    complete({ status: 'error', error: 'The model couldn’t be reached.' });
+    await expect(run.end).resolves.toEqual({ end: 'failed', error: 'The model couldn’t be reached.' });
+    expect(store.addFailedTurn).not.toHaveBeenCalled();
+  });
+
+  it('fails a turn with no reply and no tools', async () => {
+    const run = step();
+    await submitted();
+    complete({ status: 'complete', text: '' });
+    await expect(run.end).resolves.toEqual({ end: 'failed', error: expect.any(String) });
+    expect(store.addFailedTurn).not.toHaveBeenCalled();
+  });
+
+  it('finishes a turn that ran a tool and said nothing after', async () => {
+    const run = step();
+    await submitted();
+    emitGateway('tool.start', { session_id: 'run-chat', payload: { name: 'finish_step', tool_id: 't1' } });
+    complete({ status: 'complete', text: '' });
+    await expect(run.end).resolves.toEqual({ end: 'finished', text: '' });
+  });
+
+  it('fails on a cron chat’s refusal', async () => {
+    submitPrompt.mockRejectedValue(Object.assign(new Error('read only'), { code: 4087 }));
+    await expect(step().end).resolves.toEqual({ end: 'failed', error: CRON_READ_ONLY_ERROR });
+  });
+
+  it('reports a turn Hermes interrupted as stopped', async () => {
+    const run = step();
+    await submitted();
+    complete({ status: 'interrupted', text: 'half' });
+    await expect(run.end).resolves.toEqual({ end: 'stopped' });
+  });
+
+  it('interrupts the turn as Stop does when the signal aborts', async () => {
+    const abort = new AbortController();
+    const run = step(abort.signal);
+    await submitted();
+    abort.abort();
+    await expect(run.end).resolves.toEqual({ end: 'stopped' });
+    expect(f.cancelPrompt).toHaveBeenCalledWith('run-chat');
+  });
+
+  it('reports Stop from a window as stopped', async () => {
+    const run = step();
+    await submitted();
+    handleHermesChatCancel({ requestId: 'unknown', sessionId: 'run-chat' });
+    await expect(run.end).resolves.toEqual({ end: 'stopped' });
+  });
+
+  it('sends nothing for a signal already aborted', async () => {
+    const abort = new AbortController();
+    abort.abort();
+    await expect(step(abort.signal).end).resolves.toEqual({ end: 'stopped' });
+    expect(submitPrompt).not.toHaveBeenCalled();
+    expect(listRunningTurns()).toEqual([]);
+  });
+
+  it('waits for a turn already open in the chat before sending', async () => {
+    const mine = openTurn('user-turn', ['run-chat']);
+    const run = step();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resumeSession).not.toHaveBeenCalled();
+    endRunningTurn('user-turn', mine);
+    await submitted();
+    complete({ status: 'complete', text: 'after you' });
+    await expect(run.end).resolves.toEqual({ end: 'finished', text: 'after you' });
+  });
+
+  it('stops waiting when the signal aborts', async () => {
+    openTurn('user-turn', ['run-chat']);
+    const abort = new AbortController();
+    const run = step(abort.signal);
+    abort.abort();
+    await expect(run.end).resolves.toEqual({ end: 'stopped' });
+    expect(submitPrompt).not.toHaveBeenCalled();
+    expect(f.cancelPrompt).not.toHaveBeenCalled();
+  });
+
+  const userSend = () =>
+    startHermesChatStream({ id: 1, isDestroyed: () => false, send: vi.fn() } as never, {
+      requestId: 'user-1',
+      sessionId: 'run-chat',
+      messages: [{ role: 'user', content: 'and another thing' }],
+    });
+  const prompts = () => submitPrompt.mock.calls.map((call) => call[1]);
+  const settle = () => vi.advanceTimersByTimeAsync(10);
+
+  it('holds a message the user sends while the step is being prepared', async () => {
+    let open: (value: unknown) => void = () => undefined;
+    ensureResolvedInferenceReady.mockImplementationOnce(async (...args: unknown[]) => {
+      await new Promise((resolve) => (open = resolve));
+      return cloudReady(...args);
+    });
+    const run = step();
+    await vi.waitFor(() => expect(ensureResolvedInferenceReady).toHaveBeenCalled());
+
+    await expect(userSend()).resolves.toMatchObject({ success: true });
+    await settle();
+    expect(prompts()).toEqual([]);
+
+    open(null);
+    await vi.waitFor(() => expect(prompts()).toEqual(['do step one']));
+    complete({ status: 'complete', text: 'step reply' });
+    await expect(run.end).resolves.toEqual({ end: 'finished', text: 'step reply' });
+    await vi.waitFor(() => expect(prompts()).toEqual(['do step one', 'and another thing']));
+    complete({ status: 'complete', text: 'user reply' });
+    await vi.waitFor(() => expect(listRunningTurns()).toEqual([]));
+  });
+
+  it('holds a message the user sends while the step runs', async () => {
+    const run = step();
+    await submitted();
+    await expect(userSend()).resolves.toMatchObject({ success: true });
+    await settle();
+    expect(prompts()).toEqual(['do step one']);
+
+    complete({ status: 'complete', text: 'step reply' });
+    await expect(run.end).resolves.toEqual({ end: 'finished', text: 'step reply' });
+    await vi.waitFor(() => expect(prompts()).toEqual(['do step one', 'and another thing']));
+    expect(submitPrompt.mock.calls[1][2]).not.toHaveProperty('queued');
+    complete({ status: 'complete', text: 'user reply' });
+    await vi.waitFor(() => expect(listRunningTurns()).toEqual([]));
+  });
+
+  it('stops a waiting message without touching the step', async () => {
+    const run = step();
+    await submitted();
+    await userSend();
+    handleHermesChatCancel({ requestId: 'user-1', reason: 'stopped' });
+    await vi.waitFor(() => expect(listRunningTurns()).toHaveLength(1));
+    expect(f.cancelPrompt).not.toHaveBeenCalled();
+    expect(store.addFailedTurn).toHaveBeenCalledWith(
+      'run-chat',
+      expect.anything(),
+      expect.objectContaining({ text: 'and another thing', noReply: { reason: 'withdrawn' } })
+    );
+
+    complete({ status: 'complete', text: 'step reply' });
+    await expect(run.end).resolves.toEqual({ end: 'finished', text: 'step reply' });
+    expect(prompts()).toEqual(['do step one']);
+  });
+
+  it('keeps a waiting message when quitting', async () => {
+    const run = step();
+    await submitted();
+    await userSend();
+    await expect(withdrawHeldTurnsForQuit()).resolves.toBe(1);
+    expect(store.listHeldSends()).toEqual([expect.objectContaining({ requestId: 'user-1' })]);
+    expect(store.addFailedTurn).not.toHaveBeenCalled();
+    complete({ status: 'complete', text: 'step reply' });
+    await run.end;
+    expect(prompts()).toEqual(['do step one']);
   });
 });

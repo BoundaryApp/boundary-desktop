@@ -58,6 +58,43 @@ describe('applyLlmToProjectEnv', () => {
     expect(env).toMatch(/^LLM_MODEL=m$/m);
   });
 
+  describe('OpenCode’s config, which its container mounts as a single file', () => {
+    const llm = (modelId: string) => ({ endpointUrl: 'http://127.0.0.1:1234/v1', apiKey: 'k', modelId });
+    const apply = (root: string, modelId: string) =>
+      applyLlmConnectionToProjectFiles(filesOf(root), projectEnvViaFiles(filesOf(root)), llm(modelId));
+
+    function stackWithConfig(local: string): { root: string; config: string } {
+      const root = (tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-llm-env-')));
+      fs.mkdirSync(path.join(root, 'opencode'));
+      fs.writeFileSync(path.join(root, 'opencode', 'opencode.json'), '{"model":"local/template","mcp":{"a":{}}}');
+      const config = path.join(root, 'opencode', 'opencode.local.json');
+      fs.writeFileSync(config, local);
+      return { root, config };
+    }
+
+    it('changes the model in the same file, so the mount stays valid', async () => {
+      const { root, config } = stackWithConfig('{"model":"local/old"}');
+      const before = fs.statSync(config).ino;
+      expect(await apply(root, 'new')).toEqual({ openCodeConfigChanged: true });
+      expect(fs.statSync(config).ino).toBe(before);
+      expect(JSON.parse(fs.readFileSync(config, 'utf8'))).toMatchObject({ model: 'local/new' });
+    });
+
+    it('leaves the file alone when nothing changed', async () => {
+      const { root, config } = stackWithConfig('{}');
+      await apply(root, 'm');
+      fs.utimesSync(config, 1, 1);
+      expect(await apply(root, 'm')).toEqual({ openCodeConfigChanged: false });
+      expect(fs.statSync(config).mtimeMs).toBe(1000);
+    });
+
+    it('starts again from the template when the file was cut off part way', async () => {
+      const { root, config } = stackWithConfig('{"model":"loc');
+      expect(await apply(root, 'm')).toEqual({ openCodeConfigChanged: true });
+      expect(JSON.parse(fs.readFileSync(config, 'utf8'))).toMatchObject({ model: 'local/m', mcp: { a: {} } });
+    });
+  });
+
   it('writes .env and opencode.local.json from Boundary LLM', async () => {
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-llm-env-'));
     fs.mkdirSync(path.join(tmpRoot, 'opencode'), { recursive: true });

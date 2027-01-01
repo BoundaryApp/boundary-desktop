@@ -19,6 +19,7 @@ let makeInstaller: (runs: ReturnType<typeof createTestAddonRuns>['runs']) => Act
 let installer: ActualInstaller;
 let snapshots: AddonInstallSnapshot[];
 let fit: AddonFit;
+const makeRoom = vi.fn(async () => void (fit = FITS));
 let localStack: boolean;
 const COMPOSE_CONFIG = JSON.stringify({
   services: {
@@ -28,6 +29,9 @@ const COMPOSE_CONFIG = JSON.stringify({
   },
 });
 let composeConfig: () => Promise<string>;
+const forgetVersion = vi.fn(async () => undefined);
+/** `addon.sh` calls made inside Get's offered version. */
+let atVersion: string[];
 const removeImages = vi.fn(async (images: string[]) => ({ removed: images, kept: [] as string[] }));
 
 beforeEach(() => {
@@ -36,6 +40,9 @@ beforeEach(() => {
   fit = FITS;
   localStack = false;
   removeImages.mockClear();
+  makeRoom.mockClear();
+  forgetVersion.mockClear();
+  atVersion = [];
   composeConfig = async () => COMPOSE_CONFIG;
   const run = (...args: Parameters<ActualFakeStack['run']>) => stack.run(...args);
   const service = createActualService({
@@ -61,9 +68,17 @@ beforeEach(() => {
       paths: () => ({ root: stack.root, dataRoot: stack.dataRoot }),
       files: stack.files,
       checkFit: async () => fit,
+      makeRoom,
       isLocalStack: () => localStack,
       composeConfig: () => composeConfig(),
       removeImages,
+      forgetVersion,
+      atOfferedVersion: async (work) => {
+        const from = stack.calls.length;
+        const result = await work();
+        atVersion.push(...args().slice(from));
+        return result;
+      },
       deleteDir: (dir) => fs.promises.rm(dir, { recursive: true, force: true }),
       exclusive: (work) => work(),
       log: () => undefined,
@@ -99,6 +114,16 @@ describe('Get', () => {
     expect(snapshots.some((s) => s.steps.some((step) => step.id === 'download' && step.bytes?.done === 50))).toBe(true);
   });
 
+  it('starts this Mac’s server at the offered version, and not for a budget elsewhere', async () => {
+    await installer.install();
+    expect(atVersion).toEqual(['addon.sh configure actual', 'addon.sh enable actual --reinit --json']);
+    atVersion = [];
+    await installer.install({
+      remote: { server: 'https://budget.example.com', sessionToken: 'tok', slug: 'home', syncId: 'home-1', access: 'read', replace: false },
+    });
+    expect(atVersion).toEqual([]);
+  });
+
   it('connects with Make changes when chosen', async () => {
     await installer.install({ access: 'write' });
     expect(stack.calls.at(-1)!.input).toMatchObject({ bind: { default: 'rw', browser: 'rw', 'api-server': 'ro' } });
@@ -130,6 +155,13 @@ describe('Get', () => {
     await installer.install();
     expect(installer.snapshot()!.error).toMatchObject({ step: 'check' });
     expect(stack.calls).toEqual([]);
+  });
+
+  it('makes room first when asked, then connects the budget', async () => {
+    fit = { ...FITS, verdict: 'over', memory: 'over', suggestedEngineMiB: 10240 };
+    await installer.install({ access: 'read', makeRoom: true });
+    expect(makeRoom).toHaveBeenCalledTimes(1);
+    expect(statuses(installer.snapshot())).toEqual(['check:done', 'download:done', 'start:done', 'setup:done', 'connect:done']);
   });
 
   it('names the port the stack .env sets when it doesn’t fit', async () => {
@@ -246,6 +278,7 @@ describe('Turn off', () => {
     stack.setEnv({ ACTUAL_MCP_ENABLED: '1', ACTUAL_LOCAL_ENABLED: '1' });
     await installer.turnOff();
     expect(args()).toEqual(['addon.sh disable actual --json']);
+    expect(forgetVersion).not.toHaveBeenCalled();
   });
 
   it('stops only the server while another server’s budget is connected', async () => {
@@ -272,6 +305,7 @@ describe('Remove and delete data', () => {
     expect(statuses(s)).toEqual(['stop:done', 'delete-data:done', 'delete-images:done']);
     expect(s.done).toBe(true);
     expect(args()).toEqual(['addon.sh disable actual --json', 'addon.sh remove actual --delete-data --json']);
+    expect(forgetVersion).toHaveBeenCalledTimes(1);
     expect(removeImages).toHaveBeenCalledWith(['actualbudget/actual-server:26.11.0', 'boundary-actual-mcp:local']);
   });
 
@@ -311,6 +345,7 @@ describe('Remove and delete data', () => {
     expect(stack.rows()).toEqual(['home']);
     expect(fs.existsSync(serverDir)).toBe(false);
     expect(fs.existsSync(password)).toBe(false);
+    expect(forgetVersion).toHaveBeenCalledTimes(1);
   });
 
   it('refuses in a local stack checkout', async () => {
@@ -324,6 +359,7 @@ describe('Remove and delete data', () => {
       a[0] === 'remove' ? { kind: 'error', error: 'command_failed', step: 'delete', message: 'deleting data failed', logTail: ['EACCES'], lines: [] } : null;
     await installer.remove({ deleteImages: false });
     expect(installer.snapshot()!.error).toEqual({ step: 'delete-data', message: 'command_failed: deleting data failed', logTail: ['EACCES'] });
+    expect(forgetVersion).not.toHaveBeenCalled();
   });
 });
 

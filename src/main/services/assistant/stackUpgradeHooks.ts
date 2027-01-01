@@ -20,6 +20,7 @@ import { errorText } from '../../../shared/utils/errorText';
  * recorded `projectVersion`. From the history of SOVEREIGN_AGENT_STACK_REF.
  */
 const PINNED_REF_VERSIONS: Readonly<Record<string, string>> = {
+  '0ac1ae8ac3a9b0175211030e6512816b79708bf1': 'v0.3.26',
   ff3c98a0e67e3929d814884a578ee11f4e1d0a5c: 'v0.3.25',
   '015b2365ea05dc8b74b26b17f6074d04858a030b': 'v0.3.24',
   '70cec759c73ad3181b25b21ecfb6cdfe3d025d1d': 'v0.3.23',
@@ -168,14 +169,22 @@ export async function runStackUpgradeHooks(options: RunStackUpgradeOptions): Pro
   return done;
 }
 
+/** What `pin` in the stack's `upgrades/lib.sh` says about a `.env` value it left alone (v0.3.25). */
+const KEPT_PIN_NOTICE = /^([A-Z][A-Z0-9_]*)=.* in \.env is kept; this release ships .*\.$/;
+
+/** The notices without those about `keys`, image keys Boundary itself kept: the user didn't set them. */
+export function withoutKeptPinNotices(notices: StackUpgradeMessage[], keys: ReadonlySet<string>): StackUpgradeMessage[] {
+  return notices.filter(({ message }) => !keys.has(KEPT_PIN_NOTICE.exec(message)?.[1] ?? ''));
+}
+
 /** The user's view of a finished run, kept beside the provision marker. */
-function upgradeResultFor(done: StackUpgradeDone, at: Date): LocalStackUpgradeResult {
+function upgradeResultFor(done: StackUpgradeDone, keptPins: ReadonlySet<string>, at: Date): LocalStackUpgradeResult {
   return {
     from: done.from,
     to: done.to,
     at: at.toISOString(),
     needsUser: done.needsUser.map(({ id, message, version }) => ({ id, message, version })),
-    notices: done.notices,
+    notices: withoutKeptPinNotices(done.notices, keptPins),
   };
 }
 
@@ -185,6 +194,8 @@ export interface PendingUpgradeDeps {
   hasUpgradeScript: () => Promise<boolean>;
   runScript: RunStackUpgradeOptions['runScript'];
   scriptEnv: () => Promise<NodeJS.ProcessEnv>;
+  /** Image keys the pin sync kept on an add-on version Boundary installed. */
+  keptPins: ReadonlySet<string>;
   finish: (options: { hermesBootstrapForce: boolean }) => Promise<void>;
   saveResult: (result: LocalStackUpgradeResult) => void;
   log: (message: string, details: Record<string, unknown>) => void;
@@ -251,7 +262,7 @@ export async function runPendingLocalUpgrade(deps: PendingUpgradeDeps): Promise<
     needsUser: done.needsUser.map((n) => n.id),
     notices: done.notices.length,
   });
-  const result = upgradeResultFor(done, (deps.now ?? (() => new Date()))());
+  const result = upgradeResultFor(done, deps.keptPins, (deps.now ?? (() => new Date()))());
   deps.saveResult(result);
   await deps.finish({ hermesBootstrapForce: done.hooks.length > 0 });
   return result;

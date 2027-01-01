@@ -1,0 +1,309 @@
+/* A plan the agent proposed, and the rules the user sets on its steps (step plans spec Phase 2). */
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+.wb-plan {
+  align-self: stretch;
+  margin-top: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-0);
+  font-family: var(--font-ui);
+}
+
+.wb-plan-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.wb-plan-head-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.wb-plan-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--size-body);
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.wb-plan-count {
+  color: var(--text-faint);
+  font-size: var(--size-xs);
+}
+
+.wb-plan-state {
+  padding: var(--space-0-5) var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--surface-hover);
+  color: var(--text-muted);
+  font-size: var(--size-2xs);
+  font-weight: var(--weight-medium);
+}
+
+.wb-plan-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-plan-step {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-3);
+}
+
+.wb-plan-step + .wb-plan-step {
+  border-top: 1px solid var(--line);
+}
+
+.wb-plan-num {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  color: var(--text-muted);
+  font-size: var(--size-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-plan-step-title {
+  color: var(--text);
+  font-size: var(--size-ui);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.wb-plan-step-detail,
+.wb-plan-kept {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+  overflow-wrap: anywhere;
+}
+
+.wb-plan-kept {
+  margin-top: var(--space-1);
+  white-space: pre-line;
+}
+
+.wb-plan:focus-visible,
+.wb-plan-hold:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.wb-plan-step.is-running .wb-plan-num {
+  border: 2px solid var(--brand);
+  color: var(--text);
+}
+
+.wb-plan-step.is-held .wb-plan-num {
+  border-color: var(--warn);
+  background: var(--warn-dim);
+  color: var(--warn);
+}
+
+.wb-plan-step.is-done .wb-plan-num {
+  border-color: transparent;
+  background: var(--ok-dim);
+  color: var(--ok);
+}
+
+.wb-plan-step.is-failed .wb-plan-num {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.wb-plan-step.is-skipped .wb-plan-step-title,
+.wb-plan-step.is-skipped .wb-plan-step-detail,
+.wb-plan-step.is-skipped .wb-plan-num {
+  color: var(--text-faint);
+}
+
+.wb-plan-step-status {
+  color: var(--text-muted);
+  margin-left: var(--space-2);
+  font-size: var(--size-2xs);
+  font-weight: var(--weight-regular);
+}
+
+.wb-plan-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.wb-plan-chips:not(:empty) {
+  margin-top: var(--space-2);
+}
+
+.wb-plan-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 24px;
+  max-width: 100%;
+  padding: 0 var(--space-2);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-full);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--size-2xs);
+  transition:
+    opacity var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease);
+}
+
+button.wb-plan-chip {
+  cursor: pointer;
+}
+
+/* Unset buttons keep their place, so a row doesn't change height under the pointer. */
+button.wb-plan-chip:not(.is-set) {
+  opacity: 0;
+}
+
+.wb-plan-step:hover button.wb-plan-chip,
+.wb-plan-step:focus-within button.wb-plan-chip,
+button.wb-plan-chip[aria-expanded='true'] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  button.wb-plan-chip:not(.is-set) {
+    opacity: 1;
+  }
+}
+
+.wb-plan-chip.is-set {
+  border-style: solid;
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+button.wb-plan-chip:hover {
+  color: var(--text);
+}
+
+button.wb-plan-chip:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.wb-plan-chip svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.wb-plan-chip-point {
+  color: var(--text-muted);
+}
+
+.wb-plan-chip-part {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.wb-plan-menu {
+  width: min(356px, calc(100vw - 32px));
+  max-height: var(--radix-popover-content-available-height);
+  overflow-y: auto;
+}
+
+.wb-plan-criteria {
+  padding-left: var(--space-6);
+}
+
+.wb-plan-retries {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin-top: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+}
+
+.wb-plan-menu-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.wb-plan-hold {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-lg);
+}
+
+.wb-plan-hold.is-failed,
+.wb-plan-hold.is-interrupted {
+  border-color: var(--danger);
+}
+
+.wb-plan-hold-title {
+  color: var(--text);
+  font-size: var(--size-xs);
+  font-weight: var(--weight-medium);
+}
+
+.wb-plan-hold-text {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.wb-plan-hold-label {
+  color: var(--text-muted);
+  font-size: var(--size-xs);
+}
+
+.wb-plan-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.wb-plan-confirm {
+  flex: 1 1 100%;
+}
+
+.wb-plan-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.wb-plan-foot .wb-plan-kept {
+  margin-top: 0;
+}
+
+.wb-plan-error {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--line);
+  color: var(--danger);
+  font-size: var(--size-xs);
+}
+}

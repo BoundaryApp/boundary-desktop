@@ -24,7 +24,7 @@ export interface AddonCapabilities {
   twoWay: 'always' | 'never' | 'list-stores';
   /**
    * Whether its install can restart the container engine larger first when memory is short
-   * (ADR 0055 §3). Only Twenty's installer does; phase 2 of the ADR adds the others.
+   * (ADR 0055 §3). Email, Todo lists and Email aliases only check the fit.
    */
   makeRoom: boolean;
 }
@@ -45,17 +45,17 @@ export const ADDON_CAPABILITIES: Record<AddonId, AddonCapabilities> = {
     access: { initial: 'read', help: ACTUAL_ACCESS_HELP },
     opens: 'actual',
     twoWay: 'always',
-    makeRoom: false,
+    makeRoom: true,
   },
   // Bitwarden does nothing without an account, so Get happens on its page, beside the sheet.
-  bitwarden: { get: 'page', turnOn: 'sheet', access: null, opens: null, twoWay: 'never', makeRoom: false },
+  bitwarden: { get: 'page', turnOn: 'sheet', access: null, opens: null, twoWay: 'never', makeRoom: true },
   // Email's Turn on is `enable` with the stored accounts, so its page runs it.
   email: { get: 'email-sheet', turnOn: 'page', access: null, opens: null, twoWay: 'never', makeRoom: false },
   // Todo lists' agents' access follows the tokens `init` mints, so there's nothing to ask.
   vikunja: { get: 'page', turnOn: 'page', access: null, opens: 'vikunja', twoWay: 'list-stores', makeRoom: false },
   // n8n and LightRAG open on ports Boundary assigns, not one the catalog names.
-  n8n: { get: 'page', turnOn: 'page', access: null, opens: 'builtin', twoWay: 'never', makeRoom: false },
-  lightrag: { get: 'page', turnOn: 'page', access: null, opens: 'builtin', twoWay: 'never', makeRoom: false },
+  n8n: { get: 'page', turnOn: 'page', access: null, opens: 'builtin', twoWay: 'never', makeRoom: true },
+  lightrag: { get: 'page', turnOn: 'page', access: null, opens: 'builtin', twoWay: 'never', makeRoom: true },
   'email-alias': { get: 'alias-sheet', turnOn: 'page', access: null, opens: null, twoWay: 'never', makeRoom: false },
 };
 

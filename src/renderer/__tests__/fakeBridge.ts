@@ -20,6 +20,7 @@ import type {
 import { ALL_STACK_CAPABILITIES } from '../../shared/stackCapabilities';
 import type { ChatCrossingsResult } from '../../shared/chatCrossingLedger';
 import type { HostAccessView, HostChangesListing, UndoResult } from '../../shared/types/hostBridge';
+import type { VaultListResult } from '../../shared/types/hermesVault';
 import type { LoginSaveNote, LoginSaveOptions } from '../../shared/types/loginSaves';
 import type { CirclesState } from '../../../packages/circles/src/shared/types';
 import type {
@@ -86,6 +87,8 @@ const DEFAULT_LEAVES: Record<string, Record<string, unknown>> = {
     onLoginSavesChanged: () => (): void => undefined,
   },
   addons: { bitwarden: { onChanged: () => (): void => undefined } },
+  // Get started's login row: none saved.
+  hermesVault: { listLogins: async (): Promise<VaultListResult> => ({ success: true, logins: [] }) },
   // The composer's access chip: commands on this Mac off behind the feature flag, as on a fresh install.
   hostBridge: {
     getHostAccess: async (): Promise<HostAccessView> => ({ available: false, level: 'off', effective: 'off', fullDiskAccess: null, unavailableReason: null, hidden: [] }),
@@ -268,6 +271,7 @@ export function fakeHermesChat(bridge: FakeBridge, sessionId: string): FakeHerme
     onChatEnd: bridge.listen('hermes-chat:end'),
     onChatError: bridge.listen('hermes-chat:error'),
     onChatTool: bridge.listen('hermes-chat:tool'),
+    onCodingProgress: bridge.listen('hermes-chat:coding-progress'),
     onChatPhase: bridge.listen('hermes-chat:phase'),
     onChatSpeaker: bridge.listen('hermes-chat:speaker'),
     onChatApproval: bridge.listen('hermes-chat:approval'),
@@ -275,6 +279,7 @@ export function fakeHermesChat(bridge: FakeBridge, sessionId: string): FakeHerme
     onSkillWrite: bridge.listen('hermes-chat:skill-write'),
     onSkillWriteCleared: bridge.listen('hermes-chat:skill-write-cleared'),
     onChatCredentialRequest: bridge.listen('hermes-chat:credential-request'),
+    onChatCredentialCleared: bridge.listen('hermes-chat:credential-cleared'),
     onChatClarifyRequest: bridge.listen('hermes-chat:clarify-request'),
     onChatClarifyCleared: bridge.listen('hermes-chat:clarify-cleared'),
     onChatTurnStats: bridge.listen('hermes-chat:turn-stats'),

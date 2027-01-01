@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Decisions confirmed; phases 1 and 2 built |
+| Status | Decisions confirmed; all phases built, phase 3's in-app check pending |
 | Visuals | [index.html](index.html) |
 | Started | 25 Oct 2026 |
 
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 1 Optional, first-run-only setup steps | Built | — |
 | 2 Folders step | Built | 1 |
-| 3 Get started list | Not started | — |
+| 3 Get started list | Built; in-app check pending | — |
 | 4 Model step: Set up later | Built | 1 |
 
 ## Goal
@@ -72,14 +72,14 @@ The step can be skipped. Chats work without a project, so a hard gate would bloc
 
 ## Phase 3 · Get started list
 
-**Where:** the chat's empty state (`WorkbenchThread.tsx` empty view) and a small store of dismissed items.
+**Where:** the chat's empty state (`WorkbenchThread.tsx` empty view) and a stored flag for whether the list has gone.
 
 1. Under the empty chat, a short list of what makes the assistant more useful: connect a calendar, save a login, allow computer access, add a coding folder. Each row opens the place where it is done (the Settings tab or sheet), so the list has no forms of its own.
-2. Rows tick themselves from real state (a calendar exists, a grant exists).
+2. Rows tick themselves from real state (a calendar exists, a grant exists). A row that can't be completed on this computer is left out: computer access without the host access feature, and coding folders when the stack is on another computer or manages its own.
 3. **Hide** removes the list for good. It also retires once every row is done.
 
 **Acceptance**
 
-- [ ] Every row opens the screen that completes it.
-- [ ] Completed rows tick without a relaunch.
-- [ ] Hidden or finished, the list never returns.
+- [x] Every row opens the screen that completes it.
+- [x] Completed rows tick without a relaunch.
+- [x] Hidden or finished, the list never returns.

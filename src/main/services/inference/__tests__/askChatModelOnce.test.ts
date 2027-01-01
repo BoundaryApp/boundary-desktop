@@ -8,9 +8,17 @@ import type { RouterChain } from '../router/chainRouter';
 vi.mock('../../assistant/hermes/resolveSessionInference', () => ({ resolveAppDefault: vi.fn() }));
 vi.mock('../inferenceChainService', () => ({ planAppInferenceChain: vi.fn() }));
 vi.mock('../../onboarding/OpenAiOnboardingStore', () => ({ getSlotLlmConnection: vi.fn() }));
-vi.mock('../inferenceRouterService', () => ({ ensureInferenceRouter: vi.fn(), routeOnce: vi.fn() }));
+vi.mock('../inferenceRouterService', () => ({
+  ensureInferenceRouter: vi.fn(),
+  routeOnce: vi.fn(),
+  latestInferenceRouterServed: vi.fn(),
+  inferenceRouterChain: vi.fn(),
+  sessionRouterChain: vi.fn(),
+}));
 
-const { createAskChatModelOnce } = await import('../askChatModelOnce');
+const { askChatModelOnce, createAskChatModelOnce } = await import('../askChatModelOnce');
+const { planAppInferenceChain } = await import('../inferenceChainService');
+const { resolveAppDefault } = await import('../../assistant/hermes/resolveSessionInference');
 type Deps = Parameters<typeof createAskChatModelOnce>[0];
 
 const resolved: ResolvedSessionInference = {
@@ -72,7 +80,11 @@ function deps(overrides: Partial<Deps> = {}, reply: () => Response | Promise<Res
     resolve: async () => resolved,
     plan: async (): Promise<ChainPlan> => ({ kind: 'direct' }),
     connection: async () => connection,
-    router: { ensure: async () => ({ port: 4321, token: 'router-token' }), routeOnce },
+    router: {
+      ensure: async () => ({ port: 4321, token: 'router-token' }),
+      routeOnce,
+      served: (): { entryKey: string } | null => null,
+    },
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       calls.push({ url: String(input), init: init ?? {}, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
       return reply();
@@ -284,5 +296,59 @@ describe('askChatModelOnce', () => {
       new Response(JSON.stringify({ error: { message, type: 'boundary_router_error' } }), { status: 503 })
     );
     expect(await createAskChatModelOnce(run.deps)(messages, options)).toEqual({ ok: false, reason: 'status', problem: message });
+  });
+
+  const routed = async (): Promise<ChainPlan> => ({ kind: 'routed', chain: routedChain, slowestUrl: '' });
+  const keepAlive = { choices: [{ index: 0, delta: {}, finish_reason: null as string | null }] };
+
+  it('the app’s own helper plans a lone local model onto the router, where the gate is', async () => {
+    vi.mocked(resolveAppDefault).mockResolvedValue({ ...resolved, slot: 'local' });
+    vi.mocked(planAppInferenceChain).mockResolvedValue({ kind: 'refused', error: 'No.' });
+    await askChatModelOnce(messages, options);
+    expect(planAppInferenceChain).toHaveBeenCalledWith({ gateLocal: true });
+  });
+
+  it('gives status when the router’s error arrives inside the stream, after a wait at the gate', async () => {
+    const message = 'No model in the inference chain answered (local: unreachable).';
+    const run = deps({ plan: routed }, () => sse([keepAlive, { error: { message, type: 'boundary_router_error', code: 503 } }]));
+    expect(await createAskChatModelOnce(run.deps)(messages, options)).toEqual({ ok: false, reason: 'status', problem: message });
+    expect(run.release).toHaveBeenCalledOnce();
+  });
+
+  it('gives unreachable when the router couldn’t reach a lone local model, before or after a wait at the gate', async () => {
+    const chain = { ...routedChain, entries: [routedChain.entries[0]] };
+    const plan = async (): Promise<ChainPlan> => ({ kind: 'routed', chain, slowestUrl: '' });
+    const error = { message: 'No model answered.', type: 'boundary_router_error', code: 503 };
+    const unreachable = { ok: false, reason: 'unreachable', problem: 'The model couldn’t be reached.' };
+    const refused = deps({ plan }, () => new Response(JSON.stringify({ error }), { status: 503 }));
+    expect(await createAskChatModelOnce(refused.deps)(messages, options)).toEqual(unreachable);
+    const held = deps({ plan }, () => sse([keepAlive, { error }]));
+    expect(await createAskChatModelOnce(held.deps)(messages, options)).toEqual(unreachable);
+    // The server's own 503, such as while it loads a model, is an answer.
+    const loading = deps({ plan }, () => new Response('{"error":{"message":"Loading"}}', { status: 503 }));
+    expect(await createAskChatModelOnce(loading.deps)(messages, options)).toMatchObject({ reason: 'status' });
+  });
+
+  it('keeps a model server’s own words out of an error inside the stream', async () => {
+    const run = deps({ plan: routed }, () =>
+      sse([keepAlive, { error: { message: 'echoed prompt', type: 'invalid_request_error', code: 400 } }])
+    );
+    expect(await createAskChatModelOnce(run.deps)(messages, options)).toEqual({
+      ok: false,
+      reason: 'status',
+      problem: 'The model answered with an error (HTTP 400).',
+    });
+  });
+
+  it('takes the slot from the router’s record when a held reply has no served header', async () => {
+    let released = false;
+    const run = deps({ plan: routed }, () => sse([keepAlive, content('ok'), finish('stop')]));
+    run.deps.router.served = vi.fn(() => (released ? null : { entryKey: 'local:' }));
+    run.release.mockImplementation(() => {
+      released = true;
+    });
+    expect(await createAskChatModelOnce(run.deps)(messages, options)).toMatchObject({ ok: true, slot: 'local' });
+    const headers = run.calls[0].init.headers as Record<string, string>;
+    expect(run.deps.router.served).toHaveBeenCalledWith(headers['x-boundary-session']);
   });
 });

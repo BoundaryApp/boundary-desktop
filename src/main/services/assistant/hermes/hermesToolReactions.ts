@@ -1,7 +1,7 @@
-import type { WebContents } from 'electron';
 import { extractPathsFromToolArgs } from '../../../../shared/hermesToolPaths';
-import { sendEvent as send } from '../../../ipc';
-import { buildCodingAccessRequest } from '../coding/codingAccessRequests';
+import { sendEvent as send, type EventContents } from '../../../ipc';
+import { buildCodingAccessRequest, isCodingTaskTool } from '../coding/codingAccessRequests';
+import { mcpToolObject } from '../coding/codingToolResult';
 import { holdCodingAccessRequest } from '../coding/pendingCodingAccess';
 import { conversationProjectId } from './hermesChatProjects';
 import { noteStagedSkillWrite } from './hermesSkillWrites';
@@ -56,6 +56,11 @@ export function toolPayload(raw: unknown, toolTurn: number): ToolPayload {
 export class OpenToolCalls {
   private readonly open: Array<{ toolId: string; name: string }> = [];
 
+  /** The tool that started last and still runs, or null. */
+  get running(): string | null {
+    return this.open.at(-1)?.name ?? null;
+  }
+
   start(tool: Pick<ToolPayload, 'toolId' | 'name'>): void {
     this.open.push({ toolId: tool.toolId, name: tool.name });
   }
@@ -72,7 +77,7 @@ export class OpenToolCalls {
 }
 
 export interface ToolCompleteContext {
-  sender: WebContents;
+  sender: EventContents;
   requestId: string;
   sessionId: string;
   /** The agent profile the turn runs in; null for the default profile. */
@@ -89,9 +94,11 @@ export interface ToolCompleteContext {
  * request is held until answered, for a view that opens later.
  */
 function askForCodingAccess({ sender, requestId, sessionId, tool }: ToolCompleteContext): void {
+  // Hermes sends `result_text` only to verbose sessions, and capped; `result` always comes whole.
+  const body = isCodingTaskTool(tool.name) ? mcpToolObject(tool.result) : null;
   const access = buildCodingAccessRequest({
     toolName: tool.name,
-    resultText: tool.resultText ?? tool.summary ?? null,
+    resultText: body ? JSON.stringify(body) : (tool.resultText ?? tool.summary ?? null),
     args: tool.args ?? null,
     sessionId,
     requestId,

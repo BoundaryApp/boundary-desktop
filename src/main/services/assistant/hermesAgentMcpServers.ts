@@ -24,6 +24,15 @@ export function isAgentMcpServer(name: string): boolean {
   return isOneOf(AGENT_MCP_SERVERS, name) || TODOS_INSTANCE.test(name);
 }
 
+const CODING_TOOLS_SERVER = 'opencode';
+/**
+ * How often Hermes checks its connection to `opencode-mcp`, in seconds; 5 is the least it takes.
+ * Recreating that container ends the connection, and Hermes notices only at the next check. A
+ * `coding_start_task` before then ends as `outcome_uncertain` with no task, since Hermes never
+ * repeats a call that can write (`tools/mcp/handlers.py`, Hermes v1.0.0, whose default is 180).
+ */
+export const CODING_TOOLS_KEEPALIVE_S = 5;
+
 function serverMap(config: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
   const servers = config?.mcp_servers;
   return isRecord(servers) ? servers : null;
@@ -38,7 +47,8 @@ function hasUrl(entry: unknown): entry is Record<string, unknown> {
 /**
  * The agent servers the default profile has (an entry with a url), in name order, as
  * `mcp_servers.<name>` entries to write whole into an agent's profile, so a rotated token or a
- * moved URL follows. Entries can carry Authorization headers, so they are never logged.
+ * moved URL follows, with Boundary's keepalive on the coding tools. Entries can carry
+ * Authorization headers, so they are never logged.
  */
 export function defaultMcpServerEntries(
   defaultConfig: Record<string, unknown> | null | undefined
@@ -50,8 +60,16 @@ export function defaultMcpServerEntries(
     .sort()
     .flatMap((name): Array<[string, Record<string, unknown>]> => {
       const entry = servers[name];
-      return hasUrl(entry) ? [[`mcp_servers.${name}`, entry]] : [];
+      if (!hasUrl(entry)) return [];
+      return [[`mcp_servers.${name}`, name === CODING_TOOLS_SERVER ? { ...entry, keepalive_interval: CODING_TOOLS_KEEPALIVE_S } : entry]];
     });
+}
+
+/** The default profile's `config set` pair for the coding tools' keepalive; none while it has no such server. */
+export function codingToolsKeepaliveSets(defaultConfig: Record<string, unknown> | null | undefined): Array<[string, string]> {
+  return hasUrl(serverMap(defaultConfig)?.[CODING_TOOLS_SERVER])
+    ? [[`mcp_servers.${CODING_TOOLS_SERVER}.keepalive_interval`, String(CODING_TOOLS_KEEPALIVE_S)]]
+    : [];
 }
 
 /**

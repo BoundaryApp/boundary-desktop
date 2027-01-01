@@ -14,6 +14,7 @@ import {
   tearDownScreen,
 } from './workbenchChatScreenHarness';
 import { goToPage } from './goToPage';
+import { cancelHeldTurn } from '../heldActions';
 
 vi.mock('../HermesChatRuntimeProvider', () => import('./workbenchChatScreenMocks'));
 vi.mock('../WorkbenchThread', () => import('./workbenchChatScreenMocks'));
@@ -71,6 +72,17 @@ describe('WorkbenchChatScreen chrome', () => {
     it('lands on the newest Hermes chat, not a newer DM, when nothing was opened', async () => {
       await renderScreen();
       expect(await screen.findByText('thread:Newest plan')).toBeTruthy();
+    });
+
+    it('drops a new chat’s row on Cancel and shows the empty composer', async () => {
+      window.electronAPI.hermesChat.cancelHeldSend = ipcCalls.track(async () => ({ text: 'hello', newChat: true as const }));
+      await renderScreen();
+      expect(await screen.findByText('thread:Newest plan')).toBeTruthy();
+      await act(() => cancelHeldTurn('r1', ['t-new']));
+      await ipcCalls.settle();
+      expect(screen.queryByRole('button', { name: /Newest plan/ })).toBeNull();
+      expect(screen.getByRole('button', { name: /Older plan/ })).toBeTruthy();
+      expect(screen.getByText('thread:New chat')).toBeTruthy();
     });
 
     it('opens an empty Hermes composer when there are no chats', async () => {

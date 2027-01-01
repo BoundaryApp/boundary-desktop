@@ -19,8 +19,8 @@ import type { HermesAgentsStoreShape, SessionMeta, SpeakerEntry } from '../herme
 // (room posts, SOUL.md text), so it is written with mode 0600.
 //
 // Left out because they belong to one install: `lastOpened`, `mentionsSeenAt`, `failedChats`,
-// `roomSoulsSent`, `roomVoicesSent`, `orchestrator` and `webuiRefiledAt`. Pool-served turns and
-// turn windows aren't in ADR 0070's list either, so a moved chat loses its pool badges.
+// `heldSends`, `roomSoulsSent`, `roomVoicesSent`, `orchestrator`, `webuiRefiledAt` and `deletedAgents`.
+// Pool-served turns and turn windows aren't in ADR 0070's list either, so a moved chat loses its pool badges.
 
 export const BOUNDARY_HISTORY_FORMAT = 'boundary-history/1';
 export const BOUNDARY_HISTORY_FILE = 'boundary.json';

@@ -170,8 +170,13 @@ export function ModelPanel({
                 />
               }
               title={<RoutePillView pill={option.row.pill} />}
-              description={<RouteLines route={option} />}
-              aside={option === recommended ? <span className="wb-inf-best">Most private you can use</span> : undefined}
+              // The panel is too narrow for the note to have a column of its own beside these lines.
+              description={
+                <>
+                  {option === recommended ? <span className="wb-inf-best">Most private you can use</span> : null}
+                  <RouteLines route={option} />
+                </>
+              }
             />
           ))}
         </ChoiceGroup>

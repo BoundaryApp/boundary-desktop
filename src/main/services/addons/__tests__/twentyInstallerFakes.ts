@@ -158,6 +158,8 @@ export function fakeDeps({ stackRoot, ...overrides }: Partial<TwentyInstallerDep
     setInstalled: vi.fn(),
     isInstalled: vi.fn(async () => false),
     isLocalStack: vi.fn(() => false),
+    forgetVersion: vi.fn(async () => undefined),
+    atOfferedVersion: (work) => work(),
     removeImages: vi.fn(async (images: string[]) => ({ removed: images, kept: [] as string[] })),
     ownerName: vi.fn(async () => ({ first: 'Ada', last: 'Lovelace' })),
     files: undefined as unknown as StackFiles,

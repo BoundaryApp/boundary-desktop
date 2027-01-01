@@ -35,6 +35,11 @@ vi.mock('../../assistant/hermesProfileLimits', () => ({
     return 65_536;
   },
 }));
+const repliesAtOnce = vi.hoisted(() => vi.fn(async (_llm: { endpointUrl: string; modelId: string }) => ({ server: '', limit: 3 })));
+vi.mock('../../assistant/hermes/workloadLimits', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../assistant/hermes/workloadLimits')>()),
+  resolveRepliesAtOnce: repliesAtOnce,
+}));
 const diag = vi.hoisted(() => vi.fn());
 vi.mock('../../../../../packages/circles/src/main/circlesDiagnostics', () => ({ diag, short: (key: string) => key.slice(0, 8) }));
 
@@ -289,6 +294,71 @@ describe('planInferenceChain with shared models', () => {
     circles.private.add(PEER.providerId);
     const plan = await planInferenceChain(lockedLocal, [shared()], { privacyLocked: true });
     expect(plan.kind === 'routed' && plan.chain.entries.map((state) => state.private)).toEqual([true, true]);
+  });
+});
+
+describe('local model servers and the model gate (ADR 0035)', () => {
+  const local = { slot: 'local' as const, modelId: 'qwen' };
+
+  beforeEach(() => {
+    connections.local = { endpointUrl: 'http://127.0.0.1:1234/v1', modelId: 'qwen' };
+    repliesAtOnce.mockClear();
+  });
+
+  it('routes a lone local model with its server’s limit', async () => {
+    const plan = await planInferenceChain(local, [], { gateLocal: true });
+    if (plan.kind !== 'routed') throw new Error(plan.kind);
+    expect(plan.slowestUrl).toBe('http://127.0.0.1:1234/v1');
+    const { limit } = plan.chain.upstreams['local:qwen'];
+    expect(limit?.server).toBe('http://127.0.0.1:1234');
+    expect(await limit?.requests()).toBe(3);
+    expect(repliesAtOnce).toHaveBeenCalledWith(expect.objectContaining({ modelId: 'qwen' }));
+  });
+
+  it('keeps a lone local model direct when the gate isn’t asked for, and a lone cloud model either way', async () => {
+    expect(await planInferenceChain(local, [])).toEqual({ kind: 'direct' });
+    expect(await planInferenceChain(primary, [], { gateLocal: true })).toEqual({ kind: 'direct' });
+  });
+
+  it('routes a lone cloud model when asked, with no limit and its key kept in the router', async () => {
+    const plan = await planInferenceChain(primary, [], { routeCloud: true });
+    if (plan.kind !== 'routed') throw new Error(plan.kind);
+    const [upstream, ...others] = Object.values(plan.chain.upstreams);
+    expect(others).toEqual([]);
+    expect(upstream).toMatchObject({ baseUrl: connections[primary.slot]?.endpointUrl });
+    expect(upstream.limit).toBeUndefined();
+    expect(await planInferenceChain(local, [], { routeCloud: true })).toEqual({ kind: 'direct' });
+  });
+
+  it('asks nothing for the context it is told, and still asks for a chain with fallbacks', async () => {
+    lookup.models.length = 0;
+    const knownContext = { tokens: 8_192 };
+    const plan = await planInferenceChain(primary, [], { routeCloud: true, knownContext });
+    expect(plan).toMatchObject({ kind: 'routed', chain: { contextLength: 8_192 } });
+    expect(lookup.models).toEqual([]);
+    await planInferenceChain(primary, [{ slot: 'local', modelId: 'qwen' }], { routeCloud: true, knownContext });
+    expect(lookup.models).toHaveLength(2);
+  });
+
+  it('limits the local entry of a longer chain, and no other', async () => {
+    const plan = await planInferenceChain(local, [{ slot: 'openrouter' }, shared()]);
+    if (plan.kind !== 'routed') throw new Error(plan.kind);
+    expect(Object.values(plan.chain.upstreams).map((upstream) => upstream.limit?.server)).toEqual([
+      'http://127.0.0.1:1234',
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('routes the one local entry left of a chain', async () => {
+    circles.trusted = new Set();
+    const plan = await planInferenceChain(local, [shared()], { gateLocal: true });
+    expect(plan.kind === 'routed' && Object.keys(plan.chain.upstreams)).toEqual(['local:qwen']);
+  });
+
+  it('routes the app default’s lone local model when asked', async () => {
+    expect(await planAppInferenceChain()).toEqual({ kind: 'direct' });
+    expect(await planAppInferenceChain({ gateLocal: true })).toMatchObject({ kind: 'routed' });
   });
 });
 

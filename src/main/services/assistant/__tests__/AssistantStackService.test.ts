@@ -318,6 +318,20 @@ describe('desiredHermesConfig and the Mac calendar entry', () => {
     ]);
   });
 
+  it('pins the step plan tools only while step plans are on', () => {
+    const pins = (stepPlans: boolean) =>
+      __test
+        .desiredHermesConfig({ profiles: [''], agents: [], limits: null, defaultConfig: null, bridge: null, stepPlans })[0]
+        .listIncludes?.filter(([key]) => key === 'tools.tool_search.always_include')
+        .map(([, name]) => name);
+    expect(pins(false)).toEqual(['mcp__boundary__write_file']);
+    expect(pins(true)).toEqual([
+      'mcp__boundary__write_file',
+      'mcp__boundary__propose_plan',
+      'mcp__boundary__finish_step',
+    ]);
+  });
+
   it('leaves other profiles without the skill', () => {
     const plan = __test.desiredHermesConfig({
       profiles: ['', 'api-server', 'browser', 'scout'],

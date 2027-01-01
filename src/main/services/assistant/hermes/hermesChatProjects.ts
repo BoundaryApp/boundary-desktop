@@ -22,7 +22,7 @@ import { channelForSession } from './hermesChannels';
 import { agentThreadOf, chatIdsFor, distinctIds, storedIdFor } from './hermesSessionIds';
 import { getHermesGatewaySession } from './hermesGatewaySession';
 import { getStoredHermesProject, listStoredHermesProjects } from './hermesProjectStore';
-import { listRunningTurns } from './hermesRunningTurns';
+import { busyChatIds } from './hermesRunningTurns';
 import { projectContainerPaths } from '../../../../shared/hermesToolPaths';
 import { persistDebugLog } from '../../../persistDebugLog';
 import { errorIdentity } from '../../../../shared/utils/errorText';
@@ -154,7 +154,7 @@ function isProjectThread(sessionId: string): boolean {
 
 function isRunning(sessionId: string): boolean {
   const ids = new Set(chatIdsFor(sessionId));
-  return listRunningTurns().some((turn) => turn.sessionIds.some((id) => ids.has(id)));
+  return busyChatIds().some((id) => ids.has(id));
 }
 
 /** Where a conversation's marks are kept: the room's session for a channel. */

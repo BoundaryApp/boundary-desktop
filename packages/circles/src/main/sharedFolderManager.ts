@@ -52,6 +52,8 @@ export interface FolderOffer {
 export interface SharedFolderDeps {
   request(body: FolderRequest): Promise<FolderReply>;
   circles(): CircleSnapshot[];
+  /** Every Circle this Mac still stores, by key, including one whose secrets don't decrypt. */
+  keptCircles(): string[];
   /** This user's identity key. */
   identity(): string;
   setRecord(circle: string, app: string, record: string, value: unknown, keep: boolean): Promise<void>;
@@ -117,7 +119,7 @@ function syncToolFor(hostPath: string, home: string): string | null {
 
 export class SharedFolderManager {
   private local = new Map<string, LocalSharedFolder>();
-  /** Folders whose Circle this Mac left: kept so their projects can say they no longer sync. */
+  /** Folders whose Circle this Mac left or deleted: kept so their projects can say they no longer sync. */
   private ended = new Map<string, LocalSharedFolder>();
   /** Join requests seen, by folder key and identity. */
   private readonly joins = new Map<string, Map<string, FolderDeviceIntro>>();
@@ -187,7 +189,13 @@ export class SharedFolderManager {
     const stored = await this.deps.load();
     this.local = new Map(stored.filter((folder) => !folder.ended).map((folder) => [folder.secrets.key, folder]));
     this.ended = new Map(stored.filter((folder) => folder.ended).map((folder) => [folder.secrets.key, folder]));
-    for (const folder of this.local.values()) {
+    const kept = new Set(this.deps.keptCircles());
+    for (const folder of [...this.local.values()]) {
+      if (!kept.has(folder.circle)) {
+        // Earlier builds kept a deleted Circle's folders syncing, with nothing left to stop them.
+        await this.end(folder, [{ op: 'folder-unmirror', key: folder.secrets.key, forget: true }]);
+        continue;
+      }
       try {
         await this.deps.request({ op: 'folder-open', folder: folder.secrets });
         if (this.paused.has(folder.secrets.key)) continue;
@@ -317,27 +325,32 @@ export class SharedFolderManager {
   }
 
   /**
-   * This Mac left or was removed from a Circle (ADR 0049 §12): its folders stop syncing here and
+   * This Mac left, was removed from or deleted a Circle (ADR 0049 §12): its folders stop syncing here and
    * their files stay. Each is kept marked as ended, so its project can say it's no longer shared.
    * The Circle is closed, so join requests can't be withdrawn and aren't tried.
    */
   async onCircleRemoved(circle: string): Promise<void> {
     for (const local of [...this.local.values()].filter((folder) => folder.circle === circle)) {
       const key = local.secrets.key;
-      this.paused.delete(key);
-      try {
-        await this.deps.request({ op: 'folder-unmirror', key, forget: true });
-        await this.deps.request({ op: 'folder-close', key });
-      } catch (error) {
-        this.deps.log('shared folder failed to close', { folder: shortKey(key), error: errorName(error) });
-      }
-      this.local.delete(key);
-      const ended: LocalSharedFolder = { ...local, ended: this.now() };
-      this.ended.set(key, ended);
-      await this.deps.save(ended).catch((error: unknown) => {
-        this.deps.log('shared folder failed to save', { folder: shortKey(key), error: errorName(error) });
-      });
+      await this.end(local, [{ op: 'folder-unmirror', key, forget: true }, { op: 'folder-close', key }]);
     }
+  }
+
+  /** Stop syncing `local` here with `requests`, and keep it marked as ended. */
+  private async end(local: LocalSharedFolder, requests: FolderRequest[]): Promise<void> {
+    const key = local.secrets.key;
+    this.paused.delete(key);
+    try {
+      for (const request of requests) await this.deps.request(request);
+    } catch (error) {
+      this.deps.log('shared folder failed to close', { folder: shortKey(key), error: errorName(error) });
+    }
+    this.local.delete(key);
+    const ended: LocalSharedFolder = { ...local, ended: this.now() };
+    this.ended.set(key, ended);
+    await this.deps.save(ended).catch((error: unknown) => {
+      this.deps.log('shared folder failed to save', { folder: shortKey(key), error: errorName(error) });
+    });
   }
 
   /** Every shared folder on this Mac, those from Circles it left included, for the project screen. */

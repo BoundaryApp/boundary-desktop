@@ -46,6 +46,14 @@ export function rememberDialogPick(picked: string | undefined): void {
   store.set('lastFolder', path.dirname(path.resolve(picked)));
 }
 
+/** The stored folder, for a caller that will put it back with `restoreDialogFolder`. */
+export const storedDialogFolder = (): string | null => store.get('lastFolder') ?? null;
+
+export function restoreDialogFolder(folder: string | null): void {
+  if (folder === null) store.delete('lastFolder');
+  else store.set('lastFolder', folder);
+}
+
 export const __testing = {
   reset(): void {
     store.delete('lastFolder');

@@ -50,6 +50,9 @@ vi.mock('../AssistantStackStore', async (importOriginal) => ({
 import { getAssistantStackAccess, reloadHermesForAddons } from '../AssistantStackService';
 import { addCodingGrantRecord, isHermesPending, resetCodingGrantStoreForTests } from '../coding/codingGrantStore';
 import { onHermesReplaced } from '../hermesLifecycle';
+import { setLifecycle } from '../stackLifecycle';
+import { trackStackBringUp, trackStackStart } from '../stackStartActivity';
+import { createLifecycleSnapshot } from '../../../../shared/assistantStackLifecycle';
 import { composeCalls as parseComposeCalls, dockerRuntime } from './stackServiceMocks';
 
 const { runCompose, runComposeStreaming, getContainerRuntime } = fakes;
@@ -120,6 +123,37 @@ describe('reloadHermesForAddons', () => {
     runCompose.mockRejectedValueOnce(new Error('bootstrap exited 1'));
     expect(await reloadHermesForAddons()).toEqual({ success: false, error: 'bootstrap exited 1' });
     expect(runCompose).toHaveBeenCalledTimes(1);
+  });
+
+  // `compose up` runs the same bootstraps, and two at once write the same profile settings.
+  it('refuses while the stack is coming up, and runs no compose command', async () => {
+    setLifecycle(createLifecycleSnapshot('starting', { message: 'Starting', stage: 'compose' }));
+    let finish = (): void => {};
+    const start = trackStackBringUp(new Promise<void>((resolve) => (finish = resolve)));
+    try {
+      expect(await reloadHermesForAddons()).toEqual({
+        success: false,
+        error: 'The assistant is still starting. Try again once it’s ready.',
+      });
+      expect(runCompose).not.toHaveBeenCalled();
+    } finally {
+      finish();
+      await start;
+      setLifecycle(createLifecycleSnapshot('idle'));
+    }
+  });
+
+  // An add-on install resumes at the first ready, before the start has applied the model settings.
+  it('waits out the rest of a start that has the stack up', async () => {
+    let finish = (): void => {};
+    const start = trackStackStart(new Promise<void>((resolve) => (finish = resolve)));
+    const pending = reloadHermesForAddons();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(runCompose).not.toHaveBeenCalled();
+    finish();
+    await start;
+    expect(await pending).toEqual({ success: true });
+    expect(runCompose).toHaveBeenCalledTimes(3);
   });
 });
 

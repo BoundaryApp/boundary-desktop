@@ -17,7 +17,11 @@ vi.mock('electron-store', () => ({
     return {
       get: (key: string) => data[key],
       has: (key: string) => data[key] !== undefined,
-      set:(key: string, value: unknown) => {
+      set: (key: string | Record<string, unknown>, value?: unknown) => {
+        if (typeof key === 'object') {
+          Object.assign(data, key);
+          return;
+        }
         if (value === undefined) {
           delete data[key];
         } else {

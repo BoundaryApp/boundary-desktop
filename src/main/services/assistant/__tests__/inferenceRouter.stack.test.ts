@@ -2,20 +2,18 @@
  * Stack contract: a request through llm-proxy's chat route to Boundary's inference router (ADR
  * 0033, circles plan phase 2). Runs only under `bun run test:stack`.
  *
- * The live llm-proxy is left alone: pushing the router into it would replace the key Boundary
- * pushed, which a test can't read back. Instead a throwaway container of the stack's own
- * llm-proxy image joins the stack's network with the same `host.docker.internal` mapping, and
- * Boundary's `pushLlmProxyUpstream` points its chat route at a router on this Mac, the URL
- * `inferenceRouterProxyUrl` gives. The router serves a two-entry chain of fake model servers on
- * this Mac: the first answers 503, the second streams a reply.
+ * A throwaway llm-proxy (`throwawayLlmProxy.ts`) has its chat route pointed at a router on this
+ * Mac, the URL `inferenceRouterProxyUrl` gives. The router serves a two-entry chain of fake model
+ * servers on this Mac: the first answers 503, the second streams a reply.
  *
  * A request then goes from the Hermes container to the throwaway proxy, the way Hermes sends it:
  * the placeholder key and the session header. It checks that the proxy replaces the key with the
  * pushed token (the router refuses anything else), forwards the session header, streams the
  * fallback's reply back with the router's served-entry header, and serves `/v1/models` with the
- * chain's context length. The container is removed afterwards.
+ * chain's context length. A chain of one cloud model passes the provider's 429 and Retry-After on,
+ * and a private chat's request to it, with that model cut, is refused without reaching the provider.
+ * The container is removed afterwards.
  */
-import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -32,12 +30,17 @@ import {
   type RouterChain,
   type RouterServed,
 } from '../../inference/router/chainRouter';
-import { LLM_PROXY_PLACEHOLDER_KEY, pushLlmProxyUpstream, readLlmProxyStatus } from '../llmProxyAdmin';
+import { LLM_PROXY_PLACEHOLDER_KEY } from '../llmProxyAdmin';
 import { probeStack, pythonJsonInHermes, skipNote, type StackTarget } from './stackHarness';
+import { startThrowawayLlmProxy, type ThrowawayLlmProxy } from './throwawayLlmProxy';
 
 const probe = await probeStack();
 
 const SESSION = `stack-router-${randomBytes(4).toString('hex')}`;
+/** Requests with this key get a chain of one cloud model. */
+const LONE_SESSION = `${SESSION}-lone`;
+/** Requests with this key get that chain as the privacy cut leaves it. */
+const PRIVATE_SESSION = `${SESSION}-private`;
 const CHAIN_MODEL = 'contract-chain-model';
 const SECOND_MODEL = 'contract-second-model';
 const SECOND_KEY = 'contract-second-key';
@@ -58,7 +61,7 @@ try:
     with urllib.request.urlopen(req, timeout=30) as res:
         print(json.dumps({"status": res.status, "headers": {k.lower(): v for k, v in res.headers.items()}, "body": res.read().decode()}))
 except urllib.error.HTTPError as error:
-    print(json.dumps({"status": error.code, "headers": {}, "body": error.read().decode()[:500]}))
+    print(json.dumps({"status": error.code, "headers": {k.lower(): v for k, v in error.headers.items()}, "body": error.read().decode()[:500]}))
 except (Exception, SystemExit) as error:
     print(json.dumps({"error": repr(error)}))
 `;
@@ -76,7 +79,7 @@ interface SeenRequest {
   body: Record<string, unknown>;
 }
 
-/** Fake model servers on this Mac: `/first/v1` answers 503, `/second/v1` streams a reply. */
+/** Fake model servers on this Mac: `/first/v1` answers 503, `/limited/v1` 429, `/second/v1` streams a reply. */
 async function startFakeModels(): Promise<{ port: number; seen: SeenRequest[]; close: () => Promise<void> }> {
   const seen: SeenRequest[] = [];
   const server = http.createServer((req, res) => {
@@ -91,6 +94,10 @@ async function startFakeModels(): Promise<{ port: number; seen: SeenRequest[]; c
       });
       if (req.url?.startsWith('/first/')) {
         res.writeHead(503, { 'Content-Type': 'application/json' }).end('{"error":{"message":"busy"}}');
+        return;
+      }
+      if (req.url?.startsWith('/limited/')) {
+        res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '17' }).end('{"error":{"message":"slow down"}}');
         return;
       }
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -115,35 +122,18 @@ function entry(key: string): InferenceChainEntryState {
   return { entry: { slot: 'local' }, key, stale: null, private: true };
 }
 
-function docker(target: StackTarget, args: string[]): string {
-  return execFileSync(target.docker, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 }).trim();
-}
-
-/** The running llm-proxy of the stack under test, found the way the harness finds Hermes. */
-function liveProxyContainer(target: StackTarget): string | null {
-  const names = docker(target, [
-    'ps',
-    '--filter', 'label=com.docker.compose.service=llm-proxy',
-    '--filter', `label=com.docker.compose.project.working_dir=${target.root}`,
-    '--format', '{{.Names}}',
-  ]);
-  return names.split('\n').map((name) => name.trim()).find(Boolean) ?? null;
-}
-
 describe.skipIf(!probe.ok)(`llm-proxy to the inference router${skipNote(probe)}`, () => {
   const target = probe.ok ? probe.target : (null as unknown as StackTarget);
-  const containerName = `boundary-stack-router-${randomBytes(4).toString('hex')}`;
-  const adminToken = randomBytes(24).toString('hex');
   const routerToken = randomBytes(24).toString('hex');
   const served: RouterServed[] = [];
   let models: Awaited<ReturnType<typeof startFakeModels>>;
   let router: ChainRouter;
-  let started = false;
+  let proxy: ThrowawayLlmProxy | undefined;
 
   const request = (path: string, body?: unknown, session?: string): Promise<RequestResult> =>
     pythonJsonInHermes<RequestResult>(target, REQUEST_PROGRAM, {
       env: {
-        URL: `http://${containerName}:4000${path}`,
+        URL: `http://${proxy?.name}:4000${path}`,
         PLACEHOLDER: LLM_PROXY_PLACEHOLDER_KEY,
         SESSION_HEADER: HERMES_ROUTER_SESSION_HEADER,
         SESSION: session ?? '',
@@ -163,58 +153,23 @@ describe.skipIf(!probe.ok)(`llm-proxy to the inference router${skipNote(probe)}`
       modelId: CHAIN_MODEL,
       contextLength: CONTEXT_LENGTH,
     };
+    const lone: RouterChain = {
+      entries: [{ entry: { slot: 'openrouter' }, key: 'limited', stale: null, private: false }],
+      upstreams: { limited: { baseUrl: `${base}/limited/v1`, apiKey: SECOND_KEY, modelId: CHAIN_MODEL } },
+      modelId: CHAIN_MODEL,
+    };
+    const cut: RouterChain = { ...lone, upstreams: {} };
     router = await startChainRouter({
       token: routerToken,
-      getChain: () => chain,
+      getChain: (session) => (session === LONE_SESSION ? lone : session === PRIVATE_SESSION ? cut : chain),
       onServed: (record) => served.push(record),
     });
 
-    const live = liveProxyContainer(target);
-    if (!live) throw new Error(`no running llm-proxy for ${target.root}`);
-    const image = docker(target, ['inspect', '-f', '{{.Config.Image}}', live]);
-    const network = docker(target, ['inspect', '-f', '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}', live])
-      .split(/\s+/)
-      .find(Boolean);
-    if (!network) throw new Error(`${live} is on no network`);
-    docker(target, [
-      'run', '-d', '--rm',
-      '--name', containerName,
-      '--network', network,
-      '--add-host', 'host.docker.internal:host-gateway',
-      '-e', `LLM_PROXY_ADMIN_TOKEN=${adminToken}`,
-      '-e', 'LLM_PROXY_AWAIT_PUSH=chat,lightrag',
-      '-e', 'LLM_PROXY_PORT=4000',
-      '-e', 'LLM_PROXY_ADMIN_PORT=4001',
-      '-e', 'LLM_PROXY_MODEL_DEFAULTS_FILE=',
-      '-p', '127.0.0.1::4001',
-      image,
-    ]);
-    started = true;
-    const published = docker(target, ['port', containerName, '4001/tcp']).split('\n')[0] ?? '';
-    const adminPort = Number(published.split(':').at(-1));
-    if (!Number.isInteger(adminPort) || adminPort <= 0) throw new Error(`no admin port published: ${published}`);
-    const admin = { baseUrl: `http://127.0.0.1:${adminPort}`, token: adminToken };
-
-    // The proxy takes a moment to listen; the admin status is the first thing Boundary reads.
-    const deadline = Date.now() + 30_000;
-    for (;;) {
-      const status = await readLlmProxyStatus(admin).catch((): null => null);
-      if (status?.ok) break;
-      if (Date.now() > deadline) throw new Error('the throwaway llm-proxy never answered its admin API');
-      await new Promise<void>((resolve) => setTimeout(resolve, 500));
-    }
-    const pushed = await pushLlmProxyUpstream(admin, { url: inferenceRouterProxyUrl(router.port), apiKey: routerToken });
-    expect(pushed).toMatchObject({ ok: true });
+    proxy = await startThrowawayLlmProxy(target, { port: router.port, token: routerToken });
   });
 
   afterAll(async () => {
-    if (started) {
-      try {
-        docker(target, ['rm', '-f', containerName]);
-      } catch {
-        // --rm may already have removed it.
-      }
-    }
+    proxy?.remove();
     await router?.close();
     await models?.close();
   });
@@ -239,6 +194,19 @@ describe.skipIf(!probe.ok)(`llm-proxy to the inference router${skipNote(probe)}`
     const second = models.seen[1];
     expect(second.authorization).toBe(`Bearer ${SECOND_KEY}`);
     expect(second.body.model).toBe(SECOND_MODEL);
+  });
+
+  it('passes a lone cloud model\'s 429 and Retry-After on, and refuses a private chat without calling it', async () => {
+    const before = models.seen.length;
+    const body = { model: CHAIN_MODEL, messages: [{ role: 'user', content: 'contract check' }] };
+    const limited = await request('/v1/chat/completions', body, LONE_SESSION);
+    expect(limited).toMatchObject({ status: 429, body: '{"error":{"message":"slow down"}}' });
+    expect(limited.headers?.['retry-after']).toBe('17');
+    expect(models.seen.length).toBe(before + 1);
+
+    const refused = await request('/v1/chat/completions', body, PRIVATE_SESSION);
+    expect(refused.status).toBe(503);
+    expect(models.seen.length).toBe(before + 1);
   });
 
   it('serves /v1/models from the router with the chain\'s context length', async () => {

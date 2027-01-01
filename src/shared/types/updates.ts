@@ -14,7 +14,8 @@ export type UpdateBlock = 'none' | 'no-feed' | 'not-in-applications' | 'no-key';
 
 export interface RunningWorkItem {
   id: string;
-  kind: 'chat' | 'task' | 'coding';
+  /** `call` is listed only for an app update: a call doesn't run in the assistant stack. */
+  kind: 'chat' | 'task' | 'coding' | 'call';
   title: string;
   detail: string;
 }

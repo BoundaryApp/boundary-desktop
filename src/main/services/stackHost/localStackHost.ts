@@ -33,6 +33,18 @@ async function writeAtomic(file: string, contents: string | Uint8Array, newMode?
   await writeFileAtomic(file, contents, { mode: newMode, keepMode: true });
 }
 
+/** Overwrites an existing `file`, so mounts of it stay valid. False when it doesn't exist. */
+async function overwrite(file: string, contents: string): Promise<boolean> {
+  try {
+    await fs.writeFile(file, contents, { flag: 'r+' });
+    await fs.truncate(file, Buffer.byteLength(contents));
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}
+
 export interface LocalStackRoots {
   /** The stack's compose folder. */
   stackRoot: string;
@@ -71,8 +83,11 @@ export function localStackFiles(deps: LocalStackRoots): StackFiles {
         throw error;
       }
     },
-    writeText: async (location, relPath, contents, options = {}) =>
-      writeAtomic(resolve(location, relPath), contents, options.mode),
+    async writeText(location, relPath, contents, options = {}) {
+      const file = resolve(location, relPath);
+      if (options.inPlace && (await overwrite(file, contents))) return;
+      await writeAtomic(file, contents, options.mode);
+    },
     writeBytes: async (location, relPath, data, options = {}) =>
       writeAtomic(resolve(location, relPath), data, options.mode),
     async exists(location, relPath) {

@@ -897,23 +897,29 @@ describe('filed task cards from live tool results (new-C-1)', () => {
     toolCb!({ requestId: 'req-kanban', toolId: 't1', name: 'kanban_create', status: 'done', args: { title: 'T' }, ...event });
     endCb!({ requestId: 'req-kanban' });
     await consume;
-    return updates.at(-1)?.metadata?.custom?.tasksFiled;
+    return updates.at(-1)?.metadata?.custom;
   }
 
   it('does not file a refused kanban_create whose summary is prose', async () => {
-    const filed = await runWithTool({
+    const custom = await runWithTool({
       summary: 'Tried to file the task.',
       result: '{"ok": false, "error": "assignee unknown"}',
     });
-    expect(filed).toBeUndefined();
+    expect(custom?.tasksFiled).toBeUndefined();
   });
 
   it('files an accepted kanban_create with its task id', async () => {
-    const filed = await runWithTool({
+    const custom = await runWithTool({
       summary: 'Filed the task.',
       result: '{"ok": true, "task_id": "t_9"}',
     });
-    expect(filed).toEqual([{ title: 'T', assignee: null, taskId: 't_9' }]);
+    expect(custom?.tasksFiled).toEqual([{ title: 'T', assignee: null, taskId: 't_9' }]);
+  });
+
+  it('keeps a proposed plan with its call id, on a turn with no reply text', async () => {
+    const args = { title: 'Newsletter', steps: [{ title: 'Read notes', detail: 'Six files' }] };
+    const custom = await runWithTool({ toolId: 'call_0', name: 'mcp__boundary__propose_plan', args });
+    expect(custom?.plansProposed).toEqual([{ callId: 'call_0', proposal: args }]);
   });
 });
 
@@ -929,7 +935,7 @@ describe('createHermesChatModelAdapter start failures and stream ends', () => {
     const cbs: {
       chunk?: (e: { requestId: string; delta: string }) => void;
       end?: (e: { requestId: string; noReply?: unknown; endedAt?: number }) => void;
-      error?: (e: { requestId: string; error: string }) => void;
+      error?: (e: { requestId: string; error: string; errorCode?: string }) => void;
     } = {};
     const unsubs = { chunk: vi.fn(), end: vi.fn(), error: vi.fn() };
     onChatChunk.mockImplementation((cb) => {
@@ -1000,6 +1006,22 @@ describe('createHermesChatModelAdapter start failures and stream ends', () => {
     expect(onResolved).toHaveBeenCalledWith('kept', 'stored');
     expect(path.canRewind()).toBe(false);
     expect(isOwnedRunningTurn('req-generic')).toBe(false);
+  });
+
+  it('stops offering rewinds when one is refused after its send waited', async () => {
+    const { cbs } = listeners();
+    useRequestId('req-late');
+    startChat.mockImplementation(async () => {
+      cbs.error?.({ requestId: 'req-late', error: 'cannot rewind', errorCode: 'rewind-unsupported' });
+      return { success: true, requestId: 'req-late', sessionId: 's1' };
+    });
+    const path = new ServerPath();
+    const adapter = createHermesChatModelAdapter(() => 's1', { getServerPath: () => path });
+    const { thrown } = await collect(
+      runTurn(adapter, { messages: hi, abortSignal: new AbortController().signal })
+    );
+    expect((thrown as Error).message).toBe('cannot rewind');
+    expect(path.canRewind()).toBe(false);
   });
 
   it('throws a generic message when a failed start gives no error', async () => {

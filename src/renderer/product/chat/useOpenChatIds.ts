@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import type { SameChat } from './chatIdentity';
+import type { SentElsewhere } from './HermesChatRuntimeProvider';
 import type { HermesChatThreadSummary, HermesLastOpened } from '../../../shared/types/hermesChat';
 import type { ChannelRecord } from '../../../shared/types/hermesChannelTypes';
 import { newestFirst } from '../../../shared/utils/sort';
@@ -52,6 +53,10 @@ export function useOpenChatIds(source: OpenChatSource, initialAliases: Record<st
   const openId = running && running.listed === source.id ? running.id : source.id;
   // List refreshes are stable callbacks; they read the open id and aliases through refs.
   const openIdRef = useRef<string | null>(null);
+  // Goes up each time another chat is opened. An adopted id is in `openIdRef` before the render
+  // that shows it, so a different id there means a switch.
+  const openingRef = useRef(0);
+  if (openIdRef.current !== openId) openingRef.current += 1;
   openIdRef.current = openId;
   const [idAliases, setIdAliases] = useState<Record<string, string>>(initialAliases);
   const sameChat = useCallback<SameChat>(
@@ -82,15 +87,23 @@ export function useOpenChatIds(source: OpenChatSource, initialAliases: Record<st
    * The open chat now runs under `resolvedId`. Records the alias and calls `rename` with the
    * id it was open under, so the caller can rename that list row. `storedId` is the id lists
    * will bring back for it, which is new when a send had to start another session.
+   * With `elsewhere`, the ids belong to that chat instead and the open one stays as it is.
    */
   const adoptResolvedId = useCallback(
-    (resolvedId: string, rename: (from: string, to: string) => void, storedId?: string) => {
+    (
+      resolvedId: string,
+      rename: (from: string, to: string) => void,
+      storedId?: string,
+      elsewhere?: SentElsewhere
+    ) => {
       // Read once and set outside an updater: React may run an updater twice.
-      const current = openIdRef.current;
+      const current = elsewhere ? elsewhere.from : openIdRef.current;
       const { id: held, set, keeps } = sourceRef.current;
       if (!current) {
         setToolsOff((prev) => {
           if (!prev['']) return prev;
+          // Another empty composer may be open and showing its own.
+          if (elsewhere) return { ...prev, [resolvedId]: true };
           const { ['']: _empty, ...rest } = prev;
           return { ...rest, [resolvedId]: true };
         });
@@ -105,6 +118,7 @@ export function useOpenChatIds(source: OpenChatSource, initialAliases: Record<st
         if (added.length === 0) return prev;
         return { ...prev, ...Object.fromEntries(added.map((id) => [id, root])) };
       });
+      if (elsewhere) return;
       openIdRef.current = resolvedId;
       if (keeps === 'listed') {
         const listed = storedId ?? held ?? resolvedId;
@@ -120,6 +134,7 @@ export function useOpenChatIds(source: OpenChatSource, initialAliases: Record<st
   return {
     openId,
     openIdRef,
+    openingRef,
     idAliases,
     sameChat,
     sameChatRef,

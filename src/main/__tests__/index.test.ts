@@ -25,6 +25,8 @@ const h = vi.hoisted(() => {
     retryRun: vi.fn(),
     giveUpRun: vi.fn(),
   };
+  const planRuns = { open: vi.fn(), suspendForQuit: vi.fn(), progress: (): null => null, report: vi.fn(() => ({ ok: true })) };
+  const setStepReporter = vi.fn();
   const state = {
     appHandlers: {} as Record<string, Handler>,
     processHandlers: {} as Record<string, Handler>,
@@ -98,7 +100,7 @@ const h = vi.hoisted(() => {
   const bootSteps: Record<string, Mock> = {};
   const bootStep = (name: string, run: Handler = () => undefined) => (bootSteps[name] = vi.fn(run));
 
-  return { state, electron, services, bootSteps, bootStep, projectCreateRuns, addonSuspend: vi.fn(), onStackLifecycle: vi.fn() };
+  return { state, electron, services, bootSteps, bootStep, projectCreateRuns, planRuns, setStepReporter, addonSuspend: vi.fn(), onStackLifecycle: vi.fn() };
 });
 
 vi.mock('electron', () => ({
@@ -147,6 +149,7 @@ vi.mock('../services/assistant/stackLifecycle', async (importOriginal) => {
 vi.mock('../services/resources/ipcHandlers', () => ({ registerResourceHandlers: h.bootStep('registerResourceHandlers') }));
 // Mock factories outlive vi.resetModules, so every fresh copy of main shares this one registry; loadMain empties it.
 vi.mock('../services/runs/runHosts', (importOriginal) => importOriginal());
+vi.mock('../services/addons/engineGiveBackRuntime', () => ({ registerGiveBackHandlers: h.bootStep('registerGiveBackHandlers') }));
 // Registers a stand-in add-on host, as the real one does.
 vi.mock('../services/addons/ipcHandlers', async () => {
   const { registerRunHost } = await import('../services/runs/runHosts');
@@ -159,6 +162,11 @@ vi.mock('../services/assistant/hermes/hermesChannelsIpc', () => ({ registerChann
 vi.mock('../services/assistant/hermes/hermesProjects', () => ({
   getProjectCreateRuns: () => h.projectCreateRuns,
 }));
+vi.mock('../services/assistant/hermes/planRunsApp', () => ({
+  STEP_PLANS_FLAG: 'BOUNDARY_STEP_PLANS',
+  getPlanRuns: () => h.planRuns,
+}));
+vi.mock('../services/hostBridge/hostToolDeps', () => ({ setStepReporter: h.setStepReporter }));
 vi.mock('../services/assistant/hermes/hermesProjectsIpc', () => ({ registerProjectHandlers: h.bootStep('registerProjectHandlers') }));
 vi.mock('../services/assistant/coding/codingIpc', () => ({ registerCodingFolderHandlers: h.bootStep('registerCodingFolderHandlers') }));
 vi.mock('../services/providerSignup/signupIpc', () => ({ registerSignupHandlers: h.bootStep('registerSignupHandlers') }));
@@ -345,6 +353,15 @@ describe('boot', () => {
     expect(global.mainWindow).toBeUndefined();
   });
 
+  it('opens the plan run host and gives it finish_step’s reports, before the window', async () => {
+    await loadMain();
+    expect(h.planRuns.open).toHaveBeenCalledOnce();
+    expect(global.mainWindow).toBeUndefined();
+    const report = { runId: 'k3j9x2ab', stepId: 's1', summary: '', outcome: 'done' };
+    expect(h.setStepReporter.mock.lastCall![0](report)).toEqual({ ok: true });
+    expect(h.planRuns.report).toHaveBeenCalledWith(report);
+  });
+
   it('registers the run hosts in the order quit suspends them, the add-on host first', async () => {
     await loadMain();
     const { suspendRunHosts } = await import('../services/runs/runHosts');
@@ -354,11 +371,21 @@ describe('boot', () => {
     });
     h.addonSuspend.mockImplementationOnce(() => suspended.push('addons'));
     h.projectCreateRuns.suspendForQuit.mockImplementationOnce(() => suspended.push('projects'));
+    h.planRuns.suspendForQuit.mockImplementationOnce(() => suspended.push('step-plans'));
     suspendRunHosts((error) => {
       throw error;
     });
     h.services.persistDebugLog.mockImplementation(() => undefined);
-    expect(suspended).toEqual(['addons', 'stack-location', 'runtime', 'provider-signup', 'projects']);
+    // 'runtime' is both the engine's creation and its update.
+    expect(suspended).toEqual(['addons', 'stack-location', 'runtime', 'runtime', 'provider-signup', 'projects', 'step-plans']);
+  });
+
+  it('listens for add-on work to end before the add-on runs open', async () => {
+    await loadMain();
+    const { registerGiveBackHandlers } = await import('../services/addons/engineGiveBackRuntime');
+    const { registerAddonHandlers } = await import('../services/addons/ipcHandlers');
+    const [listening] = vi.mocked(registerGiveBackHandlers).mock.invocationCallOrder;
+    expect(listening).toBeLessThan(vi.mocked(registerAddonHandlers).mock.invocationCallOrder[0]!);
   });
 
   // Lifecycle listeners are called in the order they subscribe, and each run host subscribes as it opens.

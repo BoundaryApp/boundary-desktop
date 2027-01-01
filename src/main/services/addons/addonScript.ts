@@ -54,7 +54,28 @@ export interface AddonScriptRun {
   onLine?: (line: AddonScriptLine) => void;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /**
+   * How long `addon.sh` waits for the stack's config lock before it answers `busy`; without it, it
+   * answers at once. Added to the time limit.
+   */
+  lockWaitMs?: number;
 }
+
+/** What the runners over the live stack (stackScripts.ts) take besides the script and its arguments. */
+export type AddonRunOptions = Pick<AddonScriptRun, 'input' | 'secretKeys' | 'timeoutMs' | 'onLine' | 'signal' | 'lockWaitMs'>;
+
+/**
+ * How long an add-on's Get, Undo, Turn on, Turn off and Remove wait for the config lock. A quit or
+ * crash leaves the `addon.sh` it started running, and that script holds the lock until it ends:
+ * an `enable` with nothing to download has taken 2 min 23 s.
+ */
+export const ADDON_LOCK_WAIT_MS = 180_000;
+
+/** scripts/lib/stack-lock.sh (v0.3.25) reads both: who holds the lock, and seconds to keep trying a held one. */
+const lockEnv = (waitMs: number): NodeJS.ProcessEnv => ({
+  STACK_CLIENT: 'boundary',
+  STACK_LOCK_TIMEOUT: String(Math.ceil(waitMs / 1000)),
+});
 
 const DEFAULT_TIMEOUT_MS = 600_000;
 const LOG_TAIL_LINES = 20;
@@ -88,10 +109,11 @@ function startScript(
   secrets: string[],
   onStdout: (line: string) => void
 ): { exit: Promise<number>; stderrTail: () => string[] } {
-  const timeoutMs = run.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const lockWaitMs = run.lockWaitMs ?? 0;
+  const timeoutMs = (run.timeoutMs ?? DEFAULT_TIMEOUT_MS) + lockWaitMs;
   let stderr: string[] = [];
   const exit = run.runScript(`scripts/${run.script}`, run.args, {
-    env: run.env,
+    env: lockWaitMs ? { ...run.env, ...lockEnv(lockWaitMs) } : run.env,
     input: run.input ? JSON.stringify(run.input) : '',
     timeoutMs,
     timeoutLine: `${run.script} ${run.args[0] ?? ''} ran for more than ${Math.round(timeoutMs / 1000)} s and was stopped.`,
@@ -291,14 +313,17 @@ export const ADDON_SCRIPT_TIMEOUT_MS = {
   list: 60_000,
 } as const;
 
+/** What a service's `enable` takes. `signal` stops the script, which then puts the flags back itself. */
+export type EnableOptions = Pick<AddonRunOptions, 'onLine' | 'signal' | 'lockWaitMs'>;
+
 /** `addon.sh enable <id> --json`, logging its outcome (the error's name only). */
 export async function enableAddon(
   deps: {
-    run(script: 'addon.sh', args: string[], options?: { onLine?: (l: AddonScriptLine) => void; timeoutMs?: number }): Promise<AddonScriptOutcome>;
+    run(script: 'addon.sh', args: string[], options?: AddonRunOptions): Promise<AddonScriptOutcome>;
     log(message: string, data: Record<string, unknown>): void;
   },
   id: string,
-  options: { onLine?: (l: AddonScriptLine) => void; timeoutMs?: number } = {}
+  options: EnableOptions = {}
 ): Promise<AddonScriptOutcome> {
   const outcome = await deps.run('addon.sh', ['enable', id, '--json'], { timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.enable, ...options });
   deps.log('enable', { outcome: outcome.kind, error: outcome.kind === 'error' ? outcome.error : null });

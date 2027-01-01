@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AddonInstallProgress } from '../AddonInstallProgress';
 import type { AddonInstallSnapshot, AddonStep, AddonStepId } from '../../../../shared/types/addons';
 import { addonPill } from '../addonCopy';
-import { codingTask, hostedWorkspace, listing, snapshot, stubAddons, vikunjaListing } from './addonFixtures';
+import { startEmailInstall } from '../useAddons';
+import { codingTask, emailListing, hostedWorkspace, listing, n8nListing, n8nOffer, snapshot, stubAddons, undoneSnapshot, updateSnapshot, vikunjaListing } from './addonFixtures';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -79,6 +80,18 @@ describe('AddonInstallProgress', () => {
     render(<AddonInstallProgress id="twenty" onDone={() => undefined} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     expect(addons.install).toHaveBeenCalledWith('twenty');
+  });
+
+  it('Try again after a failed email install sends the same account', async () => {
+    const addons = stubAddons([emailListing()]);
+    addons.install.mockResolvedValue({ success: false, error: 'Another add-on is installing.' });
+    render(<AddonInstallProgress id="email" onDone={() => undefined} />);
+    await act(async () => startEmailInstall('personal'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(addons.install.mock.calls).toEqual([
+      ['email', { email: { account: 'personal' } }],
+      ['email', { email: { account: 'personal' } }],
+    ]);
   });
 
   it('a failure Try again can’t redo offers no Try again', async () => {
@@ -217,6 +230,34 @@ describe('AddonInstallProgress', () => {
           'Twenty CRM’s containers are removed. Its data folder and the images it downloaded stay on this Mac.'
         )
       ).toBeTruthy();
+    });
+
+    it('says what a cancelled script add-on left: its containers are stopped, not removed', async () => {
+      const current: AddonInstallSnapshot = {
+        id: 'vikunja',
+        kind: 'install',
+        steps: [
+          { id: 'check', status: 'done' },
+          { id: 'start', status: 'cancelled' },
+          { id: 'setup', status: 'pending' },
+        ],
+        cancelled: true,
+        done: true,
+      };
+      stubAddons([vikunjaListing()], { current });
+      render(<AddonInstallProgress id="vikunja" onDone={() => undefined} />);
+      expect(
+        await screen.findByText('What the install started on this Mac is stopped. Its data and the images it downloaded stay.')
+      ).toBeTruthy();
+      expect(screen.queryByText(/containers are removed/)).toBeNull();
+    });
+
+    it('after a cancel that couldn’t undo a cut-off install, offers Undo and doesn’t say nothing changed', async () => {
+      const error = { step: 'download' as const, message: 'It may be partly set up.', logTail: [] as string[], retry: false as const };
+      stubAddons([listing()], { current: snapshot('download', 'error', { error }) });
+      render(<AddonInstallProgress id="twenty" onDone={() => undefined} />);
+      expect(await screen.findByRole('button', { name: 'Undo install' })).toBeTruthy();
+      expect(screen.queryByText(/Nothing else on this Mac changed/)).toBeNull();
     });
 
     it('offers no cancel once the install waits for its restart', async () => {
@@ -487,5 +528,112 @@ describe('AddonInstallProgress', () => {
       ).toBe('Removal failed');
       expect(addonPill(base, run('restart', 'waiting')).label).toBe('Restart to finish');
     });
+  });
+});
+
+describe('an update’s progress', () => {
+  const on = { ...n8nListing(true), offer: n8nOffer };
+  async function show(current: AddonInstallSnapshot, shown = on) {
+    const addons = stubAddons([shown], { current });
+    const onDone = vi.fn();
+    render(<AddonInstallProgress id="n8n" onDone={onDone} />);
+    await screen.findByRole('progressbar', { name: 'n8n update' });
+    return { addons, onDone };
+  }
+  const steps = () => within(screen.getByRole('list', { name: 'Update steps' })).getAllByRole('listitem').map((li) => li.textContent);
+
+  it('shows its steps with the download’s bytes, and can be cancelled until it changes the add-on', async () => {
+    const s = updateSnapshot('download', 'running');
+    const { addons } = await show({
+      ...s,
+      steps: s.steps.map((step) => (step.id === 'download' ? { ...step, bytes: { done: 200_000_000, total: 800_000_000 } } : step)),
+    });
+    expect(screen.getByRole('heading', { name: 'Updating n8n' })).toBeTruthy();
+    expect(steps()).toEqual([
+      '✓Checking this MacThe version, and room to download itDone',
+      'Downloadingn8n 2.50.160.2 of 0.8 GB',
+      'Updating n8nn8n stops, then starts as 2.50.16',
+    ]);
+    expect(screen.getByRole('progressbar', { name: 'Download' }).innerHTML).toContain('translateX(-75%)');
+    expect(screen.getByText('Cancelling changes nothing. n8n keeps running.')).toBeTruthy();
+    expect(screen.getByText('You can leave this screen. The update keeps going.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel update' }));
+    await vi.waitFor(() => expect(addons.cancel).toHaveBeenCalledWith('n8n'));
+
+    act(() => addons.emit(updateSnapshot('update', 'running')));
+    expect(screen.queryByRole('button', { name: 'Cancel update' })).toBeNull();
+  });
+
+  it('lists putting the earlier version back only when it happens', async () => {
+    const { addons } = await show(updateSnapshot('update', 'running'));
+    expect(steps()).toHaveLength(3);
+    act(() => addons.emit(updateSnapshot('restore', 'running')));
+    expect(steps().at(-1)).toBe('Putting the earlier version backn8n 2.50.8');
+    expect(screen.getByRole('heading', { name: 'Updating n8n' })).toBeTruthy();
+  });
+
+  it('ends with the version that runs now', async () => {
+    const { onDone } = await show(updateSnapshot('update', 'done', { done: true }));
+    expect(screen.getByRole('heading', { name: 'Updated n8n' })).toBeTruthy();
+    expect(screen.getByText('100%')).toBeTruthy();
+    expect(screen.getByText('n8n 2.50.16 is running.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to n8n' }));
+    expect(onDone).toHaveBeenCalled();
+  });
+
+  it('after an undone update, says the earlier version runs, with the log and Try again', async () => {
+    const { addons } = await show(undoneSnapshot());
+    expect(screen.getByRole('heading', { name: 'Couldn’t update n8n' })).toBeTruthy();
+    expect(screen.getByText('The update was undone')).toBeTruthy();
+    expect(
+      screen.getByText('The update to 2.50.16 was undone. n8n didn’t start with it, so version 2.50.8 is running again with your data.')
+    ).toBeTruthy();
+    expect(screen.getByText('n8n 2.50.16 started but wasn’t healthy.')).toBeTruthy();
+    expect(screen.getByText('Error: no such column')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Undo install' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(addons.update).toHaveBeenCalledWith('n8n', { retry: '2.50.16' }));
+    expect(addons.install).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: 'Updating n8n' })).toBeTruthy();
+  });
+
+  it('has no Try again once main can’t start that version', async () => {
+    await show(undoneSnapshot(), { ...on, offer: null });
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Copy details' })).toBeTruthy();
+  });
+
+  it('when the earlier version didn’t start again, says to quit and reopen Boundary and offers no retry', async () => {
+    await show(
+      updateSnapshot('restore', 'error', { error: { step: 'restore', message: 'The earlier version of n8n didn’t start again.', logTail: [] } })
+    );
+    expect(
+      screen.getByText('n8n couldn’t start again after the update to 2.50.16 failed. Quit and reopen Boundary to start version 2.50.8.')
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Copy details' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Back to n8n' })).toBeTruthy();
+  });
+
+  it.each(['check', 'download'] as const)('after a failed %s step, says n8n wasn’t changed', async (step) => {
+    const { addons } = await show(updateSnapshot(step, 'error', { error: { step, message: 'It stopped.', logTail: [] } }));
+    expect(screen.getByText('It stopped.')).toBeTruthy();
+    expect(screen.getByText('n8n wasn’t changed.')).toBeTruthy();
+    expect(screen.queryByText(/undone/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(addons.update).toHaveBeenCalledWith('n8n', { retry: '2.50.16' }));
+  });
+
+  it('doesn’t say n8n is unchanged when the update step itself was cut off', async () => {
+    await show(updateSnapshot('update', 'error', { error: { step: 'update', message: 'It stopped.', logTail: [] } }));
+    expect(screen.getByText('It stopped.')).toBeTruthy();
+    expect(screen.queryByText('n8n wasn’t changed.')).toBeNull();
+  });
+
+  it('after a cancel, says nothing changed', async () => {
+    await show(updateSnapshot('download', 'cancelled', { cancelled: true, done: true }));
+    expect(screen.getByRole('heading', { name: 'Cancelled updating n8n' })).toBeTruthy();
+    expect(screen.getByText('Update cancelled')).toBeTruthy();
+    expect(screen.getByText('n8n wasn’t changed.')).toBeTruthy();
   });
 });

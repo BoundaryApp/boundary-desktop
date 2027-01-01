@@ -1,7 +1,7 @@
 # 0066 · `web-browser` gateway: the agent client doesn't choose where downloads go
 
 **Serves:** the agent's browser ([ADR 0027](../adr/0027-host-bridge.md) §5, [stack contract](../stack-contract.md)) and the stack's browser contract (`docs/contracts/browser.md`), which Boundary's relay also meets.
-**Status:** Open
+**Status:** R1 and R2 released in v0.3.26 ([#77](https://github.com/kaxline/sovereign-agent-stack/issues/77))
 
 ## Background
 
@@ -34,6 +34,8 @@ What it costs a client:
 - With a file already in a folder such as `/profile/x`, a download after either call naming that folder leaves the file unchanged and adds nothing beside it.
 - `connectOverCDP` through the gateway still connects.
 
+> **Stack reply (accepted and built at `3ddbb54b`, released in v0.3.26):** for the agent client the gateway forwards both methods without `downloadPath`, with `behavior` set to `default` unless it is `deny`; the other parameters stay. Run against a real `web-browser` container: the old gateway let `allow` replace a file in the named folder, and the new one left it unchanged. Playwright's `connectOverCDP` connects and its download event arrives. `download.saveAs` fails from outside the container, before and after, because it looks on its own disk. `video_render.py` wasn't tried.
+
 **Boundary fallback:** none needed. Boundary's relay does this itself. Boundary creates the `web-browser` service's token files but doesn't turn the service on.
 
 **Priority:** Wanted.
@@ -45,6 +47,8 @@ What it costs a client:
 **Ask:** in `docs/contracts/browser.md`, add that the agent client can't choose the download folder: a provider drops the path from both methods and doesn't fail the call. Also say where the `web-browser` service's downloads land. `HOME` is `/tmp` there, so the default may be on the tmpfs and lost on a restart; Boundary hasn't checked.
 
 **Acceptance:** the contract names both methods and the `web-browser` service's download folder.
+
+> **Stack reply (released in v0.3.26):** `docs/contracts/browser.md` names both methods and says the call must not fail. The `web-browser` service's downloads land in `/tmp/Downloads`, which a restart clears.
 
 **Boundary fallback:** none needed. Boundary's relay follows this rule, and its [stack contract](../stack-contract.md) row changes to cite the stack's text once it is there.
 

@@ -3,8 +3,8 @@ import { ActionBarPrimitive, ErrorPrimitive, MessagePrimitive } from '@assistant
 import { useAuiState } from '@assistant-ui/store';
 import { useOwnerDocument } from '@boundaryapp/ui/ownerDocument';
 import { Streamdown } from 'streamdown';
-import type { AgentDraftProposal, AgentProfile } from '../../../shared/types/hermesAgentTypes';
-import { BUILTIN_AGENT_FALLBACK } from '../../../shared/hermesAgentIdentity';
+import type { AgentDraftProposal, AgentProfile, DeletedAgent } from '../../../shared/types/hermesAgentTypes';
+import { BUILTIN_AGENT_FALLBACK, nameOfAgent } from '../../../shared/hermesAgentIdentity';
 import { escapeUnknownTags, splitLeadingQuote } from '../../../shared/markdownText';
 import {
   AssistantMessageActions,
@@ -15,6 +15,7 @@ import {
   UserMessageActions,
 } from './MessageActions';
 import { FiledTaskCards } from './TaskCards';
+import { PlanCards } from './PlanCard';
 import { LiveNoReplyNote, UnansweredNote } from './TurnNotes';
 import { DayDividerWithMarks } from './TranscriptMarks';
 import { PoolReplyLine } from './PoolReplyLine';
@@ -35,6 +36,8 @@ export interface AssistantMessageContextValue {
   speakerName: string;
   /** For naming a reply's own speaker (rooms record one per turn). */
   agents: AgentProfile[];
+  /** For naming the replies of agents since deleted. */
+  deletedAgents?: DeletedAgent[];
   /** In a room every speaker line carries its mark, since several agents speak. */
   inRoom: boolean;
   /** The agent of a DM or Hermes chat; null in a room. */
@@ -277,6 +280,8 @@ const UserMessage: React.FC = () => {
       <UserBubble />
       <UserMessageActions />
       <UnansweredNote speakerName={speakerName} inRoom={inRoom} />
+      {/* A turn that ended on the plan with no reply text: see `plansProposed`. */}
+      <PlanCards />
     </MessagePrimitive.Root>
   );
 };
@@ -417,10 +422,10 @@ function useSoulDraftSpeaker(sectionAgent: AgentProfile | null | undefined): Age
 
 /** The reply's own speaker when history recorded one, else the conversation's. */
 function useReplySpeaker(): { name: string; agent: AgentProfile | null } {
-  const { speakerName, agents } = useContext(AssistantMessageContext);
+  const { speakerName, agents, deletedAgents } = useContext(AssistantMessageContext);
   const slug = useAuiState((s) => messageCustom(s.message).agentSlug);
-  const agent = slug ? agents.find((a) => a.slug === slug) ?? null : null;
-  if (agent) return { name: agent.displayName, agent };
+  const recorded = slug ? nameOfAgent(slug, agents, deletedAgents) : null;
+  if (recorded) return { name: recorded, agent: agents.find((a) => a.slug === slug) ?? null };
   return { name: speakerName, agent: agents.find((a) => a.displayName === speakerName) ?? null };
 }
 
@@ -446,13 +451,14 @@ type SpeakerSection = SpeakerSegment & { name: string; agent: AgentProfile | nul
 
 /** Each agent's part of a live room wake, named like a reply of its own (ADR 0010 §1). */
 function useSpeakerSections(): SpeakerSection[] | null {
-  const { speakerName, agents } = useContext(AssistantMessageContext);
+  const { speakerName, agents, deletedAgents } = useContext(AssistantMessageContext);
   const { segments } = useMessageCustom();
   // A wake one agent answered alone reads as a plain reply.
   if (!segments || segments.length < 2) return null;
   return segments.map((segment) => {
     const agent = agents.find((a) => a.slug === segment.agentSlug) ?? null;
-    return { ...segment, agent, name: agent?.displayName ?? speakerName };
+    const name = segment.agentSlug ? nameOfAgent(segment.agentSlug, agents, deletedAgents) : null;
+    return { ...segment, agent, name: name ?? speakerName };
   });
 }
 
@@ -497,6 +503,7 @@ const AssistantMessage: React.FC = () => {
       <PoolReplyLine />
       <ReplyFiles />
       <FiledTaskCards />
+      <PlanCards />
       <ReplyEnding />
       <LiveNoReplyNote speakerName={speakerName} />
       <TurnCrossingLine />

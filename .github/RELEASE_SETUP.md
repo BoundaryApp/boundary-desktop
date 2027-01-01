@@ -37,6 +37,28 @@ BOUNDARY_UPDATE_FEED_URL=https://github.com/BoundaryApp/boundary-desktop/release
 
 Each channel has two files there: `<channel>-darwin-arm64-mac.yml` for electron-updater, and `<channel>-darwin-arm64.json` for 0.0.1-rc.13 and earlier. Builds without the setting have updates off, and the release skips the feed step. Every release is published as a prerelease on the beta feed. **Promote to Stable** (Actions → **Run workflow**, with a tag such as `v0.0.1`) writes the stable feed from that release's assets and marks it Latest. `.github/update-summary.txt` holds the line shown in the update notice; change it with each release.
 
+### Signed channel files
+
+Apps read add-on versions from `stable-channel.json` and `beta-channel.json` on the same release (docs/updates-plan.md decisions 1 and 12). Set a second Actions variable to where they are:
+
+```
+BOUNDARY_CHANNEL_BASE_URL=https://github.com/BoundaryApp/boundary-desktop/releases/download/update-feed
+```
+
+A build fetches them only with this setting and with public keys in `src/main/services/channel/channelKeys.ts`, which is empty until a maintainer makes the keys. An unpackaged run ignores both and reads test files when `BOUNDARY_CHANNEL_BASE_URL` and `BOUNDARY_CHANNEL_PUBLIC_KEY` (SPKI PEM) are both set in its environment.
+
+A maintainer signs each file on their own Mac. The key is never a GitHub secret, and never the catalog's.
+
+- `bun run channel:keys`, once, makes two key pairs. The active private key goes to the login keychain as `boundary-update-channel`. The spare is printed once: save it in a password manager. Commit the public keys it writes to `channelKeys.ts`.
+- `bun run addon:certify <add-on> <version> --stack <stack release>` resolves the image's digest, checks whether the version changes stored data, and prints a draft entry. For n8n it starts containers in a Compose project of its own. Other add-ons have no data check yet and get `migrates: true`, which can't be published.
+- `bun run channel:publish <stable|beta> --drafts <folder>` publishes the entries in the folder's `stable.json` or `beta.json`, `{ "channel": "beta", "addons": [] }`. The draft has to be committed. The first publish on a channel needs `--first`. A stable entry has to be on beta first, exactly as written. At the keychain prompt choose **Allow**, never **Always Allow**.
+- `bun run channel:check` prints what is published and the days left. It fails under 21 days.
+- `bun run channel:publish <stable|beta> --renew` signs the published entries again for another 90 days.
+
+To withdraw a version, publish the draft without it. That stops new installs and moves nobody back. If the active key is lost or stolen, publish with `--spare`, then ship a build that pins the spare and a new key.
+
+If an upload fails or is cut short, the command keeps the signed file and has printed the command to upload it again. Run that before publishing anything else, and don't use `--first`, because a file with a lower serial than the last one is ignored by every app that has seen it.
+
 ## Confidential provider catalog
 
 Apps read the confidential provider list from one signed file, `confidential-catalog.json`, on the same `update-feed` release (docs/adr/0047-confidential-provider-pools.md decision 4). Its source is `resources/confidential/dev-catalog.json`. A maintainer reviews and signs each version on their own Mac; the key is never a GitHub secret.

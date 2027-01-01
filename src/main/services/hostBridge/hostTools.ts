@@ -40,6 +40,7 @@ import {
 } from './toolCatalog';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { hostRunKeptLine } from '../../../shared/hostRunLabel';
+import { readProposal, readStepReport, type StepReport } from '../../../shared/stepPlans';
 import { errorText } from '../../../shared/utils/errorText';
 import { isOneOf } from '../../../shared/utils/isOneOf';
 
@@ -99,10 +100,14 @@ export interface HostToolDeps {
   readFile(filePath: string): Promise<Buffer>;
   writeFile(filePath: string, content: string): Promise<void>;
   now(): number;
-  /** Whether any calendar is connected in Settings → Calendars. */
+  /** Whether any calendar is connected in Services → Calendar. */
   calendarConnected(): boolean;
   /** Stores a sign-up step report on the run `runId` names. */
   recordSignupReport(runId: string, report: SignupReport): 'recorded' | 'unknown' | 'connected';
+  /** Whether step plans are switched on. */
+  stepPlansOn(): boolean;
+  /** Records a report for the step in flight, or says which ids are. */
+  reportStep(report: StepReport): { ok: true } | { ok: false; message: string };
   agentApp: AgentAppSource;
   /** `host_run` (ADR 0077 phase 1). */
   hostRun: {
@@ -599,7 +604,7 @@ async function offerSetup(args: Record<string, unknown>, deps: HostToolDeps): Pr
     return text(
       `A calendar is already connected in ${APP_NAME}, so no card was shown. If you have no calendar ` +
         'tools, the user has not given you access to it: tell them they can change that in ' +
-        'Settings → Calendars.',
+        'Services → Calendar.',
       true
     );
   }
@@ -663,6 +668,59 @@ async function reportSignupStep(args: Record<string, unknown>, deps: HostToolDep
   }
   deps.audit({ tool, decision: 'allowed', args: read, outcome: 'recorded' });
   return text(`Recorded. ${APP_NAME} shows this step on the provider's card.`);
+}
+
+// ---------------------------------------------------------------------------- propose_plan
+
+/**
+ * Nothing happens on the Mac: the chat draws the plan card from the call itself (ADR 0086 §2), so
+ * this only checks the call. The plan's text stays out of the audit log.
+ */
+async function proposePlan(args: Record<string, unknown>, deps: HostToolDeps): Promise<ToolCallResult> {
+  const tool = 'propose_plan';
+  // A Hermes that hasn't listed the tools again since the switch went off may still call it.
+  if (!deps.stepPlansOn()) {
+    deps.audit({ tool, decision: 'denied', args: {}, outcome: 'switched off' });
+    return text(`Step plans are switched off in ${APP_NAME}, so no plan was shown. Write the plan in your reply instead.`, true);
+  }
+  const read = readProposal(args);
+  if ('error' in read) {
+    // The error can quote a key the model made up, which may hold the plan's text.
+    deps.audit({ tool, decision: 'invalid', args: {}, outcome: 'unreadable plan' });
+    return text(`Invalid arguments: ${read.error}`, true);
+  }
+  deps.audit({ tool, decision: 'allowed', args: { steps: read.value.steps.length }, outcome: 'shown' });
+  return text(
+    `${APP_NAME} is showing the user this plan as a card. They can set rules on each step. Say in one sentence ` +
+      "that the plan is ready, then stop and wait for them. Don't start the work."
+  );
+}
+
+// ---------------------------------------------------------------------------- finish_step
+
+/** Returns at once: any hold is the runner's to make, after the turn ends. */
+async function finishStep(args: Record<string, unknown>, deps: HostToolDeps): Promise<ToolCallResult> {
+  const tool = 'finish_step';
+  const on = deps.stepPlansOn();
+  const read = readStepReport(args);
+  if ('error' in read) {
+    deps.audit({ tool, decision: 'invalid', args: {}, outcome: 'unreadable report' });
+    return text(`Invalid arguments: ${read.error}`, true);
+  }
+  // The outcome only: the summary and question are the user's work, and the ids are the model's text.
+  const logged = { outcome: read.value.outcome };
+  const recorded = deps.reportStep(read.value);
+  if ('message' in recorded) {
+    // Switching off lets the step that is running finish, so only its report is still taken.
+    if (!on) {
+      deps.audit({ tool, decision: 'denied', args: {}, outcome: 'switched off' });
+      return text(`Step plans are switched off in ${APP_NAME}, so the step wasn't recorded. Say what you did in your reply instead.`, true);
+    }
+    deps.audit({ tool, decision: 'invalid', args: logged, outcome: 'refused' });
+    return text(recorded.message, true);
+  }
+  deps.audit({ tool, decision: 'allowed', args: logged, outcome: 'recorded' });
+  return text(`Recorded. ${APP_NAME} carries the plan on from here, so end your turn now and don't start another step.`);
 }
 
 // ---------------------------------------------------------------------------- app status
@@ -1102,6 +1160,8 @@ const HANDLERS: Record<HostToolName, (args: Record<string, unknown>, deps: HostT
   write_file: writeFile,
   offer_setup: offerSetup,
   report_signup_step: reportSignupStep,
+  propose_plan: proposePlan,
+  finish_step: finishStep,
   get_app_status: getAppStatus,
   get_recent_problems: getRecentProblems,
   host_run: hostRun,

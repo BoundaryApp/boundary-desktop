@@ -107,6 +107,8 @@ const PW = 'abcd-efgh-ijkl-mnop';
 const OK_PROBE =
   'CALDAV_PROBE {"status": "ok", "url": "https://caldav.icloud.com/", "calendars": [{"name": "Home", "url": "https://caldav.icloud.com/1/home/"}]}';
 
+const RECREATE = '--profile calendar up -d --no-deps --force-recreate --wait --wait-timeout 60 caldav-mcp';
+
 function envOf(profile: string): string {
   const file =
     profile === ''
@@ -374,6 +376,13 @@ describe('scheduled jobs (CR 0036 R3)', () => {
     expect((await listCalendars()).scheduledJobsAvailable).toBeUndefined();
     caldavManifest({ cron: false, cronClientAllow: true });
     expect((await listCalendars()).scheduledJobsAvailable).toBe(true);
+    // Stack v0.3.26 leaves a false `cron` out of its manifests.
+    caldavManifest({ cronClientAllow: true });
+    expect((await listCalendars()).scheduledJobsAvailable).toBe(true);
+    for (const cron of [true, 'ro', null]) {
+      caldavManifest({ cron, cronClientAllow: true });
+      expect((await listCalendars()).scheduledJobsAvailable).toBeUndefined();
+    }
   });
 
   it('tells the panel reads don\'t ask only on a stack with the read_tools overlay', async () => {
@@ -421,6 +430,57 @@ describe('removeCalendar', () => {
     });
     await removeCalendar({ slug: 'personal' });
     expect(h.fence).toEqual(['owed:', 'fence', 'reload']);
+  });
+
+  // caldav-mcp keeps a signed-in client for an hour, so a calendar connected again with a new
+  // password would go on using the old one.
+  describe('while another CalDAV calendar stays', () => {
+    /** Records each compose call in `h.events`, with how many profiles still hold the password. */
+    const recordCompose = () =>
+      h.compose.mockClear().mockImplementation(async (args: string[]) => {
+        const holding = ['', 'researcher'].filter((p) => envOf(p).includes('BOUNDARY_CALENDAR_PERSONAL_PASSWORD'));
+        h.events.push(`${args.join(' ')} (${holding.length} hold it)`);
+        return { stdout: '', stderr: '' };
+      });
+    const RECREATED = `${RECREATE} (0 hold it)`;
+
+    beforeEach(async () => {
+      await connect({ assistant: 'read', researcher: 'read' });
+      await connectCalendar({ name: 'Work', provider: 'icloud', url: '', username: 'work@example.com', password: PW, access: {} });
+      h.events = [];
+      recordCompose();
+    });
+
+    it('recreates only caldav-mcp, once no agent has the calendar and Hermes has let go of it', async () => {
+      expect(await removeCalendar({ slug: 'personal' })).toEqual({ success: true });
+      expect(h.events).toEqual(['listing:1', 'reload', RECREATED]);
+    });
+
+    it('is still a finished removal when the recreate fails, with a warning, and the next test starts the service', async () => {
+      h.compose.mockReset().mockResolvedValue({ stdout: '', stderr: '' }).mockRejectedValueOnce(new Error('unhealthy'));
+      const result = await removeCalendar({ slug: 'personal' });
+      expect(result.success).toBe(true);
+      expect(result.error).toMatch(/calendar service didn’t restart/);
+      expect((await listCalendars()).accounts.map((a) => a.slug)).toEqual(['work']);
+
+      h.compose.mockClear();
+      await recheckCalendar({ slug: 'work' });
+      expect(h.compose.mock.calls.map(([a]) => (a as string[]).join(' '))).toEqual(['--profile calendar up -d caldav-mcp']);
+    });
+
+    // Removing it again finds no account and does nothing, so this is the only chance.
+    it('recreates even when the reload fails', async () => {
+      h.reloadMcp.mockRejectedValueOnce(new Error('did not connect'));
+      expect((await removeCalendar({ slug: 'personal' })).success).toBe(false);
+      expect(h.events).toEqual(['listing:1', RECREATED]);
+    });
+
+    it('recreates nothing when an agent couldn’t be cleared, since the calendar is still connected', async () => {
+      h.requestMcp.mockRejectedValue(new Error('gateway down'));
+      expect((await removeCalendar({ slug: 'personal' })).success).toBe(false);
+      expect(h.events).toEqual([]);
+      expect((await listCalendars()).accounts).toHaveLength(2);
+    });
   });
 });
 
@@ -477,7 +537,7 @@ describe('replaceCalendarPassword', () => {
     expect(h.reloadMcp).not.toHaveBeenCalled();
   });
 
-  it('re-provisions every agent with access and reloads, without a restart', async () => {
+  it('re-provisions every agent with access and reloads, without restarting Hermes', async () => {
     await connect({ assistant: 'read', researcher: 'read' });
     h.composeWithInput.mockResolvedValue(REJECTED);
     await recheckCalendar({ slug: 'personal' });
@@ -494,6 +554,71 @@ describe('replaceCalendarPassword', () => {
     expect(h.reloadMcp).toHaveBeenCalled();
     expect(h.compose.mock.calls.some(([a]) => (a as string[]).includes('restart'))).toBe(false);
     expect(configSets().every((s) => !JSON.stringify(s.entry).includes(NEW_PW))).toBe(true);
+  });
+
+  const composeCalls = () => h.compose.mock.calls.map(([a]) => (a as string[]).join(' '));
+
+  // caldav-mcp keeps a signed-in client for an hour, keyed by address and username only.
+  it('recreates only caldav-mcp, once every agent has the new password and before Hermes reconnects', async () => {
+    await connect({ assistant: 'read', researcher: 'read' });
+    h.events = [];
+    h.compose.mockClear().mockImplementation(async (args: string[]) => {
+      if (args.includes('--force-recreate')) {
+        const updated = ['', 'researcher'].filter((p) => envOf(p).includes(NEW_PW));
+        h.events.push(`recreate:${updated.length}`);
+      }
+      return { stdout: '', stderr: '' };
+    });
+    const result = await replaceCalendarPassword({ slug: 'personal', password: NEW_PW });
+    expect(result.success).toBe(true);
+    expect(result.error).toBeUndefined();
+    expect(composeCalls()).toEqual([RECREATE]);
+    expect(h.events).toEqual(['recreate:2', 'reload']);
+  });
+
+  it('leaves the calendar service alone when the new password is rejected or access changes', async () => {
+    await connect({ assistant: 'read' });
+    h.compose.mockClear();
+    await setCalendarAccess({ slug: 'personal', access: { assistant: 'change' } });
+    h.composeWithInput.mockResolvedValue(REJECTED);
+    await replaceCalendarPassword({ slug: 'personal', password: NEW_PW });
+    expect(composeCalls()).toEqual([]);
+  });
+
+  it('still reloads when the recreate fails, says agents may be refused, and starts the service on the next try', async () => {
+    await connect({ assistant: 'read' });
+    h.events = [];
+    h.compose.mockClear().mockRejectedValueOnce(new Error('unhealthy'));
+    const result = await replaceCalendarPassword({ slug: 'personal', password: NEW_PW });
+    expect(result).toMatchObject({ success: true, account: { passwordTail: 'cdef' } });
+    expect(result.error).toMatch(/calendar service didn’t restart.*Replace the password again/);
+    expect(envOf('')).toContain(`BOUNDARY_CALENDAR_PERSONAL_PASSWORD=${NEW_PW}`);
+    expect(h.events).toEqual(['reload']);
+
+    h.compose.mockClear();
+    const again = await replaceCalendarPassword({ slug: 'personal', password: NEW_PW });
+    expect(again.error).toBeUndefined();
+    expect(composeCalls()).toEqual(['--profile calendar up -d caldav-mcp', RECREATE]);
+  });
+
+  it('names the calendar service when the reload fails because the recreate did', async () => {
+    await connect({ assistant: 'read' });
+    h.compose.mockRejectedValueOnce(new Error('unhealthy'));
+    h.reloadMcp.mockRejectedValueOnce(new Error('did not connect'));
+    const result = await replaceCalendarPassword({ slug: 'personal', password: NEW_PW });
+    expect(result.success).toBe(false);
+    expect(result.account).toMatchObject({ passwordTail: 'cdef' });
+    expect(result.error).toMatch(/new password is saved.*calendar service didn’t restart/);
+  });
+
+  it('points at Replace password when an agent didn’t get the new one, since Change access recreates nothing', async () => {
+    await connect({ assistant: 'read' });
+    h.compose.mockClear();
+    h.writeHermesEntries.mockRejectedValueOnce(new Error('apply failed'));
+    const result = await replaceCalendarPassword({ slug: 'personal', password: NEW_PW });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/not every agent has it yet.*Replace the password again/);
+    expect(composeCalls()).toEqual([]);
   });
 
   it('refuses a password Hermes can’t read back', async () => {

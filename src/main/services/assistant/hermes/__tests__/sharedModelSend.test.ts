@@ -11,8 +11,13 @@ import {
 } from '../../../inference/appInferenceChoice';
 import { resetHermesAgentsStoreForTests } from '../hermesAgentStore';
 import { resetRunningTurnsForTests } from '../hermesRunningTurns';
+import { checkInference } from './checkInference';
 
 const applyLlmConnectionToHermes = vi.fn();
+vi.mock('../workloadLimits', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../workloadLimits')>()),
+  localTurnServer: async (): Promise<null> => null,
+}));
 vi.mock('../../AssistantStackService', () => ({
   applyLlmConnectionToHermes: (...args: unknown[]) => applyLlmConnectionToHermes(...args),
   settleHermesApply: async (): Promise<void> => undefined,
@@ -23,6 +28,10 @@ const setInferenceRouterChain = vi.fn();
 vi.mock('../../../inference/inferenceRouterService', () => ({
   inferenceRouterPushed: () => routerPushed,
   setInferenceRouterChain: (...args: unknown[]) => setInferenceRouterChain(...args),
+  setSessionRouterChain: vi.fn(),
+  sessionRouterChain: (): null => null,
+  clearSessionRouterChain: vi.fn(),
+  setRouterChatGuard: vi.fn(),
 }));
 
 const circles = { joined: true, offered: true, trusted: true, online: true, private: false };
@@ -64,7 +73,6 @@ vi.mock('../../../onboarding/probeSlotHealth', () => ({
   probeSlotHealth: (...args: unknown[]) => probeSlotHealth(...args),
 }));
 
-const { ensureResolvedInferenceReady } = await import('../sessionInference');
 const { resolveSessionInference } = await import('../resolveSessionInference');
 
 const peer = { circleId: 'c'.repeat(64), providerId: 'b'.repeat(64) };
@@ -113,7 +121,7 @@ describe('sending with a shared model as the app default (ADR 0036)', () => {
     await saveLlmConnection(openRouter);
     expect((await setAppFallbacks([{ slot: 'openrouter' }])).success).toBe(true);
     circles.joined = false;
-    expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+    expect((await checkInference('s1')).ok).toBe(true);
     expect(applyLlmConnectionToHermes).toHaveBeenCalledWith(
       expect.objectContaining({
         slot: 'peer',
@@ -130,14 +138,14 @@ describe('sending with a shared model as the app default (ADR 0036)', () => {
 
   it('says what to do when the first entry’s Circle is gone and nothing else can serve', async () => {
     circles.joined = false;
-    const ready = await ensureResolvedInferenceReady('s1');
+    const ready = await checkInference('s1');
     expect(ready).toMatchObject({ ok: false, error: expect.stringMatching(/no longer in the Circle.*pick another model in Inference/) });
     expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
   });
 
   it('says where to choose a model once none is left', async () => {
     dropAppEntries(() => true, () => false);
-    expect(await ensureResolvedInferenceReady('s1')).toMatchObject({
+    expect(await checkInference('s1')).toMatchObject({
       ok: false,
       error: expect.stringMatching(/No model is chosen.*Choose one in Inference/),
     });
@@ -145,7 +153,7 @@ describe('sending with a shared model as the app default (ADR 0036)', () => {
 
   it('applies the routed chain the first time', async () => {
     const onRestarting = vi.fn();
-    expect((await ensureResolvedInferenceReady('s1', onRestarting)).ok).toBe(true);
+    expect((await checkInference('s1', onRestarting)).ok).toBe(true);
     expect(onRestarting).toHaveBeenCalledOnce();
     expect(applyLlmConnectionToHermes).toHaveBeenCalledWith(
       expect.objectContaining({ slot: 'peer', modelId: 'qwen3-8b', plan: expect.objectContaining({ kind: 'routed' }) }),
@@ -163,7 +171,7 @@ describe('sending with a shared model as the app default (ADR 0036)', () => {
       routed: true,
       appliedAt: '2026-10-30T00:00:00.000Z',
     });
-    expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+    expect((await checkInference('s1')).ok).toBe(true);
     expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
     expect(setInferenceRouterChain).toHaveBeenCalledOnce();
   });
@@ -174,7 +182,7 @@ describe('sending with a shared model as the app default (ADR 0036)', () => {
     ['offline', () => (circles.online = false), /Bo's qwen3-8b is offline/],
   ])('stops the send and says why when %s, naming no provider', async (_name, change, reason) => {
     change();
-    const result = await ensureResolvedInferenceReady('s1');
+    const result = await checkInference('s1');
     expect(result).toEqual({ ok: false, error: expect.stringMatching(reason), errorCode: 'apply-failed', provider: peer.providerId });
     expect(JSON.stringify(result)).not.toMatch(/OpenRouter/);
     expect(applyLlmConnectionToHermes).not.toHaveBeenCalled();
@@ -182,14 +190,14 @@ describe('sending with a shared model as the app default (ADR 0036)', () => {
 
   it('refuses in a privacy-locked project unless the provider is private', async () => {
     project = { inference: { mode: 'inherit', privacyLocalOnly: true } };
-    expect((await ensureResolvedInferenceReady('s1')).ok).toBe(false);
+    expect((await checkInference('s1')).ok).toBe(false);
     circles.private = true;
-    expect((await ensureResolvedInferenceReady('s1')).ok).toBe(true);
+    expect((await checkInference('s1')).ok).toBe(true);
   });
 
   it('refuses in local-stack mode, which never routes', async () => {
     localStack = true;
-    const result = await ensureResolvedInferenceReady('s1');
+    const result = await checkInference('s1');
     expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/local-stack mode/) });
   });
 
@@ -223,7 +231,7 @@ describe('sending with a shared model as the app default (ADR 0036)', () => {
       await openRouterThenShared();
       probeSlotHealth.mockResolvedValue({ success: true, health: 'unreachable' });
       const onApply = vi.fn();
-      expect(await ensureResolvedInferenceReady('s1', onApply)).toEqual({
+      expect(await checkInference('s1', onApply)).toEqual({
         ok: false,
         error: 'Your shared model isn’t available and OpenRouter didn’t answer, so your message wasn’t sent.',
         errorCode: 'provider-unreachable',
@@ -236,7 +244,7 @@ describe('sending with a shared model as the app default (ADR 0036)', () => {
     it('applies when OpenRouter answers, saying the shared model isn’t available', async () => {
       await openRouterThenShared();
       const onApply = vi.fn();
-      expect((await ensureResolvedInferenceReady('s1', onApply)).ok).toBe(true);
+      expect((await checkInference('s1', onApply)).ok).toBe(true);
       expect(onApply).toHaveBeenCalledWith(expect.anything(), true, false);
       expect(applyLlmConnectionToHermes).toHaveBeenCalledOnce();
     });
@@ -250,7 +258,7 @@ describe('sending with a shared model as the app default (ADR 0036)', () => {
         appliedAt: '2026-10-30T00:00:00.000Z',
       });
       probeSlotHealth.mockResolvedValue({ success: true, health: 'unreachable' });
-      expect(await ensureResolvedInferenceReady('s1')).toMatchObject({ errorCode: 'provider-unreachable' });
+      expect(await checkInference('s1')).toMatchObject({ errorCode: 'provider-unreachable' });
     });
 
     it('checks a chain that starts with the member, which needs no apply to lose them', async () => {
@@ -267,7 +275,7 @@ describe('sending with a shared model as the app default (ADR 0036)', () => {
         appliedAt: '2026-10-30T00:00:00.000Z',
       });
       probeSlotHealth.mockResolvedValue({ success: true, health: 'unreachable' });
-      expect(await ensureResolvedInferenceReady('s1')).toMatchObject({
+      expect(await checkInference('s1')).toMatchObject({
         errorCode: 'provider-unreachable',
         sharedUnavailable: true,
       });
@@ -285,7 +293,7 @@ describe('sending with a shared model as the app default (ADR 0036)', () => {
         routed: true,
         appliedAt: '2026-10-30T00:00:00.000Z',
       });
-      await ensureResolvedInferenceReady('s1');
+      await checkInference('s1');
       expect(probeSlotHealth).not.toHaveBeenCalled();
     });
   });

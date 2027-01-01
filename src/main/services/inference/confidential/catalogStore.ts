@@ -1,12 +1,12 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ConfidentialCatalog } from '../../../../shared/types/confidential';
-import { discard, parseJson, readBoundedBytes } from './adapterKit';
+import { parseJson } from './adapterKit';
 import { parseCatalog, type CatalogDrop } from './catalog';
-import { openEnvelope } from './catalogEnvelope';
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
 import { errorName } from '../../../../shared/utils/errorText';
 import { writeFileAtomic } from '../../../fsAtomic';
+import { fetchEnvelope, openEnvelope } from '../../../signedEnvelope';
 
 /**
  * Fetches, verifies and keeps Boundary's signed confidential provider catalog (ADR 0047 §4).
@@ -16,19 +16,13 @@ import { writeFileAtomic } from '../../../fsAtomic';
  * replayed old list can't put back old prices or trust levels. A fetched catalog dated more than a
  * day ahead is refused too, since one bad date would block every later catalog.
  *
- * The file is `catalogEnvelope.ts`'s, on disk as published, replaced by a single rename. Refreshes
- * run one at a time, and each fetch gives up after `CATALOG_FETCH_TIMEOUT_MS`, so a hung server
+ * The file is `signedEnvelope.ts`'s, on disk as published, replaced by a single rename. Refreshes
+ * run one at a time, and each fetch gives up after `SIGNED_FILE_TIMEOUT_MS`, so a hung server
  * can't hold the queue.
  */
 
 /** Prices older than this, measured from the catalog's `publishedAt`, are marked stale. */
 export const CATALOG_STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** How long one refresh waits for the catalog. */
-export const CATALOG_FETCH_TIMEOUT_MS = 30_000;
-
-/** The largest response read, in bytes. */
-export const CATALOG_SIZE_LIMIT = 1_048_576;
 
 /** How far ahead of the computer's clock a fetched catalog may be dated. */
 export const CATALOG_FUTURE_LIMIT_MS = 86_400_000;
@@ -120,24 +114,7 @@ export class CatalogStore {
   /** Loads the kept copy first if nothing has, so the rollback check always has it to compare. */
   private async refreshNow(): Promise<CatalogSnapshot> {
     if (!this.loaded) await this.load();
-    let bytes: Uint8Array | null;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), CATALOG_FETCH_TIMEOUT_MS);
-    try {
-      const res = await this.fetchImpl(this.opts.url, { signal: controller.signal, cache: 'no-store', credentials: 'omit' });
-      if (!res.ok) {
-        discard(res);
-        return this.record('unreachable');
-      }
-      bytes = await readBoundedBytes(res, CATALOG_SIZE_LIMIT, controller.signal);
-      if (controller.signal.aborted) return this.record('unreachable');
-    } catch {
-      return this.record('unreachable');
-    } finally {
-      clearTimeout(timer);
-    }
-    if (bytes === null) return this.record('invalid');
-    const opened = openEnvelope(bytes, this.opts.publicKeys);
+    const opened = await fetchEnvelope(this.opts.url, this.opts.publicKeys, this.fetchImpl);
     if (opened.ok === false) return this.record(opened.status);
     const checked = this.parse(opened.body);
     if (checked === null) return this.record('invalid');
@@ -148,7 +125,7 @@ export class CatalogStore {
     if (floor !== null && offered < floor) return this.record('rollback');
     this.catalog = checked.catalog;
     this.dropped = checked.dropped;
-    await this.write(bytes);
+    await this.write(opened.bytes);
     return this.record('updated');
   }
 

@@ -42,6 +42,8 @@ case "$FAKE" in
     printf 'leaked %s\\n' "$stdin" >&2
     printf '{"phase":"error","error":"server_unreachable","message":"sign-in failed: %s"}\\n' "$(printf '%s' "$stdin" | sed 's/.*"password":"\\([^"]*\\)".*/\\1/')"
     exit 4 ;;
+  lock)
+    printf '{"phase":"done","client":"%s","wait":"%s"}\\n' "$STACK_CLIENT" "$STACK_LOCK_TIMEOUT" ;;
   after-done)
     printf '{"phase":"done","account":"home","mcp":["budget-home"]}\\n'
     printf '{"phase":"error","error":"late","message":"ignored"}\\n' ;;
@@ -163,6 +165,28 @@ describe('runAddonScript', () => {
   it('ignores anything after the final line', async () => {
     const outcome = await run('after-done');
     expect(outcome).toMatchObject({ kind: 'done', done: { mcp: ['budget-home'] } });
+  });
+
+  it('passes the lock wait to the script in seconds, and only when asked to wait', async () => {
+    expect(await run('lock', { lockWaitMs: 180_000 })).toMatchObject({ kind: 'done', done: { client: 'boundary', wait: '180' } });
+    expect(await run('lock')).toMatchObject({ kind: 'done', done: { client: '', wait: '' } });
+  });
+
+  it('adds the lock wait to the time limit', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let ended = false;
+      const pending = run('slow', { timeoutMs: 60_000, lockWaitMs: 30_000 }).then((outcome) => {
+        ended = true;
+        return outcome;
+      });
+      await vi.advanceTimersByTimeAsync(89_000);
+      expect(ended).toBe(false);
+      vi.advanceTimersByTime(1000);
+      expect(await pending).toMatchObject({ kind: 'exited', code: SCRIPT_TIMED_OUT });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stops a script that runs past its time limit', async () => {

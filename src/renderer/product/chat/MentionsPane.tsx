@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
+import { nameOfAgent } from '../../../shared/hermesAgentIdentity';
+import type { AgentProfile, DeletedAgent } from '../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord, HermesMentionRecord } from '../../../shared/types/hermesChannelTypes';
 import { memberMentionSpans } from '../../../shared/hermesMentions';
 import { formatDayAndTime } from '../../../shared/messageTime';
@@ -14,6 +15,8 @@ import { TabsList, TabsTrigger } from '@boundaryapp/ui/tabs';
 interface MentionsPaneProps {
   mentions: HermesMentionRecord[];
   agents: AgentProfile[];
+  /** Agents the owner deleted: their answered @s stay listed. */
+  deletedAgents?: DeletedAgent[];
   channels: ChannelRecord[];
   /** The DM's In channels tab: one agent, channel chips instead of agent chips. */
   lockedAgent?: AgentProfile | null;
@@ -24,7 +27,7 @@ interface MentionsPaneProps {
 }
 
 /** Your text with each @name of the mentioned agent highlighted, longest name first as the parser reads it. */
-function Highlighted({ text, agent }: { text: string; agent: AgentProfile | null }) {
+function Highlighted({ text, agent }: { text: string; agent: AgentProfile | DeletedAgent | null }) {
   if (!agent) return <>{text}</>;
   const parts: React.ReactNode[] = [];
   let at = 0;
@@ -49,6 +52,7 @@ function Highlighted({ text, agent }: { text: string; agent: AgentProfile | null
 export const MentionsPane: React.FC<MentionsPaneProps> = ({
   mentions,
   agents,
+  deletedAgents = [],
   channels,
   lockedAgent = null,
   loading = false,
@@ -156,7 +160,8 @@ export const MentionsPane: React.FC<MentionsPaneProps> = ({
         ) : null}
         {shown.map((m) => {
           const agent = agentOf(m.agentSlug);
-          const name = agent?.displayName ?? m.agentSlug;
+          const gone = agent ? null : (deletedAgents.find((a) => a.slug === m.agentSlug) ?? null);
+          const name = nameOfAgent(m.agentSlug, agents, deletedAgents) ?? m.agentSlug;
           const working = workingIds.has(m.id);
           const pill = working
             ? { cls: 'is-working', label: 'Working' }
@@ -170,7 +175,7 @@ export const MentionsPane: React.FC<MentionsPaneProps> = ({
               <div className="wb-mention-top">
                 {!lockedAgent ? (
                   <>
-                    <AgentMark agent={agent} size={14} />
+                    {gone ? null : <AgentMark agent={agent} size={14} />}
                     <span>{name} in</span>
                   </>
                 ) : null}
@@ -182,11 +187,11 @@ export const MentionsPane: React.FC<MentionsPaneProps> = ({
                 </span>
               </div>
               <div className="wb-mention-you">
-                <Highlighted text={m.text} agent={agent} />
+                <Highlighted text={m.text} agent={agent ?? gone} />
               </div>
               {m.reply ? (
                 <div className="wb-mention-reply">
-                  <AgentMark agent={agent} size={14} />
+                  {gone ? null : <AgentMark agent={agent} size={14} />}
                   <p>{m.reply.text}</p>
                 </div>
               ) : null}
@@ -198,7 +203,7 @@ export const MentionsPane: React.FC<MentionsPaneProps> = ({
                   <Button variant="secondary" size="sm" type="button" onClick={() => onAskAgain(m)}>
                     Ask again
                   </Button>
-                ) : (
+                ) : gone ? null : (
                   <Button variant="secondary" size="sm" type="button" onClick={() => onContinue(m)}>
                     {agent?.builtIn ? `Continue in a ${name} chat` : `Continue in DM with ${name}`}
                   </Button>

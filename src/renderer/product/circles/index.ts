@@ -9,7 +9,7 @@ export { ShareToCircleSheet, type CircleShareDraft, type CircleShareTarget } fro
 export { Avatar } from './CircleControls';
 export { CircleOfferAlerts } from './CircleOfferAlerts';
 export { offerProviders } from './CircleOffers';
-export { CircleSharingLine, CircleSharingPanel, useSharingAttention } from './CircleSharingPanel';
+export { CircleSharingLine, CircleSharingPanel, useSharingAttention, useSharingText } from './CircleSharingPanel';
 export { YourUsage } from './CircleUsage';
 export { CircleRowContent, CirclesProblem, circleRowUnread } from './CirclesDock';
 export { CirclesProfileSection, JoinForm, NameForm } from './CirclesProfile';

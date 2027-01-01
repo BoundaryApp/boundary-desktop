@@ -115,6 +115,23 @@ describe('WorkbenchChatScreen chrome', () => {
       expect(await screen.findByText('thread:Plan the launch')).toBeTruthy();
     });
 
+    it('adds a coding folder to the open project, or starts a project from Home', async () => {
+      const pickFolder = vi.mocked(window.electronAPI.projects.pickFolder);
+      pickFolder.mockResolvedValue({ success: true, canceled: true });
+      await renderScreen();
+      await screen.findByText('thread:Plan the launch');
+      fireEvent.click(screen.getByRole('button', { name: 'Get started: coding folder' }));
+      const sheet = await screen.findByRole('dialog');
+      expect(sheet.textContent).toContain('Add a folder to Job Search');
+      expect(pickFolder).not.toHaveBeenCalled();
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }));
+
+      fireEvent.click(within(scopeHead()).getByRole('button', { name: 'Home' }));
+      await waitFor(() => expect(selectProject).toHaveBeenLastCalledWith({ projectId: null }));
+      fireEvent.click(screen.getByRole('button', { name: 'Get started: coding folder' }));
+      await waitFor(() => expect(pickFolder).toHaveBeenCalledTimes(1));
+    });
+
     it('brings the rail to a chat opened from another project without selecting it in main', async () => {
       await renderScreen();
       await screen.findByText('thread:Plan the launch');

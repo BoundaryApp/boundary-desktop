@@ -73,6 +73,20 @@ describe('createLocalStackHost', () => {
     });
   });
 
+  it('replaces a file by default, and writes into the same file in place', async () => {
+    const { files } = host();
+    const file = path.join(stack, 'mounted.json');
+    fs.writeFileSync(file, 'a longer text');
+    const before = fs.statSync(file).ino;
+    await files.writeText('stack', 'mounted.json', 'short', { inPlace: true });
+    expect(fs.readFileSync(file, 'utf8')).toBe('short');
+    expect(fs.statSync(file).ino).toBe(before);
+    await files.writeText('stack', 'mounted.json', 'other');
+    expect(fs.statSync(file).ino).not.toBe(before);
+    await files.writeText('stack', 'sub/new.json', 'x', { inPlace: true });
+    expect(fs.readFileSync(path.join(stack, 'sub', 'new.json'), 'utf8')).toBe('x');
+  });
+
   it('names the stack folder and its data folder on this machine', () => {
     const h = host();
     expect(h.localPaths.stack).toBe(stack);

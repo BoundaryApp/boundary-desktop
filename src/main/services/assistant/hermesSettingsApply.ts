@@ -9,6 +9,7 @@ import type { ApplyAssistantLlmResult, HermesApplyStage, AssistantStackLifecycle
 import { classifyInferenceSlot, getLlmConnection } from '../onboarding/OpenAiOnboardingStore';
 import { getAppDefaultSlot, getAppSharedModel } from '../inference/appInferenceChoice';
 import { applyLlmConnectionToProjectFiles } from './applyLlmToProjectEnv';
+import { refreshOpenCodeConfig } from './coding/openCodeConfigRefresh';
 import { readStackEnv } from './stackEnv';
 import { redactSecrets } from '../secrets/redact';
 import { getStoredAssistantPorts, getLastAppliedLlm, setLastAppliedLlm } from './AssistantStackStore';
@@ -27,7 +28,7 @@ import {
   type LlmProxyUpstream,
 } from './llmProxyAdmin';
 import { keepLlmProxyUpstream, noteLlmProxyPushed } from './llmProxyKeyKeeper';
-import { hermesStaleTimeoutFor } from './hermesStreamTimeout';
+import { hermesStaleTimeoutFor, staleTimeoutOverride } from './hermesStreamTimeout';
 import {
   hermesMaxTokensFor,
   hermesProfileLimitSets,
@@ -36,7 +37,7 @@ import {
 } from './hermesProfileLimits';
 import { BOUNDARY_PLATFORM_HINT, BOUNDARY_PLATFORM_HINT_KEY } from './hermesPlatformHint';
 import { listStoredAgents } from './hermes/hermesAgentStore';
-import { agentMcpEnvPlan, defaultMcpServerEntries, staleAgentMcpEntries } from './hermesAgentMcpServers';
+import { agentMcpEnvPlan, codingToolsKeepaliveSets, defaultMcpServerEntries, staleAgentMcpEntries } from './hermesAgentMcpServers';
 import { readHermesProfileConfig, type DesiredHermesProfile } from './hermesConfigApply';
 import { runOwedCronFence } from './hermesCronFence';
 import { getMacCalendarAccount } from './calendar/calendarStore';
@@ -48,6 +49,8 @@ import {
   sharedModelConnection,
   type ChainPlan,
 } from '../inference/inferenceChainService';
+import { loneModelRouting } from '../inference/localGate';
+import type { RouterChain } from '../inference/router/chainRouter';
 import {
   ensureInferenceRouterForStack,
   HERMES_ROUTER_PROVIDER_KEY,
@@ -66,7 +69,7 @@ import {
   getHostBridgeBrowserSettings,
   isHostBridgeAgentStopped,
 } from '../hostBridge/hostBridgeStore';
-import { wakeHermesBridgeServer } from '../hostBridge/hermesWake';
+import { wakeHermesMcpServer } from '../hostBridge/hermesWake';
 import { resolveApiServerKey, resolveHermesStackEndpoints } from './hermes/hermesEndpoints';
 import {
   HERMES_BRIDGE_SERVER_KEY,
@@ -102,9 +105,16 @@ import {
   restartHermesService,
 } from './stackStop';
 import { HermesApplyQueue, type ApplyRun } from './hermesApplyQueue';
+import { isFeatureFlagOn } from '../../featureFlags';
+import { FINISH_STEP_HERMES_NAME, PROPOSE_PLAN_HERMES_NAME } from '../../../shared/stepPlans';
 import type { IpcResult } from '../../../shared/ipc/result';
 import { APP_RULES_SKILL_DIR, APP_RULES_SKILL_NAME, syncAppRulesSkillOrWarn } from './hermes/appRulesSkill';
 import { migrateAgentSouls } from './hermes/agentSoul';
+
+const STEP_PLAN_PINS: Array<[string, string]> = [
+  [HERMES_PINNED_TOOLS_KEY, PROPOSE_PLAN_HERMES_NAME],
+  [HERMES_PINNED_TOOLS_KEY, FINISH_STEP_HERMES_NAME],
+];
 
 /**
  * The stack this session talks to, as a write target. Compose is looked up when the write runs,
@@ -208,7 +218,7 @@ async function wakeHermesForHostBridge(): Promise<void> {
   const { apiBaseUrl } = resolveHermesStackEndpoints();
   const apiKey = await resolveApiServerKey();
   for (const server of hostBridgeWakeServers()) {
-    const result = await wakeHermesBridgeServer({ apiBaseUrl, apiKey, server });
+    const result = await wakeHermesMcpServer({ apiBaseUrl, apiKey, server });
     persistDebugLog('assistant-stack', 'host bridge wake', { server, ...result });
     if (server === HERMES_BRIDGE_SERVER_KEY && result.outcome === 'woken') hostBridgeWakeAccepted();
   }
@@ -266,6 +276,8 @@ export function desiredHermesConfig(input: {
   agentConfigs?: AgentConfigs;
   /** The stack has the `read_tools` overlay (v0.3.24). */
   mcpReadTools?: boolean;
+  /** Step plans are switched on, so their tools are listed directly too. */
+  stepPlans?: boolean;
 }): DesiredHermesProfile[] {
   const mcpEntries = defaultMcpServerEntries(input.defaultConfig);
   return input.profiles.map((profile) => {
@@ -288,7 +300,7 @@ export function desiredHermesConfig(input: {
       );
     }
     if (input.limits && (input.modelId || agent)) {
-      // The bootstrap sizes the stale timeout from LLM_BINDING_HOST only when the stack comes up.
+      // The bootstrap writes the same stale timeout when the stack comes up (`staleTimeoutEnv`).
       const limits = hermesProfileLimitSets(input.limits);
       set.push(...limits.set);
       setIfUnset = limits.setIfUnset;
@@ -300,6 +312,7 @@ export function desiredHermesConfig(input: {
       // chats have no card to approve from.
       set.push(['skills.write_approval', 'true']);
     }
+    if (profile === '') set.push(...codingToolsKeepaliveSets(input.defaultConfig));
     if (input.bridge) {
       set.push(...hostBridgeHermesConfigSets(input.bridge.mcpPort));
       if (input.macCalendarProfiles?.has(profile)) set.push(...macCalendarUrlSets(input.bridge.mcpPort));
@@ -336,6 +349,7 @@ export function desiredHermesConfig(input: {
               ['skills.auto_load', APP_RULES_SKILL_NAME],
               // Listed directly, beside Hermes's own `write_file`; the skill says which to use.
               [HERMES_PINNED_TOOLS_KEY, HERMES_SAVE_TOOL_NAME],
+              ...(input.stepPlans ? STEP_PLAN_PINS : []),
             ] as Array<[string, string]>,
           }
         : {}),
@@ -489,7 +503,9 @@ async function applyLlmConnectionOnce(
 
     const local = isLocalAssistantStackMode();
     // A chat send passes its plan; start-up and Settings serve the app default's chain.
-    const plan = connection ? (connection.plan ?? { kind: 'direct' as const }) : await planAppInferenceChain();
+    const plan = connection
+      ? (connection.plan ?? { kind: 'direct' as const })
+      : await planAppInferenceChain(loneModelRouting());
     // A shared model or pool is reached only through the router.
     const routedOnly = slot === 'peer' || slot === 'confidential';
     if (routedOnly && (local || plan.kind !== 'routed')) {
@@ -509,12 +525,14 @@ async function applyLlmConnectionOnce(
     const { root } = tryResolveAssistantRoot();
     if (root) {
       stage(`Updating project .env and OpenCode for ${APP_NAME} LLM…`);
-      await applyLlmConnectionToProjectFiles(
+      const { openCodeConfigChanged } = await applyLlmConnectionToProjectFiles(
         stackFilesAt(root),
         projectEnvAt(root),
         { endpointUrl: llm.endpointUrl, apiKey: llm.apiKey, modelId: llm.modelId },
         { localStack: local }
       );
+      // A local checkout's containers are the developer's.
+      if (!local) await refreshOpenCodeConfig(stackFilesAt(root), openCodeConfigChanged);
     }
 
     const upstreamUrl = rewriteLlmUrlForContainer(llm.endpointUrl);
@@ -527,10 +545,13 @@ async function applyLlmConnectionOnce(
 
     stepDone('proxy');
     stage('Configuring Hermes inference endpoint…');
+    const staleTimeoutS = hermesStaleTimeoutFor(
+      routed ? rewriteLlmUrlForContainer(routed.slowestUrl) : upstreamUrl
+    );
     const { written, envChanged } = await writeSettingsForModel({
       local,
       modelId: llm.modelId,
-      limitsUrl: routed ? rewriteLlmUrlForContainer(routed.slowestUrl) : upstreamUrl,
+      staleTimeoutS,
       contextLength,
       routed: Boolean(routed),
     });
@@ -575,7 +596,7 @@ async function applyLlmConnectionOnce(
 
     await reportReady(local);
 
-    rememberLastApplied(slot, llm.endpointUrl, llm.modelId, contextLength, Boolean(routed));
+    rememberLastApplied(slot, llm.endpointUrl, llm.modelId, contextLength, routed?.chain ?? null, staleTimeoutS);
     return { success: true };
   } catch (error) {
     const message = redactSecrets(errorText(error), [
@@ -647,7 +668,7 @@ async function pushToLlmProxy(
 async function writeSettingsForModel(options: {
   local: boolean;
   modelId: string;
-  limitsUrl: string;
+  staleTimeoutS: number;
   contextLength: number | undefined;
   routed: boolean;
 }): Promise<{ written: { restart: boolean; profiles: string[] }; envChanged: boolean }> {
@@ -671,10 +692,11 @@ async function writeSettingsForModel(options: {
   const written = await writeHermesConfig(
     hermesTargetAt(files),
     desiredHermesConfig({
+      stepPlans: isFeatureFlagOn('BOUNDARY_STEP_PLANS'),
       profiles,
       agents: agentProfileNames(),
       modelId: options.local ? undefined : options.modelId,
-      limits: await profileLimitsFor(files, options.limitsUrl, options.contextLength),
+      limits: await profileLimitsFor(files, options.staleTimeoutS, options.contextLength),
       defaultConfig: await readHermesProfileConfig(files, ''),
       bridge,
       routed: options.routed,
@@ -775,14 +797,17 @@ function rememberLastApplied(
   endpointUrl: string,
   modelId: string,
   contextLength: number | undefined,
-  routed: boolean
+  chain: RouterChain | null,
+  staleTimeoutS: number
 ): void {
   setLastAppliedLlm({
     slot,
     endpointUrl,
     modelId,
     ...(contextLength ? { contextLength } : {}),
-    ...(routed ? { routed } : {}),
+    ...(chain ? { routed: true } : {}),
+    ...(chain?.entries.length === 1 ? { alone: true } : {}),
+    staleTimeoutS,
     appliedAt: new Date().toISOString(),
   });
 }
@@ -814,12 +839,12 @@ function agentProfileNames(): string[] {
 
 async function profileLimitsFor(
   files: StackFiles,
-  upstreamUrl: string,
+  staleTimeoutS: number,
   contextLength: number | undefined
 ): Promise<HermesProfileLimits> {
   const env = await readStackEnv(files, 'stack', '.env');
   return {
-    staleTimeoutS: hermesStaleTimeoutFor(upstreamUrl, env.HERMES_PROXY_STALE_TIMEOUT),
+    staleTimeoutS: staleTimeoutOverride(env.HERMES_PROXY_STALE_TIMEOUT) ?? staleTimeoutS,
     maxTokens: hermesMaxTokensFor(env.HERMES_MAX_TOKENS),
     contextLength,
   };
@@ -839,10 +864,15 @@ export async function setUpNewHermesProfile(profile: string): Promise<void> {
   await writeHermesConfig(
     hermesTargetAt(files),
     desiredHermesConfig({
+      stepPlans: isFeatureFlagOn('BOUNDARY_STEP_PLANS'),
       profiles: [profile],
       agents: [profile],
       limits: last
-        ? await profileLimitsFor(files, rewriteLlmUrlForContainer(last.endpointUrl), last.contextLength)
+        ? await profileLimitsFor(
+            files,
+            last.staleTimeoutS ?? hermesStaleTimeoutFor(rewriteLlmUrlForContainer(last.endpointUrl)),
+            last.contextLength
+          )
         : null,
       defaultConfig: await readHermesProfileConfig(files, ''),
       bridge,
@@ -870,6 +900,7 @@ export async function syncAgentMcpServers(): Promise<{ changed: boolean }> {
   const written = await writeHermesConfig(
     hermesTargetAt(files),
     desiredHermesConfig({
+      stepPlans: isFeatureFlagOn('BOUNDARY_STEP_PLANS'),
       profiles: agents,
       agents,
       limits: null,
@@ -882,6 +913,24 @@ export async function syncAgentMcpServers(): Promise<{ changed: boolean }> {
   const env = await copyAgentMcpEnv(files, agents, agentConfigs);
   await runOwedCronFence();
   return { changed: written.restart || env.changed };
+}
+
+/**
+ * Step plans were switched on: list their tools directly in every profile now, not at the next
+ * apply, so a chat opened after this has it. Hermes needs no restart for it. A stack that isn't
+ * ready gets it from the apply when it starts.
+ */
+export async function pinStepPlanTools(): Promise<void> {
+  if (!(await isAssistantStackReady())) return;
+  await writeHermesConfig(
+    hermesTargetAt(getStackFiles()),
+    allHermesProfiles().map((profile): DesiredHermesProfile => ({
+      profile,
+      set: [],
+      listIncludes: STEP_PLAN_PINS,
+    })),
+    { required: [] }
+  );
 }
 
 /**

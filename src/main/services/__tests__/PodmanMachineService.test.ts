@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   PodmanMachineService,
@@ -6,7 +9,9 @@ import {
   resetApplehvFallbackGate,
   type MachineCreator,
 } from '../containerRuntime/PodmanMachineService';
+import type { EngineFollower, UpgradableEngine } from '../containerRuntime/engineOsUpgrade';
 import { ContainerRuntimeUnavailableError } from '../containerRuntime/types';
+import { ENGINE_KEPT_NOTE } from '../../../shared/startupErrors';
 
 // ensureRunning reaps leftover helpers from `ps` before a start. Give it an empty
 // listing so a test run never signals real processes on the developer's machine.
@@ -18,7 +23,7 @@ vi.mock('node:child_process', async () => {
   };
 });
 
-type PodmanCommand = 'list' | 'inspect' | 'start' | 'init' | 'rm' | 'set' | 'ssh' | 'stop' | 'info';
+type PodmanCommand = 'list' | 'inspect' | 'start' | 'init' | 'rm' | 'set' | 'ssh' | 'stop' | 'info' | 'version' | 'volume' | 'ps' | 'os';
 /** The stdout to answer with, or a function that returns it or throws. */
 type PodmanReply = string | ((args: string[], options: { timeout: number }) => string | Promise<string>);
 
@@ -54,7 +59,7 @@ function inspectJson(fields: Record<string, unknown> = {}, socket = '/tmp/p.sock
 
 function service(
   execFile: (bin: string, args: string[], options: { timeout: number }) => Promise<{ stdout: string; stderr: string }>,
-  deps: { env?: NodeJS.ProcessEnv; machineImagePath?: string; memoryMiB?: number; creator?: MachineCreator } = {}
+  deps: { env?: NodeJS.ProcessEnv; machineImagePath?: string; memoryMiB?: number; creator?: MachineCreator; follower?: EngineFollower } = {}
 ) {
   return new PodmanMachineService({
     execFile: execFile as never,
@@ -186,47 +191,118 @@ describe('PodmanMachineService', () => {
     expect(ran('start')).toBe(false);
   });
 
-  it('falls back to applehv when start fails because krunkit cannot launch', async () => {
-    const env: NodeJS.ProcessEnv = {};
-    const { execFile, calls, ran } = fakePodman({
+  it('keeps an existing machine when krunkit cannot start it', async () => {
+    const { execFile, ran } = fakePodman({
       list: 'boundary*\tfalse\n',
       start: krunkitFailure,
-      rm: '',
-      init: () => {
-        expect(env.CONTAINERS_MACHINE_PROVIDER).toBe('applehv');
-        return 'ok';
-      },
-      inspect: inspectJson({ Name: 'boundary', State: 'stopped', VMType: 'libkrun' }),
-      info: '/tmp/p.sock\n',
+      inspect: inspectJson({ Name: 'boundary', State: 'stopped' }),
     });
-
-    const progress: string[] = [];
-    const result = await service(execFile, { env }).ensureRunning((m) => progress.push(m));
-    expect(result.status).toBe('running');
-    expect(ran('start')).toBe(true);
-    expect(calls.some((c) => c[1] === 'rm' && c.includes('-f'))).toBe(true);
-    expect(ran('init')).toBe(true);
-    expect(env.CONTAINERS_MACHINE_PROVIDER).toBe('applehv');
-    expect(progress.some((m) => /Apple Virtualization/i.test(m))).toBe(true);
+    const failed = service(execFile).ensureRunning();
+    await expect(failed).rejects.toThrow(ENGINE_KEPT_NOTE);
+    await expect(failed).rejects.toThrow('krunkit exited unexpectedly');
+    expect(ran('rm')).toBe(false);
+    expect(ran('init')).toBe(false);
   });
 
-  it('does not rm the machine again if applehv fallback already ran', async () => {
-    const { execFile, calls } = fakePodman({
-      list: 'boundary*\tfalse\n',
+  it('falls back to applehv when a machine it just made cannot be started by krunkit', async () => {
+    const env: NodeJS.ProcessEnv = {};
+    const { execFile, ran } = fakePodman({
+      list: '',
+      init: [
+        () => {
+          throw new Error('boundary-labs already starting or running: only one VM can be active at a time');
+        },
+        () => {
+          expect(env.CONTAINERS_MACHINE_PROVIDER).toBe('applehv');
+          return 'ok';
+        },
+      ],
+      ssh: '',
+      stop: '',
       start: krunkitFailure,
       rm: '',
-      init: 'ok',
-      inspect: inspectJson(),
+      inspect: inspectJson({ Name: 'boundary', State: 'stopped' }),
       info: '/tmp/p.sock\n',
     });
-    const svc = service(execFile);
-    const count = (command: string) => calls.filter((c) => c[1] === command).length;
-    await svc.ensureRunning();
-    expect(count('rm')).toBe(1);
+    await expect(service(execFile, { env }).ensureRunning()).resolves.toMatchObject({ status: 'running' });
+    expect(ran('rm')).toBe(true);
+  });
 
-    await expect(svc.ensureRunning()).rejects.toBeInstanceOf(ContainerRuntimeUnavailableError);
-    expect(count('start')).toBe(2);
-    expect(count('rm')).toBe(1);
+  it('starts on the disk from before an unfinished upgrade when the machine fails', async () => {
+    const { execFile, ran } = fakePodman({
+      list: 'boundary*\tfalse\n',
+      start: krunkitFailure,
+      inspect: inspectJson({ State: 'stopped' }),
+      info: 'ok\n',
+    });
+    const follower = { follow: vi.fn(async () => undefined), recoverFailedStart: vi.fn(async () => true) };
+    await expect(service(execFile, { follower }).ensureRunning()).resolves.toMatchObject({ status: 'running' });
+    expect(follower.recoverFailedStart).toHaveBeenCalledOnce();
+    expect(ran('rm')).toBe(false);
+  });
+
+  it('recovers when the machine starts but never answers', async () => {
+    const { execFile } = fakePodman({
+      list: 'boundary*\tfalse\n',
+      start: '',
+      inspect: inspectJson({ State: 'running' }),
+      info: () => {
+        if (!recovered) throw new Error('connection refused');
+        return 'ok\n';
+      },
+    });
+    let recovered = false;
+    const follower = {
+      follow: vi.fn(async () => undefined),
+      recoverFailedStart: vi.fn(async () => (recovered = true)),
+    };
+    vi.useFakeTimers();
+    try {
+      const running = service(execFile, { follower }).ensureRunning();
+      const settled = expect(running).resolves.toMatchObject({ status: 'running' });
+      await vi.runAllTimersAsync();
+      await settled;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(follower.recoverFailedStart).toHaveBeenCalledOnce();
+  });
+
+  it('gives the upgrade the machine: versions, volumes, disk, and Podman’s own upgrade command', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-disk-'));
+    fs.writeFileSync(path.join(dir, 'boundary.json'), JSON.stringify({ ImagePath: { Path: '/m/boundary-arm64.raw' } }));
+    const { execFile, calls } = fakePodman({
+      list: ['boundary\ttrue\n', 'boundary\tfalse\n'],
+      inspect: inspectJson({ ConfigDir: { Path: dir } }),
+      info: 'ok\n',
+      version: '6.2.1\t6.0.2\n',
+      volume: 'logins\ndrafts\n',
+      ps: '\n',
+      os: '',
+      stop: '',
+      start: '',
+    });
+    const follower = {
+      recoverFailedStart: vi.fn(async () => false),
+      follow: vi.fn(async (engine: UpgradableEngine) => {
+        await expect(engine.versions()).resolves.toEqual({ client: '6.2.1', server: '6.0.2' });
+        await expect(engine.volumes()).resolves.toEqual(['logins', 'drafts']);
+        await expect(engine.busy()).resolves.toBe(false);
+        await expect(engine.diskPath()).resolves.toBe('/m/boundary-arm64.raw');
+        await engine.upgradeOs(new AbortController().signal);
+        await engine.stop();
+        await engine.start();
+      }),
+    };
+    const stages: string[] = [];
+    await service(execFile, { follower }).ensureRunning((_m, stage) => {
+      if (stage) stages.push(stage);
+    });
+    expect(calls).toContainEqual(['machine', 'os', 'upgrade', 'boundary']);
+    expect(calls).toContainEqual(['--url', 'unix:///tmp/p.sock', 'volume', 'ls', '--format', '{{.Name}}']);
+    expect(calls.some((c) => c.includes('rm'))).toBe(false);
+    expect(stages.at(-1)).toBe('connect');
+    fs.rmSync(dir, { recursive: true });
   });
 
   it('surfaces failures as ContainerRuntimeUnavailableError', async () => {

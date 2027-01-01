@@ -8,6 +8,7 @@ export default defineConfig({
   define: {
     __BOUNDARY_UPDATE_FEED_URL__: JSON.stringify(process.env.BOUNDARY_UPDATE_FEED_URL ?? ''),
     __BOUNDARY_UPDATE_KEY_REQUIRED__: JSON.stringify(process.env.BOUNDARY_UPDATE_KEY_REQUIRED === '1'),
+    __BOUNDARY_CHANNEL_BASE_URL__: JSON.stringify(process.env.BOUNDARY_CHANNEL_BASE_URL ?? ''),
     __BOUNDARY_APP_ID__: JSON.stringify(process.env.BOUNDARY_APP_ID ?? ''),
     __BOUNDARY_APP_NAME__: JSON.stringify(process.env.BOUNDARY_APP_NAME ?? ''),
     __BOUNDARY_INSTANCE__: JSON.stringify(process.env.BOUNDARY_INSTANCE ?? ''),

@@ -1,0 +1,57 @@
+/* Settings: the page's column, its search and the rows that open a panel (settings spec, Phase 4). */
+@layer theme, base, components, utilities, markdown;
+
+@layer components {
+.wb-settings-link {
+  width: 100%;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-settings-link:hover {
+  border-color: var(--line-strong);
+}
+
+.wb-settings-link > svg {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
+.wb-settings-link-value {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--size-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-settings-search {
+  max-width: var(--reading-column);
+  margin-top: var(--space-4);
+}
+
+.wb-settings-none {
+  margin-top: var(--space-4);
+}
+
+/* Search scrolls to a section's heading and focuses it. */
+.wb-settings-page .wb-settings-section > h2 {
+  scroll-margin-top: var(--space-4);
+}
+
+.wb-settings-page .wb-settings-section > h2:focus {
+  outline: none;
+}
+
+.wb-settings-results {
+  display: grid;
+  gap: var(--space-2);
+  max-width: var(--reading-column);
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+}

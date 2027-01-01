@@ -1,7 +1,7 @@
 import type { AddonStepId } from '../../../shared/types/addons';
 import { VIKUNJA_ENTRY } from './addonCatalog';
-import { ADDON_SCRIPT_TIMEOUT_MS, type AddonScriptOutcome, type PlainOutcome } from './addonScript';
-import { readVikunjaEnabled, readVikunjaInstances, vikunjaInstancesSupported, type VikunjaService } from './vikunjaAddon';
+import { ADDON_LOCK_WAIT_MS, ADDON_SCRIPT_TIMEOUT_MS, type AddonRunOptions, type AddonScriptOutcome, type PlainOutcome } from './addonScript';
+import { readVikunjaEnabled, readVikunjaInstances, readVikunjaLocalEnabled, vikunjaInstancesSupported, type VikunjaService } from './vikunjaAddon';
 import { SCRIPT_STEP_OF, createEnableRemoveInstaller, type EnableRemoveInstaller, type ScriptAddonDeps } from './scriptAddonInstaller';
 import { stackFilesAt } from '../stackHost/activeStack';
 
@@ -26,8 +26,12 @@ export interface VikunjaInstallerDeps extends ScriptAddonDeps<VikunjaService> {
   afterDisable(): Promise<void>;
   /** After this Mac's server turned off with remote list stores kept: sync agents. Never throws. */
   afterChange(): Promise<void>;
+  /** After the data was deleted: forget the version Boundary installed. Never throws. */
+  forgetVersion(): Promise<void>;
+  /** Runs Get's work with the version Boundary offers named in `.env`, when there is one (addonUpdate.ts). */
+  atOfferedVersion<T>(work: () => Promise<T>): Promise<T>;
   /** `addon.sh` commands that print no phase lines (`configure`). */
-  plain(args: string[], options?: { input?: Record<string, unknown>; secretKeys?: readonly string[]; timeoutMs?: number }): Promise<PlainOutcome>;
+  plain(args: string[], options?: Omit<AddonRunOptions, 'onLine'>): Promise<PlainOutcome>;
 }
 
 export type VikunjaInstaller = EnableRemoveInstaller;
@@ -37,7 +41,12 @@ export function createVikunjaInstaller(deps: VikunjaInstallerDeps): VikunjaInsta
 
   /** `configure vikunja` with this Mac's server switch; an error outcome when it fails. */
   const setLocal = async (local: boolean): Promise<AddonScriptOutcome | null> => {
-    const outcome = await deps.plain(['configure', 'vikunja'], { input: { local }, secretKeys: [], timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.configureInstance });
+    const outcome = await deps.plain(['configure', 'vikunja'], {
+      input: { local },
+      secretKeys: [],
+      timeoutMs: ADDON_SCRIPT_TIMEOUT_MS.configureInstance,
+      lockWaitMs: ADDON_LOCK_WAIT_MS,
+    });
     deps.log('configure local', { local, code: outcome.code });
     if (outcome.code === 0) return null;
     const last = outcome.stderrTail.at(-1);
@@ -71,12 +80,16 @@ export function createVikunjaInstaller(deps: VikunjaInstallerDeps): VikunjaInsta
     stepOf: VIKUNJA_STEP_OF,
     deps: { ...deps, service },
     isEnabled: () => readVikunjaEnabled(files()),
+    // On for remote list stores alone doesn't count: Get then turns on this Mac's server.
+    isOn: async () => (await readVikunjaEnabled(files())) && (await readVikunjaLocalEnabled(files())),
     afterEnable: deps.afterEnable,
     // Still on after Turn off means remote list stores kept it on: sync rather than drop tokens.
     afterDisable: async () => ((await readVikunjaEnabled(files())) ? deps.afterChange() : deps.afterDisable()),
+    afterDeleteData: deps.forgetVersion,
+    atOfferedVersion: deps.atOfferedVersion,
     turnOffWork: async () => {
       if (!(await vikunjaInstancesSupported(files())) || !(await hasRemoteStores())) return null;
-      return (await setLocal(false)) ?? deps.service.enable();
+      return (await setLocal(false)) ?? deps.service.enable({ lockWaitMs: ADDON_LOCK_WAIT_MS });
     },
   });
 }

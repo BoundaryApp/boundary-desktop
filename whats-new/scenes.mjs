@@ -105,4 +105,29 @@ export const SCENES = {
   },
   // Models from a connected OpenRouter account beside the one on this Mac.
   'inference-models': { view: 'inference', steps: [{ clickText: 'Models' }, { wait: 500 }] },
+  // 0.0.2-rc.3. Settings on one page, with its search and the rows that open panels.
+  'settings-page': { view: 'settings', query: 'reach=1', steps: [{ wait: 500 }] },
+  // A running coding task under its tool card, with Output open.
+  'coding-progress': {
+    view: 'chat',
+    query: 'turn=coding',
+    steps: [{ wait: 1500 }, { clickText: 'Output' }, { wait: 300 }],
+  },
+  // A message waiting for the local model, in the chat and in the left panel.
+  'held-message': { view: 'chat', query: 'turn=held', steps: [{ wait: 500 }] },
+  // The sheet that confirms deleting an agent.
+  'delete-agent': {
+    view: 'chat',
+    steps: [
+      { wait: 500 },
+      { clickLabel: 'Show details' },
+      { wait: 300 },
+      { clickLabel: 'Details for Editor' },
+      { wait: 300 },
+      { clickText: 'Delete agent…' },
+      { wait: 500 },
+    ],
+  },
+  // The Get started list under an empty chat.
+  'get-started': { view: 'chat', query: 'scene=demo&reach=1', steps: [{ wait: 500 }] },
 };

@@ -1,9 +1,9 @@
 # 0035. Turn admission and a model gate in the router
 
 - Date: 2026-10-30
-- Status: Proposed
+- Status: Accepted (2026-12-30) for turn admission and the gate on local models, with the changes under **Phase 1 as built**. Priorities, pause and gating shared models aren't built.
 - Parent: [0033](0033-inference-chains.md)
-- Amends, if accepted: [0033](0033-inference-chains.md) §5 and §6
+- Amends: [0033](0033-inference-chains.md) §5 and §6
 - Related: [0016](0016-chat-inference-override.md), [0022](0022-run-control-in-the-composer.md), [0034](0034-shared-models.md), [workload scheduling plan](../workload-scheduling-plan.md), [run control spec](../stop-button-ux-study/spec.md)
 
 ## Context
@@ -19,7 +19,7 @@ Boundary controls two points on this path: when it calls `prompt.submit`, and, s
 ## Decision
 
 1. **Two layers.** A scheduler in main admits turns, up to a turn limit, and holds the rest. A gate in the router admits model requests to each chain entry, up to that entry's model limit, in priority order. Admission keeps the number of waiting turns small. The gate orders calls inside the turns that are running.
-2. **The router is on the path whenever an entry has a limit.** This amends [0033](0033-inference-chains.md) §5. Local and shared-model entries are limited, so a one-entry local chain goes through the router. A one-entry cloud chain stays direct. A routed one-entry chain still has the hard stop of [0016](0016-chat-inference-override.md) §4.
+2. **The router is on the path whenever an entry has a limit.** This amends [0033](0033-inference-chains.md) §5. Local and shared-model entries are limited, so a one-entry local chain goes through the router. A one-entry cloud chain stayed direct until [0033](0033-inference-chains.md) §5 was amended on 2026-12-30; it has no limit and passes no gate. A routed one-entry chain still has the hard stop of [0016](0016-chat-inference-override.md) §4.
 3. **Limits belong to the entry.** A local entry's limit is a user setting, which defaults to the parallel limit the server reports, or 1 if it reports none. A shared model's is 1. Cloud entries have none by default. The turn limit is the model limit plus one on a limited entry, because a turn spends part of its time in tools, and 6 for cloud.
 4. **Priorities are Now, Normal and Later.** The gate serves them in that order. Within a priority it serves the foreground chat, then requests inside a running turn, then the oldest. A request past the age limit goes next, so no request reaches Hermes's stale timeout.
 5. **Requests are attributed by header.** The affinity header names a conversation's root session id or a board task (`kanban:<task>`). OpenCode's requests carry a fixed header from its provider config. An unattributed request counts as Normal.
@@ -29,7 +29,32 @@ Boundary controls two points on this path: when it calls `prompt.submit`, and, s
 9. **Held sends create their chat and drain from main.** The session exists and the chat is in the rail at once, with only `prompt.submit` waiting. This differs from the run control spec's decision 2, which keeps per-chat follow-ups draining only while their chat is open. A held send is a turn the user already saw go out, and the rail shows it start. A send that needs an apply is held until no turn is running, instead of refused.
 10. **A provider's own work goes first.** The gateway takes a model slot from the same gate. Members rank below the provider's Normal work and above Later.
 
+## Phase 1 as built
+
+Six decisions were approved on 2026-12-30. Where they differ from the list above, they apply.
+
+1. **The turn limit equals the model limit**, not the model limit plus one (decision 3). On a server with one slot, a second admitted turn would swap the prompt cache at each call. It would also stop a second chat from showing **Held**.
+2. **The router keeps a long wait alive.** After 20 s at the gate, a streaming request gets its 200 and an empty chunk, then another every 20 s. A failure after that arrives inside the stream. Hermes reads it by its code and message, context overflow included.
+3. **No fallback in `llm-proxy`.** The proxy would also use it on the router's own 503, and those requests would skip the gate. After a Boundary crash, board tasks and scheduled jobs have no local model until it opens again.
+4. **Run now skips the line for turns, not the gate.** With a limit of 1, the chat starts and its first request goes next when the running chat's model call ends.
+5. **Cancel is new and Stop is unchanged.** **Cancel** puts the text back in the composer and leaves no message. **Stop** keeps the message with **Retry**.
+6. **Held sends start by themselves at the next launch**, in order, once the stack is ready. A send that was being submitted when Boundary stopped is kept as an unsent message, so nothing is sent twice.
+
+Also as built:
+
+- Only local entries have a limit, so shared-model entries have no gate and a chain without a local model is unchanged (decisions 2 and 3).
+- The gate serves requests oldest first (decision 4).
+- The header names the chat that the conversation's lineage started from, so a branch sends its parent's id. The router keeps one chain per header value, and a branch with another chain than its parent waits for it (decisions 5 and 8).
+
+### What the gate can't cover
+
+- Members using a model you share. They reach the server through the Circles gateway ([#152](https://github.com/BoundaryApp/boundary-desktop/issues/152)).
+- A stack on another computer, or local-stack mode. The containers can't reach the router, so requests go direct and only the turn hold applies.
+- Embeddings, the connection test in Inference, and other apps using the same server.
+
 ## Consequences
+
+These were written with the proposal. What they say about `llm-proxy` fallbacks, a turn limit of model limit plus one, priorities and pause describes parts that aren't built.
 
 - Local users' tokens now pass through Boundary's main process. If that shows as lag, the router moves to a utility process. The plan measures this before building.
 - With Boundary closed, a routed local entry has no router, so board tasks and cron lose their model unless the local upstream is pushed as the route's fallback behind the router. The proxy's fallback also fires on the router's own 503, which skips the gate for that request.

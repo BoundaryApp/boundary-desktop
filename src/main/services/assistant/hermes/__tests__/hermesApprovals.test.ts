@@ -1,9 +1,10 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, vi } from 'vitest';
 import {
   clearParkedApprovals,
   filterApprovalChoices,
   isHermesApprovalChoice,
   listParkedApprovals,
+  onParkedApprovalsChanged,
   parkApprovalRequest,
   parseApprovalMcp,
   respondToParkedApproval,
@@ -195,5 +196,20 @@ describe('hermesApprovals', () => {
       tool: 't',
       arguments: null,
     });
+  });
+
+  it('says when an approval starts waiting, is answered or is cleared', async () => {
+    const changed = vi.fn(() => listParkedApprovals(['sess-1']).length);
+    const stop = onParkedApprovalsChanged(changed);
+    parkApprovalRequest(makeRequest());
+    const [event] = listParkedApprovals();
+    await respondToParkedApproval({ rpcRequestId: event.rpcRequestId, choice: 'once' });
+    parkApprovalRequest(makeRequest({ id: 'rpc-2' }));
+    clearParkedApprovals();
+    clearParkedApprovals();
+    expect(changed.mock.results.map((result) => result.value)).toEqual([1, 0, 1, 0]);
+    stop();
+    parkApprovalRequest(makeRequest({ id: 'rpc-3' }));
+    expect(changed).toHaveBeenCalledTimes(4);
   });
 });

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { agentHeld } from './hermesRunningTurns';
 import type { AgentProfile, HermesProjectAgentAddPayload, HermesProjectAgentPayload, HermesProjectAgentResult } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 import {
@@ -81,10 +82,11 @@ export function removeAgentFromProject(payload: HermesProjectAgentPayload): Herm
 
 /**
  * The members of `channel` that can be @-mentioned there: in a project's channel, only those in
- * the project. A project Boundary has no record of keeps every member.
+ * the project. A project Boundary has no record of keeps every member. An agent being deleted is
+ * left out.
  */
 export function mentionableChannelMembers(channel: ChannelRecord, agents: readonly AgentProfile[]): AgentProfile[] {
-  const members = agents.filter((a) => channel.memberSlugs.includes(a.slug));
+  const members = agents.filter((a) => channel.memberSlugs.includes(a.slug) && !agentHeld(a.slug));
   if (!channel.projectId) return members;
   const project = membershipProject(channel.projectId) ?? { id: channel.projectId };
   const membership = getProjectAgentMembership();

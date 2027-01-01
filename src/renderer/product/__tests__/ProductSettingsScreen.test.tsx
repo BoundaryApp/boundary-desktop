@@ -44,42 +44,6 @@ describe('ProductSettingsScreen', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Show diagnostics file' }));
     expect(await within(sheet).findByText('No file yet.')).toBeTruthy();
   });
-  it('shows General for a tab it does not know', async () => {
-    stubElectronAPI({ onboarding: { getStatus: vi.fn().mockResolvedValue({ configured: false, encryptionAvailable: true, appDefault: null, slots: {} }) } });
-    render(<ProductSettingsScreen onBack={() => undefined} request={{ tab: 'no-such-tab' as unknown as 'updates' }} />);
-    expect(await screen.findByRole('button', { name: 'Open Inference' })).toBeTruthy();
-  });
-
-  it('keeps the stack location, Restart the assistant and Chat history on the Assistant tab, not General', async () => {
-    stubElectronAPI({
-      onboarding: { getStatus: vi.fn().mockResolvedValue({ configured: false, encryptionAvailable: true, appDefault: null, slots: {} }) },
-      stackLocation: {
-        getState: vi.fn().mockResolvedValue({ location: { kind: 'local' }, storedError: null, fixedByEnv: false, version: 'v0.3.17', job: null }),
-      },
-    });
-    render(<ProductSettingsScreen onBack={() => undefined} />);
-    expect(await screen.findByRole('button', { name: 'Open Inference' })).toBeTruthy();
-    expect(screen.queryByText('Restart the assistant')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Chat history' })).toBeNull();
-    const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
-    expect(tabs.slice(0, 2)).toEqual(['General', 'Assistant']);
-    fireEvent.click(screen.getByRole('tab', { name: 'Assistant' }));
-    const regions = (await screen.findAllByRole('region'))
-      .map((region) => region.getAttribute('aria-labelledby'))
-      .filter((id) => id?.startsWith('settings-'));
-    expect(regions).toEqual(['settings-stack-location', 'settings-assistant', 'settings-chat-history']);
-    expect(await screen.findByRole('radio', { name: /This computer/ })).toBeTruthy();
-  });
-
-  it('has a Writing voices tab', async () => {
-    stubElectronAPI({
-      onboarding: { getStatus: vi.fn().mockResolvedValue({ configured: false, encryptionAvailable: true, appDefault: null, slots: {} }) },
-      writingVoices: { list: vi.fn().mockResolvedValue({ success: true, voices: [] }) },
-    });
-    render(<ProductSettingsScreen onBack={() => undefined} />);
-    fireEvent.click(screen.getByRole('tab', { name: 'Writing voices' }));
-    expect(await screen.findByText('No writing voices yet.')).toBeTruthy();
-  });
   const status = { getStatus: vi.fn().mockResolvedValue({ configured: false, encryptionAvailable: true, appDefault: null, slots: {} }) };
 
   it('shows Keep the agent button on the desktop where the platform has it, and turns it on', async () => {

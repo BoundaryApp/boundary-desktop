@@ -119,6 +119,18 @@ describe('patchHermesProject', () => {
     expect(getStoredHermesProject('p1')?.inference?.privacyLocalOnly).toBeUndefined();
   });
 
+  it('turns on Private while a message in the project only waits', async () => {
+    setConversationProjectId(['s1'], 'p1');
+    beginRunningTurn('r1', ['s1'], null, 'held');
+    const result = await patchHermesProject({
+      projectId: 'p1',
+      inference: { mode: 'inherit', privacyLocalOnly: true },
+    });
+    resetRunningTurnsForTests();
+    expect(result).toMatchObject({ success: true });
+    expect(getStoredHermesProject('p1')?.inference?.privacyLocalOnly).toBe(true);
+  });
+
   it('pins a configured provider and clears back to inherit', async () => {
     await saveLocalLlmEndpoint({
       runtime: 'ollama',

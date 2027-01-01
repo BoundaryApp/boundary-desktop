@@ -27,7 +27,7 @@ Updates are Boundary's business. The user opened Boundary to talk to their assis
 | Level | Surface | Used for |
 | --- | --- | --- |
 | 0 | Nothing | Checking, staging, and every failure to check or download |
-| 1 | Settings → **Updates** | Versions, what's ready, what failed, preferences, going back |
+| 1 | Settings → **Updates**, and an add-on's page for its own update | Versions, what's ready, what failed, preferences, going back |
 | 2 | Quiet indicator: a dot on the Settings rail icon and the **Updates** tab, and the Boundary menu's **Restart to Update…** | An update is ready to install, or available when automatic updates are off |
 | 3 | A notice in the workbench, shown once | An update is available, is downloading or is ready to install; an update finished installing |
 | 4 | A notice that stays until closed, or a banner that returns each launch | An update was undone, files the user changed were set aside, a required or withdrawn version |
@@ -350,6 +350,26 @@ Boundary's own updates work as usual.
 | Buttons | **Download Boundary** (opens the releases page), **Quit** |
 
 There's no **Try again**, because trying again can't help.
+
+### An add-on's update
+
+**Trigger.** The channel file lists a newer version of an installed add-on, tested with the installed stack. **Surface.** The **Updates** panel on the add-on's page. The store card's state line reads "Update available" in the same grey as the category beside it. There is no notice, dot or count: the add-on keeps working, and nobody has to act.
+
+| State | The panel shows |
+| --- | --- |
+| Nothing newer | "You have n8n 2.50.8. New versions appear here once they're tested with your agent stack." |
+| An add-on that only moves with the stack | "Bitwarden updates when Boundary updates its stack." |
+| A version on offer | "Version 2.50.16 is available. You have 2.50.8.", what it changes, a **What changed** link, "n8n stops for about a minute. Workflows that are running end, and scheduled ones wait.", **Update** |
+| Updating | "Updating to 2.50.16…", **Show progress** |
+| Undone | "The update to 2.50.16 was undone. n8n didn't start with it, so version 2.50.8 is running again with your data.", **Try again**, **Show details** |
+| Stopped before it changed the add-on | "The update to 2.50.16 didn't finish." and the reason, above the offer |
+| The earlier version didn't start either | "n8n couldn't start again after the update to 2.50.16 failed. Quit and reopen Boundary to start version 2.50.8.", **Show details** |
+
+**Update** starts at once, without a dialog: the panel already says what stops, and a failure undoes itself. It is off while another add-on is being changed or the add-on isn't running, with a line saying which.
+
+**Show progress** opens the same steps view an install uses: checking, downloading with the bytes, updating, and "Putting the earlier version back" only when that runs. **Cancel update** is there until the add-on is touched. It ends with "n8n 2.50.16 is running."
+
+Settings → **Updates** has an **Add-ons** section after **Versions**, with each installed add-on's name and version. One with an update adds "Version 2.50.16 is available." and **View update**, which opens the add-on's page. The section is left out when nothing is installed.
 
 ## Release notes
 

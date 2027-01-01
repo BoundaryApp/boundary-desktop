@@ -88,10 +88,18 @@ const Sharing: React.FC<{
   <SharedWithCircles service={service} words={TWENTY_WORDS} workspace={workspace} keys={keys} onAddKey={onAddKey} onMakeKey={onMakeKey} />
 );
 
-const LocalRow: React.FC<{ listing: AddonListing; workspace: TwentyWorkspace; onTurnOn(): void }> = ({
+const LocalRow: React.FC<{
+  listing: AddonListing;
+  workspace: TwentyWorkspace;
+  onTurnOn(): void;
+  canTurnOn: boolean;
+  turnOnLabel: string;
+}> = ({
   listing,
   workspace,
   onTurnOn,
+  canTurnOn,
+  turnOnLabel,
 }) => {
   const on = listing.installed;
   const [note, setNote] = useState<string | null>(null);
@@ -147,8 +155,8 @@ const LocalRow: React.FC<{ listing: AddonListing; workspace: TwentyWorkspace; on
           <Sharing service={LOCAL_TWENTY_SERVICE} />
         </>
       ) : (
-        <Button type="button" size="sm" onClick={onTurnOn}>
-          Turn on
+        <Button type="button" size="sm" disabled={!canTurnOn} onClick={onTurnOn}>
+          {turnOnLabel}
         </Button>
       )}
       {note ? <span className="w-full">{note}</span> : null}
@@ -286,13 +294,16 @@ export const TwentyWorkspaces: React.FC<{
   onConnect(): void;
   /** Starts the install, which brings back a local workspace that was turned off. */
   onTurnOn(): void;
+  /** False while Turn on can't run, as when the add-on doesn't fit. */
+  canTurnOn?: boolean;
+  turnOnLabel?: string;
   /** Shown when nothing runs here yet; opens the install choices. */
   onRunHere?: () => void;
   /** Opens the connect sheet to connect a workspace again with another key. */
   onAddKey?: (workspace: TwentyWorkspace) => void;
   /** Opens the sheet that makes a workspace's read-only key from the owner's sign-in. */
   onMakeKey?: (workspace: TwentyWorkspace) => void;
-}> = ({ listing, workspaces, onConnect, onTurnOn, onRunHere, onAddKey, onMakeKey }) => {
+}> = ({ listing, workspaces, onConnect, onTurnOn, canTurnOn = true, turnOnLabel = 'Turn on', onRunHere, onAddKey, onMakeKey }) => {
   const [leaving, setLeaving] = useState<TwentyWorkspace | null>(null);
   const { offered } = useSharedServices();
   const fromCircles = usedSlugs(ofAddon(offered, 'twenty'));
@@ -303,7 +314,7 @@ export const TwentyWorkspaces: React.FC<{
     <Panel title="Workspaces" lead="Each one is a set of tools your default and browser agents can use, named as shown.">
       {workspaces.length ? (
         <ul className="flex flex-col">
-          {local ? <LocalRow listing={listing} workspace={local} onTurnOn={onTurnOn} /> : null}
+          {local ? <LocalRow listing={listing} workspace={local} {...{ onTurnOn, canTurnOn, turnOnLabel }} /> : null}
           {hosted.map((workspace) => (
             <HostedRow
               key={workspace.slug}

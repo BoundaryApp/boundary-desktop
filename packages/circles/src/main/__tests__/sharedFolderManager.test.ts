@@ -42,7 +42,7 @@ function summary(over: Partial<SharedFolderSummary> = {}): SharedFolderSummary {
   };
 }
 
-function setup(opts: { members?: string[]; summary?: SharedFolderSummary; git?: string[]; refused?: string[]; dirs?: string[] } = {}) {
+function setup(opts: { members?: string[]; summary?: SharedFolderSummary; git?: string[]; refused?: string[]; dirs?: string[]; kept?: string[] } = {}) {
   const requests: FolderRequest[] = [];
   const records = new Map<string, { identity: string | null; key: string; value: unknown }[]>();
   const saved: LocalSharedFolder[] = [];
@@ -68,6 +68,7 @@ function setup(opts: { members?: string[]; summary?: SharedFolderSummary; git?: 
       return {};
     },
     circles: () => circles,
+    keptCircles: () => opts.kept ?? [STUDIO],
     identity: () => ME,
     setRecord: async (circle, app, record, value, keep) => {
       const list = records.get(`${circle}/${app}`) ?? [];
@@ -239,6 +240,31 @@ describe('leaving the Circle', () => {
     expect(t.forgotten).toEqual([hex('a')]);
     expect(t.trashed).toEqual([]);
     expect(await t.manager.onMac()).toEqual([]);
+  });
+});
+
+describe('a folder whose Circle this Mac no longer keeps (BD-1043)', () => {
+  const stale = (): LocalSharedFolder => ({ circle: STUDIO, circleName: 'Studio', name: 'A', secrets: { key: hex('a'), encryptionKey: hex('e'), namespace: 'a' }, root: '/tmp/a' });
+
+  it('ends at start instead of mirroring again, keeping the files', async () => {
+    const t = setup({ kept: [] });
+    t.saved.push(stale());
+    await t.manager.start();
+    // Nothing opens or mirrors it; only what an earlier mirror knew is dropped.
+    expect(t.requests).toEqual([{ op: 'folder-unmirror', key: hex('a'), forget: true }]);
+    expect(t.saved.at(-1)).toMatchObject({ root: '/tmp/a', ended: Date.UTC(2026, 10, 9) });
+    expect(t.manager.localKeys()).toEqual([]);
+    expect((await t.manager.onMac()).map((f) => f.ended)).toEqual([Date.UTC(2026, 10, 9)]);
+    expect(t.trashed).toEqual([]);
+  });
+
+  it('still opens when the Circle is stored but not in the snapshot', async () => {
+    const t = setup({ kept: [STUDIO] });
+    t.circles.length = 0;
+    t.saved.push(stale());
+    await t.manager.start();
+    expect(ops(t.requests)).toEqual(['folder-open', 'folder-mirror']);
+    expect(t.manager.localKeys()).toEqual([hex('a')]);
   });
 });
 

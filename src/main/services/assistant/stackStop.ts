@@ -20,6 +20,7 @@ import {
   setLifecycle,
 } from './stackLifecycle';
 import { runBoundaryCompose, runBoundaryComposeWithProgress } from './stackCompose';
+import { stopFolderContainers } from './coding/folderContainersRuntime';
 
 /**
  * Stop the stack's containers. `quiet` leaves the lifecycle's phase and message as they are, for
@@ -56,6 +57,8 @@ export async function stopAssistantStack(
         services: await seedInstalledServices({ state: 'working', phase: 'stopping', statusText: 'Stopping…', progress: 0.2 }),
       })
     );
+
+    await stopFolderContainers();
 
     // `stop`, not `down`: the next launch's `up` restarts these containers, where Hermes's
     // start-up patches are already applied, and the named volumes (the uv cache) survive. `up`

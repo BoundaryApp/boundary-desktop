@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActualBudget, ActualOverview } from '../../../../shared/types/addons';
 import { AddonDetail } from '../AddonDetail';
 import { SIGN_IN_CHECK_DELAY_MS } from '../ActualConnectSheet';
-import { assessAddonFit } from '../../../../shared/addonFit';
 import { actualListing, stubAddons } from './addonFixtures';
 
 // Actual's page against a fake main (spec decisions 20 and 22): the connect sheet's error paths,
@@ -323,19 +322,6 @@ describe('ActualDetail connect sheet sign-in check', () => {
     const { dialog, field } = await openSheet();
     await typeAddress(field);
     expect(within(dialog).getByRole('alert').textContent).toMatch(/Nobody has set this server up yet\./);
-  });
-});
-
-describe('ActualDetail fit check', () => {
-  it('asks to free memory rather than promising to make room, which Actual’s install can’t do', async () => {
-    const base = actualListing();
-    const facts = { ...base.facts, usedMiB: 11800 };
-    const short = { ...base, facts, fit: assessAddonFit(base.entry, facts) };
-    expect(short.fit.suggestedEngineMiB).not.toBeNull();
-    stubAddons([short]);
-    renderPage();
-    expect(await screen.findByText('Turn off another add-on to free memory for this one.')).toBeTruthy();
-    expect(screen.queryByText(/^Installing gives the container engine/)).toBeNull();
   });
 });
 

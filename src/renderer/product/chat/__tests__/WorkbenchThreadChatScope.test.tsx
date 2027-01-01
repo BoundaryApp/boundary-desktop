@@ -250,6 +250,31 @@ describe('WorkbenchThread pending lists that land late (BD-0008)', () => {
   });
 });
 
+describe('WorkbenchThread credential card the agent stopped waiting for (BD-1044)', () => {
+  beforeEach(installBridge);
+  afterEach(() => {
+    cleanup();
+    expect(bridge.unfaked).toEqual([]);
+  });
+
+  it('drops the card and unlocks the composer when main clears the request', async () => {
+    const { container } = render(<Harness sessionId="a" />);
+    const placeholder = () => container.querySelector('textarea')!.getAttribute('placeholder');
+    await bridge.emit('hermes-chat:credential-request', {
+      rpcRequestId: 'rpc-secret',
+      sessionId: 'a',
+      kind: 'secret',
+      envVar: 'FOO_KEY',
+    });
+    expect(screen.getByText('Secret needed · FOO_KEY')).toBeTruthy();
+    expect(placeholder()).toBe('Answer the prompt above to continue…');
+
+    await bridge.emit('hermes-chat:credential-cleared', { rpcRequestId: 'rpc-secret' });
+    expect(screen.queryByText('Secret needed · FOO_KEY')).toBeNull();
+    expect(placeholder()).not.toBe('Answer the prompt above to continue…');
+  });
+});
+
 describe('WorkbenchThread @ chip', () => {
   beforeEach(installBridge);
   afterEach(() => {

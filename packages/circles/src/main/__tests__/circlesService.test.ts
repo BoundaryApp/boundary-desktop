@@ -669,6 +669,18 @@ describe('circlesService', () => {
     await service.stopCircles();
   });
 
+  it('tells what hears of removed Circles about a deleted one, so its shared folders stop (BD-1043)', async () => {
+    stored.name = 'Ada';
+    stored.circles.set('c1', { namespace: 'n1', key: 'c1' });
+    const service = await load();
+    await service.ensureCirclesStarted();
+    const heard: string[] = [];
+    service.onCircleRemoved((key) => heard.push(key));
+    await service.deleteCircle('c1');
+    expect(heard).toEqual(['c1']);
+    await service.stopCircles();
+  });
+
   it('tells an admin who left, with a notification', async () => {
     stored.name = 'Ada';
     stored.circles.set('c1', { namespace: 'n1', key: 'c1' });

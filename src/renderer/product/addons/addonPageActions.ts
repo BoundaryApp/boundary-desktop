@@ -3,7 +3,7 @@ import type { AddonId, AddonInstallSnapshot, AddonListing } from '../../../share
 import { addonPill, engineDown, inProgress } from './addonCopy';
 import { errorText } from '../../../shared/utils/errorText';
 import { createIpcStore, useIpcStore } from '../../lib/ipcStore';
-import { forgetAddonInstall, reloadAddons } from './useAddons';
+import { forgetAddonInstall, forgetEndedAddonRun, reloadAddons } from './useAddons';
 import type { IpcResult } from '../../../shared/ipc/result';
 
 // What the add-on pages share: an IPC call that answers with a line to show, one action at a
@@ -56,7 +56,7 @@ export function useAddonActions(id: AddonId, refresh: () => Promise<void>, settl
     setBusy(false);
     settled();
     setError(failure);
-    forgetAddonInstall(id);
+    forgetEndedAddonRun(id);
     void reloadAddons();
     void refresh();
   };
@@ -167,7 +167,10 @@ export function switchAddon(id: AddonId, name: string, on: boolean, done: () => 
       () => (on ? window.electronAPI.addons.start(id) : window.electronAPI.addons.turnOff(id)),
       `Couldn’t turn ${on ? 'on' : 'off'} ${name}.`
     );
-    if (!failure) done();
+    if (!failure) {
+      forgetAddonInstall(id);
+      done();
+    }
     return failure;
   };
 }

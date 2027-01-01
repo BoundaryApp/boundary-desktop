@@ -12,3 +12,10 @@ export const Panel: React.FC<{ title: string; lead?: React.ReactNode; children?:
     {children}
   </section>
 );
+
+/** The end of a failed run's log. */
+export const LogTail: React.FC<{ lines: string[] }> = ({ lines }) => (
+  <pre className="max-h-48 max-w-full overflow-auto rounded-md border border-line bg-surface-0 p-2 font-mono text-2xs whitespace-pre-wrap text-fg-muted">
+    {lines.join('\n')}
+  </pre>
+);

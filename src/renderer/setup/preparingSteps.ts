@@ -22,9 +22,9 @@ export interface PreparingRow {
   startedAt?: number;
 }
 
-const ENGINE_STAGES: readonly RuntimeProvisionStage[] = ['configure', 'create', 'start', 'connect'];
+const ENGINE_STAGES: readonly RuntimeProvisionStage[] = ['configure', 'create', 'start', 'upgrade', 'connect'];
 
-/** Creating the machine has its own wait in its detail, so its slow hint comes later. */
+/** Creating or updating the machine has its own wait in its detail, so the slow hint comes later. */
 const CREATE_SLOW_MS = 5 * 60_000;
 
 function usesEngine(snapshot: RuntimeProvisionSnapshot): boolean {
@@ -49,6 +49,8 @@ function rowText(id: PreparingRowId, engine: boolean): { name: string; detail: s
       };
     case 'start':
       return { name: 'Start the engine', detail: 'Boots the virtual machine' };
+    case 'upgrade':
+      return { name: 'Update the engine', detail: 'Downloads about 900 MB, once. What is stored in the engine stays' };
     case 'connect':
       return { name: 'Wait for the engine to answer', detail: 'Checks that it accepts commands' };
     case 'checks':
@@ -66,7 +68,9 @@ export function preparingRows(snapshot: RuntimeProvisionSnapshot): PreparingRow[
   if (engine) {
     ids.push('configure');
     if (snapshot.reached.includes('create')) ids.push('create');
-    ids.push('start', 'connect');
+    ids.push('start');
+    if (snapshot.reached.includes('upgrade')) ids.push('upgrade');
+    ids.push('connect');
   }
   ids.push('checks');
   const currentId: PreparingRowId = snapshot.stage === 'ready' ? 'checks' : snapshot.stage;
@@ -82,7 +86,7 @@ export function preparingRows(snapshot: RuntimeProvisionSnapshot): PreparingRow[
 /** True when the running row has gone on long enough to say so. */
 export function preparingRowSlow(row: PreparingRow, now: number): boolean {
   if (row.look !== 'run' || row.startedAt === undefined) return false;
-  return now - row.startedAt >= (row.id === 'create' ? CREATE_SLOW_MS : SLOW_STAGE_MS);
+  return now - row.startedAt >= (row.id === 'create' || row.id === 'upgrade' ? CREATE_SLOW_MS : SLOW_STAGE_MS);
 }
 
 export function preparingDescription(snapshot: RuntimeProvisionSnapshot): string {

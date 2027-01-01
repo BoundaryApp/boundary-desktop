@@ -8,7 +8,6 @@ const twenty: AddonCatalogEntry = {
   id: 'twenty',
   name: 'Twenty',
   summary: 'CRM',
-  version: 'v2.55.0',
   profile: 'crm',
   flags: ['TWENTY_LOCAL_ENABLED', 'TWENTY_MCP_ENABLED'],
   services: ['twenty-server', 'twenty-worker', 'twenty-db', 'twenty-redis'],
@@ -66,6 +65,14 @@ describe('assessAddonFit', () => {
     const fit = assessAddonFit(twenty, facts({ usedMiB: 10957, hostMiB: 16384 }));
     expect(fit.memory).toBe('over');
     expect(fit.suggestedEngineMiB).toBeNull();
+  });
+
+  it('suggests nothing when the largest engine this Mac can spare still wouldn’t hold it', () => {
+    // 16 GiB spares 12: growing from 8 gives 12288, and 10500 + 2208 is more.
+    const fit = assessAddonFit(twenty, facts({ engineMiB: 8192, usedMiB: 10500, hostMiB: 16384 }));
+    expect(fit.memory).toBe('over');
+    expect(fit.suggestedEngineMiB).toBeNull();
+    expect(assessAddonFit(twenty, facts({ engineMiB: 8192, usedMiB: 10080, hostMiB: 16384 })).suggestedEngineMiB).toBe(12288);
   });
 
   it('suggests nothing on system Docker', () => {

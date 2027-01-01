@@ -31,7 +31,7 @@ import { isLocalAssistantStackMode } from '../localStackMode';
 import { THIS_HOST } from '../../../thisHost';
 import { conversationProjectId } from './hermesChatProjects';
 import { getHermesGatewaySession } from './hermesGatewaySession';
-import { listRunningTurns } from './hermesRunningTurns';
+import { busyChatIds } from './hermesRunningTurns';
 import {
   getActiveHermesProjectId,
   getStoredHermesProject,
@@ -772,11 +772,9 @@ async function normalizeProjectInference(
   };
 }
 
-/** True while a reply runs in one of the project's chats. */
+/** True while a reply runs in one of the project's chats, not while one only waits to start. */
 export function projectTurnRunning(projectId: string): boolean {
-  return listRunningTurns().some((turn) =>
-    turn.sessionIds.some((id) => conversationProjectId(id) === projectId)
-  );
+  return busyChatIds().some((id) => conversationProjectId(id) === projectId);
 }
 
 /**

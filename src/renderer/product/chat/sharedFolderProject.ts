@@ -34,7 +34,7 @@ function managerLine(managers: string[]): string {
   return joinNames(managers);
 }
 
-/** The Folders row's tag for a shared folder, and for one whose Circle this user left. */
+/** The Folders row's tag for a shared folder, and for one whose Circle this user left or deleted. */
 export const sharedTag = (circleName: string): string => `Shared · ${circleName}`;
 export const NO_LONGER_SHARED = 'No longer shared';
 
@@ -50,7 +50,7 @@ export function sharedRowView(
   if (folder.ended !== null) {
     return {
       tag: NO_LONGER_SHARED,
-      line: `You left ${folder.circleName} on ${sameDay(folder.ended)}. Nothing syncs now; the files stay here.`,
+      line: `Shared with ${folder.circleName} until ${sameDay(folder.ended)}. Nothing syncs now; the files stay here.`,
     };
   }
   const tag = sharedTag(folder.circleName);

@@ -50,6 +50,7 @@ const NAMES = [
   'useDirectUnread',
   'useOpenSlot',
   'useSharingAttention',
+  'useSharingText',
 ];
 
 // Each test may be the one that cold-imports the chat screen and the Circles entry (most of the

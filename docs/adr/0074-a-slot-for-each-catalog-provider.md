@@ -4,6 +4,7 @@
 - Status: Proposed
 - Parent: [0033](0033-inference-chains.md)
 - Amends: [0015](0015-inference-provider-slots.md) §1, [0033](0033-inference-chains.md) §1, §4
+- Amended by: [0033](0033-inference-chains.md) §5, 2026-12-30 (a one-entry cloud chain goes through the router where the stack can call this computer, so §6's direct path applies only where it can't)
 - Related: [0026](0026-model-key-lives-in-proxy-memory.md) (the key lives in proxy memory), [0017](0017-project-inference-pin.md) (project pin), [provider sign-up spec](../provider-signup-ux-study/spec.md)
 
 ## Context

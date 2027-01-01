@@ -13,7 +13,8 @@ import {
   resetHermesChatSessionsForTests,
   startHermesChatStream,
 } from '../hermesChatSessions';
-import { resetRunningTurnsForTests } from '../hermesRunningTurns';
+import { holdAgent, listRunningTurns, resetRunningTurnsForTests } from '../hermesRunningTurns';
+import { forgetAgentChats } from '../hermesAgentSessions';
 import { resetChatSessionFakes, resetModuleMocks } from './hermesChatSessionsFixture';
 
 const f = await vi.hoisted(async () => (await import('./hermesChatSessionsFixture')).createChatSessionFakes());
@@ -218,5 +219,56 @@ describe("an agent chat's activity", () => {
     await vi.waitFor(() => expect(f.turnLines()).not.toHaveLength(0));
     expect(f.turnLines()[0]).toMatchObject({ agent: 'ana', profile: 'ana', kind: 'dm' });
     expect(store.getSessionAgentSlug('ana-home')).toBe('ana');
+  });
+});
+
+describe('an agent being deleted', () => {
+  const send = (sessionId: string | undefined) =>
+    startHermesChatStream({ isDestroyed: () => false, send: vi.fn() } as never, {
+      requestId: 'r-held',
+      sessionId,
+      agentSlug: 'ana',
+      messages: [{ role: 'user', content: 'hi' }],
+    } as never);
+
+  it('refuses a message until it is released', async () => {
+    const release = holdAgent('ana');
+    expect(await send('ana-home')).toMatchObject({ success: false, error: 'This agent is being deleted.' });
+    expect(await send(undefined)).toMatchObject({ success: false, error: 'This agent is being deleted.' });
+    expect(f.submitPrompt).not.toHaveBeenCalled();
+    expect(listRunningTurns()).toEqual([]);
+    release();
+  });
+
+  it('refuses a message whose chat was still being resolved when the delete began', async () => {
+    f.resumeSession.mockResolvedValue({ sessionId: 'ana-home', messages: [] });
+    let release = () => {};
+    f.ensureConnected.mockImplementationOnce(async () => {
+      release = holdAgent('ana');
+      return {};
+    });
+    expect(await send('ana-home')).toMatchObject({ success: false, error: 'This agent is being deleted.' });
+    expect(f.submitPrompt).not.toHaveBeenCalled();
+    release();
+  });
+
+  it('leaves its chats out of a list that was already asking for them', async () => {
+    await listed();
+    f.listSessions.mockImplementation(async (opts?: { profile?: string | null }) => {
+      if (opts?.profile === 'ana') {
+        store.removeStoredAgent('ana', new Date());
+        forgetAgentChats('ana');
+      }
+      return (profiles[opts?.profile ?? ''] as HermesChatThreadSummary[]).map((r) => ({ ...r }));
+    });
+    expect(ids(await listed())).toEqual(['ben-home', 'main-1']);
+    expect(store.getSessionAgentSlug('ana-home')).toBeNull();
+  });
+
+  it('refuses a message from a window that hasn’t heard it is gone, and keeps no failed chat', async () => {
+    store.removeStoredAgent('ana', new Date());
+    expect(await send(undefined)).toMatchObject({ success: false, error: 'This agent was deleted.' });
+    expect(f.submitPrompt).not.toHaveBeenCalled();
+    expect(store.addFailedTurn).not.toHaveBeenCalled();
   });
 });

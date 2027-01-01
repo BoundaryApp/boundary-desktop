@@ -1,12 +1,23 @@
 import { APP_NAME } from '../../../shared/buildIdentity';
 import { ELEVATED_RUNS_CHECKED } from './hostRunSystem';
+import {
+  FINISH_STEP_TOOL,
+  PLAN_DETAIL_MAX,
+  PLAN_STEPS_MAX,
+  PLAN_TITLE_MAX,
+  PROPOSE_PLAN_TOOL,
+  STEP_ID_MAX,
+  STEP_OUTCOMES,
+  STEP_QUESTION_MAX,
+  STEP_SUMMARY_MAX,
+} from '../../../shared/stepPlans';
 import { SIGNUP_REPORT_STATUSES, SIGNUP_REPORT_TEXT_MAX, SIGNUP_STEPS } from '../../../shared/providerSignupRuns';
 /**
  * The host tools Boundary offers Hermes. Boundary defines this list; it is never taken from the
  * container, and it doesn't change while a session is connected (ADR 0027 §7). The one exception
- * is `offer_setup`, listed only while no calendar is connected (and `report_signup_step` and
- * `host_run`, listed only while their switches are on): the bridge has no stream to send
- * `tools/list_changed` on, so Boundary changes the listing just before the `reload.mcp` that a
+ * is `offer_setup`, listed only while no calendar is connected (and `report_signup_step`,
+ * `host_run`, `propose_plan` and `finish_step`, listed only while their switches are on): the bridge has no
+ * stream to send `tools/list_changed` on, so Boundary changes the listing just before the `reload.mcp` that a
  * calendar connect or removal already makes, and Hermes lists the tools again as it reconnects.
  */
 
@@ -172,7 +183,9 @@ export const HOST_TOOLS = defineHostTools([
     title: 'Save a file',
     description:
       "Save text to a file on the user's computer. The user chooses where in a Save dialog every " +
-      'time, starting from `suggested_name`. Returns the path, or nothing if they cancel.',
+      'time, starting from `suggested_name`. Returns the path, or nothing if they cancel. In a project ' +
+      "chat, save in the project's folder with your own `write_file` instead, unless the user asks for " +
+      'the file somewhere else.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -262,6 +275,74 @@ export const HOST_TOOLS = defineHostTools([
     annotations: { readOnlyHint: true },
   },
   {
+    // ADR 0086: the chat draws the card from this call, so the plan is never read out of reply text.
+    name: PROPOSE_PLAN_TOOL,
+    title: 'Propose a plan',
+    description:
+      `Show the user your plan for a job as a card of steps in this chat. Use it when the user asks you to ` +
+      'plan a job or asks how you would go about one, instead of writing the steps in your reply. The user ' +
+      'sets on the card what happens as each step starts and finishes. To change a plan, call it again with ' +
+      'the whole new plan. `todo_list` is your own checklist, which is not shown as a plan. Do not start ' +
+      'the work after calling this.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', maxLength: PLAN_TITLE_MAX, description: 'A short name for the job.' },
+        steps: {
+          type: 'array',
+          minItems: 1,
+          maxItems: PLAN_STEPS_MAX,
+          description: 'The steps, in the order you would do them.',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', maxLength: PLAN_TITLE_MAX, description: 'The step in a few words.' },
+              detail: {
+                type: 'string',
+                maxLength: PLAN_DETAIL_MAX,
+                description: 'What you mean to do: the files, services or people it touches, and any change it makes.',
+              },
+            },
+            required: ['title', 'detail'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['title', 'steps'],
+      additionalProperties: false,
+    },
+  },
+  {
+    // ADR 0086: no `readOnlyHint`, and like `report_signup_step` it only records text, so it needs no approval.
+    name: FINISH_STEP_TOOL,
+    title: 'Finish a plan step',
+    description:
+      `Report how a plan step ${APP_NAME} gave you ended. Use it only when the request gives you a run id and ` +
+      'a step id. Call it once, when you have done what you can on the step, then end your turn. Use outcome ' +
+      '"done" when the step is complete, "blocked" when you need an answer from the user to complete it, and ' +
+      '"failed" when it can\'t be completed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        run_id: { type: 'string', maxLength: STEP_ID_MAX, description: 'The run id from the request.' },
+        step_id: { type: 'string', maxLength: STEP_ID_MAX, description: 'The step id from the request.' },
+        summary: {
+          type: 'string',
+          maxLength: STEP_SUMMARY_MAX,
+          description: 'What you did and what came of it, including any change you made.',
+        },
+        outcome: { type: 'string', enum: [...STEP_OUTCOMES] },
+        question: {
+          type: 'string',
+          maxLength: STEP_QUESTION_MAX,
+          description: 'With "blocked": what you need the user to answer.',
+        },
+      },
+      required: ['run_id', 'step_id', 'summary', 'outcome'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'get_app_status',
     title: `Read ${APP_NAME}'s status`,
     description:
@@ -289,18 +370,22 @@ export function isHostToolName(name: string): name is HostToolName {
   return HOST_TOOLS.some((tool) => tool.name === name);
 }
 
+const STEP_PLAN_TOOLS: readonly string[] = [PROPOSE_PLAN_TOOL, FINISH_STEP_TOOL];
+
 /** The tools `tools/list` returns now. */
 export function listedHostTools(state: {
   offerCalendarSetup: boolean;
   agentAppAccess: boolean;
   providerSignup: boolean;
   hostRun: boolean;
+  stepPlans: boolean;
 }): HostToolDefinition[] {
   return HOST_TOOLS.filter(
     (tool) =>
       (tool.name !== OFFER_SETUP_TOOL || state.offerCalendarSetup) &&
       (tool.name !== SIGNUP_TOOL || state.providerSignup) &&
       (tool.name !== HOST_RUN_TOOL || state.hostRun) &&
+      (!STEP_PLAN_TOOLS.includes(tool.name) || state.stepPlans) &&
       (!AGENT_APP_TOOLS.includes(tool.name) || state.agentAppAccess)
   );
 }

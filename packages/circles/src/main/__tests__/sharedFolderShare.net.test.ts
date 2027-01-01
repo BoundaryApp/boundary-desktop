@@ -75,6 +75,7 @@ async function person(name: string): Promise<Person> {
   manager = new SharedFolderManager({
     request: (body) => handleFolderRequest(net.folders, rt, body),
     circles: () => net.snapshot().circles,
+    keptCircles: () => net.snapshot().circles.map((circle) => circle.key),
     identity: () => net.snapshot().identity,
     setRecord: (circle, app, record, value, keep) => net.setRecord(circle, app, 'member', record, value, { keep }),
     deleteRecord: (circle, app, record) => net.deleteRecord(circle, app, 'member', record),

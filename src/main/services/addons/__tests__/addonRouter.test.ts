@@ -46,7 +46,8 @@ describe('routeAddonInstaller', () => {
         start: call('start'),
         turnOff: call('turnOff'),
         remove: call('remove'),
-        snapshot: () => snap,
+        // A new object each time, as the progress bridge builds it.
+        snapshot: () => snap && { ...snap },
         onChange: (cb: (s: AddonInstallSnapshot) => void) => {
           listeners.add(cb);
           return () => listeners.delete(cb);
@@ -71,6 +72,9 @@ describe('routeAddonInstaller', () => {
     twenty.emit({ id: 'twenty', kind: 'install', steps: [], done: true });
     expect(routed.snapshot()?.id).toBe('twenty');
     expect(seen).toEqual(['actual', 'twenty']);
+    // Not the first that has one: Actual comes before Twenty.
+    actual.emit({ id: 'actual', kind: 'install', steps: [], done: true });
+    expect(routed.snapshot()?.id).toBe('actual');
   });
 
   it('sends Bitwarden’s runs to its installer, with no restart and no image choice', async () => {
@@ -171,6 +175,26 @@ describe('routeAddonInstaller', () => {
     await expect(routed.restart('n8n')).rejects.toThrow('Nothing is waiting for a restart.');
     n8n.emit({ id: 'n8n', kind: 'install', steps: [], done: true });
     expect(routed.snapshot()?.id).toBe('n8n');
+  });
+
+  it('passes Make room on to every installer that has it', async () => {
+    const asked: Record<string, unknown[]> = {};
+    const recording = (id: string) => {
+      const { runner } = fakeRunner();
+      return { ...runner, install: async (...args: unknown[]): Promise<void> => void (asked[id] = args) };
+    };
+    const routed = routeAddonInstaller(
+      recording('twenty') as unknown as TwentyInstaller,
+      recording('actual') as unknown as ActualInstaller,
+      recording('bitwarden') as unknown as BitwardenInstaller,
+      undefined,
+      undefined,
+      { n8n: recording('n8n') as unknown as BuiltinAddonInstaller, lightrag: recording('lightrag') as unknown as BuiltinAddonInstaller }
+    );
+    for (const id of ['twenty', 'actual', 'bitwarden', 'n8n', 'lightrag'] as const) {
+      await routed.install(id, { makeRoom: true });
+      expect(asked[id]?.[0]).toMatchObject({ makeRoom: true });
+    }
   });
 
   it('throws when called for an installer this build was not given, or an id it does not know', () => {

@@ -10,6 +10,7 @@ import { pickPaths } from '../openDialog';
 import { pickSavePathIn } from '../saveDialog';
 import { persistDebugLog } from '../../persistDebugLog';
 import { loggedDialog } from './dialogLog';
+import { isFeatureFlagOn } from '../../featureFlags';
 import { getSignupRunHost } from '../providerSignup/signupRunHost';
 import { requestHostBridgeApproval, watchHostBridgeStop } from './approvals';
 import { randomUUID } from 'node:crypto';
@@ -63,6 +64,13 @@ let agentAppSource: AgentAppSource = {
 
 export function setAgentAppSource(source: AgentAppSource): void {
   agentAppSource = source;
+}
+
+/** Set by the plan run host. Until one is, no step is in flight. */
+let stepReporter: HostToolDeps['reportStep'] = () => ({ ok: false, message: 'No plan step is running.' });
+
+export function setStepReporter(reporter: HostToolDeps['reportStep']): void {
+  stepReporter = reporter;
 }
 
 /**
@@ -155,6 +163,8 @@ export const hostToolDeps: HostToolDeps = {
   now: () => Date.now(),
   calendarConnected: () => hasCalendarAccounts(),
   recordSignupReport: (runId, report) => getSignupRunHost().report(runId, report),
+  stepPlansOn: () => isFeatureFlagOn('BOUNDARY_STEP_PLANS'),
+  reportStep: (report) => stepReporter(report),
   agentApp: {
     check: () => agentAppSource.check(),
     status: () => agentAppSource.status(),

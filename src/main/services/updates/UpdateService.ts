@@ -87,7 +87,10 @@ export interface UpdateServiceDeps {
   updater: AppUpdater;
   squirrel: SquirrelUpdater;
   store: UpdateStore;
+  /** What the assistant stack is doing. */
   runningWork: () => Promise<RunningWorkItem[]>;
+  /** Whether a Circle call is on here. Restarting the app leaves it. */
+  callLive: () => boolean;
   /** Stop the stack the way a quit does, then hand over to Squirrel. */
   installAndRestart: () => void;
   onChange: (snapshot: UpdateSnapshot) => void;
@@ -100,6 +103,8 @@ function failureReason(error: unknown): string {
   if (typeof code === 'string') return code;
   return typeof name === 'string' ? name : typeof error;
 }
+
+const LIVE_CALL: RunningWorkItem = { id: 'call', kind: 'call', title: 'A Circle call', detail: 'Restarting leaves it' };
 
 /** Offers, downloads and installs app updates. Nothing downloads until the user says so. */
 export class UpdateService {
@@ -267,7 +272,7 @@ export class UpdateService {
   async restart(options: { force: boolean }): Promise<UpdateRestartResult> {
     if (this.phase !== 'ready') return { status: 'not-ready' };
     if (!options.force) {
-      const items = await this.deps.runningWork();
+      const items = await this.work();
       if (items.length > 0) return { status: 'work-running', items };
     }
     this.stopWaiting();
@@ -275,7 +280,7 @@ export class UpdateService {
     return { status: 'restarting' };
   }
 
-  /** Wait for the listed work only. Work started later doesn't postpone the restart. */
+  /** Wait for the listed work only. Work started later doesn't postpone the restart, but a call does. */
   restartWhenFinished(items: RunningWorkItem[]): void {
     if (this.phase !== 'ready') return;
     this.waiting = items.map((item) => ({ ...item, finished: false }));
@@ -384,16 +389,24 @@ export class UpdateService {
     this.changed();
   }
 
+  private async work(): Promise<RunningWorkItem[]> {
+    const items = await this.deps.runningWork();
+    return this.deps.callLive() ? [LIVE_CALL, ...items] : items;
+  }
+
   private async pollWork(): Promise<void> {
     let items: RunningWorkItem[];
     try {
-      items = await this.deps.runningWork();
+      items = await this.work();
     } catch {
       return;
     }
     if (this.waitTimer === null) return;
     const running = new Set(items.map((item) => item.id));
     this.waiting = this.waiting.map((item) => ({ ...item, finished: !running.has(item.id) }));
+    if (running.has(LIVE_CALL.id) && !this.waiting.some((item) => item.id === LIVE_CALL.id)) {
+      this.waiting.push({ ...LIVE_CALL, finished: false });
+    }
     if (this.waiting.every((item) => item.finished)) {
       this.stopWaiting();
       this.startLastCall();
@@ -404,6 +417,12 @@ export class UpdateService {
   private startLastCall(): void {
     this.restartIn = LAST_CALL_SECONDS;
     this.lastCallTimer = setInterval(() => {
+      if (this.deps.callLive()) {
+        // A call began during the countdown: wait for it, and count down again after.
+        this.stopWaiting();
+        this.restartWhenFinished([LIVE_CALL]);
+        return;
+      }
       const left = (this.restartIn ?? 1) - 1;
       if (left > 0) {
         this.restartIn = left;

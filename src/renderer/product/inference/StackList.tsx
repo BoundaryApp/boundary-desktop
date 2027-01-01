@@ -161,6 +161,8 @@ export interface StackListProps {
   addRow?: boolean;
   /** False while adding can't help, such as when the list's first entry can't be saved. */
   canAdd?: boolean;
+  /** Ends the Local row's second line, such as whether it's shared. */
+  localNote?: string | null;
   /** Where connecting and signing in happen for this level. */
   showSources: () => void;
   /** Why the level can't save a list, or null; a move that would make one is disabled. */
@@ -189,6 +191,7 @@ export const StackList: React.FC<StackListProps> = ({
   onAdd,
   addRow = true,
   canAdd = true,
+  localNote = null,
   showSources,
   refuses = () => null,
   privacyLine = true,
@@ -237,7 +240,7 @@ export const StackList: React.FC<StackListProps> = ({
                           ? fix
                             ? rung.view.detail
                             : skippedNote(rung.view, index === 0 ? 'first' : 'fallback')
-                          : rung.row.meta}
+                          : [rung.row.meta, rung.entry.slot === 'local' ? localNote : null].filter(Boolean).join(' · ')}
                     </span>
                   </span>
                 </button>
@@ -381,6 +384,7 @@ export function EntryDetails({
   showSources,
   privateProject = false,
   projectFloor,
+  sharing,
   also,
 }: {
   rung: Rung;
@@ -393,6 +397,8 @@ export function EntryDetails({
   privateProject?: boolean;
   /** That project's own minimum level, when it allows lower than Pool settings' private one. */
   projectFloor?: TrustLevel;
+  /** Say on the Local entry whether it's shared with Circles; `onChange` opens where that's set, or is null with no Circle. */
+  sharing?: { line: string; onChange: (() => void) | null };
   /** The model's other routes under Also available; left out, the section isn't drawn. */
   also?: RouteSwitch;
 }) {
@@ -469,6 +475,19 @@ export function EntryDetails({
         <dd>{reason ?? 'Ready'}</dd>
         <dt>Private projects</dt>
         <dd>{state?.private ? 'Can use it' : 'Never sent here'}</dd>
+        {sharing && entry.slot === 'local' ? (
+          <>
+            <dt>Sharing</dt>
+            <dd>
+              {sharing.line}
+              {sharing.onChange ? (
+                <Button variant="link" type="button" className="ml-1.5 h-auto p-0" aria-label="Change sharing" onClick={sharing.onChange}>
+                  Change
+                </Button>
+              ) : null}
+            </dd>
+          </>
+        ) : null}
       </dl>
       {also ? <AlsoAvailable also={also} /> : null}
       <div className="wb-inf-bar">

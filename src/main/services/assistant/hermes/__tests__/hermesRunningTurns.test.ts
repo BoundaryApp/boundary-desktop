@@ -131,4 +131,104 @@ describe('hermesRunningTurns', () => {
       expect(next.signal.aborted).toBe(true);
     });
   });
+
+  describe('a turn that waits in line', () => {
+    it('is listed as held, and as running under its new ids once it starts', async () => {
+      const { openTurn, beginRunningTurn, listRunningTurns, listSubmittedTurns, busyChatIds, runningTurnStates } =
+        await import('../hermesRunningTurns');
+      openTurn('r1', ['chat-a']);
+      beginRunningTurn('r1', ['chat-a'], null, 'held');
+      expect(listRunningTurns()).toEqual([expect.objectContaining({ requestId: 'r1', admission: 'held' })]);
+      expect(listSubmittedTurns()).toEqual([]);
+      expect(busyChatIds()).toEqual([]);
+      expect(runningTurnStates()).toEqual([]);
+      beginRunningTurn('r1', ['chat-a', 'chat-a-live'], null, 'running');
+      expect(listSubmittedTurns()).toEqual([
+        expect.objectContaining({ sessionIds: ['chat-a', 'chat-a-live'], admission: 'running' }),
+      ]);
+      expect(busyChatIds()).toEqual(['chat-a', 'chat-a-live']);
+      expect(runningTurnStates()).toEqual([{ requestId: 'r1', stopped: false }]);
+    });
+
+    it('leaves the pool floor of its chat’s running turn when it is withdrawn', async () => {
+      const { openTurn, beginRunningTurn, endRunningTurn, notePoolFloorSent, poolFloorSent } = await import(
+        '../hermesRunningTurns'
+      );
+      const running = openTurn('r1', ['chat-a']);
+      beginRunningTurn('r1', ['chat-a'], null);
+      notePoolFloorSent('chat-a', 'A');
+      const waiting = openTurn('r2', ['chat-a']);
+      beginRunningTurn('r2', ['chat-a'], null, 'held');
+      endRunningTurn('r2', waiting);
+      expect(poolFloorSent('chat-a')).toBe('A');
+      endRunningTurn('r1', running);
+      expect(poolFloorSent('chat-a')).toBeUndefined();
+    });
+
+    it('counts a chat as busy from its check, before its turn is listed', async () => {
+      const { busyChatIds } = await import('../hermesRunningTurns');
+      const { joinTurnLine } = await import('../workloadScheduler');
+      const place = joinTurnLine({ requestId: 'r1', sessionIds: ['chat-a'], sentAt: 0, signal: new AbortController().signal });
+      expect(busyChatIds()).toEqual([]);
+      place.enter();
+      expect(busyChatIds()).toEqual(['chat-a']);
+      place.leave();
+      expect(busyChatIds()).toEqual([]);
+    });
+  });
+
+  describe('a request at the model gate', () => {
+    const keyOf = (id: string) => (id === 'branch' ? 'chat-a' : id);
+    const run = async () => {
+      const turns = await import('../hermesRunningTurns');
+      turns.openTurn('r1', ['branch']);
+      turns.beginRunningTurn('r1', ['branch'], null);
+      sent.length = 0;
+      return turns;
+    };
+    const listed = (turns: Awaited<ReturnType<typeof run>>) => turns.listRunningTurns()[0];
+
+    it('marks the running turn of its key until every waiting request is let go', async () => {
+      const turns = await run();
+      turns.noteTurnGateWait('chat-a', true, keyOf);
+      turns.noteTurnGateWait('chat-a', true, keyOf);
+      expect(listed(turns).atGate).toBe(true);
+      turns.noteTurnGateWait('chat-a', false, keyOf);
+      expect(listed(turns).atGate).toBe(true);
+      turns.noteTurnGateWait('chat-a', false, keyOf);
+      expect(listed(turns).atGate).toBeUndefined();
+      expect(sent).toHaveLength(2);
+    });
+
+    // A title or memory call of the chat can wait while its next turn streams.
+    it.each(['message.delta', 'reasoning.delta', 'tool.start', 'tool.complete'])(
+      'takes the mark off once the turn shows it is going (%s)',
+      async (event) => {
+        const turns = await run();
+        turns.noteTurnGateWait('chat-a', true, keyOf);
+        gw.emit(event, { session_id: 'someone-else', payload: {} });
+        expect(listed(turns).atGate).toBe(true);
+        sent.length = 0;
+        gw.emit(event, { session_id: 'branch', payload: {} });
+        gw.emit(event, { session_id: 'branch', payload: {} });
+        expect(listed(turns).atGate).toBeUndefined();
+        expect(sent).toHaveLength(1);
+        turns.noteTurnGateWait('chat-a', false, keyOf);
+        expect(listed(turns).atGate).toBeUndefined();
+        turns.noteTurnGateWait('chat-a', true, keyOf);
+        expect(listed(turns).atGate).toBe(true);
+      }
+    );
+
+    it('ignores a key with no submitted turn', async () => {
+      const turns = await run();
+      turns.noteTurnGateWait('other', true, keyOf);
+      turns.openTurn('r2', ['chat-h']);
+      turns.beginRunningTurn('r2', ['chat-h'], null, 'held');
+      sent.length = 0;
+      turns.noteTurnGateWait('chat-h', true, keyOf);
+      expect(turns.listRunningTurns().map((t) => t.atGate)).toEqual([undefined, undefined]);
+      expect(sent).toEqual([]);
+    });
+  });
 });

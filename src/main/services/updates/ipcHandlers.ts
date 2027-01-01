@@ -10,7 +10,10 @@ import { SOVEREIGN_AGENT_STACK_VERSION } from '../../../shared/assistantStackCon
 import { handle } from '../../ipc';
 import { persistDebugLog, serializeError } from '../../persistDebugLog';
 import { broadcast } from '../windows';
+import { setChannelService } from '../channel/currentChannel';
+import { createChannelService, type ChannelSerials, type ChannelService } from '../channel/channelService';
 import { runningWork } from '../runningWork';
+import { isCallLive } from '../../callQuit';
 import { removeLegacyUpdateFiles } from './legacyUpdateFiles';
 import { readShipItStatus } from './shipItStatus';
 import { storedFeedKey } from './feedKey';
@@ -20,12 +23,15 @@ import { APP_ID, APP_NAME } from '../../../shared/buildIdentity';
 
 declare const __BOUNDARY_UPDATE_FEED_URL__: string | undefined;
 declare const __BOUNDARY_UPDATE_KEY_REQUIRED__: boolean | undefined;
+declare const __BOUNDARY_CHANNEL_BASE_URL__: string | undefined;
 
 interface UpdatesFileShape extends UpdateStoreShape {
   moveToApplicationsOffered?: boolean;
+  channelSerials?: ChannelSerials;
 }
 
 let service: UpdateService | null = null;
+let channelService: ChannelService | null = null;
 let settings: Store<UpdatesFileShape> | null = null;
 
 /** The platforms with an update path: Squirrel.Mac through electron-updater, and Squirrel.Windows. */
@@ -113,6 +119,7 @@ export function registerUpdateHandlers(
     squirrel,
     store,
     runningWork,
+    callLive: isCallLive,
     installAndRestart,
     onChange: (snapshot) => {
       broadcast('updates:state', snapshot);
@@ -124,9 +131,26 @@ export function registerUpdateHandlers(
     log: (message, details) => persistDebugLog('updates', message, details),
   });
   service = updates;
+  // Separate from the app's own updates: an app that can't update itself still reads this file.
+  const channelFile = createChannelService({
+    isPackaged: app.isPackaged,
+    baseUrl: typeof __BOUNDARY_CHANNEL_BASE_URL__ === 'string' ? __BOUNDARY_CHANNEL_BASE_URL__ : '',
+    env: process.env,
+    dir: join(app.getPath('userData'), 'update-channel'),
+    settings: () => updates.snapshot(),
+    serials: { get: () => store.get('channelSerials'), set: (serials) => store.set('channelSerials', serials) },
+    fetchImpl: (input, init) => net.fetch(input instanceof URL ? input.href : input, init),
+    log: (message, details) => persistDebugLog('updates', message, details),
+  });
+  channelService = channelFile;
+  setChannelService(channelFile);
+  channelFile.onChange(() => broadcast('addons:offers-changed'));
 
   handle('updates:get-state', () => updates.snapshot());
-  handle('updates:check', () => updates.check({ manual: true }));
+  handle('updates:check', () => {
+    void channelFile.refresh();
+    return updates.check({ manual: true });
+  });
   handle('updates:download', () => updates.download());
   handle('updates:restart', (_event, options) => updates.restart(options));
   handle('updates:restart-when-finished', (_event, items) => updates.restartWhenFinished(items));
@@ -134,8 +158,17 @@ export function registerUpdateHandlers(
   handle('updates:close-card', () => updates.closeCard());
   handle('updates:close-updated', () => updates.closeUpdated());
   handle('updates:skip-version', () => updates.skipVersion());
-  handle('updates:set-channel', (_event, channel) => updates.setChannel(channel));
-  handle('updates:set-checks-enabled', (_event, enabled) => updates.setChecksEnabled(enabled));
+  handle('updates:set-channel', (_event, channel) => {
+    // Stores the choice before it returns, so the refresh reads the new channel.
+    const checked = updates.setChannel(channel);
+    void channelFile.refresh();
+    return checked;
+  });
+  handle('updates:set-checks-enabled', (_event, enabled) => {
+    const snapshot = updates.setChecksEnabled(enabled);
+    void channelFile.refresh();
+    return snapshot;
+  });
   handle('updates:set-feed-key', (_event, key) => updates.setFeedKey(key));
   handle('updates:move-to-applications', () => {
     app.moveToApplicationsFolder();
@@ -194,6 +227,7 @@ export async function startUpdates(): Promise<void> {
   if (!service) return;
   void clearLegacyUpdateFiles();
   void logShipItStatus();
+  channelService?.start();
   if (service.snapshot().blocked === 'not-in-applications') {
     await offerMoveToApplications().catch((error: unknown) => {
       persistDebugLog('updates', 'move to Applications failed', serializeError(error));
@@ -211,6 +245,7 @@ export function updateMenuItem(): { label: string; click: () => void } {
   return {
     label: 'Check for Updates…',
     click: () => {
+      void channelService?.refresh();
       void service?.check({ manual: true });
       broadcast('updates:open');
     },

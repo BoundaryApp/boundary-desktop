@@ -1,10 +1,14 @@
 import { createAppEvent } from '../../lib/appEvent';
 
+/** The tabs of Inference (inference stack spec decision 1). */
+export type InferenceTab = 'stack' | 'models' | 'connections' | 'sharing';
+
 /**
- * Open Inference, at a person's row in From your Circles when `person` names their identity, or
+ * Open Inference on `tab`, at a person's row in From your Circles when `person` names their identity, or
  * with the Confidential providers add sheet open when `addConfidentialProvider` is set.
  */
 export interface OpenInferenceRequest {
+  tab?: InferenceTab;
   person?: string;
   addConfidentialProvider?: boolean;
 }

@@ -23,7 +23,7 @@ import {
 } from './AddonDetailParts';
 import { hostOf } from '../../../shared/utils/endpointUrl';
 import { APP_NAME } from '../../../shared/buildIdentity';
-import { callIpc, useAddonActions, useRefreshOnOpen } from './addonPageActions';
+import { callIpc, switchAddon, useAddonActions, useRefreshOnOpen } from './addonPageActions';
 import { Panel } from './AddonPanel';
 import { StoppedAddonCallout } from './AddonStoppedAlert';
 import {
@@ -36,7 +36,8 @@ import {
   stateMessage,
   useActualOverview,
 } from './useActual';
-import { startAddonInstall, useAddonInstall, useAddonListing } from './useAddons';
+import { useAddonInstall, useAddonListing } from './useAddons';
+import { useAddonGet, WaitingForWork } from './useAddonGet';
 import { AddonFromYourCircles, SharedWithCircles, shareWordsOf, type ShareWords } from './SharedServices';
 import { serviceIdOf } from '@boundary/circles/shared';
 import { THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
@@ -140,16 +141,16 @@ export const ActualDetail: React.FC<{
 
   // Decision 22: check the stored sign-ins when the page opens, and again after a run ends.
   useRefreshOnOpen(install, refreshActual);
+  const get = useAddonGet('actual', onInstallStarted);
 
   if (!listing) return null;
-  const { entry, fit } = listing;
+  const { entry, version, fit } = listing;
   const words = shareWordsOf(entry);
   const budgets = overview?.budgets ?? [];
   const local = budgets.filter((b) => b.local);
   const remote = budgets.filter((b) => !b.local);
   const running = inProgress(install);
   const down = engineDown(listing);
-  const canGet = !down && fit.verdict !== 'over';
   const serverOn = listing.installed;
   const serverSetUp = serverOn || Boolean(overview?.localSetUp);
   // Remote budgets alone still run Actual here (its MCP containers), so the page says On.
@@ -159,16 +160,7 @@ export const ActualDetail: React.FC<{
       : addonPill(listing, install, remote.length);
   const existing = budgets.map((b) => b.slug);
 
-  const get = () => {
-    startAddonInstall('actual', 'read');
-    onInstallStarted();
-  };
-
-  const turnOff = () =>
-    act(async () => {
-      const result = await callIpc(() => window.electronAPI.addons.turnOff('actual'), `Couldn’t turn off ${entry.name}.`);
-      return typeof result === 'string' ? result : null;
-    });
+  const turnOff = () => act(switchAddon('actual', entry.name, false, () => undefined));
 
   const disconnect = (budget: ActualBudget) =>
     act(async () => {
@@ -207,6 +199,7 @@ export const ActualDetail: React.FC<{
     <div className="flex flex-col gap-5">
       <AddonPageTop
         entry={entry}
+        version={version}
         pill={pill}
         running={running}
         onShowProgress={onInstallStarted}
@@ -225,8 +218,8 @@ export const ActualDetail: React.FC<{
             <p className="text-xs leading-relaxed text-fg-muted">{SETUP_WAYS.actual.here}</p>
             <Facts items={hereFacts(entry)} />
             <div>
-              <Button type="button" disabled={!canGet} onClick={get}>
-                Get
+              <Button type="button" disabled={!get.canGet} onClick={() => get.get('read')}>
+                {get.label('Get')}
               </Button>
             </div>
           </SetupPath>
@@ -242,6 +235,8 @@ export const ActualDetail: React.FC<{
           </SetupPath>
         </div>
       ) : null}
+
+      <WaitingForWork get={get} />
 
       <div className="grid items-start gap-4 lg:grid-cols-[1.4fr_1fr]">
         <div className="flex flex-col gap-4">
@@ -306,7 +301,8 @@ export const ActualDetail: React.FC<{
                   : `Off. Its budgets are still on ${THIS_HOST}.`
               }
               locked={busy || running}
-              canTurnOn={canGet}
+              canTurnOn={get.canGet}
+              turnOnLabel={get.label('Turn on')}
               offOpen={dialog?.kind === 'off'}
               busy={busy}
               offTitleId="actual-off-title"
@@ -320,7 +316,7 @@ export const ActualDetail: React.FC<{
               }${remote.length ? `${remote.map(budgetName).join(', ')} stays connected. ` : ''}Its budgets stay on ${THIS_HOST}.`}
               onDialog={(kind) => setDialog(kind && { kind })}
               onTurnOff={() => void turnOff()}
-              onTurnOn={get}
+              onTurnOn={() => get.get('read')}
               actions={
                 serverOn ? (
                   <>
@@ -346,7 +342,7 @@ export const ActualDetail: React.FC<{
               ) : null}
             </AddonSwitchPanel>
           ) : null}
-          {!serverSetUp && !running ? <FitOrStackDown listing={listing} down={down} /> : null}
+          {!running && (!serverSetUp || (!serverOn && fit.verdict === 'over')) ? <FitOrStackDown listing={listing} down={down} /> : null}
           {words ? <AddonFromYourCircles words={words} /> : null}
         </div>
         <div className="flex flex-col gap-4">
@@ -359,7 +355,7 @@ export const ActualDetail: React.FC<{
               </p>
             </Panel>
           )}
-          <ToolsAndUpdates entry={entry} />
+          <ToolsAndUpdates listing={listing} onShowProgress={onInstallStarted} />
         </div>
       </div>
 

@@ -20,7 +20,8 @@ import {
   flagOn,
   readStackFile,
   scriptFailure,
-  type AddonScriptLine,
+  type AddonRunOptions,
+  type EnableOptions,
   type AddonScriptOutcome,
   type PlainOutcome,
 } from './addonScript';
@@ -135,7 +136,7 @@ export function emailSettingsInput(input: unknown): EmailSettingsInput {
   if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== since) {
     throw new Error('Enter the start date as YYYY-MM-DD.');
   }
-  if (typeof i.attachments !== 'boolean') throw new Error('Say whether to include attachment text.');
+  if (typeof i.attachments !== 'boolean') throw new Error('Say whether to include attachment names, types and sizes.');
   if (typeof i.drafts !== 'boolean') throw new Error('Say whether drafts are on.');
   return { since, attachments: i.attachments, drafts: i.drafts };
 }
@@ -147,7 +148,7 @@ export interface EmailServiceDeps {
   run(
     script: 'addon.sh',
     args: string[],
-    options?: { onLine?: (l: AddonScriptLine) => void; timeoutMs?: number }
+    options?: AddonRunOptions
   ): Promise<AddonScriptOutcome>;
   /** The `email-indexer` compose log with timestamps, or null when it can't be read. */
   indexerLog(): Promise<string | null>;
@@ -169,7 +170,7 @@ export interface EmailService {
   removeAccount(slug: string): Promise<AddonScriptResult>;
   setSettings(input: EmailSettingsInput): Promise<AddonScriptResult>;
   /** `addon.sh enable email --json`, under the caller's lock. */
-  enable(options?: { onLine?: (l: AddonScriptLine) => void }): Promise<AddonScriptOutcome>;
+  enable(options?: EnableOptions): Promise<AddonScriptOutcome>;
   onChange(cb: (o: EmailOverview) => void): () => void;
 }
 
@@ -384,8 +385,8 @@ export function createEmailService(deps: EmailServiceDeps): EmailService {
     }
   };
 
-  const enableUnlocked = async (options: { onLine?: (l: AddonScriptLine) => void } = {}): Promise<AddonScriptOutcome> => {
-    return enableAddon(deps, 'email', { onLine: options.onLine });
+  const enableUnlocked = async (options: EnableOptions = {}): Promise<AddonScriptOutcome> => {
+    return enableAddon(deps, 'email', options);
   };
 
   return {

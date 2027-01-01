@@ -45,7 +45,9 @@ import {
   getOrchestratorRecord,
   getProjectAgentMembership,
   getAgentThreadMaps,
+  forgetDeletedAgent,
   getStoredAgent,
+  listDeletedAgents,
   listStoredAgents,
   noteAgentMade,
   setSessionAgentSlug,
@@ -54,6 +56,7 @@ import {
   getStoredChannel,
   listStoredChannels,
 } from './hermesAgentStore';
+import { agentHeld } from './hermesRunningTurns';
 import { createSerialQueue } from '../../../../shared/utils/serialQueue';
 import { hasStackCapability, stackCapabilityRefusal } from '../../stackHost/capabilities';
 import { errorIdentity, errorText } from '../../../../shared/utils/errorText';
@@ -61,7 +64,7 @@ import { profileDirRel, readHermesProfileFolder } from './hermesProfilePaths';
 import type { IpcResult } from '../../../../shared/ipc/result';
 import { persistDebugLog } from '../../../persistDebugLog';
 
-const RESERVED_SLUGS = new Set([
+export const RESERVED_SLUGS = new Set([
   BUILTIN_ASSISTANT_SLUG,
   'hermes',
   'browser',
@@ -70,7 +73,7 @@ const RESERVED_SLUGS = new Set([
 ]);
 
 /** Relative to the stack's `data` folder. */
-const REGISTRY_REL = 'hermes/agents/registry.json';
+export const REGISTRY_REL = 'hermes/agents/registry.json';
 
 /**
  * Agents in Hermes's registry.json. Async: the agent list asks for this often, and a local
@@ -160,14 +163,44 @@ function upsertRegistry(agent: AgentProfile): Promise<void> {
   });
 }
 
+/** Counts removals, so a list that read the registry before one reads it again. */
+let registryRemovals = 0;
+
+/** Takes a deleted agent's row out of registry.json. Throws when the file can't be read or written. */
+export function removeFromRegistry(slug: string): Promise<void> {
+  return registryQueue(async () => {
+    const files = getStackFiles();
+    const text = await files.readText('data', REGISTRY_REL);
+    if (text === null) return;
+    let data: { agents?: Array<{ name?: unknown }> };
+    try {
+      data = JSON.parse(text) as typeof data;
+    } catch {
+      return; // Nothing reads agents from it either.
+    }
+    if (!Array.isArray(data?.agents)) return;
+    const agents = data.agents.filter((a) => typeof a?.name !== 'string' || a.name.trim() !== slug);
+    if (agents.length === data.agents.length) return;
+    await files.writeText('data', REGISTRY_REL, `${JSON.stringify({ ...data, agents }, null, 2)}\n`);
+    registryRemovals += 1;
+  });
+}
+
 async function mergeAgents(): Promise<AgentProfile[]> {
-  const registry = await readRegistryAgents();
+  let registry: AgentProfile[];
+  let removals: number;
+  do {
+    removals = registryRemovals;
+    registry = await readRegistryAgents();
+  } while (removals !== registryRemovals);
   const stored = listStoredAgents();
   const bySlug = new Map(stored.map((a) => [a.slug, a]));
   for (const reg of registry) {
     if (!bySlug.has(reg.slug)) {
       bySlug.set(reg.slug, reg);
       upsertStoredAgent(reg);
+      // Made again outside Boundary under a deleted agent's name.
+      forgetDeletedAgent(reg.slug);
       // Made outside Boundary since membership began: in no project until added to one.
       noteAgentMade(reg.slug, { ifStarted: true });
     }
@@ -187,6 +220,7 @@ export async function listHermesAgents(): Promise<HermesAgentsListResult> {
       ...getAgentThreadMaps(),
       orchestratorSlug: getOrchestratorRecord()?.slug ?? null,
       projectAgents: getProjectAgentMembership(),
+      deletedAgents: listDeletedAgents(),
     };
   } catch (err) {
     return {
@@ -198,8 +232,10 @@ export async function listHermesAgents(): Promise<HermesAgentsListResult> {
   }
 }
 
+/** A deleted agent's slug stays taken: its old channel replies are stored by slug. */
 async function uniqueAgentSlug(base: string): Promise<string> {
-  return uniqueSlug(base, [...(await mergeAgents()).map((a) => a.slug), ...RESERVED_SLUGS]);
+  const deleted = listDeletedAgents().map((a) => a.slug);
+  return uniqueSlug(base, [...(await mergeAgents()).map((a) => a.slug), ...deleted, ...RESERVED_SLUGS]);
 }
 
 /**
@@ -279,6 +315,11 @@ function agentFields(payload: {
 
 /** Creates run one at a time, so two can't pick the same slug while the registry is read. */
 const createQueue = createSerialQueue();
+
+/** Runs `task` in the create queue, so no agent is created while it runs. */
+export function runInAgentQueue<T>(task: () => Promise<T>): Promise<T> {
+  return createQueue(task);
+}
 
 export function createHermesAgent(payload: HermesAgentCreatePayload): Promise<HermesAgentCreateResult> {
   return createQueue(() => createHermesAgentNow(payload));
@@ -400,6 +441,8 @@ export function createHermesAgentFromExport(exported: AgentProfile, soul: string
       if (!/already|exists/i.test(message)) return { kind: 'failed', error: message };
     }
     await registerNewAgent(agent);
+    // The import needs this exact slug, so a deleted agent's is taken back.
+    forgetDeletedAgent(slug);
     return { kind: 'created', agent };
   });
 }
@@ -456,6 +499,10 @@ export async function updateHermesAgent(
     }
   }
 
+  // Deleted while Hermes was taking the change: writing the record would bring the agent back.
+  if (agentHeld(agent.slug) || !getStoredAgent(agent.slug)) {
+    return { success: false, error: 'This agent is being deleted.' };
+  }
   upsertStoredAgent(next);
   await upsertRegistry(next);
 

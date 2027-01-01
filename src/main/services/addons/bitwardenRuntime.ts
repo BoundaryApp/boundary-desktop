@@ -7,6 +7,7 @@ import { isLocalAssistantStackMode } from '../assistant/localStackMode';
 import { tryResolveAssistantRoot } from '../assistant/resolveAssistantRoot';
 import { getStackFiles, stackFilesAt } from '../stackHost/activeStack';
 import { BITWARDEN_ENTRY } from './addonCatalog';
+import { makeRoomForAddon } from './engineMakeRoomRuntime';
 import { checkAddonFit } from './addonFitCheck';
 import { runExclusive } from './addonLock';
 import { getAddonRuns } from './addonRuns';
@@ -133,6 +134,7 @@ export function createDefaultBitwardenInstallerDeps(): BitwardenInstallerDeps {
     run: runOnStack,
     paths,
     checkFit: async () => (await checkAddonFit(BITWARDEN_ENTRY)).fit,
+    makeRoom: makeRoomForAddon,
     isLocalStack: isLocalAssistantStackMode,
     exclusive: runExclusive,
     runs: getAddonRuns(),

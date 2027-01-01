@@ -12,6 +12,9 @@ function fakeDeps(over: Partial<MakeRoomDeps> = {}) {
   const order: string[] = [];
   const deps: MakeRoomDeps = {
     engineResizable: vi.fn(async () => true),
+    agentWorkRunning: async () => false,
+    quitting: () => false,
+    engineUp: () => true,
     announce: vi.fn((message: string) => void order.push(`announce:${message}`)),
     stopStack: vi.fn(async () => void order.push('stopStack')),
     stopMachine: vi.fn(async () => void order.push('stopMachine')),
@@ -57,19 +60,85 @@ describe('makeRoomFor', () => {
     expect(order).toEqual([]);
   });
 
-  it('starts again at the old size when the start at the new size fails', async () => {
-    const { deps, order } = fakeDeps();
-    vi.mocked(deps.startStack)
-      .mockImplementationOnce(async () => {
-        order.push(`startStack:${JSON.stringify(pendingReservationsMiB())}`);
-        return { success: false, error: 'machine set failed' };
-      });
+  it('refuses while a chat reply runs, without stopping anything', async () => {
+    const { deps, order } = fakeDeps({ agentWorkRunning: async () => true });
+    await expect(makeRoomFor('lightrag', 'LightRAG', 3072, 8192, deps)).rejects.toThrow(
+      'Agent work is running, and making room for LightRAG would stop it. Try again when it finishes.'
+    );
+    expect(order).toEqual([]);
+    expect(pendingReservationsMiB()).toEqual({});
+  });
+
+  it.each(['stopStack', 'stopMachine'] as const)('starts nothing once the app quits during %s, and never settles', async (step) => {
+    let quitting = false;
+    const { deps, order } = fakeDeps({ quitting: () => quitting, [step]: async (): Promise<void> => void (quitting = true) });
+    const settled = vi.fn();
+    void makeRoomFor('twenty', 'Twenty CRM', 2208, 8192, deps).then(settled, settled);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(quitting).toBe(true);
+    expect(order.some((o) => o.startsWith('startStack'))).toBe(false);
+    expect(settled).not.toHaveBeenCalled();
+  });
+
+  it('doesn’t start again at the old size when quitting failed the start', async () => {
+    let quitting = false;
+    const startStack = vi.fn(async () => {
+      quitting = true;
+      return { success: false, error: 'stopped' };
+    });
+    const { deps } = fakeDeps({ quitting: () => quitting, startStack });
+    const settled = vi.fn();
+    void makeRoomFor('twenty', 'Twenty CRM', 2208, 8192, deps).then(settled, settled);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(startStack).toHaveBeenCalledTimes(1);
+    expect(settled).not.toHaveBeenCalled();
+  });
+
+  /** The start at the new size fails with `machine set failed`; the next one works. */
+  function firstStartFails(over: Partial<MakeRoomDeps> = {}) {
+    const made = fakeDeps(over);
+    vi.mocked(made.deps.startStack).mockImplementationOnce(async () => {
+      made.order.push(`startStack:${JSON.stringify(pendingReservationsMiB())}`);
+      return { success: false, error: 'machine set failed' };
+    });
+    return made;
+  }
+
+  it('stops the machine before it starts again at the old size, since a running one is never shrunk', async () => {
+    const { deps, order } = firstStartFails();
     await expect(makeRoomFor('twenty', 'Twenty CRM', 2208, 8192, deps)).rejects.toThrow(
       /back at its old size\. machine set failed/
     );
-    expect(order.slice(-2)).toEqual(['startStack:{"twenty":2208}', 'startStack:{}']);
+    expect(order.slice(3)).toEqual([
+      'startStack:{"twenty":2208}',
+      'announce:Starting the container engine at its old size…',
+      'stopStack',
+      'stopMachine',
+      'startStack:{}',
+    ]);
     expect(pendingReservationsMiB()).toEqual({});
     expect(pendingEngineFloorMiB()).toBe(0);
+  });
+
+  it('leaves the stack alone on the way back when the engine never came up', async () => {
+    const { deps, order } = firstStartFails({ engineUp: () => false });
+    await expect(makeRoomFor('twenty', 'Twenty CRM', 2208, 8192, deps)).rejects.toThrow(/back at its old size/);
+    expect(order.slice(4)).toEqual(['announce:Starting the container engine at its old size…', 'stopMachine', 'startStack:{}']);
+  });
+
+  it('goes back even when the stack does not stop', async () => {
+    const { deps, order } = firstStartFails();
+    vi.mocked(deps.stopStack).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('compose timed out'));
+    await expect(makeRoomFor('twenty', 'Twenty CRM', 2208, 8192, deps)).rejects.toThrow(/back at its old size/);
+    expect(order.slice(-2)).toEqual(['stopMachine', 'startStack:{}']);
+  });
+
+  it('does not claim the old size when the machine would not stop', async () => {
+    const { deps, order } = firstStartFails();
+    vi.mocked(deps.stopMachine).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('machine did not stop'));
+    const failure = makeRoomFor('twenty', 'Twenty CRM', 2208, 8192, deps);
+    await expect(failure).rejects.toThrow(/Twenty CRM wasn't installed\. The engine goes back to its old size the next time .* opens\. machine set failed/);
+    expect(order.at(-1)).toBe('startStack:{}');
   });
 
   it('starts the stack again when stopping fails', async () => {

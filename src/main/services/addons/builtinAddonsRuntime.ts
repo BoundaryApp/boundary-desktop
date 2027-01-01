@@ -2,6 +2,9 @@ import { persistDebugLog } from '../../persistDebugLog';
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
 import { ADDON_ENTRIES } from './addonCatalog';
 import { checkAddonFit } from './addonFitCheck';
+import { makeRoomForAddon } from './engineMakeRoomRuntime';
+import { installAtOfferedVersion } from './addonUpdateRuntime';
+import { forgetAddonVersionHere } from './addonVersionRuntime';
 import { runExclusive } from './addonLock';
 import { getAddonRuns } from './addonRuns';
 import {
@@ -45,10 +48,13 @@ function createInstaller(id: BuiltinAddonId): BuiltinAddonInstaller {
     run: runOnStack,
     paths: stackPaths,
     checkFit: async () => (await checkAddonFit(entry)).fit,
+    makeRoom: makeRoomForAddon,
     isLocalStack: isLocalAssistantStackMode,
     exclusive: runExclusive,
     runs: getAddonRuns(),
     log,
+    forgetVersion: () => forgetAddonVersionHere(id),
+    atOfferedVersion: (work) => installAtOfferedVersion(id, work),
     afterDisable: id === 'lightrag' ? () => stopNeo4j(log) : async () => {},
   });
 }

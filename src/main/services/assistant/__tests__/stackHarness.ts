@@ -262,11 +262,12 @@ export function execInHermes(
 export async function pythonJsonInHermes<T>(
   target: StackTarget,
   program: string,
-  options: { env?: Record<string, string> } = {},
+  options: { env?: Record<string, string>; timeoutMs?: number } = {},
 ): Promise<T> {
   const out = await execInHermes(target, ["python3", "-"], {
     input: program,
     env: options.env,
+    timeoutMs: options.timeoutMs,
   });
   const last = out.stdout.trim().split("\n").at(-1) ?? "";
   try {

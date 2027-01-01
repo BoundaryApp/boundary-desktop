@@ -1,3 +1,4 @@
+import type { ProposedPlan } from '../../../../shared/stepPlans';
 import { randomUUID } from 'node:crypto';
 import { listAgentThreads } from '../../../../shared/agentThreads';
 import { toUnixSeconds } from '../../../../shared/messageTime';
@@ -420,9 +421,29 @@ function clearStandingPinsForSession(sessionId: string): void {
 }
 
 /**
+ * The plans on gateway user lines, by the post that woke the agent: the latest one made before the
+ * line was stored, or the room's latest when the line has no time.
+ */
+function plansByWakingPost(
+  posts: ChannelPostRecord[],
+  gatewayMessages: HermesChatMessage[]
+): Map<ChannelPostRecord, ProposedPlan[]> {
+  const woke = posts.filter((post) => post.delivery === 'woke');
+  const plans = new Map<ChannelPostRecord, ProposedPlan[]>();
+  for (const { role, plansProposed, timestamp } of gatewayMessages) {
+    if (role !== 'user' || !plansProposed?.length) continue;
+    const before = woke.findLast((p) => timestamp == null || (toUnixSeconds(p.createdAt) ?? 0) <= timestamp);
+    const post = before ?? woke[0];
+    if (post) plans.set(post, [...(plans.get(post) ?? []), ...plansProposed]);
+  }
+  return plans;
+}
+
+/**
  * Interleave durable channel posts with gateway assistant turns.
  * Gateway user lines are dropped when a local overlay exists — they are the
- * concatenated wake prompt, not the room's individual posts.
+ * concatenated wake prompt, not the room's individual posts. A plan on one (its turn had no reply
+ * text) goes on the post that woke the agent.
  */
 export function mergeChannelTranscript(
   posts: ChannelPostRecord[],
@@ -435,6 +456,7 @@ export function mergeChannelTranscript(
     (m) => m.role !== 'assistant' && m.role !== 'user'
   );
   const out: HermesChatMessage[] = [...extras];
+  const plans = plansByWakingPost(posts, gatewayMessages);
   let assistantIndex = 0;
 
   for (const post of posts) {
@@ -444,6 +466,7 @@ export function mergeChannelTranscript(
       content: post.content,
       delivery: post.delivery,
       ...(timestamp != null ? { timestamp } : {}),
+      ...(plans.has(post) ? { plansProposed: plans.get(post) } : {}),
     });
     if (post.delivery !== 'woke') continue;
     const n = post.assistantCount;

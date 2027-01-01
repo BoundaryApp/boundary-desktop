@@ -265,6 +265,8 @@ const TOOL_TABLE: Readonly<Record<string, ToolEntry>> = {
   mcp__boundary__desktop_notification: { kind: 'mac', ...MAC },
   mcp__boundary__get_app_status: { kind: 'mac', ...MAC },
   mcp__boundary__get_recent_problems: { kind: 'mac', ...MAC },
+  mcp__boundary__propose_plan: { kind: 'mac', ...MAC },
+  mcp__boundary__finish_step: { kind: 'mac', ...MAC },
   mcp__boundary__open_url: {
     ...PAGE_READ,
     reason: 'The page opens in your browser, and its site sees the visit.',

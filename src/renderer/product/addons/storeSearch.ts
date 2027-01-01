@@ -20,13 +20,13 @@ export function applyStoreFilters(items: StoreItem[], f: StoreFilters): StoreIte
   );
 }
 
-const norm = (text: string) => text.toLowerCase().trim().replace(/\s+/g, ' ');
+export const norm = (text: string) => text.toLowerCase().trim().replace(/\s+/g, ' ');
 
 /**
  * Whether a keyword answers the query: the query starts the keyword ("contact" finds
  * "contacts"), or a query of several words contains it ("my sales pipeline" finds "sales").
  */
-function keywordMatches(keyword: string, q: string): boolean {
+export function keywordMatches(keyword: string, q: string): boolean {
   if (keyword.startsWith(q)) return true;
   return q.includes(' ') && keyword.length >= 3 && q.split(' ').some((word) => word.startsWith(keyword));
 }
@@ -75,13 +75,13 @@ const BUILT_INS: BuiltIn[] = [
   },
   {
     name: 'Coding agent',
-    where: 'Settings · Coding',
+    where: 'Settings · Coding folders',
     go: { kind: 'settings', tab: 'coding' },
     keywords: ['code', 'coding', 'programming', 'git', 'developer', 'opencode'],
   },
   {
     name: 'Calendar',
-    where: 'Settings · Calendars',
+    where: 'Services · Calendar',
     go: { kind: 'settings', tab: 'calendars' },
     keywords: ['calendar', 'events', 'meetings', 'schedule', 'caldav'],
   },

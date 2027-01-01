@@ -8,7 +8,10 @@ import {
   resetContainerRuntimeCache,
   stopBundledMachineIfStarted,
 } from '../containerRuntime';
-import type { MakeRoomDeps } from './engineMakeRoom';
+import { resolvedContainerRuntime } from '../containerRuntime/resolveContainerRuntime';
+import type { AddonCatalogEntry } from '../../../shared/types/addons';
+import { isQuitting } from '../../quitState';
+import { makeRoomFor, type MakeRoomDeps } from './engineMakeRoom';
 
 /** Make room against the running stack and Boundary's own Podman machine. */
 export function createDefaultMakeRoomDeps(): MakeRoomDeps {
@@ -17,6 +20,9 @@ export function createDefaultMakeRoomDeps(): MakeRoomDeps {
       const runtime = await getContainerRuntime();
       return runtime.origin === 'bundled' && runtime.kind === 'podman';
     },
+    agentWorkRunning: async () => (await (await import('../runningWork')).runningWork()).length > 0,
+    quitting: isQuitting,
+    engineUp: () => resolvedContainerRuntime() !== null,
     announce: announceAssistantStackMakingRoom,
     stopStack: async () => {
       const stopped = await stopAssistantStack({ quiet: true });
@@ -32,4 +38,9 @@ export function createDefaultMakeRoomDeps(): MakeRoomDeps {
       return { success: started.success, error: started.error };
     },
   };
+}
+
+/** Make room for `entry` on the live stack: what every add-on's Get that can make room is given. */
+export function makeRoomForAddon(entry: AddonCatalogEntry, targetMiB: number, signal: AbortSignal): Promise<void> {
+  return makeRoomFor(entry.id, entry.name, entry.reserveMiB, targetMiB, createDefaultMakeRoomDeps(), signal);
 }

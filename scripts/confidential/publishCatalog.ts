@@ -8,6 +8,7 @@ import { parseCatalog } from '../../src/main/services/inference/confidential/cat
 import type { ConfidentialCatalog } from '../../src/shared/types/confidential';
 import { catalogChanges, changeLine, privateKeyPem, publicKeyOf, publishedBody, sealEnvelope, withdrawn } from './catalogPublishing';
 import { readPublished } from './publishedCatalog';
+import { served, type ReleaseDeps } from './releaseAsset';
 
 /** The published file's name, which is also its asset name on the release. */
 const FILE = 'confidential-catalog.json';
@@ -25,30 +26,9 @@ export interface PublishOptions {
   keyFile: string | null;
 }
 
-export interface PublishDeps {
+export interface PublishDeps extends ReleaseDeps {
   /** The published file, or null when there is none. */
   download(): Promise<Uint8Array | null>;
-  upload(file: string): Promise<void>;
-  confirm(question: string): Promise<boolean>;
-  readKey(spare: boolean): Promise<string>;
-  print(line: string): void;
-  now(): number;
-  /** Waits between two looks at the published file. */
-  wait(): Promise<void>;
-}
-
-/** Looks at the published file after an upload, beyond the first: two minutes at 10 s each. */
-const SERVED_RETRIES = 12;
-
-/** Whether the release serves `bytes`. GitHub can serve the last file, or a 404, for a minute or so after an upload. */
-async function served(bytes: Buffer, deps: PublishDeps): Promise<boolean> {
-  for (let retries = 0; ; retries += 1) {
-    const file = await deps.download().catch((): null => null);
-    if (file !== null && bytes.equals(file)) return true;
-    if (retries === SERVED_RETRIES) return false;
-    if (retries === 0) deps.print('Uploaded. Waiting for GitHub to serve it, for up to two minutes.');
-    await deps.wait();
-  }
 }
 
 export function publishOptions(args: string[]): PublishOptions {
@@ -144,7 +124,7 @@ export async function publishCatalog(root: string, options: PublishOptions, pinn
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  if (!(await served(bytes, deps))) {
+  if (!(await served(bytes, deps.download, deps))) {
     throw new Error('The upload finished, but GitHub doesn’t serve the signed file yet. Wait a few minutes, then run the command again.');
   }
   deps.print(`Published the catalog dated ${publishedAt}. Commit its date:`);

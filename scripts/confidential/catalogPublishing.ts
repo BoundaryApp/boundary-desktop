@@ -21,7 +21,7 @@ function segment(key: string): string {
 }
 
 /** Every leaf that differs between two JSON values. Lists compare by position. */
-function changesBetween(from: unknown, to: unknown, path: string[] = []): Change[] {
+export function changesBetween(from: unknown, to: unknown, path: string[] = []): Change[] {
   const lists = Array.isArray(from) && Array.isArray(to);
   if (lists || (isRecord(from) && isRecord(to))) {
     const [a, b] = [from as Record<string, unknown>, to as Record<string, unknown>];
@@ -76,7 +76,7 @@ export function publishedBody(source: unknown, publishedAt: string): Buffer {
   return Buffer.from(JSON.stringify({ ...catalog, publishedAt, models, providers }));
 }
 
-/** A private key from PEM, or from the one-line base64 (PKCS #8) `catalog:keys` keeps. As PEM. */
+/** A private key from PEM, or from the one-line base64 (PKCS #8) `makeKeys` keeps. As PEM. */
 export function privateKeyPem(text: string): string {
   let key: KeyObject;
   try {

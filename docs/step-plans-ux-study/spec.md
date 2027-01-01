@@ -2,10 +2,10 @@
 
 |           |                                                                                                                                                                                                                                                                                                     |
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Status    | Proposed                                                                                                                                                                                                                                                                                            |
+| Status    | Accepted; phases 2 and 3 built behind a feature flag                                                                                                                                                                                                                                                |
 | Visuals   | [prototype.html](prototype.html) (click-through, rationale below the window)                                                                                                                                                                                                                        |
 | Decisions | [ADR 0086](../adr/0086-step-plans.md)                                                                                                                                                                                                                                                               |
-| Stack     | [CR 0058](../change-requests/0058-step-plans.md) (draft)                                                                                                                                                                                                                                            |
+| Stack     | [CR 0058](../change-requests/0058-step-plans.md) (R1 answered 22 Dec 2026; R2 and R3 not planned)                                                                                                                                                                                                   |
 | Started   | 11 Dec 2026                                                                                                                                                                                                                                                                                         |
 | Builds on | [task activity spec](../kanban-activity-ux-study/spec.md), [ADR 0006](../adr/0006-tool-approval-interrupt.md), [ADR 0027](../adr/0027-host-bridge.md), [ADR 0030](../adr/0030-board-is-a-view-of-tasks.md), [ADR 0083](../adr/0083-a-stack-of-models.md), [ADR 0081](../adr/0081-boundary-zones.md) |
 
@@ -14,8 +14,8 @@
 | Phase                                                  | Status                        | Depends on       |
 | ------------------------------------------------------ | ----------------------------- | ---------------- |
 | 1 Prototype                                            | Done                          | —                |
-| 2 Plan card and rules in the chat                      | Not started                   | 1                |
-| 3 Runner: one step at a time, holds, pause and resume  | Not started                   | 2                |
+| 2 Plan card and rules in the chat                      | Built, not yet tried in app   | 1                |
+| 3 Runner: one step at a time, holds, pause and resume  | Built, not yet tried in app   | 2                |
 | 4 Run page, pointer card, Tasks listing, notifications | Not started                   | 3                |
 | 5 Success criteria and retries                         | Not started; needs a decision | 3                |
 | 6 Plan revisions during a run                          | Not started                   | 3                |
@@ -43,7 +43,7 @@ A user asks the agent to plan a job, gets the plan back as a list of steps, sets
    - `propose_plan`: `title`, and `steps`, each with `title` and `detail` (what the agent intends to do, shown under the title).
    - `finish_step`: `run_id`, `step_id`, `summary`, `outcome` (`done`, `blocked` or `failed`) and an optional `question` for the user when blocked.
    - `revise_plan`: `run_id`, `reason`, and `changes`, each one `add` (after a step id), `change` (a step id with a new title or detail) or `remove` (a step id).
-3. **The plan card comes from the tool call,** the way kanban task cards come from `kanban_create` rows (`TaskCards.tsx`). Reloading the chat rebuilds it from the transcript, and the rules the user set come from Boundary's store, keyed by the call id.
+3. **The plan card comes from the tool call,** the way kanban task cards come from `kanban_create` rows (`TaskCards.tsx`). Reloading the chat rebuilds it from the transcript, and the rules the user set come from Boundary's store, keyed by the chat and the call id, since Hermes keeps call ids unique only within a chat.
 4. **Rules on the row.** **On start** and **On finish** show on hover as dashed buttons and stay as solid chips once set. The ⋯ menu holds **Model**, **Add a note** and **Skip step**. A skipped step is greyed and keeps its number. The choices and what each does are the table in the prototype's rationale.
 5. **Stored shape** is ADR 0086 decision 4: a sequence of nodes with step ids that never change, each step's rules as a list of `{ point, kind, settings }`, and a format number on the stored plan and run. A rule the runner doesn't know holds the run with "This step has a rule this version of Boundary can't apply."
 6. **A run is one Hermes session on the chat's agent.** Its first message holds the plan, a summary of the chat (written by one model call when **Run plan** is pressed, shown on the run page and editable before it starts) and the first step. Each later turn holds one step: its title, detail, note, and the run and step ids for the tools.
@@ -52,40 +52,44 @@ A user asks the agent to plan a job, gets the plan back as a list of steps, sets
 9. **Tasks lists runs with kanban tasks.** A run is one row: the plan's title, "Step 3 of 6" and its state. Held runs go in **Needs you**, working and waiting runs in **Running**, finished and stopped runs in **Done**. A run has no board column; the **Board** view shows kanban tasks only.
 10. **The result goes back to the chat.** When the run ends, the pointer card becomes a result card with the run's final summary and a link to the run page. The card is Boundary's, not a message in the chat's Hermes session, which has no way to take an appended message (CR 0011 R2). The chat's next turn carries the summary as turn context that isn't stored as the user's message (CR 0010 R1), so the agent knows the result without a model call when the run ends.
 
+Until phase 4 adds the run page, decisions that name it apply to the plan card in the chat: the summary of the chat is read and edited there before the run starts (decision 6), the line about where the run is driven and **Waiting for the model** show there (decision 8), and a hold is a block inside its step on the card (decision 7). The run's session is an ordinary chat in the list, titled with the plan's title, and **Open chat** on the card goes to it. Approvals are answered there.
+
 ## Phase 2 · Plan card and rules in the chat
 
 1. Register `propose_plan` on the `boundary` server. Its result tells the agent the plan is shown to the user and to wait for them.
 2. Render the plan card in the chat from the call: title, numbered steps with detail, **On start** and **On finish** buttons, the ⋯ menu, and **Run plan**. Until phase 3 ships, **Run plan** is hidden.
-3. Store the plan in Boundary's data, keyed by the tool call id, with the format number and the rules as the user sets them.
+3. Store the plan in Boundary's data, keyed by the chat and the tool call id, with the format number and the rules as the user sets them. Deleting the chat deletes its plans.
 4. A second `propose_plan` in the same chat shows a new card, and the earlier card reads "Replaced by a newer plan" with its rules kept for reference.
-5. A feature flag, `step-plans`, gates the tool and the card.
+5. A feature flag, `BOUNDARY_STEP_PLANS` (**Step plans**), gates the tool and the card.
+6. A turn that ends on `propose_plan` with no reply text shows the card under the user's message once the chat is reloaded. A branched chat has no cards from before the branch, because Hermes copies only the messages.
+7. The **Model** choice is saved now and takes effect in phase 7.
 
 **Acceptance**
 
-- [ ] 2.1 Asking the agent to plan a job with the flag on shows a plan card, with no plan text parsed from the reply.
-- [ ] 2.2 Rules set on the card survive a reload of the chat and a restart of the app.
-- [ ] 2.3 With the flag off, `propose_plan` isn't listed to the agent and no card renders.
-- [ ] 2.4 A stored plan written with a format number newer than the app's shows the card read-only with "Made by a newer version of Boundary."
+- [x] 2.1 Asking the agent to plan a job with the flag on shows a plan card, with no plan text parsed from the reply.
+- [x] 2.2 Rules set on the card survive a reload of the chat and a restart of the app.
+- [x] 2.3 With the flag off, `propose_plan` isn't listed to the agent and no card renders.
+- [x] 2.4 A stored plan written with a format number newer than the app's shows the card read-only with "Made by a newer version of Boundary."
 
 ## Phase 3 · Runner: one step at a time, holds, pause and resume
 
 1. **Run plan** creates the run, its session and the chat summary, and starts step 1 unless its rule says **Check with me**.
-2. The runner sends one step per turn. A step ends on `finish_step` or when the turn ends without one; in the second case the last reply is the summary and the step reads "Finished without a report."
+2. The runner sends one step per turn. A step ends on `finish_step` or when the turn ends without one; in the second case the last reply is the summary and the step reads "Finished without a report." A turn that errors or is stopped with no report isn't a finished step: the run holds as for a failed one.
 3. `finish_step` with `blocked` holds the run with the agent's question and a reply box. `failed` holds with **Try again**, **Skip this step** and **Stop plan**.
-4. **Check with me** holds before the step with its title and detail, and offers **Go ahead**, **Skip this step** and **Stop plan**, each with an optional note sent with the step. **Tell me** sends a notification and goes on. **Show me the result** holds after the step with its summary and **Continue**.
+4. **Check with me** holds before the step with its title and detail, and offers **Go ahead**, **Skip this step** and **Stop plan**, each with an optional note sent with the step. **Tell me** sends a notification and goes on. **Show me the result** holds after the step with its summary and **Continue**. Until phase 5 checks them, a step with **Success criteria** also holds after it finishes, showing the criteria, with **Continue**, **Try again** and **Stop plan**.
 5. Run and step ids: the bridge refuses `finish_step` and `revise_plan` whose ids name no step in flight, with a message telling the agent which ids to use. This is the fallback ADR 0086 names until CR 0054 R2 carries the session on MCP calls.
-6. Pause and resume: no step starts while Boundary isn't running. On launch, the runner reads each running run's session (`session.history`, tool rows only) to see whether the step in flight called `finish_step` or ended, and carries on from there. Before sending a step again it checks `auto_continue` in the `session.resume` reply: after a Hermes restart, Hermes v1.0.0 re-sends an interrupted turn itself (within 15 minutes, up to twice, by default), and the runner then waits for that turn instead.
+6. Pause and resume: no step starts while Boundary isn't running. On launch, the runner reads each running run's session (the rows in the `session.resume` reply) to see whether the step in flight called `finish_step` or ended, and carries on from there. Before sending a step again it checks `auto_continue` in the `session.resume` reply: after a Hermes restart, Hermes v1.0.0 re-sends an interrupted turn itself (within 15 minutes, up to twice, by default), and the runner then waits for that turn instead. Quitting Boundary also stops a stack on this Mac. Hermes then interrupts the turn and doesn't continue it, so on the next launch Boundary sends the step once more, telling the agent to check what was already done. A step cut off a second time holds with **Try again**, **Skip this step** and **Stop plan**.
 7. **Stop plan** asks first, interrupts a step in flight and marks the run stopped.
 
 **Acceptance**
 
-- [ ] 3.1 A three-step plan with **Check with me** on step 2 runs step 1, holds before step 2, and runs step 2 only after **Go ahead**.
-- [ ] 3.2 A note given with **Go ahead** appears in step 2's prompt and in no other step's.
-- [ ] 3.3 A step whose model never calls `finish_step` still finishes when its turn ends, and the run moves on.
-- [ ] 3.4 Quitting the app during step 2 and opening it after the turn ended starts step 3 without asking the agent again for step 2.
-- [ ] 3.5 A `finish_step` call with another run's id is refused and changes neither run.
-- [ ] 3.6 When Hermes restarts during a step and re-sends the interrupted turn itself, the runner doesn't send the step a second time.
-- [ ] 3.7 A unit test drives the runner with a fake gateway that ends turns with and without `finish_step`, and with fake timers for every wait.
+- [x] 3.1 A three-step plan with **Check with me** on step 2 runs step 1, holds before step 2, and runs step 2 only after **Go ahead**.
+- [x] 3.2 A note given with **Go ahead** appears in step 2's prompt and in no other step's.
+- [x] 3.3 A step whose model never calls `finish_step` still finishes when its turn ends, and the run moves on.
+- [x] 3.4 Quitting the app during step 2 and opening it after the turn ended starts step 3 without asking the agent again for step 2.
+- [x] 3.5 A `finish_step` call with another run's id is refused and changes neither run.
+- [x] 3.6 When Hermes restarts during a step and re-sends the interrupted turn itself, the runner doesn't send the step a second time.
+- [x] 3.7 A unit test drives the runner with a fake gateway that ends turns with and without `finish_step`, and with fake timers for every wait.
 
 ## Phase 4 · Run page, pointer card, Tasks listing, notifications
 

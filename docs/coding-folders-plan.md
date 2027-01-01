@@ -4,7 +4,7 @@
 - Status: Proposed
 - Decision: [ADR 0028](adr/0028-coding-folders.md)
 - Mock: [`chat-ux-study/12-coding-folders.html`](chat-ux-study/12-coding-folders.html)
-- Revised: 2026-10-07 (Phase 6, coding parent folders behind per-task sandboxing; grants share the host bridge's shape; Phase 6 becomes a two-route spike)
+- Revised: 2026-10-07 (Phase 6, coding parent folders behind per-task sandboxing; grants share the host bridge's shape; Phase 6 becomes a two-route spike); 2026-12-30 (Phase 6: one coding container per folder)
 
 ## Goal
 
@@ -204,48 +204,63 @@ The plumbing, behind IPC, so the rest is UI.
 
 ### Phase 6: restart-free grants (spike first, ADR §14)
 
-Starts only after Phase 4, and after the host bridge skeleton is on `main`. Two spikes run on the same tests, and their results decide which route, if either, ships.
+A grant should restart nothing. Two sandbox routes were tried first, and one coding container per folder was chosen on 2026-12-30 (ADR §14). Until the stack supports it, grants keep their restart.
 
-**Spike S2: native OpenCode behind the bridge.** In a branch, with nothing shipped. It must answer:
-- **Sandbox:** Does `opencode serve` run under a `sandbox-exec` profile with deny-by-default file access? The profile allows one repo read-write; system and toolchain paths (Homebrew, Xcode, the user's Node/Python) read-only; and network to llm-proxy's loopback port, plus registries for installs.
-- **Escape attempts:** the same list as S1 below, plus reading `~/.ssh/id_*`, `security find-generic-password`, a `.env` in a repo cloned after the server started, and AppleScript or `osascript`. Each must fail.
-- **Toolchains:** `npm test`, `git commit`, `swift build`, and an Xcode build in a sample repo.
-- **Wiring:** Can Hermes reach it with `opencode-mcp` pointed at a bridge relay, or should the bridge serve the `coding_*` tools itself and check grants in main? Measure start time and memory per server.
+#### One container per folder
 
-**Then choose.** Weigh S1 and S2 on enforcement (escape results), isolation (a VM versus the Mac), toolchain coverage, cost, and what each needs from the agent stack. Amend ADR 0028 §14, and keep only the chosen route's steps below. The steps after S1 are written for the Landlock route.
+1. **A grant is a record.** Boundary writes each granted folder into a servers file that `opencode-mcp` reads on every task. A folder inside another granted folder uses the outer one's container.
+2. **A container starts when a task needs it.** `opencode-mcp` creates a lease file for the folder and waits. Boundary's main process starts the container and writes its address into the servers file. A lease can only name a granted folder.
+3. **The container** extends the stack's `opencode` service with its own mounts: the folder at its own path, its `.env` shadows and stack-data masks, the OpenCode config, and its own session folder. It has its own random password, a loopback port the engine picks, and no restart policy.
+4. **The existing `opencode` container stays** for the stack's own workspace, without the granted folders.
 
-1. **Spike S1, in a branch, nothing shipped.** It must answer:
-   - **Kernel:** Is Landlock available in the opencode container on Boundary's Podman machine and on Docker Desktop? Which ABI version, and does it cover file access?
-   - **Sandbox:** Do OpenCode's server, file tools, shell and `git` work inside a Landlock sandbox? Use `landrun` or a small wrapper, allowing one repo read-write plus `/usr`, `/lib`, `/etc`, `/tmp`, the Bun/Node runtime and the OpenCode data volume read-only. Which extra paths does it need (cache folders, `~/.npm`, `~/.cache`)?
-   - **Escape attempts:** From inside the sandbox, try `cat` on a sibling repo, `cd ..`, a symlink pointing out, a hard link, `python -c open(...)`, `node -e`, and `/proc/self/root/...`. Each must fail.
-   - **Cost:** What do memory and start time look like for one OpenCode server per folder, with three active?
-   - **Timing:** Can `opencode-mcp` start a sandboxed server per task fast enough? The target is under 3 seconds before the first prompt.
+| When | What happens |
+| --- | --- |
+| Idle for 15 minutes | The container is removed. The next task starts a new one and can continue the old session. |
+| Three already running, and a fourth folder needs one | The longest-idle one is removed. If all three are working, the new task waits and says so. |
+| Folder removed or deleted, or coding turned off for it | The container is removed at once. |
+| Model, config or mounts changed | An idle container is removed at once, a working one when its task ends. |
+| Stack stopped, or Boundary quits | All are removed, before the stack's own stop. |
+| Boundary or the engine crashed | Nothing restarts them, and the next stack start removes what is left and not working. |
+| Task finished, but a command it started still runs | Counts as working for 60 minutes after the last session activity. Then the container is removed. |
+| The container stops answering for 5 minutes | It is removed, and its task fails with that reason. |
+| Sessions of a removed folder | Kept for 30 days in case the folder is added again, then deleted. |
 
-   Write the results into this plan. If any answer fails, Phase 6 stops and ADR §14 stays gated off.
-2. **Parent grant type.** Add `{ kind: 'parent', hostPath }` to the grant store, with the same refusals as other grants. Also refuse a parent that contains a project's own folder Boundary didn't grant, and any parent above `~/<one level>`.
-3. **Mounts.** Bind the parent read-write on `opencode` only. `hermes-worker` keeps one mount per grant (ADR §14).
-4. **Allowlist file.** Write `coding-roots.json` (granted folders per project) into a stack-home folder mounted read-only into `opencode-mcp`, and rewrite it on every grant. This is R6's input. A grant under a mounted parent then needs no restart, only a file write and a Phase 1 verify.
-5. **OpenCode config.** Set `permission.external_directory` to `deny` in the config Boundary writes (`ensureOpenCodeConfigFile` in `assistantPaths.ts`). This applies in every mode, not just with parents.
-6. **Gate check.** On stack start, read the stack's sandbox capability (R7) and run `compose exec -T opencode` with a Landlock ABI probe. Cache the result. When it fails, hide parent options and fall back to per-folder mounts.
-7. **Write watcher.** Watch each parent with `fs.watch` (recursive, which uses FSEvents on macOS). Ignore granted folders, `.git` internals and `node_modules`. Debounce changes outside the grants into one Folders banner: what changed, *Revert with git* where possible, and *Show in Finder*.
-8. **UI.**
-   - Add *Let the coding agent use folders under ~/Code without restarting* as an option on the confirm step. It appears once a user has granted a second folder in the same parent.
-   - The consent copy names the kernel sandbox, the `.env` limit and the one restart.
-   - Settings › Coding agent lists parents separately, with the folders granted under each.
-   - New folders under a parent skip the Connecting restart, and the checklist shows "Checking it can open the folder" only.
+A sweep applies these rules when the stack starts, every 5 minutes and after each task. It touches only containers that carry both Boundary's coding label and this install's id. A container counts as working while it has a fresh lease, a running session or such a command, and while Boundary can't tell. Before a removal Boundary withdraws the server from the servers file and checks the lease once more, under the lock that also starts containers.
 
-**Tests:**
-- grant-store refusals for parents;
-- `coding-roots.json` contents per project;
-- the overlay giving the parent to `opencode` only;
-- the gate falling back when the probe fails;
-- the watcher ignoring granted paths and debouncing;
-- the confirm step only offering a parent after the second grant in it.
+**Steps**
+
+1. Stack [change request 0071](change-requests/0071-coding-server-per-folder.md) and ADR 0028.
+2. The generated services, ids, passwords and the servers file.
+3. Starting on a lease, and the clean-up rules.
+4. Grants without a restart. `hermes-worker` still needs the new mount for Hermes's own commands, so it is recreated when no chat turn is running.
+5. Everything that assumes one server: the busy check, the progress panel, **Stop**, **Open in OpenCode** and the config refresh.
+6. Settings shows how many containers run and offers to stop the idle ones. Consent text and the stack contract follow.
+
+Steps 2 to 6 stay inactive until `opencode-mcp` reports support.
+
+**Tests:** each table row with fake timers, a task that arrives while its container is being removed, and a mount list that holds only the one folder.
 
 **In-app checklist:**
-- grant `~/Code` as a parent, then grant `~/Code/a` and confirm there's no restart;
-- ask Hermes to have the coding agent read `~/Code/b/README.md` and confirm it's refused;
-- edit a file in `~/Code/b` from a Terminal inside the container and confirm the banner appears.
+- grant a folder while a task runs in another, and confirm the task goes on;
+- leave a folder container idle for 20 minutes and confirm it is gone;
+- quit, and force-quit and relaunch, and confirm no folder container is left.
+
+#### Spike results (2026-12-30)
+
+Tested with OpenCode 2.5.1 on Docker Desktop (kernel 7.0.14, Landlock ABI 8) and macOS 26.6.
+
+| Route | Containment | OpenCode inside it | Result |
+| --- | --- | --- | --- |
+| S1, Landlock in the container | Fails. The agent can still change modes, owners and times of files outside the grant. | On Docker Desktop, Landlock refuses every file open in a folder shared from the Mac, including the granted one. | Ruled out |
+| S1 variant, a private mount view per server (user and mount namespaces) | Passes on Docker Desktop | File tools, search, shell and `git commit` work. Ready in about 0.4 s. | Not checked on Boundary's Podman machine |
+| S2, `sandbox-exec` on the Mac | Passes with one local port open | Not run | Toolchains and package installs not checked |
+
+- **A running sandbox can't be widened,** so each grant needs its own OpenCode server in every route.
+- **The mount view** needs a looser seccomp profile on a container that holds the whole parent, and every local port in that container has to require a password.
+- **On the Mac,** a profile that allows all local ports would reach every service there that has no password.
+- **Hard links** that already point from a granted folder to a file outside it are readable in every route, as they are with today's mounts. The agent can't create one.
+
+**An alternative without a parent folder.** One `opencode` container per grant, each with only its folder mounted, answered 0.41 to 0.46 s after `docker run` and used about 75 MB idle. A new grant starts a container and restarts none of the others. The mount stays the limit and the parent is never exposed, so the parent option, the write watcher and the sandbox check planned earlier aren't needed.
 
 ## Change requests to the agent stack
 
@@ -258,8 +273,8 @@ Written up in [change request 0003](change-requests/0003-coding-folders.md), ope
 | R3 | `opencode-mcp` lists in-flight tasks (`GET /tasks`) | A precise busy check, including tasks between OpenCode prompts | OpenCode `GET /session/status` plus Boundary's running turns | Later |
 | R4 | `opencode-mcp /health` reports whether each root exists inside the container | Verify without `compose exec` | `compose exec -T opencode test -d` | Later |
 | R5 | The skill proposes a host path under an existing parent root when asked to start a new repo | Makes the new-folder card appear for "start a new site" requests | The user names a path, or uses Add… › New folder | Later |
-| R6 | `opencode-mcp` reads its allowlist from a file (`CODING_ROOTS_FILE`, JSON of granted folders per project) on every request, falling back to `CODING_EXTRA_ROOTS`. `coding_start_task` takes the chat's project so the check uses that project's grants | Grants under a mounted parent need no restart, and per-project scoping becomes possible | Every grant recreates `opencode-mcp` (Phase 1 behaviour) | On hold until the Phase 6 spike picks Landlock |
-| R7 | `opencode-mcp` runs each task in an OpenCode server started for the task's folder inside a Landlock sandbox. It allows the granted folder read-write and the runtime paths from spike S1 read-only, starts servers on demand, stops them when idle, and reports `sandbox: "landlock-v<N>"` on `/health`. The opencode image ships the wrapper | Kernel-enforced per-folder access while the container mounts a parent | None. Coding parents stay off | On hold until the Phase 6 spike picks Landlock |
+| R6 | `opencode-mcp` reads its allowlist from a file (`CODING_ROOTS_FILE`, JSON of granted folders per project) on every request, falling back to `CODING_EXTRA_ROOTS`. `coding_start_task` takes the chat's project so the check uses that project's grants | Grants under a mounted parent need no restart, and per-project scoping becomes possible | Every grant recreates `opencode-mcp` (Phase 1 behaviour) | Withdrawn, replaced by [0071](change-requests/0071-coding-server-per-folder.md) |
+| R7 | `opencode-mcp` runs each task in an OpenCode server started for the task's folder inside a Landlock sandbox. It allows the granted folder read-write and the runtime paths from spike S1 read-only, starts servers on demand, stops them when idle, and reports `sandbox: "landlock-v<N>"` on `/health`. The opencode image ships the wrapper | Kernel-enforced per-folder access while the container mounts a parent | None. Coding parents stay off | Withdrawn, replaced by [0071](change-requests/0071-coding-server-per-folder.md) |
 | R8 | Hermes's write-safe check reads extra roots from a file (`HERMES_WRITE_SAFE_ROOT_FILE`) on every write | Grants don't restart `hermes`, so its own edits in a new folder wait for its next restart | *Restart Hermes now* on the row; picked up on the next natural restart | Later |
 
 ### Stack R1 and R2 adoption (2026-10-08)
@@ -283,4 +298,4 @@ The agent stack delivered R1 and R2 on its main, for the tag after v0.3.1 (see c
 - Phases 1–4 are shipped and the in-app checklists pass on a packaged build.
 - Phase 5 is shipped, with R1 answered or its fallback accepted.
 - ADR 0028 moves to Accepted, and the mock's caption notes match what shipped.
-- Phase 6 is shipped, or spikes S1 and S2 are recorded here with the reason it stopped.
+- Phase 6 is shipped.

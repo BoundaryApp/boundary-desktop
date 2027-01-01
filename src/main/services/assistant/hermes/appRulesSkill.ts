@@ -1,3 +1,4 @@
+import { PROJECTS_CONTAINER_ROOT } from '../../../../shared/assistantStackConstants';
 import { APP_NAME } from '../../../../shared/buildIdentity';
 import type { StackFiles } from '../../stackHost/types';
 import { HERMES_HOME_REL } from './hermesProfilePaths';
@@ -17,7 +18,7 @@ export const APP_RULES_SKILL_NAME = 'boundary-app';
 export const APP_RULES_SKILL_DIR = '/opt/data/boundary-skills';
 
 /** Raise this whenever the text below changes, so the write logs the move. */
-export const APP_RULES_SKILL_VERSION = 6;
+export const APP_RULES_SKILL_VERSION = 7;
 
 const FOLDER_REL = `${HERMES_HOME_REL}/boundary-skills`;
 
@@ -51,6 +52,7 @@ export function appRulesSkillText(platform: NodeJS.Platform = process.platform):
     '',
     '## Project folder',
     '- A chat in a project runs in the project’s folder: it is your working directory. Run `pwd` to get its path.',
+    `- \`${PROJECTS_CONTAINER_ROOT}\` itself is not a project folder: a chat working there has no project.`,
     '- “The project folder” and “this project” mean that folder. Work there rather than looking for a folder by that name elsewhere.',
     '- If the folder is missing, say it wasn’t found. Never create a folder in its place.',
     ...(platform === 'win32'
@@ -69,13 +71,12 @@ export function appRulesSkillText(platform: NodeJS.Platform = process.platform):
     `- When a skill's key was saved through ${APP_NAME}, load /opt/boundary/keys/keys.env in commands (set -a; . /opt/boundary/keys/keys.env; set +a), call the API at $BOUNDARY_KEYS_URL/<VAR>/<path> and send $<VAR> where the API expects its key. ${APP_NAME} adds the real key; calls to the API's own address won't be authorized.`,
     '',
     '## Calendars',
-    `- If you can read a calendar but have no tool to add, move or delete events, say you can only read it, and that the owner can give you Read and change in ${APP_NAME} under Settings → Calendars. Never say you changed an event you could not change.`,
+    `- If you can read a calendar but have no tool to add, move or delete events, say you can only read it, and that the owner can give you Read and change in ${APP_NAME} under Services → Calendar. Never say you changed an event you could not change.`,
     '',
     '## Saving files for the owner',
-    '- `write_file` saves where you work, not on the owner’s computer. Outside a project, the owner can’t open that file from the chat.',
-    `- When the owner asks you to save, export or download text as a file, call \`${HERMES_SAVE_TOOL_NAME}\` with \`suggested_name\` and \`content\`. If it isn’t in your tool list, call it through \`tool_call\`.`,
-    '- It opens a Save window where the owner picks the place, so do not ask where first. Then give the path it returned, or say nothing was saved if they cancelled.',
-    '- In a project chat, save in the project folder with `write_file`, unless they ask for the file somewhere else.',
+    '- In a project chat, save it in the project folder with `write_file` and do not open the Save window, unless the owner asks for the file somewhere else.',
+    `- In any other chat, when the owner asks you to save, export or download text as a file, call \`${HERMES_SAVE_TOOL_NAME}\` with \`suggested_name\` and \`content\`. If it isn’t in your tool list, call it through \`tool_call\`. \`write_file\` saves where you work, not on the owner’s computer, and the owner can’t open that file from the chat.`,
+    '- That tool opens a Save window where the owner picks the place, so do not ask where first. Then give the path it returned, or say nothing was saved if they cancelled.',
     '- If you don’t have that tool, say you can’t save to their computer and put the text in the chat.',
     '',
     '## Changing files on the computer',

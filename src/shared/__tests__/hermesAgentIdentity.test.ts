@@ -4,6 +4,7 @@ import {
   builtinAgent,
   builtinAgentName,
   clashesWithBuiltinAgent,
+  nameOfAgent,
 } from '../hermesAgentIdentity';
 import type { AgentProfile } from '../types/hermesAgentTypes';
 
@@ -35,5 +36,16 @@ describe('hermesAgentIdentity', () => {
     expect(clashesWithBuiltinAgent('')).toBe(false);
     expect(clashesWithBuiltinAgent('Atlas', [atlas])).toBe(true);
     expect(clashesWithBuiltinAgent('Hermes', [atlas])).toBe(false);
+  });
+});
+
+describe('nameOfAgent', () => {
+  const ana: AgentProfile = { ...BUILTIN_AGENT_FALLBACK, slug: 'ana-2', displayName: 'Ana', handle: 'Ana', builtIn: false };
+  const deleted = [{ slug: 'ana', displayName: 'Ana', handle: 'Ana', deletedAt: 'd' }];
+
+  it('says which Ana was deleted, and knows nobody else', () => {
+    expect(nameOfAgent('ana', [ana], deleted)).toBe('Ana (deleted)');
+    expect(nameOfAgent('ana-2', [ana], deleted)).toBe('Ana');
+    expect(nameOfAgent('zed', [ana], deleted)).toBeNull();
   });
 });

@@ -155,6 +155,22 @@ describe('runQuitTeardown', () => {
     expect(Object.keys(stepMs)).toHaveLength(13);
   });
 
+  it.each(['a quit', 'an uncaught exception'])('says the teardown has begun before held turns are withdrawn, on %s', async (path) => {
+    const quit = await loadQuit();
+    const { isTearingDown } = await import('../quitState');
+    expect(isTearingDown()).toBe(false);
+    let atWithdrawal = false;
+    h.steps.heldTurns.mockImplementationOnce(async () => {
+      atWithdrawal = isTearingDown();
+    });
+    if (path === 'a quit') await quit.runQuitTeardown();
+    else {
+      h.processHandlers.uncaughtException(new Error('boom'));
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(atWithdrawal).toBe(true);
+  });
+
   it('suspends add-on runs before the stack stops', async () => {
     const quit = await loadQuit();
     await quit.runQuitTeardown();
@@ -241,6 +257,8 @@ describe('process error handlers (G15-11)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(exitSpy).toHaveBeenCalledWith(1);
     expect(h.steps.hostBridge).toHaveBeenCalledTimes(1);
+    // A quit asked for meanwhile must still wait for the stack to stop.
+    expect((await import('../quitState')).isQuitting()).toBe(false);
     expect(h.steps.assistantStack).toHaveBeenCalledTimes(1);
     expect(h.steps.dockerDestroy).toHaveBeenCalled();
   });

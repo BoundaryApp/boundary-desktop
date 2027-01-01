@@ -1,4 +1,5 @@
 import React from 'react';
+import { HeldRow } from './HeldRow';
 import { builtinAgentName } from '../../../shared/hermesAgentIdentity';
 import type { AgentProfile } from '../../../shared/types/hermesAgentTypes';
 import type { HermesChatThreadSummary } from '../../../shared/types/hermesChat';
@@ -27,19 +28,29 @@ export const RailChatRow: React.FC<{
     </span>
   );
   return (
-    <button type="button" className={`wb-row has-mark${on ? ' is-on' : ''}`} onClick={() => onOpen(thread.id)}>
-      <ConversationMark kind="hermes" />
-      {waits.length > 0 ? (
-        <span className="wb-wait-copy">
-          {title}
-          <WaitingLine items={waits} />
-        </span>
-      ) : (
-        title
+    <HeldRow turn={turn} name={name}>
+      {(held) => (
+        <button
+          {...held}
+          type="button"
+          data-row-chat={thread.id}
+          className={`wb-row has-mark${on ? ' is-on' : ''}`}
+          onClick={() => onOpen(thread.id)}
+        >
+          <ConversationMark kind="hermes" />
+          {waits.length > 0 ? (
+            <span className="wb-wait-copy">
+              {title}
+              <WaitingLine items={waits} />
+            </span>
+          ) : (
+            title
+          )}
+          {source && source !== 'App' ? <span className="wb-source">{source}</span> : null}
+          <RunningTurnDot marked turn={turn} label={`${builtinAgentName(agents)} is working`} />
+          {waits.length > 0 ? <WaitingDot /> : null}
+        </button>
       )}
-      {source && source !== 'App' ? <span className="wb-source">{source}</span> : null}
-      <RunningTurnDot turn={turn} label={`${builtinAgentName(agents)} is working`} />
-      {waits.length > 0 ? <WaitingDot /> : null}
-    </button>
+    </HeldRow>
   );
 };

@@ -13,6 +13,7 @@ import { Segmented } from '@boundaryapp/ui/segmented';
 import { TrashNotice } from '../TrashNotice';
 import { useBuiltinAgentName, useStoredAgents } from '../useBuiltinAgentName';
 import { isMacPlatform } from '../useAppShortcuts';
+import { openSettings } from '../settingsNavigation';
 import { StackCapabilityNote, useStackCapability } from '../stackCapabilities';
 import { RailChatList } from './RailChatList';
 import { CodingStatusCallouts } from './CodingStatusCallouts';
@@ -282,6 +283,7 @@ export const ProjectPanel: React.FC<ProjectPanelProps> = ({
             Turn off coding
           </MenuItem>
         ) : null}
+        {hostFolders ? <MenuItem onSelect={() => openSettings({ tab: 'coding' })}>All coding folders…</MenuItem> : null}
         {canRefresh ? <MenuItem onSelect={onRefreshIndex}>Refresh index</MenuItem> : null}
         <MenuItem disabled={connecting} onSelect={() => setRemoveOpen(true)}>
           Remove project…

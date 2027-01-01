@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import { planHermesProfileWrites } from '../hermesConfigApply';
+import { CODING_TOOLS_KEEPALIVE_S } from '../hermesAgentMcpServers';
 import { copyAgentMcpEnv, desiredHermesConfig } from '../hermesSettingsApply';
 import { parseHermesEnv } from '../stackEnv';
 
@@ -56,6 +57,42 @@ describe('agents after the list-store migration', () => {
     expect(parseHermesEnv(env)).toEqual({ OTHER: 'x', TODOS_MAIN_KEY: 'k "q" \\ #1' });
     // A second run finds nothing to change.
     expect(await copyAgentMcpEnv(files, ['ana'])).toEqual({ changed: false });
+  });
+});
+
+// Boundary recreates opencode-mcp for each coding folder, and Hermes notices a dead MCP session only at its
+// next keepalive, 180 s apart by default. A coding task started before then is refused (CR 0073).
+describe('the coding tools’ keepalive', () => {
+  const opencode = { url: 'http://opencode-mcp:8000/sse', transport: 'sse', timeout: 600 };
+  const plan = (defaultConfig: Record<string, unknown>, agentConfig: Record<string, unknown>) =>
+    desiredHermesConfig({
+      profiles: ['', 'ana', 'browser'],
+      agents: ['ana'],
+      limits: null,
+      defaultConfig,
+      agentConfigs: { ana: agentConfig },
+      bridge: null,
+    });
+  const kept = { ...opencode, keepalive_interval: CODING_TOOLS_KEEPALIVE_S };
+
+  it('is short on the default profile and in each agent’s copy', () => {
+    const config = { mcp_servers: { opencode } };
+    const [own, agent, browser] = plan(config, {});
+    expect(planHermesProfileWrites(own, config).set).toContainEqual(['mcp_servers.opencode.keepalive_interval', String(CODING_TOOLS_KEEPALIVE_S)]);
+    expect(agent.entries).toContainEqual(['mcp_servers.opencode', kept]);
+    expect(browser.set.filter(([key]) => key.startsWith('mcp_servers.'))).toEqual([]);
+  });
+
+  it('is written once, so later starts don’t restart Hermes for it', () => {
+    const config = { mcp_servers: { opencode: kept } };
+    const [own, agent] = plan(config, config);
+    const keys = [...planHermesProfileWrites(own, config).set, ...planHermesProfileWrites(agent, config).entries].map(([key]) => key);
+    expect(keys.filter((key) => key.startsWith('mcp_servers.'))).toEqual([]);
+  });
+
+  it('makes no entry when the coding agent is off', () => {
+    const [own, agent] = plan({ mcp_servers: {} }, {});
+    expect([...own.set, ...(agent.entries ?? [])].filter(([key]) => key.startsWith('mcp_servers.'))).toEqual([]);
   });
 });
 

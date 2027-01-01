@@ -23,6 +23,8 @@ export type ContainerRuntime = {
   version: {
     cli: string;
     compose: string | null;
+    /** The user's own Docker Engine; absent for the bundled engine, and for Podman behind Docker's socket. */
+    dockerEngine?: string;
   };
 };
 

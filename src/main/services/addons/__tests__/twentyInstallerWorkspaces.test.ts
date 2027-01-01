@@ -61,6 +61,7 @@ describe('Twenty workspaces', () => {
     sh.flags = { ...ON };
 
     await createTwentyInstaller(deps).turnOff();
+    expect(deps.forgetVersion).not.toHaveBeenCalled();
 
     expect(stored()).toEqual(['main.json']);
     expect(scriptRuns(sh)).toEqual(['configure:false', 'disable']);

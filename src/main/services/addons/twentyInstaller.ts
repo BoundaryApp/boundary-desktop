@@ -18,13 +18,16 @@ import { getAssistantStackAccess, reloadHermesForAddons } from '../assistant/Ass
 import { isLocalAssistantStackMode } from '../assistant/localStackMode';
 import { getStackFiles } from '../stackHost/activeStack';
 import type { StackFiles } from '../stackHost/types';
+import { installAtOfferedVersion } from './addonUpdateRuntime';
+import { forgetAddonVersionHere } from './addonVersionRuntime';
 import { installedAddonsHere, setAddonInstalledHere } from './addonComposeState';
 import { TWENTY_ENTRY } from './addonCatalog';
 import { readAddonPort } from './addonPort';
 import { ADDON_SCRIPT_TIMEOUT_MS, outcomeText, pullByteTotals, runAddonScript, type AddonScriptLine, type AddonScriptOutcome } from './addonScript';
 import { runExclusive } from './addonLock';
-import { makeRoomFor, releasePendingReservation } from './engineMakeRoom';
-import { createDefaultMakeRoomDeps } from './engineMakeRoomRuntime';
+import { checkFitMakingRoom, type AddonFitStepDeps } from './addonFitStep';
+import { releasePendingReservation } from './engineMakeRoom';
+import { makeRoomForAddon } from './engineMakeRoomRuntime';
 import { addPendingChange, clearPendingChanges, removePendingChanges } from './pendingRestart';
 import {
   deleteImagesStep,
@@ -47,13 +50,7 @@ import { THIS_HOST } from '../../thisHost';
 
 export type { AddonInstallSnapshot };
 
-export interface TwentyInstallerDeps {
-  checkFit(): Promise<AddonFit>;
-  /**
-   * Restart the engine at `targetMiB` or more, with `entry` reserved (ADR 0055 §3); `signal`
-   * cancels it until the stack stops.
-   */
-  makeRoom(entry: AddonCatalogEntry, targetMiB: number, signal: AbortSignal): Promise<void>;
+export interface TwentyInstallerDeps extends Required<AddonFitStepDeps> {
   /** Compose against the active stack, for `stop`, `rm` and `config`; rejects when compose exits non-zero. */
   compose(
     args: string[],
@@ -83,6 +80,10 @@ export interface TwentyInstallerDeps {
    * kept; any other failure rejects.
    */
   removeImages(images: string[]): Promise<{ removed: string[]; kept: string[] }>;
+  /** After the data was deleted: forget the version Boundary installed. Never throws. */
+  forgetVersion(): Promise<void>;
+  /** Runs Get's work with the version Boundary offers named in `.env`, when there is one (addonUpdate.ts). */
+  atOfferedVersion<T>(work: () => Promise<T>): Promise<T>;
   /** The Mac user's name for Twenty's owner account. */
   ownerName(): Promise<{ first: string; last: string }>;
   /** The stack's files: Twenty's data folder, its store and the stack's `.env`. */
@@ -337,14 +338,7 @@ export function createTwentyInstaller(deps: TwentyInstallerDeps): TwentyInstalle
   /** Get's fit check, with Make room when asked. */
   async function check(input: TwentyGetInput, signal: AbortSignal, report: AddonReport): Promise<void> {
     if (input.failAt === 'check') throw new StepFailed('check', ADDON_FAULT_MESSAGE, []);
-    let fit = await deps.checkFit();
-    if (signal.aborted) throw new Cancelled();
-    if (input.makeRoom && fit.memory === 'over' && fit.suggestedEngineMiB) {
-      report({ step: 'check', detail: 'Making room in the container engine…' });
-      await deps.makeRoom(ENTRY, fit.suggestedEngineMiB, signal);
-      fit = await deps.checkFit();
-      if (signal.aborted) throw new Cancelled();
-    }
+    const fit = await checkFitMakingRoom(ENTRY, deps, input, signal, report);
     if (fit.verdict === 'over') {
       const port = fit.port === 'over' && ENTRY.port ? await readAddonPort(deps.files, ENTRY.port) : null;
       throw new StepFailed('check', overMessage(ENTRY, fit, port), []);
@@ -532,6 +526,7 @@ export function createTwentyInstaller(deps: TwentyInstallerDeps): TwentyInstalle
         } catch (error) {
           throw new StepFailed('delete-data', `${ENTRY.name}'s data folder couldn't be deleted.`, errorLines(error));
         }
+        await deps.forgetVersion();
         return;
       case 'delete-keys':
         try {
@@ -551,6 +546,8 @@ export function createTwentyInstaller(deps: TwentyInstallerDeps): TwentyInstalle
       case 'start':
       case 'answer':
       case 'setup':
+      case 'update':
+      case 'restore':
       case 'connect':
       case 'disconnect':
       case 'restart':
@@ -561,7 +558,7 @@ export function createTwentyInstaller(deps: TwentyInstallerDeps): TwentyInstalle
   const runner: TwentyRunner = {
     exclusive: (work) => runExclusive(work),
     check,
-    enable,
+    enable: (input, signal, report) => deps.atOfferedVersion(() => enable(input, signal, report)),
     getEnded: () => releasePendingReservation(ENTRY.id),
     planRemoval,
     removalStep: (id, input, plan, signal) => removalStep(id, input, plan, signal),
@@ -570,12 +567,16 @@ export function createTwentyInstaller(deps: TwentyInstallerDeps): TwentyInstalle
   runs.register('twenty', runner);
 
   return {
-    install: (options) =>
-      runs.install('twenty', {
-        ...(options?.access ? { access: options.access } : {}),
+    install: async (options) => {
+      // Try again names no access. The stack gives a new workspace write access, so a read-only
+      // choice has to come from the Get that failed.
+      const access = options?.access ?? (await runs.unfinishedGetInput('twenty'))?.access;
+      await runs.install('twenty', {
+        ...(access ? { access } : {}),
         ...(options?.makeRoom ? { makeRoom: options.makeRoom } : {}),
         ...(options?.failAt ? { failAt: options.failAt } : {}),
-      }),
+      });
+    },
 
     remove: async ({ deleteImages, failAt }) => {
       if (deps.isLocalStack()) throw new Error(ADDON_LOCAL_REMOVE_MESSAGE);
@@ -702,8 +703,7 @@ export async function readOwnerName(
 export function createDefaultTwentyInstallerDeps(): TwentyInstallerDeps {
   return {
     checkFit: async () => (await checkAddonFit(ENTRY)).fit,
-    makeRoom: (entry, targetMiB, signal) =>
-      makeRoomFor(entry.id, entry.name, entry.reserveMiB, targetMiB, createDefaultMakeRoomDeps(), signal),
+    makeRoom: makeRoomForAddon,
     compose: (args, opts = {}) => getAssistantStackAccess().compose(args, opts),
     addonScript: async (args, { env, ...opts } = {}) => {
       const access = getAssistantStackAccess();
@@ -715,6 +715,8 @@ export function createDefaultTwentyInstallerDeps(): TwentyInstallerDeps {
     isInstalled: async () => (await installedAddonsHere()).includes(ENTRY.id),
     isLocalStack: isLocalAssistantStackMode,
     removeImages: removeImagesOnRuntime,
+    forgetVersion: () => forgetAddonVersionHere('twenty'),
+    atOfferedVersion: (work) => installAtOfferedVersion('twenty', work),
     ownerName: () => readOwnerName(),
     files: getStackFiles(),
     runs: getAddonRuns(),

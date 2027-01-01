@@ -66,15 +66,20 @@ export async function prepareBoardView(taskId: unknown): Promise<KanbanBoardView
   };
 }
 
+/** Which kind of page went to the browser and whether its link signs in. The address stays out of the log. */
+function logOpenedOutside(page: 'dashboard' | 'other', handoff: boolean): void {
+  persistDebugLog('kanban', 'board page opened outside', { page, handoff });
+}
+
 /** **Open in browser**: the board, or one task on it, signed in when the stack allows. */
 export async function openBoardInBrowser(taskId: unknown): Promise<void> {
   const id = taskIdOrNull(taskId);
   const { dashboardBaseUrl } = resolveHermesStackEndpoints();
   const board = id ? await currentBoardSlug() : null;
   const next = boardPath({ taskId: id, board, embed: false });
-  await shell.openExternal(
-    browserUrlFor(dashboardBaseUrl, next, await resolveDashboardHandoffSecret(), Math.floor(Date.now() / 1000))
-  );
+  const secret = await resolveDashboardHandoffSecret();
+  await shell.openExternal(browserUrlFor(dashboardBaseUrl, next, secret, Math.floor(Date.now() / 1000)));
+  logOpenedOutside('dashboard', secret !== null);
 }
 
 /** Send a URL the board view won't show to the system browser, signed in for dashboard pages. */
@@ -88,16 +93,16 @@ function openOutside(url: string): void {
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
   const { dashboardBaseUrl } = resolveHermesStackEndpoints();
   void (async () => {
-    const target =
-      u.origin === new URL(dashboardBaseUrl).origin
-        ? browserUrlFor(
-            dashboardBaseUrl,
-            `${u.pathname}${u.search}`,
-            await resolveDashboardHandoffSecret(),
-            Math.floor(Date.now() / 1000)
-          )
-        : url;
-    await shell.openExternal(target);
+    if (u.origin !== new URL(dashboardBaseUrl).origin) {
+      await shell.openExternal(url);
+      logOpenedOutside('other', false);
+      return;
+    }
+    const secret = await resolveDashboardHandoffSecret();
+    await shell.openExternal(
+      browserUrlFor(dashboardBaseUrl, `${u.pathname}${u.search}`, secret, Math.floor(Date.now() / 1000))
+    );
+    logOpenedOutside('dashboard', secret !== null);
   })().catch((): void => undefined);
 }
 
@@ -155,7 +160,10 @@ function guardBoardContents(contents: WebContents): void {
     lastReauthAt = Date.now();
     const back = lastBoardUrl ?? `${base()}${boardPath({ embed: true })}`;
     void ensureBoardSession(base(), true)
-      .then(() => contents.loadURL(back))
+      .then(() => {
+        persistDebugLog('kanban', 'board view signed in again', {});
+        return contents.loadURL(back);
+      })
       .catch((): void => undefined);
   });
 }

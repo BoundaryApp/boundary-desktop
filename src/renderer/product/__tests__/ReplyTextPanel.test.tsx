@@ -113,7 +113,7 @@ describe('reply text', () => {
     expect(preview.querySelector('.wb-prose ul')).toBeNull();
   });
 
-  it('is reached from Appearance, whose row summarises the current choice', () => {
+  it('has a row in Appearance that summarises the current choice', () => {
     stubElectronAPI({
       onboarding: {
         getStatus: vi.fn().mockResolvedValue({ configured: false, encryptionAvailable: true, appDefault: null, slots: {} }),
@@ -123,8 +123,5 @@ describe('reply text', () => {
     const appearance = screen.getByRole('region', { name: 'Appearance' });
     expect(within(appearance).getByText('Serif · 15.5px · line height 1.7')).toBeTruthy();
 
-    fireEvent.click(within(appearance).getByRole('button', { name: 'Adjust' }));
-    expect(screen.getByRole('tab', { name: 'Reply text' }).getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByRole('region', { name: 'Reply text' })).toBeTruthy();
   });
 });

@@ -12,7 +12,7 @@ import { errorIdentity } from '../../../../shared/utils/errorText';
  * its own profile instead of widening the default one every platform shares. The board
  * itself is shared across profiles; the dispatcher in the default gateway runs its tasks.
  */
-const ORCHESTRATOR_SLUG = 'orchestrator';
+export const ORCHESTRATOR_SLUG = 'orchestrator';
 export const ORCHESTRATOR_DISPLAY_NAME = 'Orchestrator';
 export const ORCHESTRATOR_ROLE = [
   'Coordinate long-running, multi-step work on the Hermes kanban board.',

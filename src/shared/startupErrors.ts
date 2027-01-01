@@ -10,6 +10,8 @@ export type StartupErrorKind =
   | 'port'
   | 'address-pools'
   | 'runtime'
+  | 'engine-kept'
+  | 'docker-old'
   | 'rate-limit'
   | 'download'
   | 'network'
@@ -55,6 +57,9 @@ export const UNUSED_NETWORK_PROJECTS_LABEL = 'Compose projects with unused netwo
  */
 export const UNFINISHED_UPDATE_NOTE =
   'The local images are from before the last stack update: building the new ones needs the internet.';
+
+/** Starts the error of a bundled engine that exists and didn't start. Boundary leaves it as it is. */
+export const ENGINE_KEPT_NOTE = 'The existing container engine did not start and was left as it is.';
 
 function addressPoolsBody(message: string): string {
   if (/could not find free subnet/i.test(message)) {
@@ -109,6 +114,20 @@ const RULES: Rule[] = [
     test: /only one VM can be active/i,
     title: 'Another container engine is running',
     body: (_message, host) => `${hostTitle(host)} can run one Podman machine at a time. If another copy of ${APP_NAME} is open, quit it. Otherwise stop the other machine, then try again.`,
+  },
+  {
+    kind: 'engine-kept',
+    test: new RegExp(ENGINE_KEPT_NOTE),
+    title: 'The container engine didn’t start',
+    body: (_message, host) =>
+      `Everything stored in it is still on ${host}. Try again, and if it fails the same way, restart ${host}. ${APP_NAME} also works with Docker Desktop: open it, then try again. Its tools start there without what is stored in this engine.`,
+  },
+  {
+    // Compose's refusal when the engine can't run the stack's health checks.
+    kind: 'docker-old',
+    test: /require Docker Engine v?\d+ or later/i,
+    title: 'Your Docker is too old for your tools',
+    body: 'Your tools need a newer Docker Engine than the one that is running. Update Docker, then try again.',
   },
   {
     kind: 'port',

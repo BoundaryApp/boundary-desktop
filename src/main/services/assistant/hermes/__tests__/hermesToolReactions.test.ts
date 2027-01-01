@@ -8,6 +8,7 @@ const holdCodingAccessRequest = vi.fn();
 vi.mock('../../../../ipc', () => ({ sendEvent: (...args: unknown[]) => sendEvent(...args) }));
 vi.mock('../../coding/codingAccessRequests', () => ({
   buildCodingAccessRequest: (...args: unknown[]) => buildCodingAccessRequest(...args),
+  isCodingTaskTool: (name: string) => name.endsWith('coding_start_task'),
 }));
 vi.mock('../../coding/pendingCodingAccess', () => ({
   holdCodingAccessRequest: (...args: unknown[]) => holdCodingAccessRequest(...args),
@@ -68,6 +69,12 @@ describe('onToolComplete', () => {
 
   const complete = (payload: Record<string, unknown>) =>
     onToolComplete({ sender, requestId: 'req-1', sessionId: 'sess-1', turnToolNames: [], tool: toolPayload(payload, 1) });
+
+  it('reads needs_access from the result Hermes sends outside verbose mode', () => {
+    const body = { ok: false, needs_access: true, path: '/elsewhere' };
+    complete({ name: 'mcp__opencode__coding_start_task', args: { directory: '/elsewhere' }, result: { result: JSON.stringify(body) } });
+    expect(JSON.parse(buildCodingAccessRequest.mock.calls[0][0].resultText)).toEqual(body);
+  });
 
   it('asks for coding access when the tool hit a folder outside the coding folders', () => {
     buildCodingAccessRequest.mockReturnValue({ path: '/elsewhere' });

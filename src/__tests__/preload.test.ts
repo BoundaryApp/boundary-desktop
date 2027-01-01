@@ -95,6 +95,8 @@ describe('addons namespace', () => {
     expect(h.invoke).toHaveBeenLastCalledWith('addons:turn-off', 'twenty');
     void api.addons.remove('twenty', { deleteImages: true });
     expect(h.invoke).toHaveBeenLastCalledWith('addons:remove', 'twenty', { deleteImages: true });
+    void api.addons.update('n8n', { retry: '2.50.16' });
+    expect(h.invoke).toHaveBeenLastCalledWith('addons:update', 'n8n', { retry: '2.50.16' });
     void api.addons.twenty.open();
     expect(h.invoke).toHaveBeenLastCalledWith('addons:twenty-open');
     void api.addons.twenty.copyPassword();

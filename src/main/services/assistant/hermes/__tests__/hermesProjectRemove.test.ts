@@ -10,7 +10,7 @@ const writeOverlay = vi.fn();
 const ensureConnected = vi.fn();
 const setActiveProject = vi.fn();
 const deleteProject = vi.fn();
-const runningTurns = vi.fn();
+const runningTurns = vi.fn<() => Array<{ sessionIds: string[] }>>();
 const trash = vi.fn();
 let envRoot = '';
 let hostFolders = true;
@@ -33,7 +33,7 @@ vi.mock('../hermesGatewaySession', () => ({
 
 vi.mock('../hermesRunningTurns', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../hermesRunningTurns')>()),
-  listRunningTurns: () => runningTurns(),
+  busyChatIds: () => runningTurns().flatMap((turn) => turn.sessionIds),
 }));
 
 vi.mock('../hermesChatProjects', async (importOriginal) => ({

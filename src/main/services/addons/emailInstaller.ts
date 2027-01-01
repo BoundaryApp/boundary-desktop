@@ -2,6 +2,7 @@ import { isEmailSlug, missingSettingsMessage } from '../../../shared/emailAccoun
 import { removalStepIds } from '../../../shared/types/addons';
 import { EMAIL_ENTRY } from './addonCatalog';
 import { StepFailed } from './addonRunState';
+import { ADDON_LOCK_WAIT_MS } from './addonScript';
 import { readEmailFlags, type EmailService } from './emailAddon';
 import {
   SCRIPT_STEP_OF,
@@ -41,12 +42,13 @@ export function createEmailInstaller(deps: EmailInstallerDeps): EmailInstaller {
     deps,
     failureText: (outcome) =>
       outcome.kind === 'error' && outcome.error === 'missing_settings' ? missingSettingsMessage(outcome.message) : null,
+    isOn: async () => (await readEmailFlags(stackFilesAt(deps.paths().root))).enabled,
     installWork: async (signal) => {
-      const outcome = await service.enable({ onLine: ops.onLine });
+      const outcome = await service.enable({ onLine: ops.onLine, signal, lockWaitMs: ADDON_LOCK_WAIT_MS });
       if (outcome.kind === 'error' && outcome.error === 'missing_settings') {
         throw new StepFailed('start', missingSettingsMessage(outcome.message), outcome.logTail);
       }
-      ops.check(outcome, 'start', signal);
+      ops.check(outcome, 'start');
     },
     removal: {
       plan: async () => ({ steps: removalStepIds('email', {}), facts: {} }),
@@ -54,7 +56,7 @@ export function createEmailInstaller(deps: EmailInstallerDeps): EmailInstaller {
         if (step === 'stop') {
           if ((await readEmailFlags(stackFilesAt(deps.paths().root))).enabled) await ops.disable('stop');
         } else if (step === 'delete-data') {
-          ops.check(await deps.run('addon.sh', ['remove', 'email', '--delete-data', '--json']), 'delete-data');
+          ops.check(await deps.run('addon.sh', ['remove', 'email', '--delete-data', '--json'], { lockWaitMs: ADDON_LOCK_WAIT_MS }), 'delete-data');
         }
       },
     },

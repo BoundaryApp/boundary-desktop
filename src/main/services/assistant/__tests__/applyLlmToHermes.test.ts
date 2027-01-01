@@ -98,7 +98,7 @@ vi.mock('../../hostBridge/hostBridgeStore', () => ({
   ensureHostBridgeToken: async (kind: 'mcp' | 'browser') => storedTokens[kind],
 }));
 vi.mock('../../hostBridge/hermesWake', () => ({
-  wakeHermesBridgeServer: async () => ({ outcome: 'skipped' }),
+  wakeHermesMcpServer: async () => ({ outcome: 'skipped' }),
 }));
 
 import {
@@ -111,7 +111,17 @@ import {
 import { onAssistantStackLifecycle } from '../stackLifecycle';
 import { createLifecycleSnapshot } from '../../../../shared/assistantStackLifecycle';
 import { __resetLlmProxyKeeperForTests } from '../llmProxyKeyKeeper';
-import { clearLastAppliedLlm } from '../AssistantStackStore';
+import { clearLastAppliedLlm, getLastAppliedLlm } from '../AssistantStackStore';
+import { stopInferenceRouter } from '../../inference/inferenceRouterService';
+import {
+  clearOpenAiConfig,
+  getLlmConnection,
+  getSlotLlmConnection,
+  saveLlmConnection,
+  saveLocalLlmEndpoint,
+} from '../../onboarding/OpenAiOnboardingStore';
+import { setAppDefault } from '../../inference/appInferenceChoice';
+import { MANUAL_LLM_CAPABILITIES } from '../../../../shared/llmConnectionDefaults';
 import { onHermesReplaced } from '../hermesLifecycle';
 
 const AGENTS = ['researcher', 'writer', 'orchestrator'];
@@ -280,7 +290,7 @@ beforeEach(() => {
     .mockImplementation(async (_runtime: unknown, args: string[], options?: { input?: string }) =>
       args.includes('python3') ? fakePythonApply(options?.input ?? '') : { stdout: '', stderr: '', code: 0 }
     );
-  applyLlmConnectionToProjectFiles.mockReset().mockResolvedValue(undefined);
+  applyLlmConnectionToProjectFiles.mockReset().mockResolvedValue({ openCodeConfigChanged: false });
   fetchMock.mockReset().mockImplementation(defaultFetch);
   vi.stubGlobal('fetch', fetchMock);
 });
@@ -367,7 +377,7 @@ describe('applyLlmConnectionToHermes, counted', () => {
     // Agents get the default profile's chosen MCP servers as mappings, never mail.
     const servers = readConfig('writer').mcp_servers as Record<string, unknown>;
     expect(servers.todos).toEqual({ url: 'http://todos-mcp:8000/mcp', headers: { Authorization: 'Bearer ${TODOS_TOKEN}' } });
-    expect(servers.opencode).toEqual({ url: 'http://opencode-mcp:8000/sse' });
+    expect(servers.opencode).toEqual({ url: 'http://opencode-mcp:8000/sse', keepalive_interval: 5 });
     expect(servers.mail).toBeUndefined();
     // The built-in agent is the default profile, not a profile of its own.
     expect(fs.existsSync(configPath('assistant'))).toBe(false);
@@ -379,6 +389,48 @@ describe('applyLlmConnectionToHermes, counted', () => {
     expect(argvAndEnv).not.toContain(connection.apiKey);
     expect(argvAndEnv).not.toContain('browser-token-1');
     expect(argvAndEnv).not.toContain('TODOS_TOKEN');
+  });
+});
+
+describe('an existing install with one model (ADR 0033 §5)', () => {
+  afterEach(async () => {
+    await stopInferenceRouter();
+    clearOpenAiConfig();
+  });
+
+  it('moves onto the router at launch without restarting Hermes', async () => {
+    await saveLocalLlmEndpoint({ runtime: 'ollama', endpointUrl: 'http://127.0.0.1:11434/v1/', modelId: 'qwen/qwen3-coder' });
+    // As an earlier Boundary left it: llm-proxy pointed straight at the local server.
+    expect(await applyLlmConnectionToHermes({ ...(await getLlmConnection())!, slot: 'local' })).toEqual({ success: true });
+    expect(getPath(readConfig(''), 'providers.boundary-chain')).toBeUndefined();
+    resetCounts();
+
+    expect(await applyLlmConnectionToHermes()).toEqual({ success: true });
+    expect(getPath(readConfig(''), 'providers.boundary-chain.session_affinity_header')).toBe('X-Boundary-Session');
+    expect(counts().restarts).toBe(0);
+    expect(getLastAppliedLlm()).toMatchObject({ slot: 'local', routed: true });
+  });
+
+  it('moves a cloud model onto the router at launch without restarting Hermes', async () => {
+    await saveLlmConnection({
+      endpointUrl: 'https://cloud.test/v1',
+      apiKey: 'cloud-key',
+      modelId: 'cloud-model',
+      provider: 'manual',
+      capabilities: MANUAL_LLM_CAPABILITIES,
+      slot: 'provider:huggingface',
+    });
+    setAppDefault('provider:huggingface', 'cloud-model');
+    expect(
+      await applyLlmConnectionToHermes({ ...(await getSlotLlmConnection('provider:huggingface'))!, slot: 'provider:huggingface' })
+    ).toEqual({ success: true });
+    expect(getLastAppliedLlm()?.routed).toBeUndefined();
+    resetCounts();
+
+    expect(await applyLlmConnectionToHermes()).toEqual({ success: true });
+    expect(getPath(readConfig(''), 'providers.boundary-chain.session_affinity_header')).toBe('X-Boundary-Session');
+    expect(counts().restarts).toBe(0);
+    expect(getLastAppliedLlm()).toMatchObject({ slot: 'provider:huggingface', routed: true, alone: true });
   });
 });
 

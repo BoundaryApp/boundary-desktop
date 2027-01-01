@@ -83,7 +83,7 @@ describe('bridge process', () => {
         mcpPort: 0,
         browserPort: 0,
         browser: { enabled: false },
-        listing: { offerCalendarSetup: false, providerSignup: false, hostRun: false },
+        listing: { offerCalendarSetup: false, providerSignup: false, hostRun: false, stepPlans: false },
         sessionIdleMs: 60_000,
       },
     });

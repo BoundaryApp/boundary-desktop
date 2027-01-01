@@ -356,6 +356,18 @@ describe('getHermesChatHistory', () => {
     expect(historyReads()).toEqual([{ sessionId: 'stored-1', source: 'resume', messages: 1 }]);
   });
 
+  it('reads the live session by its runtime id when the resume by stored id fails', async () => {
+    f.storedSessionId.mockImplementation((id: string) => (id === 'live-1' ? 'stored-1' : id));
+    resumeSession.mockRejectedValue(new Error('database locked'));
+    getSessionHistory.mockResolvedValue([{ role: 'assistant', content: 'hello' }]);
+
+    const result = await getHermesChatHistory('live-1');
+
+    expect(resumeSession.mock.calls[0][0]).toBe('stored-1');
+    expect(getSessionHistory).toHaveBeenCalledWith('live-1');
+    expect(result.messages).toHaveLength(1);
+  });
+
   it('logs a failed resume by code and name, never its message', async () => {
     const refused = Object.assign(new Error('session not found: SECRET-TITLE'), { code: 4007 });
     resumeSession.mockRejectedValue(refused);

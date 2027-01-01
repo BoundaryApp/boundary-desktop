@@ -32,6 +32,7 @@ import { isPreviewablePath, previewablePathsOf } from '../../../shared/htmlPrevi
 import { isCheckableFile } from '../../../shared/types/writingCheck';
 import { messageTimeMs, needsDayDivider } from './messageMeta';
 import { messageCustom } from './messageCustom';
+import { selectedText } from './selectedText';
 import { useServerPath } from './HermesChatRuntimeProvider';
 import { CONTINUE_RUN_CONFIG } from './hermesChatModelAdapter';
 import { isReplyInterrupted } from './runInterrupts';
@@ -327,22 +328,9 @@ function selectionSource(messages: Element[]): string {
     : 'Selection from a reply';
 }
 
-/** The part of `range` inside `element`, as text. */
-function selectedPart(range: Range, element: Element): string {
-  const part = element.ownerDocument.createRange();
-  part.selectNodeContents(element);
-  if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) {
-    part.setStart(range.startContainer, range.startOffset);
-  }
-  if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) {
-    part.setEnd(range.endContainer, range.endOffset);
-  }
-  return part.toString().trim();
-}
-
 interface TextSelection {
   text: string;
-  /** Only the selected message text, one paragraph per message: no names, times or buttons. */
+  /** Only the selected message text, a blank line between blocks and messages: no names or times. */
   checkText: string;
   x: number;
   y: number;
@@ -392,7 +380,7 @@ export const SelectionQuote: React.FC<{
       );
       const checkText = [...doc.querySelectorAll(CHECKABLE_TEXT)]
         .filter((el) => range.intersectsNode(el))
-        .map((el) => selectedPart(range, el))
+        .map((el) => selectedText(range, el))
         .filter(Boolean)
         .join('\n\n');
       const rect = range.getBoundingClientRect();

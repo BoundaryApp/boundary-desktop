@@ -130,7 +130,8 @@ export const UnansweredNote: React.FC<{ speakerName: string; inRoom: boolean }> 
 export const BackgroundTurnNote: React.FC<{ speakerName: string }> = ({ speakerName }) => {
   const threadRunning = useAuiState((s) => s.thread.isRunning);
   const turn = useChatRunningTurn();
-  if (!turn || threadRunning) return null;
+  // A held turn has its own line, with Run now and Cancel.
+  if (!turn || turn.admission === 'held' || threadRunning) return null;
   return <BackgroundTurnLine speakerName={speakerName} startedAt={turn.startedAt} />;
 };
 

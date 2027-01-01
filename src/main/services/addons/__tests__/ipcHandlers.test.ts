@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AddonInstallSnapshot } from '../../../../shared/types/addons';
-import { ACTUAL_ENTRY, BITWARDEN_ENTRY, EMAIL_ENTRY, TWENTY_ENTRY, VIKUNJA_ENTRY } from '../addonCatalog';
+import { ACTUAL_ENTRY, BITWARDEN_ENTRY, EMAIL_ENTRY, N8N_ENTRY, TWENTY_ENTRY, VIKUNJA_ENTRY } from '../addonCatalog';
 import { createFakeStackFiles } from '../../stackHost/fakeStackFiles';
 import { hostOf, resetRunHostsForTests, runViews } from '../../runs/runHosts';
 import { captureIpcHandlers } from '../../__tests__/captureIpcHandlers';
@@ -25,6 +25,10 @@ const h = vi.hoisted(() => ({
   localStack: { value: false },
   phase: { value: 'ready' as string },
   available: vi.fn(),
+  offer: vi.fn(async (_id: string, _ref?: string): Promise<{ id: string; version: string; key?: string; ref?: string; summary?: string[]; notes?: string | null } | null> => null),
+  update: vi.fn(async (_id: string, _input: unknown) => undefined),
+  failed: [] as Array<{ id: string; ref: string; version?: string }>,
+  stackVersion: 'v0.3.25' as string | null,
   installed: vi.fn((_root: string) => [] as string[]),
   broadcast: vi.fn(),
   ps: vi.fn(async (_args: string[], _opts: unknown) => ({ stdout: '', stderr: '' })),
@@ -38,6 +42,8 @@ const h = vi.hoisted(() => ({
   exclusive: vi.fn(<T,>(work: () => Promise<T>) => work()),
   runViews: [] as unknown[],
   stopRun: vi.fn((_runId: string): void => undefined),
+  clear: vi.fn((_id: string): void => undefined),
+  runSnapshot: vi.fn((_id: string): unknown => null),
   retryRun: vi.fn(async (_runId: string) => undefined),
   giveUpRun: vi.fn(async (_runId: string) => undefined),
   /** What registerAddonHandlers did, in order, before clearAllMocks runs. */
@@ -80,7 +86,10 @@ vi.mock('../addonRuns', () => ({
   getAddonRuns: () => ({
     open: (): void => void h.registered.push('runs open'),
     progress: () => ({ list: () => h.runViews, view: (id: string) => (h.runViews as Array<{ runId: string }>).find((v) => v.runId === id) ?? null, subscribe: () => (): void => undefined }),
+    update: h.update,
     stopRun: h.stopRun,
+    clear: h.clear,
+    snapshot: h.runSnapshot,
     retryRun: h.retryRun,
     giveUpRun: h.giveUpRun,
   }),
@@ -128,6 +137,12 @@ vi.mock('../addonCatalog', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../addonCatalog')>()),
   availableAddons: (...a: unknown[]) => h.available(...a),
 }));
+vi.mock('../addonOffers', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../addonOffers')>()),
+  currentOffer: (...args: [string, string?]) => h.offer(...args),
+}));
+vi.mock('../addonVersionStore', () => ({ readAddonVersions: () => ({ failed: h.failed }) }));
+vi.mock('../../assistant/provisionSovereignStack', () => ({ installedStackVersion: () => h.stackVersion }));
 vi.mock('../addonHostFacts', () => ({ readAddonHostFacts: h.readFacts }));
 // For the test that runs the real readAddonHostFacts: no engine, disk or port probes.
 vi.mock('../../stackHost/capabilities', async (importOriginal) => ({
@@ -209,6 +224,8 @@ beforeEach(() => {
   h.localStack.value = false;
   h.phase.value = 'ready';
   h.available.mockReturnValue([]);
+  h.offer.mockResolvedValue(null);
+  h.failed = [];
   h.installed.mockReturnValue([]);
   h.readFacts.mockImplementation(readFacts);
   h.ps.mockResolvedValue({ stdout: '', stderr: '' });
@@ -266,6 +283,81 @@ describe('addon handlers', () => {
     expect(data).toEqual({ root: '/stack', localStack: true, ms: expect.any(Number), ids: ['twenty'], installed: ['twenty'] });
   });
 
+  describe('updates in the listing', () => {
+    const OFFER = { id: 'n8n', version: '2.50.16', key: 'N8N_IMAGE', ref: 'n8nio/n8n:2.50.16', summary: ['Fixes.'], notes: 'https://example.com/notes' };
+    const listed = async () =>
+      (await call('addons:list')) as Array<{ entry: { id: string }; updatable: boolean; offer: unknown; updateUndone: unknown }>;
+    /** What `currentOffer` answers: `offered` with no image named, or the published image that is. */
+    const offers = (offered: typeof OFFER | null, ...published: Array<typeof OFFER>) =>
+      h.offer.mockImplementation(async (_id, ref) => (ref === undefined ? offered : (published.find((o) => o.ref === ref) ?? null)));
+    let root: string;
+    const writeEnv = (flag: string) => fs.writeFileSync(path.join(root, '.env'), `N8N_IMAGE=n8nio/n8n:2.50.8\n${flag}\n`);
+
+    beforeEach(() => {
+      root = fs.mkdtempSync(path.join(os.tmpdir(), 'addon-updates-'));
+      fs.mkdirSync(path.join(root, 'addons', 'n8n'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'scripts'));
+      fs.writeFileSync(path.join(root, 'scripts', 'addon.sh'), '');
+      fs.writeFileSync(path.join(root, 'addons', 'n8n', 'addon.json'), JSON.stringify({ builtin: { flag: 'AUTOMATION_ENABLED' } }));
+      writeEnv('AUTOMATION_ENABLED=1');
+      h.root = { root };
+      h.available.mockReturnValue([N8N_ENTRY]);
+      return () => fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    it('puts what is offered on the add-on, without its image, and logs it', async () => {
+      h.offer.mockResolvedValue(OFFER);
+      const [n8n] = await listed();
+      expect(n8n).toMatchObject({ updatable: true, updateUndone: null });
+      expect(n8n.offer).toEqual({ version: '2.50.16', summary: ['Fixes.'], notes: 'https://example.com/notes' });
+      expect(h.debugLog.mock.calls.filter(([, message]) => message === 'updates offered')).toEqual([
+        ['addons', 'updates offered', { offers: ['n8n 2.50.16'] }],
+      ]);
+    });
+
+    it('names the update that was undone', async () => {
+      offers(null, OFFER);
+      h.failed = [{ id: 'n8n', ref: 'n8nio/n8n:2.50.12', version: '2.50.12' }, { id: 'n8n', ref: OFFER.ref, version: '2.50.16' }];
+      expect((await listed())[0]).toMatchObject({ offer: null, updateUndone: { version: '2.50.16' } });
+      expect(h.debugLog.mock.calls.some(([, message]) => message === 'updates offered')).toBe(false);
+    });
+
+    it('keeps it with an older version on offer, and drops it once a newer one is', async () => {
+      h.failed = [{ id: 'n8n', ref: OFFER.ref, version: '2.50.16' }];
+      offers({ ...OFFER, version: '2.50.12', ref: 'n8nio/n8n:2.50.12' }, OFFER);
+      expect((await listed())[0]).toMatchObject({ offer: { version: '2.50.12' }, updateUndone: { version: '2.50.16' } });
+      offers({ ...OFFER, version: '2.50.17', ref: 'n8nio/n8n:2.50.17' }, OFFER);
+      expect((await listed())[0]).toMatchObject({ offer: { version: '2.50.17' }, updateUndone: null });
+    });
+
+    it('drops it once that version can’t be tried again: installed, withdrawn, or not for this stack', async () => {
+      h.failed = [{ id: 'n8n', ref: OFFER.ref, version: '2.50.16' }];
+      offers(null);
+      expect((await listed())[0]).toMatchObject({ offer: null, updateUndone: null });
+    });
+
+    it('offers nothing for an add-on that is off', async () => {
+      writeEnv('AUTOMATION_ENABLED=0');
+      h.offer.mockResolvedValue(OFFER);
+      h.failed = [{ id: 'n8n', ref: OFFER.ref, version: '2.50.16' }];
+      expect((await listed())[0]).toMatchObject({ updatable: true, offer: null, updateUndone: null });
+    });
+
+    it('marks add-ons that change only with the stack: ones built from its tree, and all in a local stack', async () => {
+      h.available.mockReturnValue([N8N_ENTRY, BITWARDEN_ENTRY]);
+      expect((await listed()).map((l) => l.updatable)).toEqual([true, false]);
+      h.localStack.value = true;
+      h.offer.mockResolvedValue(OFFER);
+      expect((await listed())[0]).toMatchObject({ updatable: false, offer: null, updateUndone: null });
+    });
+
+    it('still lists the add-on when its offer can’t be read', async () => {
+      h.offer.mockRejectedValue(new Error('compose file unreadable'));
+      expect((await listed())[0]).toMatchObject({ updatable: true, offer: null, updateUndone: null });
+      expect(h.debugLog).toHaveBeenCalledWith('addons', 'offers not read', { id: 'n8n', error: 'compose file unreadable' });
+    });
+  });
+
   describe('Bitwarden', () => {
     const writeTree = (root: string, manifest: unknown): void => {
       fs.mkdirSync(path.join(root, 'scripts'));
@@ -301,6 +393,37 @@ describe('addon handlers', () => {
         fs.rmSync(root, { recursive: true, force: true });
       }
     });
+  });
+
+  it('says n8n’s data is left while it’s off and the folder the overlay binds has files', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'listing-n8n-data-'));
+    try {
+      fs.mkdirSync(path.join(root, 'data/n8n'), { recursive: true });
+      h.root = { root };
+      h.available.mockReturnValue([N8N_ENTRY]);
+      const listed = async () => ((await call('addons:list')) as Array<Record<string, unknown>>)[0];
+      expect(await listed()).toMatchObject({ installed: false, dataLeft: false });
+      fs.writeFileSync(path.join(root, 'data/n8n/database.sqlite'), 'made up');
+      expect(await listed()).toMatchObject({ installed: false, dataLeft: true });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('lists each add-on with the version the stack has, not one from the catalog', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'listing-versions-'));
+    try {
+      fs.mkdirSync(path.join(root, 'addons', 'bitwarden'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'addons', 'bitwarden', 'addon.json'), JSON.stringify({ version: '1.2.0' }));
+      fs.writeFileSync(path.join(root, '.env'), 'N8N_IMAGE=n8nio/n8n:2.50.8\n');
+      h.root = { root };
+      h.available.mockReturnValue([N8N_ENTRY, BITWARDEN_ENTRY, TWENTY_ENTRY]);
+      const listings = (await call('addons:list')) as Array<{ entry: object; version: string | null }>;
+      expect(listings.map((l) => l.version)).toEqual(['2.50.8', '1.2.0', null]);
+      for (const { entry: listed } of listings) expect(listed).not.toHaveProperty('version');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('logs a failed listing and still rejects', async () => {
@@ -420,6 +543,88 @@ describe('addon handlers', () => {
     h.available.mockReturnValue([entry]);
     expect(await call(channel, 'twenty')).toEqual({ success: true });
     expect(h.installer[method]).toHaveBeenCalledWith('twenty');
+  });
+
+  it('addons:start forgets an update whose restore failed, so a new window doesn’t show it', async () => {
+    h.available.mockReturnValue([entry]);
+    h.runSnapshot.mockReturnValue({ kind: 'update', error: { step: 'restore' } });
+    h.installer.start.mockRejectedValueOnce(new Error('no'));
+    await call('addons:start', 'twenty');
+    expect(h.clear).not.toHaveBeenCalled();
+    await call('addons:start', 'twenty');
+    expect(h.clear).toHaveBeenCalledWith('twenty');
+    h.clear.mockClear();
+    h.runSnapshot.mockReturnValue({ kind: 'install' });
+    await call('addons:start', 'twenty');
+    expect(h.clear).not.toHaveBeenCalled();
+  });
+
+  describe('addons:update', () => {
+    const OFFER = { id: 'n8n', version: '2.50.16', key: 'N8N_IMAGE', ref: 'n8nio/n8n:2.50.16' };
+    const INPUT = { addon: 'n8n', version: '2.50.16', key: 'N8N_IMAGE', ref: OFFER.ref, stack: 'v0.3.25', from: null as string | null };
+    beforeEach(() => h.available.mockReturnValue([entry, N8N_ENTRY, BITWARDEN_ENTRY]));
+
+    it('starts a run for the version main has on offer', async () => {
+      h.offer.mockResolvedValue(OFFER);
+      expect(await call('addons:update', 'n8n', { ref: 'evil/n8n:9.9.9' })).toEqual({ success: true });
+      expect(h.offer.mock.calls).toEqual([['n8n']]);
+      expect(h.update.mock.calls).toEqual([['n8n', INPUT]]);
+    });
+
+    it('refuses without an offer, and for an add-on built from the stack’s tree', async () => {
+      expect(await call('addons:update', 'n8n')).toEqual({ success: false, error: 'There’s no update for n8n now.' });
+      expect(await call('addons:update', 'bitwarden')).toMatchObject({ success: false });
+      expect(h.update).not.toHaveBeenCalled();
+    });
+
+    it('says which version the update replaces', async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'addon-update-'));
+      fs.writeFileSync(path.join(root, '.env'), 'N8N_IMAGE=n8nio/n8n:2.50.8\n');
+      h.root = { root };
+      h.offer.mockResolvedValue(OFFER);
+      await call('addons:update', 'n8n');
+      expect(h.update.mock.calls).toEqual([['n8n', { ...INPUT, from: '2.50.8' }]]);
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    describe('retry', () => {
+      /** What `currentOffer` answers: `offered` with no image named, or the published image that is. */
+      const offers = (offered: typeof OFFER | null, ...published: Array<typeof OFFER>) =>
+        h.offer.mockImplementation(async (_id, ref) => (ref === undefined ? offered : (published.find((o) => o.ref === ref) ?? null)));
+
+      it('takes the image that failed last, which isn’t offered any more', async () => {
+        offers(null, OFFER);
+        h.failed = [{ id: 'n8n', ref: 'older' }, { id: 'n8n', ref: OFFER.ref }, { id: 'twenty', ref: 'other' }];
+        expect(await call('addons:update', 'n8n', { retry: '2.50.16' })).toEqual({ success: true });
+        expect(h.update.mock.calls).toEqual([['n8n', INPUT]]);
+      });
+
+      it('takes the offer when the undone update left no failure', async () => {
+        offers(OFFER);
+        expect(await call('addons:update', 'n8n', { retry: '2.50.16' })).toEqual({ success: true });
+        expect(h.update.mock.calls).toEqual([['n8n', INPUT]]);
+      });
+
+      it('takes the version asked for, not the newer one that failed or is on offer', async () => {
+        const older = { ...OFFER, version: '2.50.12', ref: 'n8nio/n8n:2.50.12' };
+        h.failed = [{ id: 'n8n', ref: OFFER.ref }];
+        offers(older, OFFER);
+        await call('addons:update', 'n8n', { retry: '2.50.12' });
+        expect(h.update.mock.lastCall![1]).toMatchObject({ version: '2.50.12', ref: older.ref });
+        await call('addons:update', 'n8n', { retry: '2.50.16' });
+        expect(h.update.mock.lastCall![1]).toMatchObject({ version: '2.50.16', ref: OFFER.ref });
+        h.update.mockClear();
+        expect(await call('addons:update', 'n8n', { retry: '9.9.9' })).toMatchObject({ success: false });
+        expect(h.update).not.toHaveBeenCalled();
+      });
+
+      it('is refused when neither is published', async () => {
+        offers(null);
+        h.failed = [{ id: 'n8n', ref: OFFER.ref }];
+        expect(await call('addons:update', 'n8n', { retry: '2.50.16' })).toMatchObject({ success: false });
+        expect(h.update).not.toHaveBeenCalled();
+      });
+    });
   });
 
   it('addons:install passes a validated access choice to the installer', async () => {

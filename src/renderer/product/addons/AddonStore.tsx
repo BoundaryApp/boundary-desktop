@@ -79,7 +79,7 @@ const StoreAction: React.FC<{ item: StoreItem; handlers: Handlers }> = ({ item, 
     e.stopPropagation();
     handlers.act(item);
   };
-  if (s.kind === 'installing') {
+  if (s.kind === 'installing' || s.kind === 'updating') {
     return (
       <span role="status" className="inline-flex items-center gap-1.5 text-xs font-semibold tabular-nums text-brand">
         <Ring percent={s.percent} />
@@ -133,13 +133,17 @@ function stateLine(item: StoreItem): { text: string; tone: string } {
   if (item.attention) return { text: 'Sign in again', tone: 'text-warn' };
   switch (s.kind) {
     case 'on':
-      return { text: 'Installed', tone: 'text-ok' };
+      return item.updateAvailable
+        ? { text: ADDON_STATE_TEXT.updateAvailable, tone: 'text-fg-faint' }
+        : { text: 'Installed', tone: 'text-ok' };
     case 'restart':
       return { text: 'Waiting for restart', tone: 'text-brand' };
     case 'start':
       return { text: 'Installed · not running', tone: 'text-warn' };
     case 'installing':
       return { text: ADDON_STATE_TEXT.installing, tone: 'text-brand' };
+    case 'updating':
+      return { text: ADDON_STATE_TEXT.updating, tone: 'text-brand' };
     case 'removing':
       return { text: 'Removing', tone: 'text-brand' };
     case 'off-data':
@@ -455,6 +459,7 @@ const STATUS_PILL: Partial<Record<StoreItem['state']['kind'], { tone: 'ok' | 'wa
   start: { tone: 'warn', label: 'Not running' },
   restart: { tone: 'brand', label: 'Waiting for restart' },
   installing: { tone: 'brand', label: ADDON_STATE_TEXT.installing },
+  updating: { tone: 'brand', label: ADDON_STATE_TEXT.updating },
   removing: { tone: 'brand', label: 'Removing' },
   'off-data': { tone: 'outline', label: ADDON_STATE_TEXT.offDataKept },
 };
@@ -462,7 +467,7 @@ const STATUS_PILL: Partial<Record<StoreItem['state']['kind'], { tone: 'ok' | 'wa
 const Installed: React.FC<PageProps> = ({ items, handlers, onOpen, go }) => {
   // A connected budget whose sign-in stopped working is listed even with nothing installed here.
   const list = items.filter((i) => isInstalled(i.state) || i.attention);
-  const running = list.filter((i) => ['on', 'restart', 'installing'].includes(i.state.kind));
+  const running = list.filter((i) => ['on', 'restart', 'installing', 'updating'].includes(i.state.kind));
   const reserved = running.reduce((n, i) => n + (i.reserveMiB ?? 0), 0);
   return (
     <>
@@ -479,7 +484,7 @@ const Installed: React.FC<PageProps> = ({ items, handlers, onOpen, go }) => {
               const pill = item.attention
                 ? ({ tone: 'warn', label: 'Needs sign-in' } as const)
                 : item.state.kind === 'view'
-                  ? ({ tone: 'ok', label: item.state.line } as const)
+                  ? ({ tone: item.state.tone === 'danger' ? 'destructive' : 'ok', label: item.state.line } as const)
                   : STATUS_PILL[item.state.kind];
               return (
                 <li key={item.key} className="border-b border-line last:border-b-0">
@@ -760,7 +765,8 @@ export const AddonStore: React.FC<{ page: StorePage; go(next: StorePage): void; 
       else if (s.kind === 'get' && can.get === 'email-sheet') setEmailSheet(true);
       else if (s.kind === 'get' && can.get === 'alias-sheet') setAliasSheet(true);
       else if (s.kind === 'get') setSheet({ id, turnOn: false, step: 'here', still: false });
-      else if (s.kind === 'off-data' && can.turnOn === 'page') open(item);
+      // The page shows what's short and offers Make room; the sheet is for one that fits.
+      else if (s.kind === 'off-data' && (can.turnOn === 'page' || listing?.fit.verdict === 'over')) open(item);
       else if (s.kind === 'off-data') setSheet({ id, turnOn: true, step: 'here', still: false });
       else if (s.kind === 'restart') nav({ view: 'install', id });
       else if (s.kind === 'start' && listing) void startStoppedAddon(id, listing.entry.name);
@@ -770,7 +776,7 @@ export const AddonStore: React.FC<{ page: StorePage; go(next: StorePage): void; 
   };
 
   const installedCount = items.filter((i) => isInstalled(i.state)).length;
-  const live = items.some((i) => ['installing', 'removing', 'restart', 'start'].includes(i.state.kind));
+  const live = items.some((i) => ['installing', 'removing', 'updating', 'restart', 'start'].includes(i.state.kind));
   const categories = (Object.keys(STORE_CATEGORIES) as StoreCategory[]).filter((c) => items.some((i) => i.category === c));
   const facts = listings[0]?.facts;
   // A running install or removal holds its add-on's page until it finishes or is cancelled.

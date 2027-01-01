@@ -18,6 +18,8 @@ const getChannelBySessionId = vi.fn();
 const storedIds = new Map<string, string>();
 const upsertStoredAgent = vi.fn();
 const noteAgentMade = vi.fn();
+const listDeletedAgents = vi.fn((): Array<{ slug: string; displayName: string; deletedAt: string }> => []);
+const forgetDeletedAgent = vi.fn();
 const describeProfile = vi.fn();
 const configureProfile = vi.fn();
 const setSessionTitle = vi.fn();
@@ -40,6 +42,8 @@ vi.mock('../hermesAgentStore', () => ({
   getStoredChannel: vi.fn().mockReturnValue(null),
   listStoredChannels: vi.fn().mockReturnValue([]),
   noteAgentMade: (...args: unknown[]) => noteAgentMade(...args),
+  listDeletedAgents: () => listDeletedAgents(),
+  forgetDeletedAgent: (...args: unknown[]) => forgetDeletedAgent(...args),
   getProjectAgentMembership: () => ({ since: '2026-12-01T00:00:00.000Z', byProject: {}, newAgents: [] as string[] }),
   listStoredAgents: vi.fn().mockReturnValue([
     {
@@ -252,6 +256,14 @@ describe('createHermesAgent', () => {
     expect(first.agent?.slug).not.toBe(second.agent?.slug);
   });
 
+  it('doesn’t give a deleted agent’s slug to a new one, which keeps its name', async () => {
+    dataRoot.dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-agents-')), 'data');
+    listDeletedAgents.mockReturnValueOnce([{ slug: 'ana', displayName: 'Ana', deletedAt: 'd' }]);
+    const { createHermesAgent } = await import('../hermesAgents');
+    const result = await createHermesAgent({ displayName: 'Ana', role: 'Finds sources.' });
+    expect(result.agent).toMatchObject({ slug: 'ana-2', displayName: 'Ana' });
+  });
+
   it('keeps every row when a create and an update write the registry at once', async () => {
     dataRoot.dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'boundary-agents-')), 'data');
     const { createHermesAgent, updateHermesAgent } = await import('../hermesAgents');
@@ -387,6 +399,16 @@ describe('createHermesAgentFromExport (ADR 0070 §6)', () => {
       builtIn: false,
       createdAt: '2026-01-01T00:00:00.000Z',
     });
+  });
+
+  it('may take a deleted agent’s slug back, and drops its deleted record', async () => {
+    forgetDeletedAgent.mockClear();
+    listDeletedAgents.mockReturnValue([{ slug: 'writer-2', displayName: 'Writer', deletedAt: 'd' }]);
+    const { createHermesAgentFromExport } = await import('../hermesAgents');
+    const result = await createHermesAgentFromExport(exported, null);
+    listDeletedAgents.mockReturnValue([]);
+    expect(result).toMatchObject({ kind: 'created', agent: { slug: 'writer-2' } });
+    expect(forgetDeletedAgent).toHaveBeenCalledWith('writer-2');
   });
 
   it('creates nothing when the profile folder or an agent already has the slug', async () => {

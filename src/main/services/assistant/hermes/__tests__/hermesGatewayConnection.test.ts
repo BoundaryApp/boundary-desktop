@@ -203,6 +203,29 @@ describe('prompts before the first send (G06-16)', () => {
 });
 
 describe('parked requests across a dropped socket (G07-4)', () => {
+  it('tells the windows a dropped socket took a credential request', async () => {
+    const gw = getHermesGatewaySession();
+    await run(gw.ensureConnected());
+    FakeWS.latest.serverRequest('srv-9', 'secret', { session_id: 's1', env_var: 'FOO_KEY' });
+    await tick();
+    FakeWS.latest.close();
+    expect(broadcasts.at(-1)).toEqual({ channel: 'hermes-chat:credential-cleared', payload: { rpcRequestId: 'srv-9' } });
+  });
+
+  it('tells the windows Hermes withdrew a credential request', async () => {
+    const gw = getHermesGatewaySession();
+    await run(gw.ensureConnected());
+    const ws = FakeWS.latest;
+    ws.serverRequest('srv-4', 'vault.create_login', { session_id: 's1', origin: 'https://app.example.com' });
+    await tick();
+    ws.serverEvent({
+      type: 'request.cancel',
+      payload: { id: 'srv-4', method: 'vault.create_login', reason: 'timeout' },
+    });
+    await tick();
+    expect(broadcasts.at(-1)).toEqual({ channel: 'hermes-chat:credential-cleared', payload: { rpcRequestId: 'srv-4' } });
+  });
+
   it('clears requests the dropped socket asked, so an answer reports failure instead of vanishing', async () => {
     const gw = newSession();
     gw.setCredentialRequestNotifier(() => true);

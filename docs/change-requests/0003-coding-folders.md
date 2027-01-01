@@ -6,7 +6,7 @@
 | To | [Sovereign agent stack](https://github.com/kaxline/sovereign-agent-stack) maintainer |
 | Serves | [docs/coding-folders-plan.md](../coding-folders-plan.md) (Phases 1, 5 and 6) · decision [ADR 0028](../adr/0028-coding-folders.md) |
 | Opened | 7 Oct 2026 |
-| Status | R1–R2 delivered on the stack's main (8 Oct 2026, ship in the tag after v0.3.1) · R3–R5 and R8 open · R6–R7 on hold |
+| Status | R1–R2 delivered on the stack's main (8 Oct 2026, ship in the tag after v0.3.1) · R3–R5 and R8 open · R6–R7 withdrawn, replaced by [0071](0071-coding-server-per-folder.md) |
 
 ## Context
 
@@ -23,7 +23,7 @@ Boundary now manages coding roots for its own stack (shipped 7 Oct 2026):
 
 None of this changes the stack's files. Developer stacks keep `make coding-root-add`.
 
-**Where to start:** R1 and R2 are delivered (see their replies). R3–R5 and R8 have working fallbacks, so take them when convenient. R6 and R7 are on hold, as explained below.
+**Where to start:** R1 and R2 are delivered (see their replies). R3–R5 and R8 have working fallbacks, so take them when convenient. R6 and R7 are withdrawn, as explained below.
 
 What we read in the stack (7 Oct 2026):
 
@@ -36,13 +36,7 @@ What we read in the stack (7 Oct 2026):
 
 R1–R5 smooth the managed flow, and R8 removes the remaining restart for Hermes's own edits.
 
-**R6 and R7 are on hold, so please don't start them yet.** They would allow *coding parent folders*: a parent such as `~/Code` is mounted once, so later grants under it need no restart. The ADR allows that only if the kernel enforces per-folder access inside the container, since instructions and allowlists checked by the agent's own side don't survive prompt injection.
-
-Boundary is first running a spike between two ways to get there (ADR 0028 §14):
-- a Landlock sandbox per task in the container, which needs R6 and R7;
-- native OpenCode on the Mac behind Boundary's host bridge, which needs neither.
-
-If the spike picks Landlock, Boundary will update this file and ask for R6 and R7. If it picks the native route, they are withdrawn.
+**R6 and R7 are withdrawn (30 Dec 2026).** They would have allowed *coding parent folders*: a parent such as `~/Code` mounted once, with a Landlock sandbox per task. Boundary tried it. Landlock doesn't cover changes to a file's mode, owner or times, and on Docker Desktop it refuses every file open in a folder shared from the Mac. Boundary will run one OpenCode container per granted folder instead, and [0071](0071-coding-server-per-folder.md) asks for what that needs.
 
 ---
 
@@ -143,7 +137,7 @@ The variable is unset by default, so developer stacks keep today's text.
 
 ## R6 · Read the allowlist from a file on every request, scoped by project
 
-**Priority:** On hold. Please don't start this until Boundary's Phase 6 spike chooses the Landlock route (ADR 0028 §14). If it chooses native OpenCode behind the host bridge, this item is withdrawn.
+**Withdrawn 30 Dec 2026.** Boundary chose one OpenCode container per granted folder instead of a sandbox under a mounted parent ([ADR 0028](../adr/0028-coding-folders.md) §14). [0071](0071-coding-server-per-folder.md) asks for what that needs.
 
 **Why.** Under a mounted parent, a new grant shouldn't need a restart. Today `opencode-mcp` reads roots once at start. Boundary also wants a chat's tasks limited to that chat's project grants, which a single environment variable can't express.
 
@@ -165,7 +159,7 @@ The variable is unset by default, so developer stacks keep today's text.
 
 ## R7 · Run each task in a per-folder OpenCode server inside a Landlock sandbox
 
-**Priority:** On hold. Please don't start this until Boundary's Phase 6 spike chooses the Landlock route (ADR 0028 §14). If it chooses native OpenCode behind the host bridge, this item is withdrawn.
+**Withdrawn 30 Dec 2026.** Boundary chose one OpenCode container per granted folder instead of a sandbox under a mounted parent ([ADR 0028](../adr/0028-coding-folders.md) §14). [0071](0071-coding-server-per-folder.md) asks for what that needs.
 
 **Why.** With a parent such as `~/Code` mounted on `opencode`, every process in that container can reach every repo under it. The allowlist (R6), `external_directory: deny` and the skill are all checked by the agent's own side, which a prompt injection controls. Landlock lets a process restrict its own file access, irreversibly and for everything it spawns, without extra container privileges. OpenCode runs its file tools inside the server process. So the sandbox has to wrap a server per folder, not a session inside one shared server.
 

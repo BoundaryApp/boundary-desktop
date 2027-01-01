@@ -4,7 +4,7 @@ import { dispatchAppCommand, useAppCommand, useAppShortcuts } from './useAppShor
 import { ProductIconRail } from './ProductIconRail';
 import { destinationFor, destinationForCommand, type ProductDestination } from './destinations';
 import { ProductSettingsScreen } from './ProductSettingsScreen';
-import { SettingsSheet } from './SettingsSheet';
+import { opensPanel, SettingsSheet, type SheetRequest } from './SettingsSheet';
 import { UpdateCard } from './updates';
 import {
   CircleOfferAlerts,
@@ -13,9 +13,11 @@ import {
   useCallCheck,
   useCircleNotificationClicks,
 } from './circles';
+import { EngineNoticeCard } from './EngineNoticeCard';
 import { AddonStoppedAlerts } from './addons/AddonStoppedAlert';
+import { GiveBackCard } from './addons/GiveBackCard';
 import { StackLinkCallout } from './StackLinkCallout';
-import { useOpenInferenceRequests } from './inference/inferenceNavigation';
+import { useOpenInferenceRequests, type InferenceTab } from './inference/inferenceNavigation';
 import { useAddonPageRequest } from './addons/addonNavigation';
 import { ChatRuntimeHost } from './chat/chatRuntimeHost';
 import { WhatsNewScreen } from './whatsNew/WhatsNewScreen';
@@ -25,14 +27,9 @@ import { isBottomRight, useAgentButtonSpot } from './agentButton/agentButtonSpot
 import { DesktopAgentHost } from './desktopAgent/DesktopAgentHost';
 import { DesktopAgentButton } from './desktopAgent/DesktopAgentButton';
 import { DesktopAgentPanel } from './desktopAgent/DesktopAgentPanel';
+import { DesktopPanelLinks } from './DesktopPanelLinks';
 import { useDesktopAgentSwitch } from './desktopAgent/useDesktopAgentSwitch';
-import {
-  isSettingsPanelTab,
-  openSettings,
-  useOpenSettingsRequests,
-  type OpenSettingsRequest,
-  type SettingsPanelTab,
-} from './settingsNavigation';
+import { openSettings, useOpenSettingsRequests } from './settingsNavigation';
 import { onReactRender } from '../debug/lagProbe';
 import { experimentDestinations, rendererExperiments } from '../experiments';
 import { useTaskOpenRequest } from './chat/kanbanActivity';
@@ -62,28 +59,36 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
   useCallCheck();
   // Chat commands pressed elsewhere switch to Chat first, then replay there.
   const [pendingChatCommand, setPendingChatCommand] = useState<AppCommand | null>(null);
-  // A request to open Settings on a tab; `seq` remounts Settings so it takes effect again.
-  const [settingsRequest, setSettingsRequest] = useState<(OpenSettingsRequest & { seq: number }) | null>(
-    null
-  );
+  // Each request for the Settings page counts up, which remounts it at its top without a search.
+  const [settingsVisit, setSettingsVisit] = useState(0);
+  // A Settings panel sits over the current screen, which stays mounted. `seq` remounts it for a new
+  // request, such as another agent's logins while Passwords & Logins is open.
+  const [sheetRequest, setSheetRequest] = useState<(SheetRequest & { seq: number }) | null>(null);
+  const showSheet = (request: SheetRequest) => setSheetRequest((was) => ({ ...request, seq: (was?.seq ?? 0) + 1 }));
+  const showSettings = () => {
+    setSheetRequest(null);
+    setSettingsVisit((was) => was + 1);
+    onNavigate('settings');
+  };
 
-  // A panel opened from another screen: it sits over that screen, which stays mounted.
-  const [sheetRequest, setSheetRequest] = useState<(OpenSettingsRequest & { tab: SettingsPanelTab }) | null>(
-    null
-  );
+  // A panel that opens once its own screen is showing.
+  const sheetAfterMove = useRef<SheetRequest | null>(null);
 
   useOpenSettingsRequests((request) => {
-    const { tab } = request;
-    // General, and any id that isn't a panel, opens the full screen; it shows General for both.
-    if (!isSettingsPanelTab(tab) || view === 'settings') {
-      setSettingsRequest((prev) => ({ ...request, seq: (prev?.seq ?? 0) + 1 }));
-      onNavigate('settings');
-    } else {
-      setSheetRequest({ ...request, tab });
-    }
+    sheetAfterMove.current = null;
+    if (!opensPanel(request)) showSettings();
+    else if (request.over && request.over !== view) {
+      sheetAfterMove.current = request;
+      onNavigate(request.over);
+    } else showSheet(request);
   });
 
-  useEffect(() => setSheetRequest(null), [view]);
+  useEffect(() => {
+    const next = sheetAfterMove.current;
+    sheetAfterMove.current = null;
+    if (next?.over === view) showSheet(next);
+    else setSheetRequest(null);
+  }, [view]);
 
   // Ids only, for the tool that tells a developer's agent what's open (ADR 0040 §4).
   const sheet = sheetRequest?.tab ?? null;
@@ -91,18 +96,18 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
     void window.electronAPI?.hostBridge?.reportScreen?.({ view, sheet });
   }, [view, sheet]);
 
-  // A link about a model: Inference, at that person's row when one is named (ADR 0043 §6).
-  const [inferencePerson, setInferencePerson] = useState<{ person?: string; seq: number }>({ seq: 0 });
-  // Each request to open the add-provider sheet counts up; leaving Inference forgets it and the
-  // person, so a later visit opens on Stack without the sheet.
+  // A link about a model: Inference, at that person's row or on that tab when one is named (ADR 0043 §6).
+  const [inferenceFocus, setInferenceFocus] = useState<{ person?: string; tab?: InferenceTab; seq: number }>({ seq: 0 });
+  // Each request to open the add-provider sheet counts up; leaving Inference forgets it and what
+  // the link named, so a later visit opens on Stack without the sheet.
   const [addProviderRequest, setAddProviderRequest] = useState(0);
   useEffect(() => {
     if (view === 'inference') return;
     setAddProviderRequest(0);
-    setInferencePerson((was) => (was.person ? { seq: was.seq } : was));
+    setInferenceFocus((was) => (was.person || was.tab ? { seq: was.seq } : was));
   }, [view]);
-  useOpenInferenceRequests(({ person, addConfidentialProvider }) => {
-    setInferencePerson((was) => ({ person, seq: was.seq + 1 }));
+  useOpenInferenceRequests(({ person, tab, addConfidentialProvider }) => {
+    setInferenceFocus((was) => ({ person, tab, seq: was.seq + 1 }));
     if (addConfidentialProvider) setAddProviderRequest((was) => was + 1);
     onNavigate('inference');
   });
@@ -114,6 +119,8 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
   useEffect(() => {
     if (addonRequest === addonSeen.current) return;
     addonSeen.current = addonRequest;
+    // A sheet over Services wouldn't close by itself: the screen doesn't change.
+    setSheetRequest(null);
     onNavigate('services');
   }, [addonRequest]);
 
@@ -125,10 +132,7 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
     if (command === 'toggle-agent') return;
     const destination = destinationForCommand(command);
     if (destination) onNavigate(destination.id);
-    else if (command === 'go-settings') {
-      setSettingsRequest(null);
-      onNavigate('settings');
-    }
+    else if (command === 'go-settings') showSettings();
     else if (view !== 'chat') {
       setPendingChatCommand(command);
       onNavigate('chat');
@@ -171,8 +175,8 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
   } else if (view === 'settings') {
     main = (
       <ProductSettingsScreen
-        key={settingsRequest?.seq ?? 0}
-        request={settingsRequest ?? undefined}
+        key={settingsVisit}
+        panelOpen={sheetRequest !== null}
         onBack={() => onNavigate('chat')}
       />
     );
@@ -193,7 +197,7 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
   } else {
     // An experiment that is gone falls back to Chat.
     const destination = destinationFor(view) ?? destinationFor('chat');
-    main = destination?.render({ inferencePerson, addProviderRequest });
+    main = destination?.render({ inferenceFocus, addProviderRequest });
   }
 
   // Agent chats live in the host, not in a screen, so a chat can be open in two views.
@@ -218,14 +222,23 @@ export const ProductReadyShell: React.FC<ProductReadyShellProps> = ({
           <UpdateCard onOpenUpdates={() => openSettings({ tab: 'updates' })} />
           {rendererExperiments.map(({ Overlay }, index) => (Overlay ? <Overlay key={index} /> : null))}
         </div>
-        {sheetRequest ? <SettingsSheet request={sheetRequest} onClose={() => setSheetRequest(null)} /> : null}
+        {sheetRequest ? <SettingsSheet key={sheetRequest.seq} request={sheetRequest} onClose={() => setSheetRequest(null)} /> : null}
         <CircleOfferAlerts inInference={view === 'inference'} />
         {/* Chat and Circles have the call bar at the foot of their rails; elsewhere it floats. */}
         {view === 'chat' || view === 'circles' ? null : <PlacedCallBar floating />}
         <RingCards />
         {desktopAgent ? <DesktopAgentHost button={<DesktopAgentButton />} panel={<DesktopAgentPanel />} /> : null}
+        {desktopAgent ? <DesktopPanelLinks /> : null}
         <div inert={Boolean(sheetRequest)}>
-          <AddonStoppedAlerts lead={<StackLinkCallout />} />
+          <AddonStoppedAlerts
+            lead={
+              <>
+                <StackLinkCallout />
+                <EngineNoticeCard />
+                <GiveBackCard />
+              </>
+            }
+          />
         </div>
       </div>
     </ChatRuntimeHost>

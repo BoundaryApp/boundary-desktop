@@ -10,7 +10,7 @@ import {
 } from '../../../../shared/types/confidential';
 import type { InferenceChainEntry, InferenceChainEntryState } from '../../../../shared/types/inferenceChain';
 import type { InferenceSlotId } from '../../../../shared/types/onboarding';
-import type { HermesChatStartErrorCode } from '../../../../shared/types/hermesChat';
+import type { HermesChatStartErrorCode, RepliesAtOnce } from '../../../../shared/types/hermesChat';
 import type {
   HermesSessionInferenceResult,
   HermesSessionInferenceSetPayload,
@@ -32,14 +32,29 @@ import {
   poolProviderLabel,
   sharedModelConnection,
 } from '../../inference/inferenceChainService';
+import { hermesStaleTimeoutFor } from '../hermesStreamTimeout';
 import { isLocalAssistantStackMode } from '../localStackMode';
 import {
+  clearSessionRouterChain,
   inferenceRouterPushed,
   latestInferenceRouterServed,
+  moveSessionRouterChain,
+  sameRouterChain,
+  sessionRouterChain,
   setInferenceRouterChain,
+  setRouterChatGuard,
+  setSessionRouterChain,
   takeInferenceRouterPoolTurn,
   type RouterPoolTurn,
 } from '../../inference/inferenceRouterService';
+import {
+  isCloudSlot,
+  isLoneCloud,
+  isLoneLocal,
+  loneModelRouting,
+  soleAppliedModel,
+  type LoneRouting,
+} from '../../inference/localGate';
 import type { RouterChain, RouterServed } from '../../inference/router/chainRouter';
 import {
   appendPoolServedTurn,
@@ -47,6 +62,7 @@ import {
   appendSessionTurnWindow,
   clearSessionInference,
   closeSessionTurnWindow,
+  getSessionBranch,
   getSessionInference,
   getStoredSessionAlias,
   listPoolServedTurns,
@@ -57,8 +73,17 @@ import {
   type StoredTurnWindow,
 } from './hermesAgentStore';
 import { resolveSessionInference, sessionPrivacyLocked, sessionProjectPin } from './resolveSessionInference';
-import { listRunningTurns, notePoolFloorSent, poolFloorSent } from './hermesRunningTurns';
+import {
+  forgetChatSent,
+  listSubmittedTurns,
+  noteChatSent,
+  notePoolFloorSent,
+  poolFloorSent,
+  recentChatsFor,
+} from './hermesRunningTurns';
 import { isRemoteStackLocation } from '../../stackHost/stackHostLocation';
+import { admittedTurns, type TurnNeed, type TurnPlace } from './workloadScheduler';
+import { localTurnServer } from './workloadLimits';
 
 /**
  * The lowest provider level a private chat's pools may use: its project's, from Pool settings and
@@ -82,18 +107,42 @@ function firstCloudLabel(fallbacks: InferenceChainEntry[]): string {
 async function planResolved(
   resolved: ResolvedSessionInference,
   privacyLocked: boolean,
-  projectFloor: TrustLevel | undefined
+  projectFloor: TrustLevel | undefined,
+  routing: LoneRouting = loneModelRouting()
 ) {
   // The level that supplied the model supplies the whole chain (ADR 0033 §1).
   const fallbacks = resolved.fallbacks ?? [];
-  // A pool or a shared model is reached only through the router, so it is always planned.
-  return fallbacks.length || privacyLocked || resolved.slot === 'peer' || resolved.slot === 'confidential'
+  // A pool or a shared model is reached only through the router, so it is always planned, and so
+  // is any model the router can take: a local one for its gate, a cloud one so that private chats'
+  // requests are cut from it.
+  const cloud = isCloudSlot(resolved.slot);
+  // Hermes is already sized for this cloud model, so its provider isn't asked again on each send.
+  // A size applied for a chain can be a fallback's, so that one doesn't count.
+  const applied = getLastAppliedLlm();
+  const knownContext =
+    cloud && applied?.alone && !resolved.needsRestart ? { tokens: applied.contextLength } : undefined;
+  return fallbacks.length ||
+    privacyLocked ||
+    resolved.slot === 'peer' ||
+    resolved.slot === 'confidential' ||
+    (routing.gateLocal && resolved.slot === 'local') ||
+    (routing.routeCloud && cloud)
     ? planInferenceChain(
         { slot: resolved.slot, modelId: resolved.modelId, ...(resolved.peer ? { peer: resolved.peer } : {}) },
         fallbacks,
-        { privacyLocked, ...(projectFloor ? { projectFloor } : {}) }
+        { privacyLocked, ...routing, ...(knownContext ? { knownContext } : {}), ...(projectFloor ? { projectFloor } : {}) }
       )
     : ({ kind: 'direct' } as const);
+}
+
+/**
+ * The chain a send in this chat would be planned with, for a one-off request about the chat. The
+ * request leaves from this computer, so a local model is always behind the model gate and a cloud
+ * model alone is asked directly.
+ */
+export function planSessionChain(sessionId: string, resolved: ResolvedSessionInference) {
+  const privacyLocked = sessionPrivacyLocked(sessionId);
+  return planResolved(resolved, privacyLocked, sessionPoolFloor(sessionId, privacyLocked), { gateLocal: true });
 }
 
 /** What the chat's UI shows: the resolved inference and whether the privacy lock stops a send. */
@@ -113,16 +162,19 @@ async function resolveForChat(sessionId: string | null): Promise<ResolvedSession
 }
 
 /**
- * Whether the chain may send a request somewhere a private project's request can't go, when that
- * project's pools reach no lower than `floor`. A pool counts as private only when it was planned
- * for a privacy-locked chat at `floor` or higher: only then does its upstream keep every level
- * below `floor` out. With pools off (`floor` undefined) a pool entry can't serve anyway.
+ * The first entry that can send a request somewhere a private project's request can't go, when
+ * that project's pools reach no lower than `floor`; -1 without one. An entry with no upstream is
+ * never sent anything. A pool counts as private only when it was planned for a privacy-locked chat
+ * at `floor` or higher: only then does its upstream keep every level below `floor` out. With pools
+ * off (`floor` undefined) a pool entry can't serve anyway.
  */
-function reachesBelow(chain: RouterChain, floor: TrustLevel | undefined): boolean {
-  return chain.entries.some((state) => {
+function firstBelow(chain: RouterChain, floor: TrustLevel | undefined): number {
+  return chain.entries.findIndex((state) => {
+    const upstream = chain.upstreams[state.key];
+    if (!upstream) return false;
     if (!state.private) return true;
     if (state.entry.slot !== 'confidential') return false;
-    const pool = chain.upstreams[state.key]?.pool;
+    const { pool } = upstream;
     if (pool?.privateProject !== true) return true;
     return Boolean(floor && !(pool.projectFloor && meetsLevel(pool.projectFloor, floor)));
   });
@@ -134,23 +186,97 @@ function stricter(a: TrustLevel, b: TrustLevel): TrustLevel {
 }
 
 /**
- * Whether a private turn is running, and the highest pool floor among them. A private turn's next
- * request goes to the router's current chain, so it can't take a wider one. Its floor is the one
- * its send was planned at, or its project's now when that is higher (Allow level B undone).
+ * Whether any of the chats is private, and the highest pool floor among those. A chat's floor is
+ * the one its running turn was planned at, or its project's now when that is higher (Allow level B
+ * undone).
  */
-function runningPrivateTurns(): { running: boolean; floor?: TrustLevel } {
-  let running = false;
+function privateChats(sessionIds: string[]): { any: boolean; floor?: TrustLevel } {
+  let any = false;
   let floor: TrustLevel | undefined;
-  for (const turn of listRunningTurns()) {
-    for (const id of turn.sessionIds) {
-      if (!sessionPrivacyLocked(id)) continue;
-      running = true;
-      for (const level of [poolFloorSent(id), sessionPoolFloor(id, true)]) {
-        if (level) floor = floor ? stricter(floor, level) : level;
-      }
+  for (const id of sessionIds) {
+    if (!sessionPrivacyLocked(id)) continue;
+    any = true;
+    for (const level of [poolFloorSent(id), sessionPoolFloor(id, true)]) {
+      if (level) floor = floor ? stricter(floor, level) : level;
     }
   }
-  return { running, ...(floor ? { floor } : {}) };
+  return { any, ...(floor ? { floor } : {}) };
+}
+
+/**
+ * The ids of every running turn's chat, or of those whose requests carry `routerKey`. A turn counts
+ * from the moment its chain is registered. A held turn has sent nothing and registered nothing.
+ */
+function runningChatIds(routerKey?: string): string[] {
+  const starting = admittedTurns().filter((turn) => turn.decided);
+  const ids = [...listSubmittedTurns(), ...starting].flatMap((turn) => turn.sessionIds);
+  return routerKey === undefined ? ids : ids.filter((id) => routerKeyFor(id) === routerKey);
+}
+
+/** The chats a send's chain would also serve: turns running on its key, and other chats' late calls. */
+function chatsSharingKey(sessionId: string): string[] {
+  const key = routerKeyFor(sessionId);
+  return [...runningChatIds(key), ...recentChatsFor(key).filter((id) => id !== storedId(sessionId))];
+}
+
+/** Whether `chain` can take a request of one of these chats somewhere its private project can't. */
+function tooWideFor(chain: RouterChain, sessionIds: string[]): boolean {
+  const chats = privateChats(sessionIds);
+  return chats.any && firstBelow(chain, chats.floor) >= 0;
+}
+
+/**
+ * What the router serves a request, cut for the private chats it can come from. A chat's own chain
+ * is cut for the chat it was sent for. The default chain answers requests Boundary can't place, so
+ * any running turn may have sent one, and so may the chat the key names. Either is cut for every
+ * chat still sending under the key: a branch sends its parent's.
+ */
+function cutForPrivateChats(chain: RouterChain, sessionKey: string | null, sessionId: string | null): RouterChain {
+  const { any, floor } = privateChats([
+    ...(sessionId ? [sessionId] : [...(sessionKey ? [sessionKey] : []), ...runningChatIds()]),
+    ...(sessionKey ? [...runningChatIds(sessionKey), ...recentChatsFor(sessionKey)] : []),
+  ]);
+  const below = any ? firstBelow(chain, floor) : -1;
+  if (below < 0) return chain;
+  // As the lock does when it plans: nothing from the first such entry on.
+  const kept = chain.entries.slice(0, below).filter(({ key }) => chain.upstreams[key]);
+  return { ...chain, upstreams: Object.fromEntries(kept.map(({ key }) => [key, chain.upstreams[key]])) };
+}
+
+setRouterChatGuard({ running: (routerKey) => runningChatIds(routerKey).length > 0, cut: cutForPrivateChats });
+
+/** The id Boundary's records outlive a runtime id under. */
+function storedId(sessionId: string): string {
+  return getStoredSessionAlias(sessionId) ?? sessionId;
+}
+
+/**
+ * Registers what the router serves the chat's requests, or null when they go to its model without
+ * the router, and notes that the chat sent.
+ */
+function noteSentChain(sessionId: string | undefined, chain: RouterChain | null): void {
+  if (!sessionId) return;
+  const key = routerKeyFor(sessionId);
+  if (chain) setSessionRouterChain(key, chain, storedId(sessionId));
+  else clearSessionRouterChain(key);
+  noteChatSent(storedId(sessionId), key);
+}
+
+/**
+ * The chat's session was replaced by one with another id. Hermes sends the new one's, so what a
+ * send registered moves there. Called before the new session gets a prompt, so before its first
+ * request.
+ */
+export function moveSentChain(fromId: string, toId: string): void {
+  const from = { key: routerKeyFor(fromId), sessionId: storedId(fromId) };
+  const to = { key: routerKeyFor(toId), sessionId: storedId(toId) };
+  const floor = poolFloorSent(fromId);
+  if (floor) notePoolFloorSent(toId, floor);
+  if (from.sessionId === to.sessionId) return;
+  moveSessionRouterChain(from, to);
+  if (!recentChatsFor(from.key).includes(from.sessionId)) return;
+  forgetChatSent(from.sessionId);
+  noteChatSent(to.sessionId, to.key);
 }
 
 export async function getSessionInferenceSnapshot(
@@ -266,7 +392,7 @@ export async function clearSessionInferenceOverride(
 }
 
 /** Told before an apply (`restarting` false), and again only if Hermes really restarts for it. */
-type InferenceApplyListener = (
+export type InferenceApplyListener = (
   resolved: ResolvedSessionInference,
   sharedUnavailable: boolean,
   restarting: boolean
@@ -275,6 +401,8 @@ type InferenceApplyListener = (
 type InferenceReady =
   /** `resolved` is absent when a stack on another computer answers with its own model. */
   | { ok: true; resolved?: ResolvedSessionInference }
+  /** The turn has to wait in line and check again. Nothing was applied or registered. */
+  | { ok: false; wait: TurnNeed['kind']; model: string }
   | { ok: false; error: string; errorCode?: HermesChatStartErrorCode; sharedUnavailable?: boolean; provider?: string };
 
 function slotAnswerName(slot: InferenceSlotId): string {
@@ -314,6 +442,40 @@ async function silentChainSlots(entries: InferenceChainEntryState[]): Promise<st
 }
 
 /**
+ * The refusal for a chat that can only use the local model, when its server doesn't answer. It is
+ * asked on every send, routed or not: the router has nothing to fall back to.
+ */
+async function localUnanswered(
+  fallbacks: InferenceChainEntry[],
+  privacyLocked: boolean,
+  sharedUnavailable: boolean
+): Promise<InferenceReady | null> {
+  if ((await probeSlotHealth('local')).health !== 'unreachable') return null;
+  return {
+    ok: false,
+    error: sharedUnavailable
+      ? 'Your shared model isn’t available and your local model didn’t answer, so your message wasn’t sent.'
+      : privacyLocked
+        ? 'Local model unreachable. Retry when it’s back.'
+        : `Local model unreachable. Retry, or send this message via ${firstCloudLabel(fallbacks)}.`,
+    errorCode: 'local-unreachable',
+    ...(sharedUnavailable ? { sharedUnavailable } : {}),
+  };
+}
+
+/**
+ * Every fallback is a slot the lock cuts or one with no connection, read from the store. A local,
+ * shared or pool fallback counts as able to serve; planning says whether it can.
+ */
+async function noFallbackServes(fallbacks: InferenceChainEntry[], privacyLocked: boolean): Promise<boolean> {
+  for (const { slot } of fallbacks) {
+    if (slot === 'local' || slot === 'peer' || slot === 'confidential') return false;
+    if (!privacyLocked && (await getSlotLlmConnection(slot))) return false;
+  }
+  return true;
+}
+
+/**
  * Whether a send must probe though it needs no apply: the rest of the chain has to answer now.
  * With this and an apply as the only triggers, an ordinary send adds no network call. Nothing is
  * cached: a probe is cheap next to an apply, and a Retry has to ask afresh.
@@ -323,12 +485,19 @@ function sharedProviderOffline(entries: InferenceChainEntry[]): boolean {
   return peers.length > 0 && peers.some((peer) => !sharedModelFacts().providerOnline(peer));
 }
 
+/**
+ * Checks what the chat's send goes to, and moves Hermes there when it has to. `turn` counts as
+ * running from here, so nothing is applied under it between this check and its end. Its chain is
+ * registered only in the step that lets it go ahead: a turn told to wait has left nothing behind.
+ * The caller ends `turn` after a refusal.
+ */
 export async function ensureResolvedInferenceReady(
   sessionId: string | undefined,
-  onApply?: InferenceApplyListener
+  onApply: InferenceApplyListener | undefined,
+  turn: TurnPlace
 ): Promise<InferenceReady> {
   const planned: { floor?: TrustLevel } = {};
-  const ready = await resolvedInferenceReady(sessionId, onApply, planned);
+  const ready = await resolvedInferenceReady(sessionId, onApply, planned, turn);
   // Only a send that goes ahead sets the floor its turn runs at; a refused one sends nothing.
   if (ready.ok && sessionId && planned.floor) notePoolFloorSent(sessionId, planned.floor);
   return ready;
@@ -338,20 +507,26 @@ export async function ensureResolvedInferenceReady(
 async function resolvedInferenceReady(
   sessionId: string | undefined,
   onApply: InferenceApplyListener | undefined,
-  planned: { floor?: TrustLevel }
+  planned: { floor?: TrustLevel },
+  turn: TurnPlace
 ): Promise<InferenceReady> {
   // An apply may be restarting Hermes or moving it to a model that's about to be cancelled, so
   // this waits and then decides from what is true by then.
   const before = await resolveSessionInference(sessionId);
-  await settleHermesApply(() => {
+  const onRestart = () => {
     if (before) onApply?.(before, false, true);
-  });
+  };
+  for (;;) {
+    await settleHermesApply(onRestart);
+    if (turn.enter()) break;
+    await turn.applyEnded(onRestart);
+  }
   const resolved = await resolveSessionInference(sessionId);
   if (!resolved?.configured) {
     // Boundary has applied no model to a stack on another computer, so it answers with the model
     // its own .env names (ensureAssistantStackAndApplyLlm skips the apply). If it has none,
     // Hermes says so in the reply.
-    if (isRemoteStackLocation()) return { ok: true };
+    if (isRemoteStackLocation()) return turn.claim({ kind: 'none' }) ? { ok: true } : { ok: false, wait: 'none', model: '' };
     return {
       ok: false,
       error: 'No model is chosen, so your message wasn’t sent. Choose one in Inference.',
@@ -371,7 +546,19 @@ async function resolvedInferenceReady(
   const privacyLocked = sessionPrivacyLocked(sessionId);
   const projectFloor = sessionPoolFloor(sessionId, privacyLocked);
   if (projectFloor) planned.floor = projectFloor;
-  const plan = await planResolved(resolved, privacyLocked, projectFloor);
+  // A chain that still lists a shared model is down to the local or a direct model only because
+  // that one can't serve.
+  const sharedUnavailable = !privacyLocked && fallbacks.some((entry) => entry.slot === 'peer');
+  // Planning asks the local server for its context, so a server that hangs is probed meanwhile
+  // rather than after. Only where nothing else can serve: other sends add no probe.
+  const probeLocal = () => localUnanswered(fallbacks, privacyLocked, sharedUnavailable);
+  // Never rejects. Asked for now, and awaited only by a send that isn't refused.
+  const limits = localTurnServer(resolved);
+  const onlyLocal = resolved.slot === 'local' && (await noFallbackServes(fallbacks, privacyLocked));
+  const [plan, localRefusal] = await Promise.all([
+    planResolved(resolved, privacyLocked, projectFloor),
+    onlyLocal ? probeLocal() : null,
+  ]);
   if (plan.kind === 'refused') {
     if (plan.privacy) return { ok: false, error: plan.error, errorCode: 'private-refused' };
     return {
@@ -394,38 +581,70 @@ async function resolvedInferenceReady(
     if (!llm) {
       return { ok: false, error: 'That provider is not connected.', errorCode: 'apply-failed' };
     }
-    const current = llmFingerprintsMatch(getLastAppliedLlm(), {
+    const loneLocal = resolved.slot === 'local' && isLoneLocal(plan.chain.entries);
+    const lone = loneLocal || isLoneCloud(plan.chain.entries);
+    const last = getLastAppliedLlm();
+    const current = llmFingerprintsMatch(last, {
       slot: resolved.slot,
       endpointUrl: llm.endpointUrl,
       modelId: resolved.modelId,
       routed: true,
-      contextLength: plan.chain.contextLength,
+      // A lone model's server doesn't always say its context, such as while a local model is
+      // unloaded. That isn't a new size for Hermes.
+      contextLength: plan.chain.contextLength ?? (loneLocal || (lone && last?.alone) ? last?.contextLength : undefined),
     });
-    const needsApply = !(current && inferenceRouterPushed());
-    // The router falls back on its own, so this stops only when nothing in the chain answers.
-    if (needsApply || sharedProviderOffline(plan.chain.entries.map((state) => state.entry))) {
+    // A slower fallback was added: Hermes would drop its replies on the timeout it has now.
+    const timeoutTooShort =
+      last?.staleTimeoutS !== undefined && hermesStaleTimeoutFor(plan.slowestUrl) > last.staleTimeoutS;
+    const needsApply = !(current && inferenceRouterPushed()) || timeoutTooShort;
+    if (loneLocal) {
+      const refusal = onlyLocal ? localRefusal : await probeLocal();
+      if (refusal) return refusal;
+    } else if (needsApply || sharedProviderOffline(plan.chain.entries.map((state) => state.entry))) {
+      // The router falls back on its own, so this stops only when nothing in the chain answers.
       const silent = await silentChainSlots(plan.chain.entries);
       if (silent) {
         return unanswered(silent, plan.chain.entries.some((state) => state.entry.slot === 'peer' && state.stale));
       }
     }
+    const goesTo = startNeed(await limits);
+    // No await from here to the chain's registration, or to the apply: another turn's claim in
+    // between could change what these answer.
+    const { chain } = plan;
+    const before = () => (sessionId ? turnsBeforeChain(sessionId, chain, turn) : []);
+    if (before().length > 0) {
+      turn.claim({ kind: 'chat', model: resolved.modelId, turns: before });
+      return { ok: false, wait: 'chat', model: resolved.modelId };
+    }
+    // Another chat with this key, a branch or its parent, would get this chain for the calls Hermes
+    // makes after its turn. So would this chat's own running turn.
+    if (sessionId && tooWideFor(plan.chain, chatsSharingKey(sessionId))) {
+      return {
+        ok: false,
+        error:
+          'This chat shares its history with a private project’s chat that replied in the last few ' +
+          'minutes, and it can use a model that isn’t private. Try again in a few minutes.',
+      };
+    }
     if (!needsApply) {
-      const privateTurns = runningPrivateTurns();
-      if (privateTurns.running && reachesBelow(plan.chain, privateTurns.floor)) {
-        return {
-          ok: false,
-          error:
-            'A reply in a private project is still running, and this chat can use a model that ' +
-            'isn’t private. Send again when it finishes.',
-        };
-      }
-      // Same model and context for Hermes: only the router's chain changes (ADR 0033 §9).
-      setInferenceRouterChain(plan.chain);
+      if (!turn.claim(goesTo)) return { ok: false, wait: goesTo.kind, model: resolved.modelId };
+      // Same model and context for Hermes: only the router's chains change (ADR 0033 §9). The
+      // default stays as it is while a private turn runs that this chain is too wide for.
+      if (!tooWideFor(plan.chain, runningChatIds())) setInferenceRouterChain(plan.chain);
+      noteSentChain(sessionId, plan.chain);
       return { ok: true, resolved };
     }
-    return applyResolved(resolved, { ...llm, modelId: resolved.modelId, slot: resolved.slot, plan }, (restarting) =>
-      onApply?.(resolved, false, restarting)
+    const applied = await applyResolved(
+      turn,
+      resolved,
+      { ...llm, modelId: resolved.modelId, slot: resolved.slot, plan },
+      (restarting) => onApply?.(resolved, lone && sharedUnavailable, restarting)
     );
+    if (applied.ok === false) return applied;
+    // Free after its own apply, unless Settings began one meanwhile.
+    if (!turn.claim(goesTo)) return { ok: false, wait: goesTo.kind, model: resolved.modelId };
+    noteSentChain(sessionId, plan.chain);
+    return applied;
   }
   // A shared model or pool is always routed, so what's left here is a slot's direct connection.
   if (resolved.slot === 'peer' || resolved.slot === 'confidential') {
@@ -435,22 +654,9 @@ async function resolvedInferenceReady(
       errorCode: 'apply-failed',
     };
   }
-  // A chain that still lists a shared model is direct only because that model can't serve.
-  const sharedUnavailable = !privacyLocked && fallbacks.some((entry) => entry.slot === 'peer');
   if (resolved.slot === 'local') {
-    const probed = await probeSlotHealth('local');
-    if (probed.health === 'unreachable') {
-      return {
-        ok: false,
-        error: sharedUnavailable
-          ? 'Your shared model isn’t available and your local model didn’t answer, so your message wasn’t sent.'
-          : privacyLocked
-            ? 'Local model unreachable. Retry when it’s back.'
-            : `Local model unreachable. Retry, or send this message via ${firstCloudLabel(fallbacks)}.`,
-        errorCode: 'local-unreachable',
-        ...(sharedUnavailable ? { sharedUnavailable } : {}),
-      };
-    }
+    const refusal = onlyLocal ? localRefusal : await probeLocal();
+    if (refusal) return refusal;
   }
   // Leaving a chain points llm-proxy back at the provider, which needs an apply.
   const needsApply = resolved.needsRestart || getLastAppliedLlm()?.routed === true;
@@ -470,30 +676,44 @@ async function resolvedInferenceReady(
         errorCode: 'apply-failed',
       };
     }
-    return applyResolved(resolved, { ...llm, modelId: resolved.modelId, slot: resolved.slot }, (restarting) =>
-      onApply?.(resolved, sharedUnavailable, restarting)
+    const applied = await applyResolved(
+      turn,
+      resolved,
+      { ...llm, modelId: resolved.modelId, slot: resolved.slot },
+      (restarting) => onApply?.(resolved, sharedUnavailable, restarting)
     );
+    if (applied.ok === false) return applied;
   }
+  const goesTo = startNeed(await limits);
+  if (!turn.claim(goesTo)) return { ok: false, wait: goesTo.kind, model: resolved.modelId };
+  noteSentChain(sessionId, null);
   return { ok: true, resolved };
 }
 
+/** What a turn needs once Hermes is on its model. */
+function startNeed(server: RepliesAtOnce | null): TurnNeed {
+  return server ? { kind: 'server', server: server.server, limit: server.limit } : { kind: 'none' };
+}
+
+/** Applies the turn's model, or has the turn wait until no other runs. */
 async function applyResolved(
+  turn: TurnPlace,
   resolved: ResolvedSessionInference,
   connection: NonNullable<Parameters<typeof applyLlmConnectionToHermes>[0]>,
   onStep?: (restarting: boolean) => void
 ): Promise<InferenceReady> {
   // Applying can restart Hermes (and in managed mode switches the proxy's one upstream), which
-  // would cut off any reply still running. Refuse rather than queue: the user sends again.
-  if (listRunningTurns().length > 0) {
-    return {
-      ok: false,
-      error:
-        `Another reply is still running, and switching to ${resolved.providerDisplayName} would ` +
-        'cut it off. Send again when it finishes.',
-    };
+  // would cut off any reply still running.
+  if (!turn.claim({ kind: 'switch', model: resolved.modelId })) {
+    return { ok: false, wait: 'switch', model: resolved.modelId };
   }
   onStep?.(false);
-  const applied = await applyLlmConnectionToHermes(connection, { onRestart: () => onStep?.(true) });
+  const applied = await applyLlmConnectionToHermes(connection, {
+    onRestart: () => {
+      onStep?.(true);
+      turn.restarting();
+    },
+  });
   if (!applied.success) {
     return {
       ok: false,
@@ -551,23 +771,45 @@ export function noteTurnEnded(sessionIds: readonly string[], startedAt: number, 
 }
 
 /**
- * The key this chat's requests carry to the router. Hermes sends its agent's session id, the
- * chat's stored id, while a turn runs under the gateway's runtime id; the alias table ties them.
+ * The key this chat's requests carry to the router: the stored id of the chat it was first branched
+ * from, or its own. Hermes sends the root of the session's lineage (`agent/opencode_affinity.py`),
+ * while a turn runs under the gateway's runtime id; the alias table ties the two.
  */
-function routerKeyFor(sessionId: string): string {
-  return getStoredSessionAlias(sessionId) ?? sessionId;
+export function routerKeyFor(sessionId: string): string {
+  const seen = new Set<string>();
+  let id = sessionId;
+  for (;;) {
+    const stored = getStoredSessionAlias(id) ?? id;
+    seen.add(stored);
+    const parent = (getSessionBranch(stored) ?? getSessionBranch(id))?.parentId;
+    if (!parent || seen.has(getStoredSessionAlias(parent) ?? parent)) return stored;
+    id = parent;
+  }
 }
 
 /**
- * The router's answer for this turn: the session's own record first, else the latest of any
- * session, and only one for a request sent since the turn began. Hermes titles a chat and reviews
- * its memory after a turn with the chat's session key, and those requests can go to another entry.
+ * Request ids of the turns this one waits for before its chat's key gets `chain`. The router has
+ * one chain for a key, and a branch, its parent and a chat's own sends share one. Registering
+ * `chain` would change where the next requests of a turn running on another go. A turn already
+ * waiting for the key goes first, or a parent that keeps sending would hold its branch for good.
+ */
+function turnsBeforeChain(sessionId: string, chain: RouterChain, turn: TurnPlace): string[] {
+  const key = routerKeyFor(sessionId);
+  const registered = sessionRouterChain(key);
+  const running = registered && !sameRouterChain(registered, chain) ? admittedTurns().filter((t) => t.decided) : [];
+  return [...running, ...turn.aheadForChain()]
+    .filter((other) => other.sessionIds.some((id) => routerKeyFor(id) === key))
+    .map((other) => other.requestId);
+}
+
+/**
+ * The router's answer for this turn, from the chat's own key and only for a request sent since the
+ * turn began. Hermes titles a chat and reviews its memory after a turn with the chat's session
+ * key, and those requests can go to another entry. Another chat's answer is never used.
  */
 function servedThisTurn(sessionId: string, turnStartedAt: number): RouterServed | null {
-  for (const served of [latestInferenceRouterServed(routerKeyFor(sessionId)), latestInferenceRouterServed()]) {
-    if (served && served.requestedAt >= turnStartedAt) return served;
-  }
-  return null;
+  const served = latestInferenceRouterServed(routerKeyFor(sessionId));
+  return served && served.requestedAt >= turnStartedAt ? served : null;
 }
 
 /**
@@ -583,7 +825,7 @@ function notePoolServed(
   poolTurn: RouterPoolTurn,
   windowStartedAt: number | null
 ): void {
-  if (!served?.pool || served.sessionKey !== routerKeyFor(sessionId)) return;
+  if (!served?.pool) return;
   const label = poolProviderLabel(served.pool.providerId);
   if (!label) return;
   appendPoolServedTurn(sessionId, {
@@ -602,11 +844,10 @@ function notePoolServed(
 /**
  * After a turn: when a fallback answered its last request, mark the chat so the transcript says
  * which provider answers from that reply on (ADR 0033 §3), and mark it again when the primary next
- * answers, so the chip knows the fallback is over. The router's record for the chat's session is
- * read first; without one, its latest answer for any chat, trusted only if given since the turn
- * began. A run of turns on the same fallback is marked once. A turn past the router, on a chain
- * cut to one entry, went to the primary if it replied at all. A turn a pool answered also records
- * its provider.
+ * answers, so the chip knows the fallback is over. Only the router's record for the chat's session
+ * counts. A run of turns on the same fallback is marked once. A turn that could only have gone to
+ * one model, on a chain cut to it, went to the primary if it replied at all. A turn a pool
+ * answered also records its provider.
  */
 export function noteFallbackServed(
   sessionId: string,
@@ -619,10 +860,10 @@ export function noteFallbackServed(
   const latest = servedThisTurn(sessionId, turnStartedAt);
   const poolTurn = takeInferenceRouterPoolTurn(routerKeyFor(sessionId), turnStartedAt);
   notePoolServed(sessionId, latest, turnStartedAt, poolTurn, windowStartedAt);
-  const applied = getLastAppliedLlm();
+  const applied = soleAppliedModel(routerKeyFor(sessionId));
   const served: Pick<RouterServed, 'slot' | 'modelId' | 'peer' | 'fellBack'> | null = latest
     ? latest
-    : replied && applied && !applied.routed
+    : replied && applied
       ? { slot: applied.slot, modelId: applied.modelId, fellBack: false }
       : null;
   if (!served || (!served.fellBack && last?.kind !== 'fell-back')) return;
@@ -673,18 +914,14 @@ async function wordsServed(served: TurnServed): Promise<WordsServed | null> {
 /**
  * After a turn: adds the provider that answered it to what left the chat (boundary zones decision
  * 10) when it is at the edge or outside. Only the router's record for this chat's own session key
- * counts, never another chat's latest answer. A turn past the router went to the applied model,
- * replied or not: the prompt was sent. True when something was added.
+ * counts, never another chat's latest answer. Without one, a turn that could only have gone to
+ * the applied model did, replied or not: the prompt was sent. True when something was added.
  */
 export async function noteWordsCrossing(sessionId: string, turnStartedAt: number): Promise<boolean> {
-  const own = latestInferenceRouterServed(routerKeyFor(sessionId));
-  const applied = getLastAppliedLlm();
+  const applied = soleAppliedModel(routerKeyFor(sessionId));
   const served: TurnServed | null =
-    own && own.requestedAt >= turnStartedAt
-      ? own
-      : applied && !applied.routed
-        ? { slot: applied.slot, modelId: applied.modelId, fellBack: false }
-        : null;
+    servedThisTurn(sessionId, turnStartedAt) ??
+    (applied ? { slot: applied.slot, modelId: applied.modelId, fellBack: false } : null);
   if (!served) return false;
   const words = await wordsServed(served);
   if (!words || words.zone === 'inside') return false;

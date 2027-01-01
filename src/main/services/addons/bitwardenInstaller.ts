@@ -1,7 +1,8 @@
 import { type AddonStepId, isAddonScriptFailure, removalStepIds } from '../../../shared/types/addons';
 import { BITWARDEN_ENTRY } from './addonCatalog';
 import { StepFailed } from './addonRunState';
-import type { AddonRemovalFacts } from './addonRuns';
+import { ADDON_LOCK_WAIT_MS } from './addonScript';
+import type { AddonGetInput, AddonRemovalFacts } from './addonRuns';
 import { readBitwardenEnabled, type BitwardenService } from './bitwardenAddon';
 import {
   SCRIPT_STEP_OF,
@@ -24,7 +25,7 @@ const STEP_OF: Record<string, AddonStepId> = { ...SCRIPT_STEP_OF, check: 'discon
 export type BitwardenInstallerDeps = ScriptAddonDeps<BitwardenService>;
 
 export interface BitwardenInstaller extends ScriptAddonRuns {
-  install(): Promise<void>;
+  install(input?: AddonGetInput): Promise<void>;
   /** Disconnects every account Boundary can, then `disable` and `remove --delete-data`. */
   remove(): Promise<void>;
 }
@@ -47,8 +48,9 @@ export function createBitwardenInstaller(deps: BitwardenInstallerDeps): Bitwarde
     name: BITWARDEN_ENTRY.name,
     stepOf: STEP_OF,
     deps,
+    isOn: () => readBitwardenEnabled(stackFilesAt(deps.paths().root)),
     installWork: async (signal) => {
-      ops.check(await service.enable({ onLine: ops.onLine }), 'start', signal);
+      ops.check(await service.enable({ onLine: ops.onLine, signal, lockWaitMs: ADDON_LOCK_WAIT_MS }), 'start');
     },
     removal: {
       // The accounts as the stack has them when the removal starts, journaled, so a resumed run
@@ -73,7 +75,7 @@ export function createBitwardenInstaller(deps: BitwardenInstallerDeps): Bitwarde
         } else if (step === 'stop') {
           if (await readBitwardenEnabled(stackFilesAt(deps.paths().root))) await ops.disable('stop');
         } else if (step === 'delete-data') {
-          ops.check(await deps.run('addon.sh', ['remove', 'bitwarden', '--delete-data', '--json']), 'delete-data');
+          ops.check(await deps.run('addon.sh', ['remove', 'bitwarden', '--delete-data', '--json'], { lockWaitMs: ADDON_LOCK_WAIT_MS }), 'delete-data');
           return stayedDetail(facts);
         }
       },

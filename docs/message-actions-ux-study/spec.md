@@ -14,8 +14,8 @@ The visual source is this kit: option **D · Right bubble** in [01-user-actions.
 | Phase | Status | Depends on |
 | --- | --- | --- |
 | 1 Layout, time, copy | Merge-ready | — |
-| 2 Edit and retry | Built; live check pending | CR 0001 R1 — done |
-| 3 Branch | Built; live check pending | CR 0001 R2 declined; text seed until upstream `up_to_row_id` |
+| 2 Edit and retry | Built; checked in the app | CR 0001 R1 — done |
+| 3 Branch | Built; partly checked in the app | CR 0001 R2 declined; text seed until upstream `up_to_row_id` |
 | 4 Reply extras | Built (items 1–3 + Files line); item 4 blocked | Item 4: inference Phase 4 and CR 0001 R5 (declined upstream) |
 | 5 Page previews | Built; in-app check pending | Phase 4 Files line |
 
@@ -104,7 +104,7 @@ Uses upstream truncation. Feature-detect until CR R1 is answered.
 
 **AC**
 
-- [ ] 2.1 Editing a prompt resubmits it, and the agent's next reply shows it did not see the old version: its context was truncated on the server.
+- [x] 2.1 Editing a prompt resubmits it, and the agent's next reply shows it did not see the old version: its context was truncated on the server.
 - [x] 2.2 Retry re-runs a reply from the same prompt. The old reply stays reachable via ‹ 1 / 2 › while the chat is open.
 - [x] 2.3 An older version can be viewed and copied but not continued; the UI says why, and nothing is sent.
 - [x] 2.4 Reloading a chat shows the server's current path. Earlier versions are gone until CR R3, and the UI does not claim otherwise.

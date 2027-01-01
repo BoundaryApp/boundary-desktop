@@ -377,6 +377,56 @@ describe('Mentions hand-offs into a conversation (ADR 0023 §6)', () => {
     );
   });
 
+  /**
+   * Where the log is once it has settled. assistant-ui puts a transcript at its end a frame after
+   * it mounts, and again when its content first gets a size. jsdom has no layout, so the log's
+   * scrolling is stood in for: 1500 is its end and the message is at 300.
+   */
+  async function settledTop(focusText: string): Promise<number | undefined> {
+    const proto = HTMLElement.prototype;
+    const MESSAGE_AT = 300;
+    const tops = new WeakMap<Element, number>();
+    const setTop = (el: Element, top: number) => {
+      tops.set(el, Math.min(top, 2000 - 500));
+      // A browser sends scroll events at the start of the next frame.
+      requestAnimationFrame(() => el.dispatchEvent(new Event('scroll')));
+    };
+    const spies = [
+      vi.spyOn(proto, 'scrollHeight', 'get').mockReturnValue(2000),
+      vi.spyOn(proto, 'clientHeight', 'get').mockReturnValue(500),
+      vi.spyOn(proto, 'scrollTop', 'get').mockImplementation(function (this: Element) {
+        return tops.get(this) ?? 0;
+      }),
+    ];
+    const { scrollTo, scrollIntoView } = proto;
+    proto.scrollTo = function (this: Element, options?: ScrollToOptions | number) {
+      if (typeof options === 'object') setTop(this, options.top ?? 0);
+    } as typeof proto.scrollTo;
+    proto.scrollIntoView = function (this: Element) {
+      const log = this.closest('.wb-log');
+      if (log) setTop(log, MESSAGE_AT);
+    };
+    try {
+      render(<RoomLog focusText={focusText} />);
+      for (let i = 0; i < 5; i += 1) {
+        await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      }
+      return document.querySelector('.wb-log')?.scrollTop;
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      proto.scrollTo = scrollTo;
+      proto.scrollIntoView = scrollIntoView;
+    }
+  }
+
+  it('stays at the message once the transcript has settled', async () => {
+    expect(await settledTop('which vendors publish pricing')).toBe(300);
+  });
+
+  it('goes to the end when the message isn’t there', async () => {
+    expect(await settledTop('a message nobody sent')).toBe(1500);
+  });
+
   it('puts a handed-over exchange in the quote chip', () => {
     render(<RoomLog initialQuote="In #research you asked: @Ana pricing?" />);
     expect(screen.getByText('In #research you asked: @Ana pricing?')).toBeTruthy();

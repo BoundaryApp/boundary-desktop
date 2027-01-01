@@ -9,7 +9,7 @@ import type {
 } from '../../../shared/types/addons';
 import { bitwardenAttention } from './useBitwarden';
 import { emailAttention } from './useEmail';
-import { ADDON_FACTS, engineDown, inProgress, overallPercent, waitingForRestart } from './addonCopy';
+import { ADDON_FACTS, engineDown, inProgress, overallPercent, updateFailure, waitingForRestart } from './addonCopy';
 import { canMakeRoom, canOpen } from './addonCapabilities';
 
 // What the add-on store shows for each entry (docs/addon-store-ux-study/spec.md), from the catalog.
@@ -34,6 +34,8 @@ export type StoreState =
   | { kind: 'get' }
   | { kind: 'installing'; percent: number }
   | { kind: 'removing' }
+  /** An update under way. The add-on's page stays open while it runs. */
+  | { kind: 'updating'; percent: number }
   | { kind: 'restart' }
   | { kind: 'start' }
   | { kind: 'on'; canOpen: boolean }
@@ -44,6 +46,8 @@ export type StoreState =
       tone: 'muted' | 'warn' | 'danger' | 'ok';
       /** Set up here in some form (connected elsewhere, or a run to look at), so it's on Services. */
       ours?: boolean;
+      /** Installed here, whatever `line` says went wrong. */
+      installed?: boolean;
     };
 
 export interface StoreItem {
@@ -60,6 +64,8 @@ export interface StoreItem {
   /** Words people search with that its name and summary don't contain. */
   keywords: string[];
   state: StoreState;
+  /** A newer version is on offer. */
+  updateAvailable: boolean;
   /** Something needs the person, such as a connected budget whose sign-in stopped working. */
   attention: boolean;
   /** A first question to ask once it's on. */
@@ -123,7 +129,8 @@ const FACTS: Record<
 
 /** Installed here or set to run: what the Installed page lists and counts. */
 export function isInstalled(state: StoreState): boolean {
-  return ['installing', 'removing', 'restart', 'start', 'on', 'off-data'].includes(state.kind);
+  if (state.kind === 'view') return Boolean(state.installed);
+  return ['installing', 'removing', 'updating', 'restart', 'start', 'on', 'off-data'].includes(state.kind);
 }
 
 /**
@@ -189,7 +196,7 @@ const READS: Record<
     connections: (listing) => ({ remote: Boolean(listing.remoteOnly), offData: Boolean(listing.dataLeft) }),
     attention: () => false,
   },
-  // n8n's workflows stay in its volume.
+  // n8n's workflows stay in its data folder.
   n8n: {
     connections: (listing) => ({ remote: false, offData: Boolean(listing.dataLeft) }),
     attention: () => false,
@@ -208,11 +215,15 @@ const READS: Record<
 
 /** The card's state for a catalog add-on: a run under way first, then installed, then the fit. */
 function addonStoreState(listing: AddonListing, install: AddonInstallSnapshot | null, o: Overviews): StoreState {
+  if (updateFailure(install) === 'stuck') {
+    return { kind: 'view', line: 'Update failed', tone: 'danger', ours: true, installed: listing.installed };
+  }
   if (inProgress(install)) {
     if (install.error) {
       return { kind: 'view', line: install.kind === 'remove' ? 'Removal failed' : 'Install failed', tone: 'danger', ours: true };
     }
     if (install.kind === 'remove') return { kind: 'removing' };
+    if (install.kind === 'update') return { kind: 'updating', percent: overallPercent(install) };
     if (waitingForRestart(install)) return { kind: 'restart' };
     return { kind: 'installing', percent: overallPercent(install) };
   }
@@ -252,6 +263,7 @@ export function addonStoreItem(
     // With the engine down nothing is known, so the Fits filter doesn't hide it.
     fits: listing.installed || engineDown(listing) || listing.fit.verdict !== 'over' || canMakeRoom(listing),
     state: addonStoreState(listing, install, o),
+    updateAvailable: listing.offer !== null,
     attention: READS[entry.id].attention(o),
     ...FACTS[entry.id],
   };

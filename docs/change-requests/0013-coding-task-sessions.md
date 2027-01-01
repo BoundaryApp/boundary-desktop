@@ -1,7 +1,7 @@
 # 0013 · Coding task sessions: the OpenCode session id up front, and progress while a task runs
 
 **Serves:** [coding task progress plan](../coding-task-progress-plan.md).
-**Status:** R1 accepted, not built; the `hermes-delegate-<id8>` title stays, so Boundary's search fallback keeps working · R2 stays Later
+**Status:** R1 accepted, not built. On OpenCode 2.x the title search finds nothing, so Boundary reads the name from the session's metadata instead (30 Dec 2026 note) · R2 stays Later
 
 ## Background
 
@@ -14,6 +14,8 @@ Today Boundary would have to match the session by title. `_worker` titles it `he
 > **Stack reply (20 Nov 2026):** R1 accepted, not built yet. R2 stays Later.
 >
 > OpenCode is still pinned at 1.17.6 (`compose/opencode/Dockerfile`). A change to that pin will be in the CHANGELOG, as you asked.
+
+> **Boundary note (30 Dec 2026):** the paths above are OpenCode 1.17.6's. On 2.5.1 (stack v0.3.23 and later) `opencode-mcp` puts `hermes-delegate-<task_id[:8]>` in the session's `metadata.title`, OpenCode writes the session's own title, and `search` matches only that title. Boundary now lists the 50 newest root sessions (`GET /api/session?parentID=null&order=desc&limit=50`), matches `metadata.title` and follows `GET /api/event`. Please keep that metadata key and format until R1 lands. R1 is still wanted: without it Boundary polls for up to 15 s for a session the tool's result could name, and shows no panel when 50 newer sessions exist.
 
 ## R1 · Return the OpenCode session id from `coding_start_task` (Wanted)
 

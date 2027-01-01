@@ -1,7 +1,7 @@
 # 0040. Developer-only agent access to app state
 
 - Date: 2026-11-01
-- Status: Proposed
+- Status: Proposed, amended 2026-12-30 (one router chain per chat)
 - Parent: [0027](0027-host-bridge.md)
 - Related: [0006](0006-tool-approval-interrupt.md) (approval interrupt), [0033](0033-inference-chains.md) (chains and router), [0034](0034-shared-models.md) (Private and Trusted), [bug report spec](../bug-report-ux-study/spec.md)
 
@@ -14,6 +14,8 @@ Four facts shape the design:
 - **A tool result goes to a model.** The result enters the session and is sent to whichever model serves the next call. With a cloud model or a shared model, it leaves the Mac.
 - **The bridge doesn't know its caller.** Every Hermes profile holds the same token, and MCP sessions only tell processes apart. A tool call doesn't say which chat, agent or turn made it.
 - **The stack has one inference route at a time.** The router and `llm-proxy` hold one chain for the whole stack ([0033](0033-inference-chains.md) consequences). A routed chain is in `setInferenceRouterChain`. A direct route bypasses the router, and `lastAppliedLlm` records its slot and endpoint.
+
+  **Amended 2026-12-30** ([0035](0035-turn-admission-and-model-gate.md)): the router now holds a chain per chat, keyed by the stored id of the chat its lineage started from, and a default chain for requests with no known chat. A tool call still doesn't say which chat made it.
 - **The debug log isn't safe to hand over.** `readDebugLogTail` returns up to 256 KB of raw records. Their `data` fields can hold `stderr` and `stdout`, and the session header holds paths and `argv`.
 
 ## Decision
@@ -24,7 +26,7 @@ Four facts shape the design:
    - Every entry that could serve must qualify, not only the first. A cloud fallback fails the gate, because fallback needs no further consent (0033 §3). An offline shared model that could come back counts.
    - A `local` slot qualifies when `upstreamIsLocal` accepts its endpoint. The endpoint must also parse, because `upstreamIsLocal` answers true for a URL it can't read. A `local` slot aimed at a remote host fails.
    - A `peer` entry qualifies when its provider is Trusted (0034 §3). `openrouter` and `infrastructure` never qualify.
-   - The gate reads the applied route: the router's chain when routed, `lastAppliedLlm` otherwise.
+   - The gate reads the applied route: the router's chain when routed, `lastAppliedLlm` otherwise. **Amended 2026-12-30:** when routed, it reads the default chain and every chain a chat has registered, and every entry in all of them must qualify. With no default chain it refuses.
    - With no applied route, or in local-stack mode, the gate refuses. A developer's own stack keeps its model settings, so Boundary can't tell what serves it.
 
 3. **Four levels of access, all behind decisions 1 and 2.**

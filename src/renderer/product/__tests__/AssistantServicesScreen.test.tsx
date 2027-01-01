@@ -99,7 +99,7 @@ describe('Services: built in', () => {
 });
 
 describe('Services: Calendar', () => {
-  it('is off until a calendar is connected, and opens Settings → Calendars', async () => {
+  it('is off until a calendar is connected, and opens the connect step', async () => {
     const opened = vi.fn();
     const listener = (event: Event) => opened((event as CustomEvent).detail);
     window.addEventListener('boundary:open-settings', listener);
@@ -112,6 +112,20 @@ describe('Services: Calendar', () => {
     fireEvent.click(calendar);
     window.removeEventListener('boundary:open-settings', listener);
     expect(opened).toHaveBeenCalledTimes(2);
+    expect(opened.mock.calls).toEqual([
+      [{ tab: 'calendars', connectFromChat: true }],
+      [{ tab: 'calendars', connectFromChat: true }],
+    ]);
+  });
+
+  it('opens the connected calendars', async () => {
+    stubCalendars([account('ok')]);
+    const opened = vi.fn();
+    const listener = (event: Event) => opened((event as CustomEvent).detail);
+    window.addEventListener('boundary:open-settings', listener);
+    render(<AssistantServicesScreen />);
+    fireEvent.click(await tile('Calendar'));
+    window.removeEventListener('boundary:open-settings', listener);
     expect(opened).toHaveBeenCalledWith({ tab: 'calendars' });
   });
 

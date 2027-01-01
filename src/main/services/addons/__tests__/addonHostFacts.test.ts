@@ -10,7 +10,6 @@ const entry: AddonCatalogEntry = {
   id: 'twenty',
   name: 'Twenty CRM',
   summary: '',
-  version: '2.55.0',
   profile: 'crm',
   flags: [],
   services: [],

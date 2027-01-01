@@ -1,7 +1,7 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HermesChatThreadSummary } from '../../../../shared/types/hermesChat';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HermesChatThreadSummary, HermesRunningTurn } from '../../../../shared/types/hermesChat';
 import type { AgentProfile } from '../../../../shared/types/hermesAgentTypes';
 import type { ChannelRecord } from '../../../../shared/types/hermesChannelTypes';
 
@@ -10,6 +10,8 @@ import { RAIL_HERMES_LIMIT } from '../RailChatList';
 import { setRunningTurnsForTests } from '../runningTurns';
 import { setKanbanSnapshotForTests } from '../kanbanActivity';
 import type { KanbanTaskSummary } from '../../../../shared/types/hermesKanban';
+import { AllChatsPane } from '../AllChatsPane';
+import { WhosHere } from '../WhosHere';
 
 const hermes: AgentProfile = {
   slug: 'assistant',
@@ -140,6 +142,175 @@ describe('ChatRail (ADR 0023)', () => {
     expect(within(screen.getByRole('button', { name: /Chat 2/ })).getByRole('img')).toBeTruthy();
     expect(within(screen.getByRole('button', { name: /Chat 1/ })).queryByRole('img')).toBeNull();
     setRunningTurnsForTests([]);
+  });
+});
+
+describe('a held chat in the rail', () => {
+  const held = (over: Partial<HermesRunningTurn> = {}): HermesRunningTurn => ({
+    requestId: 'r1',
+    sessionIds: ['h1'],
+    agentSlug: null,
+    startedAt: '2026-12-30T10:00:00Z',
+    admission: 'held',
+    ...over,
+  });
+  const line = { waitingFor: 'server' as const, position: 1, ahead: 1, limit: 1, runningSessionIds: [] as string[] };
+  const runHeldTurnNow = vi.fn(async () => ({ success: true }));
+  const row = () => screen.getByRole('button', { name: /Chat 1/ });
+  const menu = () => act(async () => void fireEvent.contextMenu(row()));
+
+  const realApi = window.electronAPI;
+  beforeEach(() => {
+    window.electronAPI = { ...realApi, hermesChat: { ...realApi?.hermesChat, runHeldTurnNow } } as never;
+  });
+  afterEach(() => {
+    cleanup();
+    setRunningTurnsForTests([]);
+    window.electronAPI = realApi;
+  });
+
+  it('says Held, and not once it runs', () => {
+    setRunningTurnsForTests([held()]);
+    renderRail({ hermesChats: [chat(1)] });
+    // The test-run driver finds a held chat's row by this.
+    expect(row().getAttribute('data-row-chat')).toBeTruthy();
+    expect(within(row()).getByText('Held')).toBeTruthy();
+    expect(within(row()).getByRole('img').className).toContain('is-held');
+    act(() => setRunningTurnsForTests([held({ admission: 'running' })]));
+    expect(within(row()).queryByText('Held')).toBeNull();
+  });
+
+  it('offers Run now and Cancel on its context menu', async () => {
+    setRunningTurnsForTests([held({ held: line })]);
+    renderRail({ hermesChats: [chat(1)] });
+    await menu();
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Run now', 'Cancel']);
+    await act(async () => void fireEvent.click(screen.getByRole('menuitem', { name: 'Run now' })));
+    expect(runHeldTurnNow).toHaveBeenCalledWith({ requestId: 'r1' });
+  });
+
+  it('offers no Run now while it waits for a model switch', async () => {
+    setRunningTurnsForTests([held({ held: { ...line, waitingFor: 'switch', model: 'big' } })]);
+    renderRail({ hermesChats: [chat(1)] });
+    await menu();
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Cancel']);
+  });
+
+  it('has no menu on a chat that isn’t held', async () => {
+    setRunningTurnsForTests([held({ admission: 'running' })]);
+    renderRail({ hermesChats: [chat(1)] });
+    await menu();
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it.each([
+    ['Shift+F10', { key: 'F10', shiftKey: true }],
+    ['the menu key', { key: 'ContextMenu' }],
+  ])('opens the menu from the keyboard with %s', async (_name, init) => {
+    vi.useFakeTimers();
+    try {
+      setRunningTurnsForTests([held()]);
+      renderRail({ hermesChats: [chat(1)] });
+      row().focus();
+      await act(async () => void fireEvent.keyDown(row(), init));
+      expect(screen.getByRole('menuitem', { name: 'Cancel' })).toBeTruthy();
+      await act(async () => void fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' }));
+      // Focus goes back on a timer.
+      await act(async () => void vi.advanceTimersByTime(1));
+      expect(document.activeElement).toBe(row());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves focus where a press outside the menu put it', async () => {
+    vi.useFakeTimers();
+    try {
+      setRunningTurnsForTests([held()]);
+      render(<textarea aria-label="Composer" />);
+      renderRail({ hermesChats: [chat(1)] });
+      await menu();
+      await act(async () => void vi.advanceTimersByTime(1));
+      const composer = screen.getByRole('textbox', { name: 'Composer' });
+      await act(async () => {
+        fireEvent.pointerDown(composer);
+        composer.focus();
+        fireEvent.pointerUp(composer);
+        fireEvent.click(composer);
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.queryByRole('menu')).toBeNull();
+      expect(document.activeElement).toBe(composer);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe('on the agent, channel and side-chat rows', () => {
+    const rows: Array<[string, string, RegExp]> = [
+      ['an agent', 's-ana', /^Ana/],
+      ['a channel', 's-room', /research/],
+      ['a side chat', 'side-1', /Pricing/],
+    ];
+    const renderList = () => {
+      render(
+        <WhosHere
+          agents={[ana]}
+          channels={[room]}
+          threads={[
+            { id: 's-ana', title: 'DM · Ana', kind: 'dm', agentSlug: 'ana' },
+            { id: 'side-1', title: 'Pricing', kind: 'side', agentSlug: 'ana' },
+          ]}
+          standingDmByAgent={{ ana: 's-ana' }}
+          projectId={null}
+          scopeName="Home"
+          activeThreadId={null}
+          sameChat={(a, b) => a === b}
+          onOpenAgent={vi.fn()}
+          onOpenMainAgent={vi.fn()}
+          onOpenChannel={vi.fn()}
+          onOpenThread={vi.fn()}
+          onNewChannel={vi.fn()}
+          onNewAgent={vi.fn()}
+          onOpenRoster={vi.fn()}
+        />
+      );
+      const expand = screen.queryByRole('button', { name: 'Expand Ana' });
+      if (expand) fireEvent.click(expand);
+    };
+
+    it.each(rows)('says Held on %s row and offers the same menu', async (_name, id, label) => {
+      setRunningTurnsForTests([held({ sessionIds: [id], held: line })]);
+      renderList();
+      const target = screen.getAllByRole('button', { name: label }).find((el) => el.className.includes('wb-row'))!;
+      expect(within(target).getByText('Held')).toBeTruthy();
+      await act(async () => void fireEvent.contextMenu(target));
+      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Run now', 'Cancel']);
+    });
+
+    it('keeps the mark and leaves out Cancel on a post its channel shows', async () => {
+      setRunningTurnsForTests([held({ sessionIds: ['s-room'], posted: true })]);
+      renderList();
+      const target = screen.getAllByRole('button', { name: /research/ }).find((el) => el.className.includes('wb-row'))!;
+      expect(within(target).getByText('Held')).toBeTruthy();
+      await act(async () => void fireEvent.contextMenu(target));
+      expect(screen.queryByRole('menu')).toBeNull();
+    });
+  });
+
+  it('says Held in All chats', () => {
+    setRunningTurnsForTests([held()]);
+    render(
+      <AllChatsPane
+        threads={[chat(1)]}
+        agents={[hermes]}
+        channels={[]}
+        scopeOf={() => null}
+        sameChat={(a, b) => a === b}
+        onOpen={vi.fn()}
+      />
+    );
+    expect(within(screen.getByRole('button', { name: /Chat 1/ })).getByText('Held')).toBeTruthy();
   });
 });
 

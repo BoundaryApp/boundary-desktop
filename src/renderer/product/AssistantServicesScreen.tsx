@@ -92,7 +92,7 @@ function useMacServiceLine(mac: CalendarAccountView | undefined) {
 /**
  * caldav-mcp as "Calendar" (calendar spec, Phase 3): it runs only while a calendar is connected,
  * so its status is the accounts' last sign-in checks. The Mac's calendars (Phase 7) and the
- * calendar helper's live status are in its menu. Setup stays in Settings → Calendars.
+ * calendar helper's live status are in its menu. Calendars are connected and managed from here, in a sheet.
  */
 const CalendarTile: React.FC = () => {
   const accounts = useCalendarAccounts();
@@ -112,7 +112,8 @@ const CalendarTile: React.FC = () => {
         ...(caldav.length ? [`CalDAV bridge · ${caldav.map((a) => a.name).join(', ')}`] : []),
         ...(mac ? [mac.line, ...(mac.helper ? [mac.helper] : [])] : []),
       ];
-  const manage = () => openSettings({ tab: 'calendars' });
+  // With nothing connected it goes straight to the connect step, as chat's setup offer does.
+  const manage = () => openSettings(connected ? { tab: 'calendars' } : { tab: 'calendars', connectFromChat: true });
 
   return (
     <ServiceTile
@@ -142,11 +143,12 @@ function addonStatus(item: StoreItem): { text: React.ReactNode; tone: TileTone }
     case 'start':
       return { text: 'Not running', tone: 'warn' };
     case 'installing':
+    case 'updating':
       return {
         text: (
           <>
             <Ring percent={s.percent} className="size-3.5" />
-            {`Installing ${s.percent}%`}
+            {`${ADDON_STATE_TEXT[s.kind]} ${s.percent}%`}
           </>
         ),
         tone: 'brand',
@@ -211,7 +213,7 @@ const AddonsRow: React.FC<{ store(page: StorePage): void; show(line: string | nu
   if (!items.length) return null;
   const home = items.filter(onServicesHome);
   const more = items.length - home.length;
-  const running = home.filter((i) => ['on', 'restart', 'installing'].includes(i.state.kind));
+  const running = home.filter((i) => ['on', 'restart', 'installing', 'updating'].includes(i.state.kind));
   const reserved = running.reduce((n, i) => n + (i.reserveMiB ?? 0), 0);
   const listingOf = (key: string) => listings.find((l) => l.entry.id === key) ?? null;
 
@@ -252,7 +254,7 @@ const AddonsRow: React.FC<{ store(page: StorePage): void; show(line: string | nu
                 face={<StoreTile item={item} size="xl" />}
                 status={addonStatus(item)}
                 hint={item.summary}
-                dim={k === 'installing' || k === 'off-data' || k === 'start'}
+                dim={k === 'installing' || k === 'updating' || k === 'off-data' || k === 'start'}
                 onClick={actions.click}
                 menu={actions.menu}
                 addon={item.key}

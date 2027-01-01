@@ -32,6 +32,7 @@ describe('backupStackDataBeforeUpgrade', () => {
     write('db/18/docker/PG_VERSION', '18');
     write('opencode/data/opencode.db', 'opencode');
     write('opencode/config/opencode.local.json', '{}');
+    write('twenty/db/PG_VERSION', '16');
     write('gptr/outputs/report.md', 'report');
 
     const target = await backupStackDataBeforeUpgrade({ dataRoot, backupsRoot, name: 'data-at-old' });
@@ -43,6 +44,8 @@ describe('backupStackDataBeforeUpgrade', () => {
     expect(fs.existsSync(path.join(target!, 'db', '18', 'docker', 'PG_VERSION'))).toBe(true);
     expect(fs.readFileSync(path.join(target!, 'opencode', 'data', 'opencode.db'), 'utf8')).toBe('opencode');
     expect(fs.existsSync(path.join(target!, 'opencode', 'config', 'opencode.local.json'))).toBe(true);
+    // Twenty turned off keeps its data, and the stack's hook dumps it only while it is on.
+    expect(fs.existsSync(path.join(target!, 'twenty', 'db', 'PG_VERSION'))).toBe(true);
     expect(fs.existsSync(path.join(target!, 'gptr'))).toBe(false);
     expect(fs.existsSync(path.join(target!, 'rag_storage'))).toBe(false);
   });

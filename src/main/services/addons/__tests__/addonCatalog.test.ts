@@ -17,7 +17,6 @@ describe('availableAddons', () => {
     expect(entries[0]).toMatchObject({
       id: 'twenty',
       name: 'Twenty CRM',
-      version: '2.55.0',
       profile: 'crm',
       flags: ['TWENTY_LOCAL_ENABLED', 'TWENTY_MCP_ENABLED'],
       services: ['twenty-server', 'twenty-worker', 'twenty-db', 'twenty-redis'],
@@ -77,7 +76,6 @@ describe('availableAddons', () => {
     expect(withTodos[0]).toMatchObject({
       id: 'vikunja',
       name: 'Todo lists',
-      version: '2.8.0',
       profile: 'todo',
       flags: ['VIKUNJA_MCP_ENABLED'],
       services: ['vikunja', 'vikunja-proxy'],

@@ -117,7 +117,7 @@ describe('EmailDetail', () => {
     renderPage();
     const drafts = (await screen.findByRole('checkbox', { name: 'Let agents save drafts (never sends)' })) as HTMLInputElement;
     expect(drafts.checked).toBe(false);
-    expect((screen.getByRole('checkbox', { name: 'Include attachment text' }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('checkbox', { name: 'Include attachment names, types and sizes' }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText('How far back') as HTMLSelectElement).value).toBe('all');
     fireEvent.click(drafts);
     await vi.waitFor(() => expect(addons.email.setSettings).toHaveBeenCalledTimes(1));
@@ -140,7 +140,7 @@ describe('EmailDetail', () => {
     expect(screen.queryByText(/messages in the index/)).toBeNull();
     const drafts = screen.getByRole('checkbox', { name: 'Let agents save drafts (never sends)' }) as HTMLInputElement;
     expect(drafts.disabled).toBe(true);
-    expect((screen.getByRole('checkbox', { name: 'Include attachment text' }) as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByRole('checkbox', { name: 'Include attachment names, types and sizes' }) as HTMLInputElement).disabled).toBe(false);
   });
 
   it('a drafts change that needs a setting names it, not the stack’s key', async () => {
@@ -162,7 +162,7 @@ describe('EmailDetail', () => {
       result: { ok: false, error: 'command_failed', message: 'settings.env is read-only' },
     });
     renderPage();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Include attachment text' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Include attachment names, types and sizes' }));
     expect(await screen.findByText('Couldn’t change the settings: settings.env is read-only')).toBeTruthy();
   });
 

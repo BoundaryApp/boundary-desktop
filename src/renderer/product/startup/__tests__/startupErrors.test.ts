@@ -7,7 +7,7 @@ vi.mock('../../../../main/services/stackHost/stackHostLocation', () => ({
   readStackHostLocation: () => ({ location: { kind: 'local' } }),
   remoteStackFolderRefusal: (): string | null => null,
 }));
-import { UNFINISHED_UPDATE_NOTE, describeStartupError } from '../../../../shared/startupErrors';
+import { ENGINE_KEPT_NOTE, UNFINISHED_UPDATE_NOTE, describeStartupError } from '../../../../shared/startupErrors';
 import { python3SetupError } from '../../../../main/services/assistant/runSovereignSetup';
 
 describe('describeStartupError', () => {
@@ -27,6 +27,8 @@ describe('describeStartupError', () => {
     ['Compose timed out after 10 minutes: {"id":"Container boundary-hermes"}\n/opt/data/config.yaml', 'slow-start'],
     ['setup.sh exited with code 2.\nsomething', 'setup'],
     ['Compose exited with code 1: service "n8n" exited', 'compose'],
+    [`${ENGINE_KEPT_NOTE}\n\npodman machine start boundary failed: krunkit exited unexpectedly`, 'engine-kept'],
+    ["Compose exited with code 1: can't set healthcheck.start_interval as feature require Docker Engine v25 or later", 'docker-old'],
     ['Something nobody planned for', 'unknown'],
   ])('reads %s as %s', (raw, kind) => {
     expect(describeStartupError(raw).kind).toBe(kind);

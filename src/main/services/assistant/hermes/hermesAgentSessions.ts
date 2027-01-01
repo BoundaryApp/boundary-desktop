@@ -47,7 +47,9 @@ export interface AgentChats {
 export async function listAgentChats(): Promise<AgentChats> {
   const slugs = listStoredAgents().map((a) => a.slug).filter((slug) => resolveProfileForAgent(slug));
   const answered = await Promise.all(slugs.map(refreshAgent));
-  const threads = slugs.flatMap((slug) => {
+  // An agent deleted while its profile was being asked has no chats to list or claim.
+  const stored = new Set(listStoredAgents().map((a) => a.slug));
+  const threads = slugs.filter((slug) => stored.has(slug)).flatMap((slug) => {
     const rows = lastByAgent.get(slug) ?? [];
     for (const row of rows) {
       // Unrecorded chats are otherwise claimed for the built-in agent.
@@ -89,6 +91,12 @@ async function refreshAgent(slug: string): Promise<boolean> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Drops a deleted agent's last answer. */
+export function forgetAgentChats(slug: string): void {
+  lastByAgent.delete(slug);
+  waitingOn.delete(slug);
 }
 
 export function resetAgentSessionsForTests(): void {

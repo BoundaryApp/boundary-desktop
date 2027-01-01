@@ -84,6 +84,8 @@ export interface StartupScreenProps {
   retrying?: boolean;
   /** More buttons beside **Try again** on an error, such as **Stack location…**. */
   errorActions?: React.ReactNode;
+  /** Ends an engine update's download, offered once it has run a minute. */
+  onSkipEngineUpgrade?: () => void;
   /** Setup's stepper, shown on first run so the last step reads as part of setup. */
   setupSteps?: { steps: StepperStep[]; currentId: string };
 }
@@ -120,6 +122,7 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
   onRetry,
   retrying = false,
   errorActions,
+  onSkipEngineUpgrade,
   setupSteps,
 }) => {
   const isError = Boolean(error) || stage === 'error';
@@ -199,7 +202,9 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
     ? failure.title
     : isReady
       ? 'Your assistant is ready'
-      : variant === 'first-run'
+      : stage === 'engineUpgrade'
+        ? 'Updating the container engine'
+        : variant === 'first-run'
         ? 'Setting up your assistant'
         : 'Starting your assistant';
   const stageLine = failure ? failure.body : stageCopy(stage, variant);
@@ -208,7 +213,8 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
   const estimateKey = `${attempt.current.count}:${startTiming?.kind}`;
   if (heldEstimate.current.key !== estimateKey) heldEstimate.current = { key: estimateKey };
   const estimate =
-    startTiming && !isError && !isReady
+    // An engine update is outside what earlier starts took.
+    startTiming && !isError && !isReady && stage !== 'engineUpgrade'
       ? startupEstimate(startTiming, now, heldEstimate.current.minutes)
       : null;
   if (estimate?.minutes !== undefined) heldEstimate.current.minutes = estimate.minutes;
@@ -252,6 +258,9 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
             {downloading && <p className="su-hint">{downloading}</p>}
             {slow && <p className="su-hint">{slowStageHint(stage)}</p>}
             {estimate && !downloading && !slow && <p className="su-hint">{estimate.text}</p>}
+            {slow && stage === 'engineUpgrade' && onSkipEngineUpgrade && (
+              <SkipEngineUpgrade onSkip={onSkipEngineUpgrade} />
+            )}
           </div>
 
           {!isError && (
@@ -302,6 +311,25 @@ export const StartupScreen: React.FC<StartupScreenProps> = ({
         </div>
       </div>
     </div>
+  );
+};
+
+/** Goes on without the engine update. It is offered again at the next launch. */
+const SkipEngineUpgrade: React.FC<{ onSkip: () => void }> = ({ onSkip }) => {
+  const [skipped, setSkipped] = useState(false);
+  return (
+    <Button
+      type="button"
+      variant="link"
+      size="sm"
+      disabled={skipped}
+      onClick={() => {
+        setSkipped(true);
+        onSkip();
+      }}
+    >
+      {skipped ? 'Restarting the engine…' : 'Start without updating'}
+    </Button>
   );
 };
 

@@ -79,7 +79,7 @@ import { isRemoteStackLocation } from '../stackHost/stackHostLocation';
 import { listStoredHermesProjects } from './hermes/hermesProjectStore';
 import { ensureHermesWorkerKey } from './hermesWorkerKey';
 import { runSovereignSetup } from './runSovereignSetup';
-import { syncStackImagePins } from './stackImagePins';
+import { pinsToKeep, settlePendingAddonUpdate, syncStackImagePins } from './stackImagePins';
 import { persistDebugLog } from '../../persistDebugLog';
 import { notifyHermesReplaced, runBeforeStackUp } from './hermesLifecycle';
 import { upWithStaleNetworkRetry } from './staleNetworkRetry';
@@ -88,6 +88,7 @@ import { isTransientPullError, withPullRetry } from './pullRetry';
 import { ensureHermesWebuiSyncToInsights } from './hermes/hermesWebuiSync';
 import { recordAppliedCodingAliases, recordHermesCodingRoots } from './coding/codingGrantStore';
 import { currentCodingPathAliases, currentCodingRoots } from './coding/codingMounts';
+import { startFolderContainersInBackground } from './coding/folderContainersRuntime';
 import {
   ensureProjectMountPoints,
   removeProjectMountPoint,
@@ -127,6 +128,7 @@ import {
   waitUntilAssistantHealthy,
 } from './stackCompose';
 import { projectEnvAt, stackCommandsAt } from './stackAccess';
+import { trackStackBringUp } from './stackStartActivity';
 
 /** Single-flight for ensure so background + setup step share one bring-up. */
 let ensureRunningPromise: Promise<EnsureAssistantStackResult> | null = null;
@@ -273,7 +275,7 @@ export async function ensureAssistantStackRunning(): Promise<EnsureAssistantStac
   if (ensureRunningPromise) {
     return ensureRunningPromise;
   }
-  ensureRunningPromise = ensureAssistantStackRunningImpl().finally(() => {
+  ensureRunningPromise = trackStackBringUp(ensureAssistantStackRunningImpl()).finally(() => {
     ensureRunningPromise = null;
   });
   return ensureRunningPromise;
@@ -338,6 +340,7 @@ async function ensureAssistantStackRunningImpl(): Promise<EnsureAssistantStackRe
     const workspaceRoot = resolveAssistantWorkspaceRoot();
     await ensureAssistantWorkspaceDir(workspaceRoot);
 
+    if (managed) await settleInterruptedAddonUpdate(root);
     if (!isHostSetupComplete() && provision) await runFirstHostSetup(root, workspaceRoot, managed);
 
     // Earlier Boundary versions wrote the real key into .env. The proxy now gets it through
@@ -406,6 +409,20 @@ async function ensureAssistantStackRunningImpl(): Promise<EnsureAssistantStackRe
 }
 
 /**
+ * Puts the earlier add-on image back when an update was cut off after writing the new one. A
+ * failure is logged and the start goes on: `up` then tries the new image.
+ */
+async function settleInterruptedAddonUpdate(root: string): Promise<void> {
+  try {
+    if (await settlePendingAddonUpdate(root, stackFilesAt(root), projectEnvAt(root))) {
+      persistDebugLog('assistant-stack', 'interrupted add-on update put back');
+    }
+  } catch (error) {
+    persistDebugLog('assistant-stack', 'interrupted add-on update not put back', { error: errorText(error).slice(0, 300) });
+  }
+}
+
+/**
  * First run on a host Boundary provisions: the stack's setup.sh, then the terminal backend, image
  * pins and the connected model written into the project `.env`.
  */
@@ -434,9 +451,11 @@ async function runFirstHostSetup(root: string, workspaceRoot: string, managed: b
     runScript: stackCommandsAt(root).runScript,
   });
   await pinTerminalBackendInProjectEnv(stackFilesAt(root), projectEnvAt(root));
-  if (await syncStackImagePins(stackFilesAt(root), projectEnvAt(root))) {
+  const kept = await pinsToKeep(stackFilesAt(root), root);
+  if (await syncStackImagePins(stackFilesAt(root), projectEnvAt(root), kept)) {
     emitProgress('Moved the agent stack’s image pins to this version.');
   }
+  if (kept.size > 0) persistDebugLog('assistant-stack', 'newer add-on versions kept', { keys: [...kept.keys()] });
   // After the pin sync (stackUpgradeHooks.ts says why), before setup counts as done, so a hook
   // that fails runs again with setup.sh on the next start.
   const commands = stackCommandsAt(root);
@@ -445,6 +464,7 @@ async function runFirstHostSetup(root: string, workspaceRoot: string, managed: b
     hasUpgradeScript: () => stackFilesAt(root).exists('stack', 'scripts/upgrade.sh'),
     runScript: commands.runScript,
     scriptEnv: () => commands.scriptEnv([]),
+    keptPins: new Set(kept.keys()),
     finish: finishStackUpgrade,
     saveResult: writeStackUpgradeResult,
     log: (message, details) => persistDebugLog('assistant-stack', message, details),
@@ -543,6 +563,7 @@ async function finishOnHealthyStack(
   // Re-assert WebUI → state.db projection for already-running stacks.
   await ensureHermesWebuiSyncToInsights(stackFilesAt(root));
   setLifecycle(readySnapshot('Assistant stack already healthy.', await seedReadyServices()));
+  startFolderContainersInBackground();
   if (options.overlayChanged) {
     // The running containers still have the old project binds, for instance after folder
     // projects moved to their own path (ADR 0080 §8). Queued behind the start's hold on
@@ -683,6 +704,7 @@ async function recordStartedStack(options: {
   recordHermesCodingRoots(options.codingRoots);
   if (options.overlayHostPaths) recordMountedProjectFolders(options.overlayHostPaths);
   recordAppliedCodingAliases(currentCodingPathAliases());
+  startFolderContainersInBackground();
   await clearHermesBootstrapForce();
   finishStartTimer();
 }

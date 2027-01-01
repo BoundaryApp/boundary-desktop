@@ -38,6 +38,19 @@ describe('sftpStackFiles', () => {
     expect(fs.readFileSync(path.join(root, 'stack', 'x'), 'utf8')).toBe('hi');
   });
 
+  it('writes in place into an existing file, and creates a missing one as usual', async () => {
+    const file = path.join(root, 'stack', 'mounted.json');
+    fs.writeFileSync(file, 'a longer text', { mode: 0o640 });
+    const before = fs.statSync(file);
+    await files.writeText('stack', 'mounted.json', 'short', { inPlace: true });
+    expect(fs.readFileSync(file, 'utf8')).toBe('short');
+    expect(fs.statSync(file).ino).toBe(before.ino);
+    expect(fs.statSync(file).mode).toBe(before.mode);
+    expect(sftp.calls).not.toContain('rename');
+    await files.writeText('stack', 'new.json', 'x', { inPlace: true });
+    expect(sftp.calls).toContain('rename');
+  });
+
   it('keeps paths inside their location', async () => {
     await expect(files.readText('stack', '../escape')).rejects.toThrow(/outside stack/);
     await expect(files.readText('stack', '/etc/passwd')).rejects.toThrow(/must be relative/);

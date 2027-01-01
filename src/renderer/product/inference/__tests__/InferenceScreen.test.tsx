@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CirclesState } from '../../../../../packages/circles/src/shared/types';
 import type { InferenceStack, InferenceStackEntry } from '../../../../shared/types/inferenceChain';
 import { localDay } from '../../../../shared/utils/localDay';
-import { CIRCLE_KEY as CIRCLE, circleOffer, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';
+import { CIRCLE_KEY as CIRCLE, circleOffer, circleSharing, circleSnapshot, runningCircles } from '../../../__tests__/circleFixtures';
 import { excludingPoolBridge, poolBridge, poolState } from '../../../__tests__/confidentialFixtures';
 import { installElectronAPI, stubElectronAPI } from '../../../__tests__/electronApiFake';
 import { resetIpcStoresForTests } from '../../../lib/ipcStore';
@@ -863,6 +863,75 @@ describe('Inference tabs', () => {
 
 describe('Inference from a link', () => {
   beforeEach(() => resetIpcStoresForTests());
+
+  it.each([
+    ['shared', { models: [{ id: 'qwen3-8b', tools: true }], circles: [CIRCLE] }, 'shared with Book club', 'Shared with Book club.'],
+    ['paused', { models: [{ id: 'qwen3-8b', tools: true }], circles: [CIRCLE], paused: true }, 'sharing paused', "Paused: members can't use your models."],
+    ['not shared', {}, 'not shared', 'Not sharing with your Circles.'],
+  ])('says on the Local entry that it is %s, with a way to change it', async (_name, sharing, meta, line) => {
+    setUp();
+    api.circles.getState.mockResolvedValue({ ...circles(true), sharing: circleSharing(sharing) });
+    render(<InferenceScreen />);
+    await waitFor(() => expect(rungs()[0].querySelector('.wb-inf-row-text')?.textContent).toMatch(new RegExp(`${meta}$`)));
+    expect(rungs()[1].textContent).not.toMatch(/shar(ed|ing) /);
+
+    fireEvent.click(rungs()[0].querySelector('.wb-inf-open')!);
+    const details = within(screen.getByRole('complementary', { name: 'Model details' }));
+    expect(details.getByText(line)).toBeTruthy();
+    fireEvent.click(details.getByRole('button', { name: 'Change sharing' }));
+    expect(selectedTab()).toBe('Sharing');
+  });
+
+  it('says sharing is unavailable on the Local row while Circles aren’t connected, as its details do', async () => {
+    setUp();
+    const sharing = circleSharing({ models: [{ id: 'qwen3-8b', tools: true }], circles: [CIRCLE] });
+    api.circles.getState.mockResolvedValue({ ...circles(true), status: 'failed', sharing });
+    render(<InferenceScreen />);
+    await waitFor(() => expect(rungs()[0].textContent).toContain('sharing unavailable'));
+    fireEvent.click(rungs()[0].querySelector('.wb-inf-open')!);
+    expect(screen.getAllByText("Circles aren't connected: members can't use your models.").length).toBeGreaterThan(0);
+  });
+
+  it('says in the Local details how to start sharing without a Circle, with nothing to change', async () => {
+    setUp();
+    api.circles.getState.mockResolvedValue(runningCircles({ circles: [] }));
+    render(<InferenceScreen />);
+    await waitFor(() => expect(rungs()).toHaveLength(3));
+    expect(rungs()[0].textContent).not.toMatch(/shared/);
+    fireEvent.click(rungs()[0].querySelector('.wb-inf-open')!);
+    const details = within(screen.getByRole('complementary', { name: 'Model details' }));
+    expect(details.getByText('Not sharing. Create or join a Circle to share this model.')).toBeTruthy();
+    expect(details.queryByRole('button', { name: 'Change sharing' })).toBeNull();
+  });
+
+  it('leaves sharing out of a project’s stack', async () => {
+    setUp();
+    render(
+      <LevelStackSheet
+        titleId="project-stack"
+        kicker="Project"
+        title="Model stack"
+        lede="Chats in this project use this stack."
+        initial={[{ slot: 'local' }]}
+        privacyLocked={false}
+        save={vi.fn().mockResolvedValue(null)}
+        onClose={vi.fn()}
+      />
+    );
+    await waitFor(() => expect(rungs()).toHaveLength(1));
+    expect(rungs()[0].textContent).not.toMatch(/shared/);
+    fireEvent.click(rungs()[0].querySelector('.wb-inf-open')!);
+    expect(screen.queryByText('Sharing')).toBeNull();
+  });
+
+  it('opens on the tab a link names, also while it is open', async () => {
+    setUp();
+    const { rerender } = render(<InferenceScreen focusPerson={{ tab: 'connections', seq: 1 }} />);
+    expect(selectedTab()).toBe('Connections');
+    rerender(<InferenceScreen focusPerson={{ tab: 'stack', seq: 2 }} />);
+    expect(selectedTab()).toBe('Stack');
+    await screen.findByRole('tab', { name: 'Sharing' });
+  });
 
   it('opens Sharing at the person the link named', async () => {
     setUp();

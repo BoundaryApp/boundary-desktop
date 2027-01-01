@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addonStoreItem, discoverShelves, isInstalled, onServicesHome, type StoreItem } from '../storeItems';
 import { assessAddonFit } from '../../../../shared/addonFit';
-import { actualListing, hostedWorkspace, lightragListing, listing, localWorkspace, n8nListing, snapshot } from './addonFixtures';
+import { hostedWorkspace, lightragListing, listing, localWorkspace, n8nListing, n8nOffer, snapshot, undoneSnapshot, updateSnapshot, vikunjaListing } from './addonFixtures';
 
 const state = (...args: Parameters<typeof addonStoreItem>) => addonStoreItem(...args).state;
 
@@ -21,9 +21,9 @@ describe('addonStoreItem', () => {
     expect(addonStoreItem(short, null, []).fits).toBe(true);
   });
 
-  it('says Actual won’t fit when memory is short, since its install can’t make room', () => {
-    const base = actualListing();
-    const facts = { ...base.facts, usedMiB: 11800 };
+  it('says Todo lists won’t fit when memory is short, since its install can’t make room', () => {
+    const base = vikunjaListing();
+    const facts = { ...base.facts, usedMiB: 12200 };
     const short = { ...base, facts, fit: assessAddonFit(base.entry, facts) };
     expect(short.fit.suggestedEngineMiB).not.toBeNull();
     expect(state(short, null, [])).toEqual({ kind: 'view', line: 'Won’t fit', tone: 'danger' });
@@ -38,6 +38,32 @@ describe('addonStoreItem', () => {
     expect(state(listing(), snapshot('restart', 'waiting'), [])).toEqual({ kind: 'restart' });
     const failed = snapshot('setup', 'error', { error: { step: 'setup', message: 'x', logTail: [] } });
     expect(state(listing({}, true), failed, [])).toMatchObject({ line: 'Install failed', tone: 'danger' });
+  });
+
+  it('shows an update’s progress, and keeps the add-on among the installed ones', () => {
+    const updating = state(n8nListing(true), updateSnapshot('update', 'running'), []);
+    expect(updating).toEqual({ kind: 'updating', percent: 63 });
+    expect(isInstalled(updating)).toBe(true);
+  });
+
+  it('reads as before once an update was undone, cancelled or refused', () => {
+    const on = { kind: 'on', canOpen: true };
+    expect(state(n8nListing(true), undoneSnapshot(), [])).toEqual(on);
+    expect(state(n8nListing(true), updateSnapshot('download', 'cancelled', { cancelled: true, done: true }), [])).toEqual(on);
+    const refused = updateSnapshot('check', 'error', { error: { step: 'check', message: 'x', logTail: [] } });
+    expect(state(n8nListing(true), refused, [])).toEqual(on);
+  });
+
+  it('says the update failed when the earlier version didn’t come back, and still counts it as installed', () => {
+    const stuck = updateSnapshot('restore', 'error', { error: { step: 'restore', message: 'x', logTail: [] } });
+    const failed = state(n8nListing(true), stuck, []);
+    expect(failed).toMatchObject({ kind: 'view', line: 'Update failed', tone: 'danger' });
+    expect(isInstalled(failed)).toBe(true);
+  });
+
+  it('says whether an update is available', () => {
+    expect(addonStoreItem(n8nListing(true), null, []).updateAvailable).toBe(false);
+    expect(addonStoreItem({ ...n8nListing(true), offer: n8nOffer }, null, []).updateAvailable).toBe(true);
   });
 
   it('shows a removal under way', () => {
@@ -117,6 +143,7 @@ describe('discoverShelves', () => {
     category,
     reserveMiB: null,
     staysLocal: true,
+    updateAvailable: false,
     fits: true,
     keywords: [],
     state: { kind: 'get' },

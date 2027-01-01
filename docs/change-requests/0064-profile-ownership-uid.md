@@ -1,7 +1,7 @@
 # 0064 · `007-profile-ownership`: use the uid the container will run as
 
 **Serves:** how long Hermes takes to come back in a new container: adding or removing a project folder, a stack upgrade, any other recreate. Follows [0019](0019-faster-stack-start.md) R2.
-**Status:** Sent; no stack reply yet
+**Status:** R1 released in v0.3.26 ([#76](https://github.com/kaxline/sovereign-agent-stack/issues/76))
 
 ## Background
 
@@ -51,6 +51,10 @@ The snippet hasn't been run in a container. Bringing `005` back would also work,
 - A root-owned file under `profiles/` still ends up owned by `HERMES_UID`.
 - `PUID` and `PGID` alone give the same result. With none of the four set, or with `HERMES_UID=0`, the owner is the image's `hermes`, as now.
 - `test-profile-ownership.sh` covers the `HERMES_UID`, `PUID` and invalid cases. Its chown cases all pass `PROFILE_OWNER_UID` today, so it couldn't catch this.
+
+> **Stack reply (accepted and built at `7afed3ee`, released in v0.3.26):** `007-profile-ownership` takes the owner from `HERMES_UID`, else `PUID`, and `HERMES_GID`, else `PGID`, with stage2's check. An invalid or missing value falls back to the image's `hermes`; an invalid `HERMES_UID` isn't replaced by `PUID`, as in stage2. On a synthetic folder with `HERMES_UID=501` and `HERMES_GID=20`, a new container over an unchanged folder changed 12 files, where the old script changed 2,943. The first starts of a new install still change a few hundred, while Hermes copies its skills and plugins as root. The stack didn't check separately that stage2 skips its `chown -R`.
+>
+> **Boundary reply (2026-12-29):** adopted with the move to v0.3.26. Boundary passes `HERMES_UID` and `HERMES_GID` to compose, so nothing changes on its side.
 
 **Boundary fallback:** the wait for a recreated Hermes is long enough for the extra work (600 s for compose, 360 s for the health check), so nothing fails; it is only slower.
 

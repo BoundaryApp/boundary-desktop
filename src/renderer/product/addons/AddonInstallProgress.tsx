@@ -19,27 +19,99 @@ import {
 import {
   ADDON_FACTS,
   bytesGB,
+  canRetryUpdate,
   freedText,
   overallPercent,
   stepDetail,
   stepName,
+  stuckText,
+  undoneText,
+  updateFailure,
   waitingForRestart,
 } from './addonCopy';
 import { openAddon } from './AddonDetail';
+import { LogTail } from './AddonPanel';
 import { lineFromIpc } from './addonPageActions';
 import { canOpen } from './addonCapabilities';
+import { useAddonGet, WaitingForWork } from './useAddonGet';
 import { agentName, hostedOf, useTwentyWorkspaces } from './useTwenty';
 import { budgetName, useActualOverview } from './useActual';
 import {
   cancelAddonRun,
   forgetAddonInstall,
   reloadAddons,
-  startAddonInstall,
+  retryAddonInstall,
   startAddonRemoval,
+  startAddonUpdate,
   useAddonInstall,
   useAddonListing,
 } from './useAddons';
 import { THIS_HOST } from '../thisHost';
+
+const unchangedText = (id: AddonId): string => `${ADDON_FACTS[id].shortName} ${id === 'vikunja' ? 'weren’t' : 'wasn’t'} changed.`;
+
+/** What the view says for each kind of run. */
+const RUN_TEXT: Record<
+  AddonInstallSnapshot['kind'],
+  {
+    noun: string;
+    steps: string;
+    /** Headings, each before the add-on's name. */
+    running: string;
+    done: string;
+    failed: string;
+    cancelled: string;
+    cancelledTitle: string;
+    cancel: string;
+    cancelling: string;
+    cancellingStatus: string;
+    cancelNote(id: AddonId): string;
+    leave: string;
+  }
+> = {
+  install: {
+    noun: 'install',
+    steps: 'Install steps',
+    running: 'Installing',
+    done: 'Installed',
+    failed: 'Couldn’t install',
+    cancelled: 'Cancelled installing',
+    cancelledTitle: 'Install cancelled',
+    cancel: 'Cancel install',
+    cancelling: 'Cancelling…',
+    cancellingStatus: 'Cancelling…',
+    cancelNote: () => 'Cancelling stops the current step and undoes what the install started.',
+    leave: 'You can leave this screen. The install keeps going.',
+  },
+  remove: {
+    noun: 'removal',
+    steps: 'Removal steps',
+    running: 'Removing',
+    done: 'Removed',
+    failed: 'Couldn’t finish removing',
+    cancelled: 'Stopped removing',
+    cancelledTitle: 'Removal stopped',
+    cancel: 'Stop before deleting',
+    cancelling: 'Stopping…',
+    cancellingStatus: 'Stopping before anything is deleted…',
+    cancelNote: () => 'Stopping now deletes nothing. The step that’s running finishes first.',
+    leave: 'You can leave this screen. The removal keeps going, and the Services icon shows a dot until it finishes.',
+  },
+  update: {
+    noun: 'update',
+    steps: 'Update steps',
+    running: 'Updating',
+    done: 'Updated',
+    failed: 'Couldn’t update',
+    cancelled: 'Cancelled updating',
+    cancelledTitle: 'Update cancelled',
+    cancel: 'Cancel update',
+    cancelling: 'Cancelling…',
+    cancellingStatus: 'Cancelling…',
+    cancelNote: (id) => `Cancelling changes nothing. ${ADDON_FACTS[id].shortName} ${id === 'vikunja' ? 'keep' : 'keeps'} running.`,
+    leave: 'You can leave this screen. The update keeps going.',
+  },
+};
 
 function stepLook(step: AddonStep): StepLook {
   switch (step.status) {
@@ -80,14 +152,14 @@ const StepRow: React.FC<{
   listing: AddonListing;
   step: AddonStep;
   queued: boolean;
-  kind: AddonInstallSnapshot['kind'];
-}> = ({ listing, step, queued, kind }) => {
+  install: AddonInstallSnapshot;
+}> = ({ listing, step, queued, install }) => {
   const bytes = step.status === 'running' && step.bytes && step.bytes.total > 0 ? step.bytes : null;
   return (
     <StepListRow
       look={stepLook(step)}
       name={stepName(listing.entry, step.id)}
-      detail={stepDetail(listing, step, kind)}
+      detail={stepDetail(listing, step, install)}
       right={stepRight(step, queued)}
     >
       {bytes ? (
@@ -102,22 +174,21 @@ const FailureActions: React.FC<{
   error: NonNullable<AddonInstallSnapshot['error']>;
   busy?: boolean;
   onTryAgain(): void;
+  tryLabel?: string;
   children?: React.ReactNode;
-}> = ({ error, busy = false, onTryAgain, children }) => {
+}> = ({ error, busy = false, onTryAgain, tryLabel = 'Try again', children }) => {
   const details = [error.message, ...error.logTail].join('\n');
   const copyText = useCopyText();
   const [copyFailed, setCopyFailed] = useState(false);
   return (
     <>
       {error.logTail.length ? (
-        <pre className="max-h-48 overflow-auto rounded-md border border-line bg-surface-0 p-2 font-mono text-2xs whitespace-pre-wrap text-fg-muted">
-          {error.logTail.join('\n')}
-        </pre>
+        <LogTail lines={error.logTail} />
       ) : null}
       <div className="flex flex-wrap gap-2">
         {error.retry === false ? null : (
           <Button type="button" size="sm" disabled={busy} onClick={onTryAgain}>
-            Try again
+            {tryLabel}
           </Button>
         )}
         <Button
@@ -142,6 +213,9 @@ const Failure: React.FC<{ entry: AddonCatalogEntry; install: AddonInstallSnapsho
 }) => {
   const error = install.error!;
   const { busy, error: undoError, setError: setUndoError, run } = useSheetAction();
+  // Still short of memory after a check that failed: Try again makes room, and says so.
+  const get = useAddonGet(entry.id, () => undefined);
+  const makesRoom = error.step === 'check' && get.makesRoom;
 
   const undo = async () => {
     const undone = await run(async () => {
@@ -157,13 +231,14 @@ const Failure: React.FC<{ entry: AddonCatalogEntry; install: AddonInstallSnapsho
 
   const tryAgain = () => {
     if (error.step === 'restart') void window.electronAPI.addons.restart(entry.id);
-    else startAddonInstall(entry.id);
+    else if (makesRoom) get.get();
+    else retryAddonInstall(entry.id);
   };
 
   return (
     <Callout variant="destructive" className="mt-4 flex flex-col gap-2 text-fg">
       <p className="font-semibold text-danger">{error.message}</p>
-      {error.step === 'check' || error.step === 'download' ? (
+      {error.retry !== false && (error.step === 'check' || error.step === 'download') ? (
         <p>Nothing else on {THIS_HOST} changed, and your assistant is still running.</p>
       ) : (
         <p>
@@ -171,14 +246,15 @@ const Failure: React.FC<{ entry: AddonCatalogEntry; install: AddonInstallSnapsho
           <b>Undo install</b>.
         </p>
       )}
-      <FailureActions error={error} busy={busy} onTryAgain={tryAgain}>
+      <FailureActions error={error} busy={busy || get.waiting} onTryAgain={tryAgain} tryLabel={makesRoom ? get.label('Try again') : undefined}>
         <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void undo()}>
           {busy ? 'Undoing…' : 'Undo install'}
         </Button>
       </FailureActions>
+      <WaitingForWork get={get} />
       {undoError ? <p className="text-danger">{undoError}</p> : null}
       <p className="text-xs text-fg-muted">
-        {`Undo removes ${entry.name}’s containers. Downloads are kept for the next try. The log can contain record data, so check it before you share it.`}
+        {`Undo ${entry.id === 'twenty' ? 'removes' : 'stops'} ${entry.name}’s containers. Downloads are kept for the next try. The log can contain record data, so check it before you share it.`}
       </p>
     </Callout>
   );
@@ -216,6 +292,52 @@ const RemovalFailure: React.FC<{ entry: AddonCatalogEntry; install: AddonInstall
     </Callout>
   );
 };
+
+/**
+ * An update that failed: undone, left without its earlier version running, or ended before it
+ * changed anything that had to be put back.
+ */
+const UpdateFailure: React.FC<{ listing: AddonListing; install: AddonInstallSnapshot; onManage(): void }> = ({
+  listing,
+  install,
+  onManage,
+}) => {
+  const { entry } = listing;
+  const error = install.error!;
+  const { version, from } = install.update!;
+  const failure = updateFailure(install);
+  const undone = failure === 'undone';
+  const unchanged = error.step === 'check' || error.step === 'download';
+  return (
+    <Callout variant={undone ? 'warn' : 'destructive'} className="mt-4 flex flex-col gap-2 text-fg">
+      {undone ? <p className="font-semibold">{undoneText(entry.id, version, from, !listing.stopped)}</p> : null}
+      {failure === 'stuck' ? <p className="font-semibold text-danger">{stuckText(entry.id, version, from)}</p> : null}
+      <p className={failure === 'unfinished' ? 'font-semibold text-danger' : undefined}>{error.message}</p>
+      {unchanged ? <p>{unchangedText(entry.id)}</p> : null}
+      <FailureActions
+        // Trying again needs the add-on running, and a version main can still start.
+        error={failure === 'stuck' || !canRetryUpdate(listing, version) ? { ...error, retry: false } : error}
+        busy={listing.stopped}
+        onTryAgain={() => startAddonUpdate(listing, version, true)}
+      >
+        <Button type="button" size="sm" variant="secondary" onClick={onManage}>
+          {`Back to ${entry.name}`}
+        </Button>
+      </FailureActions>
+    </Callout>
+  );
+};
+
+const UpdateDone: React.FC<{ entry: AddonCatalogEntry; install: AddonInstallSnapshot; onManage(): void }> = ({
+  entry,
+  install,
+  onManage,
+}) => (
+  <Callout variant="ok" className="mt-4 flex flex-col gap-1.5">
+    <p className="font-semibold">{`${ADDON_FACTS[entry.id].shortName} ${install.update!.version} is running.`}</p>
+    <BackTo entry={entry} onClick={onManage} />
+  </Callout>
+);
 
 const RestartCard: React.FC<{
   entry: AddonCatalogEntry;
@@ -293,20 +415,25 @@ const Cancelled: React.FC<{ listing: AddonListing; install: AddonInstallSnapshot
   const { entry } = listing;
   const short = ADDON_FACTS[entry.id].shortName;
   let body: string;
-  if (install.kind === 'remove') {
+  if (install.kind === 'update') {
+    body = unchangedText(entry.id);
+  } else if (install.kind === 'remove') {
     body = install.steps.some((s) => s.id === 'stop' && s.status === 'done')
       ? `Nothing was deleted. ${short} is off, and its data is still on ${THIS_HOST}.`
       : 'Nothing was deleted or changed.';
   } else {
     body = ran(install, 'start')
-      ? `${entry.name}’s containers are removed. Its data folder and the images it downloaded stay on ${THIS_HOST}.`
+      ? entry.id === 'twenty'
+        ? `${entry.name}’s containers are removed. Its data folder and the images it downloaded stay on ${THIS_HOST}.`
+        : // `addon.sh disable` stops containers and keeps them; Todo lists can stay on for list stores elsewhere.
+          `What the install started on ${THIS_HOST} is stopped. Its data and the images it downloaded stay.`
       : ran(install, 'download')
         ? `Nothing was started. Images that finished downloading stay on ${THIS_HOST} for the next try.`
         : `Nothing on ${THIS_HOST} changed.`;
   }
   return (
     <Callout className="mt-4 flex flex-col gap-1.5">
-      <p className="font-semibold">{install.kind === 'remove' ? 'Removal stopped' : 'Install cancelled'}</p>
+      <p className="font-semibold">{RUN_TEXT[install.kind].cancelledTitle}</p>
       <p>{body}</p>
       <BackTo entry={entry} onClick={onManage} />
     </Callout>
@@ -314,12 +441,12 @@ const Cancelled: React.FC<{ listing: AddonListing; install: AddonInstallSnapshot
 };
 
 /**
- * Cancel for a running install, Stop for a removal that hasn't deleted anything (ADR 0046).
+ * Cancel for a running install or update, Stop for a removal that hasn't deleted anything (ADR 0046).
  * Hidden once the run passes the last step that can be cancelled.
  */
 const CancelControl: React.FC<{ install: AddonInstallSnapshot }> = ({ install }) => {
   const [error, setError] = useState<string | null>(null);
-  const removal = install.kind === 'remove';
+  const text = RUN_TEXT[install.kind];
   if (!install.cancelling && !canCancelAddonRun(install)) return null;
   const cancel = async () => {
     setError(null);
@@ -335,19 +462,11 @@ const CancelControl: React.FC<{ install: AddonInstallSnapshot }> = ({ install })
           disabled={Boolean(install.cancelling)}
           onClick={() => void cancel()}
         >
-          {install.cancelling
-            ? removal
-              ? 'Stopping…'
-              : 'Cancelling…'
-            : removal
-              ? 'Stop before deleting'
-              : 'Cancel install'}
+          {install.cancelling ? text.cancelling : text.cancel}
         </Button>
       </div>
       <p className="text-xs text-fg-faint">
-        {removal
-          ? 'Stopping now deletes nothing. The step that’s running finishes first.'
-          : 'Cancelling stops the current step and removes what the install started.'}
+        {text.cancelNote(install.id)}
       </p>
       {error ? <p className="text-xs text-danger">{error}</p> : null}
     </div>
@@ -423,25 +542,17 @@ export const AddonInstallProgress: React.FC<{ id: AddonId; onDone(): void }> = (
   const failedStep = install.error ? stepName(entry, install.error.step).toLowerCase() : '';
   const removal = install.kind === 'remove';
   const cancelled = Boolean(install.cancelled);
-  const heading = failed
-    ? removal
-      ? `Couldn’t finish removing ${entry.name}`
-      : `Couldn’t install ${entry.name}`
-    : cancelled
-      ? removal
-        ? `Stopped removing ${entry.name}`
-        : `Cancelled installing ${entry.name}`
-    : install.done
-      ? `${removal ? 'Removed' : 'Installed'} ${entry.name}`
-      : `${removal ? 'Removing' : 'Installing'} ${entry.name}`;
+  const text = RUN_TEXT[install.kind];
+  const undone = updateFailure(install) === 'undone';
+  const heading = `${failed ? text.failed : cancelled ? text.cancelled : install.done ? text.done : text.running} ${entry.name}`;
   const status = failed
-    ? `Stopped at ${failedStep}`
+    ? undone
+      ? 'The update was undone'
+      : `Stopped at ${failedStep}`
     : cancelled
       ? 'Cancelled'
       : install.cancelling
-        ? removal
-          ? 'Stopping before anything is deleted…'
-          : 'Cancelling…'
+        ? text.cancellingStatus
     : install.done
       ? 'All steps done'
       : waiting
@@ -461,17 +572,19 @@ export const AddonInstallProgress: React.FC<{ id: AddonId; onDone(): void }> = (
       </div>
       <Progress
         value={pct}
-        aria-label={`${entry.name} ${removal ? 'removal' : 'install'}`}
-        className={cn('h-2', failed && '[&>div]:bg-danger', install.done && !cancelled && '[&>div]:bg-ok')}
+        aria-label={`${entry.name} ${text.noun}`}
+        className={cn('h-2', failed && (undone ? '[&>div]:bg-warn' : '[&>div]:bg-danger'), install.done && !cancelled && '[&>div]:bg-ok')}
       />
-      <ol aria-label={removal ? 'Removal steps' : 'Install steps'} className="mt-4 flex flex-col">
+      <ol aria-label={text.steps} className="mt-4 flex flex-col">
         {install.steps.map((step) => (
-          <StepRow key={step.id} listing={listing} step={step} queued={queued} kind={install.kind} />
+          <StepRow key={step.id} listing={listing} step={step} queued={queued} install={install} />
         ))}
       </ol>
       {failed ? (
         removal ? (
           <RemovalFailure entry={entry} install={install} />
+        ) : install.update ? (
+          <UpdateFailure listing={listing} install={install} onManage={onDone} />
         ) : (
           <Failure entry={entry} install={install} onUndone={onDone} />
         )
@@ -482,6 +595,8 @@ export const AddonInstallProgress: React.FC<{ id: AddonId; onDone(): void }> = (
       ) : install.done ? (
         removal ? (
           <RemovalDone entry={entry} install={install} onManage={onDone} />
+        ) : install.update ? (
+          <UpdateDone entry={entry} install={install} onManage={onDone} />
         ) : (
           <Done listing={listing} onManage={onDone} />
         )
@@ -489,9 +604,7 @@ export const AddonInstallProgress: React.FC<{ id: AddonId; onDone(): void }> = (
       {!install.done && !failed && !waiting ? <CancelControl install={install} /> : null}
       {!install.done && !failed && !waiting ? (
         <p className="mt-4 text-xs text-fg-faint">
-          {removal
-            ? 'You can leave this screen. The removal keeps going, and the Services icon shows a dot until it finishes.'
-            : 'You can leave this screen. The install keeps going.'}
+          {text.leave}
         </p>
       ) : null}
     </div>

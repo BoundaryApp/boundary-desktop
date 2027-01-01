@@ -30,16 +30,22 @@ import { setAgentAppSource } from './hostToolDeps';
 import { getHostAccessView, hostChangesAvailable, setHostAccessLevel, watchHostAccessFlags } from './hostAccess';
 import { FULL_DISK_ACCESS_URL } from './fullDiskAccess';
 import { storedIdFor } from '../assistant/hermes/hermesSessionIds';
+import { withLineHeld } from '../assistant/hermes/workloadScheduler';
 import { getHostChanges, getHostRestoreArea, startHostChangeExpiry } from './hostChangeServices';
 
 const NOTHING_UNDONE: UndoResult = { restored: [], conflicts: [] };
 
 /**
  * New bridge tokens reach Hermes through the stack's one apply path. A stopped stack is skipped:
- * its next start runs the apply.
+ * its next start runs the apply. The apply also moves Hermes to the app default, so no turn may
+ * start, or finish its model check, while it runs.
  */
-const provisionHermes: ProvisionHermes = async () =>
-  (await isAssistantStackReady()) ? applyLlmConnectionToHermes() : { success: true };
+const provisionHermes: ProvisionHermes = () =>
+  withLineHeld(async (hold) =>
+    (await isAssistantStackReady())
+      ? applyLlmConnectionToHermes(undefined, { onRestart: hold.restarting })
+      : { success: true }
+  );
 
 function nonEmpty(v: unknown): v is string {
   return typeof v === 'string' && v.length > 0;

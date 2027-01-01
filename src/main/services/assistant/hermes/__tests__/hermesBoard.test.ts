@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { recordDebugLog } from '../../../../__tests__/recordDebugLog';
 
 const BASE = 'http://127.0.0.1:9119';
 const SECRET = 's'.repeat(40);
@@ -208,5 +209,51 @@ describe('board webview guards', () => {
     await vi.waitFor(() => expect(contents.loadURL).toHaveBeenCalledWith(`${BASE}/kanban?embed=1&task=t_1`));
     contents.emit('did-navigate', {}, `${BASE}/login?next=%2Fkanban`);
     expect(login).toHaveBeenCalledTimes(1);
+  });
+
+  it('logs a page handed to the browser without its address', async () => {
+    handoffSecret = SECRET;
+    const lines = recordDebugLog();
+    const { contents } = attach();
+    contents.openHandler?.({ url: `${BASE}/config` });
+    await vi.waitFor(() => expect(lines).toHaveLength(1));
+    contents.openHandler?.({ url: 'https://example.com/doc' });
+    await vi.waitFor(() => expect(lines).toHaveLength(2));
+    await openBoardInBrowser('t_1');
+    handoffSecret = null;
+    await openBoardInBrowser(null);
+    const line = (page: string, handoff: boolean) => ({
+      area: 'kanban',
+      message: 'board page opened outside',
+      data: { page, handoff },
+    });
+    expect(lines).toEqual([line('dashboard', true), line('other', false), line('dashboard', true), line('dashboard', false)]);
+    expect(JSON.stringify(lines)).not.toMatch(/code=|127\.0\.0\.1|example\.com/);
+  });
+
+  it('logs no page the browser refused', async () => {
+    const lines = recordDebugLog();
+    openExternal.mockRejectedValueOnce(new Error('no browser'));
+    await expect(openBoardInBrowser(null)).rejects.toThrow('no browser');
+    expect(lines).toEqual([]);
+  });
+
+  it('logs a new sign-in', async () => {
+    login.mockResolvedValue({ cookieHeader: '', dashboardBaseUrl: BASE, cookies: [] });
+    const lines = recordDebugLog();
+    const { contents } = attach();
+    contents.emit('did-navigate', {}, `${BASE}/login?next=%2Fkanban`);
+    await vi.waitFor(() => expect(lines).toEqual([{ area: 'kanban', message: 'board view signed in again', data: {} }]));
+  });
+
+  it('logs no sign-in that was refused', async () => {
+    login.mockRejectedValue(new Error('refused'));
+    const lines = recordDebugLog();
+    const { contents } = attach();
+    contents.emit('did-navigate', {}, `${BASE}/login?next=%2Fkanban`);
+    await vi.waitFor(() => expect(login).toHaveBeenCalled());
+    await Promise.resolve();
+    expect(contents.loadURL).not.toHaveBeenCalled();
+    expect(lines).toEqual([]);
   });
 });

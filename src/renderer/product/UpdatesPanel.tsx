@@ -12,6 +12,8 @@ import { Input } from '@boundaryapp/ui/input';
 import type { LocalStackUpgradeResult } from '../../shared/types/assistantStack';
 import { LocalUpgradeCallout } from './stackLocationCallouts';
 import { CrashReportsSection } from './CrashReportsSection';
+import { openAddonPage } from './addons/addonNavigation';
+import { reloadAddons, useAddonListings } from './addons/useAddons';
 
 type HeroTone = UpdateDescription['tone'];
 
@@ -91,6 +93,34 @@ const FeedKeyRow: React.FC<{ onSave: (key: string) => void }> = ({ onSave }) => 
         Save key
       </Button>
     </SettingsRow>
+  );
+};
+
+/** The installed add-ons' versions, each with the way to its update when one is on offer. */
+const AddonVersions: React.FC = () => {
+  const installed = (useAddonListings() ?? []).filter((listing) => listing.installed);
+  // What's on offer was read when the list was; the page may open long after.
+  useEffect(() => void reloadAddons(), []);
+  if (!installed.length) return null;
+  return (
+    <SettingsSection id="settings-updates-addons" title="Add-ons">
+      {installed.map(({ entry, version, offer }) => (
+        <SettingsRow key={entry.id} label={entry.name} hint={offer ? `Version ${offer.version} is available.` : undefined}>
+          <span className="wb-update-version">{version ?? ''}</span>
+          {offer ? (
+            <Button
+              type="button"
+              variant="secondary"
+              block
+              aria-label={`View update for ${entry.name}`}
+              onClick={() => openAddonPage(entry.id)}
+            >
+              View update
+            </Button>
+          ) : null}
+        </SettingsRow>
+      ))}
+    </SettingsSection>
   );
 };
 
@@ -197,6 +227,8 @@ export const UpdatesPanel: React.FC = () => {
           </div>
         ) : null}
       </SettingsSection>
+
+      <AddonVersions />
 
       <SettingsSection id="settings-updates-preferences" title="Preferences">
         {state.keyRequired ? <FeedKeyRow onSave={(key) => void api.setFeedKey(key)} /> : null}

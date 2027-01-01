@@ -3,14 +3,16 @@ import { Button } from '@boundaryapp/ui/button';
 import { Callout } from '@boundaryapp/ui/alert';
 import { Sheet, SheetConfirmActions } from '@boundaryapp/ui/sheet';
 import { Pill } from '@boundaryapp/ui/badge';
-import { APP_NAME } from '../../../shared/buildIdentity';
 import { cn } from '@boundaryapp/ui/cn';
 import { ADDON_LOCAL_REMOVE_MESSAGE, type AddonCatalogEntry, type AddonId, type AddonListing } from '../../../shared/types/addons';
 import { ADDON_FACTS, bytesGB, listingPort, memGB, wholeGB, type PillTone } from './addonCopy';
 import { EngineMemoryBar } from './EngineMemoryBar';
 import { canMakeRoom } from './addonCapabilities';
 import { Panel } from './AddonPanel';
-import { reloadAddons, startAddonInstall, startAddonRemoval } from './useAddons';
+import { AddonUpdatePanel } from './AddonUpdatePanel';
+import { reloadAddons, startAddonRemoval, useAddonInstall, useAddonListings } from './useAddons';
+import { turnOffToFit } from './turnOffToFit';
+import { WaitingForWork, type AddonGet } from './useAddonGet';
 import { DeleteImagesOption, TypeDeleteField } from './addonFormParts';
 import { StoppedAddonCallout } from './AddonStoppedAlert';
 import { HOST_SYSTEM, THIS_HOST, THIS_HOST_TITLE } from '../thisHost';
@@ -64,8 +66,25 @@ const CheckRow: React.FC<{
   </li>
 );
 
+/** What to do about memory when making room isn't on offer. */
+function memoryHelp(listing: AddonListing, all: readonly AddonListing[]): string {
+  const { name } = listing.entry;
+  const plan = turnOffToFit(listing, all);
+  if (plan.kind === 'room-later') return 'Fix the other checks first. Then you can make room for it here.';
+  if (plan.kind === 'wont-fit') {
+    return plan.others
+      ? `Turning off your other add-ons wouldn’t free enough memory for ${name}.`
+      : `No other add-on is on, so there is nothing to turn off that would free enough memory for ${name}.`;
+  }
+  const names = new Intl.ListFormat('en', { type: 'conjunction' }).format(plan.names);
+  const reserve = `${plan.names.length === 1 ? 'reserves' : 'reserve'} ${memGB(plan.reserveMiB)} GB`;
+  return `Turn off ${names}, which ${reserve}, to free enough memory for ${name}.${plan.thenRoom ? ' Then you can make room for it here.' : ''}`;
+}
+
 const FitChecks: React.FC<{ listing: AddonListing }> = ({ listing }) => {
   const { entry, fit, facts } = listing;
+  const all = useAddonListings();
+  const makesRoom = canMakeRoom(listing);
   const reserve = memGB(entry.reserveMiB);
   const free = memGB(fit.freeMiB);
   const download = bytesGB(entry.downloadBytes);
@@ -96,7 +115,9 @@ const FitChecks: React.FC<{ listing: AddonListing }> = ({ listing }) => {
       title={`Will it fit on ${THIS_HOST}?`}
       lead={
         fit.verdict === 'over'
-          ? 'Not yet. Fix the checks marked below, then install.'
+          ? makesRoom
+            ? 'Not yet. The container engine needs more memory first.'
+            : 'Not yet. Fix the checks marked below, then try again.'
           : fit.verdict === 'tight'
             ? 'Yes, with little room left.'
             : 'Yes.'
@@ -111,9 +132,9 @@ const FitChecks: React.FC<{ listing: AddonListing }> = ({ listing }) => {
           />
           {fit.memory === 'over' ? (
             <p className="text-xs leading-relaxed text-fg">
-              {target && canMakeRoom(listing)
-                ? `Installing gives the container engine ${wholeGB(target)} GB first. Your assistant pauses for about two minutes while the engine restarts. ${THIS_HOST_TITLE} has ${wholeGB(facts.hostMiB)} GB, so ${wholeGB(facts.hostMiB - target)} GB stays for ${HOST_SYSTEM} and your apps.`
-                : 'Turn off another add-on to free memory for this one.'}
+              {target && makesRoom
+                ? `Making room gives the container engine ${wholeGB(target)} GB. Your assistant pauses for about two minutes while the engine restarts. ${THIS_HOST_TITLE} has ${wholeGB(facts.hostMiB)} GB, so ${wholeGB(facts.hostMiB - target)} GB stays for ${HOST_SYSTEM} and your apps.`
+                : memoryHelp(listing, all ?? [])}
             </p>
           ) : null}
         </CheckRow>
@@ -171,44 +192,51 @@ export const WhatItRuns: React.FC<{ listing: AddonListing }> = ({ listing }) => 
 
 /**
  * The breadcrumb, then the page's title, summary and version with its pill. Beside them, Show
- * progress while a run is under way, else `children`.
+ * progress while an install or removal is under way (an update's is in its panel), else `children`.
  */
 export const AddonHeading: React.FC<{
   entry: AddonCatalogEntry;
+  /** The listing's version; null leaves the line out. */
+  version: string | null;
   pill: { tone: PillTone; label: string; dot?: boolean };
   running: boolean;
   onShowProgress(): void;
   onBack(): void;
   onServices?(): void;
   children?: React.ReactNode;
-}> = ({ entry, pill, running, onShowProgress, onBack, onServices, children }) => (
-  <>
-    <AddonCrumbs name={entry.name} onBack={onBack} onServices={onServices} />
-    <header className="flex flex-wrap items-start gap-4">
-      <div className="min-w-0 flex-1">
-        <h1 className="text-heading font-medium text-fg">{entry.name}</h1>
-        <p className="mt-1.5 text-xs text-fg-faint">{entry.summary}</p>
-        <p className="mt-1 text-2xs tabular-nums text-fg-faint">{`${ADDON_FACTS[entry.id].shortName} v${entry.version}`}</p>
-      </div>
-      <div className="flex items-center gap-3">
-        <Pill variant={pill.tone} dot={pill.dot}>
-          {pill.label}
-        </Pill>
-        {running ? (
-          <Button type="button" onClick={onShowProgress}>
-            Show progress
-          </Button>
-        ) : (
-          children
-        )}
-      </div>
-    </header>
-  </>
-);
+}> = ({ entry, version, pill, running, onShowProgress, onBack, onServices, children }) => {
+  const updating = useAddonInstall(entry.id)?.kind === 'update';
+  return (
+    <>
+      <AddonCrumbs name={entry.name} onBack={onBack} onServices={onServices} />
+      <header className="flex flex-wrap items-start gap-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-heading font-medium text-fg">{entry.name}</h1>
+          <p className="mt-1.5 text-xs text-fg-faint">{entry.summary}</p>
+          {version ? (
+            <p className="mt-1 text-2xs tabular-nums text-fg-faint">{`${ADDON_FACTS[entry.id].shortName} v${version}`}</p>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-3">
+          <Pill variant={pill.tone} dot={pill.dot}>
+            {pill.label}
+          </Pill>
+          {running && !updating ? (
+            <Button type="button" onClick={onShowProgress}>
+              Show progress
+            </Button>
+          ) : (
+            children
+          )}
+        </div>
+      </header>
+    </>
+  );
+};
 
-/** What agents get, and how the add-on updates. */
-export const ToolsAndUpdates: React.FC<{ entry: AddonCatalogEntry }> = ({ entry }) => {
-  const { tools } = ADDON_FACTS[entry.id];
+/** What agents get, and the add-on's updates. */
+export const ToolsAndUpdates: React.FC<{ listing: AddonListing; onShowProgress(): void }> = ({ listing, onShowProgress }) => {
+  const { tools } = ADDON_FACTS[listing.entry.id];
   return (
     <>
       {tools ? (
@@ -225,7 +253,7 @@ export const ToolsAndUpdates: React.FC<{ entry: AddonCatalogEntry }> = ({ entry 
           </div>
         </Panel>
       ) : null}
-      <Panel title="Updates" lead={`${entry.name} updates when ${APP_NAME} updates its stack.`} />
+      <AddonUpdatePanel listing={listing} onShowProgress={onShowProgress} />
     </>
   );
 };
@@ -298,6 +326,7 @@ export const AddonSwitchPanel: React.FC<{
   locked: boolean;
   /** False while Turn on can't run, as when the add-on doesn't fit. */
   canTurnOn?: boolean;
+  turnOnLabel?: string;
   offOpen: boolean;
   /** The Turn off sheet's action is running. */
   busy: boolean;
@@ -321,6 +350,7 @@ export const AddonSwitchPanel: React.FC<{
   lead,
   locked,
   canTurnOn = true,
+  turnOnLabel = 'Turn on',
   offOpen,
   busy,
   offTitleId,
@@ -342,7 +372,7 @@ export const AddonSwitchPanel: React.FC<{
         </Button>
       ) : onTurnOn ? (
         <Button type="button" disabled={locked || !canTurnOn} onClick={onTurnOn}>
-          Turn on
+          {turnOnLabel}
         </Button>
       ) : null}
       {removable ? <RemoveDataButton listing={listing} busy={locked} onClick={() => onDialog('remove')} /> : null}
@@ -423,8 +453,10 @@ export const AddonPageColumns: React.FC<{
   showStopped: boolean;
   showFit: boolean;
   down: boolean;
+  /** Opens the view of the add-on's run. */
+  onShowProgress(): void;
   children: React.ReactNode;
-}> = ({ listing, showStopped, showFit, down, children }) => (
+}> = ({ listing, showStopped, showFit, down, onShowProgress, children }) => (
   <div className="grid items-start gap-4 lg:grid-cols-[1.4fr_1fr]">
     <div className="flex flex-col gap-4">
       {showStopped ? <StoppedAddonCallout listing={listing} /> : null}
@@ -432,33 +464,30 @@ export const AddonPageColumns: React.FC<{
       {showFit ? <FitOrStackDown listing={listing} down={down} /> : null}
     </div>
     <div className="flex flex-col gap-4">
-      <ToolsAndUpdates entry={listing.entry} />
+      <ToolsAndUpdates listing={listing} onShowProgress={onShowProgress} />
     </div>
   </div>
 );
 
-/** The page's Get, for an add-on whose Get needs no choices: it starts the install and shows its progress. */
+/** The page's Get, for an add-on whose Get needs no choices: it starts the install, making room first when asked. */
 export const GetPanel: React.FC<{
-  id: AddonId;
+  get: AddonGet;
   title: string;
   lead: string;
   disabled: boolean;
-  onInstallStarted(): void;
   children?: React.ReactNode;
-}> = ({ id, title, lead, disabled, onInstallStarted, children }) => (
+}> = ({ get, title, lead, disabled, children }) => (
   <Panel title={title} lead={lead}>
     <div className="flex flex-wrap gap-2">
       <Button
         type="button"
-        disabled={disabled}
-        onClick={() => {
-          startAddonInstall(id);
-          onInstallStarted();
-        }}
+        disabled={disabled || !get.canGet}
+        onClick={() => get.get()}
       >
-        Get
+        {get.label('Get')}
       </Button>
     </div>
+    <WaitingForWork get={get} />
     {children}
   </Panel>
 );

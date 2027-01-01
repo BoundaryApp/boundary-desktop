@@ -58,6 +58,7 @@ export const WorkbenchThread = ({
   toolsEnabled,
   onToolsEnabledChange,
   onCheckReply,
+  onAddCodingFolder,
   onOpenProjectFile,
   composerInsert,
 }: {
@@ -67,6 +68,7 @@ export const WorkbenchThread = ({
   onOpenProjectFile?: (relativePath: string) => void;
   composerInsert?: { relPath: string; seq: number } | null;
   onCheckReply?: (check: { messageId: string; markdown: string; source: string }) => void;
+  onAddCodingFolder?: () => void;
   toolsEnabled?: boolean;
   onToolsEnabledChange?: (enabled: boolean) => void;
   threadTitle: string;
@@ -144,6 +146,11 @@ export const WorkbenchThread = ({
         }
       >
         Create drafted agent
+      </button>
+    ) : null}
+    {onAddCodingFolder ? (
+      <button type="button" onClick={onAddCodingFolder}>
+        Get started: coding folder
       </button>
     ) : null}
     {onCheckReply ? (

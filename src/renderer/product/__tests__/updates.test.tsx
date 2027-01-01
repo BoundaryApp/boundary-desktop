@@ -1,10 +1,12 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UpdateSnapshot } from '../../../shared/types/updates';
 import { stubElectronAPI } from '../../__tests__/electronApiFake';
 import { UpdateCard, UpdateRailButton, useUpdates } from '../updates';
 import { UpdatesPanel } from '../UpdatesPanel';
+import { resetAddonPageRequests, takeAddonPage } from '../addons/addonNavigation';
+import { bitwardenListing, listing, n8nListing, n8nOffer, stubAddons } from '../addons/__tests__/addonFixtures';
 
 const base: UpdateSnapshot = {
   currentVersion: '0.0.1-rc.9',
@@ -492,5 +494,43 @@ describe('updates', () => {
     mockApi({ ...base, phase: 'idle', version: null });
     await mount(<UpdatesPanel />);
     expect(screen.queryByLabelText('Update key')).toBeNull();
+  });
+});
+
+describe('Settings → Updates, Add-ons', () => {
+  const section = () => screen.queryByRole('region', { name: 'Add-ons' });
+
+  it('is there only with an add-on installed', async () => {
+    mockApi({ ...base, phase: 'idle', version: null });
+    stubAddons([listing(), n8nListing(false)]);
+    await mount(<UpdatesPanel />);
+    expect(screen.getByRole('region', { name: 'Versions' })).toBeTruthy();
+    expect(section()).toBeNull();
+  });
+
+  it('lists each installed add-on’s version, with View update for one that has an update', async () => {
+    mockApi({ ...base, phase: 'idle', version: null });
+    stubAddons([listing(), { ...n8nListing(true), offer: n8nOffer }, bitwardenListing(true), { ...listing({}, true), version: null }]);
+    await mount(<UpdatesPanel />);
+    const rows = within(section()!);
+    expect(rows.getByText('n8n')).toBeTruthy();
+    expect(rows.getByText('2.50.8')).toBeTruthy();
+    expect(rows.getByText('Version 2.50.16 is available.')).toBeTruthy();
+    expect(rows.getByText('Bitwarden')).toBeTruthy();
+    expect(rows.getByText('1.0.0')).toBeTruthy();
+    expect(rows.getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(rows.getByRole('button', { name: 'View update for n8n' }));
+    expect(takeAddonPage()).toBe('n8n');
+    resetAddonPageRequests();
+  });
+
+  it('shows an offer that arrives while the page is open', async () => {
+    mockApi({ ...base, phase: 'idle', version: null });
+    const addons = stubAddons([n8nListing(true)]);
+    await mount(<UpdatesPanel />);
+    expect(within(section()!).queryByRole('button')).toBeNull();
+    addons.list.mockResolvedValue([{ ...n8nListing(true), offer: n8nOffer }]);
+    await act(async () => addons.emitOffersChanged());
+    expect(within(section()!).getByRole('button', { name: 'View update for n8n' })).toBeTruthy();
   });
 });

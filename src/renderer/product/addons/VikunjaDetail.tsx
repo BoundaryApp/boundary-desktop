@@ -6,6 +6,7 @@ import { addonPageState, lineFromIpc, switchAddon, useAddonActions, useRefreshOn
 import { Panel } from './AddonPanel';
 import { addonPill, PASSWORD_COPIED } from './addonCopy';
 import { reloadAddons, startAddonInstall, useAddonInstall, useAddonListing } from './useAddons';
+import { useAddonGet } from './useAddonGet';
 import { VikunjaConnectSheet } from './VikunjaConnectSheet';
 import { VikunjaStores } from './VikunjaStores';
 import { AddonFromYourCircles, shareWordsOf } from './SharedServices';
@@ -65,6 +66,7 @@ export const VikunjaDetail: React.FC<{
   const [dialog, setDialog] = useState<Dialog>(null);
   const { busy, error, note, setNote, act } = useAddonActions('vikunja', refresh, () => setDialog(null));
   useRefreshOnOpen(install, refresh);
+  const get = useAddonGet('vikunja', onInstallStarted);
   const [account, setAccount] = useState<{ username: string } | null>(null);
   const live = Boolean(listing?.installed && !listing.stopped);
   const listStores = Boolean(listing?.listStores);
@@ -89,7 +91,7 @@ export const VikunjaDetail: React.FC<{
   }, [live]);
 
   if (!listing) return null;
-  const { entry } = listing;
+  const { entry, version } = listing;
   const words = shareWordsOf(entry);
   const state = addonPageState(listing, install);
   const { running, down, on, canGet } = state;
@@ -151,15 +153,14 @@ export const VikunjaDetail: React.FC<{
 
   return (
     <div className="flex flex-col gap-5">
-      <AddonPageTop {...{ entry, pill, running, onBack, onServices, error, note }} onShowProgress={onInstallStarted} />
+      <AddonPageTop {...{ entry, version, pill, running, onBack, onServices, error, note }} onShowProgress={onInstallStarted} />
 
       {!on && !dataLeft && !running && !remoteOnly ? (
         <GetPanel
-          id="vikunja"
+          get={get}
           title="Todo lists you and your agents share"
           lead={`Vikunja runs on ${THIS_HOST}, with its data in the shared database. Agents add, update and check off tasks; you use the web app, already signed in.`}
-          disabled={!canGet || busy}
-          onInstallStarted={onInstallStarted}
+          disabled={busy}
         >
           <p className="text-xs text-fg-muted">
             Lists from another install don’t move on their own. Export them from that install’s web app, then import them
@@ -171,6 +172,7 @@ export const VikunjaDetail: React.FC<{
       <AddonPageColumns
         listing={listing}
         down={down}
+        onShowProgress={onInstallStarted}
         showStopped={on && listing.stopped && !running}
         showFit={!on && !dataLeft && !running}
       >

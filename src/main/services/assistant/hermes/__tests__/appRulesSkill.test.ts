@@ -40,7 +40,7 @@ describe('the boundary-app skill', () => {
   });
 
   it('tells an agent where calendar access is changed (calendar spec, Phase 3)', () => {
-    expect(appRulesSkillText()).toContain('Settings → Calendars');
+    expect(appRulesSkillText()).toContain('Services → Calendar');
   });
 
   it('names only the browser_vault tool and its actions for signing in, including sign_in', () => {
@@ -83,8 +83,20 @@ describe('the boundary-app skill', () => {
     expect(section).toContain('call `mcp__boundary__write_file` with `suggested_name` and `content`');
     expect(section).toContain('through `tool_call`');
     expect(section).toContain('do not ask where first');
-    expect(section).toContain('In a project chat, save in the project folder with `write_file`');
+    expect(section).toContain('In a project chat, save it in the project folder with `write_file`');
     expect(section).toContain('put the text in the chat');
+  });
+
+  it('gives the two cases of a save as two rules, project first, and says how to tell them apart', () => {
+    const text = appRulesSkillText();
+    const section = text.slice(text.indexOf('## Saving files'), text.indexOf('## Changing files'));
+    const project = section.indexOf('In a project chat');
+    const sheet = section.indexOf('In any other chat');
+    expect(project).toBeGreaterThan(-1);
+    expect(sheet).toBeGreaterThan(project);
+    // No rule names the Save tool without its condition.
+    expect(section.indexOf('mcp__boundary__write_file')).toBeGreaterThan(sheet);
+    expect(text).toContain('`/opt/projects` itself is not a project folder');
   });
 
   it('lives under data/hermes/boundary-skills', () => {
@@ -138,7 +150,7 @@ describe('syncAppRulesSkillOrWarn', () => {
 describe('integration keys (ADR 0082 §4)', () => {
   it('tells the agent how to call an API through Boundary', () => {
     const text = appRulesSkillText();
-    expect(APP_RULES_SKILL_VERSION).toBe(6);
+    expect(APP_RULES_SKILL_VERSION).toBe(7);
     expect(text).toContain('set -a; . /opt/boundary/keys/keys.env; set +a');
     expect(text).toContain('$BOUNDARY_KEYS_URL/<VAR>');
   });

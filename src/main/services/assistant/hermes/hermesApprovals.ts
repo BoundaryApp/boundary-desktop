@@ -10,7 +10,16 @@ import { ParkedRequests, type ParkedResponder } from './parkedRequests';
 import { isOneOf } from '../../../../shared/utils/isOneOf';
 import { isRecord } from '../../../../shared/utils/isRecord';
 
-const parked = new ParkedRequests<HermesChatApprovalEvent>();
+const changeListeners = new Set<() => void>();
+const parked = new ParkedRequests<HermesChatApprovalEvent>(() => {
+  for (const listener of [...changeListeners]) listener();
+});
+
+/** Called when an approval starts waiting, is answered or goes away. */
+export function onParkedApprovalsChanged(listener: () => void): () => void {
+  changeListeners.add(listener);
+  return () => changeListeners.delete(listener);
+}
 
 /** Approvals replayed from `approval.pending` get a synthetic rpc id with this prefix. */
 export const REPLAYED_APPROVAL_PREFIX = 'pending:';

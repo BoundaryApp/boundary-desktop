@@ -1,15 +1,16 @@
 /**
- * Get and Remove for every add-on as durable runs (ADR 0085): each progress-view step goes
+ * Get, Remove and Update for every add-on as durable runs (ADR 0085): each progress-view step goes
  * through a journal under user data, so a run cut off by a quit or a crash picks up again on the
  * next launch. The progress view's snapshot comes from the progress bridge (`runs/runProgress.ts`):
  * the journal's steps, merged with each run kind's planned steps, and `addon.sh` lines reported
  * through `scope.report`.
  *
- * The script add-ons' kinds are here; Twenty's and Actual's are in addonRunKinds.ts. Run kinds
+ * The script add-ons' kinds are here; Twenty's, Actual's and the update's are in addonRunKinds.ts. Run kinds
  * and step keys are journal format: changing them needs a new definition `version`.
  */
-import { createRuns, type RunDefinition, type RunEvent, type Runs, type RunStore } from 'durable-runs';
+import { createRuns, decodeValue, type RunDefinition, type RunEvent, type Runs, type RunStore } from 'durable-runs';
 import { type AddonId, type AddonInstallSnapshot, type AddonStep, type AddonStepId, cancelledSnapshot, canCancelAddonRun, installStepIds, removalStepIds } from '../../../shared/types/addons';
+import type { UpdatableAddonId } from '../../../shared/types/addonUpdates';
 import { APP_NAME } from '../../../shared/buildIdentity';
 import type { ProgressStep, RunProgressView } from '../../../shared/types/runs';
 import { persistDebugLog } from '../../persistDebugLog';
@@ -23,6 +24,8 @@ import {
   actualInstallProgress,
   actualRemoveDefinition,
   actualRemoveProgress,
+  addonUpdateDefinition,
+  addonUpdateProgress,
   twentyInstallDefinition,
   twentyInstallProgress,
   twentyRemoveDefinition,
@@ -39,6 +42,7 @@ import {
   FAILED,
   REPEAT,
   failureIn,
+  guarded,
   isRecord,
   kindDefinition,
   noHooks,
@@ -46,12 +50,14 @@ import {
   plannedSteps,
   runFailureIn,
   runRemoval,
+  untilGetEnds,
   type AddonReport,
   type AddonRunInput,
   type AddonRunOutput,
   type DefinitionHooks,
   type RunnerLookup,
 } from './addonRunSteps';
+import type { AddonUpdateInput, AddonUpdateRunner } from './addonUpdate';
 import { createSerialQueue } from '../../../shared/utils/serialQueue';
 
 export type { AddonReport } from './addonRunSteps';
@@ -59,13 +65,20 @@ export type { AddonReport } from './addonRunSteps';
 export type AddonRemovalFacts = Record<string, string | number | boolean | string[]>;
 export type AddonRemovalPlan = { steps: AddonStepId[]; facts: AddonRemovalFacts };
 
+/** What a script add-on's Get asks. Journaled; a Get from before `makeRoom` has none. */
+export type AddonGetInput = { makeRoom?: boolean };
+
 /** What one add-on gives the host. Bodies get the step's abort signal and its reporter. */
 export interface AddonRunner {
   exclusive<T>(work: () => Promise<T>): Promise<T>;
-  /** The fit check; throws StepFailed('check') or Cancelled. */
-  fit(signal: AbortSignal): Promise<void>;
-  /** Get's work after the fit. */
-  start(signal: AbortSignal, report: AddonReport): Promise<void>;
+  /** The fit check, with Make room when asked; throws StepFailed('check') or Cancelled. */
+  fit(input: AddonGetInput, signal: AbortSignal, report: AddonReport): Promise<void>;
+  /** Whether what Get turns on is on already. Journaled with the fit check, before Get changes anything. */
+  isOn(): Promise<boolean>;
+  /** Get's work after the fit. A cancel must leave an add-on that `wasOn` on. */
+  start(signal: AbortSignal, report: AddonReport, before: { wasOn: boolean }): Promise<void>;
+  /** The Get ended, any way but a quit. */
+  getEnded(): void;
   planRemoval(): Promise<AddonRemovalPlan>;
   /** One planned removal step; returns the step's detail when it has one. */
   removalStep(id: AddonStepId, facts: AddonRemovalFacts, report: AddonReport): Promise<string | void>;
@@ -77,21 +90,30 @@ export interface AddonRuns {
   register(id: 'twenty', runner: TwentyRunner): void;
   register(id: 'actual', runner: ActualRunner): void;
   register(id: AddonId, runner: AddonRunner): void;
-  /** Creates the engine and sweeps once. Idempotent; `install` and `remove` call it too. */
+  /** The runner every add-on's update goes through. The add-on's own runner still gives the lock. */
+  registerUpdates(runner: AddonUpdateRunner): void;
+  /** Creates the engine and sweeps once. Idempotent; starting a run calls it too. */
   open(): void;
   /** Starts Get for `id` and resolves when it ends or waits. */
   install(id: 'twenty', input: TwentyGetInput): Promise<void>;
   install(id: 'actual', input: ActualGetInput): Promise<void>;
-  install(id: AddonId): Promise<void>;
+  install(id: AddonId, input?: AddonGetInput): Promise<void>;
   /** Starts Remove for `id` and resolves when it ends or waits. */
   remove(id: 'twenty', input: TwentyRemoveInput): Promise<void>;
   remove(id: 'actual', input: ActualRemoveInput): Promise<void>;
   remove(id: AddonId): Promise<void>;
+  /** Starts an update of `id` and resolves when it ends or waits. */
+  update(id: UpdatableAddonId, input: AddonUpdateInput): Promise<void>;
   /**
    * Try again on `id`'s run that waits for an answer (a reconcile that couldn't tell): asks it
    * again under the add-on lock and resolves when it ends or waits again. False when none waits.
    */
   retryAnswer(id: AddonId): Promise<boolean>;
+  /**
+   * What `id`'s last Get asked for when it didn't finish, from the journal, so that Try again can
+   * ask for it again, after a relaunch too. Null when that Get worked or there was none.
+   */
+  unfinishedGetInput(id: 'twenty'): Promise<TwentyGetInput | null>;
   /** The restart step laid over `id`'s newest run's view, since it runs outside the journal; null clears it. */
   setRestart(id: AddonId, state: RestartState | null): void;
   /**
@@ -99,7 +121,7 @@ export interface AddonRuns {
    * A run waiting for the stack is given up instead and its snapshot ends cancelled.
    */
   cancel(id: AddonId): void;
-  /** The progress view's snapshot for `id`: its newest Get or Remove this process ran. */
+  /** The progress view's snapshot for `id`: its newest run this process ran. */
   snapshot(id: AddonId): AddonInstallSnapshot | null;
   onChange(id: AddonId, cb: (snapshot: AddonInstallSnapshot) => void): () => void;
   /** Takes the snapshot for `id` away, as after Undo or a Turn off that follows a finished run. */
@@ -141,17 +163,31 @@ function cancelCutOffMessage(kind: AddonInstallSnapshot['kind']): string {
   return `${APP_NAME} closed before the cancel finished, so this add-on may be partly ${kind === 'install' ? 'set up' : 'removed'}.`;
 }
 
+/** A Cancel of a Get that a quit or crash had cut off past its fit check, while it waited for the stack. */
+const CANCELLED_WHILE_CUT_OFF = `Cancelled. ${APP_NAME} had closed during this install, so the add-on may be partly set up.`;
+
 /** Twenty's restart step, which runs outside the journal, laid over a run's view. */
 export type RestartState = { status: 'running' | 'done' } | { status: 'error'; message: string };
 
 /** Get: wait for the stack, then the fit check and the add-on's own work. */
-export function addonInstallDefinition(lookup: RunnerLookup<AddonRunner>, hooks: DefinitionHooks = noHooks): RunDefinition<AddonRunInput, AddonRunOutput> {
-  return kindDefinition<AddonRunner>(INSTALL, lookup, hooks, async (ctx, runner, _input, report) => {
+export function addonInstallDefinition(
+  lookup: RunnerLookup<AddonRunner>,
+  hooks: DefinitionHooks = noHooks
+): RunDefinition<AddonRunInput<AddonGetInput>, AddonRunOutput> {
+  return kindDefinition<AddonRunner, AddonGetInput>(INSTALL, lookup, hooks, async (ctx, runner, input, report) => {
     await ctx.need('stack');
-    const fit = await ctx.step('check', REPEAT, (s) => outcomeOf(hooks, s.signal, () => runner.fit(s.signal)));
-    if ('failed' in fit) return FAILED;
-    const start = await ctx.step('start', REPEAT, (s) => outcomeOf(hooks, s.signal, () => runner.start(s.signal, report(s))));
-    return 'failed' in start ? FAILED : DONE;
+    return untilGetEnds(hooks, runner, async () => {
+      const fit = await ctx.step('check', REPEAT, (s) =>
+        guarded(hooks, s.signal, async () => {
+          await runner.fit(input, s.signal, report(s));
+          return (await runner.isOn()) ? { ok: true as const, wasOn: true } : { ok: true as const };
+        })
+      );
+      if ('failed' in fit) return FAILED;
+      const before = { wasOn: 'wasOn' in fit };
+      const start = await ctx.step('start', REPEAT, (s) => outcomeOf(hooks, s.signal, () => runner.start(s.signal, report(s), before)));
+      return 'failed' in start ? FAILED : DONE;
+    });
   });
 }
 
@@ -186,7 +222,7 @@ const removeProgress: RunProgressType = {
   runFailure: runFailureIn,
 };
 
-type RunAction = 'install' | 'remove';
+type RunAction = AddonInstallSnapshot['kind'];
 interface RunKind {
   /** Takes a lookup of the kind's own runner type; `never` stands for any of them. */
   definition(lookup: RunnerLookup<never>, hooks: DefinitionHooks): RunDefinition;
@@ -195,7 +231,7 @@ interface RunKind {
   /** Whether Cancel may stop it. */
   cancellable: boolean;
 }
-type AddonRunKinds = Record<RunAction, RunKind>;
+type AddonRunKinds = Record<'install' | 'remove', RunKind>;
 
 /** The kinds every add-on without its own runs as. */
 const SCRIPT_KINDS: AddonRunKinds = {
@@ -216,11 +252,18 @@ const OWN_KINDS: Partial<Record<AddonId, AddonRunKinds>> = {
   },
 };
 
+/** Every add-on's update. */
+const UPDATE_KIND: RunKind = { definition: addonUpdateDefinition, progress: addonUpdateProgress, cancellable: true };
+
 const kindsOf = (id: AddonId): AddonRunKinds => OWN_KINDS[id] ?? SCRIPT_KINDS;
-const ALL_KINDS = [SCRIPT_KINDS, ...Object.values(OWN_KINDS)].flatMap((kinds) => [
-  { ...kinds.install, action: 'install' as const, kinds },
-  { ...kinds.remove, action: 'remove' as const, kinds },
-]);
+/** `kinds`: the set whose add-ons' own runners the kind takes; null for the update's. */
+const ALL_KINDS: Array<RunKind & { action: RunAction; kinds: AddonRunKinds | null }> = [
+  ...[SCRIPT_KINDS, ...Object.values(OWN_KINDS)].flatMap((kinds) => [
+    { ...kinds.install, action: 'install' as const, kinds },
+    { ...kinds.remove, action: 'remove' as const, kinds },
+  ]),
+  { ...UPDATE_KIND, action: 'update', kinds: null },
+];
 const KIND_BY_NAME = new Map(ALL_KINDS.map((entry) => [entry.progress.kind, entry]));
 const isAddonKind = (kind: string): boolean => KIND_BY_NAME.has(kind);
 
@@ -264,22 +307,35 @@ function addonSnapshotOf(id: AddonId, view: RunProgressView, restart: RestartSta
   if (!error && restart?.status === 'error') error = { step: 'restart', message: restart.message, logTail: [] };
   if (error && view.retryable === false && error.step !== 'restart') error = { ...error, retry: false };
   const restartStep = steps.find((step) => step.id === 'restart');
+  const kind = KIND_BY_NAME.get(view.kind)?.action ?? 'install';
   const snapshot: AddonInstallSnapshot = {
     id,
-    kind: KIND_BY_NAME.get(view.kind)?.action ?? 'install',
+    kind,
+    ...(kind === 'update' ? { update: view.facts as AddonInstallSnapshot['update'] } : {}),
     steps,
     ...(error ? { error } : {}),
     done: view.ended && (view.status === 'completed' || (view.status === 'stopped' && finished)) && !error && (!restartStep || restartStep.status === 'done'),
   };
   // A stop whose rollback failed ends with the failure, as it did before runs.
   if (stopped && error) return { ...snapshot, cancelling: false };
-  if (stopped && view.stopCutOff) {
+  // An update stops only before it changes anything, so there's nothing partly done to report.
+  if (stopped && view.stopCutOff && snapshot.kind !== 'update') {
     const at = Math.max(0, snapshot.steps.findIndex((step) => step.status === 'cancelled' || step.status === 'running' || step.status === 'pending'));
     const step = snapshot.steps[at]!;
     return {
       ...snapshot,
       steps: snapshot.steps.map((s, i) => (i === at ? { id: s.id, status: 'error' } : s)),
       error: { step: step.id, message: cancelCutOffMessage(snapshot.kind), logTail: [], retry: false },
+      cancelling: false,
+    };
+  }
+  // Nothing ran after the relaunch, so nothing undid what the install had started: offer Undo.
+  const next = snapshot.steps.find((step) => step.status !== 'done');
+  if (stopped && view.status === 'interrupted' && snapshot.kind === 'install' && next && next.id !== 'check') {
+    return {
+      ...snapshot,
+      steps: snapshot.steps.map((step) => (step === next ? { id: step.id, status: 'error' } : step)),
+      error: { step: next.id, message: CANCELLED_WHILE_CUT_OFF, logTail: [], retry: false },
       cancelling: false,
     };
   }
@@ -300,7 +356,8 @@ export function createAddonRuns(options: {
   const now = options.now ?? Date.now;
   /** Each add-on's runner: a TwentyRunner for Twenty, an ActualRunner for Actual, else an AddonRunner. */
   const runners = new Map<AddonId, AddonRunner | TwentyRunner | ActualRunner>();
-  /** The add-ons whose lock `install` or `remove` holds, with the kind it started. */
+  let updates: AddonUpdateRunner | undefined;
+  /** The add-ons whose lock a click's run holds, with the kind it started. */
   const holding = new Map<AddonId, string>();
   /** The restart laid over a run's view, by add-on, with the run it belongs to. */
   const restartOf = new Map<AddonId, { runId: string; state: RestartState }>();
@@ -309,7 +366,7 @@ export function createAddonRuns(options: {
   const work = createHostWork(log);
   /** The run each add-on has waiting for the stack, from its park until it starts or ends, with its scope. */
   const waitingRun = new Map<AddonId, { runId: string; scope: string }>();
-  /** Ends `install`'s and `remove`'s wait when the journal stops taking a run's writes. */
+  /** Ends a click's wait when the journal stops taking a run's writes. */
   const writeFailed = new Map<string, () => void>();
   /** Where resumed runs queue, one at a time. */
   const oneAtATime = createSerialQueue();
@@ -339,10 +396,10 @@ export function createAddonRuns(options: {
     oneAtATime,
   };
   /** Finds runners for one set of kinds: `register` pairs each add-on with the runner type its kinds take. */
-  const lookupFor = (kinds: AddonRunKinds) =>
-    ((id) => (kindsOf(id) === kinds ? runners.get(id) : undefined)) as RunnerLookup<never>;
+  const lookupFor = (kinds: AddonRunKinds | null) =>
+    ((id) => (kinds === null ? updates : kindsOf(id) === kinds ? runners.get(id) : undefined)) as RunnerLookup<never>;
 
-  /** The add-on's newest Get or Remove that this process entered, as the bridge shows it. */
+  /** The add-on's newest run that this process entered, as the bridge shows it. */
   function viewFor(id: AddonId): RunProgressView | null {
     return (
       bridge?.list().find((view) => isAddonKind(view.kind) && view.subjects.includes(id) && entered.has(view.runId)) ??
@@ -505,7 +562,7 @@ export function createAddonRuns(options: {
   async function startAndWait(id: AddonId, action: RunAction, input: object = {}): Promise<void> {
     const runs = open();
     const runner = must(id);
-    const kind = kindsOf(id)[action].progress.kind;
+    const kind = (action === 'update' ? UPDATE_KIND : kindsOf(id)[action]).progress.kind;
     await runner.exclusive(async () => {
       holding.set(id, kind);
       try {
@@ -540,16 +597,33 @@ export function createAddonRuns(options: {
     return true;
   }
 
+  async function unfinishedGetInput(id: 'twenty'): Promise<TwentyGetInput | null> {
+    const runs = open();
+    await runs.ready;
+    const { kind } = kindsOf(id).install.progress;
+    // Newest first.
+    const row = (await runs.list({ subject: id })).find((r) => r.kind === kind);
+    if (!row) return null;
+    const read = (value: typeof row.input) => decodeValue(value, async () => null);
+    if (row.status === 'completed' && ((await read(row.output)) as AddonRunOutput).result === 'done') return null;
+    return (await read(row.input)) as TwentyGetInput;
+  }
+
   const api: AddonRuns = {
     register: (id: AddonId, runner: AddonRunner | TwentyRunner | ActualRunner) => {
       runners.set(id, runner);
+    },
+    registerUpdates: (runner) => {
+      updates = runner;
     },
     open: () => {
       open();
     },
     install: (id: AddonId, input?: object) => startAndWait(id, 'install', input),
     remove: (id: AddonId, input?: object) => startAndWait(id, 'remove', input),
+    update: (id, input) => startAndWait(id, 'update', input),
     retryAnswer,
+    unfinishedGetInput,
     setRestart: (id, state) => {
       // A restart stays with the run it started on, even if a newer run is listed by the time it ends.
       const runId = restartOf.get(id)?.runId ?? viewFor(id)?.runId;

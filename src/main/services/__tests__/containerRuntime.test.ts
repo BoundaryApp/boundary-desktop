@@ -24,6 +24,7 @@ import {
   onRuntimeProvisionStage,
   resetRuntimeProvisionProgressForTests,
 } from '../containerRuntime/provisionProgress';
+import { getEngineNotice } from '../containerRuntime/engineNotice';
 import { fakeChild } from './fakeChild';
 
 describe('dockerodeOptionsFromApiEndpoint', () => {
@@ -120,6 +121,43 @@ describe('resolveContainerRuntime', () => {
     expect(runtime.version.cli).toBe('27.0.0');
     expect(runtime.version.compose).toBe('2.29.0');
     expect(getRuntimeProvisionStage()).toMatchObject({ stage: 'ready', reached: ['docker', 'ready'] });
+  });
+
+  describe('the user’s own Docker against the stack’s floors', () => {
+    const resolveWith = (server: string, compose: string, components = 'Engine containerd runc ') =>
+      resolveContainerRuntime({
+        execFile: vi.fn(async (_bin: string, args: string[]) => {
+          if (args.some((arg) => arg.includes('.Server.Components'))) return { stdout: components, stderr: '' };
+          if (args[0] === 'compose') return { stdout: `${compose}\n`, stderr: '' };
+          return { stdout: `${args[0] === 'info' ? server : '27.0.0'}\n`, stderr: '' };
+        }) as never,
+        platform: 'darwin',
+        env: { PATH: '/usr/bin:/bin' },
+        ...systemDockerDeps({ reachable: (endpoint) => endpoint === 'unix:///Users/test/.orbstack/run/docker.sock' }),
+      });
+
+    it('warns about a Docker Engine older than 25', async () => {
+      const runtime = await resolveWith('24.0.7', '2.38.2');
+      expect(runtime.version.dockerEngine).toBe('24.0.7');
+      expect(getEngineNotice()).toEqual({ kind: 'docker-old', found: '24.0.7', needed: '25.0.0' });
+    });
+
+    it('warns about an old Compose', async () => {
+      await resolveWith('27.0.0', '2.23.0');
+      expect(getEngineNotice()).toEqual({ kind: 'compose-old', found: '2.23.0', needed: '2.29.1' });
+    });
+
+    it('says nothing about a current Docker, and clears an earlier warning', async () => {
+      await resolveWith('24.0.7', '2.38.2');
+      await resolveWith('25.0.0', '2.29.1');
+      expect(getEngineNotice()).toBeNull();
+    });
+
+    it('does not take Podman behind Docker’s socket for an old Docker', async () => {
+      const runtime = await resolveWith('6.0.1', '2.38.2', 'Podman Engine Conmon ');
+      expect(runtime.version.dockerEngine).toBeUndefined();
+      expect(getEngineNotice()).toBeNull();
+    });
   });
 
   it('falls back to bundled Podman when Docker is unavailable', async () => {

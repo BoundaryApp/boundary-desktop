@@ -9,7 +9,7 @@ import { conversationTitle as conversationTitleFor } from './conversationKinds';
 import type { BranchRequest } from './MessageActions';
 import type { BranchedFrom } from './WorkbenchThread';
 import { writeChatDraft } from './chatDrafts';
-import { takeNewChatDraft } from './newChatDraft';
+import { newChatReadsKept, takeNewChatDraft } from './newChatDraft';
 import type { ChatIds } from './useChatIds';
 import type { ChatLists } from './useChatLists';
 
@@ -201,8 +201,9 @@ export function useConversationNav({
   /**
    * ⌘N and the section plus: a new Hermes chat, whatever is open (ADR 0023). It starts in
    * the project the rail shows (ADR 0024 §1), or in `projectId` when given (null: no project).
+   * `sends`: the chat opens to send a message of its own, so kept text waits for the next one.
    */
-  const newHermesChat = useCallback(async (projectId?: string | null): Promise<string | null> => {
+  const newHermesChat = useCallback(async (projectId?: string | null, sends = false): Promise<string | null> => {
     setThreadError(null);
     // Taken up front: a chat that fails to create drops the text rather than leaving it
     // for an unrelated chat.
@@ -218,6 +219,7 @@ export function useConversationNav({
       const thread = result.thread;
       setThreads((prev) => [thread, ...prev.filter((t) => t.id !== thread.id)]);
       if (draft) writeChatDraft([thread.id], draft);
+      if (!sends) newChatReadsKept(thread.id);
       setActiveThreadId(thread.id);
       showConversation();
       void window.electronAPI.channels.setLastOpened({ kind: 'hermes', id: thread.id });
@@ -254,7 +256,7 @@ export function useConversationNav({
   /** A new chat that sends `text` from its composer, in the rail's project or in `projectId`. */
   const startChatHere = useCallback(
     async (text?: string, projectId?: string | null): Promise<string | null> => {
-      const id = await newHermesChat(projectId);
+      const id = await newHermesChat(projectId, Boolean(text));
       if (id && text) setPendingDraft({ sessionId: id, text, send: true });
       return id;
     },

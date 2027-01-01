@@ -22,6 +22,7 @@ import { addCodingGrantRecord, isHermesPending, resetCodingGrantStoreForTests } 
 import { onBeforeStackUp, onHermesReplaced } from '../hermesLifecycle';
 import { describeStartupError } from '../../../../shared/startupErrors';
 import type { AssistantStackLifecycleSnapshot } from '../../../../shared/types/assistantStack';
+import { isStackComingUp, isStackStartRunning } from '../stackStartActivity';
 
 const runComposeStreaming = vi.fn();
 const runCompose = vi.fn();
@@ -162,6 +163,17 @@ vi.mock('../stackUpgradeHooks', async (importOriginal) => ({
   runPendingLocalUpgrade: (...args: unknown[]) => runPendingLocalUpgrade(...args),
 }));
 
+const pins = vi.hoisted(() => ({
+  settle: vi.fn(),
+  keep: vi.fn(),
+  sync: vi.fn(),
+}));
+vi.mock('../stackImagePins', () => ({
+  settlePendingAddonUpdate: pins.settle,
+  pinsToKeep: pins.keep,
+  syncStackImagePins: pins.sync,
+}));
+
 vi.mock('../hermes/hermesProjectsOverlay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../hermes/hermesProjectsOverlay')>()),
   hermesProjectsOverlayExists: () => false,
@@ -275,6 +287,9 @@ describe('ensureAssistantStackRunning host setup gating', () => {
     needsHermesBootstrapForce.mockReset().mockReturnValue(false);
     clearHermesBootstrapForce.mockReset().mockResolvedValue(undefined);
     runPendingLocalUpgrade.mockReset().mockResolvedValue(null);
+    pins.settle.mockReset().mockResolvedValue(false);
+    pins.keep.mockReset().mockResolvedValue(new Map());
+    pins.sync.mockReset().mockResolvedValue(false);
     clearLlmKeysFromProjectEnv.mockReset().mockResolvedValue(false);
     writeProjectsOverlay
       .mockReset()
@@ -334,6 +349,43 @@ describe('ensureAssistantStackRunning host setup gating', () => {
     expect(markHostSetupComplete).toHaveBeenCalled();
   });
 
+  it('puts an interrupted add-on update back before setup.sh, and keeps newer add-on versions in the pin sync', async () => {
+    isHostSetupComplete.mockReturnValue(false);
+    const kept = new Map([['N8N_IMAGE', 'n8nio/n8n:2.50.16']]);
+    pins.keep.mockResolvedValue(kept);
+    __test.resetLifecycle();
+
+    expect((await ensureAssistantStackRunning()).success).toBe(true);
+    expect(pins.settle).toHaveBeenCalledWith('/tmp/boundary-project', expect.anything(), expect.anything());
+    expect(pins.settle.mock.invocationCallOrder[0]).toBeLessThan(runSovereignSetup.mock.invocationCallOrder[0]);
+    expect(pins.sync).toHaveBeenCalledWith(expect.anything(), expect.anything(), kept);
+    expect(runPendingLocalUpgrade).toHaveBeenCalledWith(expect.objectContaining({ keptPins: new Set(['N8N_IMAGE']) }));
+  });
+
+  it('puts an interrupted add-on update back on a start without setup, before up', async () => {
+    isHostSetupComplete.mockReturnValue(true);
+    stackComesUpOnCompose();
+    __test.resetLifecycle();
+
+    expect((await ensureAssistantStackRunning()).success).toBe(true);
+    upCall();
+    expect(pins.settle).toHaveBeenCalledTimes(1);
+    expect(pins.settle.mock.invocationCallOrder[0]).toBeLessThan(runComposeStreaming.mock.invocationCallOrder[0]);
+    expect(pins.sync).not.toHaveBeenCalled();
+  });
+
+  it('starts the stack when the interrupted update can’t be put back, and logs it', async () => {
+    isHostSetupComplete.mockReturnValue(true);
+    pins.settle.mockRejectedValue(new Error('env.sh set N8N_IMAGE: busy'));
+    const logged = recordDebugLog();
+    stackComesUpOnCompose();
+    __test.resetLifecycle();
+
+    expect((await ensureAssistantStackRunning()).success).toBe(true);
+    upCall();
+    expect(JSON.stringify(logged)).toContain('interrupted add-on update not put back');
+  });
+
   it('creates the add-on folders the core bootstraps mount before up', async () => {
     // Stack v0.3.13's hermes bootstraps bind-mount data/addons/{twenty,actual/instances}, and
     // Podman refuses a missing source.
@@ -375,6 +427,16 @@ describe('ensureAssistantStackRunning host setup gating', () => {
     expect(result.success).toBe(true);
     expect(runSovereignSetup).not.toHaveBeenCalled();
     expect(markHostSetupComplete).not.toHaveBeenCalled();
+  });
+
+  it('counts as coming up while `up` runs, and not once it is ready', async () => {
+    isHostSetupComplete.mockReturnValue(true);
+    const during: boolean[] = [];
+    stackComesUpOnCompose(() => during.push(isStackComingUp()));
+    __test.resetLifecycle();
+    expect((await ensureAssistantStackRunning()).success).toBe(true);
+    expect(during).toEqual([true]);
+    expect(isStackStartRunning()).toBe(false);
   });
 
   it('notifies start once, after `up` and the health check', async () => {

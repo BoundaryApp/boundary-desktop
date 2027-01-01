@@ -38,7 +38,7 @@ describe('hostRunDenyPathsFor', () => {
 
   it('denies only the floor at Full', () => {
     const paths = hostRunDenyPathsFor({ ...state, effective: 'full' });
-    expect(paths).toEqual([state.userData, '/Users/me/stack/.env', '/Users/me/stack/data']);
+    expect(paths).toEqual([state.userData, '/Users/me/stack/.env', '/Users/me/stack/data', '/Users/me/.local/share/boundary/infra']);
     expect(paths).not.toContain('/Users/me/Library/Safari');
   });
 

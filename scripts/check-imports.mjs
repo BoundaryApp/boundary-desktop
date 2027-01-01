@@ -50,6 +50,7 @@ import {
 /** Edges between areas as of 2026-11-20. Remove entries as they go; add one only on purpose. */
 const allow = new Set([
   'main:addons -> main:assistant',
+  'main:addons -> main:channel',
   'main:addons -> main:containerRuntime',
   'main:addons -> main:core',
   'main:addons -> main:hostBridge',
@@ -85,6 +86,8 @@ const allow = new Set([
   'main:capability -> main:containerRuntime',
   'main:capability -> main:core',
   'main:capability -> main:services-root',
+  'main:channel -> main:addons',
+  'main:channel -> main:core',
   'main:circleSharing -> main:addons',
   'main:circleSharing -> main:assistant',
   'main:circleSharing -> main:circles',
@@ -93,6 +96,7 @@ const allow = new Set([
   'main:circleSharing -> main:stackHost',
   'main:containerRuntime -> main:addons',
   'main:containerRuntime -> main:core',
+  'main:containerRuntime -> main:hostBridge',
   'main:containerRuntime -> main:runs',
   'main:containerRuntime -> main:stackHost',
   'main:core -> main:addons',
@@ -173,6 +177,7 @@ const allow = new Set([
   'main:stackHost -> main:core',
   'main:stackHost -> main:runs',
   'main:stackHost -> main:services-root',
+  'main:updates -> main:channel',
   'main:updates -> main:core',
   'main:updates -> main:secrets',
   'main:updates -> main:services-root',

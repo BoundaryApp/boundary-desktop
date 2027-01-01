@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
     installRunning: vi.fn(() => false),
   },
   broadcast: vi.fn(),
+  start: vi.fn(async () => ({ success: true })),
 }));
 
 vi.mock('electron', () => ({ dialog: { showOpenDialog: h.showOpenDialog }, BrowserWindow: { getAllWindows: (): unknown[] => [] } }));
@@ -30,9 +31,12 @@ vi.mock('../../../ipc', () => {
     },
   };
 });
+vi.mock('../stackLocationSwitch', () => ({
+  switchStackLocation: async (_draft: unknown, deps: { startFlow: () => void }) => deps.startFlow(),
+}));
 vi.mock('../../windows', () => ({ broadcast: h.broadcast }));
 vi.mock('../AssistantStackService', () => ({
-  ensureAssistantStackRunning: vi.fn(),
+  ensureAssistantStackRunningAndResume: h.start,
   getAssistantStackLifecycle: () => ({ phase: 'ready' }),
   stopAssistantStack: vi.fn(),
 }));
@@ -74,6 +78,12 @@ describe('stack location IPC', () => {
       'stack-location:start-install',
       'stack-location:switch',
     ]);
+  });
+
+  it('starts the stack after a switch in the way that sends what was waiting there', async () => {
+    registerStackLocationHandlers();
+    await h.handlers.get('stack-location:switch')!({}, {});
+    expect(h.start).toHaveBeenCalledOnce();
   });
 
   it('clears a finished install before a new check', async () => {

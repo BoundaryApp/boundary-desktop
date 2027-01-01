@@ -160,6 +160,31 @@ describe('host bridge lifecycle', () => {
     expect(fork).toHaveBeenCalledTimes(1);
   });
 
+  it('pauses, and resumes with the same tokens and ports', async () => {
+    const service = await loadService();
+    const before = await service.ensureHostBridgeStarted();
+    const tokens = startTokens(lastChild);
+    await service.pauseHostBridge();
+    // Nothing else in the app may bring it back meanwhile.
+    await expect(service.ensureHostBridgeStarted()).rejects.toThrow(/paused/);
+    expect(fork).toHaveBeenCalledTimes(1);
+    expect(await service.resumeHostBridge()).toEqual(before);
+    expect(startTokens(lastChild)).toEqual(tokens);
+    expect(lastChild?.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'start', mcpPort: 1, browserPort: 2 }));
+    expect(agentStopped).toBe(false);
+    expect(provisionHermes).not.toHaveBeenCalled();
+    await service.stopHostBridge();
+  });
+
+  it('stays down when Boundary quits during a pause', async () => {
+    const service = await loadService();
+    await service.ensureHostBridgeStarted();
+    await service.pauseHostBridge();
+    await service.stopHostBridge();
+    await expect(service.resumeHostBridge()).rejects.toThrow(/quitting/);
+    expect(fork).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps restarting a bridge that crashes after healthy runs', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {

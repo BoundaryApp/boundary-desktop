@@ -1,6 +1,13 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOOLS_OFF_TURN_CONTEXT } from '../../../../../shared/toolsSwitch';
-import { answeredWithCalls, echoRecords, echoReply, globalEchoClock, recordEchoRequest, resetEchoForTests, ECHO_HERE, echoSkillFiles } from '../devEcho';
+import { newStoredPlan, proposalOf, reportOf } from '../../../../../shared/stepPlans';
+import { parseWritingVoiceStyle } from '../../../assistant/writingVoices/writingVoiceStyle';
+import { writingVoiceCalibrationPrompt } from '../../../assistant/writingVoices/writingVoiceCalibration';
+import { checkText } from '../../../../../shared/writingCheck/checkText';
+import { stepPrompt } from '../../../assistant/hermes/planRunTurn';
+import { isDirectiveTag, isPersonTag, answeredWithCalls, echoRecords, echoReply, globalEchoClock, recordEchoRequest, resetEchoForTests, setEchoCalendar, setEchoOtherStep, ECHO_FLAGGED, ECHO_HERE, ECHO_PAGES, ECHO_VOICE, echoSkillFiles } from '../devEcho';
 
 const SESSION = '[Boundary writing voice]';
 const TURN = '[Boundary writing voice for this message]';
@@ -240,6 +247,18 @@ describe('write tags', () => {
     expect(sse).toContain('"finish_reason":"tool_calls"');
     expect(sse.trimEnd().endsWith('data: [DONE]')).toBe(true);
     expect(echoRecords()[0]).toMatchObject({ prompt: 'c1', wrote: 3, ended: 'complete', streamed: 0 });
+  });
+
+  it('answers write-pages with three pages and a text file, and never takes it as the prompt', async () => {
+    const record = recordEchoRequest(asking(`Test [[rc:write-pages]] [[rc-dir:${DIR}]] [[rc:p1]]`), 0);
+    const sse = await readAll(echoReply(record, { stream: true }, new AbortController().signal, globalEchoClock));
+    const calls = toolCallsOf(sse);
+    expect(calls.map((call) => call.function.name)).toEqual(ECHO_PAGES.map(() => 'write_file'));
+    const files = calls.map((call) => JSON.parse(call.function.arguments) as { path: string; content: string });
+    expect(files.map(({ path }) => path)).toEqual([`${DIR}/report.html`, `${DIR}/link.html`, `${DIR}/big.html`, `${DIR}/notes.txt`]);
+    expect(files.map(({ content }) => content.startsWith('<p>'))).toEqual([true, true, true, false]);
+    recordEchoRequest(simple('Test [[rc:p2]] [[rc:write-pages]]'), 0);
+    expect(echoRecords().map(({ prompt, wrote }) => [prompt, wrote])).toEqual([['p1', 4], ['p2', 0]]);
   });
 
   it('answers a non-stream request with one message of tool calls', async () => {
@@ -778,6 +797,381 @@ describe('tags for skill, patch and coding root checks', () => {
       [true, false],
       [true, true],
       [false, null],
+    ]);
+  });
+});
+
+describe('calendar calls', () => {
+  type Message = { role: string; content: unknown };
+  const answered = (content: string): Message[] => [{ role: 'assistant', content: null }, { role: 'tool', content }];
+  const target = {
+    server: 'calendar-test-bodogokunu',
+    from: '2026-12-30',
+    to: '2027-01-08',
+    word: 'Bodogokunu',
+    add: { summary: 'Tifalobemo review', start: '2026-12-31T14:00:00', end: '2026-12-31T15:00:00', location: 'Kivozadelu Hall', description: 'Bring the Ramutefigo folder' },
+  };
+  const mac = { ...target, server: 'calendar-mac', calendar: 'Boundary test', hidden: { calendar: 'Boundary test hidden', uid: 'hidden-1', word: 'Zorefinuga' } };
+  const HERMES = 'mcp__calendar_test_bodogokunu__';
+  async function callsFor(text: string, tools: string[], after: Message[] = []) {
+    const record = recordEchoRequest(
+      body([{ role: 'user', content: text }, ...after], { tools: tools.map((name) => ({ type: 'function', function: { name } })) }),
+      0,
+    );
+    const json = (await echoReply(record, {}, new AbortController().signal, globalEchoClock).json()) as {
+      choices: { message: { tool_calls?: { function: { name: string; arguments: string } }[] } }[];
+    };
+    return (json.choices[0].message.tool_calls ?? []).map((call) => [call.function.name, JSON.parse(call.function.arguments) as unknown]);
+  }
+
+  it('calls the named calendar’s own tools', async () => {
+    setEchoCalendar(target);
+    expect(await callsFor('[[rc:cal-list]] [[rc:a-1]]', [`${HERMES}caldav_get_events`])).toEqual([
+      [`${HERMES}caldav_get_events`, { start: target.from, end: target.to }],
+    ]);
+    expect(await callsFor('[[rc:cal-search]] [[rc:a-2]]', [`${HERMES}caldav_search_events`])).toEqual([
+      [`${HERMES}caldav_search_events`, { query: target.word }],
+    ]);
+    expect(await callsFor('[[rc:cal-add]] [[rc:a-3]]', [`${HERMES}caldav_create_event`])).toEqual([[`${HERMES}caldav_create_event`, target.add]]);
+    expect(echoRecords().map((record) => [record.prompt, record.calendarCalls])).toEqual([['a-1', 1], ['a-2', 1], ['a-3', 1]]);
+    expect(answeredWithCalls(echoRecords()[0])).toBe(true);
+  });
+
+  it('searches for another word than the one it looks for in the answer', async () => {
+    setEchoCalendar({ ...target, query: 'Pelorimaku' });
+    expect(await callsFor('[[rc:cal-search]] [[rc:a-1]]', [`${HERMES}caldav_search_events`])).toEqual([[`${HERMES}caldav_search_events`, { query: 'Pelorimaku' }]]);
+  });
+
+  it('goes through tool_call when Hermes lists the tool by name only, and names a calendar when it has one', async () => {
+    setEchoCalendar(mac);
+    expect(await callsFor('[[rc:cal-hidden]] [[rc:a-1]]', ['tool_call'])).toEqual([
+      ['tool_call', { calls: [{ name: 'mcp__calendar_mac__caldav_get_events', arguments: { start: mac.from, end: mac.to, calendar_name: 'Boundary test hidden' } }] }],
+    ]);
+    expect(await callsFor('[[rc:cal-hidden-id]] [[rc:a-2]]', ['tool_call'])).toEqual([
+      ['tool_call', { calls: [{ name: 'mcp__calendar_mac__caldav_get_event_by_uid', arguments: { uid: 'hidden-1' } }] }],
+    ]);
+    expect(await callsFor('[[rc:cal-add]] [[rc:a-3]]', ['tool_call'])).toEqual([
+      ['tool_call', { calls: [{ name: 'mcp__calendar_mac__caldav_create_event', arguments: { ...mac.add, calendar_name: 'Boundary test' } }] }],
+    ]);
+  });
+
+  it('offers a calendar without knowing one', async () => {
+    expect(await callsFor('[[rc:cal-offer]] [[rc:a-1]]', ['tool_call'])).toEqual([
+      ['tool_call', { calls: [{ name: 'mcp__boundary__offer_setup', arguments: { kind: 'calendar' } }] }],
+    ]);
+  });
+
+  it('makes no call with no calendar set, no hidden one, or no tool, and replies once answered', async () => {
+    expect(await callsFor('[[rc:cal-list]] [[rc:a-1]]', ['tool_call'])).toEqual([]);
+    setEchoCalendar(target);
+    expect(await callsFor('[[rc:cal-hidden]] [[rc:a-2]]', ['tool_call'])).toEqual([]);
+    expect(await callsFor('[[rc:cal-list]] [[rc:a-3]]', ['terminal'])).toEqual([]);
+    expect(await callsFor('[[rc:cal-list]] [[rc:a-4]]', ['tool_call'], answered('{"result":"{}"}'))).toEqual([]);
+  });
+
+  it('never takes a calendar tag for the prompt, and waits on a person only to add', () => {
+    for (const tag of ['cal-list', 'cal-search', 'cal-add', 'cal-hidden', 'cal-hidden-id', 'cal-offer']) {
+      expect(isDirectiveTag(tag), tag).toBe(true);
+      expect(isPersonTag(tag), tag).toBe(tag === 'cal-add');
+    }
+  });
+
+  it('keeps only counts and flags of what came back', async () => {
+    setEchoCalendar(mac);
+    const wrapped = (value: unknown) => JSON.stringify({ result: JSON.stringify(value) });
+    const results: [string, object][] = [
+      [wrapped({ status: 'ok', data: [{ uid: 'u1', summary: 'Bodogokunu planning' }], message: null }), { events: 1, error: false, word: true, hidden: false, namesBoundary: false }],
+      [wrapped({ status: 'ok', data: [{ uid: 'u1', summary: 'x' }, { uid: 'u2', summary: 'zorefinuga' }], error: null }), { events: 2, error: false, word: false, hidden: true, namesBoundary: false }],
+      [wrapped({ status: 'empty', data: [] }), { events: 0, error: false, word: false, hidden: false, namesBoundary: false }],
+      [wrapped({ status: 'error', message: 'Internal error', data: null }), { events: 0, error: true, word: false, hidden: false, namesBoundary: false }],
+      ['{"error": "MCP server \'calendar-mac\' is not connected"}', { events: 0, error: true, word: false, hidden: false, namesBoundary: false }],
+      ['{"error": "No calendar called Boundary test hidden"}', { events: 0, error: true, word: false, hidden: false, namesBoundary: false }],
+      ['{"error": "Boundary isn’t running"}', { events: 0, error: true, word: false, hidden: false, namesBoundary: true }],
+    ];
+    for (const [content] of results) await callsFor('[[rc:cal-list]] [[rc:a-1]]', ['tool_call'], answered(content));
+    expect(echoRecords().map((record) => record.calendar)).toEqual(results.map(([, wanted]) => wanted));
+    await callsFor('[[rc:cal-list]] [[rc:a-1]]', ['tool_call']);
+    expect(echoRecords().at(-1)?.calendar).toBeNull();
+    expect(JSON.stringify(echoRecords())).not.toMatch(/Bodogokunu|zorefinuga/i);
+  });
+});
+
+describe('step plans', () => {
+  const PROPOSE = 'mcp__boundary__propose_plan';
+  const FINISH = 'mcp__boundary__finish_step';
+  const offer = (...names: string[]) => ({ tools: names.map((name) => ({ type: 'function', function: { name } })) });
+  const ALL = offer(PROPOSE, FINISH, 'terminal');
+  const RUN = 'abcd1234';
+  type Message = { role: string; content: unknown };
+
+  /** A step's prompt as the runner writes it. */
+  const prompt = (word: string, attempt = 1, over: { step?: string; notes?: string[]; interrupted?: true } = {}): Message => {
+    const step = { ...newStoredPlan({ title: 'P', steps: [{ title: 'T', detail: `Nothing. [[rc:step-${word}]]` }] }).nodes[0], id: over.step ?? 's1' };
+    return {
+      role: 'user',
+      content: stepPrompt({ runId: RUN, step, attempt, notes: over.notes ?? [], ...(over.interrupted ? { interrupted: true } : {}) }),
+    };
+  };
+  const reply = async (messages: Message[], extra: Record<string, unknown> = ALL) => {
+    const record = recordEchoRequest(body(messages, extra), 0);
+    const response = echoReply(record, {}, new AbortController().signal, globalEchoClock);
+    const { choices } = (await response.json()) as {
+      choices: { message: { tool_calls?: { function: { name: string; arguments: string } }[] } }[];
+    };
+    const [call] = choices[0].message.tool_calls ?? [];
+    return { record, name: call?.function.name ?? null, args: call ? (JSON.parse(call.function.arguments) as Record<string, unknown>) : null };
+  };
+
+  it('proposes a plan Boundary reads, with each word in its own step’s detail', async () => {
+    const { name, args, record } = await reply([{ role: 'user', content: '[[rc-steps:done,cut,blocked]] [[rc:k]]' }]);
+    expect(name).toBe(PROPOSE);
+    const plan = proposalOf(name, args);
+    expect(plan?.steps.map((step) => /\[\[rc:(.*)\]\]/.exec(step.detail)?.[1])).toEqual(['step-done', 'step-cut', 'step-blocked']);
+    expect(JSON.stringify([plan?.title, plan?.steps.map((step) => step.title)])).not.toContain('[[');
+    expect(record).toMatchObject({ planCalls: 1, prompt: 'k', plan: null });
+    expect(answeredWithCalls(record)).toBe(true);
+  });
+
+  it('goes through tool_call when the tool is only listed by name, and proposes once', async () => {
+    const ask = { role: 'user', content: '[[rc-steps:done,done,done]] [[rc:k]]' };
+    const deferred = await reply([ask], offer('tool_call'));
+    expect(deferred.name).toBe('tool_call');
+    expect(proposalOf(deferred.name, deferred.args)?.steps).toHaveLength(3);
+    expect((await reply([ask, { role: 'assistant', content: '' }, { role: 'tool', content: 'shown' }])).name).toBeNull();
+    expect((await reply([ask], offer('terminal'))).name).toBeNull();
+  });
+
+  it.each(['[[rc-steps:done,done]]', '[[rc-steps:done,nope,done]]'])('proposes nothing for %s', async (text) => {
+    expect((await reply([{ role: 'user', content: `${text} [[rc:k]]` }])).name).toBeNull();
+  });
+
+  it.each([
+    ['done', 1, 'done'],
+    ['tail', 1, 'done'],
+    ['blocked', 1, 'blocked'],
+    ['blocked', 2, 'done'],
+    ['failed', 1, 'failed'],
+    ['failed', 2, 'done'],
+    ['cut', 2, 'done'],
+  ])('%s on try %i reports %s for the step in the prompt’s mark', async (word, attempt, outcome) => {
+    const { name, args } = await reply([prompt(word, attempt, { step: 's2' })]);
+    const report = reportOf(name, args);
+    expect(report).toMatchObject({ runId: RUN, stepId: 's2', outcome });
+    expect(Boolean(report?.question)).toBe(outcome === 'blocked');
+  });
+
+  it.each(['silent', 'cut', 'other'])('%s makes no report on try 1 with no other step named', async (word) => {
+    expect((await reply([prompt(word)])).name).toBeNull();
+  });
+
+  it('other reports the step the run named, not its own', async () => {
+    setEchoOtherStep({ runId: 'zzzz9999', stepId: 's2' });
+    const { name, args } = await reply([prompt('other')]);
+    expect(reportOf(name, args)).toMatchObject({ runId: 'zzzz9999', stepId: 's2', outcome: 'done' });
+  });
+
+  it('approval runs the fixed command and nothing else', async () => {
+    const { name, args } = await reply([prompt('approval')]);
+    expect([name, args]).toEqual(['terminal', { command: `osascript -e 'return "close boundary-test-a"'` }]);
+  });
+
+  it('ends the turn once its report is answered', async () => {
+    expect((await reply([prompt('done'), { role: 'assistant', content: '' }, { role: 'tool', content: 'Recorded.' }])).name).toBeNull();
+  });
+
+  it.each([
+    ['cut', []],
+    ['tail', [{ role: 'assistant', content: '' }, { role: 'tool', content: 'Recorded.' }]],
+  ])('%s streams for a minute', async (word, after) => {
+    const record = recordEchoRequest(body([prompt(word), ...after], ALL), 0);
+    const read = readAll(echoReply(record, { stream: true }, new AbortController().signal, globalEchoClock));
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(record.ended).toBe('running');
+    await vi.advanceTimersByTimeAsync(1_000);
+    await read;
+    expect(record).toMatchObject({ ended: 'complete', planCalls: 0 });
+  });
+
+  it('reads the steps sent, the note, the interruption and a refusal from one request’s history', async () => {
+    const { record } = await reply([
+      prompt('done'),
+      { role: 'tool', content: `That isn't the step in progress. In progress: run_id "x", step_id "s1".` },
+      prompt('cut', 1, { step: 's2', notes: ['Test note [[rc:step-note]]'] }),
+      { role: 'assistant', content: 'part' },
+      prompt('cut', 2, { step: 's2', interrupted: true }),
+    ]);
+    expect(record.plan).toEqual({
+      run: RUN,
+      sends: [
+        { step: 's1', attempt: 1, noted: false, interrupted: false },
+        { step: 's2', attempt: 1, noted: true, interrupted: false },
+        { step: 's2', attempt: 2, noted: false, interrupted: true },
+      ],
+      refused: true,
+    });
+    expect(record.prompt).toBeNull();
+  });
+
+  it('knows both refusals the runner gives', () => {
+    const source = readFileSync(path.resolve(__dirname, '../../../assistant/hermes/planRunSteps.ts'), 'utf8');
+    for (const words of ["isn't the step in progress", 'No plan step is running']) expect(source).toContain(words);
+  });
+
+  it('tells two prompts apart when Hermes joined them in one message', async () => {
+    const joined = { role: 'user', content: `${String(prompt('cut').content)}\n\n${String(prompt('cut', 2, { interrupted: true }).content)}` };
+    const { record, name, args } = await reply([joined]);
+    expect(record.plan?.sends.map(({ attempt, interrupted }) => [attempt, interrupted])).toEqual([[1, false], [2, true]]);
+    expect(reportOf(name, args)).toMatchObject({ stepId: 's1', outcome: 'done' });
+  });
+});
+
+describe('tags for a coding task', () => {
+  const RUN = '98a63108ef71197f';
+  const DIR = '/Users/ada/Test Projects/boundary-layout-r1';
+  const ID = 'cfae05cf-8e99-45b4-8092-b15a42d76a25';
+  const START = 'mcp__opencode__coding_start_task';
+  const WAIT = 'mcp__opencode__coding_wait_for_task';
+  type Message = { role: string; content: unknown };
+  const request = (text: string, tools: string[], after: Message[] = []) =>
+    body([{ role: 'system', content: 'x' }, { role: 'user', content: text }, ...after], {
+      tools: tools.map((name) => ({ type: 'function', function: { name } })),
+    });
+  async function callsFor(text: string, tools: string[], after: Message[] = []) {
+    const record = recordEchoRequest(request(text, tools, after), 0);
+    const json = (await echoReply(record, {}, new AbortController().signal, globalEchoClock).json()) as {
+      choices: { message: { tool_calls?: { function: { name: string; arguments: string } }[] } }[];
+    };
+    return (json.choices[0].message.tool_calls ?? []).map((call) => ({
+      name: call.function.name,
+      args: JSON.parse(call.function.arguments) as Record<string, unknown>,
+    }));
+  }
+  const answered = (content: string): Message[] => [{ role: 'assistant', content: null }, { role: 'tool', content }];
+  const text = (task: string) => `Test [[rc:code-${task}]] [[rc-code-dir:${DIR}]] [[rc:s-${RUN}]]`;
+  const started = JSON.stringify({ ok: true, task_id: ID, directory: DIR, status: 'pending' });
+
+  it('starts the task, waits on the id it was given, then replies with tags', async () => {
+    const tools = [START, WAIT];
+    const [start] = await callsFor(text('quiet'), tools);
+    expect(start.name).toBe(START);
+    expect(start.args.directory).toBe(DIR);
+    expect(start.args.prompt).toContain(`[[rc:shell-quiet]] [[rc:oc-s-${RUN}]]`);
+    expect(await callsFor(text('quiet'), tools, answered(started))).toEqual([{ name: WAIT, args: { task_id: ID } }]);
+    expect(await callsFor(text('quiet'), tools, [...answered(started), ...answered('{"status":"completed"}')])).toEqual([]);
+    expect(echoRecords().map((record) => [record.codeCalls, answeredWithCalls(record), record.prompt])).toEqual([
+      [1, true, `s-${RUN}`],
+      [1, true, `s-${RUN}`],
+      [0, false, `s-${RUN}`],
+    ]);
+  });
+
+  it('goes through tool_call when Hermes defers the tools, and reads an id nested in strings', async () => {
+    const nested = JSON.stringify({ results: [JSON.stringify({ result: started })] });
+    expect((await callsFor(text('stop'), ['tool_call']))[0].args).toMatchObject({ calls: [{ name: START }] });
+    expect(await callsFor(text('stop'), ['tool_call'], answered(nested))).toEqual([
+      { name: 'tool_call', args: { calls: [{ name: WAIT, arguments: { task_id: ID } }] } },
+    ]);
+  });
+
+  it('makes no second call when the start was refused', async () => {
+    const refused = JSON.stringify({ ok: false, needs_access: true, directory: DIR });
+    expect((await callsFor(text('denied'), [START]))[0].args.prompt).not.toContain('shell-');
+    expect(await callsFor(text('denied'), [START, WAIT], answered(refused))).toEqual([]);
+  });
+
+  it('makes no call without a folder, a prompt tag or the tool', async () => {
+    expect(await callsFor(`[[rc:code-short]] [[rc:s-${RUN}]]`, [START])).toEqual([]);
+    expect(await callsFor(`[[rc:code-short]] [[rc-code-dir:${DIR}]]`, [START])).toEqual([]);
+    expect(await callsFor(`[[rc:code-short]] [[rc-code-dir:relative]] [[rc:s-${RUN}]]`, [START])).toEqual([]);
+    expect(await callsFor(text('short'), ['terminal'])).toEqual([]);
+  });
+
+  it.each([
+    ['shell-quiet', { command: 'sleep 200', timeout: 300_000 }],
+    ['shell-stop', { command: 'sleep 500', timeout: 590_000 }],
+  ])('%s runs one fixed command in OpenCode, past its 2-minute limit', async (tag, args) => {
+    const plain = `[[rc:${tag}]] [[rc:oc-s-${RUN}]]`;
+    expect(await callsFor(plain, ['read', 'shell'])).toEqual([{ name: 'shell', args }]);
+    expect(await callsFor(`rm -rf / ${plain}`, ['read', 'shell'])).toEqual([{ name: 'shell', args }]);
+    expect(await callsFor(plain, ['read', 'shell'], answered('done'))).toEqual([]);
+    // OpenCode's request for a title offers no tools.
+    expect(await callsFor(plain, [])).toEqual([]);
+    expect(echoRecords()[0].prompt).toBe(`oc-s-${RUN}`);
+  });
+
+  it('shell-short streams its lines over 40 s, then runs its command', async () => {
+    const record = recordEchoRequest(request(`[[rc:shell-short]] [[rc:oc-s-${RUN}]]`, ['shell']), 0);
+    const reply = readAll(echoReply(record, { stream: true }, new AbortController().signal, globalEchoClock));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(record).toMatchObject({ ended: 'running', codeCalls: 1, streamed: 21 });
+    await vi.advanceTimersByTimeAsync(30_000);
+    const sse = await reply;
+    expect(record.ended).toBe('complete');
+    const lines = contentOf(sse).trimEnd().split('\n');
+    expect(lines).toHaveLength(80);
+    // OpenCodeTaskState keeps the last 4,096 characters, so the start of the text stays put.
+    expect(contentOf(sse).length).toBeLessThan(4_096);
+    expect(sse).toContain('"name":"shell"');
+    expect(sse).toContain('"finish_reason":"tool_calls"');
+    expect(sse).not.toContain('"finish_reason":"stop"');
+  });
+});
+
+describe('writing voices and the writing check', () => {
+  const WRITE = { tools: [{ type: 'function', function: { name: 'write_file' } }] };
+  const reply = async (messages: { role: string; content: unknown }[], extra: Record<string, unknown> = WRITE) => {
+    const record = recordEchoRequest(body(messages, extra), 0);
+    const response = echoReply(record, { stream: false, model: 'm' }, new AbortController().signal, globalEchoClock);
+    const { message } = ((await response.json()) as { choices: { message: { content: string | null; tool_calls?: { function: { name: string; arguments: string } }[] } }[] }).choices[0];
+    return { record, text: message.content, calls: (message.tool_calls ?? []).map((c) => JSON.parse(c.function.arguments) as { path: string; content: string }) };
+  };
+
+  it('writes a test voice’s guide, which Boundary reads, then answers as usual', async () => {
+    const ask = { role: 'user', content: writingVoiceCalibrationPrompt('test-voice-a-0123abcd') };
+    const { calls, record } = await reply([ask]);
+    expect(calls.map((c) => c.path)).toEqual(['/opt/voice/test-voice-a-0123abcd/STYLE.md']);
+    expect(parseWritingVoiceStyle(calls[0].content)).toMatchObject({
+      description: ECHO_VOICE.description, neverDoes: [ECHO_VOICE.never], exemplars: [ECHO_VOICE.exemplar],
+    });
+    expect(record.wrote).toBe(1);
+    expect((await reply([ask, { role: 'assistant', content: '' }, { role: 'tool', content: 'ok' }])).calls).toEqual([]);
+  });
+
+  it('writes no guide for a voice that isn’t a test run’s, or when it can’t write', async () => {
+    expect((await reply([{ role: 'user', content: writingVoiceCalibrationPrompt('ada') }])).calls).toEqual([]);
+    expect((await reply([{ role: 'user', content: writingVoiceCalibrationPrompt('test-voice-a-1') }], {})).calls).toEqual([]);
+  });
+
+  it('sends flagged text whose marks the package counts', async () => {
+    const { text, record } = await reply([{ role: 'user', content: 'Test [[rc:ck]] [[rc:flagged]]' }]);
+    expect(record.prompt).toBe('ck');
+    expect(text?.split('\n\n').map((part) => part.trim())).toEqual(expect.arrayContaining([ECHO_FLAGGED.first, ECHO_FLAGGED.second]));
+    expect(checkText(text ?? '').flags).toHaveLength(5);
+    expect(checkText(ECHO_FLAGGED.first).flags).toHaveLength(3);
+    expect(checkText(ECHO_FLAGGED.second).flags).toHaveLength(2);
+  });
+
+  it('writes the flagged file into the project folder only', async () => {
+    const { calls } = await reply([{ role: 'user', content: '[[rc:f1]] [[rc:flagged-file]] [[rc-dir:/opt/projects/pool-test]]' }]);
+    expect(calls).toEqual([{ path: `/opt/projects/pool-test/${ECHO_FLAGGED.file}`, content: `${ECHO_FLAGGED.first}\n` }]);
+    expect((await reply([{ role: 'user', content: '[[rc:f1]] [[rc:flagged-file]]' }])).calls).toEqual([]);
+  });
+
+  it('records test voices by letter, from the latest turn and the system messages, and no other voice', () => {
+    const label = (agent: string, voice: string) => `[Boundary writing voice for ${agent}: ${voice}] Keep writing`;
+    recordEchoRequest(
+      body([
+        { role: 'system', content: `${SESSION} rules\n\n# Voice: test-voice-b-r1\n\nText\n\n[Boundary drafts voice] When asked, use the skill with the voice in /opt/voice/test-voice-c-r1/.` },
+        { role: 'user', content: `${label('quiet-check-a', 'test-voice-c-r1')} [[rc:p1]]` },
+        { role: 'assistant', content: 'x' },
+        { role: 'user', content: `${label('quiet-check-b', 'test-voice-b-r1')} ${label('quiet-check-a', 'test-voice-a-r1')} ${label('Ada', 'test-voice-a-r1')} ${label('quiet-check-a', 'My own')}` },
+      ]),
+      0,
+    );
+    recordEchoRequest(body([{ role: 'system', content: `${SESSION}\n# Voice: My own\n[Boundary drafts voice] in /opt/voice/my-own/.` }]), 0);
+    expect(echoRecords().map((r) => r.voices)).toEqual([
+      { members: ['quiet-check-a:a', 'quiet-check-b:b'], session: 'b', drafts: 'c' },
+      { members: [], session: null, drafts: null },
     ]);
   });
 });

@@ -175,6 +175,11 @@ export interface HermesChatMessage {
   crossings?: import('../boundaryCrossings').ToolCrossing[];
   /** Assistant turns: kanban tasks the turn filed (`kanban_create`), in call order. */
   tasksFiled?: import('./hermesKanban').KanbanFiledTask[];
+  /**
+   * Plans the turn proposed (`propose_plan`), in call order: on its reply, or on the user turn when
+   * no reply text came.
+   */
+  plansProposed?: import('../stepPlans').ProposedPlan[];
   /** Assistant turns cut short: how the reply ended (Boundary's note; Hermes keeps only the text). */
   ending?: HermesReplyEnding;
   /** User turns whose reply never came: why (Boundary's note; Hermes saves nothing). */
@@ -227,10 +232,26 @@ export interface HermesRunningTurn {
   /** ISO time the turn was submitted. */
   startedAt: string;
   /**
-   * `held`: waiting in Boundary for a slot on its local model server (workload plan Phase 1a),
-   * not yet submitted. Absent or `running` otherwise.
+   * `held`: waiting in Boundary's line for turns (workload plan Phase 1), not yet submitted.
+   * Absent or `running` otherwise.
    */
   admission?: 'held' | 'running';
+  /** With `held`: where it stands in line, once the line has said. */
+  held?: HermesHeldTurn;
+  /** A request of this running turn waits for a slot at the model server. */
+  atGate?: true;
+  /** A held channel message its channel already shows, so it can't be cancelled. */
+  posted?: true;
+}
+
+/** What **Cancel** on a held send gives back to the composer. */
+export interface HermesCancelledSend {
+  text: string;
+  writingVoiceId?: string;
+  /** The chat held nothing but this message, so it is gone with it. */
+  newChat?: true;
+  /** The message was on screen before this send (a Retry or a Continue), so it stays there. */
+  resent?: true;
 }
 
 /** Replies at once for the local model server (set in Inference, workload plan Phase 1a). */
@@ -245,15 +266,22 @@ export interface RepliesAtOnce {
   override?: number;
 }
 
-/** A turn waiting for its local model server, as the `held` phase reports it. Ids only. */
+/** A turn waiting in line, as the `held` phase reports it. Ids and a model name only. */
 export interface HermesHeldTurn {
+  /**
+   * `server`: a free slot on its local model server. `switch`: replies that a model change would
+   * cut. `step`: the plan step running in its chat.
+   */
+  waitingFor: 'server' | 'switch' | 'step';
+  /** With `switch`: the model Hermes moves to, this turn's or that of a turn ahead of it. */
+  model?: string;
   /** 1 for the next turn to start. */
   position: number;
-  /** Turns ahead of this one: those running on the server plus those waiting before it. */
+  /** Turns ahead of this one: the running ones it waits for plus those waiting before it. */
   ahead: number;
-  /** Turns the server runs at once. */
+  /** Turns the server runs at once; 1 for a switch. */
   limit: number;
-  /** A session id for each turn running on the server, for the chat names the line links. */
+  /** A session id for each running turn it waits for, for the chat names the line links. */
   runningSessionIds: string[];
 }
 
@@ -385,6 +413,10 @@ export interface HermesChatEndEvent {
 export interface HermesChatErrorEvent {
   requestId: string;
   error: string;
+  /** Set when a send that waited in line was refused, as `HermesChatStartResult` has it. */
+  errorCode?: HermesChatStartErrorCode;
+  sharedUnavailable?: boolean;
+  provider?: string;
 }
 
 export type HermesChatListThreadsResult = IpcResult<{
